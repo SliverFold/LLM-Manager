@@ -358,6 +358,7 @@ def get_services():
             'default_params': default_params,
             'loader': service.get('loader'),
             'model': service.get('model'),
+            'full_name': service.get('full_name') or service.get('model'),
             **status
         }
 

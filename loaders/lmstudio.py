@@ -104,6 +104,30 @@ class LMStudioLoader(Loader):
                 return display
         return None
 
+    def _model_full_filename(self, model):
+        """The full GGUF file name for a model key (e.g. 'Qwen3.5-9B-Q4_K_M.gguf'),
+        derived from displayName + quantization. Used for the process_pattern so
+        the manager can match the running llama-server process (whose command
+        line carries the file path, not the model key)."""
+        try:
+            r = _run(['lms', 'ls', '--json'], timeout=15)
+            entries = json.loads(r.stdout or '[]') if r else []
+        except (ValueError, TypeError):
+            return None
+        for e in entries:
+            if e.get('type') != 'llm':
+                continue
+            key = e.get('modelKey')
+            variants = e.get('variants') or []
+            if model == key or model in variants:
+                display = e.get('displayName') or key
+                quant = (e.get('quantization') or {}).get('name') or ''
+                base = display.replace(' ', '-')
+                if quant:
+                    return f'{base}-{quant}.gguf'
+                return f'{base}.gguf'
+        return None
+
     @staticmethod
     def _gpu_count():
         """Number of GPUs on this machine (rocm-smi or nvidia-smi)."""
@@ -126,6 +150,7 @@ class LMStudioLoader(Loader):
         ctx = int(params.get('context_length') or 102400)
         gpus = params.get('gpus') or []
         identifier = self._model_identifier(model) if model else None
+        full_filename = self._model_full_filename(model) if model else None
         ident_flag = f' --identifier "{identifier}"' if identifier else ''
         # If a model is specified, load it after the server starts.
         # -y: non-interactive (auto-approve; avoids a prompt when the key
@@ -236,13 +261,15 @@ echo "LM Studio stopped (server + daemon + backend)"
 """
         start_path, stop_path = write_scripts(start, stop, key)
         service = {
-            'name': f'LM Studio ({identifier or model or ""}) (port {port})',
+            'name': f'LM Studio ({full_filename or identifier or model or ""}) (port {port})',
             'start_script': start_path,
             'stop_script': stop_path,
-            'process_pattern': f'llama-server.*{model}' if model else 'llama-server',
+            'process_pattern': f'llama-server.*{full_filename}' if full_filename else (f'llama-server.*{model}' if model else 'llama-server'),
             'log_file': log_file,
             'loader': self.key,
             'generated': True,
+            'model': model,
+            'full_name': full_filename or identifier or model or '',
             'default_params': {'gpus': params.get('gpus') or [], 'port': port, 'context_length': ctx},
         }
         return {'service': service, 'start_script': start_path, 'stop_script': stop_path}

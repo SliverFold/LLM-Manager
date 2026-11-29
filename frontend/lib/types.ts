@@ -36,6 +36,7 @@ export interface ServiceInfo {
   default_params?: DefaultParams;
   loader?: string;
   model?: string;
+  full_name?: string;
 }
 
 export interface StartConfig {
