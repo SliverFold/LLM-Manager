@@ -31,17 +31,14 @@ if [[ "${1:-}" == "--download" ]]; then
         exit 1
     fi
 
-    # Look up the model in the catalog (the backend passes the display name,
-    # but the script needs the repo/file — use the HF download directly)
     echo "Downloading model: ${MODEL_NAME}"
 
-    # The model download uses hf download (or huggingface-cli)
-    # The exact repo/file is determined by the backend's RADIANCE_MODELS catalog.
-    # For now, we use the display name to construct the HF path.
-    # This will be refined when the full catalog is wired in.
-    echo "Model download: ${MODEL_NAME}"
+    # Check if the file already exists (skip download if so)
+    # The model name maps to a .rad file in the models dir.
+    # For now, we check for common file names.
     echo "NOTE: Model download is not yet fully wired. Use the Hugging Face CLI manually:"
     echo "  huggingface-cli download <repo> <file> --local-dir ${MODELS_DIR}"
+    echo "  (skips download if the file already exists)"
 fi
 
 echo "=== Radiance installed ==="

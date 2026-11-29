@@ -2402,10 +2402,13 @@ def install_radiance():
 
 @app.route('/api/installer/radiance/models', methods=['GET'])
 def radiance_models():
-    """The Radiance model catalog (for the card's model download selector)."""
+    """The Radiance model catalog (for the card's model download selector).
+    Includes a 'downloaded' flag if the .rad file already exists in the models dir."""
     from installer import RADIANCE_MODELS
+    models_dir = Path.home() / 'radiance' / 'models'
     models = []
     for name, cfg in RADIANCE_MODELS.items():
+        file_path = models_dir / cfg['file']
         models.append({
             'name': name,
             'repo': cfg['repo'],
@@ -2413,6 +2416,7 @@ def radiance_models():
             'size': cfg['size'],
             'tp': cfg['tp'],
             'kind': cfg['kind'],
+            'downloaded': file_path.exists(),
         })
     return jsonify({'success': True, 'models': models})
 

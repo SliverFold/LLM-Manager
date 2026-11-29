@@ -201,7 +201,7 @@ export function InstallerSection() {
   const [updating, setUpdating] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'strata'>(null);
   const [radianceInstalling, setRadianceInstalling] = useState(false);
   const [radianceDownloading, setRadianceDownloading] = useState(false);
-  const [radianceModels, setRadianceModels] = useState<{ name: string; repo: string; file: string; size: string; tp: number; kind: string }[]>([]);
+  const [radianceModels, setRadianceModels] = useState<{ name: string; repo: string; file: string; size: string; tp: number; kind: string; downloaded?: boolean }[]>([]);
   const [radianceModel, setRadianceModel] = useState('');
   const [removeVenv, setRemoveVenv] = useState(false);
   const [removeCheckout, setRemoveCheckout] = useState(false);
@@ -1443,7 +1443,7 @@ export function InstallerSection() {
                 >
                   {radianceModels.map((m) => (
                     <option key={m.name} value={m.name}>
-                      {m.name} — {m.size} · tp{m.tp} ({m.kind})
+                      {m.name} — {m.size} · tp{m.tp} ({m.kind}){m.downloaded ? ' ✓' : ''}
                     </option>
                   ))}
                 </select>
