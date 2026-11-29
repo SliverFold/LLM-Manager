@@ -12,8 +12,10 @@ class LMStudioLoader(Loader):
     name = 'LM Studio'
     requires_model = True   # select which model to load in the new server
     fixed_port = 45987
+    # Note: context_length is NOT in param_schema — it's set via the card-level
+    # Context Length slider (POST /api/service/<key>/context), which merges it
+    # into default_params. build_service still reads it from params/default_params.
     param_schema = [
-        {'name': 'context_length', 'label': 'Max Context Length (tokens)', 'type': 'int', 'default': 102400, 'min': 256, 'max': 262144},
         {'name': 'kv_cache_quant', 'label': 'KV Cache Quantization', 'type': 'select', 'default': 'q8_0', 'options': ['q8_0', 'q5_1', 'q5_0', 'q4_1', 'iq4_nl', 'q4_0', 'f16']},
     ]
 
