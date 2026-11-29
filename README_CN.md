@@ -23,26 +23,13 @@
 
 **管理器仪表盘** —— 模型服务卡片、实时系统监控、生成吞吐量，以及一键安装器：
 
-<div style="overflow-x: auto; scroll-snap-type: x mandatory; border-radius: 8px; border: 1px solid #ddd; cursor: grab;">
-  <div style="display: flex;">
-    <a href="docs/screenshots/llm-manager-1.png" target="_blank" style="scroll-snap-align: center; flex: 0 0 100%; display: block;">
-      <img src="docs/screenshots/llm-manager-1.png" alt="LLM Manager 仪表盘" style="width: 100%; height: auto; display: block;">
-    </a>
-    <a href="docs/screenshots/llm-manager-2.png" target="_blank" style="scroll-snap-align: center; flex: 0 0 100%; display: block;">
-      <img src="docs/screenshots/llm-manager-2.png" alt="LLM Manager 仪表盘" style="width: 100%; height: auto; display: block;">
-    </a>
-  </div>
-</div>
+<a href="docs/screenshots/llm-manager-1.png" target="_blank"><img src="docs/screenshots/llm-manager-1.png" alt="LLM Manager 仪表盘" width="100%"></a>
+
+<a href="docs/screenshots/llm-manager-2.png" target="_blank"><img src="docs/screenshots/llm-manager-2.png" alt="LLM Manager 仪表盘" width="100%"></a>
 
 **Hermes 网页界面** —— 管理器聊天按钮打开的 agent 工作区（会话、定时任务、配置文件和模型聊天）：
 
-<div style="overflow-x: auto; scroll-snap-type: x mandatory; border-radius: 8px; border: 1px solid #ddd; cursor: grab;">
-  <div style="display: flex;">
-    <a href="docs/screenshots/hermes-web-ui-1.png" target="_blank" style="scroll-snap-align: center; flex: 0 0 100%; display: block;">
-      <img src="docs/screenshots/hermes-web-ui-1.png" alt="Hermes 网页界面" style="width: 100%; height: auto; display: block;">
-    </a>
-  </div>
-</div>
+<a href="docs/screenshots/hermes-web-ui-1.png" target="_blank"><img src="docs/screenshots/hermes-web-ui-1.png" alt="Hermes 网页界面" width="100%"></a>
 
 ---
 

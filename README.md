@@ -25,27 +25,14 @@ terminal required.
 **The manager dashboard** — model service cards, live system monitor,
 generation throughput, and the one-click installers:
 
-<div style="overflow-x: auto; scroll-snap-type: x mandatory; border-radius: 8px; border: 1px solid #ddd; cursor: grab;">
-  <div style="display: flex;">
-    <a href="docs/screenshots/llm-manager-1.png" target="_blank" style="scroll-snap-align: center; flex: 0 0 100%; display: block;">
-      <img src="docs/screenshots/llm-manager-1.png" alt="LLM Manager dashboard" style="width: 100%; height: auto; display: block;">
-    </a>
-    <a href="docs/screenshots/llm-manager-2.png" target="_blank" style="scroll-snap-align: center; flex: 0 0 100%; display: block;">
-      <img src="docs/screenshots/llm-manager-2.png" alt="LLM Manager dashboard" style="width: 100%; height: auto; display: block;">
-    </a>
-  </div>
-</div>
+<a href="docs/screenshots/llm-manager-1.png" target="_blank"><img src="docs/screenshots/llm-manager-1.png" alt="LLM Manager dashboard" width="100%"></a>
+
+<a href="docs/screenshots/llm-manager-2.png" target="_blank"><img src="docs/screenshots/llm-manager-2.png" alt="LLM Manager dashboard" width="100%"></a>
 
 **The Hermes web UI** — the agent workspace the manager's chat buttons open
 (sessions, cron jobs, profiles, and the model chat):
 
-<div style="overflow-x: auto; scroll-snap-type: x mandatory; border-radius: 8px; border: 1px solid #ddd; cursor: grab;">
-  <div style="display: flex;">
-    <a href="docs/screenshots/hermes-web-ui-1.png" target="_blank" style="scroll-snap-align: center; flex: 0 0 100%; display: block;">
-      <img src="docs/screenshots/hermes-web-ui-1.png" alt="Hermes web UI" style="width: 100%; height: auto; display: block;">
-    </a>
-  </div>
-</div>
+<a href="docs/screenshots/hermes-web-ui-1.png" target="_blank"><img src="docs/screenshots/hermes-web-ui-1.png" alt="Hermes web UI" width="100%"></a>
 
 ---
 
