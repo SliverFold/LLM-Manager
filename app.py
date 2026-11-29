@@ -1606,6 +1606,23 @@ def get_loaders():
         }
     return jsonify(out)
 
+@app.route('/api/screenshots/<category>')
+def list_screenshots(category):
+    """List screenshot files in a category subfolder (llm-manager, hermes).
+
+    Returns sorted list of image paths so the frontend carousel can
+    dynamically load them. As new screenshots are added to the folder,
+    they appear automatically on the next page load.
+    """
+    base_dir = os.path.join(os.path.dirname(__file__), 'frontend', 'public', 'screenshots', category)
+    if not os.path.isdir(base_dir):
+        return jsonify({'images': []})
+    images = []
+    for f in sorted(os.listdir(base_dir)):
+        if f.lower().endswith(('.png', '.jpg', '.jpeg', '.gif', '.webp')):
+            images.append(f'/screenshots/{category}/{f}')
+    return jsonify({'images': images})
+
 @app.route('/api/models')
 def get_models():
     """All models across all loaders, tagged with source + format.

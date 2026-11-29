@@ -8,6 +8,7 @@ import { ComfyUIStats } from '@/components/dashboard/comfyui-stats';
 import { LogsViewer } from '@/components/dashboard/logs-viewer';
 import { AddServiceDialog } from '@/components/dashboard/add-service-dialog';
 import { InstallerSection } from '@/components/dashboard/installer-section';
+import { ScreenshotCarousel } from '@/components/dashboard/screenshot-carousel';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
 import { Toaster } from '@/components/ui/sonner';
@@ -155,6 +156,20 @@ export default function DashboardPage() {
 
       <main className="flex-1 ml-72 p-6 overflow-y-auto">
         <div className="max-w-7xl mx-auto space-y-6">
+          {/* Screenshots carousel — click the image or arrows to shift between photos */}
+          <section>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <ScreenshotCarousel
+                title="LLM Manager dashboard"
+                category="llm-manager"
+              />
+              <ScreenshotCarousel
+                title="Hermes web UI"
+                category="hermes"
+              />
+            </div>
+          </section>
+
           <section>
             <div className="flex items-center gap-2 mb-6">
               <Server className="h-5 w-5 text-primary" />
