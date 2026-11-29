@@ -125,6 +125,7 @@ export interface ModelInfo {
   size_gb: number;
   format: string;
   source: string;
+  detail?: string;
 }
 
 // --- Unified live metrics (from GET /api/service/<key>/metrics) ---

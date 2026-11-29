@@ -246,6 +246,7 @@ export function AddServiceDialog({ open, onOpenChange, gpus = [], onGenerated }:
                 {loaderModels.map((m) => (
                   <option key={m.name} value={m.name} className="bg-background">
                     {m.name}
+                    {m.detail ? ` (${m.detail})` : ''}
                     {m.size_gb ? ` (${m.size_gb} GB)` : ''}
                     {m.source ? ` [${m.source.replace('_', ' ')}]` : ''}
                     {m.format && m.format !== 'service' ? ` · ${m.format}` : ''}

@@ -15,9 +15,11 @@ class LMStudioLoader(Loader):
     # Note: context_length is NOT in param_schema — it's set via the card-level
     # Context Length slider (POST /api/service/<key>/context), which merges it
     # into default_params. build_service still reads it from params/default_params.
-    param_schema = [
-        {'name': 'kv_cache_quant', 'label': 'KV Cache Quantization', 'type': 'select', 'default': 'q8_0', 'options': ['q8_0', 'q5_1', 'q5_0', 'q4_1', 'iq4_nl', 'q4_0', 'f16']},
-    ]
+    # KV cache quantization is no longer a dialog option either: the lms CLI
+    # only applies engine config files to the vLLM engine, and llama.cpp (the
+    # default engine for most models) rejects them ("Engine configuration files
+    # and CWD are currently supported only by vLLM").
+    param_schema = []
 
     def detect(self):
         binary = which('lms')
@@ -32,82 +34,179 @@ class LMStudioLoader(Loader):
         return {'installed': False, 'version': None, 'detail': 'no lms binary'}
 
     def list_models(self):
-        # `lms ls` prints to STDERR in some environments, STDOUT in others.
-        # RACE: the first call after the local model service is down starts
-        # it and returns an EMPTY table ("Error: No running LM Studio") —
-        # retry once after a short wait.
-        r = _run(['lms', 'ls'], timeout=15)
+        """Models available to `lms load`, with full file details
+        (displayName, params, quantization, size) — the same level of detail
+        as the Paiton/vLLM model lists. One entry per file/variant.
+        RACE: the first call after the local model service is down starts it
+        and returns an EMPTY table — retry once after a short wait."""
+        r = _run(['lms', 'ls', '--json'], timeout=15)
         out = ((r.stderr or '') + (r.stdout or '')) if r else ''
-        models = self._parse_lms_ls(out)
+        models = self._parse_lms_ls_json(out)
         if not models:
             time.sleep(1)
-            r = _run(['lms', 'ls'], timeout=15)
+            r = _run(['lms', 'ls', '--json'], timeout=15)
             out = ((r.stderr or '') + (r.stdout or '')) if r else ''
-            models = self._parse_lms_ls(out)
+            models = self._parse_lms_ls_json(out)
         return models
 
     @staticmethod
-    def _parse_lms_ls(out):
+    def _parse_lms_ls_json(out):
+        try:
+            entries = json.loads(out.strip())
+        except (ValueError, TypeError):
+            return []
         models = []
-        for line in out.splitlines():
-            line = line.strip()
-            # name (optionally " (N variant)"), then any params/arch columns,
-            # then "<num> <unit>" size and a device column at the end.
-            m = re.match(r'^([\w.@\-/]+)(?:\s\(\d+\s+variant\))?\s+.*?\s+([\d.]+)\s+(GB|MB|KB|TB)\s+\S+\s*$', line, re.IGNORECASE)
-            if not m:
+        for e in entries:
+            if e.get('type') != 'llm':
                 continue
-            size = float(m.group(2))
-            unit = m.group(3).lower()
-            if unit.startswith('mb'):
-                size_gb = size / 1024.0
-            elif unit.startswith('kb'):
-                size_gb = size / 1024.0 / 1024.0
-            else:
-                size_gb = size  # GB or TB
-            models.append({
-                'name': m.group(1),
-                'path': None,
-                'size_gb': round(size_gb, 2),
-                'format': 'gguf',
-                'source': 'lmstudio',
-            })
+            key = e.get('modelKey') or e.get('path')
+            if not key:
+                continue
+            quant = (e.get('quantization') or {}).get('name') or ''
+            variants = e.get('variants') or []
+            size_gb = round(e.get('sizeBytes', 0) / 1024 ** 3, 2)
+            ids = variants if variants else [key]
+            for vid in ids:
+                models.append({
+                    'name': vid,
+                    'path': None,
+                    'size_gb': size_gb,
+                    'format': 'gguf',
+                    'source': 'lmstudio',
+                    # variant ids already carry the quantization
+                    'detail': quant if vid == key else '',
+                })
         return models
+
+    def _model_identifier(self, model):
+        """A descriptive identifier for a model key (displayName + params +
+        quantization), in the same style as the Paiton/vLLM model names — so
+        the served name (and the Hermes model picker) shows the full file
+        details instead of a bare model key."""
+        try:
+            r = _run(['lms', 'ls', '--json'], timeout=15)
+            entries = json.loads(r.stdout or '[]') if r else []
+        except (ValueError, TypeError):
+            return None
+        for e in entries:
+            if e.get('type') != 'llm':
+                continue
+            key = e.get('modelKey')
+            variants = e.get('variants') or []
+            if model == key or model in variants:
+                display = e.get('displayName') or key
+                params = e.get('paramsString') or ''
+                quant = (e.get('quantization') or {}).get('name') or ''
+                if params and params.lower() not in display.lower():
+                    display = f'{display} {params}'
+                if quant:
+                    display = f'{display} ({quant})'
+                return display
+        return None
+
+    @staticmethod
+    def _gpu_count():
+        """Number of GPUs on this machine (rocm-smi or nvidia-smi)."""
+        r = _run(['rocm-smi', '--showmemuse'], timeout=10)
+        if r and r.stdout:
+            n = len({l.split(']')[0].split('[')[1] for l in r.stdout.splitlines() if 'GPU[' in l})
+            if n:
+                return n
+        r = _run(['nvidia-smi', '-L'], timeout=10)
+        if r and r.stdout:
+            n = len([l for l in r.stdout.splitlines() if l.strip()])
+            if n:
+                return n
+        return 0
 
     def build_service(self, key, model, params):
         port = self.fixed_port
-        log_file = f'/home/{os.getlogin()}/logs/lmstudio.log'
+        log_file = expand(f'~/logs/lmstudio.log')
         os.makedirs(os.path.dirname(log_file), exist_ok=True)
         ctx = int(params.get('context_length') or 102400)
-        kv = params.get('kv_cache_quant') or 'q8_0'
-        # Generate the LM Studio engine config file (KV cache quantization type for
-        # the llama.cpp engine). The format matches LM Studio's own per-model default
-        # configs (~/.lmstudio/.internal/user-concrete-model-default-config/...).
-        # Flash Attention must be on for V-cache quantization.
-        kv_fields = [
-            {'key': 'llm.load.llama.kCacheQuantizationType', 'value': {'checked': True, 'value': kv}},
-            {'key': 'llm.load.llama.vCacheQuantizationType', 'value': {'checked': True, 'value': kv}},
-        ]
-        if kv != 'f16':
-            kv_fields.append({'key': 'llm.load.llama.flashAttention', 'value': True})
-        kv_config = {'preset': '', 'operation': {'fields': []}, 'load': {'fields': kv_fields}}
-        cfg = load_platform_config()
-        scripts_dir = expand(cfg.get('generated_scripts_dir', '~/Desktop/AI/vllm-model-manager-/scripts/generated'))
-        os.makedirs(scripts_dir, exist_ok=True)
-        kv_config_path = os.path.join(scripts_dir, f'mgr_{key}_kv.json')
-        with open(kv_config_path, 'w') as f:
-            json.dump(kv_config, f, indent=2)
+        gpus = params.get('gpus') or []
+        identifier = self._model_identifier(model) if model else None
+        ident_flag = f' --identifier "{identifier}"' if identifier else ''
         # If a model is specified, load it after the server starts.
-        load_cmd = f'lms load "{model}" --context-length {ctx} --engine-config-file {kv_config_path} 2>&1 || echo "Model load failed"\n' if model else ''
+        # -y: non-interactive (auto-approve; avoids a prompt when the key
+        # matches multiple variants).
+        # --identifier: serve the model under a descriptive name (displayName
+        # + quantization, Paiton style) so the API and the Hermes model
+        # picker show the full file details.
+        load_cmd = f'lms load "{model}" --context-length {ctx}{ident_flag} -y 2>&1 || echo "Model load failed"\n' if model else ''
+        # Pin the model to this service's GPU(s) by writing LM Studio's
+        # per-backend GPU split config (~/.lmstudio/.internal/hardware-config.json
+        # — the same file the GUI's per-backend GPU settings write): disable
+        # every other GPU so the model can only land on the intended card.
+        # The daemon caches this file at startup, so the daemon is restarted
+        # after writing it.
+        gpu_config_block = ''
+        if gpus and model:
+            wanted = [int(g) for g in gpus]
+            others = [g for g in range(self._gpu_count()) if g not in wanted]
+            gpu_config_block = f'''# Pin the model to GPU(s) {wanted}: disable every other GPU in LM Studio's
+# per-backend GPU split config (normally set in the GUI).
+python3 - "$HOME/.lmstudio/.internal/hardware-config.json" <<'PYEOF'
+import json, os, sys
+path = sys.argv[1]
+d = {{"json": [], "meta": {{"values": ["map"]}}}}
+if os.path.exists(path):
+    try:
+        d = json.load(open(path))
+    except Exception:
+        pass
+d.setdefault("json", [])
+d.setdefault("meta", {{"values": ["map"]}})
+wanted = {wanted}
+others = {others}
+for entry in d["json"]:
+    if not (isinstance(entry, list) and len(entry) == 2):
+        continue
+    backend, cfg = entry
+    if not isinstance(cfg, dict):
+        continue
+    fields = cfg.setdefault("fields", [])
+    for f in fields:
+        if isinstance(f, dict) and f.get("key") == "load.gpuSplitConfig":
+            v = f.setdefault("value", {{}})
+            v["strategy"] = v.get("strategy") or "evenly"
+            v["disabledGpus"] = others
+            v["priority"] = wanted
+            v["customRatio"] = v.get("customRatio") or []
+            break
+    else:
+        fields.append({{"key": "load.gpuSplitConfig", "value": {{"strategy": "evenly", "disabledGpus": others, "priority": wanted, "customRatio": []}}}})
+json.dump(d, open(path, "w"), indent=2)
+PYEOF
+'''
         # Start the headless daemon, server, and load the model.
         start = f"""#!/usr/bin/env bash
 set -euo pipefail
 mkdir -p "$(dirname {log_file})"
-# Check if the server is already running (match "running" but not "not running")
-if lms server status 2>&1 | grep -qi "running" && ! lms server status 2>&1 | grep -qi "not running"; then
-  echo "LM Studio server already running"
-  {load_cmd}
+# The lms CLI needs its internal temp dir to exist (it is missing after some
+# reinstalls — lms load then fails with ENOENT on mkdtemp). Create it if not.
+mkdir -p "$HOME/.lmstudio/.internal/temp"
+# Select the inference runtime matching the GPU vendor (LM Studio otherwise
+# auto-picks, which can land on Vulkan/CPU and fail to load on some GPUs).
+if command -v rocm-smi >/dev/null 2>&1; then
+  RT=$(lms runtime ls 2>/dev/null | awk '{{print $1}}' | grep -i "amd-rocm" | head -1)
+elif command -v nvidia-smi >/dev/null 2>&1; then
+  RT=$(lms runtime ls 2>/dev/null | awk '{{print $1}}' | grep -i "nvidia-cuda" | head -1)
+else
+  RT=""
+fi
+[ -n "$RT" ] && lms runtime select "$RT" 2>/dev/null || true
+{gpu_config_block}
+# Fast path: the model is already loaded.
+if [ -n "{model}" ] && lms ps 2>/dev/null | grep -q "{model}"; then
+  echo "LM Studio model already loaded"
   exit 0
 fi
+# The daemon caches the GPU config at startup, so restart it after writing
+# (this unloads any models currently loaded in LM Studio).
+lms server stop 2>/dev/null || true
+lms daemon down 2>/dev/null || true
+sleep 2
 # Start the headless daemon (no GUI)
 lms daemon up
 # Start the server (with CORS enabled so the browser can connect)
@@ -137,13 +236,13 @@ echo "LM Studio stopped (server + daemon + backend)"
 """
         start_path, stop_path = write_scripts(start, stop, key)
         service = {
-            'name': f'LM Studio{" (" + model + ")" if model else ""} (port {port})',
+            'name': f'LM Studio ({identifier or model or ""}) (port {port})',
             'start_script': start_path,
             'stop_script': stop_path,
             'process_pattern': f'llama-server.*{model}' if model else 'llama-server',
             'log_file': log_file,
             'loader': self.key,
             'generated': True,
-            'default_params': {'gpus': params.get('gpus') or [], 'port': port, 'context_length': ctx, 'kv_cache_quant': kv},
+            'default_params': {'gpus': params.get('gpus') or [], 'port': port, 'context_length': ctx},
         }
         return {'service': service, 'start_script': start_path, 'stop_script': stop_path}
