@@ -571,9 +571,6 @@ def start_service(service_key):
         kv_args = ''
         if kv_cache and kv_cache != 'auto':
             kv_args += f' \\\n    --kv-cache-dtype {kv_cache}'
-        kv_cache_mb = int(data.get('kv_cache_memory_bytes', default_params.get('kv_cache_memory_bytes', 0)) or 0)
-        if kv_cache_mb > 0:
-            kv_args += f' \\\n    --kv-cache-memory-bytes {kv_cache_mb}'
 
         cmd = f'''
 source /root/miniconda3/etc/profile.d/conda.sh 2>/dev/null || true
