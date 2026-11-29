@@ -475,6 +475,32 @@ def set_service_context(service_key):
 
     return jsonify({'success': True, 'message': 'Context length set', 'context_length': ctx})
 
+@app.route('/api/service/<service_key>/max-model-len', methods=['POST'])
+def set_service_max_model_len(service_key):
+    """Set a service's max_model_len (vLLM/Paiton context window). Merges into
+    the service's default_params. Range: 2048–262144 tokens.
+    """
+    if service_key not in SERVICES:
+        return jsonify({'success': False, 'message': 'Service not found'}), 404
+
+    data = request.get_json(silent=True) or {}
+    mml = data.get('max_model_len')
+    if mml is None:
+        return jsonify({'success': False, 'message': 'max_model_len is required'}), 400
+    try:
+        mml = int(mml)
+    except (ValueError, TypeError):
+        return jsonify({'success': False, 'message': 'max_model_len must be a number'}), 400
+    if not (2048 <= mml <= 262144):
+        return jsonify({'success': False, 'message': 'max_model_len out of range (2048-262144)'}), 400
+
+    default_params = SERVICES[service_key].get('default_params', {}) or {}
+    default_params['max_model_len'] = mml
+    SERVICES[service_key]['default_params'] = default_params
+    save_services_config()
+
+    return jsonify({'success': True, 'message': 'Max model length set', 'max_model_len': mml})
+
 @app.route('/api/service/<service_key>/start', methods=['POST'])
 def start_service(service_key):
     """Start a service (supports dynamic parameters)"""

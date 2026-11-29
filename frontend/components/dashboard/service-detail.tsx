@@ -105,6 +105,8 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   const [hermesCtxLoading, setHermesCtxLoading] = useState(false);
   const [contextLength, setContextLength] = useState<number | null>(null);
   const [contextLoading, setContextLoading] = useState(false);
+  const [maxModelLen, setMaxModelLen] = useState<number | null>(null);
+  const [maxModelLenLoading, setMaxModelLenLoading] = useState(false);
   const isRunning = service.status === 'running';
 
   // The service's loader (default to vllm for legacy services without the field)
@@ -117,13 +119,14 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     (async () => {
       try {
         const res = await fetch(getApiUrl(`/api/service/${serviceKey}/config`));
-        const data: { success: boolean; config?: { gpu_memory_utilization?: number; context_length?: number } } = await res.json();
+        const data: { success: boolean; config?: { gpu_memory_utilization?: number; context_length?: number; max_model_len?: number } } = await res.json();
         if (data.success && data.config) {
           if (loaderKey === 'lmstudio') {
             setContextLength(data.config.context_length ?? 60000);
           } else {
             const gmu = data.config.gpu_memory_utilization ?? 0.9;
             setHermesContext(Math.round(gmu * 100));
+            setMaxModelLen(data.config.max_model_len ?? 102400);
           }
         }
       } catch (e) {
@@ -175,6 +178,29 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
       toast.error(e instanceof Error ? e.message : 'Failed to set context length');
     } finally {
       setContextLoading(false);
+    }
+  };
+
+  const handleSetMaxModelLen = async () => {
+    if (maxModelLen === null) return;
+    setMaxModelLenLoading(true);
+    try {
+      const res = await fetch(getApiUrl(`/api/service/${serviceKey}/max-model-len`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ max_model_len: maxModelLen }),
+      });
+      const data: { success: boolean; message?: string; max_model_len?: number } = await res.json();
+      if (data.success) {
+        toast.success(data.message || 'Max model length updated');
+        setMaxModelLen(data.max_model_len ?? maxModelLen);
+      } else {
+        toast.error(data.message || 'Failed to set max model length');
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Failed to set max model length');
+    } finally {
+      setMaxModelLenLoading(false);
     }
   };
 
@@ -449,6 +475,37 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
               <p className="text-xs text-muted-foreground">
                 Sets the service's GPU VRAM utilization. Capped at 97% to leave room for OS/driver overhead.
               </p>
+              {/* Max model length slider (vLLM / Paiton) */}
+              <div className="space-y-1 pt-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-sm font-medium">Context Window (tokens)</label>
+                  <span className="text-sm font-mono text-muted-foreground">
+                    {(maxModelLen ?? 102400) / 1000}K
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="range"
+                    min={2048}
+                    max={262144}
+                    step={1024}
+                    value={maxModelLen ?? 102400}
+                    onChange={(e) => setMaxModelLen(parseInt(e.target.value))}
+                    className="flex-1 h-2 bg-secondary rounded-lg cursor-pointer"
+                  />
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={handleSetMaxModelLen}
+                    disabled={maxModelLenLoading || maxModelLen === null}
+                  >
+                    {maxModelLenLoading ? 'Setting…' : 'Set'}
+                  </Button>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Sets the model's context window (2K–262K, 1K increments).
+                </p>
+              </div>
             </div>
           )}
         </div>
