@@ -1326,11 +1326,11 @@ def _hermes_profile_for_service(service_key):
     """Map a manager service key to the Hermes profile whose chat talks to that
     service's model (the manager's per-service chat buttons open a Hermes Webapp
     tab bound to the right profile):
-      big        -> '' (the active/default profile — Qwen3.8-27B on :8000)
+      paiton_qwen3_8_27b_big_brain -> '' (the active/default profile — Qwen3.8-27B on :8000)
       lmstudio   -> 'small-brain' (Qwen3.8-27B Q2 on LM Studio :45987)
       strata_*   -> 'strata-<family>-<model>' (one profile per Strata service)
     """
-    if service_key == 'big':
+    if service_key in ('big', 'paiton_qwen3_8_27b_big_brain'):
         return ''
     if service_key == 'lmstudio':
         return 'small-brain'

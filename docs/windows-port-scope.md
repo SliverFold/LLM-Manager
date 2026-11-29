@@ -30,17 +30,17 @@ Two corrections to the earlier "Path A / Path B" framing:
 
 - **vLLM does not run natively on Windows.** Official vLLM docs: *"vLLM does not support Windows natively. To run vLLM on Windows, you can use WSL … or community-maintained forks, e.g. `SystemPanic/vllm-windows`."* The ROCm CLI adapter also reports `runtime: unsupported_native_windows` and refuses native Windows vLLM serving.
 - **ROCm-on-WSL2 is a Technology Preview** (ROCm 10.2.0). Under WSL2 there is **no `/dev/kfd`** and no `/sys/class/drm` GPU tree; the GPU is reached through the Windows WDDM driver's **D3DKMT interface via `/dev/dxg`** (`librocdxg`). The required WSL package is `hsa-runtime-rocr4wsl-amdgpu` with `HSA_ENABLE_DXG_DETECTION=1`. A Docker container needs `--device=/dev/dxg` plus mounts of `libdxcore.so` and `librocdxg.so` — **not** the `--device /dev/kfd --device /dev/dri` the Paiton launchers use today.
-- **gfx1201 (R9700/RX 9070, RDNA 4) is explicitly in the ROCm-on-WSL2 DXG support matrix** (librocdxg 1.2.0), and there is a **verified, working vLLM-on-R9700-on-WSL2 setup** (`SlyBase/vllm-sly-radiance`, tested on an R9700 with Windows 11 + WSL2 + ROCm 10.1 + Ubuntu 24.04). The remaining risk is the **Paiton custom kernels** (specifically the R4D one-shot IPC all-reduce, which is multi-GPU and not in the single-GPU big-brain path) and a **performance hit** from the DXG bridge.
+- **gfx1201 (R9700/RX 9070, RDNA 4) is explicitly in the ROCm-on-WSL2 DXG support matrix** (librocdxg 1.2.0), and there is a **verified, working vLLM-on-R9700-on-WSL2 setup** (`SlyBase/vllm-sly-radiance`, tested on an R9700 with Windows 11 + WSL2 + ROCm 10.1 + Ubuntu 24.04). The remaining risk is the **Paiton custom kernels** (specifically the R4D one-shot IPC all-reduce, which is multi-GPU and not in the single-GPU Qwen3.8 3-bit W3A4 path) and a **performance hit** from the DXG bridge.
 
 **Consequence:** the clean architecture is not "native Windows + NVIDIA vLLM" (vLLM isn't native). It is a **two-machine deployment**:
 
-> **The Linux machine (R9700 + 9070) keeps the Paiton big brain + the current manager dashboard (untouched). The Windows machine (RTX 4080, 12GB) gets the native manager dashboard + WSL2 vLLM (CUDA) for smaller models + the native backends (LM Studio, Ollama, llama.cpp). No Paiton on Windows (NVIDIA GPU). The Windows dashboard can optionally manage the Linux big brain as a remote service (if same network).**
+> **The Linux machine (R9700 + 9070) keeps the Paiton Qwen3.8 27B (3-bit W3A4) + the current manager dashboard (untouched). The Windows machine (RTX 4080, 12GB) gets the native manager dashboard + WSL2 vLLM (CUDA) for smaller models + the native backends (LM Studio, Ollama, llama.cpp). No Paiton on Windows (NVIDIA GPU). The Windows dashboard can optionally manage the Linux Qwen3.8 27B (3-bit W3A4) as a remote service (if same network).**
 
 ## 3. Architecture
 
 ```
 Machine 1: Linux (CachyOS) — R9700 (gfx1201, 32GB) + 9070 (16GB)
-├─ Paiton big brain  (Qwen3.8 27B on R9700, :8000)  ← native ROCm, UNTOUCHED
+├─ Paiton Qwen3.8 27B (3-bit W3A4)  (Qwen3.8 27B on R9700, :8000)  ← native ROCm, UNTOUCHED
 ├─ 9070  (image/sound gen + small brain LM Studio Q2)
 └─ Manager dashboard (native Linux)  ← current setup, UNTOUCHED
 
@@ -50,13 +50,13 @@ Machine 2: Windows (RTX 4080, 12GB, NVIDIA)
 ├─ Native backends    ← LM Studio, Ollama, llama.cpp  (native .ps1 start/stop)
 ├─ WSL2 distro (Ubuntu)
 │   └─ vLLM (CUDA) on the RTX 4080  ← existing Linux CUDA start/stop scripts, invoked via `wsl`
-└─ [optional] Remote service → Linux big brain :8000 (if same network)
+└─ [optional] Remote service → Linux Qwen3.8 27B (3-bit W3A4) :8000 (if same network)
 ```
 
 The dashboard's loaders dispatch on platform:
 - `lmstudio` / `ollama` / `llama_cpp` → emit **native** `.ps1` start/stop.
 - `vllm` → emit `.ps1` that **invokes the existing Linux CUDA start/stop scripts inside WSL2** (`wsl bash /home/…/mgr_x_start.sh`). The existing scripts are **reused, not rewritten** — this is what keeps the two tracks separate.
-- `paiton` → **out of scope on Windows** (NVIDIA GPU); the big brain stays on the Linux machine. The Windows dashboard can manage it as a **remote service** (an OpenAI-compatible endpoint in `config/services.json`).
+- `paiton` → **out of scope on Windows** (NVIDIA GPU); the Qwen3.8 27B (3-bit W3A4) stays on the Linux machine. The Windows dashboard can manage it as a **remote service** (an OpenAI-compatible endpoint in `config/services.json`).
 
 ## 4. Work breakdown — Native Windows (primary)
 
@@ -110,7 +110,7 @@ The dashboard's loaders dispatch on platform:
 
 ## 5. Work breakdown — WSL2 vLLM (CUDA) on the RTX 4080
 
-The Windows machine's GPU is the **RTX 4080 (12GB, NVIDIA)** — so the WSL2 track is **vLLM (CUDA)** for **smaller models** (not the 27B big brain, which stays on the Linux R9700). This is the **standard, well-supported** WSL2 path (WSL2 + NVIDIA + CUDA is fully supported, unlike AMD/ROCm which is a Tech Preview). The existing Linux CUDA start/stop scripts are reused, not rewritten.
+The Windows machine's GPU is the **RTX 4080 (12GB, NVIDIA)** — so the WSL2 track is **vLLM (CUDA)** for **smaller models** (not the Qwen3.8 27B (3-bit W3A4), which stays on the Linux R9700). This is the **standard, well-supported** WSL2 path (WSL2 + NVIDIA + CUDA is fully supported, unlike AMD/ROCm which is a Tech Preview). The existing Linux CUDA start/stop scripts are reused, not rewritten.
 
 ### 5.1 Prerequisites
 - WSL2 enabled (Ubuntu distro); Docker Desktop with the WSL2 backend (or run vLLM directly in WSL2 without Docker).
@@ -118,7 +118,7 @@ The Windows machine's GPU is the **RTX 4080 (12GB, NVIDIA)** — so the WSL2 tra
 
 ### 5.2 GPU passthrough
 - WSL2 + NVIDIA is **fully supported** — the GPU is passed through automatically (no manual device mounts). The existing vLLM CUDA start script (`CUDA_VISIBLE_DEVICES=0 vllm serve …`) runs as-is inside WSL2.
-- The **12GB VRAM constraint**: smaller models only (~7B–14B quantized). The 27B big brain does not fit.
+- The **12GB VRAM constraint**: smaller models only (~7B–14B quantized). The Qwen3.8 27B (3-bit W3A4) does not fit.
 - `--gpu-memory-utilization` can be the native 0.90–0.95 (no Windows-desktop VRAM reservation issue like the AMD/ROCm path).
 
 ### 5.3 Work items
@@ -127,14 +127,14 @@ The Windows machine's GPU is the **RTX 4080 (12GB, NVIDIA)** — so the WSL2 tra
 - Expose :9000/:3000/:8000 from WSL2 to Windows.
 
 ### 5.4 Assessment
-**Low risk** — WSL2 + NVIDIA + CUDA is the standard, well-supported path. The main constraint is the **12GB VRAM** (smaller models only). No Paiton (NVIDIA GPU); the big brain stays on the Linux machine.
+**Low risk** — WSL2 + NVIDIA + CUDA is the standard, well-supported path. The main constraint is the **12GB VRAM** (smaller models only). No Paiton (NVIDIA GPU); the Qwen3.8 27B (3-bit W3A4) stays on the Linux machine.
 
 ## 6. Risks & decision points
 
 | # | Risk / decision | Mitigation |
 |---|---|---|
-| 1 | **Paiton on Windows is out of scope** (NVIDIA GPU) | The big brain stays on the Linux R9700; the Windows dashboard manages it as a **remote service** (OpenAI-compatible endpoint in `config/services.json`) |
-| 1b | **12GB VRAM on the RTX 4080** — smaller models only (~7B–14B quantized); the 27B big brain doesn't fit | The WSL2 vLLM on Windows is for smaller models; the 27B big brain stays on the Linux R9700 |
+| 1 | **Paiton on Windows is out of scope** (NVIDIA GPU) | The Qwen3.8 27B (3-bit W3A4) stays on the Linux R9700; the Windows dashboard manages it as a **remote service** (OpenAI-compatible endpoint in `config/services.json`) |
+| 1b | **12GB VRAM on the RTX 4080** — smaller models only (~7B–14B quantized); the Qwen3.8 27B (3-bit W3A4) doesn't fit | The WSL2 vLLM on Windows is for smaller models; the Qwen3.8 27B (3-bit W3A4) stays on the Linux R9700 |
 | 2 | **vLLM not native on Windows** | The vLLM loader is WSL2-invoking (or the community fork), not native; LM Studio/Ollama/llama.cpp are the native backends |
 | 3 | **AMD-on-Windows GPU metrics** (no rocm-smi) | NVIDIA full via `nvidia-smi`; AMD name + VRAM only (or ADL if wired up) |
 | 4 | **Separation discipline** | Windows work = `windows/` + `wsl/` dirs + a `platform.py`/`service.py` dispatch layer; the existing Linux `.sh` scripts and systemd units are **untouched**; the WSL2 track reuses the Linux scripts via `wsl` rather than rewriting them |
@@ -146,13 +146,13 @@ The Windows machine's GPU is the **RTX 4080 (12GB, NVIDIA)** — so the WSL2 tra
 2. **Native backends** (LM Studio / Ollama / llama.cpp `.ps1` loaders + installers) — ~2–3 days.
 3. **Config/path migration** (`services.json`, `platform.json`, the hardcoded `/home/j` paths) — ~1 day.
 4. **WSL2 vLLM (CUDA) on the RTX 4080** — ~1–2 days (low risk; standard WSL2 + NVIDIA path).
-5. **Remote service** (Windows dashboard → Linux big brain :8000) — ~0.5 day.
+5. **Remote service** (Windows dashboard → Linux Qwen3.8 27B (3-bit W3A4) :8000) — ~0.5 day.
 6. **Testing/validation** — ~2–3 days.
 
 **Total:** ~1.5–2 weeks. The WSL2 track is low-risk (standard WSL2 + NVIDIA + CUDA); Paiton is out of scope (stays on the Linux R9700).
 
 ## 8. Out of scope
-- **Paiton on Windows** (NVIDIA GPU — no ROCm); the big brain stays on the Linux R9700 (native, untouched).
-- The 27B big brain on the Windows RTX 4080 (12GB VRAM — smaller models only).
+- **Paiton on Windows** (NVIDIA GPU — no ROCm); the Qwen3.8 27B (3-bit W3A4) stays on the Linux R9700 (native, untouched).
+- The Qwen3.8 27B (3-bit W3A4) on the Windows RTX 4080 (12GB VRAM — smaller models only).
 - `rocm-smi`-based per-card metrics on AMD (no Windows equivalent; the Windows machine is NVIDIA).
 - The dual-card (R9700+9070) RCCL/Radiance path (Linux/ROCm-specific, stays on the Linux machine).

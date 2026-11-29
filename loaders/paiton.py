@@ -26,7 +26,7 @@ def _repo():
 #   type 'flags': launcher takes --name/--port flags (Qwen3.8 run-*.sh -> launch-rocm10.py).
 #   type 'env':   launcher reads PAITON_* env vars for port/container (serve-docker.sh).
 PAITON_MODELS = {
-    'Qwen3.8 27B (big brain)': {
+    'Qwen3.8 27B (3-bit W3A4)': {
         'slug': 'qwen38-w3a4',
         'dir': 'Qwen3.8-MXFP4-DFlash2',
         'launcher': 'run-3bit.sh',
@@ -173,7 +173,7 @@ class PaitonLoader(Loader):
             extra_flags = ''
             if kv_cache and kv_cache != 'auto':
                 extra_flags += f' --kv-cache {kv_cache}'
-            # Per-model launcher flags (e.g. the big brain's long-context
+            # Per-model launcher flags (e.g. the Qwen3.8 3-bit W3A4 long-context
             # profile: --mode long --vision --thinking on, memory reservation).
             extra_flags += ' ' + (cfg.get('extra_flags') or '').strip()
             start = f"""#!/usr/bin/env bash

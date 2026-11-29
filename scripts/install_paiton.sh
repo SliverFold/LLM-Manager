@@ -3,7 +3,7 @@
 #
 # Each Paiton chat/LLM model in the paiton-vllm-plugin repo has a Docker
 # launcher. Two families:
-#   - Qwen3.8 27B: the "known good" big-brain setup — a pre-built Paiton vLLM
+#   - Qwen3.8 27B: the "known good" 3-bit W3A4 setup — a pre-built Paiton vLLM
 #     image + pinned Qwen3.8 model weights + the exact serve flags.
 #   - The others (GPT-OSS 20B, MiniCPM5 2B, Ornith 1.5, Qwen3-Coder 30B,
 #     Qwen3.8 NEO CODER MAX): a pinned Paiton image that pulls/downloads its

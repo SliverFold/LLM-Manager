@@ -18,7 +18,7 @@ interface SystemSidebarProps {
   loading: boolean;
   gpus: GPUInfo[] | undefined;
   gpusLoading: boolean;
-  services?: Record<string, { name: string; port: number; status: string }>;
+  services?: Record<string, { name: string; port: number; status: string; model?: string }>;
   pollSeconds?: number;
   onPollSecondsChange?: (n: number) => void;
 }
@@ -213,7 +213,14 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
                 className="w-full flex items-center justify-between gap-2 rounded-lg border border-sidebar-border bg-sidebar-accent/50 px-3 py-1.5 text-xs font-medium text-sidebar-foreground hover:bg-sidebar-accent transition-colors"
                 title={`Open a chat with ${svc.name} in a new tab`}
               >
-                <span className="truncate text-left">{svc.name}</span>
+                <span className="flex-1 min-w-0">
+                  <span className="block truncate">{svc.name}</span>
+                  {svc.model && (
+                    <span className="block truncate text-[10px] text-muted-foreground font-mono">
+                      {svc.model}
+                    </span>
+                  )}
+                </span>
                 <span className="flex items-center gap-1.5 font-mono shrink-0">
                   <span className={`h-1.5 w-1.5 rounded-full ${svc.status === 'running' ? 'bg-emerald-500' : 'bg-muted-foreground/40'}`} />
                   <span className="text-muted-foreground">:{svc.port}</span>

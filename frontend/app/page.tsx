@@ -54,7 +54,7 @@ export default function DashboardPage() {
   });
 
   // Which service is selected in the dropdown
-  const [selectedKey, setSelectedKey] = useState<string>('big');
+  const [selectedKey, setSelectedKey] = useState<string>('paiton_qwen3_8_27b_big_brain');
 
   const handleViewLogs = (serviceKey: string, serviceName: string) => {
     setLogsState({
@@ -134,7 +134,7 @@ export default function DashboardPage() {
 
   const serviceKeys = services ? Object.keys(services) : [];
   // Fallback: if the current selection is not a key in the services map
-  // (e.g. a service was added with a key other than 'big', or the config
+  // (e.g. a service was added with a different key, or the config
   // was regenerated), auto-select the first available service. Without this,
   // the whole card section (including the service selector) renders nothing.
   const effectiveKey =
