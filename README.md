@@ -25,12 +25,12 @@ terminal required.
 **The manager dashboard** — model service cards, live system monitor,
 generation throughput, and the one-click installers:
 
-![LLM Manager dashboard](docs/screenshots/llm-manager.png)
+![LLM Manager dashboard](docs/screenshots/llm-manager-1.png)
 
 **The Hermes web UI** — the agent workspace the manager's chat buttons open
 (sessions, cron jobs, profiles, and the model chat):
 
-![Hermes web UI](docs/screenshots/hermes-web-ui.png)
+![Hermes web UI](docs/screenshots/hermes-web-ui-1.png)
 
 ---
 
