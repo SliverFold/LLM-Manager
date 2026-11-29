@@ -21,10 +21,20 @@
 
 ## 截图
 
-交互式截图画廊位于本仓库的**主页**（GitHub Pages）—— 点击图片两侧的箭头，可以浏览每个文件夹里的所有截图：
+**管理器仪表盘** —— 模型服务卡片、实时系统监控、生成吞吐量，以及一键安装器：
 
-- **LLM Manager 截图** —— 模型服务卡片、实时系统监控、生成吞吐量，以及一键安装器
-- **Hermes 截图** —— 管理器聊天按钮打开的 agent 工作区（会话、定时任务、配置文件和模型聊天）
+<a href="docs/screenshots/llm-manager/1.png" target="_blank"><img src="docs/screenshots/llm-manager/1.png" alt="LLM Manager 仪表盘" width="100%"></a>
+
+<a href="docs/screenshots/llm-manager/2.png" target="_blank"><img src="docs/screenshots/llm-manager/2.png" alt="LLM Manager 仪表盘" width="100%"></a>
+
+**Hermes 网页界面** —— 管理器聊天按钮打开的 agent 工作区（会话、定时任务、配置文件和模型聊天）：
+
+<a href="docs/screenshots/hermes/1.png" target="_blank"><img src="docs/screenshots/hermes/1.png" alt="Hermes 网页界面" width="100%"></a>
+
+**用箭头浏览所有截图** —— [GitHub Pages 主页](https://sliverfold.github.io/LLM-Manager/) 上的交互式画廊：
+
+- LLM Manager 截图
+- Hermes 截图
 
 **添加截图**（给贡献者）：把图片放进 `docs/screenshots/llm-manager/` 或
 `docs/screenshots/hermes/`，重新生成 manifest，然后一起提交：
