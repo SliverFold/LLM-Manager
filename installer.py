@@ -881,6 +881,13 @@ def start_strata_download_job(params):
 # Radiance model catalog (for the card's model download selector).
 # Each entry: display name, HF repo, .rad filename, size, and the tp setting.
 RADIANCE_MODELS = {
+    'Qwen3.8-27B MXFP4': {
+        'repo': 'StillDeadcode/qwen3.8-27b-mxfp4',
+        'file': 'qwen3.8-27b-mxfp4.rad',
+        'size': '19 GiB',
+        'tp': 2,
+        'kind': 'llm',
+    },
     'Qwen3.8-Flash-Next': {
         'repo': 'StillDeadcode/qwen3.8-next-flash-iqr-v4',
         'file': 'qwen3.8-next-flash-iqr-v4.rad',
@@ -891,7 +898,7 @@ RADIANCE_MODELS = {
     'Qwen3.8-27B IQ8R': {
         'repo': 'StillDeadcode/qwen3.8-27b-iq8r-dflash',
         'file': 'qwen3.8-27b-iq8r-dflash.rad',
-        'size': '~50 GiB',
+        'size': '29 GiB',
         'tp': 2,
         'kind': 'llm',
     },
