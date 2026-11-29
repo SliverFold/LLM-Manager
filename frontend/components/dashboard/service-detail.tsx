@@ -122,11 +122,18 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
         const data: { success: boolean; config?: { gpu_memory_utilization?: number; context_length?: number; max_model_len?: number } } = await res.json();
         if (data.success && data.config) {
           if (loaderKey === 'lmstudio') {
-            setContextLength(data.config.context_length ?? 60000);
+            // Only set if the config has a value (don't reset to 60000 on re-mount)
+            if (data.config.context_length != null) {
+              setContextLength(data.config.context_length);
+            }
           } else {
-            const gmu = data.config.gpu_memory_utilization ?? 0.9;
-            setHermesContext(Math.round(gmu * 100));
-            setMaxModelLen(data.config.max_model_len ?? 102400);
+            if (data.config.gpu_memory_utilization != null) {
+              setHermesContext(Math.round(data.config.gpu_memory_utilization * 100));
+            }
+            // Only set if the config has a value (don't reset to 102400 on re-mount)
+            if (data.config.max_model_len != null) {
+              setMaxModelLen(data.config.max_model_len);
+            }
           }
         }
       } catch (e) {
@@ -460,7 +467,13 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   min={0}
                   max={100}
                   value={hermesContext ?? ''}
-                  onChange={(e) => setHermesContext(parseInt(e.target.value) || 0)}
+                  onChange={(e) => {
+                    const pct = parseInt(e.target.value) || 0;
+                    setHermesContext(pct);
+                    // Sync the context slider to match the VRAM %
+                    const ctx = Math.round((pct / 100) * 262144 / 1024) * 1024;
+                    setMaxModelLen(Math.max(2048, Math.min(262144, ctx)));
+                  }}
                   className="flex h-9 w-28 rounded-md border border-input bg-transparent px-3 py-1 text-sm font-mono"
                 />
                 <Button
@@ -490,7 +503,13 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                     max={262144}
                     step={1024}
                     value={maxModelLen ?? 102400}
-                    onChange={(e) => setMaxModelLen(parseInt(e.target.value))}
+                    onChange={(e) => {
+                      const ctx = parseInt(e.target.value);
+                      setMaxModelLen(ctx);
+                      // Sync the VRAM % slider to match the context
+                      const pct = Math.round((ctx / 262144) * 100);
+                      setHermesContext(Math.max(0, Math.min(100, pct)));
+                    }}
                     className="flex-1 h-2 bg-secondary rounded-lg cursor-pointer"
                   />
                   <Button
