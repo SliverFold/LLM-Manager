@@ -367,6 +367,31 @@ def detect_strata():
     return out
 
 
+def detect_radiance():
+    """Radiance: Docker image present? containers?"""
+    out = {'installed': False, 'image': None, 'version': None, 'detail': '', 'containers': []}
+    if not shutil.which('docker'):
+        out['detail'] = 'docker not found'
+        return out
+    rc, txt = _run(['docker', 'images', 'stilldeadcode/radiance', '--format', '{{.Tag}}'], timeout=10)
+    tags = [l for l in (txt.strip().splitlines() or []) if l.strip()]
+    if tags:
+        out['installed'] = True
+        out['image'] = 'stilldeadcode/radiance'
+        out['version'] = tags[0]
+    # containers (running or stopped)
+    rc, txt = _run(['docker', 'ps', '-a', '--filter', 'name=radiance-', '--format', '{{.Names}}\t{{.Status}}'], timeout=10)
+    lines = [l for l in (txt.strip().splitlines() or []) if l.strip()]
+    for line in lines:
+        name, status = (line.split('\t') + [''])[:2]
+        out['containers'].append({'name': name, 'running': 'Up' in status, 'status': status.strip()})
+    if out['installed']:
+        out['detail'] = f"image {out['version']}"
+    else:
+        out['detail'] = 'not installed'
+    return out
+
+
 def detect_hermes():
     """Hermes Agent: installed? version? webapp enabled? webapp reachable?"""
     out = {'installed': False, 'version': None, 'webapp_enabled': None, 'webapp_reachable': False, 'detail': ''}
@@ -851,6 +876,113 @@ def start_strata_download_job(params):
     t = threading.Thread(target=_job_worker, args=(job_id, log_file, cmd), daemon=True)
     t.start()
     return job_id, None
+
+
+# Radiance model catalog (for the card's model download selector).
+# Each entry: display name, HF repo, .rad filename, size, and the tp setting.
+RADIANCE_MODELS = {
+    'Qwen3.8-Flash-Next': {
+        'repo': 'StillDeadcode/qwen3.8-next-flash-iqr-v4',
+        'file': 'qwen3.8-next-flash-iqr-v4.rad',
+        'size': '113 GiB',
+        'tp': 2,
+        'kind': 'llm',
+    },
+    'Qwen3.8-27B IQ8R': {
+        'repo': 'StillDeadcode/qwen3.8-27b-iq8r-dflash',
+        'file': 'qwen3.8-27b-iq8r-dflash.rad',
+        'size': '~50 GiB',
+        'tp': 2,
+        'kind': 'llm',
+    },
+    'MiniCPM5-2B IQ8R': {
+        'repo': 'StillDeadcode/minicpm5-2b-iq8r',
+        'file': 'minicpm5-2b-iq8r.rad',
+        'size': '~5 GiB',
+        'tp': 1,
+        'kind': 'llm',
+    },
+    'Qwen-Image 2.1 IQ8R': {
+        'repo': 'StillDeadcode/radiance-qwen-image-2.1-iq8r',
+        'file': 'qwen-image-2.1-iq8r.rad',
+        'size': '16 GiB',
+        'tp': 2,
+        'kind': 'image',
+    },
+    'LTX-2.5 distilled IQ8R': {
+        'repo': 'StillDeadcode/radiance-ltx-2.5-distilled-iq8r',
+        'file': 'ltx-2.5-distilled-iq8r.rad',
+        'size': '37 GiB',
+        'tp': 1,
+        'kind': 'video',
+    },
+    'Inkling 2 Mini': {
+        'repo': 'StillDeadcode/inkling2-mini',
+        'file': 'inkling2-mini.rad',
+        'size': '17.6 GiB',
+        'tp': 1,
+        'kind': 'llm',
+    },
+}
+
+
+def start_radiance_job(params):
+    """Start a Radiance install job (pull the Docker image). Returns (job_id, error)."""
+    with JOBS_LOCK:
+        active = _ACTIVE.get('radiance')
+        if active and JOBS.get(active, {}).get('status') == 'running':
+            return None, f'radiance install already running (job {active})'
+        ts = int(time.time())
+        job_id = f'radiance-{ts}'
+        log_file = LOG_DIR / f'radiance_{ts}.log'
+        JOBS[job_id] = {
+            'kind': 'radiance',
+            'status': 'running',
+            'log_file': str(log_file),
+            'started_at': datetime.now().isoformat(),
+        }
+        _ACTIVE['radiance'] = job_id
+    LOG_DIR.mkdir(exist_ok=True)
+    cmd = ['bash', str(SCRIPTS_DIR / 'install_radiance.sh')]
+    t = threading.Thread(target=_job_worker, args=(job_id, log_file, cmd), daemon=True)
+    t.start()
+    return job_id, None
+
+
+def start_radiance_download_job(params):
+    """Download a Radiance model (.rad file) from Hugging Face. Body: {model: display name}.
+    Returns (job_id, error)."""
+    model_name = params.get('model', '')
+    if model_name not in RADIANCE_MODELS:
+        return None, f'Unknown model: {model_name}'
+    with JOBS_LOCK:
+        active = _ACTIVE.get('radiance_download')
+        if active and JOBS.get(active, {}).get('status') == 'running':
+            return None, f'radiance download already running (job {active})'
+        ts = int(time.time())
+        job_id = f'radiance_dl-{ts}'
+        log_file = LOG_DIR / f'radiance_dl_{ts}.log'
+        JOBS[job_id] = {
+            'kind': 'radiance_download',
+            'status': 'running',
+            'log_file': str(log_file),
+            'started_at': datetime.now().isoformat(),
+        }
+        _ACTIVE['radiance_download'] = job_id
+    LOG_DIR.mkdir(exist_ok=True)
+    cmd = ['bash', str(SCRIPTS_DIR / 'install_radiance.sh'), '--download', model_name]
+    t = threading.Thread(target=_job_worker, args=(job_id, log_file, cmd), daemon=True)
+    t.start()
+    return job_id, None
+
+
+def uninstall_radiance():
+    """Uninstall Radiance: remove all radiance-* containers."""
+    containers = _run(['docker', 'ps', '-a', '--filter', 'name=radiance-', '--format', '{{.Names}}'], timeout=10)
+    names = [l for l in (containers[1].strip().splitlines() or []) if l.strip()]
+    for name in names:
+        _run(['docker', 'rm', '-f', name], timeout=30)
+    return names
 
 
 def start_uninstall_job(kind, params):

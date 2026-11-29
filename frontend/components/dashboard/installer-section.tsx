@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { toast } from 'sonner';
 import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
-import { Cpu, Bot, Download, RefreshCw, ExternalLink, CheckCircle2, AlertCircle, Trash2, XCircle, Image as ImageIcon, Sparkles, Brain, ChevronDown, Search } from 'lucide-react';
+import { Cpu, Bot, Download, RefreshCw, ExternalLink, CheckCircle2, AlertCircle, Trash2, XCircle, Image as ImageIcon, Sparkles, Brain, ChevronDown, Search, Zap } from 'lucide-react';
 
 interface InstallerStatus {
   system: {
@@ -29,6 +29,13 @@ interface InstallerStatus {
     version: string | null;
     cli: boolean;
     cli_version?: string | null;
+    detail: string;
+    containers: { name: string; running: boolean; status: string }[];
+  };
+  radiance: {
+    installed: boolean;
+    image: string | null;
+    version: string | null;
     detail: string;
     containers: { name: string; running: boolean; status: string }[];
   };
@@ -172,6 +179,15 @@ export function InstallerSection() {
         }
       })
       .catch(() => {});
+    fetch(getApiUrl('/api/installer/radiance/models'))
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.success && Array.isArray(d.models)) {
+          setRadianceModels(d.models);
+          setRadianceModel((cur) => cur || d.models[0]?.name || '');
+        }
+      })
+      .catch(() => {});
   }, []);
   // Model downloaders (vLLM + LM Studio)
   const [vllmModels, setVllmModels] = useState<{ slug: string; name: string; size: string; vram?: number | null; downloaded?: boolean; download_pct?: number }[]>([]);
@@ -181,8 +197,12 @@ export function InstallerSection() {
   const [lmstudioModel, setLmstudioModel] = useState('');
   const [vllmModelDownloading, setVllmModelDownloading] = useState(false);
   const [lmstudioModelDownloading, setLmstudioModelDownloading] = useState(false);
-  const [uninstalling, setUninstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'strata'>(null);
+  const [uninstalling, setUninstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'strata' | 'radiance'>(null);
   const [updating, setUpdating] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'strata'>(null);
+  const [radianceInstalling, setRadianceInstalling] = useState(false);
+  const [radianceDownloading, setRadianceDownloading] = useState(false);
+  const [radianceModels, setRadianceModels] = useState<{ name: string; repo: string; file: string; size: string; tp: number; kind: string }[]>([]);
+  const [radianceModel, setRadianceModel] = useState('');
   const [removeVenv, setRemoveVenv] = useState(false);
   const [removeCheckout, setRemoveCheckout] = useState(false);
   const [removeWorkspace, setRemoveWorkspace] = useState(false);
@@ -591,6 +611,75 @@ export function InstallerSection() {
     }
   }, [strataCheck, t]);
 
+  // Radiance: install (pull Docker image), download model, uninstall.
+  const startRadiance = useCallback(async () => {
+    setRadianceInstalling(true);
+    try {
+      const res = await fetch(getApiUrl('/api/installer/radiance'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const data: { success: boolean; job?: string; message?: string } = await res.json();
+      if (data.success && data.job) {
+        setLogJobType('install');
+        setLogJob(data.job);
+        setLogText('');
+        setLogStatus('running');
+      } else {
+        toast.error(data.message || t('inst.startFailed'));
+        setRadianceInstalling(false);
+      }
+    } catch (e: any) {
+      toast.error(t('inst.startFailed', { msg: e?.message || String(e) }));
+      setRadianceInstalling(false);
+    }
+  }, [t]);
+
+  const startRadianceDownload = useCallback(async () => {
+    if (!radianceModel) return;
+    setRadianceDownloading(true);
+    try {
+      const res = await fetch(getApiUrl('/api/installer/radiance/download'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: radianceModel }),
+      });
+      const data: { success: boolean; job?: string; message?: string } = await res.json();
+      if (data.success && data.job) {
+        setLogJobType('install');
+        setLogJob(data.job);
+        setLogText('');
+        setLogStatus('running');
+      } else {
+        toast.error(data.message || t('inst.startFailed'));
+        setRadianceDownloading(false);
+      }
+    } catch (e: any) {
+      toast.error(t('inst.startFailed', { msg: e?.message || String(e) }));
+      setRadianceDownloading(false);
+    }
+  }, [radianceModel, t]);
+
+  const startRadianceUninstall = useCallback(async () => {
+    setUninstalling('radiance');
+    try {
+      const res = await fetch(getApiUrl('/api/installer/radiance/uninstall'), {
+        method: 'POST',
+      });
+      const data: { success: boolean; message?: string } = await res.json();
+      if (data.success) {
+        toast.success(data.message || 'Radiance uninstalled');
+      } else {
+        toast.error(data.message || t('inst.uninstallFailed'));
+      }
+    } catch (e: any) {
+      toast.error(t('inst.uninstallFailed', { msg: e?.message || String(e) }));
+    } finally {
+      setUninstalling(null);
+    }
+  }, [t]);
+
   // Check for newer Paiton upstream (new commits on the paiton-vllm-plugin repo
   // vs the local checkout the install scripts use), then show the dialog.
   const checkPaitonUpdate = useCallback(async () => {
@@ -732,6 +821,7 @@ export function InstallerSection() {
   const docker = status?.docker;
   const paitonDocker = status?.paiton_docker;
   const strata = status?.strata;
+  const radiance = status?.radiance;
   const vllm = status?.vllm;
   const qwenStatus = status?.qwen;
   const hermes = status?.hermes;
@@ -1283,6 +1373,88 @@ export function InstallerSection() {
               >
                 <Download className={`h-3 w-3 mr-1 ${strataDownloading ? 'animate-pulse' : ''}`} />
                 {strataDownloading ? t('inst.strataDownloading') : t('inst.download')}
+              </Button>
+            </div>
+          </div>
+        </CollapsibleCard>
+
+        {/* Radiance — AMD multi-GPU inference engine (Docker) */}
+        <CollapsibleCard
+          icon={<Zap className="h-4 w-4 text-primary" />}
+          title="Radiance (AMD multi-GPU)"
+          headerRight={siteLink('https://codeberg.org/StillDeadcode/radiance')}
+          statusBadges={
+            <>
+              {radiance?.installed ? (
+                <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                  <CheckCircle2 className="mr-1 h-3 w-3" />
+                  {t('inst.installed')}
+                </Badge>
+              ) : (
+                <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+              )}
+              {docker && !docker.installed && (
+                <Badge variant="destructive">
+                  <AlertCircle className="mr-1 h-3 w-3" />
+                  {t('inst.paitonNoDocker')}
+                </Badge>
+              )}
+            </>
+          }
+          expanded={expanded.has('radiance')}
+          onToggle={() => toggleCard('radiance')}
+        >
+          <CardDescription>
+            Modular inference engine for AMD GPUs (C++/HIP). Tensor parallelism across multiple cards,
+            OpenAI-compatible API, image/video/audio generation. Kernels for RDNA4 (gfx1201), RDNA3, and Strix Halo.
+          </CardDescription>
+          <div className="flex items-center gap-2 flex-wrap">
+            {radiance?.installed && (
+              <Badge variant="secondary">image {radiance.version}</Badge>
+            )}
+            {radiance?.detail && (
+              <span className="text-xs text-muted-foreground font-mono truncate">{radiance.detail}</span>
+            )}
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <Button
+              onClick={startRadiance}
+              disabled={radianceInstalling || installing !== null || uninstalling !== null || !docker?.installed || !docker?.running}
+            >
+              <Download className="h-3 w-3 mr-1" />
+              {radianceInstalling ? 'Installing…' : 'Install'}
+            </Button>
+            {radiance?.installed && (
+              <Button variant="destructive" onClick={startRadianceUninstall} disabled={uninstalling !== null || radianceInstalling || installing !== null}>
+                <Trash2 className="h-3 w-3 mr-1" />
+                {uninstalling === 'radiance' ? 'Uninstalling…' : 'Uninstall'}
+              </Button>
+            )}
+          </div>
+          {/* Model downloader (Radiance) */}
+          <div className="space-y-2">
+            <label className="text-xs font-medium text-muted-foreground">Model</label>
+            <div className="flex items-center gap-2 flex-wrap">
+              {radianceModels.length > 0 && (
+                <select
+                  value={radianceModel}
+                  onChange={(e) => setRadianceModel(e.target.value)}
+                  className="w-[380px] rounded-md border border-input bg-transparent px-3 py-1.5 text-sm shadow-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  {radianceModels.map((m) => (
+                    <option key={m.name} value={m.name}>
+                      {m.name} — {m.size} · tp{m.tp} ({m.kind})
+                    </option>
+                  ))}
+                </select>
+              )}
+              <Button
+                variant="outline"
+                onClick={startRadianceDownload}
+                disabled={radianceDownloading || radianceInstalling || installing !== null || uninstalling !== null || !docker?.installed || !docker?.running || !radianceModel}
+              >
+                <Download className={`h-3 w-3 mr-1 ${radianceDownloading ? 'animate-pulse' : ''}`} />
+                {radianceDownloading ? 'Downloading…' : 'Download'}
               </Button>
             </div>
           </div>

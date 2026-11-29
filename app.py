@@ -2250,6 +2250,7 @@ def get_installer_status():
         'qwen': installer.detect_qwen(venv),
         'paiton_docker': installer.detect_paiton_docker(),
         'strata': installer.detect_strata(),
+        'radiance': installer.detect_radiance(),
         'hermes': installer.detect_hermes(),
         'comfyui': installer.detect_comfyui(comfy_dir),
         'lmstudio': installer.detect_lmstudio(),
@@ -2385,6 +2386,52 @@ def install_paiton():
     if err:
         return jsonify({'success': False, 'message': err}), 409
     return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
+
+
+@app.route('/api/installer/radiance', methods=['POST'])
+def install_radiance():
+    """Install Radiance: pull the Docker image + create the models directory.
+    AMD ROCm only.
+    """
+    body = request.get_json(silent=True) or {}
+    job_id, err = installer.start_radiance_job(body)
+    if err:
+        return jsonify({'success': False, 'message': err}), 409
+    return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
+
+
+@app.route('/api/installer/radiance/models', methods=['GET'])
+def radiance_models():
+    """The Radiance model catalog (for the card's model download selector)."""
+    from installer import RADIANCE_MODELS
+    models = []
+    for name, cfg in RADIANCE_MODELS.items():
+        models.append({
+            'name': name,
+            'repo': cfg['repo'],
+            'file': cfg['file'],
+            'size': cfg['size'],
+            'tp': cfg['tp'],
+            'kind': cfg['kind'],
+        })
+    return jsonify({'success': True, 'models': models})
+
+
+@app.route('/api/installer/radiance/download', methods=['POST'])
+def download_radiance_model():
+    """Download a Radiance model (.rad file) from Hugging Face. Body: {model: display name}."""
+    body = request.get_json(silent=True) or {}
+    job_id, err = installer.start_radiance_download_job(body)
+    if err:
+        return jsonify({'success': False, 'message': err}), 409
+    return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
+
+
+@app.route('/api/installer/radiance/uninstall', methods=['POST'])
+def uninstall_radiance_endpoint():
+    """Uninstall Radiance: remove all radiance-* containers."""
+    names = installer.uninstall_radiance()
+    return jsonify({'success': True, 'message': f'Removed {len(names)} container(s)', 'containers': names})
 
 
 @app.route('/api/installer/paiton-download', methods=['POST'])
