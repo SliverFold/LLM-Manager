@@ -30,7 +30,7 @@ generation throughput, and the one-click installers:
 **The Hermes web UI** — the agent workspace the manager's chat buttons open
 (sessions, cron jobs, profiles, and the model chat):
 
-<a href="docs/screenshots/hermes/1.png" target="_blank"><img src="docs/screenshots/hermes/1.png" alt="Hermes web UI" width="100%"></a>
+<img src="docs/screenshots/hermes-slideshow.gif" alt="Hermes web UI — auto-advancing slideshow">
 
 **Browse every shot with the arrows** — the interactive gallery on the
 [GitHub Pages front page](https://sliverfold.github.io/LLM-Manager/):
@@ -45,6 +45,7 @@ manifest and the README slideshow, then commit everything:
 ```bash
 python scripts/screenshot-manifest.py
 python scripts/make-slideshow-gif.py llm-manager
+python scripts/make-slideshow-gif.py hermes
 ```
 
 ---

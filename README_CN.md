@@ -27,7 +27,7 @@
 
 **Hermes 网页界面** —— 管理器聊天按钮打开的 agent 工作区（会话、定时任务、配置文件和模型聊天）：
 
-<a href="docs/screenshots/hermes/1.png" target="_blank"><img src="docs/screenshots/hermes/1.png" alt="Hermes 网页界面" width="100%"></a>
+<img src="docs/screenshots/hermes-slideshow.gif" alt="Hermes 网页界面 — 自动轮播">
 
 **用箭头浏览所有截图** —— [GitHub Pages 主页](https://sliverfold.github.io/LLM-Manager/) 上的交互式画廊：
 
@@ -40,6 +40,7 @@
 ```bash
 python scripts/screenshot-manifest.py
 python scripts/make-slideshow-gif.py llm-manager
+python scripts/make-slideshow-gif.py hermes
 ```
 
 ---
