@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # vllm-model-manager: start the small brain (Qwen3-14B NVFP4, 9070, port 8001).
-# Coexists with the big brain (R9700, port 8000) — separate GPUs, no port conflict.
+# Coexists with the main model (R9700, port 8000) — separate GPUs, no port conflict.
 #
 # Warm start: if a stopped `qwen-small` container exists with the SAME image + command,
 # we `docker start` it — the in-container torch.compile cache survives, saving ~45s.

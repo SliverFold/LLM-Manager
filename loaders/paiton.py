@@ -27,7 +27,7 @@ def _repo():
 #   type 'env':   launcher reads PAITON_* env vars for port/container (serve-docker.sh).
 PAITON_MODELS = {
     'Qwen3.8 27B (big brain)': {
-        'slug': 'qwen38',
+        'slug': 'qwen38-w3a4',
         'dir': 'Qwen3.8-MXFP4-DFlash2',
         'launcher': 'run-3bit.sh',
         'type': 'flags',
@@ -38,6 +38,11 @@ PAITON_MODELS = {
             'PAITON_W3ROT_DIR': 'model-cache/qwen38-w3rot-int3',
             'PAITON_CACHE_DIR': 'runtime-cache/qwen38-rocm10-20261107',
         },
+        # The long-context profile: 3-bit W3A4 weights, --mode long --vision
+        # (245,000-token window, measured KV budget with the vision encoder
+        # loaded), thinking on, and the 0.97 GPU memory reservation.
+        'extra_flags': ('--mode long --vision --thinking on '
+                        '--gpu-memory-utilization 0.97 --kv-cache-memory-bytes 9256000000'),
     },
     'Qwen3.8 27B (MXFP4)': {
         'slug': 'qwen38-mxfp4',
@@ -168,6 +173,9 @@ class PaitonLoader(Loader):
             extra_flags = ''
             if kv_cache and kv_cache != 'auto':
                 extra_flags += f' --kv-cache {kv_cache}'
+            # Per-model launcher flags (e.g. the big brain's long-context
+            # profile: --mode long --vision --thinking on, memory reservation).
+            extra_flags += ' ' + (cfg.get('extra_flags') or '').strip()
             start = f"""#!/usr/bin/env bash
 set -euo pipefail
 ROOT="{repo}"

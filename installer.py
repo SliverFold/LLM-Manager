@@ -147,7 +147,7 @@ def detect_qwen(venv=None):
 
 
 def detect_docker():
-    """Is Docker installed and is the daemon reachable? (Prerequisite for the Paiton big-brain install.)"""
+    """Is Docker installed and is the daemon reachable? (Prerequisite for the Paiton install.)"""
     out = {'installed': False, 'running': False, 'detail': ''}
     if not shutil.which('docker'):
         out['detail'] = 'docker not found'
@@ -170,8 +170,10 @@ def detect_paiton_docker():
     if not shutil.which('docker'):
         out['detail'] = 'docker not found'
         return out
-    # List all paiton-* containers (running or stopped).
-    rc, txt = _run(['docker', 'ps', '-a', '--filter', 'name=paiton-', '--format', '{{.Names}}\t{{.Image}}\t{{.Status}}'], timeout=10)
+    # List all paiton* containers (running or stopped). The container name is
+    # paiton_<slug> (underscore), so the filter must match "paiton" without the
+    # trailing hyphen — "paiton-" would never match "paiton_qwen38...".
+    rc, txt = _run(['docker', 'ps', '-a', '--filter', 'name=paiton', '--format', '{{.Names}}\t{{.Image}}\t{{.Status}}'], timeout=10)
     lines = [l for l in (txt.strip().splitlines() or []) if l.strip()]
     if lines:
         out['installed'] = True

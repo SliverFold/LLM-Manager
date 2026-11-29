@@ -51,7 +51,9 @@ function ParamField({ field, value, onChange }: {
       <div className="space-y-2">
         <div className="flex justify-between">
           <label className="text-sm font-medium">{field.label}</label>
-          <span className="text-sm text-muted-foreground">{value}</span>
+          <span className="text-sm text-muted-foreground">
+            {field.percent ? `${Math.round(Number(value) * 100)}%` : value}
+          </span>
         </div>
         <input
           type="range"

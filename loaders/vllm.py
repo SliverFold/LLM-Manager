@@ -10,7 +10,7 @@ class VllmLoader(Loader):
     requires_model = True
     param_schema = [
         {'name': 'tensor_parallel_size', 'label': 'Tensor Parallel Size', 'type': 'int', 'default': 1, 'min': 1, 'max': 16},
-        {'name': 'gpu_memory_utilization', 'label': 'GPU VRAM utilization', 'type': 'float', 'default': 0.9, 'min': 0.1, 'max': 1.0, 'step': 0.05},
+        {'name': 'gpu_memory_utilization', 'label': 'GPU VRAM utilization', 'type': 'float', 'default': 0.9, 'min': 0.1, 'max': 0.97, 'step': 0.01, 'percent': True},
         {'name': 'max_model_len', 'label': 'Max Context Length (tokens)', 'type': 'int', 'default': 102400, 'min': 256, 'max': 262144},
         {'name': 'kv_cache', 'label': 'KV Cache Type', 'type': 'select', 'default': 'auto', 'options': ['auto', 'fp8', 'bf16', 'fp16']},
         {'name': 'kv_cache_memory_bytes', 'label': 'KV Cache Memory (bytes)', 'type': 'int', 'default': 0, 'min': 0, 'max': 10737418240},

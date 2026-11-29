@@ -414,6 +414,38 @@ def save_service_config(service_key):
 
     return jsonify({'success': True, 'message': 'Configuration saved'})
 
+@app.route('/api/service/<service_key>/vram', methods=['POST'])
+def set_service_vram(service_key):
+    """Set a service's GPU VRAM utilization (0-100%).
+
+    Merges into the service's default_params (does not reset other fields).
+    The value is capped at 97% (0.97) to leave room for OS/driver overhead.
+    """
+    if service_key not in SERVICES:
+        return jsonify({'success': False, 'message': 'Service not found'}), 404
+
+    data = request.get_json(silent=True) or {}
+    pct = data.get('vram_pct')
+    if pct is None:
+        return jsonify({'success': False, 'message': 'vram_pct is required'}), 400
+    try:
+        pct = float(pct)
+    except (ValueError, TypeError):
+        return jsonify({'success': False, 'message': 'vram_pct must be a number'}), 400
+    if not (0 <= pct <= 100):
+        return jsonify({'success': False, 'message': 'vram_pct out of range (0-100)'}), 400
+
+    # Cap at 97% (0.97) to leave room for OS/driver overhead
+    gmu = min(pct / 100.0, 0.97)
+
+    # Merge into the service's default_params (don't reset other fields)
+    default_params = SERVICES[service_key].get('default_params', {}) or {}
+    default_params['gpu_memory_utilization'] = gmu
+    SERVICES[service_key]['default_params'] = default_params
+    save_services_config()
+
+    return jsonify({'success': True, 'message': 'VRAM utilization set', 'vram_pct': gmu * 100})
+
 @app.route('/api/service/<service_key>/start', methods=['POST'])
 def start_service(service_key):
     """Start a service (supports dynamic parameters)"""
@@ -447,8 +479,8 @@ def start_service(service_key):
         return jsonify({'success': False, 'message': 'tensor_parallel_size out of range (1-16)'}), 400
 
     gpu_memory_utilization = float(data.get('gpuUtil', data.get('gpu_memory_utilization', default_params.get('gpu_memory_utilization', 0.9))))
-    if not (0.1 <= gpu_memory_utilization <= 1.0):
-        return jsonify({'success': False, 'message': 'gpu_memory_utilization out of range (0.1-1.0)'}), 400
+    if not (0.1 <= gpu_memory_utilization <= 0.97):
+        return jsonify({'success': False, 'message': 'gpu_memory_utilization out of range (0.1-0.97)'}), 400
 
     max_model_len = int(data.get('maxModelLen', data.get('max_model_len', default_params.get('max_model_len', 102400))))
     if not (256 <= max_model_len <= 262144):
@@ -563,7 +595,7 @@ echo "Starting service, log: {log_file}"
         # Any loader: make the start dialog's parameter choices (KV cache
         # quantization, context, ...) take effect by regenerating the start
         # script with the dialog's values (build_service bakes the flags in).
-        # Services without a model field (the hand-written big brain) fall
+        # Services without a model field (the hand-written Paiton service) fall
         # through to the plain start-script path.
         if service.get('model'):
             loader = get_loader(service.get('loader') or 'vllm')
@@ -724,7 +756,7 @@ def stop_all():
 @app.route('/api/hermes/switch', methods=['POST'])
 def switch_hermes_port():
     """Switch Hermes to point at a specific vLLM port (so the user can keep
-    talking to the agent while the big brain is stopped for a dual-card cutover).
+    talking to the agent while the Paiton service is stopped for a dual-card cutover).
     
     Example: POST /api/hermes/switch {"port": 8002}
     """

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # vllm-model-manager: uninstall vLLM from a venv (optionally remove the venv).
 #
-# Safe: only touches the given venv. The big brain (paiton vLLM on :8000) is
+# Safe: only touches the given venv. The main model (paiton vLLM on :8000) is
 # a separate system install (/usr/local/bin/paiton-qwen38) and is NOT affected.
 #
 # Usage: uninstall_vllm.sh <venv> [remove_venv=true|false]

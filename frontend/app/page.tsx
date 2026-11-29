@@ -133,7 +133,13 @@ export default function DashboardPage() {
   }
 
   const serviceKeys = services ? Object.keys(services) : [];
-  const selectedService = services?.[selectedKey];
+  // Fallback: if the current selection is not a key in the services map
+  // (e.g. a service was added with a key other than 'big', or the config
+  // was regenerated), auto-select the first available service. Without this,
+  // the whole card section (including the service selector) renders nothing.
+  const effectiveKey =
+    services && services[selectedKey] ? selectedKey : (serviceKeys[0] ?? '');
+  const selectedService = services?.[effectiveKey];
 
   return (
     <div className="min-h-screen bg-background flex">
@@ -194,7 +200,7 @@ export default function DashboardPage() {
                   <label className="text-sm font-medium text-muted-foreground">{t('page.serviceLabel')}</label>
                   <div className="relative">
                     <select
-                      value={selectedKey}
+                      value={effectiveKey}
                       onChange={(e) => setSelectedKey(e.target.value)}
                       className="flex h-10 w-72 rounded-md border border-input bg-background px-3 py-2 pr-8 text-sm font-medium appearance-none cursor-pointer"
                     >
@@ -212,7 +218,7 @@ export default function DashboardPage() {
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
                   <div className="flex flex-col gap-6">
                     <ServiceDetail
-                      serviceKey={selectedKey}
+                      serviceKey={effectiveKey}
                       service={selectedService}
                       availableGpus={gpus || []}
                       onViewLogs={handleViewLogs}
@@ -221,11 +227,15 @@ export default function DashboardPage() {
                     <ComfyUIStats onViewLogs={handleViewComfyuiLogs} />
                   </div>
                   <ThroughputChart
-                    serviceKey={selectedKey}
+                    serviceKey={effectiveKey}
                     isRunning={selectedService.status === 'running'}
                   />
                 </div>
               </>
+            ) : services && serviceKeys.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">
+                {t('page.noServices')}
+              </div>
             ) : null}
           </section>
 

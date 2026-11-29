@@ -63,7 +63,9 @@ function ParamField({ field, value, onChange }: {
       <div className="space-y-2">
         <div className="flex justify-between">
           <label className="text-sm font-medium">{field.label}</label>
-          <span className="text-sm text-muted-foreground">{value}</span>
+          <span className="text-sm text-muted-foreground">
+            {field.percent ? `${Math.round(Number(value) * 100)}%` : value}
+          </span>
         </div>
         <input
           type="range"
@@ -103,15 +105,18 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   const [hermesCtxLoading, setHermesCtxLoading] = useState(false);
   const isRunning = service.status === 'running';
 
-  // Load the current Hermes context pin on mount
+  // Load the service's current VRAM utilization on mount
   useEffect(() => {
     (async () => {
       try {
-        const res = await fetch(getApiUrl('/api/hermes/context'));
-        const data: { success: boolean; context_length?: number } = await res.json();
-        if (data.success) setHermesContext(data.context_length ?? null);
+        const res = await fetch(getApiUrl(`/api/service/${serviceKey}/config`));
+        const data: { success: boolean; config?: { gpu_memory_utilization?: number } } = await res.json();
+        if (data.success && data.config) {
+          const gmu = data.config.gpu_memory_utilization ?? 0.9;
+          setHermesContext(Math.round(gmu * 100));
+        }
       } catch (e) {
-        console.error('Failed to load Hermes context', e);
+        console.error('Failed to load VRAM utilization', e);
       }
     })();
   }, []);
@@ -120,20 +125,20 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     if (hermesContext === null) return;
     setHermesCtxLoading(true);
     try {
-      const res = await fetch(getApiUrl('/api/hermes/context'), {
+      const res = await fetch(getApiUrl(`/api/service/${serviceKey}/vram`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ context_length: hermesContext }),
+        body: JSON.stringify({ vram_pct: hermesContext }),
       });
-      const data: { success: boolean; message?: string; context_length?: number } = await res.json();
+      const data: { success: boolean; message?: string; vram_pct?: number } = await res.json();
       if (data.success) {
-        toast.success(data.message || 'Hermes context updated');
-        setHermesContext(data.context_length ?? hermesContext);
+        toast.success(data.message || 'VRAM utilization updated');
+        setHermesContext(data.vram_pct ?? hermesContext);
       } else {
-        toast.error(data.message || 'Failed to set Hermes context');
+        toast.error(data.message || 'Failed to set VRAM utilization');
       }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Failed to set Hermes context');
+      toast.error(e instanceof Error ? e.message : 'Failed to set VRAM utilization');
     } finally {
       setHermesCtxLoading(false);
     }
@@ -357,11 +362,11 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
 
         <div className="pt-2 border-t border-border/50">
           <div className="flex items-center gap-2">
-            <label className="text-sm font-medium">Hermes Context</label>
+            <label className="text-sm font-medium">% of total VRAM to use for Model + Context</label>
             <input
               type="number"
               min={0}
-              max={262144}
+              max={100}
               value={hermesContext ?? ''}
               onChange={(e) => setHermesContext(parseInt(e.target.value) || 0)}
               className="flex h-9 w-28 rounded-md border border-input bg-transparent px-3 py-1 text-sm font-mono"
@@ -376,7 +381,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             </Button>
           </div>
           <p className="text-xs text-muted-foreground mt-1">
-            Forces a specific Hermes context window (tokens). 0 = auto-detect from the model server.
+            Sets the service's GPU VRAM utilization. Capped at 97% to leave room for OS/driver overhead.
           </p>
         </div>
       </CardContent>

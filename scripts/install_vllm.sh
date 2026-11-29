@@ -295,7 +295,7 @@ fi
 #     MCP client, code interpreter, RAG, Gradio GUI.
 #   - qwen-code   (npm, global): terminal coding agent (Claude Code-style).
 # Also writes ~/.qwen/settings.json pointing Qwen Code at the local vLLM
-# endpoint (default: the big brain on :8000) — never overwrites an existing
+# endpoint (default: the main model on :8000) — never overwrites an existing
 # settings file.
 if [ "$QWENTOOLS" = "true" ]; then
   log "Installing Qwen tools (qwen-agent + qwen-code)… (may take a while)"

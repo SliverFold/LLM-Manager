@@ -100,6 +100,7 @@ export interface ParamSchemaField {
   max?: number;
   step?: number;
   options?: string[];
+  percent?: boolean;
 }
 
 export interface LoaderInfo {
