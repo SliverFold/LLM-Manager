@@ -1181,6 +1181,9 @@ export function InstallerSection() {
           headerRight={siteLink('https://github.com/niko1221/strata')}
           statusBadges={
             <>
+              <Badge className="bg-amber-500/15 text-amber-600 dark:text-amber-400" title={t('experimental.strata')}>
+                {t('experimental')}
+              </Badge>
               {strata?.installed ? (
                 <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
                   <CheckCircle2 className="mr-1 h-3 w-3" />

@@ -299,6 +299,9 @@ const en: Record<string, string> = {
   'welcome.hermesInstalledDesc': 'The chat buttons are ready. Click the chat icon next to any service to start talking to its model.',
   'welcome.hermesUnknown': 'The chat buttons open a Hermes chat bound to each service model. If Hermes is not installed, install it from the Hermes card in the installer section.',
   'welcome.gotIt': 'Got it',
+  'experimental': 'Experimental',
+  'experimental.strata': 'Strata is experimental — not all features work perfectly yet.',
+  'experimental.multiGpu': 'Multi-GPU (tensor parallelism) is experimental — may not work on all hardware.',
 };
 
 const zh: Record<string, string> = {

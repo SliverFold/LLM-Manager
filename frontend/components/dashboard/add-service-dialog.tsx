@@ -323,7 +323,14 @@ export function AddServiceDialog({ open, onOpenChange, gpus = [], onGenerated }:
 
           {/* GPU selection */}
           <div className="space-y-2">
-            <label className="text-sm font-medium">{t('asd.gpuSelection')}</label>
+            <label className="text-sm font-medium flex items-center gap-2">
+              {t('asd.gpuSelection')}
+              {selectedGpus.length > 1 && (
+                <span className="text-xs text-amber-600 dark:text-amber-400 font-normal" title={t('experimental.multiGpu')}>
+                  ({t('experimental')})
+                </span>
+              )}
+            </label>
             <div className="grid grid-cols-2 gap-2 p-3 border rounded-md">
               {gpus.map((gpu) => (
                 <div key={gpu.index} className="flex items-center space-x-2">
