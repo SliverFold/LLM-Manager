@@ -1,7 +1,22 @@
-"""vLLM loader — direct `vllm serve` or docker images (ROCm/CUDA)."""
+"""vLLM loader — direct `vllm serve` or docker images (CUDA/ROCm).
+
+Multi-GPU (tensor parallel > 1) notes per vendor:
+  nvidia : works out of the box — `--tensor-parallel-size N` with the GPUs
+           selected in the dialog.
+  amd    : needs `NCCL_P2P_DISABLE=1` (no PCIe atomics / no P2P on some AMD
+           topologies — RCCL falls back to the SHM transport). On topologies
+           where stock RCCL still fails at init, pick a no-hostcall RCCL
+           docker image in the 'Docker image' select (the dialog lists the
+           images installed on this machine).
+"""
 import os
 import shutil
 from .base import Loader, _run, expand, load_platform_config, scan_hf_cache, write_scripts, which
+
+
+def _is_amd_system():
+    """True if this machine has ROCm (AMD GPUs)."""
+    return bool(which('rocm-smi')) or os.path.isdir('/opt/rocm')
 
 
 class VllmLoader(Loader):
@@ -9,9 +24,10 @@ class VllmLoader(Loader):
     name = 'vLLM'
     requires_model = True
     param_schema = [
+        {'name': 'vendor', 'label': 'GPU vendor', 'type': 'select', 'default': 'auto',
+         'options': ['auto', 'nvidia', 'amd']},
         {'name': 'tensor_parallel_size', 'label': 'Tensor Parallel Size', 'type': 'int', 'default': 1, 'min': 1, 'max': 16},
         {'name': 'gpu_memory_utilization', 'label': 'GPU VRAM utilization', 'type': 'float', 'default': 0.9, 'min': 0.1, 'max': 0.97, 'step': 0.01, 'percent': True},
-        {'name': 'max_model_len', 'label': 'Max Context Length (tokens)', 'type': 'int', 'default': 102400, 'min': 256, 'max': 262144},
         {'name': 'kv_cache', 'label': 'KV Cache Type', 'type': 'select', 'default': 'auto', 'options': ['auto', 'fp8', 'bf16', 'fp16']},
         {'name': 'dtype', 'label': 'Data type', 'type': 'select', 'default': 'auto', 'options': ['auto', 'float16', 'bfloat16', 'float32']},
         {'name': 'image', 'label': 'Docker image (if no vllm binary)', 'type': 'select', 'default': '', 'options': []},
@@ -19,16 +35,18 @@ class VllmLoader(Loader):
 
     def detect(self):
         binary = which('vllm')
+        images = self._docker_images()
         if binary:
             r = _run(['vllm', '--version'], timeout=15)
             version = r.stdout.strip().splitlines()[-1] if r and r.stdout else None
-            return {'installed': True, 'version': version, 'detail': f'binary: {binary}'}
-        # docker images
-        r = _run(['docker', 'images', '--format', '{{.Repository}}:{{.Tag}}'], timeout=15)
-        images = [l for l in (r.stdout or '').splitlines() if 'vllm' in l.lower()] if r else []
+            return {'installed': True, 'version': version, 'detail': f'binary: {binary}', 'images': images}
         if images:
-            return {'installed': True, 'version': None, 'detail': f'{len(images)} docker image(s): {images[0]}'}
-        return {'installed': False, 'version': None, 'detail': 'no vllm binary or docker image'}
+            return {'installed': True, 'version': None, 'detail': f'{len(images)} docker image(s): {images[0]}', 'images': images}
+        return {'installed': False, 'version': None, 'detail': 'no vllm binary or docker image', 'images': []}
+
+    def _docker_images(self):
+        r = _run(['docker', 'images', '--format', '{{.Repository}}:{{.Tag}}'], timeout=15)
+        return [l for l in (r.stdout or '').splitlines() if 'vllm' in l.lower()] if r else []
 
     def list_models(self):
         return scan_hf_cache()
@@ -38,54 +56,82 @@ class VllmLoader(Loader):
         port = params.get('port') or 8000
         tp = int(params.get('tensor_parallel_size') or 1)
         gmu = float(params.get('gpu_memory_utilization') or 0.9)
+        # Context length: no longer a dialog option — the script uses the
+        # default (102400) unless the caller passes max_model_len explicitly.
         mml = int(params.get('max_model_len') or 102400)
         dtype = params.get('dtype') or 'auto'
         kv_cache = params.get('kv_cache') or 'auto'
-        log_file = f'/home/{os.getlogin()}/logs/vllm_{key}.log'
+        vendor = (params.get('vendor') or 'auto').lower()
+        if vendor not in ('nvidia', 'amd'):
+            vendor = 'amd' if _is_amd_system() else 'nvidia'
+        amd = vendor == 'amd'
+        multi_gpu = len(gpus) > 1
+
+        log_file = expand(f'~/logs/vllm_{key}.log')
         os.makedirs(os.path.dirname(log_file), exist_ok=True)
-        cuda_devices = ','.join(map(str, gpus))
+        devices = ','.join(map(str, gpus))
 
         # Build KV cache args
         kv_args = ''
         if kv_cache and kv_cache != 'auto':
             kv_args += f' \\\n    --kv-cache-dtype {kv_cache}'
 
-        image = params.get('image') or ''
+        serve_flags = (
+            f'--tensor-parallel-size {tp} \\\n'
+            f'    --port {port} \\\n'
+            f'    --host 0.0.0.0 \\\n'
+            f'    --gpu-memory-utilization {gmu} \\\n'
+            f'    --max-model-len {mml} \\\n'
+            f'    --dtype {dtype}{kv_args}'
+        )
+
         if which('vllm'):
+            # Binary path. AMD multi-GPU: disable P2P (no PCIe atomics on some
+            # topologies — RCCL falls back to the SHM transport) and SDMA.
+            env_prefix = 'HIP_VISIBLE_DEVICES' if amd else 'CUDA_VISIBLE_DEVICES'
+            amd_multi_env = 'NCCL_P2P_DISABLE=1 HSA_ENABLE_SDMA=0 ' if (amd and multi_gpu) else ''
             start = f"""#!/usr/bin/env bash
 set -euo pipefail
 mkdir -p "$(dirname {log_file})"
-CUDA_VISIBLE_DEVICES={cuda_devices} nohup vllm serve "{model}" \\
-    --tensor-parallel-size {tp} \\
-    --port {port} \\
-    --host 0.0.0.0 \\
-    --gpu-memory-utilization {gmu} \\
-    --max-model-len {mml} \\
-    --dtype {dtype}{kv_args} \\
+{amd_multi_env}{env_prefix}={devices} nohup vllm serve "{model}" \\
+    {serve_flags} \\
     > {log_file} 2>&1 &
 echo "vllm {model} starting on port {port} (log: {log_file})"
 """
         else:
+            image = params.get('image') or ''
             if not image:
-                image = self._first_docker_image()
+                image = (self._docker_images()[0]
+                         if self._docker_images()
+                         else ('rocm/vllm:latest' if amd else 'vllm/vllm-openai:latest'))
+            # Local model paths: mount the checkpoint dir into the container at
+            # the same path so `vllm serve <path>` can see it (HF repo names
+            # resolve from the mounted HF cache or a download instead).
+            model_mount = ''
+            model_abs = os.path.expanduser(model)
+            if os.path.isdir(model_abs):
+                model_mount = f'    -v {model_abs}:{model_abs} \\\n'
+            if amd:
+                gpu_flags = ('--device /dev/kfd --device /dev/dri \\\n    '
+                             '--group-add=video --cap-add=SYS_PTRACE --security-opt seccomp=unconfined \\\n')
+                env_lines = f'    -e HIP_VISIBLE_DEVICES={devices} \\\n'
+                if multi_gpu:
+                    env_lines += ('    -e NCCL_P2P_DISABLE=1 \\\n'
+                                  '    -e HSA_ENABLE_SDMA=0 \\\n'
+                                  '    -e VLLM_ROCM_USE_AITER=1 \\\n')
+            else:
+                gpu_flags = f'--gpus "device={devices}" \\\n    '
+                env_lines = ''
             start = f"""#!/usr/bin/env bash
 set -euo pipefail
 mkdir -p "$(dirname {log_file})"
 docker rm -f mgr_{key} 2>/dev/null || true
 docker run -d --name mgr_{key} \\
     --network=host --ipc=host \\
-    --device /dev/kfd --device /dev/dri \\
-    --group-add=video --cap-add=SYS_PTRACE --security-opt seccomp=unconfined \\
-    -e CUDA_VISIBLE_DEVICES={cuda_devices} \\
-    -e VLLM_NO_USAGE_STATS=1 \\
+    {gpu_flags}    {env_lines}    -e VLLM_NO_USAGE_STATS=1 \\
     -v {expand('~/.cache/huggingface')}/:/root/.cache/huggingface \\
-    {image} vllm serve {model} \\
-        --tensor-parallel-size {tp} \\
-        --port {port} \\
-        --host 0.0.0.0 \\
-        --gpu-memory-utilization {gmu} \\
-        --max-model-len {mml} \\
-        --dtype {dtype}{kv_args} \\
+{model_mount}    {image} vllm serve "{model}" \\
+        {serve_flags} \\
     > {log_file} 2>&1
 echo "vllm {model} starting on port {port} (log: {log_file})"
 """
@@ -107,12 +153,7 @@ echo "vllm {key} stopped"
             'default_params': {
                 'gpus': gpus, 'port': port, 'tensor_parallel_size': tp,
                 'gpu_memory_utilization': gmu, 'max_model_len': mml, 'dtype': dtype,
-                'kv_cache': kv_cache,
+                'kv_cache': kv_cache, 'vendor': vendor,
             },
         }
         return {'service': service, 'start_script': start_path, 'stop_script': stop_path}
-
-    def _first_docker_image(self):
-        r = _run(['docker', 'images', '--format', '{{.Repository}}:{{.Tag}}'], timeout=15)
-        images = [l for l in (r.stdout or '').splitlines() if 'vllm' in l.lower()] if r else []
-        return images[0] if images else 'vllm/vllm-openai:latest'

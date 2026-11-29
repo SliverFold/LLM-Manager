@@ -1595,12 +1595,23 @@ def get_loaders():
             d = loader.detect()
         except Exception as e:
             d = {'installed': False, 'version': None, 'detail': f'detect failed: {e}'}
+        schema = loader.param_schema
+        # Some loaders (vllm) report the docker images installed on this
+        # machine so the Add Service dialog can offer them in the 'image'
+        # select. param_schema is a shared class attribute — copy the field
+        # we mutate.
+        images = d.get('images')
+        if images:
+            schema = [
+                dict(f, options=images) if (f.get('name') == 'image' and f.get('type') == 'select') else f
+                for f in schema
+            ]
         out[loader.key] = {
             'name': loader.name,
             'installed': d['installed'],
             'version': d.get('version'),
             'detail': d.get('detail'),
-            'param_schema': loader.param_schema,
+            'param_schema': schema,
             'requires_model': loader.requires_model,
             'fixed_port': loader.fixed_port,
         }
