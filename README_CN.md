@@ -23,13 +23,13 @@
 
 **管理器仪表盘** —— 模型服务卡片、实时系统监控、生成吞吐量，以及一键安装器：
 
-<a href="docs/screenshots/llm-manager-1.png" target="_blank"><img src="docs/screenshots/llm-manager-1.png" alt="LLM Manager 仪表盘" width="100%"></a>
+<a href="docs/screenshots/llm-manager/1.png" target="_blank"><img src="docs/screenshots/llm-manager/1.png" alt="LLM Manager 仪表盘" width="100%"></a>
 
-<a href="docs/screenshots/llm-manager-2.png" target="_blank"><img src="docs/screenshots/llm-manager-2.png" alt="LLM Manager 仪表盘" width="100%"></a>
+<a href="docs/screenshots/llm-manager/2.png" target="_blank"><img src="docs/screenshots/llm-manager/2.png" alt="LLM Manager 仪表盘" width="100%"></a>
 
 **Hermes 网页界面** —— 管理器聊天按钮打开的 agent 工作区（会话、定时任务、配置文件和模型聊天）：
 
-<a href="docs/screenshots/hermes-web-ui-1.png" target="_blank"><img src="docs/screenshots/hermes-web-ui-1.png" alt="Hermes 网页界面" width="100%"></a>
+<a href="docs/screenshots/hermes/1.png" target="_blank"><img src="docs/screenshots/hermes/1.png" alt="Hermes 网页界面" width="100%"></a>
 
 ---
 
