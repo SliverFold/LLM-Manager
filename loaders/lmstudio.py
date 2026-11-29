@@ -15,11 +15,19 @@ class LMStudioLoader(Loader):
     # Note: context_length is NOT in param_schema — it's set via the card-level
     # Context Length slider (POST /api/service/<key>/context), which merges it
     # into default_params. build_service still reads it from params/default_params.
-    # KV cache quantization is no longer a dialog option either: the lms CLI
-    # only applies engine config files to the vLLM engine, and llama.cpp (the
-    # default engine for most models) rejects them ("Engine configuration files
-    # and CWD are currently supported only by vLLM").
-    param_schema = []
+    # KV cache quantization: written to the per-model user-concrete-model-default-config
+    # file (~/.lmstudio/.internal/user-concrete-model-default-config/<repo>/<model>.json),
+    # which the llama.cpp engine reads on load. The --engine-config-file flag only
+    # works with the vLLM engine, so we write the config file directly.
+    param_schema = [
+        {
+            'name': 'kv_cache_quant',
+            'label': 'KV Cache Quantization',
+            'type': 'select',
+            'options': ['auto', 'q4_0', 'q8_0', 'f16', 'bf16'],
+            'default': 'auto'
+        }
+    ]
 
     def detect(self):
         binary = which('lms')
@@ -143,15 +151,83 @@ class LMStudioLoader(Loader):
                 return n
         return 0
 
+    def _write_kv_cache_config(self, model, kv_cache_quant):
+        """Write the KV cache quantization setting to the per-model
+        user-concrete-model-default-config file, which the llama.cpp engine
+        reads on load. The --engine-config-file flag only works with the vLLM
+        engine, so we write the config file directly.
+
+        The config file path mirrors the model key:
+        ~/.lmstudio/.internal/user-concrete-model-default-config/<repo>/<model>.json
+
+        Merges with any existing config (preserves other fields).
+        """
+        if not model or kv_cache_quant in (None, '', 'auto'):
+            return
+        try:
+            config_dir = os.path.expanduser('~/.lmstudio/.internal/user-concrete-model-default-config')
+            # The model key can have multiple parts (e.g. 'qwen/qwen3.5-9b' or
+            # 'unsloth/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-IQ3_XXS.gguf'). The config
+            # file path mirrors the key: all but the last part are directories,
+            # the last part is the filename.
+            parts = model.strip().split('/')
+            if len(parts) < 2:
+                return  # bare model key, no repo — can't derive the config path
+            config_path = os.path.join(config_dir, *parts[:-1], parts[-1] + '.json')
+            os.makedirs(os.path.dirname(config_path), exist_ok=True)
+            # Load existing config (or start fresh)
+            config = {}
+            if os.path.exists(config_path):
+                try:
+                    with open(config_path) as f:
+                        config = json.load(f)
+                except (ValueError, OSError):
+                    config = {}
+            config.setdefault('preset', '')
+            config.setdefault('operation', {'fields': []})
+            load_cfg = config.setdefault('load', {'fields': []})
+            fields = load_cfg.setdefault('fields', [])
+            # Remove any existing KV cache quantization fields (we'll replace them)
+            fields[:] = [f for f in fields if not (
+                isinstance(f, dict) and f.get('key') in (
+                    'llm.load.llama.kCacheQuantizationType',
+                    'llm.load.llama.vCacheQuantizationType'
+                )
+            )]
+            # Add the new KV cache quantization fields
+            fields.append({
+                'key': 'llm.load.llama.kCacheQuantizationType',
+                'value': {'checked': True, 'value': kv_cache_quant}
+            })
+            fields.append({
+                'key': 'llm.load.llama.vCacheQuantizationType',
+                'value': {'checked': True, 'value': kv_cache_quant}
+            })
+            # V Cache Quantization requires flash attention — ensure it's enabled
+            if kv_cache_quant not in ('f16', 'bf16'):
+                fa = next((f for f in fields if isinstance(f, dict) and f.get('key') == 'llm.load.llama.flashAttention'), None)
+                if fa is None:
+                    fields.append({'key': 'llm.load.llama.flashAttention', 'value': True})
+                else:
+                    fa['value'] = True
+            with open(config_path, 'w') as f:
+                json.dump(config, f, indent=2)
+        except Exception:
+            # Don't block service creation if the config write fails
+            pass
+
     def build_service(self, key, model, params):
         port = self.fixed_port
         log_file = expand(f'~/logs/lmstudio.log')
         os.makedirs(os.path.dirname(log_file), exist_ok=True)
         ctx = int(params.get('context_length') or 102400)
         gpus = params.get('gpus') or []
+        kv_cache_quant = params.get('kv_cache_quant') or 'auto'
         identifier = self._model_identifier(model) if model else None
         full_filename = self._model_full_filename(model) if model else None
         ident_flag = f' --identifier "{identifier}"' if identifier else ''
+        # Write the KV cache quantization config (if not auto)
+        self._write_kv_cache_config(model, kv_cache_quant)
         # If a model is specified, load it after the server starts.
         # -y: non-interactive (auto-approve; avoids a prompt when the key
         # matches multiple variants).
@@ -270,6 +346,6 @@ echo "LM Studio stopped (server + daemon + backend)"
             'generated': True,
             'model': model,
             'full_name': full_filename or identifier or model or '',
-            'default_params': {'gpus': params.get('gpus') or [], 'port': port, 'context_length': ctx},
+            'default_params': {'gpus': params.get('gpus') or [], 'port': port, 'context_length': ctx, 'kv_cache_quant': kv_cache_quant},
         }
         return {'service': service, 'start_script': start_path, 'stop_script': stop_path}

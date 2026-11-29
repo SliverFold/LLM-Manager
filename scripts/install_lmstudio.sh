@@ -91,4 +91,24 @@ fi
 [ -f "$PLUGIN_DIR/manifest.json" ] || { log "ERROR: plugin manifest missing at $PLUGIN_DIR"; exit 1; }
 REV="$(sed -n 's/.*"revision":[[:space:]]*\([0-9]*\).*/\1/p' "$PLUGIN_DIR/manifest.json" || true)"
 log "Beledarian Suite installed: $PLUGIN_DIR (revision ${REV:-?})"
+
+# --- 4. Hermes integration (chat via the Hermes web UI) ---
+# Ensure Hermes is installed and the webapp is enabled, so the per-service chat
+# buttons (which open a Hermes profile bound to the LM Studio model on :45987)
+# work out of the box. Non-fatal: if Hermes is missing, warn and let the user
+# install it from the Hermes card — the LM Studio install itself is complete.
+# The installer may put hermes on a PATH entry this shell does not have yet.
+export PATH="$HOME/.local/bin:$HOME/.hermes/bin:$HOME/.hermes/hermes-agent/.hermes/bin:$PATH"
+HERMES_BIN="$(command -v hermes || true)"
+if [ -n "$HERMES_BIN" ]; then
+  log "Enabling the Hermes webapp (browser UI) for the chat integration…"
+  if "$HERMES_BIN" config set webapp.enabled true; then
+    log "Hermes webapp enabled — the LM Studio chat buttons open a Hermes profile bound to the LM Studio model."
+  else
+    log "WARNING: could not enable the Hermes webapp (continuing)"
+  fi
+else
+  log "WARNING: Hermes Agent is not installed — the LM Studio chat integration (per-service chat buttons) needs it. Install it from the Hermes card."
+fi
+
 log "Done — restart LM Studio to load the plugin (or serve headless via the lms server)."

@@ -738,7 +738,7 @@ def remove_service(service_key):
     save_services_config()
 
     # Drop the bound Hermes chat profile for a removed service (best-effort).
-    profile = _hermes_profile_for_service(service_key)
+    profile = _hermes_profile_for_service(service_key, service)
     if profile:
         try:
             subprocess.run(['hermes', 'profile', 'delete', profile, '-y'],
@@ -946,6 +946,10 @@ def get_hermes_webapp_link():
                 profile = _ensure_hermes_profile(service_key, service)
         except Exception as e:
             return jsonify({'success': False, 'message': f'Could not prepare the chat profile: {e}'}), 500
+        # LM Studio-specific: ensure the server is running before opening the chat.
+        # If the server is OFF, the chat won't respond.
+        if service.get('loader') == 'lmstudio':
+            _ensure_lmstudio_server_running()
     try:
         env = os.environ.copy()
         env['PATH'] = env.get('PATH', '') + os.pathsep + os.path.expanduser('~/.hermes/hermes-agent/.hermes/bin')
@@ -1347,27 +1351,76 @@ def _hermes_env():
     return env
 
 
-def _hermes_profile_for_service(service_key):
+def _ensure_lmstudio_server_running():
+    """Ensure the LM Studio server is running. If it's OFF, start it.
+
+    LM Studio-specific: the OpenAI-compatible endpoint on port 45987 only
+    responds when the server is running. If the server is OFF, the Hermes
+    chat won't respond to messages. This is a no-op if the server is already
+    running or if the lms CLI is unavailable.
+    """
+    try:
+        result = subprocess.run(['lms', 'status'], capture_output=True, text=True, timeout=10)
+        output = (result.stdout or '') + (result.stderr or '')
+        if 'OFF' in output:
+            # Server is OFF — start it (non-blocking; the chat will work once it's up)
+            subprocess.run(['lms', 'server', 'start'], capture_output=True, text=True, timeout=30)
+    except Exception:
+        # Don't block the chat launch if the server check/start fails
+        pass
+
+
+def _profile_slug(name):
+    """Derive a valid Hermes profile name (lowercase, hyphens/underscores, max 64
+    chars) from a model file name or display name — e.g. 'Qwen3.5-9B-Q4_K_M.gguf'
+    -> 'qwen3-5-9b-q4_k_m'."""
+    s = (name or '').strip().lower()
+    s = re.sub(r'\.(gguf|safetensors|bin)$', '', s)
+    s = re.sub(r'[^a-z0-9_]+', '-', s)
+    s = re.sub(r'-+', '-', s)
+    s = s.strip('-')
+    return s[:64]
+
+
+def _hermes_profile_for_service(service_key, service=None):
     """Map a manager service key to the Hermes profile whose chat talks to that
     service's model (the manager's per-service chat buttons open a Hermes Webapp
-    tab bound to the right profile):
+    tab bound to the right profile). Each service card gets its OWN profile —
+    no shared 'small-brain':
       paiton_qwen3_8_27b_big_brain -> '' (the active/default profile — Qwen3.8-27B on :8000)
+      lmstudio_<model>             -> the model's full GGUF file name, slugified
+                                     (e.g. qwen3-5-9b-q4_k_m) — one profile per card
       paiton_<other>               -> 'paiton-<model-slug>' (one profile per Paiton service)
       vllm_<model>                 -> 'vllm-<model-slug>' (one profile per vLLM service)
-      lmstudio / lmstudio_*        -> 'small-brain' (LM Studio on :45987)
       strata_*                     -> 'strata-<family>-<model>' (experimental; unchanged)
     """
     if service_key in ('big', 'paiton_qwen3_8_27b_big_brain'):
         return ''
-    if service_key == 'lmstudio' or service_key.startswith('lmstudio_'):
-        return 'small-brain'
+    service = service or {}
+    loader = service.get('loader')
+    model = service.get('model') or ''
+    # LM Studio: one profile per card, named by the model's full GGUF file name
+    # (e.g. Qwen3.5-9B-Q4_K_M.gguf -> qwen3-5-9b-q4_k_m). The file name comes
+    # from the loader's lms ls metadata (LM Studio-specific backend logic).
+    if loader == 'lmstudio' and model:
+        try:
+            from loaders.lmstudio import LMStudioLoader
+            full = LMStudioLoader()._model_full_filename(model)
+            if full:
+                return _profile_slug(full)
+        except Exception:
+            pass
+    # paiton/vllm/strata: keep the existing per-card naming.
     if service_key.startswith('strata_'):
         return 'strata-' + service_key[len('strata_'):].replace('_', '-')
     if service_key.startswith('paiton_'):
         return 'paiton-' + service_key[len('paiton_'):].replace('_', '-')
     if service_key.startswith('vllm_'):
         return 'vllm-' + service_key[len('vllm_'):].replace('_', '-')
-    return ''
+    # Fallback: slugify the model display name or the service key.
+    if model:
+        return _profile_slug(model)
+    return _profile_slug(service_key)
 
 
 def _service_model_id(service_key, service):
@@ -1405,7 +1458,7 @@ def _ensure_hermes_profile(service_key, service):
     first use, so the chat button can open a Hermes chat bound to this service's
     model/port. Idempotent: an existing profile is left in place and its model
     settings are re-synced to the service (so a model swap is picked up)."""
-    profile = _hermes_profile_for_service(service_key)
+    profile = _hermes_profile_for_service(service_key, service)
     if not profile:
         return profile  # the default profile (the user's main profile) — already configured
     pdir = Path.home() / '.hermes' / 'profiles' / profile
@@ -1466,7 +1519,7 @@ def _ensure_strata_hermes_profile(service_key, service):
     """Create + configure a Hermes profile for a Strata service on first use, so the
     chat button can open a Hermes chat bound to this service's model. Idempotent:
     existing profiles are left untouched."""
-    profile = _hermes_profile_for_service(service_key)
+    profile = _hermes_profile_for_service(service_key, service)
     if not profile:
         return profile
     pdir = Path.home() / '.hermes' / 'profiles' / profile
@@ -1830,20 +1883,25 @@ def generate_service():
         result['service']['model'] = model
     SERVICES[key] = result['service']
     save_services_config()
-    # Strata services get a bound Hermes chat profile at creation time (the chat
-    # button resolves to it later; creation failure never blocks service creation —
-    # the button creates it on first use as a fallback).
-    if key.startswith('strata_'):
-        try:
+    # Baseline: paiton/vllm/lmstudio services get a bound Hermes chat profile at
+    # creation time (lmstudio -> the small-brain profile on :45987; the default
+    # profile for the big brain is untouched). Strata is experimental and uses its
+    # own per-family/model profile derivation. Creation failure never blocks
+    # service creation — the chat button creates the profile on first use as a
+    # fallback.
+    try:
+        if key.startswith('strata_'):
             _ensure_strata_hermes_profile(key, result['service'])
-        except Exception as e:
-            return jsonify({
-                'success': True,
-                'key': key,
-                'service': result['service'],
-                'note': 'Restart the manager backend to activate the new service.',
-                'warning': f'Service created, but the Hermes chat profile could not be prepared: {e}',
-            })
+        else:
+            _ensure_hermes_profile(key, result['service'])
+    except Exception as e:
+        return jsonify({
+            'success': True,
+            'key': key,
+            'service': result['service'],
+            'note': 'Restart the manager backend to activate the new service.',
+            'warning': f'Service created, but the Hermes chat profile could not be prepared: {e}',
+        })
     return jsonify({
         'success': True,
         'key': key,
