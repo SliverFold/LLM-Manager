@@ -22,17 +22,22 @@ terminal required.
 
 ## Screenshots
 
-**The manager dashboard** — model service cards, live system monitor,
-generation throughput, and the one-click installers:
+The interactive screenshot gallery lives on this repo's **front page**
+(GitHub Pages) — use the arrows on either side of an image to scroll through
+every shot in a folder:
 
-<a href="docs/screenshots/llm-manager/1.png" target="_blank"><img src="docs/screenshots/llm-manager/1.png" alt="LLM Manager dashboard" width="100%"></a>
+- **LLM Manager Screenshots** — model service cards, live system monitor,
+  generation throughput, and the one-click installers
+- **Hermes Screenshots** — the agent workspace the manager's chat buttons open
+  (sessions, cron jobs, profiles, and the model chat)
 
-<a href="docs/screenshots/llm-manager/2.png" target="_blank"><img src="docs/screenshots/llm-manager/2.png" alt="LLM Manager dashboard" width="100%"></a>
+**Adding a screenshot** (for contributors): drop the image into
+`docs/screenshots/llm-manager/` or `docs/screenshots/hermes/`, regenerate the
+manifest, then commit both:
 
-**The Hermes web UI** — the agent workspace the manager's chat buttons open
-(sessions, cron jobs, profiles, and the model chat):
-
-<a href="docs/screenshots/hermes/1.png" target="_blank"><img src="docs/screenshots/hermes/1.png" alt="Hermes web UI" width="100%"></a>
+```bash
+python scripts/screenshot-manifest.py
+```
 
 ---
 
