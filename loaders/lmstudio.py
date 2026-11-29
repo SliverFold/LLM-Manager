@@ -158,7 +158,7 @@ class LMStudioLoader(Loader):
         # --identifier: serve the model under a descriptive name (displayName
         # + quantization, Paiton style) so the API and the Hermes model
         # picker show the full file details.
-        load_cmd = f'lms load "{model}" --context-length {ctx}{ident_flag} -y 2>&1 || echo "Model load failed"\n' if model else ''
+        load_cmd = f'lms load "{model}" --context-length {ctx} --parallel 1{ident_flag} -y 2>&1 || echo "Model load failed"\n' if model else ''
         # Pin the model to this service's GPU(s) by writing LM Studio's
         # per-backend GPU split config (~/.lmstudio/.internal/hardware-config.json
         # — the same file the GUI's per-backend GPU settings write): disable
