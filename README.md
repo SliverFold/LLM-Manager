@@ -25,7 +25,7 @@ terminal required.
 **The manager dashboard** — model service cards, live system monitor,
 generation throughput, and the one-click installers:
 
-<a href="https://sliverfold.github.io/LLM-Manager/"><img src="docs/screenshots/llm-manager-slideshow.gif" alt="LLM Manager dashboard — auto-advancing slideshow, click for the interactive gallery"></a>
+<img src="docs/screenshots/llm-manager-slideshow.gif" alt="LLM Manager dashboard — auto-advancing slideshow">
 
 **The Hermes web UI** — the agent workspace the manager's chat buttons open
 (sessions, cron jobs, profiles, and the model chat):

@@ -23,7 +23,7 @@
 
 **管理器仪表盘** —— 模型服务卡片、实时系统监控、生成吞吐量，以及一键安装器：
 
-<a href="https://sliverfold.github.io/LLM-Manager/"><img src="docs/screenshots/llm-manager-slideshow.gif" alt="LLM Manager 仪表盘 — 自动轮播，点击进入交互式画廊"></a>
+<img src="docs/screenshots/llm-manager-slideshow.gif" alt="LLM Manager 仪表盘 — 自动轮播">
 
 **Hermes 网页界面** —— 管理器聊天按钮打开的 agent 工作区（会话、定时任务、配置文件和模型聊天）：
 
