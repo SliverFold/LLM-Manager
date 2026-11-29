@@ -23,7 +23,6 @@ export function WelcomeDialog() {
   // whether Hermes is installed so we can show the right message.
   React.useEffect(() => {
     let alreadyShown = false;
-    let hermes = null as boolean | null;
     try {
       alreadyShown = localStorage.getItem(STORAGE_KEY) === "true";
     } catch {
@@ -59,13 +58,10 @@ export function WelcomeDialog() {
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <MessageSquare className="h-5 w-5" />
-            Chat with your models
+            {t('welcome.title')}
           </DialogTitle>
           <DialogDescription>
-            Each service card has a <strong>chat button</strong> (in the sidebar
-            under "Model chats"). Clicking it opens a Hermes chat bound to
-            <em> that service's specific model</em> — so you can talk to the
-            exact model running on that card.
+            {t('welcome.desc')}
           </DialogDescription>
         </DialogHeader>
 
@@ -74,10 +70,9 @@ export function WelcomeDialog() {
             <div className="flex items-start gap-2 rounded-md bg-amber-500/10 p-3 text-sm">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
               <div>
-                <p className="font-medium">Hermes Agent is not installed</p>
+                <p className="font-medium">{t('welcome.hermesNotInstalled')}</p>
                 <p className="text-muted-foreground">
-                  The chat buttons need Hermes to work. Install it from the
-                  <strong> Hermes card</strong> in the installer section below.
+                  {t('welcome.hermesNotInstalledDesc')}
                 </p>
               </div>
             </div>
@@ -87,10 +82,9 @@ export function WelcomeDialog() {
             <div className="flex items-start gap-2 rounded-md bg-emerald-500/10 p-3 text-sm">
               <Brain className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500" />
               <div>
-                <p className="font-medium">Hermes is installed</p>
+                <p className="font-medium">{t('welcome.hermesInstalled')}</p>
                 <p className="text-muted-foreground">
-                  The chat buttons are ready. Click the chat icon next to any
-                  service to start talking to its model.
+                  {t('welcome.hermesInstalledDesc')}
                 </p>
               </div>
             </div>
@@ -100,16 +94,14 @@ export function WelcomeDialog() {
             <div className="flex items-start gap-2 rounded-md bg-muted p-3 text-sm">
               <Brain className="mt-0.5 h-4 w-4 shrink-0" />
               <p className="text-muted-foreground">
-                The chat buttons open a Hermes chat bound to each service's
-                model. If Hermes is not installed, install it from the Hermes
-                card in the installer section.
+                {t('welcome.hermesUnknown')}
               </p>
             </div>
           )}
         </div>
 
         <div className="flex justify-end">
-          <Button onClick={handleDismiss}>Got it</Button>
+          <Button onClick={handleDismiss}>{t('welcome.gotIt')}</Button>
         </div>
       </DialogContent>
     </Dialog>

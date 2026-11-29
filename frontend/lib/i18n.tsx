@@ -291,6 +291,14 @@ const en: Record<string, string> = {
   'inst.ovHermesMissing': 'Hermes not configured',
   'inst.ovUninstallConfirm': 'Uninstall OpenViking? This stops the services, removes the Hermes plugin and memory config. Your memory data (~/.openviking) is kept unless you tick “delete the memory data”.',
   'inst.ovRemoveWorkspace': 'Also delete the memory data (~/.openviking)',
+  'welcome.title': 'Chat with your models',
+  'welcome.desc': 'Each service card has a chat button (in the sidebar under "Model chats"). Clicking it opens a Hermes chat bound to that service specific model, so you can talk to the exact model running on that card.',
+  'welcome.hermesNotInstalled': 'Hermes Agent is not installed',
+  'welcome.hermesNotInstalledDesc': 'The chat buttons need Hermes to work. Install it from the Hermes card in the installer section below.',
+  'welcome.hermesInstalled': 'Hermes is installed',
+  'welcome.hermesInstalledDesc': 'The chat buttons are ready. Click the chat icon next to any service to start talking to its model.',
+  'welcome.hermesUnknown': 'The chat buttons open a Hermes chat bound to each service model. If Hermes is not installed, install it from the Hermes card in the installer section.',
+  'welcome.gotIt': 'Got it',
 };
 
 const zh: Record<string, string> = {
@@ -1943,11 +1951,23 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
   const [lang, setLangState] = useState<Lang>('en');
 
   // Restore the saved language on mount (the provider is a client component,
-  // so localStorage is available).
+  // so localStorage is available). On first load (nothing saved yet), detect
+  // the browser's language so the UI — including the welcome dialog — shows
+  // in the user's language immediately.
   useEffect(() => {
     try {
       const saved = localStorage.getItem('llm-manager-lang');
-      if (saved && translations[saved as Lang]) setLangState(saved as Lang);
+      if (saved && translations[saved as Lang]) {
+        setLangState(saved as Lang);
+      } else if (!saved) {
+        // First load: detect the browser language.
+        const browserLang = navigator.language?.toLowerCase() ?? '';
+        const code = browserLang.split('-')[0] as Lang;
+        if (translations[code]) {
+          setLangState(code);
+          localStorage.setItem('llm-manager-lang', code);
+        }
+      }
     } catch {
       // ignore (e.g. privacy mode)
     }
