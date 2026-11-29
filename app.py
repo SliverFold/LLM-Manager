@@ -473,6 +473,13 @@ def set_service_context(service_key):
     SERVICES[service_key]['default_params'] = default_params
     save_services_config()
 
+    # Sync the Hermes profile's context_length to match (LM Studio doesn't
+    # report it in /v1/models, so the profile needs the explicit value).
+    try:
+        _ensure_hermes_profile(service_key, SERVICES[service_key])
+    except Exception:
+        pass  # non-fatal — the profile will be re-synced on next chat click
+
     return jsonify({'success': True, 'message': 'Context length set', 'context_length': ctx})
 
 @app.route('/api/service/<service_key>/max-model-len', methods=['POST'])
@@ -1497,17 +1504,21 @@ def _ensure_hermes_profile(service_key, service):
     port = service.get('default_params', {}).get('port')
     api_key = service.get('api_key', '')
     model_id = _service_model_id(service_key, service)
-    # NOTE: model.context_length is pinned to 0 (not omitted) — 0 = "use whatever
-    # the model reports" (auto-detect from the live /v1/models). A static value
-    # would override the detection and go stale whenever the service's context
-    # param changes. The fresh-profile template defaults to 245K, so it must be
-    # explicitly zeroed.
+    # For LM Studio: pin the context_length to the service's saved value
+    # (LM Studio doesn't report it in /v1/models, so auto-detect falls back
+    # to a default). For vLLM/Paiton: 0 = auto-detect from the live server.
+    loader_key = service.get('loader') or 'vllm'
+    if loader_key == 'lmstudio':
+        ctx = service.get('default_params', {}).get('context_length', 0)
+        ctx_val = str(ctx) if ctx else '0'
+    else:
+        ctx_val = '0'
     settings = [
         ('model.default', model_id),
         ('model.provider', 'custom'),
         ('model.base_url', f'http://127.0.0.1:{port}/v1' if port else ''),
         ('model.api_key', '${HERMES_MODEL_API_KEY}' if api_key else ''),
-        ('model.context_length', '0'),
+        ('model.context_length', ctx_val),
     ]
     for key, val in settings:
         if not val:
