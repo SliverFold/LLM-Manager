@@ -736,13 +736,12 @@ def remove_service(service_key):
     del SERVICES[service_key]
     save_services_config()
 
-    # Drop the bound Hermes chat profile for removed Strata services (best-effort).
-    if service_key.startswith('strata_'):
+    # Drop the bound Hermes chat profile for a removed service (best-effort).
+    profile = _hermes_profile_for_service(service_key)
+    if profile:
         try:
-            profile = _hermes_profile_for_service(service_key)
-            if profile:
-                subprocess.run(['hermes', 'profile', 'delete', profile, '-y'],
-                               capture_output=True, text=True, timeout=30, env=_hermes_env())
+            subprocess.run(['hermes', 'profile', 'delete', profile, '-y'],
+                           capture_output=True, text=True, timeout=30, env=_hermes_env())
         except Exception:
             pass
 
@@ -943,7 +942,7 @@ def get_hermes_webapp_link():
             if service_key.startswith('strata_'):
                 profile = _ensure_strata_hermes_profile(service_key, service)
             else:
-                profile = _hermes_profile_for_service(service_key)
+                profile = _ensure_hermes_profile(service_key, service)
         except Exception as e:
             return jsonify({'success': False, 'message': f'Could not prepare the chat profile: {e}'}), 500
     try:
@@ -1352,16 +1351,92 @@ def _hermes_profile_for_service(service_key):
     service's model (the manager's per-service chat buttons open a Hermes Webapp
     tab bound to the right profile):
       paiton_qwen3_8_27b_big_brain -> '' (the active/default profile — Qwen3.8-27B on :8000)
-      lmstudio   -> 'small-brain' (Qwen3.8-27B Q2 on LM Studio :45987)
-      strata_*   -> 'strata-<family>-<model>' (one profile per Strata service)
+      paiton_<other>               -> 'paiton-<model-slug>' (one profile per Paiton service)
+      vllm_<model>                 -> 'vllm-<model-slug>' (one profile per vLLM service)
+      lmstudio / lmstudio_*        -> 'small-brain' (LM Studio on :45987)
+      strata_*                     -> 'strata-<family>-<model>' (experimental; unchanged)
     """
     if service_key in ('big', 'paiton_qwen3_8_27b_big_brain'):
         return ''
-    if service_key == 'lmstudio':
+    if service_key == 'lmstudio' or service_key.startswith('lmstudio_'):
         return 'small-brain'
     if service_key.startswith('strata_'):
         return 'strata-' + service_key[len('strata_'):].replace('_', '-')
+    if service_key.startswith('paiton_'):
+        return 'paiton-' + service_key[len('paiton_'):].replace('_', '-')
+    if service_key.startswith('vllm_'):
+        return 'vllm-' + service_key[len('vllm_'):].replace('_', '-')
     return ''
+
+
+def _service_model_id(service_key, service):
+    """The model ID the service's server actually serves (used as the profile's
+    model.default). For LM Studio that is the descriptive identifier the loader
+    serves under (e.g. 'Qwen3.5 9B (Q4_K_M)'), not the model key."""
+    if service.get('loader') == 'lmstudio':
+        try:
+            from loaders.lmstudio import LMStudioLoader
+            ident = LMStudioLoader()._model_identifier(service.get('model', ''))
+            if ident:
+                return ident
+        except Exception:
+            pass
+    return service.get('model', '')
+
+
+def _write_profile_env(pdir, var, value):
+    """Set/replace a key in a profile's .env file (idempotent)."""
+    env_file = pdir / '.env'
+    line = f'{var}={value}'
+    try:
+        text = env_file.read_text() if env_file.exists() else ''
+        if var in text:
+            text = re.sub(rf'^{var}=.*$', line, text, flags=re.M)
+        else:
+            text = (text + ('\n' if text and not text.endswith('\n') else '')) + line + '\n'
+        env_file.write_text(text)
+    except Exception as e:
+        raise RuntimeError(f'could not write profile .env: {e}')
+
+
+def _ensure_hermes_profile(service_key, service):
+    """Create + configure a Hermes profile for a paiton/vllm/lmstudio service on
+    first use, so the chat button can open a Hermes chat bound to this service's
+    model/port. Idempotent: an existing profile is left in place and its model
+    settings are re-synced to the service (so a model swap is picked up)."""
+    profile = _hermes_profile_for_service(service_key)
+    if not profile:
+        return profile  # the default profile (the user's main profile) — already configured
+    pdir = Path.home() / '.hermes' / 'profiles' / profile
+    env = _hermes_env()
+    if not (pdir / 'config.yaml').exists():
+        r = subprocess.run(['hermes', 'profile', 'create', profile, '--no-alias'],
+                           capture_output=True, text=True, timeout=60, env=env)
+        if r.returncode != 0:
+            raise RuntimeError(f'hermes profile create failed: {(r.stdout + r.stderr).strip()[:300]}')
+    port = service.get('default_params', {}).get('port')
+    api_key = service.get('api_key', '')
+    model_id = _service_model_id(service_key, service)
+    # NOTE: model.context_length is pinned to 0 (not omitted) — 0 = "use whatever
+    # the model reports" (auto-detect from the live /v1/models). A static value
+    # would override the detection and go stale whenever the service's context
+    # param changes. The fresh-profile template defaults to 245K, so it must be
+    # explicitly zeroed.
+    settings = [
+        ('model.default', model_id),
+        ('model.provider', 'custom'),
+        ('model.base_url', f'http://127.0.0.1:{port}/v1' if port else ''),
+        ('model.api_key', '${HERMES_MODEL_API_KEY}' if api_key else ''),
+        ('model.context_length', '0'),
+    ]
+    for key, val in settings:
+        if not val:
+            continue
+        subprocess.run(['hermes', '-p', profile, 'config', 'set', key, val],
+                       capture_output=True, text=True, timeout=30, env=env)
+    if api_key:
+        _write_profile_env(pdir, 'HERMES_MODEL_API_KEY', api_key)
+    return profile
 
 
 def _strata_model_id(service_key, service):
