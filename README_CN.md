@@ -23,9 +23,7 @@
 
 **管理器仪表盘** —— 模型服务卡片、实时系统监控、生成吞吐量，以及一键安装器：
 
-<a href="docs/screenshots/llm-manager/1.png" target="_blank"><img src="docs/screenshots/llm-manager/1.png" alt="LLM Manager 仪表盘" width="100%"></a>
-
-<a href="docs/screenshots/llm-manager/2.png" target="_blank"><img src="docs/screenshots/llm-manager/2.png" alt="LLM Manager 仪表盘" width="100%"></a>
+<a href="https://sliverfold.github.io/LLM-Manager/"><img src="docs/screenshots/llm-manager-slideshow.gif" alt="LLM Manager 仪表盘 — 自动轮播，点击进入交互式画廊"></a>
 
 **Hermes 网页界面** —— 管理器聊天按钮打开的 agent 工作区（会话、定时任务、配置文件和模型聊天）：
 
@@ -37,10 +35,11 @@
 - Hermes 截图
 
 **添加截图**（给贡献者）：把图片放进 `docs/screenshots/llm-manager/` 或
-`docs/screenshots/hermes/`，重新生成 manifest，然后一起提交：
+`docs/screenshots/hermes/`，重新生成 manifest 和 README 轮播，然后一起提交：
 
 ```bash
 python scripts/screenshot-manifest.py
+python scripts/make-slideshow-gif.py llm-manager
 ```
 
 ---

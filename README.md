@@ -25,9 +25,7 @@ terminal required.
 **The manager dashboard** — model service cards, live system monitor,
 generation throughput, and the one-click installers:
 
-<a href="docs/screenshots/llm-manager/1.png" target="_blank"><img src="docs/screenshots/llm-manager/1.png" alt="LLM Manager dashboard" width="100%"></a>
-
-<a href="docs/screenshots/llm-manager/2.png" target="_blank"><img src="docs/screenshots/llm-manager/2.png" alt="LLM Manager dashboard" width="100%"></a>
+<a href="https://sliverfold.github.io/LLM-Manager/"><img src="docs/screenshots/llm-manager-slideshow.gif" alt="LLM Manager dashboard — auto-advancing slideshow, click for the interactive gallery"></a>
 
 **The Hermes web UI** — the agent workspace the manager's chat buttons open
 (sessions, cron jobs, profiles, and the model chat):
@@ -42,10 +40,11 @@ generation throughput, and the one-click installers:
 
 **Adding a screenshot** (for contributors): drop the image into
 `docs/screenshots/llm-manager/` or `docs/screenshots/hermes/`, regenerate the
-manifest, then commit both:
+manifest and the README slideshow, then commit everything:
 
 ```bash
 python scripts/screenshot-manifest.py
+python scripts/make-slideshow-gif.py llm-manager
 ```
 
 ---
