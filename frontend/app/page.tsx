@@ -7,6 +7,7 @@ import { ThroughputChart } from '@/components/dashboard/throughput-chart';
 import { ComfyUIStats } from '@/components/dashboard/comfyui-stats';
 import { LogsViewer } from '@/components/dashboard/logs-viewer';
 import { AddServiceDialog } from '@/components/dashboard/add-service-dialog';
+import { WelcomeDialog } from '@/components/dashboard/welcome-dialog';
 import { InstallerSection } from '@/components/dashboard/installer-section';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
@@ -256,6 +257,8 @@ export default function DashboardPage() {
         gpus={gpus || []}
         onGenerated={() => {}}
       />
+
+      <WelcomeDialog />
 
       <Toaster position="top-right" />
     </div>
