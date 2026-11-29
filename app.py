@@ -446,6 +446,34 @@ def set_service_vram(service_key):
 
     return jsonify({'success': True, 'message': 'VRAM utilization set', 'vram_pct': gmu * 100})
 
+@app.route('/api/service/<service_key>/context', methods=['POST'])
+def set_service_context(service_key):
+    """Set a service's context length (tokens) — for LM Studio (and any loader
+    that takes a context_length param). Merges into the service's default_params
+    (does not reset other fields). Range: 30000–260000 tokens.
+    """
+    if service_key not in SERVICES:
+        return jsonify({'success': False, 'message': 'Service not found'}), 404
+
+    data = request.get_json(silent=True) or {}
+    ctx = data.get('context_length')
+    if ctx is None:
+        return jsonify({'success': False, 'message': 'context_length is required'}), 400
+    try:
+        ctx = int(ctx)
+    except (ValueError, TypeError):
+        return jsonify({'success': False, 'message': 'context_length must be a number'}), 400
+    if not (30000 <= ctx <= 260000):
+        return jsonify({'success': False, 'message': 'context_length out of range (30000-260000)'}), 400
+
+    # Merge into the service's default_params (don't reset other fields)
+    default_params = SERVICES[service_key].get('default_params', {}) or {}
+    default_params['context_length'] = ctx
+    SERVICES[service_key]['default_params'] = default_params
+    save_services_config()
+
+    return jsonify({'success': True, 'message': 'Context length set', 'context_length': ctx})
+
 @app.route('/api/service/<service_key>/start', methods=['POST'])
 def start_service(service_key):
     """Start a service (supports dynamic parameters)"""

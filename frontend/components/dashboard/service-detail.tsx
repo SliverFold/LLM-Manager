@@ -103,20 +103,31 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   const [config, setConfig] = useState<StartConfig | null>(null);
   const [hermesContext, setHermesContext] = useState<number | null>(null);
   const [hermesCtxLoading, setHermesCtxLoading] = useState(false);
+  const [contextLength, setContextLength] = useState<number | null>(null);
+  const [contextLoading, setContextLoading] = useState(false);
   const isRunning = service.status === 'running';
 
-  // Load the service's current VRAM utilization on mount
+  // The service's loader (default to vllm for legacy services without the field)
+  const loaderKey = service.loader || 'vllm';
+  const loader = loaders?.[loaderKey];
+
+  // Load the service's current config on mount: VRAM % for vLLM/Paiton,
+  // context length for LM Studio (the two card-level sliders).
   useEffect(() => {
     (async () => {
       try {
         const res = await fetch(getApiUrl(`/api/service/${serviceKey}/config`));
-        const data: { success: boolean; config?: { gpu_memory_utilization?: number } } = await res.json();
+        const data: { success: boolean; config?: { gpu_memory_utilization?: number; context_length?: number } } = await res.json();
         if (data.success && data.config) {
-          const gmu = data.config.gpu_memory_utilization ?? 0.9;
-          setHermesContext(Math.round(gmu * 100));
+          if (loaderKey === 'lmstudio') {
+            setContextLength(data.config.context_length ?? 60000);
+          } else {
+            const gmu = data.config.gpu_memory_utilization ?? 0.9;
+            setHermesContext(Math.round(gmu * 100));
+          }
         }
       } catch (e) {
-        console.error('Failed to load VRAM utilization', e);
+        console.error('Failed to load service config', e);
       }
     })();
   }, []);
@@ -144,9 +155,29 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     }
   };
 
-  // The service's loader (default to vllm for legacy services without the field)
-  const loaderKey = service.loader || 'vllm';
-  const loader = loaders?.[loaderKey];
+  const handleSetContextLength = async () => {
+    if (contextLength === null) return;
+    setContextLoading(true);
+    try {
+      const res = await fetch(getApiUrl(`/api/service/${serviceKey}/context`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ context_length: contextLength }),
+      });
+      const data: { success: boolean; message?: string; context_length?: number } = await res.json();
+      if (data.success) {
+        toast.success(data.message || 'Context length updated');
+        setContextLength(data.context_length ?? contextLength);
+      } else {
+        toast.error(data.message || 'Failed to set context length');
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Failed to set context length');
+    } finally {
+      setContextLoading(false);
+    }
+  };
+
   // param_schema fields to render, skipping selects with no options (e.g. vllm's 'image')
   const schema = (loader?.param_schema || []).filter(
     (f) => !(f.type === 'select' && (!f.options || f.options.length === 0))
@@ -361,28 +392,65 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
         </div>
 
         <div className="pt-2 border-t border-border/50">
-          <div className="flex items-center gap-2">
-            <label className="text-sm font-medium">% of total VRAM to use for Model + Context</label>
-            <input
-              type="number"
-              min={0}
-              max={100}
-              value={hermesContext ?? ''}
-              onChange={(e) => setHermesContext(parseInt(e.target.value) || 0)}
-              className="flex h-9 w-28 rounded-md border border-input bg-transparent px-3 py-1 text-sm font-mono"
-            />
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={handleSetHermesContext}
-              disabled={hermesCtxLoading || hermesContext === null}
-            >
-              {hermesCtxLoading ? 'Setting…' : 'Set'}
-            </Button>
-          </div>
-          <p className="text-xs text-muted-foreground mt-1">
-            Sets the service's GPU VRAM utilization. Capped at 97% to leave room for OS/driver overhead.
-          </p>
+          {loaderKey === 'lmstudio' ? (
+            // Context length slider (LM Studio)
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-sm font-medium">Context Length (tokens)</label>
+                <span className="text-sm font-mono text-muted-foreground">
+                  {(contextLength ?? 60000) / 1000}K
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min={30000}
+                  max={260000}
+                  step={5000}
+                  value={contextLength ?? 60000}
+                  onChange={(e) => setContextLength(parseInt(e.target.value))}
+                  className="flex-1 h-2 bg-secondary rounded-lg cursor-pointer"
+                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={handleSetContextLength}
+                  disabled={contextLoading || contextLength === null}
+                >
+                  {contextLoading ? 'Setting…' : 'Set'}
+                </Button>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Sets the LM Studio model's context length (30K–260K, 5K increments).
+              </p>
+            </div>
+          ) : (
+            // VRAM % slider (vLLM / Paiton)
+            <div className="space-y-2">
+              <div className="flex items-center gap-2">
+                <label className="text-sm font-medium">% of total VRAM to use for Model + Context</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={hermesContext ?? ''}
+                  onChange={(e) => setHermesContext(parseInt(e.target.value) || 0)}
+                  className="flex h-9 w-28 rounded-md border border-input bg-transparent px-3 py-1 text-sm font-mono"
+                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={handleSetHermesContext}
+                  disabled={hermesCtxLoading || hermesContext === null}
+                >
+                  {hermesCtxLoading ? 'Setting…' : 'Set'}
+                </Button>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Sets the service's GPU VRAM utilization. Capped at 97% to leave room for OS/driver overhead.
+              </p>
+            </div>
+          )}
         </div>
       </CardContent>
 
