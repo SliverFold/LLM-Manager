@@ -55,6 +55,8 @@ cd LLM-Manager
 
 每个模型服务是一张卡片，带 **启动（Start）**、**停止（Stop）**、**日志（Logs）** 按钮，以及实时的 **运行中 / 已停止** 状态徽章。用 **全部卸载（Unload all）** 可以一次停止所有模型。左侧边栏是实时系统监控：每块 GPU 的显存、利用率、温度、功耗，以及 CPU、内存、磁盘。
 
+每张卡片还有一个 **% of total VRAM to use for Model + Context** 滑块（0–100%，上限 97%），用于设置模型可以使用的 GPU 显存比例，以及（取决于后端）KV 缓存和上下文长度控制（KV 缓存量化、最大上下文长度）。
+
 ### 和你的模型聊天
 
 侧边栏的 **模型聊天（Model chats）** 列表可以为每个正在运行的模型打开一个简洁的浏览器聊天窗口 —— 无需额外配置。
@@ -72,7 +74,7 @@ cd LLM-Manager
 - **OpenViking —— Hermes 记忆** —— Hermes 的长期记忆：OpenViking 服务器（端口 1934）、CPU 嵌入服务（bge-small-en-v1.5 GGUF 经 llama.cpp，端口 8091，零 VRAM）、Hermes 记忆插件以及 Hermes 记忆配置。全部以 systemd 用户服务运行，自动重启。
 - **ComfyUI** —— AI 图像/视频生成框架。安装后，ComfyUI 卡片（服务区域下方）有 **启动（Start）** / **停止（Stop）** 按钮：启动时弹出 GPU 选择器让你选择运行在哪张卡上，**打开 UI（Open UI）** 在新标签页中打开 Web 界面。
 - **LM Studio + Beledarian Suite** —— LM Studio 应用（任意 Linux 发行版）外加 Beledarian 工具箱（agentic AI 工具套件）。LM Studio 卡片还有 **下载 LM Studio 模型（Download an LM Studio model）** 下拉菜单 —— 从精选的 GGUF 模型列表（Qwen 3.5/3.8、Gemma 4 等）中选择 Q4 量化版本，一键下载。
-- **Paiton（发布模型）** —— 以 Docker 容器方式运行任何 Paiton 发布模型：从下拉菜单中选择（Qwen3.8 27B（3-bit W3A4 或 MXFP4）、GPT-OSS 20B、MiniCPM5 2B、Ornith 1.5 35B、Qwen3-Coder 30B、Qwen3.8 NEO CODER MAX），安装器会拉取固定的 Paiton vLLM 镜像并启动服务器。需要 Docker 和 AMD GPU。
+- **Paiton（发布模型）** —— 以 Docker 容器方式运行任何 Paiton 发布模型：从下拉菜单中选择（Qwen3.8 27B（3-bit W3A4 或 MXFP4）、GPT-OSS 20B、MiniCPM5 2B、Ornith 1.5 35B、Qwen3-Coder 30B、Qwen3.8 NEO CODER MAX），安装器会拉取固定的 Paiton vLLM 镜像并启动服务器。卡片上有一个 **下载（Download）** 按钮，可以拉取镜像并下载模型权重（不启动容器），模型下拉菜单会显示每个模型的量化位数和下载大小。需要 Docker 和 AMD GPU。
 
 每张卡片显示该工具是否已安装，并有一个小的 **Website（网站）** 链接，点击后在新标签页中打开项目官网，安装前可以先看看这个工具是什么。
 
@@ -238,5 +240,7 @@ MIT —— 见 [LICENSE](LICENSE)。
 
 ## 更新日志
 
+- 0.5.4 (2026-11-29)：每服务 VRAM 利用率滑块（0–100%，上限 97%）+ `POST /api/service/{key}/vram` 端点；服务卡片现在显示模型名称；Paiton Qwen3.8 27B 从 "big brain" 更名为 "3-bit W3A4"。
+- 0.5.3 (2026-11-27)：所有后端的启动卡片上增加 KV 缓存 + 上下文长度控制；Paiton 卡片下载按钮（拉取镜像 + 下载权重，不启动容器）+ 模型下拉菜单显示量化位数/大小；Qwen3.8 27B MXFP4 权重选项；安装器按钮布局标准化；vLLM + LM Studio 目录新增 GPT-OSS 20B；端口限定 `process_pattern` 提示。
 - 0.5.2 (2026-11-26)：模型下载器（vLLM + LM Studio，精选最新模型 Q4/4-bit 量化）、Paiton 发布模型安装器（任意模型，不仅 Qwen3.8）、恢复 fork-of 徽章。
 - 0.5.1 (2026-11-26)：ComfyUI 启动/停止 + GPU 选择器、Open UI 按钮、OpenViking + LM Studio 安装器、LLM 管理器更新器。

@@ -65,6 +65,11 @@ plus a live **Running / Stopped** badge. Use **Unload all** to stop everything
 at once. The left sidebar shows a live system monitor: per-GPU VRAM,
 utilization, temperature, and power, plus CPU, memory, and disk.
 
+Each card also has a **% of total VRAM to use for Model + Context** slider
+(0–100%, capped at 97%) that sets how much of the GPU's memory the model can
+use, and — depending on the backend — KV cache and context-length controls
+(KV cache quantization, max context length).
+
 The sidebar's **Manager Update** button (below the language toggle) checks
 GitHub for updates to the manager itself: it lists the new commits and lets
 you install them (fast-forward pull + rebuild + restart) or decline. Each
@@ -116,6 +121,9 @@ The **Installers** section at the bottom of the page installs:
   container: pick from a dropdown (Qwen3.8 27B in 3-bit W3A4 or MXFP4, GPT-OSS
   20B, MiniCPM5 2B, Ornith 1.5 35B, Qwen3-Coder 30B, Qwen3.8 NEO CODER MAX), and
   the installer pulls the pinned Paiton vLLM image and starts the server.
+  The card has a **Download** button that pulls the image and downloads the
+  model weights without starting a container, and the model dropdown shows the
+  quantization (bits) and download size for each model.
   Requires Docker and an AMD GPU.
 
 Each card shows whether the tool is already installed, and a small
@@ -304,5 +312,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.4 (2026-11-29): Per-service VRAM utilization slider (0–100%, capped at 97%) + `POST /api/service/{key}/vram` endpoint; service cards now show the model name; Paiton Qwen3.8 27B renamed from "big brain" to "3-bit W3A4".
+- 0.5.3 (2026-11-27): KV cache + context controls on start cards for all backends; Paiton card Download button (pull image + download weights, no container start) + quantization/size in the model dropdown; Qwen3.8 27B MXFP4 weight choice; installer button layout standardized; GPT-OSS 20B added to vLLM + LM Studio catalogs; port-qualified `process_pattern` tip.
 - 0.5.2 (2026-11-26): Model downloaders (vLLM + LM Studio, curated newest models in Q4/4-bit), Paiton release-model installer (any model, not just Qwen3.8), fork-of badge restored.
 - 0.5.1 (2026-11-26): ComfyUI start/stop + GPU picker, Open UI button, OpenViking + LM Studio installers, LLM Manager updater.
