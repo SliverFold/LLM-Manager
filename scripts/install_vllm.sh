@@ -314,12 +314,33 @@ if [ "$QWENTOOLS" = "true" ]; then
   if [ -z "$NPM" ]; then
     log "WARNING: npm not found — skipping Qwen Code (qwen-agent still installed)"
   else
-    NODE_MAJOR="$("$NPM" --version >/dev/null 2>&1 && node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
+    NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
     if [ "${NODE_MAJOR:-0}" -lt 22 ]; then
       log "WARNING: Qwen Code needs Node.js 22+ (found ${NODE_MAJOR:-unknown}) — skipping"
     else
+      # npm's default global prefix is often root-owned (/usr) — a non-root
+      # install would fail with EACCES. Fall back to a user-local prefix and
+      # make sure its bin dir is on PATH in future shells.
+      NPM_PREFIX="$("$NPM" config get prefix 2>/dev/null || echo "$HOME/.npm-global")"
+      NPM_ARGS=(install -g)
+      case "$NPM_PREFIX" in
+        "$HOME"/*) : ;;  # user-owned prefix: use as-is
+        *)
+          if [ ! -w "$NPM_PREFIX/bin" ]; then
+            NPM_PREFIX="$HOME/.npm-global"
+            mkdir -p "$NPM_PREFIX/bin"
+            NPM_ARGS=(install -g --prefix "$NPM_PREFIX")
+            for RC in "$HOME/.bashrc" "$HOME/.zshrc"; do
+              if [ -f "$RC" ] && ! grep -qs "npm-global/bin" "$RC"; then
+                printf '\n# LLM Manager: npm user prefix (Qwen Code CLI)\nexport PATH="%s/bin:$PATH"\n' "$HOME/.npm-global" >> "$RC"
+              fi
+            done
+            log "npm prefix not writable — using user prefix $NPM_PREFIX"
+          fi
+        ;;
+      esac
       log "Installing Qwen Code CLI (npm)…"
-      "$NPM" install -g @qwen-code/qwen-code@latest || log "WARNING: qwen-code install failed"
+      "$NPM" "${NPM_ARGS[@]}" @qwen-code/qwen-code@latest || log "WARNING: qwen-code install failed"
     fi
   fi
 

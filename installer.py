@@ -143,8 +143,13 @@ def detect_qwen(venv=None):
         rc, txt = _run([py, '-m', 'pip', 'show', 'qwen-agent'], timeout=10)
         if rc == 0 and 'qwen-agent' in txt:
             out['agent'] = True
-    # qwen-code is a global npm CLI (not in the venv)
-    out['code'] = shutil.which('qwen') is not None
+    # qwen-code is a global npm CLI (not in the venv) — it may live in the
+    # user-local npm prefix (~/.npm-global/bin) when the default prefix
+    # (e.g. /usr) isn't writable by the current user.
+    out['code'] = (
+        shutil.which('qwen') is not None
+        or (Path.home() / '.npm-global' / 'bin' / 'qwen').exists()
+    )
     out['installed'] = out['agent'] or out['code']
     return out
 
@@ -168,14 +173,20 @@ def detect_docker():
 
 
 def detect_paiton_docker():
-    """Is any Paiton Docker container installed/running? (checks all paiton-* containers)"""
+    """Is Paiton installed (plugin image present) / running (container up)?
+
+    'installed' = a paiton-vllm-plugin image exists locally OR a paiton
+    container exists — so the card keeps Installed + Update/Uninstall even
+    when no Paiton service is loaded right now (image present, no container).
+    """
     out = {'installed': False, 'running': False, 'image': None, 'version': None, 'detail': '', 'models': []}
     if not shutil.which('docker'):
         out['detail'] = 'docker not found'
         return out
-    # List all paiton* containers (running or stopped). The container name is
-    # paiton_<slug> (underscore), so the filter must match "paiton" without the
-    # trailing hyphen — "paiton-" would never match "paiton_qwen38...".
+    # Containers (running or stopped): running state + which model each runs.
+    # The container name is paiton_<slug> (underscore), so the filter must
+    # match "paiton" without the trailing hyphen — "paiton-" would never
+    # match "paiton_qwen38...".
     rc, txt = _run(['docker', 'ps', '-a', '--filter', 'name=paiton', '--format', '{{.Names}}\t{{.Image}}\t{{.Status}}'], timeout=10)
     lines = [l for l in (txt.strip().splitlines() or []) if l.strip()]
     if lines:
@@ -187,8 +198,19 @@ def detect_paiton_docker():
         out['running'] = any(m['running'] for m in out['models'])
         out['image'] = out['models'][0]['image']
         out['detail'] = f"{len(out['models'])} container(s)" if len(out['models']) > 1 else out['models'][0]['status']
-    else:
-        out['detail'] = 'no paiton containers'
+    # The image itself is the real "installed" signal — a Paiton service just
+    # isn't loaded when only this matches.
+    rc, txt = _run(['docker', 'images', 'ghcr.io/eliovp/paiton-vllm-plugin', '--format', '{{.Tag}}'], timeout=10)
+    tags = [t for t in (txt.strip().splitlines() or []) if t.strip() and t != '<none>']
+    if tags:
+        out['installed'] = True
+        if not out['image']:
+            out['image'] = 'ghcr.io/eliovp/paiton-vllm-plugin'
+            out['version'] = tags[0]
+        if not lines:
+            out['detail'] = f'image present ({tags[0]}), no containers'
+    if not out['installed']:
+        out['detail'] = 'no paiton image or containers'
     return out
 
 
@@ -312,17 +334,24 @@ def check_paiton_update():
 def update_paiton_repo():
     """Apply the Paiton update: git pull --ff-only in the paiton-vllm-plugin
     checkout (refreshes the launchers the install scripts delegate to).
+    The pre-update commit is tagged (pre-update-backup) so a broken upstream
+    release can be rolled back with one command.
     Returns (success, message)."""
     repo = _paiton_repo()
     if not (repo / '.git').exists():
         return False, f'Paiton repo not found at {repo}'
+    ok, old = _git_in(repo, ['rev-parse', '--short', 'HEAD'])
+    old_s = old if ok else '?'
+    _git_in(repo, ['tag', '-f', 'pre-update-backup', 'HEAD'])
     # Discard any local (uncommitted) changes so the pull can't conflict.
     _git_in(repo, ['checkout', '--', '.'])
     ok, out = _git_in(repo, ['pull', '--ff-only', '--quiet', 'origin', 'main'], timeout=120)
     if not ok:
         return False, f'git pull failed (fast-forward only): {out[:300]}'
     ok, commit = _git_in(repo, ['rev-parse', '--short', 'HEAD'])
-    return True, f'Paiton repo updated to {commit}'
+    commit = commit if ok else '?'
+    return True, (f'Paiton repo updated {old_s} → {commit}. '
+                  f'If it misbehaves: git -C {repo} reset --hard pre-update-backup')
 
 
 def detect_strata():

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -201,6 +201,7 @@ export function InstallerSection() {
   const [uninstalling, setUninstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'strata' | 'radiance'>(null);
   const [updating, setUpdating] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'strata'>(null);
   const [radianceInstalling, setRadianceInstalling] = useState(false);
+  const [radianceUpdating, setRadianceUpdating] = useState(false);
   const [radianceDownloading, setRadianceDownloading] = useState(false);
   const [radianceModels, setRadianceModels] = useState<{ name: string; repo: string; file: string; size: string; tp: number; kind: string; downloaded?: boolean }[]>([]);
   const [radianceModel, setRadianceModel] = useState('');
@@ -283,23 +284,36 @@ export function InstallerSection() {
     const poll = async () => {
       try {
         const res = await fetch(getApiUrl(`/api/installer/logs?job=${encodeURIComponent(logJob)}`));
-        const data: { success: boolean; logs: string; status: string } = await res.json();
+        const data: { success: boolean; logs?: string; status?: string; message?: string } = await res.json();
         if (!active) return;
         if (data.success) {
           setLogText(data.logs || '');
-          setLogStatus(data.status);
+          setLogStatus(data.status || 'running');
           if (data.status !== 'running') {
             setInstalling(null);
             setUninstalling(null);
             setUpdating(null);
             setStrataInstalling(false);
             setStrataUpdating(false);
+            setRadianceInstalling(false);
+            setRadianceUpdating(false);
             setLogJob(null);
             const done = data.status === 'done';
             const okKey = logJobType === 'uninstall' ? 'inst.uninstallDone' : logJobType === 'update' ? 'inst.updateDone' : 'inst.installDone';
             const failKey = logJobType === 'uninstall' ? 'inst.uninstallFailed' : logJobType === 'update' ? 'inst.updateFailed' : 'inst.installFailed';
             toast.success(done ? t(okKey) : t(failKey));
           }
+        } else if (data.message?.includes('Unknown job')) {
+          // The job was lost (e.g. the backend restarted mid-job) — clear all
+          // busy states so no card stays stuck on "Installing…/Updating…".
+          setInstalling(null);
+          setUninstalling(null);
+          setUpdating(null);
+          setStrataInstalling(false);
+          setStrataUpdating(false);
+          setRadianceInstalling(false);
+          setRadianceUpdating(false);
+          setLogJob(null);
         }
       } catch {
         // ignore
@@ -396,14 +410,14 @@ export function InstallerSection() {
   // re-resolves the latest vendor-correct PyTorch wheels (ROCm from AMD,
   // CUDA from NVIDIA) + the latest vLLM; the others do a quick refresh.
   const startUpdate = useCallback(
-    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'strata') => {
-      if (kind === 'vllm') {
+    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'strata', opts?: { qwentools?: boolean; silent?: boolean }) => {
+      if (kind === 'vllm' && !opts?.silent) {
         if (!window.confirm(t('inst.vllmUpdateConfirm', { venv: venv }))) return;
       }
       setUpdating(kind);
       try {
         const body = kind === 'vllm'
-          ? { kind, venv, channel, qwentools: !!status?.qwen?.installed }
+          ? { kind, venv, channel, qwentools: opts?.qwentools ?? (qwenTools || !!status?.qwen?.installed) }
           : kind === 'comfyui' ? { kind, dir: comfyDir } : { kind };
         const res = await fetch(getApiUrl('/api/installer/update'), {
           method: 'POST',
@@ -425,8 +439,24 @@ export function InstallerSection() {
         setUpdating(null);
       }
     },
-    [venv, channel, comfyDir, status, t]
+    [venv, channel, qwenTools, comfyDir, status, t]
   );
+
+  // Checking the box (when the tools aren't installed yet) kicks off the
+  // vLLM update job right away — the script is idempotent, so the vLLM part
+  // finishes fast and only the Qwen tools install takes real time.
+  // Unchecking only stops future installs from adding them (nothing uninstalls).
+  const handleQwenToolsChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const checked = e.target.checked;
+    setQwenTools(checked);
+    if (checked && !status?.qwen?.installed && status?.vllm?.installed && !updating && !installing) {
+      if (!window.confirm(t('inst.qwenToolsNowConfirm'))) {
+        setQwenTools(false);
+        return;
+      }
+      startUpdate('vllm', { qwentools: true, silent: true });
+    }
+  };
 
   const startPaiton = useCallback(
     async () => {
@@ -568,7 +598,7 @@ export function InstallerSection() {
   const checkStrataUpdate = useCallback(async () => {
     setStrataChecking(true);
     try {
-      const res = await fetch(getApiUrl('/api/installer/strata/check'));
+      const res = await fetchWithTimeout(getApiUrl('/api/installer/strata/check'), {}, 600000);
       const data: StrataUpdateCheck = await res.json();
       if (data.success) {
         setStrataCheck(data);
@@ -590,11 +620,11 @@ export function InstallerSection() {
     if (!tag) return;
     setStrataUpdating(true);
     try {
-      const res = await fetch(getApiUrl('/api/installer/strata'), {
+      const res = await fetchWithTimeout(getApiUrl('/api/installer/strata'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ tag }),
-      });
+      }, 900000);
       const data: { success: boolean; job?: string; message?: string } = await res.json();
       if (data.success && data.job) {
         setLogJobType('update');
@@ -612,28 +642,31 @@ export function InstallerSection() {
     }
   }, [strataCheck, t]);
 
-  // Radiance: install (pull Docker image), download model, uninstall.
-  const startRadiance = useCallback(async () => {
-    setRadianceInstalling(true);
+  // Radiance: install or update (same idempotent job — pulls the latest
+  // image; any running radiance service/container is untouched) + model.
+  const startRadiance = useCallback(async (asUpdate = false) => {
+    if (asUpdate) setRadianceUpdating(true); else setRadianceInstalling(true);
     try {
-      const res = await fetch(getApiUrl('/api/installer/radiance'), {
+      const res = await fetchWithTimeout(getApiUrl('/api/installer/radiance'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({}),
-      });
+      }, 900000);
       const data: { success: boolean; job?: string; message?: string } = await res.json();
       if (data.success && data.job) {
-        setLogJobType('install');
+        setLogJobType(asUpdate ? 'update' : 'install');
         setLogJob(data.job);
         setLogText('');
         setLogStatus('running');
       } else {
         toast.error(data.message || t('inst.startFailed'));
         setRadianceInstalling(false);
+        setRadianceUpdating(false);
       }
     } catch (e: any) {
       toast.error(t('inst.startFailed', { msg: e?.message || String(e) }));
       setRadianceInstalling(false);
+      setRadianceUpdating(false);
     }
   }, [t]);
 
@@ -665,9 +698,9 @@ export function InstallerSection() {
   const startRadianceUninstall = useCallback(async () => {
     setUninstalling('radiance');
     try {
-      const res = await fetch(getApiUrl('/api/installer/radiance/uninstall'), {
+      const res = await fetchWithTimeout(getApiUrl('/api/installer/radiance/uninstall'), {
         method: 'POST',
-      });
+      }, 300000);
       const data: { success: boolean; message?: string } = await res.json();
       if (data.success) {
         toast.success(data.message || 'Radiance uninstalled');
@@ -681,12 +714,20 @@ export function InstallerSection() {
     }
   }, [t]);
 
+  // Backstop so a hung backend can't leave an Update button stuck: the
+  // finally blocks clear the busy state, but only once the fetch settles.
+  function fetchWithTimeout(url: string, init: RequestInit = {}, ms = 240000) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), ms);
+    return fetch(url, { ...init, signal: ctrl.signal }).finally(() => clearTimeout(timer));
+  }
+
   // Check for newer Paiton upstream (new commits on the paiton-vllm-plugin repo
   // vs the local checkout the install scripts use), then show the dialog.
   const checkPaitonUpdate = useCallback(async () => {
     setPaitonChecking(true);
     try {
-      const res = await fetch(getApiUrl('/api/installer/paiton/check'));
+      const res = await fetchWithTimeout(getApiUrl('/api/installer/paiton/check'));
       const data: PaitonUpdateCheck = await res.json();
       if (data.success) {
         setPaitonCheck(data);
@@ -704,7 +745,7 @@ export function InstallerSection() {
   const applyPaitonUpdate = useCallback(async () => {
     setPaitonUpdating(true);
     try {
-      const res = await fetch(getApiUrl('/api/installer/paiton/update'), { method: 'POST' });
+      const res = await fetchWithTimeout(getApiUrl('/api/installer/paiton/update'), { method: 'POST' }, 300000);
       const data: { success: boolean; message?: string } = await res.json();
       if (data.success) {
         toast.success(data.message || t('inst.paitonUpdated'));
@@ -970,7 +1011,7 @@ export function InstallerSection() {
                 <input
                   type="checkbox"
                   checked={qwenTools}
-                  onChange={(e) => setQwenTools(e.target.checked)}
+                  onChange={handleQwenToolsChange}
                   className="h-3 w-3 rounded border-input mt-0.5"
                 />
                 <span>
@@ -1018,10 +1059,16 @@ export function InstallerSection() {
                     {t('inst.installed')}
                   </Badge>
                 ) : (
-                  <Badge className="bg-amber-500/15 text-amber-600 dark:text-amber-400">
-                    <AlertCircle className="mr-1 h-3 w-3" />
-                    {t('inst.paitonStopped')}
-                  </Badge>
+                  <>
+                    <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                      <CheckCircle2 className="mr-1 h-3 w-3" />
+                      {t('inst.installed')}
+                    </Badge>
+                    <Badge className="bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                      <AlertCircle className="mr-1 h-3 w-3" />
+                      {t('inst.paitonStopped')}
+                    </Badge>
+                  </>
                 )
               ) : (
                 <Badge variant="outline">{t('inst.notInstalled')}</Badge>
@@ -1112,7 +1159,7 @@ export function InstallerSection() {
                 {t('inst.paitonUninstall')}
               </Button>
             )}
-            {paitonDocker?.running && (
+            {paitonDocker?.installed && (
               <span className="text-xs text-muted-foreground font-mono truncate">{paitonDocker.detail}</span>
             )}
           </div>
@@ -1239,14 +1286,24 @@ export function InstallerSection() {
           </div>
           <div className="flex items-center gap-2 flex-wrap">
             <Button
-              onClick={startRadiance}
-              disabled={radianceInstalling || installing !== null || uninstalling !== null || !docker?.installed || !docker?.running}
+              onClick={() => startRadiance(false)}
+              disabled={radianceInstalling || radianceUpdating || installing !== null || uninstalling !== null || !docker?.installed || !docker?.running}
             >
-              <Download className="h-3 w-3 mr-1" />
+              <Download className={`h-3 w-3 mr-1 ${radianceInstalling ? 'animate-spin' : ''}`} />
               {radianceInstalling ? 'Installing…' : 'Install'}
             </Button>
             {radiance?.installed && (
-              <Button variant="destructive" onClick={startRadianceUninstall} disabled={uninstalling !== null || radianceInstalling || installing !== null}>
+              <Button
+                variant="outline"
+                onClick={() => startRadiance(true)}
+                disabled={radianceInstalling || radianceUpdating || installing !== null || uninstalling !== null || !docker?.installed || !docker?.running}
+              >
+                <RefreshCw className={`h-3 w-3 mr-1 ${radianceUpdating ? 'animate-spin' : ''}`} />
+                {radianceUpdating ? 'Updating…' : 'Update'}
+              </Button>
+            )}
+            {radiance?.installed && (
+              <Button variant="destructive" onClick={startRadianceUninstall} disabled={uninstalling !== null || radianceInstalling || radianceUpdating || installing !== null}>
                 <Trash2 className="h-3 w-3 mr-1" />
                 {uninstalling === 'radiance' ? 'Uninstalling…' : 'Uninstall'}
               </Button>
