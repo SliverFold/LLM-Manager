@@ -1665,6 +1665,18 @@ def _vllm_metrics_payload(service_key, auth_key=None):
         dt = now - prev['ts']
         live_rate = (gen - prev['gen']) / dt
         live_prefill = (fresh_prompt - prev.get('fresh_prompt', 0)) / dt
+    # Radiance batch-updates its token counters at request completion, so the
+    # counter-delta rates above read 0 mid-generation, then spike to thousands
+    # of tok/s right after each request ends (and fresh_prompt deltas can go
+    # negative). When the engine exposes its own live rate gauges, prefer those.
+    decode_gauge = data.get('radiance:decode_tokens_per_second')
+    prefill_gauge = data.get('radiance:prefill_tokens_per_second')
+    if decode_gauge is not None or prefill_gauge is not None:
+        running = int(data.get('vllm:num_requests_running', 0) or 0)
+        if decode_gauge is not None:
+            live_rate = decode_gauge if running > 0 else 0.0
+        if prefill_gauge is not None:
+            live_prefill = prefill_gauge if running > 0 else 0.0
     state = VLLM_STATE.setdefault(service_key, {
         'gen_samples': deque(maxlen=150),
         'prefill_samples': deque(maxlen=150),
