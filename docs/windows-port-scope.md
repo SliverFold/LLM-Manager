@@ -17,7 +17,7 @@ The Linux-specific surface is exactly:
 | 5 loaders generate bash start/stop | `loaders/{vllm,ollama,lmstudio,llama_cpp,paiton}.py` — `nohup … &`, `pkill -f`, `HIP_VISIBLE_DEVICES`, `--device /dev/kfd --device /dev/dri`, `/home/{os.getlogin()}/logs/` | → emit `.ps1` with `Start-Process`/`Stop-Process`; drop `/dev/kfd` device flags |
 | 42 project bash scripts | `setup.sh`, `uninstall_manager.sh`, 6 `install_*.sh`, 5 `uninstall_*.sh`, 10 `mgr_*_start/stop.sh`, ComfyUI/qwen3/paddleocr starters | → PowerShell equivalents (or run under Git Bash) |
 | OpenViking installer registers **2 more** systemd units | `scripts/install_openviking.sh:124–180` (`openviking-embed.service`, `openviking-server.service`) | → 2 more Windows services |
-| Hardcoded `/home/j` paths in the backend itself | `app.py:1084` (`/home/j/logs/metrics_lmstudio.csv`), `app.py:1709` (`/home/j/logs/comfyui.log`) | → `%USERPROFILE%\logs\…` |
+| ~~Hardcoded `/home/j` paths in the backend itself~~ | (fixed 2026-11-30 — `metrics_lmstudio.csv` + `comfyui.log` now derive from `Path.home()`) | Windows port still needs `%USERPROFILE%\logs\…` |
 | `start_new_session=True` (detached spawn) | `app.py:786,899,1698,1917`, `installer.py:368` | → `subprocess.CREATE_NEW_PROCESS_GROUP` / `DETACHED_PROCESS` |
 | Conda activation via `source` | `app.py:498–499` | → `conda activate` in a `.cmd`/PowerShell or drop |
 | Config paths | `config/platform.json` (`~/.cache/huggingface`, `~/models/gguf`), `config/services.json` (absolute `/home/j/…` start/stop/log paths, `process_pattern`) | → Windows path variants |

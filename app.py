@@ -1720,10 +1720,6 @@ def get_hermes_webapp_link():
                 profile = _ensure_hermes_profile(service_key, service)
         except Exception as e:
             return jsonify({'success': False, 'message': f'Could not prepare the chat profile: {e}'}), 500
-        # LM Studio-specific: ensure the server is running before opening the chat.
-        # If the server is OFF, the chat won't respond.
-        if service.get('loader') == 'lmstudio':
-            _ensure_lmstudio_server_running()
     try:
         env = os.environ.copy()
         env['PATH'] = env.get('PATH', '') + os.pathsep + os.path.expanduser('~/.hermes/hermes-agent/.hermes/bin')
@@ -2180,8 +2176,8 @@ def _lmstudio_metrics(service):
             out['loaded_models'].append({'name': m.get('id')})
     except Exception as e:
         out['detail'] = f'local server /v1/models unavailable: {e}'
-    # Throughput metrics from the metrics-proxy CSV
-    csv_file = '/home/j/logs/metrics_lmstudio.csv'
+    # Throughput metrics from the metrics-proxy CSV (per-user logs dir)
+    csv_file = str(Path.home() / 'logs' / 'metrics_lmstudio.csv')
     try:
         import csv
         with open(csv_file) as f:
@@ -2246,25 +2242,6 @@ def _hermes_env():
     env = os.environ.copy()
     env['PATH'] = env.get('PATH', '') + os.pathsep + os.path.expanduser('~/.hermes/hermes-agent/.hermes/bin')
     return env
-
-
-def _ensure_lmstudio_server_running():
-    """Ensure the LM Studio server is running. If it's OFF, start it.
-
-    LM Studio-specific: the OpenAI-compatible endpoint on port 45987 only
-    responds when the server is running. If the server is OFF, the Hermes
-    chat won't respond to messages. This is a no-op if the server is already
-    running or if the lms CLI is unavailable.
-    """
-    try:
-        result = subprocess.run(['lms', 'status'], capture_output=True, text=True, timeout=10)
-        output = (result.stdout or '') + (result.stderr or '')
-        if 'OFF' in output:
-            # Server is OFF — start it (non-blocking; the chat will work once it's up)
-            subprocess.run(['lms', 'server', 'start'], capture_output=True, text=True, timeout=30)
-    except Exception:
-        # Don't block the chat launch if the server check/start fails
-        pass
 
 
 def _profile_slug(name):
@@ -3177,7 +3154,7 @@ def start_comfyui():
 @app.route('/api/comfyui/logs')
 def get_comfyui_logs():
     """Tail the headless ComfyUI log (launch scripts tee output to this file)."""
-    log_file = '/home/j/logs/comfyui.log'
+    log_file = str(Path.home() / 'logs' / 'comfyui.log')
     lines = request.args.get('lines', 200, type=int)
     try:
         if os.path.exists(log_file):
