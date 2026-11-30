@@ -44,9 +44,10 @@ interface ThroughputChartProps {
 const MAX_POINTS = 60; // ~2 minutes at 2s polling
 
 // Loaders that serve the vLLM-style metrics payload (live/avg tok/s, prefill,
-// TTFT, cache hits): vLLM directly, LM Studio (shaped like it), and Paiton
-// (OpenAI-compatible API, _vllm_metrics_payload in app.py).
-const VLLM_COMPATIBLE = new Set(['vllm', 'lmstudio', 'paiton']);
+// TTFT, cache hits): vLLM directly, LM Studio (shaped like it), Paiton
+// (OpenAI-compatible API), and Radiance (vLLM-style /metrics behind bearer
+// auth) — all via _vllm_metrics_payload in app.py.
+const VLLM_COMPATIBLE = new Set(['vllm', 'lmstudio', 'paiton', 'radiance']);
 
 export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps) {
   const { t } = useLang();

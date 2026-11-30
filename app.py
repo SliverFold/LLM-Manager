@@ -1626,12 +1626,20 @@ def get_logs(service_key):
     except Exception as e:
         return jsonify({'success': False, 'message': str(e)})
 
-def _vllm_metrics_payload(service_key):
-    """Build the vLLM metrics payload (dict) for a running service. Returns (payload, error)."""
+def _vllm_metrics_payload(service_key, auth_key=None):
+    """Build the vLLM metrics payload (dict) for a running service. Returns (payload, error).
+
+    auth_key: bearer token for backends that require API auth on /metrics
+    (Radiance). vLLM/Paiton expose it open, so this stays None for them.
+    """
     service = SERVICES[service_key]
     port = service.get('default_params', {}).get('port', 8000)
+    headers = {}
+    if auth_key:
+        headers['Authorization'] = f'Bearer {auth_key}'
     try:
-        with urllib.request.urlopen(f'http://127.0.0.1:{port}/metrics', timeout=3) as r:
+        req = urllib.request.Request(f'http://127.0.0.1:{port}/metrics', headers=headers)
+        with urllib.request.urlopen(req, timeout=3) as r:
             data, buckets = _parse_prom(r.read().decode())
     except Exception as e:
         return None, f'Failed to fetch vLLM metrics: {e}'
@@ -1642,7 +1650,10 @@ def _vllm_metrics_payload(service_key):
     # the KV cache), so they must be excluded from every prefill-speed
     # calculation. Counting them inflates the rate by the cache-hit ratio —
     # with 96% hits, a real ~2K tok/s showed up as ~52K tok/s.
-    cached = data.get('vllm:prompt_tokens_cached_total', 0)
+    # Radiance reports the same counter as radiance:attn_cached_tokens_total.
+    cached = data.get('vllm:prompt_tokens_cached_total')
+    if cached is None:
+        cached = data.get('radiance:attn_cached_tokens_total', 0)
     fresh_prompt = prompt - cached
 
     # Live rates from consecutive polls + rolling windows for hi/lo
@@ -1676,7 +1687,12 @@ def _vllm_metrics_payload(service_key):
     # Avg generation throughput = total generated tokens / pure generation (decode) time.
     # e2e - TTFT strips the prefill phase so the average is not diluted by prefill;
     # the numerator is generation tokens only (never prompt/prefill tokens).
-    gen_time = e2e_sum - ttft_sum
+    # Radiance has no e2e histogram; its request_decode_time_seconds is already
+    # pure decode time, so it substitutes directly.
+    if e2e_sum:
+        gen_time = e2e_sum - ttft_sum
+    else:
+        gen_time = data.get('vllm:request_decode_time_seconds', {}).get('sum') or 0
     if gen_time > 0:
         avg_rate = gen / gen_time
     elif e2e_sum:
@@ -1704,6 +1720,11 @@ def _vllm_metrics_payload(service_key):
 
     # Prefix-cache hit rate (cached is fetched above, before the prefill math)
     cache_pct = cached / prompt * 100 if prompt else None
+    if cache_pct is None:
+        # Fallback: Radiance exposes the hit rate directly as a gauge
+        hit_rate = data.get('vllm:gpu_prefix_cache_hit_rate')
+        if hit_rate is not None:
+            cache_pct = hit_rate * 100
 
     return {
         'prompt_tokens': int(prompt),
@@ -2060,7 +2081,8 @@ def _ensure_strata_hermes_profile(service_key, service):
 def get_service_metrics(service_key):
     """Unified live stats for any service — dispatches on the service's loader.
 
-    vllm -> rich throughput; ollama/lmstudio -> loaded models + VRAM; llama_cpp -> model name.
+    vllm/paiton/radiance -> rich throughput; ollama/lmstudio -> loaded models +
+    VRAM; llama_cpp -> model name.
     """
     if service_key not in SERVICES:
         return jsonify({'success': False, 'message': 'Service not found'}), 404
@@ -2070,8 +2092,8 @@ def get_service_metrics(service_key):
     if not status or status.get('status') != 'running':
         return jsonify({'success': False, 'message': 'Service is not running', 'loader': loader_key})
     try:
-        if loader_key in ('vllm', 'paiton'):
-            payload, err = _vllm_metrics_payload(service_key)
+        if loader_key in ('vllm', 'paiton', 'radiance'):
+            payload, err = _vllm_metrics_payload(service_key, auth_key=service.get('api_key'))
             if err:
                 return jsonify({'success': False, 'message': err, 'loader': loader_key})
             return jsonify({'success': True, 'loader': loader_key, **payload})
