@@ -9,7 +9,7 @@ class LlamaCppLoader(Loader):
     name = 'llama.cpp (llama-server)'
     requires_model = True
     param_schema = [
-        {'name': 'context_length', 'label': 'Context length', 'type': 'int', 'default': 4096, 'min': 512, 'max': 262144},
+        # Context length is a per-service card setting, not a dialog option.
         {'name': 'gpu_layers', 'label': 'GPU layers (-1 = all)', 'type': 'int', 'default': -1, 'min': -1, 'max': 512},
     ]
 

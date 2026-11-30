@@ -66,12 +66,10 @@ class StrataLoader(Loader):
     name = 'Strata'
     requires_model = True
     param_schema = [
-        {'name': 'context', 'label': 'Context', 'type': 'select', 'default': 'auto',
-         'options': ['auto', '8k', '16k', '32k', '64k', '128k', '256k']},
+        # Context + KV cache format are per-service settings (set at service
+        # creation defaults / on the service card), not dialog options.
         {'name': 'vision', 'label': 'Picture reading', 'type': 'select', 'default': 'on',
          'options': ['on', 'off', 'gpu', 'cpu']},
-        {'name': 'kv', 'label': 'KV cache format', 'type': 'select', 'default': 'int8',
-         'options': ['int8', 'q4_0', 'k8v4', 'fp16']},
         {'name': 'parallel', 'label': 'Parallel requests', 'type': 'int', 'default': 1, 'min': 1, 'max': 8},
     ]
 

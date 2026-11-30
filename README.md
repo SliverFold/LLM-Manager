@@ -337,6 +337,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.6 (2026-11-29): Context and KV cache quantization are now set exclusively on the service card (context slider + 8-bit/4-bit KV toggle) — the options were removed from the Add Service and Start dialogs for all backends (vLLM, Paiton, LM Studio, Strata, llama.cpp). Multi-GPU dialog options (tensor parallel, parallel mode) stay for now.
 - 0.5.5 (2026-11-29): Power & cost meter on the Generation Throughput card — live wattage per GPU (summed across up to 4 cards), session watt-hours, a cost-per-kWh input, and a live session-cost readout; service cards note that Hermes requires a minimum 60K context.
 - 0.5.4 (2026-11-29): Per-service VRAM utilization slider (0–100%, capped at 97%) + `POST /api/service/{key}/vram` endpoint; service cards now show the model name; Paiton Qwen3.8 27B renamed from "big brain" to "3-bit W3A4".
 - 0.5.3 (2026-11-27): KV cache + context controls on start cards for all backends; Paiton card Download button (pull image + download weights, no container start) + quantization/size in the model dropdown; Qwen3.8 27B MXFP4 weight choice; installer button layout standardized; GPT-OSS 20B added to vLLM + LM Studio catalogs; port-qualified `process_pattern` tip.
