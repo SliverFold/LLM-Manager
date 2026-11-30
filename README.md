@@ -90,6 +90,11 @@ Each card also has a **% of total VRAM to use for Model + Context** slider
 use, and — depending on the backend — KV cache and context-length controls
 (KV cache quantization, max context length).
 
+The **Generation Throughput** card (right of the service cards) also meters
+power: it shows the live wattage of the service's GPUs (summed across up to
+4 cards), the session's watt-hours, and — enter your cost per kWh once — the
+live electricity cost of the current session.
+
 The sidebar's **Manager Update** button (below the language toggle) checks
 GitHub for updates to the manager itself: it lists the new commits and lets
 you install them (fast-forward pull + rebuild + restart) or decline. Each
@@ -332,6 +337,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.5 (2026-11-29): Power & cost meter on the Generation Throughput card — live wattage per GPU (summed across up to 4 cards), session watt-hours, a cost-per-kWh input, and a live session-cost readout; service cards note that Hermes requires a minimum 60K context.
 - 0.5.4 (2026-11-29): Per-service VRAM utilization slider (0–100%, capped at 97%) + `POST /api/service/{key}/vram` endpoint; service cards now show the model name; Paiton Qwen3.8 27B renamed from "big brain" to "3-bit W3A4".
 - 0.5.3 (2026-11-27): KV cache + context controls on start cards for all backends; Paiton card Download button (pull image + download weights, no container start) + quantization/size in the model dropdown; Qwen3.8 27B MXFP4 weight choice; installer button layout standardized; GPT-OSS 20B added to vLLM + LM Studio catalogs; port-qualified `process_pattern` tip.
 - 0.5.2 (2026-11-26): Model downloaders (vLLM + LM Studio, curated newest models in Q4/4-bit), Paiton release-model installer (any model, not just Qwen3.8), fork-of badge restored.
