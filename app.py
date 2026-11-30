@@ -1964,10 +1964,14 @@ def _vllm_metrics_payload(service_key, auth_key=None):
         # radiance: cache-hit tokens seen at lookups not yet matched by a
         # completion (see the pending_cached logic below)
         'pending_cached': 0.0,
+        # baseline counters for the cumulative prefill avg (rebuilt on engine
+        # restart — see the pf_base logic below)
+        'pf_base': None,
     })
     state.setdefault('prefill_win', deque(maxlen=500))
     state.setdefault('prefill_avg_last', None)
     state.setdefault('pending_cached', 0.0)
+    state.setdefault('pf_base', None)
 
     # Live rates from consecutive polls + rolling windows for hi/lo
     now = time.time()
@@ -2014,6 +2018,36 @@ def _vllm_metrics_payload(service_key, auth_key=None):
     if win_s > 0.5:
         state['prefill_avg_last'] = win_f / win_s
     prefill_avg = state['prefill_avg_last']
+    # The rolling window above is built from per-poll samples, and with
+    # radiance the pending_cached buffer can only pair each request's
+    # cache hits with its OWN completion under serial traffic: with
+    # concurrent requests, completions read fresh=0 (their TTFT is
+    # dropped from the window) or inflated by another request's cached
+    # tokens (the sample spikes to 10-20K tok/s). The window's token-
+    # weighted ratio then shifts on nearly every poll — the "jumping"
+    # avg. Prefer the CUMULATIVE ratio from the engine's own counters
+    # instead (like the stable avg-generation above): fresh prompt
+    # tokens / pure prefill time since service start. The lookup vs
+    # completion counter offset only ever skews it by the in-flight
+    # requests' cached tokens (a few % here, self-correcting), and the
+    # queue time is subtracted so waiting isn't counted as prefill.
+    queue_sum = (data.get('vllm:request_queue_time_seconds') or {}).get('sum') or 0
+    base = state.get('pf_base')
+    if base is None:
+        base = {'prompt': prompt, 'cached': cached, 'ttft': ttft_sum_now, 'queue': queue_sum}
+        state['pf_base'] = base
+    elif (prompt < base['prompt'] or cached < base['cached']
+          or ttft_sum_now < base['ttft'] or queue_sum < base['queue']):
+        # A counter went backwards: the engine restarted and reset its
+        # histograms — re-baseline so the ratio doesn't jump.
+        base = {'prompt': prompt, 'cached': cached, 'ttft': ttft_sum_now, 'queue': queue_sum}
+        state['pf_base'] = base
+    fresh_total = max(0.0, (prompt - base['prompt']) - (cached - base['cached']))
+    prefill_time = (ttft_sum_now - queue_sum) - (base['ttft'] - base['queue'])
+    # Only trust the cumulative once it has meaningful mass; right after a
+    # (re)start the rolling window is the better (noisier) estimate.
+    if prefill_time > 30 and fresh_total > 10000:
+        prefill_avg = fresh_total / prefill_time
     # Radiance batch-updates its token counters at request completion, so the
     # counter-delta rates above read 0 mid-generation, then spike to thousands
     # of tok/s right after each request ends (and fresh_prompt deltas can go
@@ -2042,14 +2076,20 @@ def _vllm_metrics_payload(service_key, auth_key=None):
     ttft_sum = ttft.get('sum') or 0
 
     # Avg generation throughput = total generated tokens / pure generation (decode) time.
-    # e2e - TTFT strips the prefill phase so the average is not diluted by prefill;
-    # the numerator is generation tokens only (never prompt/prefill tokens).
-    # Radiance has no e2e histogram; its request_decode_time_seconds is already
-    # pure decode time, so it substitutes directly.
-    if e2e_sum:
+    # Prefer the engine's own request_decode_time_seconds counter (Radiance and
+    # modern vLLM expose it) — it is pure decode time by definition. The
+    # e2e - TTFT fallback is NOT equivalent on Radiance: its e2e also carries
+    # queue, finalization and spec-verification time, so e2e - TTFT ran ~55%
+    # higher than the real decode time and the card showed ~75 tok/s where
+    # the engine was decoding at ~115 (the user's "always half" report).
+    # e2e - TTFT still strips prefill for backends without the decode counter.
+    decode_sum = data.get('vllm:request_decode_time_seconds', {}).get('sum') or 0
+    if decode_sum:
+        gen_time = decode_sum
+    elif e2e_sum:
         gen_time = e2e_sum - ttft_sum
     else:
-        gen_time = data.get('vllm:request_decode_time_seconds', {}).get('sum') or 0
+        gen_time = 0
     if gen_time > 0:
         avg_rate = gen / gen_time
     elif e2e_sum:
@@ -2059,7 +2099,8 @@ def _vllm_metrics_payload(service_key, auth_key=None):
 
     # TTFT (prefill speed): avg + histogram min/max
     ttft_avg = ttft.get('sum', 0) / ttft['count'] if ttft.get('count') else None
-    # prefill_avg is computed above from the rolling 10-minute poll window.
+    # prefill_avg is the cumulative engine-counter ratio once it has enough
+    # mass (stable), falling back to the rolling poll window while sparse.
     ttft_min, ttft_max = None, None
     b = sorted(buckets.get('vllm:time_to_first_token_seconds', []))
     total = ttft.get('count', 0)
