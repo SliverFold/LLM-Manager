@@ -48,10 +48,11 @@ interface InstallerStatus {
     webapp_reachable: boolean;
     detail: string;
   };
-  comfyui: { installed: boolean; dir: string; detail: string };
+  comfyui: { installed: boolean; dir: string; version: string | null; detail: string };
   lmstudio: {
     installed: boolean;
     lms: string | null;
+    version: string | null;
     detail: string;
     suite: { installed: boolean; dir: string; revision: number | null; detail: string };
   };
@@ -1056,13 +1057,13 @@ export function InstallerSection() {
                 paitonDocker.running ? (
                   <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
                     <CheckCircle2 className="mr-1 h-3 w-3" />
-                    {t('inst.installed')}
+                    {t('inst.installed')} {paitonDocker.version}
                   </Badge>
                 ) : (
                   <>
                     <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
                       <CheckCircle2 className="mr-1 h-3 w-3" />
-                      {t('inst.installed')}
+                      {t('inst.installed')} {paitonDocker.version}
                     </Badge>
                     <Badge className="bg-amber-500/15 text-amber-600 dark:text-amber-400">
                       <AlertCircle className="mr-1 h-3 w-3" />
@@ -1253,7 +1254,7 @@ export function InstallerSection() {
               {radiance?.installed ? (
                 <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
                   <CheckCircle2 className="mr-1 h-3 w-3" />
-                  {t('inst.installed')}
+                  {t('inst.installed')} {radiance.version}
                 </Badge>
               ) : (
                 <Badge variant="outline">{t('inst.notInstalled')}</Badge>
@@ -1348,7 +1349,7 @@ export function InstallerSection() {
               {lms?.installed ? (
                 <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
                   <CheckCircle2 className="mr-1 h-3 w-3" />
-                  {t('inst.installed')}
+                  {t('inst.installed')} {lms.version}
                 </Badge>
               ) : (
                 <Badge variant="outline">{t('inst.notInstalled')}</Badge>
@@ -1425,7 +1426,7 @@ export function InstallerSection() {
               {strata?.installed ? (
                 <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
                   <CheckCircle2 className="mr-1 h-3 w-3" />
-                  {t('inst.installed')}
+                  {t('inst.installed')} {strata.version}
                 </Badge>
               ) : (
                 <Badge variant="outline">{t('inst.notInstalled')}</Badge>
@@ -1653,7 +1654,7 @@ export function InstallerSection() {
               ov?.installed ? (
                 <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
                   <CheckCircle2 className="mr-1 h-3 w-3" />
-                  {t('inst.installed')}
+                  {t('inst.installed')} {ov.server_version}
                 </Badge>
               ) : (
                 <Badge variant="outline">{t('inst.notInstalled')}</Badge>
@@ -1732,7 +1733,7 @@ export function InstallerSection() {
               comfyui?.installed ? (
                 <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
                   <CheckCircle2 className="mr-1 h-3 w-3" />
-                  {t('inst.installed')}
+                  {t('inst.installed')} {comfyui.version}
                 </Badge>
               ) : (
                 <Badge variant="outline">{t('inst.notInstalled')}</Badge>

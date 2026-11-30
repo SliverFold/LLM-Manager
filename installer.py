@@ -410,7 +410,11 @@ def detect_radiance():
     if tags:
         out['installed'] = True
         out['image'] = 'stilldeadcode/radiance'
-        out['version'] = tags[0]
+        # The image ID identifies the actually-pulled build — the tag is
+        # 'latest', but the ID changes when Update pulls a newer build.
+        rc, txt = _run(['docker', 'images', 'stilldeadcode/radiance', '--format', '{{.ID}}'], timeout=10)
+        img_id = (txt.strip().splitlines() or [None])[0]
+        out['version'] = img_id[:8] if img_id else tags[0]
         # Get the image's creation date
         rc, txt = _run(['docker', 'images', 'stilldeadcode/radiance', '--format', '{{.CreatedAt}}'], timeout=10)
         if txt.strip():
@@ -468,13 +472,22 @@ def detect_hermes():
 def detect_comfyui(venv=None):
     """ComfyUI: installed? (checkout + venv present)."""
     comfy_dir = Path((venv or os.path.expanduser('~/ComfyUI-plain'))).expanduser()
-    out = {'installed': False, 'dir': str(comfy_dir), 'detail': ''}
+    out = {'installed': False, 'dir': str(comfy_dir), 'version': None, 'detail': ''}
     if comfy_dir.exists() and (comfy_dir / 'main.py').exists():
         out['installed'] = True
         if (comfy_dir / '.venv' / 'bin' / 'python').exists():
             out['detail'] = 'venv ready'
         else:
             out['detail'] = 'checkout present, no venv yet'
+        # Checkout version (changes on Update — git pull)
+        if (comfy_dir / '.git').exists():
+            try:
+                _, vtxt = _run(['git', '-C', str(comfy_dir), 'describe', '--tags', '--always'], timeout=10)
+                v = (vtxt or '').strip()
+                if v:
+                    out['version'] = v
+            except Exception:
+                pass
     else:
         out['detail'] = f'no ComfyUI at {comfy_dir}'
     return out
@@ -487,6 +500,7 @@ def detect_lmstudio():
     out = {
         'installed': False,
         'lms': None,
+        'version': None,
         'detail': '',
         'suite': {
             'installed': False,
@@ -514,6 +528,19 @@ def detect_lmstudio():
         out['installed'] = True
         out['lms'] = lms
         out['detail'] = 'lms CLI' if lms.endswith('/lms') or lms == 'lms' else 'AppImage / app dir'
+        # CLI commit (changes with each app update). Only run it when lms is
+        # actually a CLI — an AppImage path would launch the app, not print a version.
+        if lms.endswith('/lms') or lms == 'lms':
+            try:
+                _, vtxt = _run([lms, '--version'], timeout=10)
+                m = re.search(r'commit:\s*([0-9a-f]{6,})', vtxt or '', re.I)
+                if m:
+                    out['version'] = m.group(1)
+                else:
+                    first = (vtxt or '').strip().splitlines()
+                    out['version'] = first[0][:40] if first else None
+            except Exception:
+                pass
     else:
         out['detail'] = 'no LM Studio found (lms CLI, AppImage, /opt/LM Studio)'
     if suite_dir.exists() and (suite_dir / 'manifest.json').exists():
