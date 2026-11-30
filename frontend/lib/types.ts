@@ -1,6 +1,7 @@
 export interface GPUInfo {
   index: number;
   name: string;
+  vendor?: string; // 'amd' | 'nvidia' — NVIDIA's temperature is the edge sensor
   temperature: number;
   memory_temperature: number;
   utilization: number;

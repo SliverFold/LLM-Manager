@@ -31,6 +31,10 @@ export function GPUCard({ gpu, index }: GPUCardProps) {
 
   const memoryPercent = gpu.memory_total > 0 ? (gpu.memory_used / gpu.memory_total) * 100 : 0;
 
+  // NVIDIA's exposed GPU temp is the edge sensor (junction/hotspot is not
+  // exposed — hidden entirely on the RTX 50 series); AMD reports the junction.
+  const tempLabel = gpu.vendor === 'nvidia' ? 'Edge' : 'Hotspot';
+
   const getTempColor = (temp: number) => {
     if (temp > 80) return 'text-destructive';
     if (temp > 70) return 'text-chart-3';
@@ -54,7 +58,7 @@ export function GPUCard({ gpu, index }: GPUCardProps) {
           <div className="flex flex-col items-end gap-1">
             <Badge variant="outline" className={`font-mono text-xs ${getTempColor(gpu.temperature)} border-border/50`}>
               <Thermometer className="h-3 w-3 mr-1" />
-              Hotspot {gpu.temperature}°C
+              {tempLabel} {gpu.temperature}°C
             </Badge>
             {/* NVIDIA cards have no separate VRAM temp sensor (backend reports 0) — show a dash */}
             <Badge variant="outline" className={`font-mono text-xs ${gpu.memory_temperature > 0 ? getTempColor(gpu.memory_temperature) : ''} border-border/50`}>

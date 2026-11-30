@@ -36,9 +36,10 @@ const MODEL_ROUTES: { file: string; backend: string; note: string }[] = [
 ];
 
 export function GettingStartedCard() {
-  // Collapsible like the installer cards (header click + chevron). Expanded by
-  // default: this is the only place the model→backend routing is explained.
-  const [expanded, setExpanded] = useState(true);
+  // Collapsible like the installer cards (header click + chevron). Collapsed
+  // by default so a refresh keeps the right column compact — expand for the
+  // model→backend routing info.
+  const [expanded, setExpanded] = useState(false);
   return (
     <Card className="bg-card border border-border/50">
       <CardHeader className="cursor-pointer select-none" onClick={() => setExpanded(!expanded)}>

@@ -140,6 +140,7 @@ def get_gpu_info():
             gpus.append({
                 'index': idx,
                 'name': names.get(card, {}).get('Card Series', f'AMD GPU {idx}'),
+                'vendor': 'amd',
                 'utilization': f('GPU use (%)'),
                 'memory_used': f('VRAM Total Used Memory (B)') / 1024 ** 2,
                 'memory_total': f('VRAM Total Memory (B)') / 1024 ** 2,
@@ -172,9 +173,13 @@ def get_gpu_info():
                     gpus.append({
                         'index': int(parts[0]),
                         'name': parts[1],
+                        'vendor': 'nvidia',
                         'utilization': float(parts[2]) if parts[2] != '[N/A]' else 0,
                         'memory_used': float(parts[3]) if parts[3] != '[N/A]' else 0,
                         'memory_total': float(parts[4]) if parts[4] != '[N/A]' else 0,
+                        # temperature.gpu is the EDGE sensor on NVIDIA (the
+                        # junction/hotspot is not exposed — hidden entirely on
+                        # the RTX 50 series), so the UI labels it "Edge".
                         'temperature': float(parts[5]) if parts[5] != '[N/A]' else 0,
                         'memory_temperature': 0,  # no separate VRAM sensor on NVIDIA
                         'power_draw': float(parts[6]) if parts[6] != '[N/A]' else 0,

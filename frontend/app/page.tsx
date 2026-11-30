@@ -55,8 +55,11 @@ export default function DashboardPage() {
     isOpen: false,
   });
 
-  // Which service is selected in the dropdown
-  const [selectedKey, setSelectedKey] = useState<string>('paiton_qwen3_8_27b_big_brain');
+  // Which service is selected in the dropdown. Starts empty on a fresh load —
+  // the effectiveKey below then auto-selects the currently RUNNING service
+  // (the longest-running one if several are up), so a refresh lands on the
+  // active service. The user can switch anytime via the dropdown.
+  const [selectedKey, setSelectedKey] = useState<string>('');
 
   const handleViewLogs = (serviceKey: string, serviceName: string) => {
     setLogsState({
@@ -136,11 +139,17 @@ export default function DashboardPage() {
 
   const serviceKeys = services ? Object.keys(services) : [];
   // Fallback: if the current selection is not a key in the services map
-  // (e.g. a service was added with a different key, or the config
-  // was regenerated), auto-select the first available service. Without this,
+  // (fresh load, or the service was removed/renamed), auto-select the running
+  // service — longest uptime first, so with several running the one that has
+  // been up the longest wins. Falls back to the first service. Without this,
   // the whole card section (including the service selector) renders nothing.
-  const effectiveKey =
-    services && services[selectedKey] ? selectedKey : (serviceKeys[0] ?? '');
+  let effectiveKey = services && services[selectedKey] ? selectedKey : '';
+  if (!effectiveKey && services) {
+    const running = serviceKeys
+      .filter(k => services[k].status === 'running')
+      .sort((a, b) => (services[b].uptime_seconds ?? 0) - (services[a].uptime_seconds ?? 0));
+    effectiveKey = running[0] ?? serviceKeys[0] ?? '';
+  }
   const selectedService = services?.[effectiveKey];
 
   return (

@@ -39,9 +39,10 @@ export function GPUSidebar({ gpus, loading }: GPUSidebarProps) {
                   {gpu.name.replace('AMD Radeon ', '').replace('NVIDIA ', '').replace('GeForce ', '')}
                 </span>
               </div>
-              {/* 2x2 grid so the Hotspot/VRAM columns line up across cards */}
+              {/* 2x2 grid so the Hotspot/VRAM columns line up across cards.
+                  NVIDIA's exposed temp is the edge sensor, not the hotspot. */}
               <div className="grid grid-cols-2 gap-x-2 text-[10px] font-mono shrink-0">
-                <span className="text-muted-foreground">{t('gpu.hotspot')}</span>
+                <span className="text-muted-foreground">{t(gpu.vendor === 'nvidia' ? 'gpu.edge' : 'gpu.hotspot')}</span>
                 <span className="text-muted-foreground">{t('gpu.vram')}</span>
                 <span className="text-foreground tabular-nums">{gpu.temperature}°C</span>
                 {/* NVIDIA cards have no separate VRAM temp sensor (backend reports 0) */}
