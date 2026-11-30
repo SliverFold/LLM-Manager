@@ -508,6 +508,40 @@ def set_service_max_model_len(service_key):
 
     return jsonify({'success': True, 'message': 'Max model length set', 'max_model_len': mml})
 
+# Per-loader KV cache quantization: the card's 8-bit/4-bit toggle maps to
+# each backend's own flag vocabulary.
+KV_QUANT_MAP = {
+    'vllm': {'fp8': 'fp8', 'fp4': 'fp4'},
+    'paiton': {'fp8': 'fp8', 'fp4': 'kv4'},
+    'lmstudio': {'fp8': 'q8_0', 'fp4': 'q4_0'},
+}
+KV_QUANT_PARAM = {'vllm': 'kv_cache', 'paiton': 'kv_cache', 'lmstudio': 'kv_cache_quant'}
+
+@app.route('/api/service/<service_key>/kv-cache', methods=['POST'])
+def set_service_kv_cache(service_key):
+    """Set a service's KV cache quantization (8-bit/4-bit) — for loaders that
+    support it (vLLM, Paiton, LM Studio). Merges into the service's
+    default_params in the loader's own vocabulary; the start script picks it
+    up on the next start."""
+    if service_key not in SERVICES:
+        return jsonify({'success': False, 'message': 'Service not found'}), 404
+
+    loader_key = SERVICES[service_key].get('loader') or 'vllm'
+    if loader_key not in KV_QUANT_MAP:
+        return jsonify({'success': False, 'message': f'{loader_key} services have no KV cache quantization setting'}), 400
+
+    data = request.get_json(silent=True) or {}
+    quant = data.get('kv_cache')
+    if quant not in ('fp8', 'fp4'):
+        return jsonify({'success': False, 'message': "kv_cache must be 'fp8' or 'fp4'"}), 400
+
+    default_params = SERVICES[service_key].get('default_params', {}) or {}
+    default_params[KV_QUANT_PARAM[loader_key]] = KV_QUANT_MAP[loader_key][quant]
+    SERVICES[service_key]['default_params'] = default_params
+    save_services_config()
+
+    return jsonify({'success': True, 'message': 'KV cache quantization set', 'kv_cache': quant, 'loader_value': KV_QUANT_MAP[loader_key][quant]})
+
 @app.route('/api/vllm/estimate-max-context', methods=['POST'])
 def estimate_max_context():
     """Estimate the max context length for a vLLM model based on its architecture
@@ -521,8 +555,20 @@ def estimate_max_context():
     if not model:
         return jsonify({'success': False, 'message': 'model is required'}), 400
 
-    # 1. Get the model's config (from local cache or HF API)
-    config = _get_model_config(model)
+    # 1. Get the model's config — GGUF (LM Studio / llama.cpp) first, then HF config.json.
+    # GGUF models store their architecture + RoPE scaling in the file header, not in a
+    # config.json, so we read the GGUF metadata directly for those backends.
+    service = SERVICES.get(data.get('service_key') or '')
+    config = None
+    is_gguf = bool(service) and (
+        service.get('loader') in ('lmstudio', 'llama_cpp')
+        or (model and model.endswith('.gguf'))
+        or (service.get('full_name') and service.get('full_name').endswith('.gguf'))
+    )
+    if is_gguf:
+        config = _get_gguf_config(model, service)
+    if not config:
+        config = _get_model_config(model)
     if not config:
         # Fallback for Paiton models (display names, not HF repo names)
         # Use a default estimate based on the model size
@@ -536,22 +582,71 @@ def estimate_max_context():
         kv_per_token = _calc_kv_per_token(config, kv_cache_dtype)
         # 3. Get the model's size (from local cache or HF API)
         model_size_gb = _get_model_size_gb(model)
+        # For GGUF models, use the actual .gguf file size (more accurate than the
+        # HF-cache / 8GB fallback, since the GGUF is what's actually loaded).
+        if is_gguf:
+            gguf_path = _find_gguf_file(model, service)
+            if gguf_path and gguf_path.exists():
+                model_size_gb = gguf_path.stat().st_size / 1024**3
 
     # 4. Get the GPU's total VRAM
     total_vram_gb = _get_gpu_vram_gb(gpu_index)
 
-    # 5. Calculate max context
-    # Available VRAM for KV cache = Total * util - model_size - overhead
-    # Overhead: ~30% of total VRAM (CUDA context, activations, vision model, etc.)
-    overhead_gb = total_vram_gb * 0.30
-    available_vram_gb = total_vram_gb * gpu_mem_util - model_size_gb - overhead_gb
-    if available_vram_gb < 0:
-        available_vram_gb = 0
+    # 4b. Use the service's actual start-script flags when available — the card
+    # should show what the service is configured to run, not a guess from
+    # defaults (the live Paiton server runs at 0.97 util with a pinned KV
+    # budget, not the 0.9 default).
+    service_key = data.get('service_key')
+    kv_budget_bytes = None
+    max_model_len_cap = None
+    if service_key and service_key in SERVICES:
+        start_script = SERVICES[service_key].get('start_script')
+        if start_script and os.path.exists(start_script):
+            with open(start_script) as f:
+                script = f.read()
+            m = re.search(r'--kv-cache-memory-bytes\s+(\d+)', script)
+            if m:
+                kv_budget_bytes = int(m.group(1))
+            m = re.search(r'--gpu-memory-utilization\s+([\d.]+)', script)
+            if m:
+                gpu_mem_util = float(m.group(1))
+            m = re.search(r'--max-model-len\s+(\d+)', script)
+            if m:
+                max_model_len_cap = int(m.group(1))
 
-    max_context = int(available_vram_gb * 1024**3 / kv_per_token)
+    # 5. Calculate max context
+    if kv_budget_bytes:
+        # The service pins an explicit KV cache budget — that's the exact answer.
+        available_vram_gb = kv_budget_bytes / 1024**3
+        max_context = int(kv_budget_bytes / kv_per_token)
+        overhead_gb = 0.0  # the pinned budget already includes everything
+    else:
+        # Available VRAM for KV cache = Total * util - model_size - overhead
+        # Overhead: ~2GB (driver context, activations, draft model) — the old
+        # 30%-of-VRAM assumption was too pessimistic for big models on big cards
+        # (it drove the estimate to the 2048 minimum on a 32GB card).
+        overhead_gb = max(2.0, total_vram_gb * 0.05)
+        available_vram_gb = total_vram_gb * gpu_mem_util - model_size_gb - overhead_gb
+        if available_vram_gb < 0:
+            available_vram_gb = 0
+        max_context = int(available_vram_gb * 1024**3 / kv_per_token)
+
     # Round down to a multiple of 1024
     max_context = (max_context // 1024) * 1024
-    max_context = max(2048, min(max_context, 262144))
+    # Cap: the model's *effective* window (native window * RoPE factor when the
+    # model has RoPE scaling / YaRN, else the native window), the service's
+    # --max-model-len, and 262144 as a fallback when the window is unknown.
+    rope = _get_rope_scaling(config)
+    max_pos = (config or {}).get('max_position_embeddings') or (config or {}).get('text_config', {}).get('max_position_embeddings')
+    effective_window = (rope['effective_max_window'] if rope and rope.get('effective_max_window') else max_pos)
+    caps = []
+    if effective_window:
+        caps.append(int(effective_window))
+    else:
+        caps.append(262144)
+    if max_model_len_cap:
+        caps.append(max_model_len_cap)
+    max_context = max(2048, min(max_context, min(caps)))
 
     return jsonify({
         'success': True,
@@ -560,6 +655,15 @@ def estimate_max_context():
         'model_size_gb': round(model_size_gb, 1),
         'total_vram_gb': round(total_vram_gb, 1),
         'available_kv_gb': round(available_vram_gb, 2),
+        # Effective values the frontend uses to tie the %VRAM and context
+        # sliders together (pct <-> context is not linear: model size +
+        # overhead are fixed offsets).
+        'gpu_mem_util': gpu_mem_util,
+        'overhead_gb': round(overhead_gb, 2),
+        # RoPE scaling / context-extension info: tells the frontend whether the
+        # model can be pushed past its native window (and to what effective
+        # window), so it can show the "push to 300-400K" capability.
+        'rope_scaling': rope,
         'config': {
             'num_hidden_layers': (config or {}).get('num_hidden_layers') or (config or {}).get('text_config', {}).get('num_hidden_layers'),
             'num_key_value_heads': (config or {}).get('num_key_value_heads') or (config or {}).get('text_config', {}).get('num_key_value_heads'),
@@ -567,8 +671,33 @@ def estimate_max_context():
         },
     })
 
+def _paiton_cache_dir(model):
+    """Map a Paiton display name (e.g. 'Qwen3.8 27B (MXFP4)') to its model-cache dir."""
+    paiton_cache = Path.home() / 'Desktop' / 'AI' / 'paiton-vllm-plugin' / 'model-cache'
+    if not paiton_cache.exists():
+        return None
+    # Map display names to cache dirs
+    paiton_map = {
+        'qwen3.8 27b (mxfp4)': 'qwen38-mxfp4',
+        'qwen3.8 27b (3-bit w3a4)': 'qwen38-nvfp4',
+        'gpt-oss 20b': 'gpt-oss-20b',
+        'minicpm5 2b': 'minicpm5-2b',
+        'ornith 1.5 35b': 'ornith-1.5-35b',
+        'qwen3-coder 30b': 'qwen3-coder-30b',
+        'qwen3.8 neo coder max': 'qwen3.8-neo-coder-max',
+    }
+    model_lower = model.lower().strip()
+    for display_name, cache_dir in paiton_map.items():
+        if display_name in model_lower:
+            cache_path = paiton_cache / cache_dir
+            if cache_path.exists():
+                return cache_path
+    return None
+
+
 def _get_model_config(model):
-    """Get the model's config.json from local HF cache or HF API."""
+    """Get the model's config.json from local HF cache, the Paiton model cache,
+    or the HF API."""
     # Check local HF cache
     hf_cache = Path.home() / '.cache' / 'huggingface' / 'hub'
     # Convert model name to cache dir name (e.g., "org/model" → "models--org--model")
@@ -582,6 +711,15 @@ def _get_model_config(model):
             except Exception:
                 continue
 
+    # Check Paiton model cache (display names like "Qwen3.8 27B (MXFP4)")
+    paiton_dir = _paiton_cache_dir(model)
+    if paiton_dir:
+        try:
+            with open(paiton_dir / 'config.json') as f:
+                return json.load(f)
+        except Exception:
+            pass
+
     # Check HF API
     try:
         url = f'https://huggingface.co/{model}/raw/main/config.json'
@@ -591,15 +729,140 @@ def _get_model_config(model):
     except Exception:
         return None
 
+def _find_gguf_file(model, service):
+    """Locate a GGUF file for a model (LM Studio / llama.cpp backends).
+
+    Uses the service's full_name (the actual .gguf filename) or the model
+    string, then searches the LM Studio models directory.
+    """
+    service = service or {}
+    candidates = [service.get('full_name'), model]
+    lmstudio_dir = Path.home() / '.lmstudio' / 'models'
+    for name in candidates:
+        if not name:
+            continue
+        p = Path(name)
+        if p.exists() and p.suffix == '.gguf':
+            return p
+        if name.endswith('.gguf'):
+            for f in lmstudio_dir.rglob(name):
+                if f.suffix == '.gguf':
+                    return f
+    return None
+
+def _get_gguf_config(model, service):
+    """Read a GGUF file's metadata and return a synthetic HF-like config dict.
+
+    Used for LM Studio / llama.cpp models where there is no config.json.
+    The GGUF header stores the architecture name plus per-architecture
+    metadata (context length, RoPE scaling, block count, ...). We map the
+    fields we need onto the HF config shape so the existing _calc_kv_per_token
+    and _get_rope_scaling helpers work unchanged. Returns None if the GGUF
+    can't be found or read.
+    """
+    gguf_path = _find_gguf_file(model, service)
+    if not gguf_path:
+        return None
+    try:
+        from gguf import GGUFReader, GGUFValueType
+    except ImportError:
+        return None
+    try:
+        r = GGUFReader(str(gguf_path))
+    except Exception:
+        return None
+
+    def decode(key):
+        f = r.get_field(key)
+        if f is None:
+            return None
+        t = f.types[0]
+        last = f.parts[-1]
+        if t == GGUFValueType.STRING:
+            return last.tobytes().decode('utf-8', 'replace')
+        arr = last
+        if arr.size == 1:
+            return arr[0].item()
+        return arr.tolist()
+
+    arch = decode('general.architecture')
+    if not arch:
+        return None
+
+    config = {}
+    max_pos = decode(f'{arch}.context_length')
+    if max_pos:
+        config['max_position_embeddings'] = int(max_pos)
+
+    # RoPE scaling / context extension (YaRN, linear, dynamic)
+    rope_type = decode(f'{arch}.rope.scaling.type')
+    rope_factor = decode(f'{arch}.rope.scaling.factor')
+    if rope_type:
+        config['rope_scaling'] = {
+            'type': rope_type,
+            'factor': float(rope_factor) if rope_factor else 1.0,
+        }
+
+    # Architecture params (GGUF field names -> HF config names)
+    layer_map = {'block_count': 'num_hidden_layers', 'n_layer': 'num_hidden_layers'}
+    for gguf_field, hf_field in layer_map.items():
+        v = decode(f'{arch}.{gguf_field}')
+        if v is not None:
+            config[hf_field] = int(v)
+            break
+    embd = decode(f'{arch}.embedding_length') or decode(f'{arch}.n_embd')
+    if embd:
+        config['hidden_size'] = int(embd)
+    # attention head counts (when the GGUF exposes them)
+    n_head = decode(f'{arch}.attention_head_count')
+    if n_head:
+        config['num_attention_heads'] = int(n_head)
+    n_head_kv = decode(f'{arch}.attention_head_count_kv')
+    if n_head_kv:
+        config['num_key_value_heads'] = int(n_head_kv)
+
+    return config
+
+def _get_rope_scaling(config):
+    """Extract RoPE-scaling / context-extension info from a model config.
+
+    Returns a dict describing whether the model can be pushed past its native
+    window (via YaRN / linear / dynamic RoPE scaling), and the effective max
+    window (native window * factor). Returns None if the config has no
+    rope_scaling block (model is capped at its native window).
+    """
+    if not config:
+        return None
+    # RoPE scaling lives at the top level for text-only models, or under
+    # text_config for multimodal (vision) wrappers.
+    scopes = [config]
+    if isinstance(config.get('text_config'), dict):
+        scopes.append(config['text_config'])
+    for scope in scopes:
+        rs = scope.get('rope_scaling')
+        if rs:
+            factor = rs.get('factor', 1.0) or 1.0
+            rope_type = rs.get('type', 'unknown')
+            max_pos = scope.get('max_position_embeddings')
+            effective = int(max_pos * factor) if max_pos else None
+            return {
+                'type': rope_type,
+                'factor': factor,
+                'max_position_embeddings': max_pos,
+                'effective_max_window': effective,
+            }
+    return None
+
 def _calc_kv_per_token(config, kv_cache_dtype):
     """Calculate the KV cache size per token based on the model's architecture.
     
     For standard transformers: 2 * num_kv_heads * head_dim * num_layers * dtype_bytes
     For hybrid models (linear + full attention): only count full_attention layers
     """
-    # Determine dtype bytes
+    # Determine dtype bytes (4-bit KV cache = nvfp4/mxfp4, 0.5 bytes/elem)
     dtype_bytes = {
         'fp8': 1, 'auto': 1, 'fp16': 2, 'bf16': 2, 'float16': 2, 'bfloat16': 2,
+        'fp4': 0.5,
     }.get(kv_cache_dtype, 2)
 
     # Get architecture params (handle nested text_config for multimodal models)
@@ -655,30 +918,15 @@ def _get_model_size_gb(model):
         pass
 
     # Check Paiton model cache (display names like "Qwen3.8 27B (MXFP4)")
-    paiton_cache = Path.home() / 'Desktop' / 'AI' / 'paiton-vllm-plugin' / 'model-cache'
-    if paiton_cache.exists():
-        # Map display names to cache dirs
-        paiton_map = {
-            'qwen3.8 27b (mxfp4)': 'qwen38-mxfp4',
-            'qwen3.8 27b (3-bit w3a4)': 'qwen38-nvfp4',
-            'gpt-oss 20b': 'gpt-oss-20b',
-            'minicpm5 2b': 'minicpm5-2b',
-            'ornith 1.5 35b': 'ornith-1.5-35b',
-            'qwen3-coder 30b': 'qwen3-coder-30b',
-            'qwen3.8 neo coder max': 'qwen3.8-neo-coder-max',
-        }
-        model_lower = model.lower().strip()
-        for display_name, cache_dir in paiton_map.items():
-            if display_name in model_lower:
-                cache_path = paiton_cache / cache_dir
-                if cache_path.exists():
-                    total = 0
-                    for root, dirs, files in os.walk(cache_path):
-                        for f in files:
-                            if f.endswith(('.safetensors', '.bin', '.pt')):
-                                total += os.path.getsize(os.path.join(root, f))
-                    if total > 0:
-                        return total / 1024**3
+    paiton_dir = _paiton_cache_dir(model)
+    if paiton_dir:
+        total = 0
+        for root, dirs, files in os.walk(paiton_dir):
+            for f in files:
+                if f.endswith(('.safetensors', '.bin', '.pt')):
+                    total += os.path.getsize(os.path.join(root, f))
+        if total > 0:
+            return total / 1024**3
 
     # Default estimate for a 9B model
     return 8.0
@@ -686,21 +934,17 @@ def _get_model_size_gb(model):
 def _get_gpu_vram_gb(gpu_index):
     """Get the GPU's total VRAM in GB."""
     try:
+        # rocm-smi --showmeminfo needs a type ('vram'); output is in BYTES:
+        #   GPU[0]		: VRAM Total Memory (B): 34208743424
         result = subprocess.run(
-            ['rocm-smi', '--showmeminfo'],
+            ['rocm-smi', '--showmeminfo', 'vram'],
             capture_output=True, text=True, timeout=5
         )
-        # Parse the output to find the GPU's VRAM
-        lines = result.stdout.splitlines()
-        for i, line in enumerate(lines):
-            if f'GPU[{gpu_index}]' in line:
-                # Look for the VRAM line
-                for j in range(i, min(i + 5, len(lines))):
-                    if 'VRAM' in lines[j] or 'Memory' in lines[j]:
-                        # Extract the GB value
-                        match = re.search(r'(\d+\.?\d*)\s*GB', lines[j])
-                        if match:
-                            return float(match.group(1))
+        for line in result.stdout.splitlines():
+            if f'GPU[{gpu_index}]' in line and 'Total Memory' in line:
+                match = re.search(r'(\d+)\s*$', line.strip())
+                if match:
+                    return int(match.group(1)) / 1024**3
     except Exception:
         pass
 

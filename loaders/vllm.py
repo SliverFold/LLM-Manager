@@ -74,7 +74,8 @@ class VllmLoader(Loader):
          'options': ['auto', 'nvidia', 'amd']},
         {'name': 'tensor_parallel_size', 'label': 'Tensor Parallel Size', 'type': 'int', 'default': 1, 'min': 1, 'max': 16},
         {'name': 'gpu_memory_utilization', 'label': 'GPU VRAM utilization', 'type': 'float', 'default': 0.9, 'min': 0.1, 'max': 0.97, 'step': 0.01, 'percent': True},
-        {'name': 'kv_cache', 'label': 'KV Cache Type', 'type': 'select', 'default': 'auto', 'options': ['auto', 'fp8', 'bf16', 'fp16']},
+        # KV cache quantization is set per-service on the service card
+        # (POST /api/service/<key>/kv-cache), not at service creation.
         {'name': 'dtype', 'label': 'Data type', 'type': 'select', 'default': 'auto', 'options': ['auto', 'float16', 'bfloat16', 'float32']},
         {'name': 'image', 'label': 'Docker image (if no vllm binary)', 'type': 'select', 'default': '', 'options': []},
     ]

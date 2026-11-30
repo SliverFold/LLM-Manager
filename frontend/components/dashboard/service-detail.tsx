@@ -13,7 +13,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Play, Square, FileText, HardDrive, Trash2 } from 'lucide-react';
 import type { ServiceInfo, GPUInfo, StartConfig, ParamSchemaField } from '@/lib/types';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useLoaders } from '@/hooks/use-dashboard-data';
 import { toast } from 'sonner';
 import { getApiUrl } from '@/lib/api-config';
@@ -108,7 +108,55 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   const [maxModelLen, setMaxModelLen] = useState<number | null>(null);
   const [maxModelLenLoading, setMaxModelLenLoading] = useState(false);
   const [estimatedMaxCtx, setEstimatedMaxCtx] = useState<number | null>(null);
+  // KV cache quantization (8-bit fp8 / 4-bit fp4) — a per-service setting,
+  // shown for every backend that supports it (vLLM, Paiton, LM Studio).
+  // It's persisted per loader vocabulary (fp4 -> kv4 for Paiton, q4_0 for
+  // LM Studio) via POST /api/service/<key>/kv-cache.
+  const kvQuantSupported = ['vllm', 'paiton', 'lmstudio'].includes(service.loader || 'vllm');
+  const [kvQuant, setKvQuant] = useState<'fp8' | 'fp4'>(() => {
+    const dp = service.default_params;
+    const kv = (dp && (dp.kv_cache || dp.kv_cache_quant)) || '';
+    return (kv === 'fp4' || kv === 'kv4' || kv === 'q4_0') ? 'fp4' : 'fp8';
+  });
+  const handleKvQuant = async (q: 'fp8' | 'fp4') => {
+    setKvQuant(q);
+    try {
+      const res = await fetch(getApiUrl(`/api/service/${serviceKey}/kv-cache`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kv_cache: q }),
+      });
+      const data = await res.json();
+      if (!data.success) {
+        toast.error(data.message || 'Failed to set KV cache quantization');
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Failed to set KV cache quantization');
+    }
+  };
+  // The component doesn't remount when the selected service changes, so the
+  // useState initializer above only runs once. Re-sync the toggle from the new
+  // service's persisted params on every service switch. Keyed on serviceKey
+  // only (not the params reference) so periodic re-renders don't clobber a
+  // fresh click before the next poll reflects the POST.
+  useEffect(() => {
+    const dp = service.default_params;
+    const kv = (dp && (dp.kv_cache || dp.kv_cache_quant)) || '';
+    setKvQuant((kv === 'fp4' || kv === 'kv4' || kv === 'q4_0') ? 'fp4' : 'fp8');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serviceKey]);
+  // The estimate's inputs, used to tie the %VRAM and context sliders together.
+  const [estimateInfo, setEstimateInfo] = useState<{
+    total_vram_gb: number; model_size_gb: number; kv_per_token_bytes: number; overhead_gb: number;
+    rope_scaling?: { type: string; factor: number; max_position_embeddings: number | null; effective_max_window: number | null } | null;
+  } | null>(null);
   const isRunning = service.status === 'running';
+
+  // Context slider bounds, clamped so the range input is never invalid
+  // (min <= value <= max), regardless of what the estimate endpoint returns.
+  const ctxMin = estimatedMaxCtx && estimatedMaxCtx < 64000 ? estimatedMaxCtx : 64000;
+  const ctxMax = Math.max(ctxMin, estimatedMaxCtx ?? 262144);
+  const ctxValue = Math.min(Math.max(maxModelLen ?? (estimatedMaxCtx ?? 102400), ctxMin), ctxMax);
 
   // The service's loader (default to vllm for legacy services without the field)
   const loaderKey = service.loader || 'vllm';
@@ -143,38 +191,73 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     })();
   }, []);
 
-  // Estimate the max context for vLLM/Paiton services based on the model's
-  // architecture and GPU VRAM. Updates the slider's max dynamically.
+  // Estimate the max context for vLLM/Paiton/LM Studio services based on the
+  // model's architecture, the GPU's VRAM, and the KV cache quantization.
+  // Works for any machine: VRAM comes from the selected GPU, model size +
+  // architecture from the model itself.
+  // Tracks the previous KV quant so we can tell when the estimate re-runs
+  // because the user switched 8-bit/4-bit (in which case the context slider
+  // jumps to the new max that fits) vs. a model/GPU change (where the user's
+  // current context setting is kept).
+  const prevKvQuantRef = useRef(kvQuant);
+  // The last serviceKey for which we synced the %VRAM slider from the service's
+  // configured gpu_mem_util. Used to show the configured value on initial load
+  // WITHOUT clobbering the user's manual slider movement on every 2s status poll.
+  const initialVramRef = useRef<string | null>(null);
   useEffect(() => {
-    if (loaderKey !== 'vllm' && loaderKey !== 'paiton') return;
+    const kvChanged = kvQuant !== prevKvQuantRef.current;
+    prevKvQuantRef.current = kvQuant;
+    if (loaderKey !== 'vllm' && loaderKey !== 'paiton' && loaderKey !== 'lmstudio') return;
     const model = service.model;
     if (!model) return;
     const gpus = (service.default_params?.gpus || [0]) as number[];
     const gpuIndex = gpus[0] || 0;
     const gmu = (service.default_params?.gpu_memory_utilization ?? 0.9) as number;
-    const kvCache = (service.default_params?.kv_cache || 'auto') as string;
     fetch(getApiUrl('/api/vllm/estimate-max-context'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, gpu_index: gpuIndex, gpu_memory_utilization: gmu, kv_cache_dtype: kvCache }),
+      body: JSON.stringify({ model, gpu_index: gpuIndex, gpu_memory_utilization: gmu, kv_cache_dtype: kvQuant, service_key: serviceKey }),
     })
       .then((res) => res.json())
       .then((data) => {
         if (data.success) {
           setEstimatedMaxCtx(data.max_context);
+          setEstimateInfo({
+            total_vram_gb: data.total_vram_gb,
+            model_size_gb: data.model_size_gb,
+            kv_per_token_bytes: data.kv_per_token_bytes,
+            overhead_gb: data.overhead_gb ?? 2.0,
+            rope_scaling: data.rope_scaling ?? null,
+          });
+          // Show the %VRAM the service is actually configured with — but ONLY on the
+          // initial load for this service (not on every poll re-run), so the user's
+          // manual slider movement isn't clobbered.
+          if (data.gpu_mem_util != null && initialVramRef.current !== serviceKey) {
+            setHermesContext(Math.round(data.gpu_mem_util * 100));
+            initialVramRef.current = serviceKey;
+          }
+          // KV quant changed: jump the context slider to the new max that fits
+          if (kvChanged) {
+            if (loaderKey === 'lmstudio') {
+              setContextLength(data.max_context);
+            } else {
+              setMaxModelLen(data.max_context);
+            }
+          }
         }
       })
       .catch(() => setEstimatedMaxCtx(null));
-  }, [loaderKey, service.model, service.default_params?.gpus, service.default_params?.gpu_memory_utilization, service.default_params?.kv_cache]);
+  }, [loaderKey, service.model, service.default_params?.gpus?.[0], service.default_params?.gpu_memory_utilization, kvQuant, serviceKey]);
 
   const handleSetHermesContext = async () => {
-    if (hermesContext === null) return;
+    // Default 90 when the service has no saved gpu_memory_utilization
+    const vramPct = hermesContext ?? 90;
     setHermesCtxLoading(true);
     try {
       const res = await fetch(getApiUrl(`/api/service/${serviceKey}/vram`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ vram_pct: hermesContext }),
+        body: JSON.stringify({ vram_pct: vramPct }),
       });
       const data: { success: boolean; message?: string; vram_pct?: number } = await res.json();
       if (data.success) {
@@ -450,6 +533,24 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
         </div>
 
         <div className="pt-2 border-t border-border/50">
+          {/* KV cache quantization — every backend that supports it */}
+          {kvQuantSupported && (
+            <div className="flex items-center gap-2 pb-2">
+              <label className="text-sm font-medium">KV cache</label>
+              <div className="flex gap-1">
+                {(['fp8', 'fp4'] as const).map((q) => (
+                  <Button
+                    key={q}
+                    size="sm"
+                    variant={kvQuant === q ? 'default' : 'outline'}
+                    onClick={() => handleKvQuant(q)}
+                  >
+                    {q === 'fp8' ? '8-bit' : '4-bit'}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          )}
           {loaderKey === 'lmstudio' ? (
             // Context length slider (LM Studio)
             <div className="space-y-2">
@@ -481,6 +582,18 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
               <p className="text-xs text-muted-foreground">
                 Sets the LM Studio model's context length (30K–260K, 5K increments).
               </p>
+              {estimatedMaxCtx && (
+                <p className="text-xs text-muted-foreground">
+                  Max context at current VRAM: {(estimatedMaxCtx / 1000).toFixed(0)}K tokens
+                </p>
+              )}
+              {estimateInfo && (
+                <p className="text-xs text-muted-foreground">
+                  {estimateInfo.rope_scaling?.effective_max_window
+                    ? `Supports context extension (${estimateInfo.rope_scaling.type}, ×${estimateInfo.rope_scaling.factor}) → up to ${(estimateInfo.rope_scaling.effective_max_window / 1000).toFixed(0)}K tokens`
+                    : 'No RoPE scaling — capped at the native window'}
+                </p>
+              )}
             </div>
           ) : loaderKey === 'radiance' ? (
             // Radiance sizes its context from the model container + VRAM headroom
@@ -500,14 +613,21 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   type="number"
                   min={0}
                   max={100}
-                  value={hermesContext ?? ''}
+                  value={hermesContext ?? 90}
                   onChange={(e) => {
                     const pct = parseInt(e.target.value) || 0;
                     setHermesContext(pct);
-                    // Sync the context slider to match the VRAM %
-                    const maxCtx = estimatedMaxCtx ?? 262144;
-                    const ctx = Math.round((pct / 100) * maxCtx / 1024) * 1024;
-                    setMaxModelLen(Math.max(2048, Math.min(maxCtx, ctx)));
+                    // Sync the context slider: exact mapping (model size +
+                    // overhead are fixed offsets, so pct -> context is not linear)
+                    if (estimateInfo) {
+                      const kvGb = (pct / 100) * estimateInfo.total_vram_gb - estimateInfo.model_size_gb - estimateInfo.overhead_gb;
+                      const ctx = Math.floor(kvGb * 1024**3 / estimateInfo.kv_per_token_bytes / 1024) * 1024;
+                      setMaxModelLen(Math.max(2048, Math.min(ctxMax, Math.max(0, ctx))));
+                    } else {
+                      const maxCtx = estimatedMaxCtx ?? 262144;
+                      const ctx = Math.round((pct / 100) * maxCtx / 1024) * 1024;
+                      setMaxModelLen(Math.max(2048, Math.min(maxCtx, ctx)));
+                    }
                   }}
                   className="flex h-9 w-28 rounded-md border border-input bg-transparent px-3 py-1 text-sm font-mono"
                 />
@@ -528,22 +648,27 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                 <div className="flex items-center justify-between">
                   <label className="text-sm font-medium">Context Window (tokens)</label>
                   <span className="text-sm font-mono text-muted-foreground">
-                    {(maxModelLen ?? 102400) / 1000}K
+                    {(ctxValue / 1000).toFixed(0)}K
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
                   <input
                     type="range"
-                    min={estimatedMaxCtx && estimatedMaxCtx < 64000 ? estimatedMaxCtx : 64000}
-                    max={estimatedMaxCtx ?? 262144}
+                    min={ctxMin}
+                    max={ctxMax}
                     step={1024}
-                    value={maxModelLen ?? (estimatedMaxCtx ?? 102400)}
+                    value={ctxValue}
                     onChange={(e) => {
                       const ctx = parseInt(e.target.value);
                       setMaxModelLen(ctx);
-                      // Sync the VRAM % slider to match the context
-                      const pct = Math.round((ctx / (estimatedMaxCtx ?? 262144)) * 100);
-                      setHermesContext(Math.max(0, Math.min(100, pct)));
+                      // Sync the VRAM % slider: exact mapping
+                      if (estimateInfo) {
+                        const vramNeeded = estimateInfo.model_size_gb + estimateInfo.overhead_gb + ctx * estimateInfo.kv_per_token_bytes / 1024**3;
+                        setHermesContext(Math.max(0, Math.min(100, Math.round(vramNeeded / estimateInfo.total_vram_gb * 100))));
+                      } else {
+                        const pct = Math.round((ctx / (estimatedMaxCtx ?? 262144)) * 100);
+                        setHermesContext(Math.max(0, Math.min(100, pct)));
+                      }
                     }}
                     className="flex-1 h-2 bg-secondary rounded-lg cursor-pointer"
                   />
@@ -561,6 +686,13 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                     ? `Max context at current VRAM: ${(estimatedMaxCtx / 1000).toFixed(0)}K tokens`
                     : 'Sets the context window (64K–262K, 1K increments)'}
                 </p>
+                {estimateInfo && (
+                  <p className="text-xs text-muted-foreground">
+                    {estimateInfo.rope_scaling?.effective_max_window
+                      ? `Supports context extension (${estimateInfo.rope_scaling.type}, ×${estimateInfo.rope_scaling.factor}) → up to ${(estimateInfo.rope_scaling.effective_max_window / 1000).toFixed(0)}K tokens`
+                      : 'No RoPE scaling — capped at the native window'}
+                  </p>
+                )}
               </div>
             </div>
           )}

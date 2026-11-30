@@ -109,13 +109,9 @@ class PaitonLoader(Loader):
     key = 'paiton'
     name = 'Paiton'
     requires_model = True
-    # KV cache option for the Qwen3.8 models (the launcher accepts the
-    # --kv-cache flag). The other vLLM options (TP, GPU util, dtype)
-    # don't apply to Paiton (the launchers have their own baked-in defaults — the
-    # dual-card TP setup was dropped 2026-11-23).
-    param_schema = [
-        {'name': 'kv_cache', 'label': 'KV Cache (FP8 / 4-bit)', 'type': 'select', 'default': 'fp8', 'options': ['fp8', 'kv4']},
-    ]
+    # KV cache quantization (FP8 / 4-bit) is set per-service on the service
+    # card (POST /api/service/<key>/kv-cache), not at service creation.
+    param_schema = []
 
     def detect(self):
         repo = _repo()

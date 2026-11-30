@@ -19,15 +19,9 @@ class LMStudioLoader(Loader):
     # file (~/.lmstudio/.internal/user-concrete-model-default-config/<repo>/<model>.json),
     # which the llama.cpp engine reads on load. The --engine-config-file flag only
     # works with the vLLM engine, so we write the config file directly.
-    param_schema = [
-        {
-            'name': 'kv_cache_quant',
-            'label': 'KV Cache Quantization',
-            'type': 'select',
-            'options': ['auto', 'q4_0', 'q8_0', 'f16', 'bf16'],
-            'default': 'auto'
-        }
-    ]
+    # KV cache quantization is set per-service on the service card
+    # (POST /api/service/<key>/kv-cache), not at service creation.
+    param_schema = []
 
     def detect(self):
         binary = which('lms')

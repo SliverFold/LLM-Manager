@@ -20,6 +20,7 @@ export interface DefaultParams {
   max_model_len: number;
   dtype: string;
   kv_cache?: string;
+  kv_cache_quant?: string;
   max_num_seqs?: number;
 }
 

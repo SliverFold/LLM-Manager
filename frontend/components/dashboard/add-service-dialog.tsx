@@ -134,7 +134,9 @@ export function AddServiceDialog({ open, onOpenChange, gpus = [], onGenerated }:
       return;
     }
     const gmu = parseFloat(String(params.gpu_memory_utilization || 0.9));
-    const kvCache = String(params.kv_cache || 'auto');
+    // KV cache quantization is set per-service on the service card; the
+    // estimate assumes 8-bit (fp8).
+    const kvCache = 'fp8';
     const gpuIndex = selectedGpus[0] || 0;
     setEstimatingCtx(true);
     fetch(getApiUrl('/api/vllm/estimate-max-context'), {
