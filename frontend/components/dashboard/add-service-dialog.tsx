@@ -109,9 +109,12 @@ export function AddServiceDialog({ open, onOpenChange, gpus = [], onGenerated }:
     : [];
   // models for the selected loader (only shown if the loader requires a model)
   const loaderModels = (models || []).filter((m) => m.loader === loaderKey);
-  // param_schema fields to render (skip selects with no options, e.g. vllm's 'image')
+  // param_schema fields to render (skip selects with no options, e.g. vllm's 'image';
+  // skip 'port' when the dialog's generic Port field is shown, so a loader can't
+  // duplicate it — the schema copy would silently win over the visible one)
   const schema = (loader?.param_schema || []).filter(
     (f) => !(f.type === 'select' && (!f.options || f.options.length === 0))
+      && (loader?.fixed_port || f.name !== 'port')
   );
 
   // When the loader changes, reset model + params + port to the loader's defaults
@@ -394,6 +397,16 @@ export function AddServiceDialog({ open, onOpenChange, gpus = [], onGenerated }:
               )}
             </div>
           </div>
+
+          {/* Radiance hint: what the fields mean for this loader */}
+          {loaderKey === 'radiance' && (
+            <p className="text-xs text-muted-foreground">
+              Radiance sizes its context automatically from the model container and the VRAM headroom
+              (no max_model_len). The number of GPUs you pick is the tensor-parallel size —
+              1 GPU = tp 1, 2 GPUs = tp 2. Pick a free port (8000/8001 are usually taken by the
+              Paiton services, 45987 by LM Studio).
+            </p>
+          )}
 
           {/* Port (hidden for fixed-port loaders like ollama / lmstudio) */}
           {!loader?.fixed_port && (

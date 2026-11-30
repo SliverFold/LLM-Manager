@@ -88,7 +88,7 @@ function CollapsibleCard({
   children,
 }: {
   icon: React.ReactNode;
-  title: string;
+  title: React.ReactNode;
   headerRight?: React.ReactNode;
   statusBadges: React.ReactNode;
   expanded: boolean;
@@ -1382,7 +1382,17 @@ export function InstallerSection() {
         {/* Radiance — AMD multi-GPU inference engine (Docker) */}
         <CollapsibleCard
           icon={<Zap className="h-4 w-4 text-primary" />}
-          title="Radiance (AMD multi-GPU)"
+          title={
+            <>
+              Radiance (AMD multi-GPU)
+              <span
+                className="text-xs text-amber-600 dark:text-amber-400 font-normal"
+                title={t('experimental.multiGpu')}
+              >
+                ({t('experimental')})
+              </span>
+            </>
+          }
           headerRight={siteLink('https://codeberg.org/StillDeadcode/radiance')}
           statusBadges={
             <>

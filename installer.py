@@ -966,6 +966,7 @@ def start_radiance_download_job(params):
     model_name = params.get('model', '')
     if model_name not in RADIANCE_MODELS:
         return None, f'Unknown model: {model_name}'
+    cfg = RADIANCE_MODELS[model_name]
     with JOBS_LOCK:
         active = _ACTIVE.get('radiance_download')
         if active and JOBS.get(active, {}).get('status') == 'running':
@@ -981,7 +982,7 @@ def start_radiance_download_job(params):
         }
         _ACTIVE['radiance_download'] = job_id
     LOG_DIR.mkdir(exist_ok=True)
-    cmd = ['bash', str(SCRIPTS_DIR / 'install_radiance.sh'), '--download', model_name]
+    cmd = ['bash', str(SCRIPTS_DIR / 'install_radiance.sh'), '--download', model_name, cfg['repo'], cfg['file']]
     t = threading.Thread(target=_job_worker, args=(job_id, log_file, cmd), daemon=True)
     t.start()
     return job_id, None

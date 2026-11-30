@@ -482,6 +482,15 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                 Sets the LM Studio model's context length (30K–260K, 5K increments).
               </p>
             </div>
+          ) : loaderKey === 'radiance' ? (
+            // Radiance sizes its context from the model container + VRAM headroom
+            <div className="space-y-1">
+              <p className="text-sm font-medium">Context</p>
+              <p className="text-xs text-muted-foreground">
+                Radiance sizes its context automatically from the model container and the VRAM headroom
+                (gpu-headroom-mib: 160 in radiance.yaml) — there is no max_model_len to set here.
+              </p>
+            </div>
           ) : (
             // VRAM % slider (vLLM / Paiton)
             <div className="space-y-2">

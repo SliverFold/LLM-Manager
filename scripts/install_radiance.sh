@@ -26,19 +26,22 @@ mkdir -p "$MODELS_DIR"
 # Download a model if requested
 if [[ "${1:-}" == "--download" ]]; then
     MODEL_NAME="${2:-}"
-    if [[ -z "$MODEL_NAME" ]]; then
-        echo "ERROR: --download requires a model name"
+    REPO="${3:-}"
+    FILE="${4:-}"
+    if [[ -z "$MODEL_NAME" || -z "$REPO" || -z "$FILE" ]]; then
+        echo "ERROR: --download requires a model name, repo, and file"
         exit 1
     fi
 
-    echo "Downloading model: ${MODEL_NAME}"
-
-    # Check if the file already exists (skip download if so)
-    # The model name maps to a .rad file in the models dir.
-    # For now, we check for common file names.
-    echo "NOTE: Model download is not yet fully wired. Use the Hugging Face CLI manually:"
-    echo "  huggingface-cli download <repo> <file> --local-dir ${MODELS_DIR}"
-    echo "  (skips download if the file already exists)"
+    if [[ -f "${MODELS_DIR}/${FILE}" ]]; then
+        echo "Model ${FILE} already present — skipping download."
+    else
+        echo "Downloading ${REPO}/${FILE} -> ${MODELS_DIR} ..."
+        # The ~/.local/bin/hf CLI has a broken shebang; call huggingface_hub
+        # through the system python (HF token in ~/.huggingface/token).
+        env -u VIRTUAL_ENV /usr/bin/python3.14 -m huggingface_hub.cli.hf download \
+            "$REPO" "$FILE" --local-dir "$MODELS_DIR"
+    fi
 fi
 
 echo "=== Radiance installed ==="
