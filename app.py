@@ -524,13 +524,18 @@ def estimate_max_context():
     # 1. Get the model's config (from local cache or HF API)
     config = _get_model_config(model)
     if not config:
-        return jsonify({'success': False, 'message': 'Could not find model config'}), 404
-
-    # 2. Calculate KV cache per token
-    kv_per_token = _calc_kv_per_token(config, kv_cache_dtype)
-
-    # 3. Get the model's size (from local cache or HF API)
-    model_size_gb = _get_model_size_gb(model)
+        # Fallback for Paiton models (display names, not HF repo names)
+        # Use a default estimate based on the model size
+        model_size_gb = _get_model_size_gb(model)
+        if model_size_gb == 0:
+            return jsonify({'success': False, 'message': 'Could not find model config'}), 404
+        # Default: assume 32 layers, 8 KV heads, 128 head_dim (typical for 9B-27B models)
+        kv_per_token = 2 * 8 * 128 * 32 * 1  # fp8
+    else:
+        # 2. Calculate KV cache per token
+        kv_per_token = _calc_kv_per_token(config, kv_cache_dtype)
+        # 3. Get the model's size (from local cache or HF API)
+        model_size_gb = _get_model_size_gb(model)
 
     # 4. Get the GPU's total VRAM
     total_vram_gb = _get_gpu_vram_gb(gpu_index)
@@ -556,9 +561,9 @@ def estimate_max_context():
         'total_vram_gb': round(total_vram_gb, 1),
         'available_kv_gb': round(available_vram_gb, 2),
         'config': {
-            'num_hidden_layers': config.get('num_hidden_layers') or config.get('text_config', {}).get('num_hidden_layers'),
-            'num_key_value_heads': config.get('num_key_value_heads') or config.get('text_config', {}).get('num_key_value_heads'),
-            'head_dim': config.get('head_dim') or config.get('text_config', {}).get('head_dim'),
+            'num_hidden_layers': (config or {}).get('num_hidden_layers') or (config or {}).get('text_config', {}).get('num_hidden_layers'),
+            'num_key_value_heads': (config or {}).get('num_key_value_heads') or (config or {}).get('text_config', {}).get('num_key_value_heads'),
+            'head_dim': (config or {}).get('head_dim') or (config or {}).get('text_config', {}).get('head_dim'),
         },
     })
 
@@ -648,6 +653,32 @@ def _get_model_size_gb(model):
                 return total / 1024**3
     except Exception:
         pass
+
+    # Check Paiton model cache (display names like "Qwen3.8 27B (MXFP4)")
+    paiton_cache = Path.home() / 'Desktop' / 'AI' / 'paiton-vllm-plugin' / 'model-cache'
+    if paiton_cache.exists():
+        # Map display names to cache dirs
+        paiton_map = {
+            'qwen3.8 27b (mxfp4)': 'qwen38-mxfp4',
+            'qwen3.8 27b (3-bit w3a4)': 'qwen38-nvfp4',
+            'gpt-oss 20b': 'gpt-oss-20b',
+            'minicpm5 2b': 'minicpm5-2b',
+            'ornith 1.5 35b': 'ornith-1.5-35b',
+            'qwen3-coder 30b': 'qwen3-coder-30b',
+            'qwen3.8 neo coder max': 'qwen3.8-neo-coder-max',
+        }
+        model_lower = model.lower().strip()
+        for display_name, cache_dir in paiton_map.items():
+            if display_name in model_lower:
+                cache_path = paiton_cache / cache_dir
+                if cache_path.exists():
+                    total = 0
+                    for root, dirs, files in os.walk(cache_path):
+                        for f in files:
+                            if f.endswith(('.safetensors', '.bin', '.pt')):
+                                total += os.path.getsize(os.path.join(root, f))
+                    if total > 0:
+                        return total / 1024**3
 
     # Default estimate for a 9B model
     return 8.0
@@ -1618,6 +1649,8 @@ def _hermes_profile_for_service(service_key, service=None):
         return 'paiton-' + service_key[len('paiton_'):].replace('_', '-')
     if service_key.startswith('vllm_'):
         return 'vllm-' + service_key[len('vllm_'):].replace('_', '-')
+    if service_key.startswith('radiance_'):
+        return 'radiance-' + service_key[len('radiance_'):].replace('_', '-')
     # Fallback: slugify the model display name or the service key.
     if model:
         return _profile_slug(model)
@@ -1634,6 +1667,16 @@ def _service_model_id(service_key, service):
             ident = LMStudioLoader()._model_identifier(service.get('model', ''))
             if ident:
                 return ident
+        except Exception:
+            pass
+    # Radiance: the server serves the model under the .rad file's basename
+    # (e.g. qwen3.8-27b-mxfp4), which is the key in the generated radiance.yaml.
+    if service.get('loader') == 'radiance':
+        try:
+            from installer import RADIANCE_MODELS
+            cfg = RADIANCE_MODELS.get(service.get('model', ''))
+            if cfg:
+                return cfg['file'].rsplit('.', 1)[0]
         except Exception:
             pass
     return service.get('model', '')
@@ -2525,6 +2568,7 @@ def strata_models():
             'model': cfg['model'],
             'size': cfg.get('size', ''),
             'bits': cfg.get('bits', ''),
+            'repo': cfg.get('repo', ''),
             'service': key in SERVICES,
         })
     return jsonify({'success': True, 'models': models})
@@ -2661,13 +2705,20 @@ def update_paiton_endpoint():
 def paiton_models():
     """List the Paiton release models with download status."""
     PAITON_MODELS = [
-        {'slug': 'qwen38', 'name': 'Qwen3.8 27B', 'bits': '3-bit W3A4 + FP8 draft', 'size': '~66 GB'},
-        {'slug': 'qwen38-mxfp4', 'name': 'Qwen3.8 27B (MXFP4)', 'bits': 'MXFP4 (4-bit)', 'size': '~62 GB'},
-        {'slug': 'gpt-oss-20b', 'name': 'GPT-OSS 20B', 'bits': 'MXFP4 (4-bit)', 'size': '~44 GB'},
-        {'slug': 'minicpm5-2b', 'name': 'MiniCPM5 2B', 'bits': 'W4A16 (4-bit)', 'size': '~40 GB'},
-        {'slug': 'ornith-1.5', 'name': 'Ornith 1.5 35B', 'bits': 'MXFP4 (4-bit)', 'size': '~28 GB'},
-        {'slug': 'qwen3-coder-30b', 'name': 'Qwen3-Coder 30B', 'bits': 'INT4 (4-bit)', 'size': '~30 GB'},
-        {'slug': 'qwen38-neo-coder', 'name': 'Qwen3.8 NEO CODER MAX', 'bits': 'Q4_K_M (4-bit)', 'size': '~25 GB'},
+        {'slug': 'qwen38', 'name': 'Qwen3.8 27B', 'bits': '3-bit W3A4 + FP8 draft', 'size': '~45 GB',
+         'repo': 'amd/Qwen3.8-27B-Quark-Qronos-INT4-W4A16', 'kind': 'llm'},
+        {'slug': 'qwen38-mxfp4', 'name': 'Qwen3.8 27B (MXFP4)', 'bits': 'MXFP4 (4-bit)', 'size': '~19 GB',
+         'repo': 'amd/Qwen3.8-27B-Quark-AWQ-MXFP4', 'kind': 'llm'},
+        {'slug': 'gpt-oss-20b', 'name': 'GPT-OSS 20B', 'bits': 'MXFP4 (4-bit)', 'size': '~44 GB',
+         'repo': 'EliovpAI/GPT-OSS-20B-MXFP4-Paiton-RDNA4', 'kind': 'llm'},
+        {'slug': 'minicpm5-2b', 'name': 'MiniCPM5 2B', 'bits': 'W4A16 (4-bit)', 'size': '~12 GB',
+         'repo': 'EliovpAI/MiniCPM5-2B-W4A16-Paiton-RDNA4', 'kind': 'llm'},
+        {'slug': 'ornith-1.5', 'name': 'Ornith 1.5 35B', 'bits': 'MXFP4 (4-bit)', 'size': '~28 GB',
+         'repo': 'Capicua25x/Ornith-1.5-35B-A3B-MXFP4-Quark-RDNA4', 'kind': 'llm'},
+        {'slug': 'qwen3-coder-30b', 'name': 'Qwen3-Coder 30B', 'bits': 'INT4 (4-bit)', 'size': '~30 GB',
+         'repo': 'cyankiwi/Qwen3-Coder-30B-A3B-Instruct-AWQ-4bit', 'kind': 'llm'},
+        {'slug': 'qwen38-neo-coder', 'name': 'Qwen3.8 NEO CODER MAX', 'bits': 'Q4_K_M (4-bit)', 'size': '~25 GB',
+         'repo': 'DavidAU/Qwen3.8-27B-TURBO-Fable-Cold-Fusion-735-882-Heretic-Uncensored-NEO-CODER-MAX-MTP-GGUF', 'kind': 'llm'},
     ]
     models = installer.check_model_download_status([dict(m) for m in PAITON_MODELS], kind='paiton')
     return jsonify({'success': True, 'models': models})

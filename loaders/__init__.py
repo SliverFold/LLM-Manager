@@ -15,6 +15,7 @@ from .llama_cpp import LlamaCppLoader
 from .lmstudio import LMStudioLoader
 from .paiton import PaitonLoader
 from .strata import StrataLoader
+from .radiance import RadianceLoader
 
 _REGISTRY = {
     VllmLoader.key: VllmLoader,
@@ -23,6 +24,7 @@ _REGISTRY = {
     LMStudioLoader.key: LMStudioLoader,
     PaitonLoader.key: PaitonLoader,
     StrataLoader.key: StrataLoader,
+    RadianceLoader.key: RadianceLoader,
 }
 
 
