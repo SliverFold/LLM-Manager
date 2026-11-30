@@ -12,6 +12,17 @@ interface DataPoint {
   avgRate: number;
 }
 
+interface PowerData {
+  success?: boolean;
+  running?: boolean;
+  gpus?: number[];
+  per_gpu?: { index: number; name: string; watts: number }[];
+  watts?: number;
+  watt_hours?: number;
+  session_start_ts?: number | null;
+  uptime_seconds?: number | null;
+}
+
 interface CurrentMetrics {
   live?: number;
   avg?: number;
@@ -42,6 +53,10 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
   const [history, setHistory] = useState<DataPoint[]>([]);
   const [current, setCurrent] = useState<CurrentMetrics>({});
   const [metrics, setMetrics] = useState<ServiceMetrics | null>(null);
+  const [power, setPower] = useState<PowerData | null>(null);
+  const [costPerKwh, setCostPerKwh] = useState<string>(() =>
+    typeof window !== 'undefined' ? (localStorage.getItem('dashboard.costPerKwh') ?? '') : ''
+  );
   const containerRef = useRef<HTMLDivElement>(null);
   const [chartSize, setChartSize] = useState({ w: 560, h: 160 });
 
@@ -114,7 +129,41 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
   useEffect(() => {
     setHistory([]);
     setMetrics(null);
+    setPower(null);
   }, [serviceKey]);
+
+  // Power / energy polling (independent of the throughput poll — the wattage
+  // and session cost keep showing even when the service is stopped)
+  useEffect(() => {
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const res = await fetch(getApiUrl(`/api/service/${serviceKey}/power`));
+        const data: PowerData = await res.json();
+        if (!cancelled && data.success) setPower(data);
+      } catch {
+        // ignore transient poll failures
+      }
+    };
+    poll();
+    const id = setInterval(poll, 2000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [serviceKey]);
+
+  const rate = parseFloat(costPerKwh);
+  const sessionCost = power && power.watt_hours != null && !isNaN(rate) && rate > 0
+    ? (power.watt_hours / 1000) * rate
+    : null;
+
+  const fmtDuration = (secs: number) => {
+    const h = Math.floor(secs / 3600);
+    const m = Math.floor((secs % 3600) / 60);
+    const s = Math.floor(secs % 60);
+    return h > 0 ? `${h}h ${m}m` : m > 0 ? `${m}m ${s}s` : `${s}s`;
+  };
 
   const { w: width, h: height } = chartSize;
   const pad = { top: 16, right: 16, bottom: 28, left: 48 };
@@ -300,6 +349,58 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
           )}
         </div>
       )}
+
+      {/* Power & cost — always shown (last session's numbers persist when stopped) */}
+      <div className="mt-3 pt-3 border-t border-border/40 text-xs">
+        <div className="flex items-center gap-2">
+          <Zap className="h-3.5 w-3.5 text-yellow-500 shrink-0" />
+          <span className="text-muted-foreground">{t('tc.power')}</span>
+          {power && power.per_gpu && power.per_gpu.length > 0 ? (
+            <span className="font-mono text-foreground">
+              {power.per_gpu.map((g, i) => (
+                <span key={g.index}>
+                  {i > 0 && <span className="text-muted-foreground"> + </span>}
+                  GPU{g.index} {g.watts.toFixed(0)}W
+                </span>
+              ))}
+              <span className="text-muted-foreground"> = </span>
+              <span className="font-semibold">{(power.watts ?? 0).toFixed(0)} W</span>
+            </span>
+          ) : (
+            <span className="font-mono text-muted-foreground">{t('tc.noGpuConfigured')}</span>
+          )}
+        </div>
+        <div className="flex items-center gap-2 mt-1.5">
+          <span className="text-muted-foreground">{t('tc.sessionEnergy')}</span>
+          <span className="font-mono text-foreground">{(power?.watt_hours ?? 0).toFixed(2)} Wh</span>
+          <span className="text-muted-foreground">·</span>
+          <span className="font-mono text-muted-foreground">
+            {power?.uptime_seconds != null && power.running ? fmtDuration(power.uptime_seconds) : '—'}
+          </span>
+          <span className="ml-auto flex items-center gap-1.5">
+            <span className="text-muted-foreground">{t('tc.costPerKwh')}</span>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={costPerKwh}
+              onChange={(e) => {
+                setCostPerKwh(e.target.value);
+                localStorage.setItem('dashboard.costPerKwh', e.target.value);
+              }}
+              placeholder="0.00"
+              className="w-16 rounded-md border border-input bg-background px-1.5 py-0.5 text-xs font-mono text-foreground"
+            />
+          </span>
+        </div>
+        <div className="flex items-center gap-2 mt-1.5">
+          <span className="text-muted-foreground">{t('tc.sessionCost')}</span>
+          <span className="font-mono text-foreground">
+            {sessionCost !== null ? sessionCost.toFixed(sessionCost < 1 ? 4 : 2) : '—'}
+          </span>
+          <span className="text-muted-foreground text-[10px]">{t('tc.powerNote')}</span>
+        </div>
+      </div>
     </div>
   );
 }

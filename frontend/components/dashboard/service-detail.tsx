@@ -582,6 +582,9 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
               <p className="text-xs text-muted-foreground">
                 Sets the LM Studio model's context length (30K–260K, 5K increments).
               </p>
+              <p className="text-xs text-muted-foreground">
+                {t('sd.hermesCtxMin')}
+              </p>
               {estimatedMaxCtx && (
                 <p className="text-xs text-muted-foreground">
                   Max context at current VRAM: {(estimatedMaxCtx / 1000).toFixed(0)}K tokens
@@ -685,6 +688,9 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   {estimatedMaxCtx
                     ? `Max context at current VRAM: ${(estimatedMaxCtx / 1000).toFixed(0)}K tokens`
                     : 'Sets the context window (64K–262K, 1K increments)'}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {t('sd.hermesCtxMin')}
                 </p>
                 {estimateInfo && (
                   <p className="text-xs text-muted-foreground">

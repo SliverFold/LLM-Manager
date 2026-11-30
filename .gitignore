@@ -39,6 +39,7 @@ logs/
 
 # Config (keep example)
 config/services.json
+config/power_usage.json
 
 # Environment variables
 .env

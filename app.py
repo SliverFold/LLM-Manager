@@ -2089,6 +2089,90 @@ def get_service_metrics(service_key):
     except Exception as e:
         return jsonify({'success': False, 'message': str(e), 'loader': loader_key})
 
+# ---------------------------------------------------------------------------
+# Per-service power / energy accounting (watt-hours for the current session)
+# Watts = sum of the live power draw of the service's GPUs (up to 4 cards).
+# Watt-hours are integrated on every poll: the gap since the last sample is
+# counted at the current draw (an estimate, so a closed dashboard or a backend
+# restart doesn't lose time). The session resets when the service restarts
+# (detected via uptime_seconds < elapsed time since session start).
+# ---------------------------------------------------------------------------
+import threading
+POWER_STATE_FILE = Path(__file__).parent / 'config' / 'power_usage.json'
+POWER_LOCK = threading.Lock()
+
+def _load_power_state():
+    if POWER_STATE_FILE.exists():
+        try:
+            with open(POWER_STATE_FILE, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except Exception:
+            return {}
+    return {}
+
+def _save_power_state(state):
+    try:
+        with open(POWER_STATE_FILE, 'w', encoding='utf-8') as f:
+            json.dump(state, f, indent=2)
+    except Exception as e:
+        print(f"Failed to save power state: {e}")
+
+def get_service_power(service_key):
+    service = SERVICES.get(service_key)
+    if not service:
+        return None
+    try:
+        gpus = [int(g) for g in (service.get('default_params') or {}).get('gpus') or []]
+    except (TypeError, ValueError):
+        gpus = []
+    status = check_service_status(service_key) or {}
+    running = status.get('status') == 'running'
+    now = time.time()
+    gpu_info = get_gpu_info()
+    per_gpu = []
+    for g in gpu_info:
+        if g['index'] in gpus:
+            per_gpu.append({
+                'index': g['index'],
+                'name': g['name'],
+                'watts': 0.0 if not running else g.get('power_draw', 0),
+            })
+    watts = sum(p['watts'] for p in per_gpu)
+    with POWER_LOCK:
+        state = _load_power_state().get(service_key)
+        if running:
+            uptime = status.get('uptime_seconds')
+            # Service restarted since the last sample (uptime shorter than the
+            # recorded session) -> start a fresh session.
+            if state and uptime is not None and uptime < now - state.get('session_start_ts', now):
+                state = None
+            if not state:
+                state = {'wh': 0.0, 'last_ts': now, 'session_start_ts': now}
+            else:
+                state['wh'] += watts * max(0.0, now - state['last_ts']) / 3600.0
+                state['last_ts'] = now
+            _save_power_state({**_load_power_state(), service_key: state})
+        result_state = state
+    return {
+        'success': True,
+        'running': running,
+        'gpus': gpus,
+        'per_gpu': per_gpu,
+        'watts': watts,
+        'watt_hours': (result_state or {}).get('wh', 0.0),
+        'session_start_ts': (result_state or {}).get('session_start_ts'),
+        'uptime_seconds': status.get('uptime_seconds'),
+    }
+
+@app.route('/api/service/<service_key>/power')
+def get_service_power_endpoint(service_key):
+    if service_key not in SERVICES:
+        return jsonify({'success': False, 'message': 'Service not found'}), 404
+    try:
+        return jsonify(get_service_power(service_key))
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)})
+
 @app.route('/api/service/<service_key>/chat')
 def get_service_chat(service_key):
     """Serve a minimal self-contained web chat that talks to the service's model
