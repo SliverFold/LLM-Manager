@@ -37,6 +37,29 @@ def _run(cmd, timeout=None):
         return 1, str(e)
 
 
+def _iso_mtime(p):
+    """ISO 8601 local timestamp of a path's last-modified time — i.e. when the
+    installer/update last touched it. None if the path doesn't exist."""
+    try:
+        p = Path(p)
+        if p.is_symlink():
+            p = p.resolve()
+        return datetime.fromtimestamp(p.stat().st_mtime).astimezone().isoformat(timespec='seconds')
+    except OSError:
+        return None
+
+
+def _iso_docker_created(created):
+    """Docker image 'CreatedAt' ("2026-11-29 16:21:45 -0700 MST") -> ISO 8601,
+    or None. (JS Date parses ISO reliably; the raw docker format doesn't.)"""
+    if not created:
+        return None
+    try:
+        return datetime.strptime(created[:26].strip(), '%Y-%m-%d %H:%M:%S %z').astimezone().isoformat(timespec='seconds')
+    except ValueError:
+        return None
+
+
 def detect_system():
     """GPU vendor + driver version, Python, uv, free disk."""
     out = {
@@ -87,7 +110,7 @@ def detect_vllm(venv=None):
     That is the meaningful version — not the system ROCm in /opt/rocm.
     """
     venv_path = Path(venv or os.path.expanduser('~/vllm-venv')).expanduser()
-    out = {'installed': False, 'venv': str(venv_path), 'version': None, 'rocm_version': None, 'cuda_version': None, 'detail': ''}
+    out = {'installed': False, 'venv': str(venv_path), 'version': None, 'rocm_version': None, 'cuda_version': None, 'installed_at': None, 'detail': ''}
     if (venv_path / 'bin' / 'python').exists():
         # vLLM version + torch version (carries the +rocmX.Y.Z tag)
         probe = 'import vllm, torch; print(vllm.__version__); print(torch.__version__)'
@@ -103,6 +126,14 @@ def detect_vllm(venv=None):
                 mcu = re.search(r'\+cu(\d+)', lines[1])
                 if mcu:
                     out['cuda_version'] = mcu.group(1)
+            # When vLLM was last installed/updated in this venv
+            try:
+                infos = sorted(venv_path.glob('lib/python*/site-packages/vllm-*.dist-info'),
+                               key=lambda p: p.stat().st_mtime)
+                if infos:
+                    out['installed_at'] = _iso_mtime(infos[-1])
+            except OSError:
+                pass
         else:
             out['detail'] = 'venv exists but vLLM is not installed in it'
     else:
@@ -179,7 +210,8 @@ def detect_paiton_docker():
     container exists — so the card keeps Installed + Update/Uninstall even
     when no Paiton service is loaded right now (image present, no container).
     """
-    out = {'installed': False, 'running': False, 'image': None, 'version': None, 'detail': '', 'models': []}
+    out = {'installed': False, 'running': False, 'image': None, 'version': None, 'detail': '', 'models': [],
+           'images': [], 'weights': [], 'installed_at': None}
     if not shutil.which('docker'):
         out['detail'] = 'docker not found'
         return out
@@ -199,16 +231,36 @@ def detect_paiton_docker():
         out['image'] = out['models'][0]['image']
         out['detail'] = f"{len(out['models'])} container(s)" if len(out['models']) > 1 else out['models'][0]['status']
     # The image itself is the real "installed" signal — a Paiton service just
-    # isn't loaded when only this matches.
-    rc, txt = _run(['docker', 'images', 'ghcr.io/eliovp/paiton-vllm-plugin', '--format', '{{.Tag}}'], timeout=10)
-    tags = [t for t in (txt.strip().splitlines() or []) if t.strip() and t != '<none>']
-    if tags:
+    # isn't loaded when only this matches. Each downloaded model ships in its
+    # own tagged image, so list them all (newest first).
+    rc, txt = _run(['docker', 'images', 'ghcr.io/eliovp/paiton-vllm-plugin', '--format', '{{.Tag}}\t{{.CreatedAt}}'], timeout=10)
+    imgs = []
+    for line in (txt.strip().splitlines() or []):
+        parts = (line.split('\t') + [''])[:2]
+        tag = parts[0].strip()
+        if tag and tag != '<none>':
+            imgs.append({'tag': tag, 'created': _iso_docker_created(parts[1].strip())})
+    imgs.sort(key=lambda i: i['created'] or '', reverse=True)
+    out['images'] = imgs
+    if imgs:
         out['installed'] = True
         if not out['image']:
             out['image'] = 'ghcr.io/eliovp/paiton-vllm-plugin'
-            out['version'] = tags[0]
+            out['version'] = imgs[0]['tag']
+        out['installed_at'] = imgs[0]['created']
         if not lines:
-            out['detail'] = f'image present ({tags[0]}), no containers'
+            out['detail'] = f'image present ({imgs[0]["tag"]}), no containers'
+    # Model weights on disk — the paiton-download job puts them in the repo's
+    # model-cache, so these show which models are actually usable.
+    try:
+        cache = Path(_paiton_repo()) / 'model-cache'
+        if cache.is_dir():
+            out['weights'] = sorted(
+                d.name for d in cache.iterdir()
+                if d.is_dir() and any(f.is_file() for f in d.iterdir())
+            )
+    except OSError:
+        pass
     if not out['installed']:
         out['detail'] = 'no paiton image or containers'
     return out
@@ -356,16 +408,23 @@ def update_paiton_repo():
 
 def detect_strata():
     """Strata: Docker image present? terminal CLI installed? containers?"""
-    out = {'installed': False, 'image': None, 'version': None, 'cli': False, 'detail': '', 'containers': []}
+    out = {'installed': False, 'image': None, 'version': None, 'cli': False, 'detail': '', 'containers': [], 'installed_at': None}
     if not shutil.which('docker'):
         out['detail'] = 'docker not found'
         return out
-    rc, txt = _run(['docker', 'images', 'ghcr.io/niko1221/strata', '--format', '{{.Tag}}'], timeout=10)
-    tags = [l for l in (txt.strip().splitlines() or []) if l.strip()]
-    if tags:
+    rc, txt = _run(['docker', 'images', 'ghcr.io/niko1221/strata', '--format', '{{.Tag}}\t{{.CreatedAt}}'], timeout=10)
+    imgs = []
+    for line in (txt.strip().splitlines() or []):
+        parts = (line.split('\t') + [''])[:2]
+        tag = parts[0].strip()
+        if tag and tag != '<none>':
+            imgs.append({'tag': tag, 'created': _iso_docker_created(parts[1].strip())})
+    imgs.sort(key=lambda i: i['created'] or '', reverse=True)
+    if imgs:
         out['installed'] = True
         out['image'] = 'ghcr.io/niko1221/strata'
-        out['version'] = tags[0]
+        out['version'] = imgs[0]['tag']
+        out['installed_at'] = imgs[0]['created']
     # terminal CLI (strata launch/monitor/connect)
     cli = shutil.which('strata')
     if not cli:
@@ -415,10 +474,10 @@ def detect_radiance():
         rc, txt = _run(['docker', 'images', 'stilldeadcode/radiance', '--format', '{{.ID}}'], timeout=10)
         img_id = (txt.strip().splitlines() or [None])[0]
         out['version'] = img_id[:8] if img_id else tags[0]
-        # Get the image's creation date
+        # Get the image's creation date (the build this tag currently points at)
         rc, txt = _run(['docker', 'images', 'stilldeadcode/radiance', '--format', '{{.CreatedAt}}'], timeout=10)
         if txt.strip():
-            out['installed_at'] = txt.strip()
+            out['installed_at'] = _iso_docker_created(txt.strip())
     # containers (running or stopped)
     rc, txt = _run(['docker', 'ps', '-a', '--filter', 'name=radiance-', '--format', '{{.Names}}\t{{.Status}}'], timeout=10)
     lines = [l for l in (txt.strip().splitlines() or []) if l.strip()]
@@ -434,7 +493,7 @@ def detect_radiance():
 
 def detect_hermes():
     """Hermes Agent: installed? version? webapp enabled? webapp reachable?"""
-    out = {'installed': False, 'version': None, 'webapp_enabled': None, 'webapp_reachable': False, 'detail': ''}
+    out = {'installed': False, 'version': None, 'webapp_enabled': None, 'webapp_reachable': False, 'installed_at': None, 'detail': ''}
     hermes = shutil.which('hermes')
     if not hermes:
         for cand in (
@@ -448,6 +507,7 @@ def detect_hermes():
     if not hermes:
         return out
     out['installed'] = True
+    out['installed_at'] = _iso_mtime(hermes)
     _, txt = _run([hermes, '--version'], timeout=15)
     m = re.search(r'Hermes Agent v([\d.]+)', txt)
     out['version'] = m.group(1) if m else None
@@ -472,7 +532,7 @@ def detect_hermes():
 def detect_comfyui(venv=None):
     """ComfyUI: installed? (checkout + venv present)."""
     comfy_dir = Path((venv or os.path.expanduser('~/ComfyUI-plain'))).expanduser()
-    out = {'installed': False, 'dir': str(comfy_dir), 'version': None, 'detail': ''}
+    out = {'installed': False, 'dir': str(comfy_dir), 'version': None, 'installed_at': None, 'detail': ''}
     if comfy_dir.exists() and (comfy_dir / 'main.py').exists():
         out['installed'] = True
         if (comfy_dir / '.venv' / 'bin' / 'python').exists():
@@ -486,6 +546,11 @@ def detect_comfyui(venv=None):
                 v = (vtxt or '').strip()
                 if v:
                     out['version'] = v
+                # Last update = committer date of HEAD (moves on each git pull)
+                _, cdt = _run(['git', '-C', str(comfy_dir), 'log', '-1', '--format=%cI'], timeout=10)
+                cdt = (cdt or '').strip()
+                if cdt:
+                    out['installed_at'] = cdt
             except Exception:
                 pass
     else:
@@ -527,6 +592,7 @@ def detect_lmstudio():
     if lms:
         out['installed'] = True
         out['lms'] = lms
+        out['installed_at'] = _iso_mtime(lms)
         out['detail'] = 'lms CLI' if lms.endswith('/lms') or lms == 'lms' else 'AppImage / app dir'
         # CLI commit (changes with each app update). Only run it when lms is
         # actually a CLI — an AppImage path would launch the app, not print a version.
@@ -589,6 +655,7 @@ def detect_openviking():
         'embed': False,
         'plugin': False,
         'hermes_configured': False,
+        'installed_at': None,
         'detail': '',
     }
     # OpenViking server health (:1934)
@@ -613,6 +680,14 @@ def detect_openviking():
     # Hermes memory provider
     provider = _hermes_memory_provider()
     out['hermes_configured'] = (provider == 'openviking')
+    # When the server package was last installed/updated (its own venv)
+    try:
+        infos = sorted((Path.home() / '.openviking' / 'venv').glob('lib/python*/site-packages/openviking-*.dist-info'),
+                       key=lambda p: p.stat().st_mtime)
+        if infos:
+            out['installed_at'] = _iso_mtime(infos[-1])
+    except OSError:
+        pass
     out['installed'] = out['server'] and out['plugin'] and out['hermes_configured']
     if not out['installed']:
         missing = []

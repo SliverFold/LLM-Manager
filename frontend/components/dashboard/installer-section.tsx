@@ -19,9 +19,18 @@ interface InstallerStatus {
     uv: string | null;
     disk_free_gb: number;
   };
-  vllm: { installed: boolean; venv: string; version: string | null; rocm_version: string | null; cuda_version?: string | null; detail: string };
+  vllm: { installed: boolean; venv: string; version: string | null; rocm_version: string | null; cuda_version?: string | null; installed_at?: string | null; detail: string };
   docker: { installed: boolean; running: boolean; detail: string };
-  paiton_docker: { installed: boolean; running: boolean; image: string | null; version: string | null; detail: string };
+  paiton_docker: {
+    installed: boolean;
+    running: boolean;
+    image: string | null;
+    version: string | null;
+    detail: string;
+    images?: { tag: string; created: string | null }[];
+    weights?: string[];
+    installed_at?: string | null;
+  };
   paiton: { installed: boolean; version: string | null; detail: string };
   strata: {
     installed: boolean;
@@ -31,6 +40,7 @@ interface InstallerStatus {
     cli_version?: string | null;
     detail: string;
     containers: { name: string; running: boolean; status: string }[];
+    installed_at?: string | null;
   };
   radiance: {
     installed: boolean;
@@ -46,13 +56,15 @@ interface InstallerStatus {
     version: string | null;
     webapp_enabled: boolean | null;
     webapp_reachable: boolean;
+    installed_at?: string | null;
     detail: string;
   };
-  comfyui: { installed: boolean; dir: string; version: string | null; detail: string };
+  comfyui: { installed: boolean; dir: string; version: string | null; installed_at?: string | null; detail: string };
   lmstudio: {
     installed: boolean;
     lms: string | null;
     version: string | null;
+    installed_at?: string | null;
     detail: string;
     suite: { installed: boolean; dir: string; revision: number | null; detail: string };
   };
@@ -63,6 +75,7 @@ interface InstallerStatus {
     embed: boolean;
     plugin: boolean;
     hermes_configured: boolean;
+    installed_at?: string | null;
     detail: string;
   };
   jobs: { kind: string; status: string; log_file: string; started_at: string }[];
@@ -935,6 +948,9 @@ export function InstallerSection() {
                 CUDA {vllm.cuda_version}
               </Badge>
             )}
+            {vllm?.installed_at && (
+              <Badge variant="outline">installed {new Date(vllm.installed_at).toLocaleDateString()}</Badge>
+            )}
             {sys && <span className="text-xs text-muted-foreground">{sys.disk_free_gb} GB free</span>}
           </div>
 
@@ -1099,6 +1115,15 @@ export function InstallerSection() {
                   {t('inst.paitonNoDocker')}
                 </Badge>
               )
+            )}
+            {paitonDocker?.installed && (paitonDocker.images || []).map((img) => (
+              <Badge key={img.tag} variant="secondary">image {img.tag}</Badge>
+            ))}
+            {paitonDocker?.installed && (paitonDocker.weights || []).length > 0 && (
+              <span className="text-xs text-muted-foreground font-mono">weights: {(paitonDocker.weights || []).join(', ')}</span>
+            )}
+            {paitonDocker?.installed_at && (
+              <Badge variant="outline">installed {new Date(paitonDocker.installed_at).toLocaleDateString()}</Badge>
             )}
             <span className="text-xs text-muted-foreground">
               {t('inst.paitonSize', { size: paitonModels.find((m) => m.slug === paitonModel)?.size || '~66 GB' })}
@@ -1388,6 +1413,9 @@ export function InstallerSection() {
             {lms?.installed && (
               <span className="text-xs text-muted-foreground font-mono truncate">{lms.lms}</span>
             )}
+            {lms?.installed_at && (
+              <Badge variant="outline">installed {new Date(lms.installed_at).toLocaleDateString()}</Badge>
+            )}
           </div>
 
           {/* Model downloader (LM Studio) */}
@@ -1466,6 +1494,9 @@ export function InstallerSection() {
               ) : (
                 <Badge variant="outline">{t('inst.strataNoCli')}</Badge>
               )
+            )}
+            {strata?.installed_at && (
+              <Badge variant="outline">installed {new Date(strata.installed_at).toLocaleDateString()}</Badge>
             )}
           </div>
 
@@ -1607,6 +1638,9 @@ export function InstallerSection() {
                   {hermes.webapp_reachable && (
                     <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">{t('inst.webappUp')}</Badge>
                   )}
+                  {hermes.installed_at && (
+                    <Badge variant="outline">installed {new Date(hermes.installed_at).toLocaleDateString()}</Badge>
+                  )}
                 </>
               )}
             </div>
@@ -1683,6 +1717,9 @@ export function InstallerSection() {
                   ) : (
                     <Badge variant="outline">{t('inst.ovHermesMissing')}</Badge>
                   )}
+                  {ov.installed_at && (
+                    <Badge variant="outline">installed {new Date(ov.installed_at).toLocaleDateString()}</Badge>
+                  )}
                 </>
               )}
             </div>
@@ -1743,6 +1780,14 @@ export function InstallerSection() {
             onToggle={() => toggleCard('comfyui')}
           >
             <CardDescription>{t('inst.comfyuiDesc')}</CardDescription>
+            <div className="flex flex-wrap items-center gap-2">
+              {comfyui?.installed_at && (
+                <Badge variant="outline">installed {new Date(comfyui.installed_at).toLocaleDateString()}</Badge>
+              )}
+              {comfyui?.detail && (
+                <span className="text-xs text-muted-foreground font-mono truncate">{comfyui.detail}</span>
+              )}
+            </div>
             <div className="space-y-2">
               <label className="text-xs font-medium text-muted-foreground">{t('inst.comfyuiDirLabel')}</label>
               <input
