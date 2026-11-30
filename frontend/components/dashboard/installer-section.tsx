@@ -38,6 +38,7 @@ interface InstallerStatus {
     version: string | null;
     detail: string;
     containers: { name: string; running: boolean; status: string }[];
+    installed_at?: string | null;
   };
   qwen: { installed: boolean; agent: boolean; code: boolean; detail: string };
   hermes: {
@@ -1411,6 +1412,9 @@ export function InstallerSection() {
           <div className="flex items-center gap-2 flex-wrap">
             {radiance?.installed && (
               <Badge variant="secondary">image {radiance.version}</Badge>
+            )}
+            {radiance?.installed_at && (
+              <Badge variant="outline">installed {new Date(radiance.installed_at).toLocaleDateString()}</Badge>
             )}
             {radiance?.detail && (
               <span className="text-xs text-muted-foreground font-mono truncate">{radiance.detail}</span>

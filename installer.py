@@ -369,7 +369,7 @@ def detect_strata():
 
 def detect_radiance():
     """Radiance: Docker image present? containers?"""
-    out = {'installed': False, 'image': None, 'version': None, 'detail': '', 'containers': []}
+    out = {'installed': False, 'image': None, 'version': None, 'detail': '', 'containers': [], 'installed_at': None}
     if not shutil.which('docker'):
         out['detail'] = 'docker not found'
         return out
@@ -379,6 +379,10 @@ def detect_radiance():
         out['installed'] = True
         out['image'] = 'stilldeadcode/radiance'
         out['version'] = tags[0]
+        # Get the image's creation date
+        rc, txt = _run(['docker', 'images', 'stilldeadcode/radiance', '--format', '{{.CreatedAt}}'], timeout=10)
+        if txt.strip():
+            out['installed_at'] = txt.strip()
     # containers (running or stopped)
     rc, txt = _run(['docker', 'ps', '-a', '--filter', 'name=radiance-', '--format', '{{.Names}}\t{{.Status}}'], timeout=10)
     lines = [l for l in (txt.strip().splitlines() or []) if l.strip()]
