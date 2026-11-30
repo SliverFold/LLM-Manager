@@ -26,8 +26,8 @@ DEFAULT_PLATFORM_CONFIG = {
     "port_base": 8000,
     # Never assign these ports
     "reserved_ports": [3000, 9000, 11434, 45987, 8188],
-    # Where generated start/stop scripts live
-    "generated_scripts_dir": "~/Desktop/AI/vllm-model-manager-/scripts/generated",
+    # Where generated start/stop scripts live (relative to the repo root)
+    "generated_scripts_dir": "scripts/generated",
 }
 
 
@@ -61,6 +61,21 @@ def _run(cmd, timeout=10):
 
 def expand(p):
     return os.path.expanduser(p)
+
+
+def _scripts_dir(cfg=None):
+    """Resolve the generated-scripts directory.
+
+    Relative paths are resolved against the repo root (the parent of the
+    loaders/ dir), so the config works on any machine regardless of where the
+    repo is cloned — no hardcoded /home/<user> paths.
+    """
+    cfg = cfg or load_platform_config()
+    d = expand(cfg.get('generated_scripts_dir', 'scripts/generated'))
+    if not os.path.isabs(d):
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        d = os.path.join(repo_root, d)
+    return d
 
 
 def _extra_path():
@@ -263,7 +278,7 @@ def write_scripts(start_content, stop_content, key, cfg=None):
     otherwise be invisible to the generated scripts.
     """
     cfg = cfg or load_platform_config()
-    d = expand(cfg.get('generated_scripts_dir', '~/Desktop/AI/vllm-model-manager-/scripts/generated'))
+    d = _scripts_dir(cfg)
     os.makedirs(d, exist_ok=True)
     start_path = os.path.join(d, f'mgr_{key}_start.sh')
     stop_path = os.path.join(d, f'mgr_{key}_stop.sh')

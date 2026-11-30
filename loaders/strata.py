@@ -11,7 +11,7 @@ The generated service is a Docker container; its status is checked via
 """
 import os
 import secrets
-from .base import Loader, _run, expand, load_platform_config, write_scripts, which
+from .base import Loader, _run, _scripts_dir, expand, load_platform_config, write_scripts, which
 
 IMAGE = 'ghcr.io/niko1221/strata'
 IMAGE_TAG = '0.2.20-rocm-gfx120x'  # AMD RDNA4 (gfx1200/gfx1201): R9700 + RX 9070
@@ -118,8 +118,7 @@ class StrataLoader(Loader):
         # reads it), so the key survives container recreation and can be used by
         # clients (Hermes, strata connect, the manager's chat page). Re-generation
         # (changed params) must keep the existing key — clients already use it.
-        scripts_dir = expand(load_platform_config().get(
-            'generated_scripts_dir', '~/Desktop/AI/vllm-model-manager-/scripts/generated'))
+        scripts_dir = _scripts_dir()
         os.makedirs(scripts_dir, exist_ok=True)
         key_file = os.path.join(scripts_dir, f'strata_{key}.key')
         existing_key = (params.get('existing_key')
