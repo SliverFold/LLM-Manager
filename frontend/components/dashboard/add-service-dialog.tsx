@@ -100,6 +100,8 @@ export function AddServiceDialog({ open, onOpenChange, gpus = [], onGenerated }:
   const [browseDirs, setBrowseDirs] = useState<{ name: string; path: string }[]>([]);
   const [browseParent, setBrowseParent] = useState<string | null>(null);
   const [browseError, setBrowseError] = useState('');
+  const [estimatingCtx, setEstimatingCtx] = useState(false);
+  const [estimatedCtx, setEstimatedCtx] = useState<number | null>(null);
 
   const loader = loaders?.[loaderKey];
   const installedLoaders = loaders
@@ -121,6 +123,32 @@ export function AddServiceDialog({ open, onOpenChange, gpus = [], onGenerated }:
     if (loader.fixed_port) setPort(loader.fixed_port);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaderKey]);
+
+  // When a model is selected (for vLLM), estimate the max context that fits
+  useEffect(() => {
+    if (!model || loaderKey !== 'vllm') {
+      setEstimatedCtx(null);
+      return;
+    }
+    const gmu = parseFloat(String(params.gpu_memory_utilization || 0.9));
+    const kvCache = String(params.kv_cache || 'auto');
+    const gpuIndex = selectedGpus[0] || 0;
+    setEstimatingCtx(true);
+    fetch(getApiUrl('/api/vllm/estimate-max-context'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, gpu_index: gpuIndex, gpu_memory_utilization: gmu, kv_cache_dtype: kvCache }),
+    })
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.success) {
+          setEstimatedCtx(data.max_context);
+        }
+      })
+      .catch(() => setEstimatedCtx(null))
+      .finally(() => setEstimatingCtx(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [model, loaderKey, params.gpu_memory_utilization, params.kv_cache, selectedGpus]);
 
   // Fetch the contents of a directory for the manual model picker.
   const loadBrowse = async (dir: string) => {
@@ -167,6 +195,10 @@ export function AddServiceDialog({ open, onOpenChange, gpus = [], onGenerated }:
         port: loader?.fixed_port ? undefined : port,
         params,
       };
+      // For vLLM: pass the estimated max_model_len if we have one
+      if (loaderKey === 'vllm' && estimatedCtx) {
+        body.params = { ...params, max_model_len: estimatedCtx };
+      }
       const response = await fetch(getApiUrl('/api/services/generate'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -253,6 +285,11 @@ export function AddServiceDialog({ open, onOpenChange, gpus = [], onGenerated }:
                   </option>
                 ))}
               </select>
+              {estimatedCtx && (
+                <p className="text-xs text-muted-foreground">
+                  {estimatingCtx ? 'Estimating max context…' : `Estimated max context: ~${(estimatedCtx / 1024).toFixed(0)}K tokens`}
+                </p>
+              )}
 
               {/* Manual path / browse — for models the scan didn't find */}
               <div className="space-y-1">

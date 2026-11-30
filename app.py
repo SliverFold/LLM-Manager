@@ -508,6 +508,174 @@ def set_service_max_model_len(service_key):
 
     return jsonify({'success': True, 'message': 'Max model length set', 'max_model_len': mml})
 
+@app.route('/api/vllm/estimate-max-context', methods=['POST'])
+def estimate_max_context():
+    """Estimate the max context length for a vLLM model based on its architecture
+    and the GPU's VRAM. Returns the estimated max_model_len that will fit."""
+    data = request.get_json(silent=True) or {}
+    model = data.get('model')  # e.g., "cyankiwi/Qwen3.5-9B-AWQ-4bit"
+    gpu_index = data.get('gpu_index', 0)
+    gpu_mem_util = data.get('gpu_memory_utilization', 0.9)
+    kv_cache_dtype = data.get('kv_cache_dtype', 'fp8')
+
+    if not model:
+        return jsonify({'success': False, 'message': 'model is required'}), 400
+
+    # 1. Get the model's config (from local cache or HF API)
+    config = _get_model_config(model)
+    if not config:
+        return jsonify({'success': False, 'message': 'Could not find model config'}), 404
+
+    # 2. Calculate KV cache per token
+    kv_per_token = _calc_kv_per_token(config, kv_cache_dtype)
+
+    # 3. Get the model's size (from local cache or HF API)
+    model_size_gb = _get_model_size_gb(model)
+
+    # 4. Get the GPU's total VRAM
+    total_vram_gb = _get_gpu_vram_gb(gpu_index)
+
+    # 5. Calculate max context
+    # Available VRAM for KV cache = Total * util - model_size - overhead
+    # Overhead: ~30% of total VRAM (CUDA context, activations, vision model, etc.)
+    overhead_gb = total_vram_gb * 0.30
+    available_vram_gb = total_vram_gb * gpu_mem_util - model_size_gb - overhead_gb
+    if available_vram_gb < 0:
+        available_vram_gb = 0
+
+    max_context = int(available_vram_gb * 1024**3 / kv_per_token)
+    # Round down to a multiple of 1024
+    max_context = (max_context // 1024) * 1024
+    max_context = max(2048, min(max_context, 262144))
+
+    return jsonify({
+        'success': True,
+        'max_context': max_context,
+        'kv_per_token_bytes': kv_per_token,
+        'model_size_gb': round(model_size_gb, 1),
+        'total_vram_gb': round(total_vram_gb, 1),
+        'available_kv_gb': round(available_vram_gb, 2),
+        'config': {
+            'num_hidden_layers': config.get('num_hidden_layers') or config.get('text_config', {}).get('num_hidden_layers'),
+            'num_key_value_heads': config.get('num_key_value_heads') or config.get('text_config', {}).get('num_key_value_heads'),
+            'head_dim': config.get('head_dim') or config.get('text_config', {}).get('head_dim'),
+        },
+    })
+
+def _get_model_config(model):
+    """Get the model's config.json from local HF cache or HF API."""
+    # Check local HF cache
+    hf_cache = Path.home() / '.cache' / 'huggingface' / 'hub'
+    # Convert model name to cache dir name (e.g., "org/model" → "models--org--model")
+    cache_dir = hf_cache / f'models--{model.replace("/", "--")}'
+    if cache_dir.exists():
+        # Find config.json in the snapshots
+        for snapshot in cache_dir.glob('snapshots/*/config.json'):
+            try:
+                with open(snapshot) as f:
+                    return json.load(f)
+            except Exception:
+                continue
+
+    # Check HF API
+    try:
+        url = f'https://huggingface.co/{model}/raw/main/config.json'
+        req = urllib.request.Request(url, headers={'User-Agent': 'vllm-model-manager'})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return json.load(resp)
+    except Exception:
+        return None
+
+def _calc_kv_per_token(config, kv_cache_dtype):
+    """Calculate the KV cache size per token based on the model's architecture.
+    
+    For standard transformers: 2 * num_kv_heads * head_dim * num_layers * dtype_bytes
+    For hybrid models (linear + full attention): only count full_attention layers
+    """
+    # Determine dtype bytes
+    dtype_bytes = {
+        'fp8': 1, 'auto': 1, 'fp16': 2, 'bf16': 2, 'float16': 2, 'bfloat16': 2,
+    }.get(kv_cache_dtype, 2)
+
+    # Get architecture params (handle nested text_config for multimodal models)
+    text_config = config.get('text_config', config)
+    num_layers = text_config.get('num_hidden_layers', 32)
+    num_kv_heads = text_config.get('num_key_value_heads', 8)
+    head_dim = text_config.get('head_dim', None)
+    hidden_size = text_config.get('hidden_size', 4096)
+    num_heads = text_config.get('num_attention_heads', 32)
+
+    if head_dim is None:
+        head_dim = hidden_size // num_heads
+
+    # Check if this is a hybrid model (linear + full attention)
+    layer_types = text_config.get('layer_types', None)
+    if layer_types:
+        # Only count full_attention layers for KV cache
+        num_full_attn = sum(1 for lt in layer_types if lt == 'full_attention')
+        if num_full_attn > 0:
+            num_layers = num_full_attn
+
+    # KV per token = 2 (K+V) * num_kv_heads * head_dim * num_layers * dtype_bytes
+    kv_per_token = 2 * num_kv_heads * head_dim * num_layers * dtype_bytes
+    return kv_per_token
+
+def _get_model_size_gb(model):
+    """Get the model's size in GB from local HF cache or estimate from HF API."""
+    # Check local HF cache
+    hf_cache = Path.home() / '.cache' / 'huggingface' / 'hub'
+    cache_dir = hf_cache / f'models--{model.replace("/", "--")}'
+    if cache_dir.exists():
+        total = 0
+        for root, dirs, files in os.walk(cache_dir):
+            for f in files:
+                if f.endswith(('.safetensors', '.bin', '.pt')):
+                    total += os.path.getsize(os.path.join(root, f))
+        if total > 0:
+            return total / 1024**3
+
+    # Estimate from HF API (sum of file sizes)
+    try:
+        url = f'https://huggingface.co/api/models/{model}?files=true'
+        req = urllib.request.Request(url, headers={'User-Agent': 'vllm-model-manager'})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.load(resp)
+            total = 0
+            for f in data.get('siblings', []):
+                if f.get('rfilename', '').endswith(('.safetensors', '.bin', '.pt')):
+                    total += f.get('size', 0)
+            if total > 0:
+                return total / 1024**3
+    except Exception:
+        pass
+
+    # Default estimate for a 9B model
+    return 8.0
+
+def _get_gpu_vram_gb(gpu_index):
+    """Get the GPU's total VRAM in GB."""
+    try:
+        result = subprocess.run(
+            ['rocm-smi', '--showmeminfo'],
+            capture_output=True, text=True, timeout=5
+        )
+        # Parse the output to find the GPU's VRAM
+        lines = result.stdout.splitlines()
+        for i, line in enumerate(lines):
+            if f'GPU[{gpu_index}]' in line:
+                # Look for the VRAM line
+                for j in range(i, min(i + 5, len(lines))):
+                    if 'VRAM' in lines[j] or 'Memory' in lines[j]:
+                        # Extract the GB value
+                        match = re.search(r'(\d+\.?\d*)\s*GB', lines[j])
+                        if match:
+                            return float(match.group(1))
+    except Exception:
+        pass
+
+    # Default: 16 GB (common for 9070)
+    return 16.0
+
 @app.route('/api/service/<service_key>/start', methods=['POST'])
 def start_service(service_key):
     """Start a service (supports dynamic parameters)"""

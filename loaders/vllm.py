@@ -61,6 +61,7 @@ class VllmLoader(Loader):
         mml = int(params.get('max_model_len') or 102400)
         dtype = params.get('dtype') or 'auto'
         kv_cache = params.get('kv_cache') or 'auto'
+        max_num_seqs = int(params.get('max_num_seqs') or 0)  # 0 = let vLLM auto-detect
         vendor = (params.get('vendor') or 'auto').lower()
         if vendor not in ('nvidia', 'amd'):
             vendor = 'amd' if _is_amd_system() else 'nvidia'
@@ -76,13 +77,18 @@ class VllmLoader(Loader):
         if kv_cache and kv_cache != 'auto':
             kv_args += f' \\\n    --kv-cache-dtype {kv_cache}'
 
+        # Build max_num_seqs arg (if set)
+        mns_args = ''
+        if max_num_seqs > 0:
+            mns_args = f' \\\n    --max-num-seqs {max_num_seqs}'
+
         serve_flags = (
             f'--tensor-parallel-size {tp} \\\n'
             f'    --port {port} \\\n'
             f'    --host 0.0.0.0 \\\n'
             f'    --gpu-memory-utilization {gmu} \\\n'
             f'    --max-model-len {mml} \\\n'
-            f'    --dtype {dtype}{kv_args}'
+            f'    --dtype {dtype}{kv_args}{mns_args}'
         )
 
         if which('vllm'):
@@ -154,6 +160,7 @@ echo "vllm {key} stopped"
                 'gpus': gpus, 'port': port, 'tensor_parallel_size': tp,
                 'gpu_memory_utilization': gmu, 'max_model_len': mml, 'dtype': dtype,
                 'kv_cache': kv_cache, 'vendor': vendor,
+                **({'max_num_seqs': max_num_seqs} if max_num_seqs > 0 else {}),
             },
         }
         return {'service': service, 'start_script': start_path, 'stop_script': stop_path}
