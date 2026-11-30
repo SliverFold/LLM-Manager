@@ -142,7 +142,7 @@ export function InstallerSection() {
   const [venv, setVenv] = useState('~/vllm-venv');
   const [channel, setChannel] = useState<'nightly' | 'stable'>('nightly');
   const [comfyDir, setComfyDir] = useState('~/ComfyUI-plain');
-  const [qwenVenv, setQwenVenv] = useState('~/vllm-venv');
+  const [qwenVenv, setQwenVenv] = useState('~/qwen-tools-venv');
   const [installing, setInstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'qwen'>(null);
   const [paitonInstalling, setPaitonInstalling] = useState(false);
   const [paitonDownloading, setPaitonDownloading] = useState(false);
@@ -1845,7 +1845,7 @@ export function InstallerSection() {
                   value={qwenVenv}
                   onChange={(e) => setQwenVenv(e.target.value)}
                   className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-mono"
-                  placeholder="~/vllm-venv"
+                  placeholder="~/qwen-tools-venv"
                 />
               </div>
               <div className="flex items-center gap-2 flex-wrap">
