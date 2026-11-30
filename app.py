@@ -706,14 +706,19 @@ def estimate_max_context():
     vram_gb_by_card = {g: _get_gpu_vram_gb(g) for g in cards}
     total_vram_gb = sum(vram_gb_by_card.values())
 
-    # 4b. Use the service's actual start-script flags when available — the card
-    # should show what the service is configured to run, not a guess from
-    # defaults (the live Paiton server runs at 0.97 util with a pinned KV
-    # budget, not the 0.9 default).
+    # 4b. Effective %VRAM / context / KV budget for the estimate. The
+    # service's persisted default_params are the source of truth — the
+    # generated script/yaml only reflects the LAST start, so a %VRAM or
+    # context the user just saved on the card would be hidden behind the
+    # stale baked flag (the card's slider would snap back to the old value
+    # and the context estimate would budget against it). The script is the
+    # fallback for values dp doesn't model: hand-written scripts, and Paiton
+    # launcher profiles that pin a --kv-cache-memory-bytes budget.
     service_key = data.get('service_key')
     kv_budget_bytes = None
     max_model_len_cap = None
     radiance_claim_mib = None
+    dp = ((service or {}).get('default_params') or {})
     if service_key and service_key in SERVICES:
         if is_radiance:
             # Radiance's config lives in the generated radiance.yaml (the start
@@ -730,17 +735,52 @@ def estimate_max_context():
                     m = re.search(r'gpu-memory-mib:\s*(\d+)', ytext)
                     if m:
                         radiance_claim_mib = int(m.group(1))
+            # Persisted %VRAM: recompute the claim (the yaml may predate it) —
+            # same math as the loader: one uniform claim, smallest card sets it.
+            try:
+                if dp.get('gpu_memory_utilization') is not None:
+                    gmu = float(dp['gpu_memory_utilization'])
+                    if 0 < gmu <= 1:
+                        from loaders.radiance import _card_vram_mib
+                        radiance_claim_mib = min(int(_card_vram_mib(g) * gmu) for g in cards)
+            except (TypeError, ValueError):
+                pass
+            if dp.get('max_model_len') is not None:
+                try:
+                    max_model_len_cap = int(dp['max_model_len'])
+                except (TypeError, ValueError):
+                    pass
         else:
+            script = None
             start_script = SERVICES[service_key].get('start_script')
             if start_script and os.path.exists(start_script):
                 with open(start_script) as f:
                     script = f.read()
+            # Pinned KV budget (Paiton launcher profiles) — dp doesn't model
+            # it, so the script is the only source.
+            if script:
                 m = re.search(r'--kv-cache-memory-bytes\s+(\d+)', script)
                 if m:
                     kv_budget_bytes = int(m.group(1))
+            # %VRAM: the persisted card setting is authoritative — the request
+            # echoes it, and the script only reflects the last start (the path
+            # can also be stale before a regen, so never gate on it).
+            if dp.get('gpu_memory_utilization') is not None:
+                try:
+                    gpu_mem_util = float(dp['gpu_memory_utilization'])
+                except (TypeError, ValueError):
+                    pass
+            elif script:
                 m = re.search(r'--gpu-memory-utilization\s+([\d.]+)', script)
                 if m:
                     gpu_mem_util = float(m.group(1))
+            # Context cap: persisted setting wins, script fallback.
+            if dp.get('max_model_len') is not None:
+                try:
+                    max_model_len_cap = int(dp['max_model_len'])
+                except (TypeError, ValueError):
+                    pass
+            elif script:
                 m = re.search(r'--max-model-len\s+(\d+)', script)
                 if m:
                     max_model_len_cap = int(m.group(1))
@@ -1164,25 +1204,36 @@ def _get_model_size_gb(model):
     # Default estimate for a 9B model
     return 8.0
 
+# Card total VRAM never changes at runtime, so cache every successful probe.
+# (Without the cache, a rocm-smi hiccup — timeout under GPU load, deprecation
+# banner churn — would silently fall back to 16 GB below and compute VRAM
+# claims and context estimates against the wrong card size.)
+_VRAM_TOTALS_GB: dict = {}
+
 def _get_gpu_vram_gb(gpu_index):
-    """Get the GPU's total VRAM in GB."""
+    """Get the GPU's total VRAM in GB (cached after a successful probe)."""
+    if gpu_index in _VRAM_TOTALS_GB:
+        return _VRAM_TOTALS_GB[gpu_index]
     try:
         # rocm-smi --showmeminfo needs a type ('vram'); output is in BYTES:
         #   GPU[0]		: VRAM Total Memory (B): 34208743424
+        #   GPU[0]		: VRAM Total Used Memory (B): 15828570112
+        # Match ONLY the total line — "Total Used Memory" also contains
+        # "Total Memory", and returning the used figure would make every
+        # estimate depend on what happens to be resident.
         result = subprocess.run(
             ['rocm-smi', '--showmeminfo', 'vram'],
-            capture_output=True, text=True, timeout=5
+            capture_output=True, text=True, timeout=15
         )
         for line in result.stdout.splitlines():
-            if f'GPU[{gpu_index}]' in line and 'Total Memory' in line:
-                match = re.search(r'(\d+)\s*$', line.strip())
-                if match:
-                    return int(match.group(1)) / 1024**3
+            match = re.search(r'GPU\[(\d+)\]\s*:\s*VRAM Total Memory \(B\):\s*(\d+)', line)
+            if match:
+                _VRAM_TOTALS_GB[int(match.group(1))] = int(match.group(2)) / 1024**3
     except Exception:
         pass
 
-    # Default: 16 GB (common for 9070)
-    return 16.0
+    # Default: 16 GB (common for 9070) — fallback only, never cached
+    return _VRAM_TOTALS_GB.get(gpu_index, 16.0)
 
 @app.route('/api/service/<service_key>/start', methods=['POST'])
 def start_service(service_key):
@@ -1347,7 +1398,15 @@ echo "Starting service, log: {log_file}"
                 })
                 service['start_script'] = regen['service']['start_script']
                 service['stop_script'] = regen['service']['stop_script']
-                service['default_params'] = regen['service']['default_params']
+                # MERGE, never replace: the loader's returned params are
+                # authoritative for what it bakes into the script, but keys a
+                # loader doesn't model (e.g. %VRAM / context on backends whose
+                # launcher is pinned) must survive the regen — a hard replace
+                # silently wiped card settings from services.json on every start.
+                service['default_params'] = {
+                    **service.get('default_params', {}),
+                    **regen['service']['default_params'],
+                }
                 service['generated'] = True
                 save_services_config()
                 start_script = service['start_script']
@@ -1888,7 +1947,22 @@ def _vllm_metrics_payload(service_key, auth_key=None):
     cached = data.get('vllm:prompt_tokens_cached_total')
     if cached is None:
         cached = data.get('radiance:attn_cached_tokens_total', 0)
-    fresh_prompt = prompt - cached
+    ttft_hist = data.get('vllm:time_to_first_token_seconds') or {}
+    ttft_sum_now = ttft_hist.get('sum') or 0
+    ttft_count_now = ttft_hist.get('count') or 0
+    state = VLLM_STATE.setdefault(service_key, {
+        'gen_samples': deque(maxlen=150),
+        'prefill_samples': deque(maxlen=150),
+        # (fresh_tokens, ttft_seconds, ts) per poll — feeds the rolling prefill avg
+        'prefill_win': deque(maxlen=500),
+        'prefill_avg_last': None,
+        # radiance: cache-hit tokens seen at lookups not yet matched by a
+        # completion (see the pending_cached logic below)
+        'pending_cached': 0.0,
+    })
+    state.setdefault('prefill_win', deque(maxlen=500))
+    state.setdefault('prefill_avg_last', None)
+    state.setdefault('pending_cached', 0.0)
 
     # Live rates from consecutive polls + rolling windows for hi/lo
     now = time.time()
@@ -1897,8 +1971,44 @@ def _vllm_metrics_payload(service_key, auth_key=None):
     live_prefill = None
     if prev and now > prev['ts']:
         dt = now - prev['ts']
-        live_rate = (gen - prev['gen']) / dt
-        live_prefill = (fresh_prompt - prev.get('fresh_prompt', 0)) / dt
+        p_delta = prompt - prev.get('prompt', 0)
+        c_delta = cached - prev.get('cached', 0)
+        # Radiance records prefix-cache hits at REQUEST START (the lookup)
+        # but prompt/TTFT at request COMPLETION, so the two counter streams
+        # are offset by the request's duration. A naive per-poll (p - c)
+        # delta misattributes the cached tokens to the wrong interval: the
+        # lookup poll reads deeply negative, the completion poll reads
+        # inflated by the full (mostly cached) prompt — the window average
+        # swung between ~200 and ~26K tok/s, or negative outright (the
+        # -396 the user saw). Buffer lookups in pending_cached until their
+        # completions land so each request's fresh tokens pair with its
+        # own TTFT. (Standard vLLM records both counters at completion, so
+        # for it c_delta lands with p_delta and pending stays ~0.)
+        if c_delta > 0:
+            state['pending_cached'] = state.get('pending_cached', 0.0) + c_delta
+        pending = state.get('pending_cached', 0.0)
+        fresh_delta = max(0.0, p_delta - pending) if p_delta > 0 else 0.0
+        if p_delta > 0:
+            state['pending_cached'] = max(0.0, pending - p_delta)
+        # Clamped: a counter reset between polls (engine restart) would
+        # otherwise inject a huge negative sample into the rolling window.
+        live_rate = max(0.0, (gen - prev['gen']) / dt)
+        ttft_delta = ttft_sum_now - prev.get('ttft_sum', 0)
+        live_prefill = max(0.0, fresh_delta / dt)
+        # Rolling prefill average: fresh prompt tokens / TTFT seconds over
+        # the last 10 minutes of polls. Negative deltas (engine restart,
+        # unmatched lookups) are dropped, so the average can never go
+        # negative, and the rolling window tracks current traffic instead
+        # of a stale since-restart cumulative.
+        if fresh_delta > 0 and ttft_delta >= 0:
+            state['prefill_win'].append((fresh_delta, ttft_delta, now))
+    while state['prefill_win'] and state['prefill_win'][0][2] < now - 600:
+        state['prefill_win'].popleft()
+    win_f = sum(f for f, s, t in state['prefill_win'])
+    win_s = sum(s for f, s, t in state['prefill_win'])
+    if win_s > 0.5:
+        state['prefill_avg_last'] = win_f / win_s
+    prefill_avg = state['prefill_avg_last']
     # Radiance batch-updates its token counters at request completion, so the
     # counter-delta rates above read 0 mid-generation, then spike to thousands
     # of tok/s right after each request ends (and fresh_prompt deltas can go
@@ -1911,10 +2021,6 @@ def _vllm_metrics_payload(service_key, auth_key=None):
             live_rate = decode_gauge if running > 0 else 0.0
         if prefill_gauge is not None:
             live_prefill = prefill_gauge if running > 0 else 0.0
-    state = VLLM_STATE.setdefault(service_key, {
-        'gen_samples': deque(maxlen=150),
-        'prefill_samples': deque(maxlen=150),
-    })
     if live_rate is not None:
         state['gen_samples'].append(live_rate)
     if live_prefill is not None:
@@ -1923,7 +2029,7 @@ def _vllm_metrics_payload(service_key, auth_key=None):
     live_min = min(state['gen_samples']) if state['gen_samples'] else None
     prefill_max = max(state['prefill_samples']) if state['prefill_samples'] else None
     prefill_min = min(state['prefill_samples']) if state['prefill_samples'] else None
-    VLLM_STATE[service_key]['prev'] = {'ts': now, 'gen': gen, 'prompt': prompt, 'fresh_prompt': fresh_prompt}
+    VLLM_STATE[service_key]['prev'] = {'ts': now, 'gen': gen, 'prompt': prompt, 'cached': cached, 'ttft_sum': ttft_sum_now, 'ttft_count': ttft_count_now}
 
     e2e = data.get('vllm:e2e_request_latency_seconds', {})
     ttft = data.get('vllm:time_to_first_token_seconds', {})
@@ -1948,8 +2054,7 @@ def _vllm_metrics_payload(service_key, auth_key=None):
 
     # TTFT (prefill speed): avg + histogram min/max
     ttft_avg = ttft.get('sum', 0) / ttft['count'] if ttft.get('count') else None
-    # Avg prefill speed = total FRESH (non-cached) prompt tokens / total prefill time
-    prefill_avg = fresh_prompt / ttft_sum if ttft_sum else None
+    # prefill_avg is computed above from the rolling 10-minute poll window.
     ttft_min, ttft_max = None, None
     b = sorted(buckets.get('vllm:time_to_first_token_seconds', []))
     total = ttft.get('count', 0)
@@ -1964,8 +2069,11 @@ def _vllm_metrics_payload(service_key, auth_key=None):
                 ttft_max = le  # upper bound of last non-empty finite bucket
             prev_le = le
 
-    # Prefix-cache hit rate (cached is fetched above, before the prefill math)
-    cache_pct = cached / prompt * 100 if prompt else None
+    # Prefix-cache hit rate. Only trust the counters while they agree
+    # (cached ≤ prompt) — radiance's lookup/completion offset (see
+    # pending_cached above) makes the raw pair transiently disagree;
+    # the engine's own gauge is the fallback.
+    cache_pct = cached / prompt * 100 if prompt and 0 <= cached <= prompt else None
     if cache_pct is None:
         # Fallback: Radiance exposes the hit rate directly as a gauge
         hit_rate = data.get('vllm:gpu_prefix_cache_hit_rate')

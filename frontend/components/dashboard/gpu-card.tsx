@@ -56,9 +56,10 @@ export function GPUCard({ gpu, index }: GPUCardProps) {
               <Thermometer className="h-3 w-3 mr-1" />
               Hotspot {gpu.temperature}°C
             </Badge>
-            <Badge variant="outline" className={`font-mono text-xs ${getTempColor(gpu.memory_temperature)} border-border/50`}>
+            {/* NVIDIA cards have no separate VRAM temp sensor (backend reports 0) — show a dash */}
+            <Badge variant="outline" className={`font-mono text-xs ${gpu.memory_temperature > 0 ? getTempColor(gpu.memory_temperature) : ''} border-border/50`}>
               <MemoryStick className="h-3 w-3 mr-1" />
-              VRAM {gpu.memory_temperature}°C
+              VRAM {gpu.memory_temperature > 0 ? `${gpu.memory_temperature}°C` : '—'}
             </Badge>
             <div className="flex items-center text-xs text-muted-foreground font-mono">
               <Zap className="h-3 w-3 mr-1" />

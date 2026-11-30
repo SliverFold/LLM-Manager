@@ -43,6 +43,9 @@ PAITON_MODELS = {
         # loaded), thinking on, and the 0.97 GPU memory reservation.
         'extra_flags': ('--mode long --vision --thinking on '
                         '--gpu-memory-utilization 0.97 --kv-cache-memory-bytes 9256000000'),
+        # Largest --context the launcher accepts for this entry's mode
+        # (contradictory flags are refused): long + vision caps at 245,000.
+        'context_max': 245000,
     },
     'Qwen3.8 27B (MXFP4)': {
         'slug': 'qwen38-mxfp4',
@@ -55,6 +58,9 @@ PAITON_MODELS = {
             'PAITON_DRAFT_DIR': 'model-cache/qwen38-dflash2',
             'PAITON_CACHE_DIR': 'runtime-cache/qwen38-rocm10-20261107',
         },
+        # Default 65k mode: the launcher only accepts a --context smaller than
+        # the mode's window (a bigger one selects/contradicts another mode).
+        'context_max': 65536,
     },
     'GPT-OSS 20B': {
         'slug': 'gpt-oss-20b',
@@ -158,6 +164,23 @@ class PaitonLoader(Loader):
         # Qwen3.8 models).
         kv_cache = params.get('kv_cache') or 'fp8'
 
+        # %VRAM (gpu_memory_utilization, set on the service card via
+        # POST /api/service/<key>/vram) and context (max_model_len, via
+        # POST /api/service/<key>/max-model-len) map to the launcher's
+        # --gpu-memory-utilization / --context.
+        try:
+            gmu = float(params.get('gpu_memory_utilization'))
+            if not (0 < gmu < 1):
+                gmu = None
+        except (TypeError, ValueError):
+            gmu = None
+        try:
+            mml = int(params.get('max_model_len'))
+            if mml <= 0:
+                mml = None
+        except (TypeError, ValueError):
+            mml = None
+
         if cfg['type'] == 'flags':
             # Qwen3.8: the launcher needs the PAITON_* checkpoint/cache dirs set,
             # and takes --name/--port flags (run-*.sh -> launch-rocm10.py --detach).
@@ -172,6 +195,18 @@ class PaitonLoader(Loader):
             # Per-model launcher flags (e.g. the Qwen3.8 3-bit W3A4 long-context
             # profile: --mode long --vision --thinking on, memory reservation).
             extra_flags += ' ' + (cfg.get('extra_flags') or '').strip()
+            # Card %VRAM / context choices (set on the service card). Appended
+            # AFTER the profile's extra_flags so an explicit user choice
+            # overrides a profile pin — argparse takes the last occurrence.
+            if gmu is not None:
+                extra_flags += f' --gpu-memory-utilization {gmu:g}'
+            # The launcher refuses a --context that contradicts the mode's
+            # window, so pass it only within the entry's context_max; above
+            # that the launcher keeps the mode's own window (and the card's
+            # estimate caps the slider to what fits).
+            context_max = cfg.get('context_max')
+            if mml is not None and context_max and mml <= context_max:
+                extra_flags += f' --context {mml}'
             start = f"""#!/usr/bin/env bash
 set -euo pipefail
 ROOT="{repo}"
@@ -222,6 +257,11 @@ echo "paiton {model} stopped"
                 'gpus': gpus,
                 'port': port,
                 'kv_cache': kv_cache,
+                # Keep the card's %VRAM / context across the start-regen (the
+                # start path merges these back into the service's params —
+                # dropping them here wiped the card settings on every start).
+                **({'gpu_memory_utilization': gmu} if gmu is not None else {}),
+                **({'max_model_len': mml} if mml is not None else {}),
             },
         }
         return {'service': service, 'start_script': start_path, 'stop_script': stop_path}

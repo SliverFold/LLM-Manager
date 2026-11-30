@@ -44,7 +44,8 @@ export function GPUSidebar({ gpus, loading }: GPUSidebarProps) {
                 <span className="text-muted-foreground">{t('gpu.hotspot')}</span>
                 <span className="text-muted-foreground">{t('gpu.vram')}</span>
                 <span className="text-foreground tabular-nums">{gpu.temperature}°C</span>
-                <span className="text-foreground tabular-nums">{gpu.memory_temperature}°C</span>
+                {/* NVIDIA cards have no separate VRAM temp sensor (backend reports 0) */}
+                <span className="text-foreground tabular-nums">{gpu.memory_temperature > 0 ? `${gpu.memory_temperature}°C` : '—'}</span>
               </div>
             </div>
             <div className="flex items-center justify-between">

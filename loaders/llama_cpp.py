@@ -39,12 +39,16 @@ class LlamaCppLoader(Loader):
         model_path = model if os.path.isabs(model) or os.path.exists(model) else self._resolve(model)
         model_base = os.path.basename(model_path)
         hip = ','.join(map(str, gpus))
+        # Vendor-aware GPU env: HIP on AMD, CUDA on NVIDIA (llama.cpp honors
+        # whichever matches its build).
+        amd = bool(which('rocm-smi')) or os.path.isdir('/opt/rocm')
+        gpu_env = 'HIP_VISIBLE_DEVICES' if amd else 'CUDA_VISIBLE_DEVICES'
 
         if which('llama-server'):
             start = f"""#!/usr/bin/env bash
 set -euo pipefail
 mkdir -p "$(dirname {log_file})"
-HIP_VISIBLE_DEVICES={hip} nohup llama-server \\
+{gpu_env}={hip} nohup llama-server \\
     -m "{model_path}" \\
     --port {port} \\
     --host 0.0.0.0 \\
@@ -55,16 +59,21 @@ echo "llama-server {model_base} starting on port {port} (log: {log_file})"
 """
         else:
             image = self._first_docker_image()
+            # Vendor-aware GPU passthrough: /dev/kfd + video group for AMD ROCm,
+            # --gpus device=N for NVIDIA.
+            if amd:
+                docker_gpu = ('--device /dev/kfd --device /dev/dri \\\n    '
+                              '--group-add=video --cap-add=SYS_PTRACE --security-opt seccomp=unconfined \\\n'
+                              f'    -e HIP_VISIBLE_DEVICES={hip} \\\n')
+            else:
+                docker_gpu = f'--gpus "device={hip}" \\\n'
             start = f"""#!/usr/bin/env bash
 set -euo pipefail
 mkdir -p "$(dirname {log_file})"
 docker rm -f mgr_{key} 2>/dev/null || true
 docker run -d --name mgr_{key} \\
     --network=host --ipc=host \\
-    --device /dev/kfd --device /dev/dri \\
-    --group-add=video --cap-add=SYS_PTRACE --security-opt seccomp=unconfined \\
-    -e HIP_VISIBLE_DEVICES={hip} \\
-    -v "{model_path}":/models/model.gguf:ro \\
+    {docker_gpu}    -v "{model_path}":/models/model.gguf:ro \\
     {image} llama-server \\
         -m /models/model.gguf \\
         --port {port} \\

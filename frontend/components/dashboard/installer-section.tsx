@@ -19,7 +19,7 @@ interface InstallerStatus {
     uv: string | null;
     disk_free_gb: number;
   };
-  vllm: { installed: boolean; venv: string; version: string | null; rocm_version: string | null; detail: string };
+  vllm: { installed: boolean; venv: string; version: string | null; rocm_version: string | null; cuda_version?: string | null; detail: string };
   docker: { installed: boolean; running: boolean; detail: string };
   paiton_docker: { installed: boolean; running: boolean; image: string | null; version: string | null; detail: string };
   paiton: { installed: boolean; version: string | null; detail: string };
@@ -888,6 +888,11 @@ export function InstallerSection() {
                 {t('inst.rocmVersion')} {vllm.rocm_version}
               </Badge>
             )}
+            {vllm?.installed && vllm.cuda_version && (
+              <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                CUDA {vllm.cuda_version}
+              </Badge>
+            )}
             {sys && <span className="text-xs text-muted-foreground">{sys.disk_free_gb} GB free</span>}
           </div>
 
@@ -1191,6 +1196,91 @@ export function InstallerSection() {
           </DialogContent>
         </Dialog>
 
+        {/* Radiance — AMD multi-GPU inference engine (Docker) */}
+        <CollapsibleCard
+          icon={<Zap className="h-4 w-4 text-primary" />}
+          title="Radiance (AMD multi-GPU)"
+          headerRight={siteLink('https://codeberg.org/StillDeadcode/radiance')}
+          statusBadges={
+            <>
+              {radiance?.installed ? (
+                <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                  <CheckCircle2 className="mr-1 h-3 w-3" />
+                  {t('inst.installed')}
+                </Badge>
+              ) : (
+                <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+              )}
+              {docker && !docker.installed && (
+                <Badge variant="destructive">
+                  <AlertCircle className="mr-1 h-3 w-3" />
+                  {t('inst.paitonNoDocker')}
+                </Badge>
+              )}
+            </>
+          }
+          expanded={expanded.has('radiance')}
+          onToggle={() => toggleCard('radiance')}
+        >
+          <CardDescription>
+            Modular inference engine for AMD GPUs (C++/HIP). Tensor parallelism across multiple cards,
+            OpenAI-compatible API, image/video/audio generation. Kernels for RDNA4 (gfx1201), RDNA3, and Strix Halo.
+          </CardDescription>
+          <div className="flex items-center gap-2 flex-wrap">
+            {radiance?.installed && (
+              <Badge variant="secondary">image {radiance.version}</Badge>
+            )}
+            {radiance?.installed_at && (
+              <Badge variant="outline">installed {new Date(radiance.installed_at).toLocaleDateString()}</Badge>
+            )}
+            {radiance?.detail && (
+              <span className="text-xs text-muted-foreground font-mono truncate">{radiance.detail}</span>
+            )}
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <Button
+              onClick={startRadiance}
+              disabled={radianceInstalling || installing !== null || uninstalling !== null || !docker?.installed || !docker?.running}
+            >
+              <Download className="h-3 w-3 mr-1" />
+              {radianceInstalling ? 'Installing…' : 'Install'}
+            </Button>
+            {radiance?.installed && (
+              <Button variant="destructive" onClick={startRadianceUninstall} disabled={uninstalling !== null || radianceInstalling || installing !== null}>
+                <Trash2 className="h-3 w-3 mr-1" />
+                {uninstalling === 'radiance' ? 'Uninstalling…' : 'Uninstall'}
+              </Button>
+            )}
+          </div>
+          {/* Model downloader (Radiance) */}
+          <div className="space-y-2">
+            <label className="text-xs font-medium text-muted-foreground">Model</label>
+            <div className="flex items-center gap-2 flex-wrap">
+              {radianceModels.length > 0 && (
+                <select
+                  value={radianceModel}
+                  onChange={(e) => setRadianceModel(e.target.value)}
+                  className="w-[380px] rounded-md border border-input bg-transparent px-3 py-1.5 text-sm shadow-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  {radianceModels.map((m) => (
+                    <option key={m.name} value={m.name}>
+                      {m.name} — {m.size} · tp{m.tp} ({m.kind}){m.downloaded ? ' ✓' : ''}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <Button
+                variant="outline"
+                onClick={startRadianceDownload}
+                disabled={radianceDownloading || radianceInstalling || installing !== null || uninstalling !== null || !docker?.installed || !docker?.running || !radianceModel}
+              >
+                <Download className={`h-3 w-3 mr-1 ${radianceDownloading ? 'animate-pulse' : ''}`} />
+                {radianceDownloading ? 'Downloading…' : 'Download'}
+              </Button>
+            </div>
+          </div>
+        </CollapsibleCard>
+
       {/* LM Studio + Beledarian Suite card */}
       <CollapsibleCard
           icon={<Sparkles className="h-4 w-4 text-primary" />}
@@ -1374,101 +1464,6 @@ export function InstallerSection() {
               >
                 <Download className={`h-3 w-3 mr-1 ${strataDownloading ? 'animate-pulse' : ''}`} />
                 {strataDownloading ? t('inst.strataDownloading') : t('inst.download')}
-              </Button>
-            </div>
-          </div>
-        </CollapsibleCard>
-
-        {/* Radiance — AMD multi-GPU inference engine (Docker) */}
-        <CollapsibleCard
-          icon={<Zap className="h-4 w-4 text-primary" />}
-          title={
-            <>
-              Radiance (AMD multi-GPU)
-              <span
-                className="text-xs text-amber-600 dark:text-amber-400 font-normal"
-                title={t('experimental.multiGpu')}
-              >
-                ({t('experimental')})
-              </span>
-            </>
-          }
-          headerRight={siteLink('https://codeberg.org/StillDeadcode/radiance')}
-          statusBadges={
-            <>
-              {radiance?.installed ? (
-                <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                  <CheckCircle2 className="mr-1 h-3 w-3" />
-                  {t('inst.installed')}
-                </Badge>
-              ) : (
-                <Badge variant="outline">{t('inst.notInstalled')}</Badge>
-              )}
-              {docker && !docker.installed && (
-                <Badge variant="destructive">
-                  <AlertCircle className="mr-1 h-3 w-3" />
-                  {t('inst.paitonNoDocker')}
-                </Badge>
-              )}
-            </>
-          }
-          expanded={expanded.has('radiance')}
-          onToggle={() => toggleCard('radiance')}
-        >
-          <CardDescription>
-            Modular inference engine for AMD GPUs (C++/HIP). Tensor parallelism across multiple cards,
-            OpenAI-compatible API, image/video/audio generation. Kernels for RDNA4 (gfx1201), RDNA3, and Strix Halo.
-          </CardDescription>
-          <div className="flex items-center gap-2 flex-wrap">
-            {radiance?.installed && (
-              <Badge variant="secondary">image {radiance.version}</Badge>
-            )}
-            {radiance?.installed_at && (
-              <Badge variant="outline">installed {new Date(radiance.installed_at).toLocaleDateString()}</Badge>
-            )}
-            {radiance?.detail && (
-              <span className="text-xs text-muted-foreground font-mono truncate">{radiance.detail}</span>
-            )}
-          </div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <Button
-              onClick={startRadiance}
-              disabled={radianceInstalling || installing !== null || uninstalling !== null || !docker?.installed || !docker?.running}
-            >
-              <Download className="h-3 w-3 mr-1" />
-              {radianceInstalling ? 'Installing…' : 'Install'}
-            </Button>
-            {radiance?.installed && (
-              <Button variant="destructive" onClick={startRadianceUninstall} disabled={uninstalling !== null || radianceInstalling || installing !== null}>
-                <Trash2 className="h-3 w-3 mr-1" />
-                {uninstalling === 'radiance' ? 'Uninstalling…' : 'Uninstall'}
-              </Button>
-            )}
-          </div>
-          {/* Model downloader (Radiance) */}
-          <div className="space-y-2">
-            <label className="text-xs font-medium text-muted-foreground">Model</label>
-            <div className="flex items-center gap-2 flex-wrap">
-              {radianceModels.length > 0 && (
-                <select
-                  value={radianceModel}
-                  onChange={(e) => setRadianceModel(e.target.value)}
-                  className="w-[380px] rounded-md border border-input bg-transparent px-3 py-1.5 text-sm shadow-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                >
-                  {radianceModels.map((m) => (
-                    <option key={m.name} value={m.name}>
-                      {m.name} — {m.size} · tp{m.tp} ({m.kind}){m.downloaded ? ' ✓' : ''}
-                    </option>
-                  ))}
-                </select>
-              )}
-              <Button
-                variant="outline"
-                onClick={startRadianceDownload}
-                disabled={radianceDownloading || radianceInstalling || installing !== null || uninstalling !== null || !docker?.installed || !docker?.running || !radianceModel}
-              >
-                <Download className={`h-3 w-3 mr-1 ${radianceDownloading ? 'animate-pulse' : ''}`} />
-                {radianceDownloading ? 'Downloading…' : 'Download'}
               </Button>
             </div>
           </div>

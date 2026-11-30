@@ -324,15 +324,43 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     const vramPct = hermesContext ?? 90;
     setHermesCtxLoading(true);
     try {
-      const res = await fetch(getApiUrl(`/api/service/${serviceKey}/vram`), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ vram_pct: vramPct }),
-      });
-      const data: { success: boolean; message?: string; vram_pct?: number } = await res.json();
+      // The context slider is tied to this % (moving one moves the other), so
+      // persist BOTH values the card currently shows: saving only the % would
+      // start the service with the context that fit the OLD % (radiance: a KV
+      // pool smaller than the advertised window; vLLM: KV allocation OOM).
+      // Co-persist only with estimateInfo, where the tie is real math.
+      const jobs: Promise<unknown>[] = [
+        fetch(getApiUrl(`/api/service/${serviceKey}/vram`), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ vram_pct: vramPct }),
+        }).then((r) => r.json()),
+      ];
+      if (estimateInfo && maxModelLen !== null) {
+        jobs.push(
+          fetch(getApiUrl(`/api/service/${serviceKey}/max-model-len`), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ max_model_len: maxModelLen }),
+          }).then((r) => r.json())
+        );
+      }
+      const results = await Promise.all(jobs);
+      const data = results[0] as { success: boolean; message?: string; vram_pct?: number };
+      const ctxResult = jobs.length > 1
+        ? results[1] as { success: boolean; message?: string; max_model_len?: number }
+        : null;
       if (data.success) {
-        toast.success(data.message || 'VRAM utilization updated');
         setHermesContext(data.vram_pct ?? hermesContext);
+        if (ctxResult) setMaxModelLen(ctxResult.max_model_len ?? maxModelLen);
+        toast.success(
+          ctxResult
+            ? `VRAM utilization set — context saved to ${ctxResult.max_model_len ?? maxModelLen} to match`
+            : data.message || 'VRAM utilization updated'
+        );
+        if (ctxResult && !ctxResult.success) {
+          toast.error(ctxResult.message || 'Failed to set max model length');
+        }
       } else {
         toast.error(data.message || 'Failed to set VRAM utilization');
       }
@@ -370,15 +398,39 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     if (maxModelLen === null) return;
     setMaxModelLenLoading(true);
     try {
-      const res = await fetch(getApiUrl(`/api/service/${serviceKey}/max-model-len`), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ max_model_len: maxModelLen }),
-      });
-      const data: { success: boolean; message?: string; max_model_len?: number } = await res.json();
+      // The %VRAM field is tied to the context slider (moving one moves the
+      // other), so persist BOTH values the card currently shows: saving only
+      // the context would start the service with the VRAM claim that fit the
+      // OLD context (radiance: pool < advertised window → 400/kv_exhausted).
+      // Co-persist only with estimateInfo, where the tie is real math.
+      const jobs: Promise<unknown>[] = [
+        fetch(getApiUrl(`/api/service/${serviceKey}/max-model-len`), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ max_model_len: maxModelLen }),
+        }).then((r) => r.json()),
+      ];
+      if (estimateInfo && hermesContext !== null) {
+        jobs.push(
+          fetch(getApiUrl(`/api/service/${serviceKey}/vram`), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ vram_pct: hermesContext }),
+          }).then((r) => r.json())
+        );
+      }
+      const results = await Promise.all(jobs);
+      const data = results[0] as { success: boolean; message?: string; max_model_len?: number };
+      const vramResult = jobs.length > 1
+        ? results[1] as { success: boolean; message?: string; vram_pct?: number }
+        : null;
       if (data.success) {
-        toast.success(data.message || 'Max model length updated');
         setMaxModelLen(data.max_model_len ?? maxModelLen);
+        if (vramResult) setHermesContext(vramResult.vram_pct ?? hermesContext);
+        toast.success(data.message || 'Max model length updated');
+        if (vramResult && !vramResult.success) {
+          toast.error(vramResult.message || 'Failed to set VRAM utilization');
+        }
       } else {
         toast.error(data.message || 'Failed to set max model length');
       }
@@ -394,8 +446,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     (f) => !(f.type === 'select' && (!f.options || f.options.length === 0))
   );
 
-  const buildConfig = (): StartConfig => {
-    const dp = (service.default_params || {}) as Record<string, unknown>;
+  const buildConfig = (dp: Record<string, unknown>): StartConfig => {
     const params: Record<string, number | string> = {};
     for (const field of schema) {
       params[field.name] = (dp[field.name] as number | string) ?? field.default;
@@ -409,8 +460,22 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     };
   };
 
-  const handleStartClick = () => {
-    setConfig(buildConfig());
+  // Fetch the service's CURRENT default params before opening the Start dialog.
+  // The `service` prop comes from the ~2s status poll, so it can lag a card Set
+  // the user just saved (e.g. %VRAM, cards/tp) — and the dialog's fields ride in
+  // the start body, where they win over the backend's fresh defaults. Starting
+  // from the stale prop would silently revert the card's setting (and the start
+  // regen would re-bake the stale value into the script and config).
+  const handleStartClick = async () => {
+    let dp = (service.default_params || {}) as Record<string, unknown>;
+    try {
+      const res = await fetch(getApiUrl(`/api/service/${serviceKey}/config`));
+      const data: { success: boolean; config?: Record<string, unknown> } = await res.json();
+      if (data.success && data.config) dp = data.config;
+    } catch (e) {
+      console.error('Failed to load fresh start config; using last polled values', e);
+    }
+    setConfig(buildConfig(dp));
     setShowConfig(true);
   };
 
@@ -766,7 +831,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                     type="range"
                     min={ctxMin}
                     max={ctxMax}
-                    step={1024}
+                    step={1}
                     value={ctxValue}
                     onChange={(e) => {
                       const ctx = parseInt(e.target.value);

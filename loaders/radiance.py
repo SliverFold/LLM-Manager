@@ -152,18 +152,30 @@ def _radiance_models():
     return RADIANCE_MODELS
 
 
+# Card total VRAM never changes at runtime — cache every successful probe so
+# a rocm-smi hiccup (timeout under GPU load) can't silently drop the claim
+# math to the 16 GiB fallback below.
+_CARD_VRAM_MIB_CACHE: dict = {}
+
+
 def _card_vram_mib(gpu_index):
-    """Total VRAM of one card in MiB via rocm-smi (fallback 16 GiB)."""
+    """Total VRAM of one card in MiB via rocm-smi (cached; fallback 16 GiB).
+
+    Matches ONLY the "VRAM Total Memory" line — the "VRAM Total Used Memory"
+    line also contains "Total Memory", and claiming on the used figure would
+    make the yaml's gpu-memory-mib depend on what happens to be resident.
+    """
+    if gpu_index in _CARD_VRAM_MIB_CACHE:
+        return _CARD_VRAM_MIB_CACHE[gpu_index]
     try:
-        r = _run(['rocm-smi', '--showmeminfo', 'vram'], timeout=5)
+        r = _run(['rocm-smi', '--showmeminfo', 'vram'], timeout=15)
         for line in (r.stdout or '').splitlines() if r else []:
-            if f'GPU[{gpu_index}]' in line and 'Total Memory' in line:
-                m = re.search(r'(\d+)\s*$', line.strip())
-                if m:
-                    return int(m.group(1)) // (1024 * 1024)
+            m = re.search(r'GPU\[(\d+)\]\s*:\s*VRAM Total Memory \(B\):\s*(\d+)', line)
+            if m:
+                _CARD_VRAM_MIB_CACHE[int(m.group(1))] = int(m.group(2)) // (1024 * 1024)
     except Exception:
         pass
-    return 16 * 1024
+    return _CARD_VRAM_MIB_CACHE.get(gpu_index, 16 * 1024)
 
 
 class RadianceLoader(Loader):

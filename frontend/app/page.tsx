@@ -4,6 +4,7 @@ import { useServices, useGPU, useSystemInfo } from '@/hooks/use-dashboard-data';
 import { SystemSidebar } from '@/components/dashboard/system-sidebar';
 import { ServiceDetail } from '@/components/dashboard/service-detail';
 import { ThroughputChart } from '@/components/dashboard/throughput-chart';
+import { GettingStartedCard } from '@/components/dashboard/getting-started-card';
 import { ComfyUIStats } from '@/components/dashboard/comfyui-stats';
 import { LogsViewer } from '@/components/dashboard/logs-viewer';
 import { AddServiceDialog } from '@/components/dashboard/add-service-dialog';
@@ -215,7 +216,7 @@ export default function DashboardPage() {
                   </div>
                 </div>
 
-                {/* Layout: (ServiceDetail + ComfyUI) left, ThroughputChart right */}
+                {/* Layout: (ServiceDetail + ComfyUI) left, (ThroughputChart + GettingStarted) right */}
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
                   <div className="flex flex-col gap-6">
                     <ServiceDetail
@@ -227,10 +228,13 @@ export default function DashboardPage() {
                     />
                     <ComfyUIStats onViewLogs={handleViewComfyuiLogs} />
                   </div>
-                  <ThroughputChart
-                    serviceKey={effectiveKey}
-                    isRunning={selectedService.status === 'running'}
-                  />
+                  <div className="flex flex-col gap-6">
+                    <ThroughputChart
+                      serviceKey={effectiveKey}
+                      isRunning={selectedService.status === 'running'}
+                    />
+                    <GettingStartedCard />
+                  </div>
                 </div>
               </>
             ) : services && serviceKeys.length === 0 ? (

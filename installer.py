@@ -87,7 +87,7 @@ def detect_vllm(venv=None):
     That is the meaningful version — not the system ROCm in /opt/rocm.
     """
     venv_path = Path(venv or os.path.expanduser('~/vllm-venv')).expanduser()
-    out = {'installed': False, 'venv': str(venv_path), 'version': None, 'rocm_version': None, 'detail': ''}
+    out = {'installed': False, 'venv': str(venv_path), 'version': None, 'rocm_version': None, 'cuda_version': None, 'detail': ''}
     if (venv_path / 'bin' / 'python').exists():
         # vLLM version + torch version (carries the +rocmX.Y.Z tag)
         probe = 'import vllm, torch; print(vllm.__version__); print(torch.__version__)'
@@ -100,6 +100,9 @@ def detect_vllm(venv=None):
                 m = re.search(r'\+rocm(\d+\.\d+)', lines[1])
                 if m:
                     out['rocm_version'] = m.group(1)
+                mcu = re.search(r'\+cu(\d+)', lines[1])
+                if mcu:
+                    out['cuda_version'] = mcu.group(1)
         else:
             out['detail'] = 'venv exists but vLLM is not installed in it'
     else:

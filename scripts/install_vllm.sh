@@ -26,7 +26,16 @@ VENV="${1:?usage: install_vllm.sh <venv_dir> <channel> [paiton] [qwentools]}"
 CHANNEL="${2:-nightly}"
 PAITON="${3:-false}"
 QWENTOOLS="${4:-false}"
-VENV="$(eval echo "$VENV")"
+# Strip one pair of surrounding quotes (the UI may quote paths with spaces)
+# and expand a leading ~ — deliberately WITHOUT eval (no command execution).
+case "$VENV" in
+  \"*\") VENV="${VENV#\"}"; VENV="${VENV%\"}" ;;
+  \'*\') VENV="${VENV#\'}"; VENV="${VENV%\'}" ;;
+esac
+case "$VENV" in
+  "~") VENV="$HOME" ;;
+  "~"/*) VENV="$HOME${VENV#\~}" ;;
+esac
 mkdir -p "$VENV"
 
 log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"; }
@@ -163,7 +172,7 @@ TOML
   # torch 2.15.0+rocm10.2.0 also exists). Pin torch to the exact version the
   # latest torchvision requires, read from its wheel METADATA.
   TV_ENC="$(echo "$TV_WHEEL" | sed 's/+/%2B/g')"
-  TV_TORCH_PIN="$(curl -sL --fail "$AMD_TORCH_INDEX/torchvision/$TV_ENC" 2>/dev/null | python3.14 -c '
+  TV_TORCH_PIN="$(curl -sL --fail "$AMD_TORCH_INDEX/torchvision/$TV_ENC" 2>/dev/null | "$VENV/bin/python" -c '\
 import sys, zipfile, re
 try:
     data = sys.stdin.buffer.read()
@@ -353,7 +362,7 @@ if [ "$VENDOR" = "nvidia" ]; then
   "$VENV/bin/vllm" download-kernels || log "WARNING: download-kernels failed — vLLM will JIT-compile kernels at first startup instead"
 fi
 
-# --- 7. Smoke test (assert ROCm on AMD — never CUDA) ---
+# --- 7. Smoke test (assert the vendor build — ROCm on AMD, CUDA on NVIDIA) ---
 log "Verifying install…"
 if [ "$VENDOR" = "amd" ]; then
   "$VENV/bin/python" - <<'EOF'
@@ -362,6 +371,10 @@ assert torch.version.hip, f"ERROR: torch is not a ROCm build: {torch.__version__
 print(f"vLLM {vllm.__version__} + torch {torch.__version__} (HIP {torch.version.hip}) — ROCm OK")
 EOF
 else
-  "$VENV/bin/python" -c "import vllm; print('vLLM', vllm.__version__, 'installed OK')"
+  "$VENV/bin/python" - <<'EOF'
+import vllm, torch
+assert torch.version.cuda, f"ERROR: torch has no CUDA build (got: {torch.__version__})"
+print(f"vLLM {vllm.__version__} + torch {torch.__version__} (CUDA {torch.version.cuda}) — OK")
+EOF
 fi
 log "Done — start a server with: $VENV/bin/vllm serve <model>"
