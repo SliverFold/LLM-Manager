@@ -107,6 +107,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   const [contextLoading, setContextLoading] = useState(false);
   const [maxModelLen, setMaxModelLen] = useState<number | null>(null);
   const [maxModelLenLoading, setMaxModelLenLoading] = useState(false);
+  const [estimatedMaxCtx, setEstimatedMaxCtx] = useState<number | null>(null);
   const isRunning = service.status === 'running';
 
   // The service's loader (default to vllm for legacy services without the field)
@@ -141,6 +142,30 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
       }
     })();
   }, []);
+
+  // Estimate the max context for vLLM/Paiton services based on the model's
+  // architecture and GPU VRAM. Updates the slider's max dynamically.
+  useEffect(() => {
+    if (loaderKey !== 'vllm' && loaderKey !== 'paiton') return;
+    const model = service.model;
+    if (!model) return;
+    const gpus = (service.default_params?.gpus || [0]) as number[];
+    const gpuIndex = gpus[0] || 0;
+    const gmu = (service.default_params?.gpu_memory_utilization ?? 0.9) as number;
+    const kvCache = (service.default_params?.kv_cache || 'auto') as string;
+    fetch(getApiUrl('/api/vllm/estimate-max-context'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, gpu_index: gpuIndex, gpu_memory_utilization: gmu, kv_cache_dtype: kvCache }),
+    })
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.success) {
+          setEstimatedMaxCtx(data.max_context);
+        }
+      })
+      .catch(() => setEstimatedMaxCtx(null));
+  }, [loaderKey, service.model, service.default_params?.gpus, service.default_params?.gpu_memory_utilization, service.default_params?.kv_cache]);
 
   const handleSetHermesContext = async () => {
     if (hermesContext === null) return;
@@ -471,8 +496,9 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                     const pct = parseInt(e.target.value) || 0;
                     setHermesContext(pct);
                     // Sync the context slider to match the VRAM %
-                    const ctx = Math.round((pct / 100) * 262144 / 1024) * 1024;
-                    setMaxModelLen(Math.max(2048, Math.min(262144, ctx)));
+                    const maxCtx = estimatedMaxCtx ?? 262144;
+                    const ctx = Math.round((pct / 100) * maxCtx / 1024) * 1024;
+                    setMaxModelLen(Math.max(2048, Math.min(maxCtx, ctx)));
                   }}
                   className="flex h-9 w-28 rounded-md border border-input bg-transparent px-3 py-1 text-sm font-mono"
                 />
@@ -499,15 +525,15 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                 <div className="flex items-center gap-2">
                   <input
                     type="range"
-                    min={2048}
-                    max={262144}
+                    min={estimatedMaxCtx && estimatedMaxCtx < 64000 ? estimatedMaxCtx : 64000}
+                    max={estimatedMaxCtx ?? 262144}
                     step={1024}
-                    value={maxModelLen ?? 102400}
+                    value={maxModelLen ?? (estimatedMaxCtx ?? 102400)}
                     onChange={(e) => {
                       const ctx = parseInt(e.target.value);
                       setMaxModelLen(ctx);
                       // Sync the VRAM % slider to match the context
-                      const pct = Math.round((ctx / 262144) * 100);
+                      const pct = Math.round((ctx / (estimatedMaxCtx ?? 262144)) * 100);
                       setHermesContext(Math.max(0, Math.min(100, pct)));
                     }}
                     className="flex-1 h-2 bg-secondary rounded-lg cursor-pointer"
@@ -522,7 +548,9 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   </Button>
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  Sets the model's context window (2K–262K, 1K increments).
+                  {estimatedMaxCtx
+                    ? `Max context at current VRAM: ${(estimatedMaxCtx / 1000).toFixed(0)}K tokens`
+                    : 'Sets the context window (64K–262K, 1K increments)'}
                 </p>
               </div>
             </div>

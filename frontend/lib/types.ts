@@ -19,6 +19,8 @@ export interface DefaultParams {
   gpu_memory_utilization: number;
   max_model_len: number;
   dtype: string;
+  kv_cache?: string;
+  max_num_seqs?: number;
 }
 
 export interface ServiceInfo {
