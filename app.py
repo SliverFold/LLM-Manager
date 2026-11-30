@@ -3178,6 +3178,7 @@ def get_installer_status():
     """Detection state: system (GPU vendor, python, uv), vLLM, Hermes, ComfyUI, running jobs."""
     venv = request.args.get('venv') or os.path.expanduser('~/vllm-venv')
     comfy_dir = request.args.get('comfy_dir') or os.path.expanduser('~/ComfyUI-plain')
+    tools_venv = request.args.get('tools_venv') or os.path.expanduser('~/vllm-venv')
     with installer.JOBS_LOCK:
         jobs = [dict(j) for j in installer.JOBS.values()]
     return jsonify({
@@ -3186,6 +3187,7 @@ def get_installer_status():
         'vllm': installer.detect_vllm(venv),
         'paiton': installer.detect_paiton(venv),
         'qwen': installer.detect_qwen(venv),
+        'qwen_tools': installer.detect_qwen(tools_venv),
         'paiton_docker': installer.detect_paiton_docker(),
         'strata': installer.detect_strata(),
         'radiance': installer.detect_radiance(),
@@ -3238,6 +3240,16 @@ def install_openviking():
         return jsonify({'success': False, 'message': err}), 400
     return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
 
+@app.route('/api/installer/qwen', methods=['POST'])
+def install_qwen_tools():
+    """Start a Qwen tools install job. Body: {venv?} — works with any venv;
+    the tools themselves talk to any OpenAI-compatible backend."""
+    body = request.get_json(silent=True) or {}
+    job_id, err = installer.start_job('qwen', body)
+    if err:
+        return jsonify({'success': False, 'message': err}), 400
+    return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
+
 @app.route('/api/installer/update', methods=['POST'])
 def update_tool():
     """Start an update job — re-runs the idempotent install script in place.
@@ -3250,8 +3262,8 @@ def update_tool():
     """
     body = request.get_json(silent=True) or {}
     kind = body.get('kind')
-    if kind not in ('vllm', 'hermes', 'comfyui', 'lmstudio', 'openviking', 'strata'):
-        return jsonify({'success': False, 'message': 'kind must be vllm, hermes, comfyui, lmstudio, openviking, or strata'}), 400
+    if kind not in ('vllm', 'hermes', 'comfyui', 'lmstudio', 'openviking', 'strata', 'qwen'):
+        return jsonify({'success': False, 'message': 'kind must be vllm, hermes, comfyui, lmstudio, openviking, strata, or qwen'}), 400
     job_id, err = installer.start_update_job(kind, body)
     if err:
         return jsonify({'success': False, 'message': err}), 400
@@ -3496,8 +3508,8 @@ def uninstall():
     """
     body = request.get_json(silent=True) or {}
     kind = body.get('kind')
-    if kind not in ('vllm', 'hermes', 'comfyui', 'lmstudio', 'openviking', 'strata'):
-        return jsonify({'success': False, 'message': 'kind must be vllm, hermes, comfyui, lmstudio, openviking, or strata'}), 400
+    if kind not in ('vllm', 'hermes', 'comfyui', 'lmstudio', 'openviking', 'strata', 'qwen'):
+        return jsonify({'success': False, 'message': 'kind must be vllm, hermes, comfyui, lmstudio, openviking, strata, or qwen'}), 400
     job_id, err = installer.start_uninstall_job(kind, body)
     if err:
         return jsonify({'success': False, 'message': err}), 400

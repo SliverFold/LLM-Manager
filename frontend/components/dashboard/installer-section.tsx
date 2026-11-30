@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -50,7 +50,8 @@ interface InstallerStatus {
     containers: { name: string; running: boolean; status: string }[];
     installed_at?: string | null;
   };
-  qwen: { installed: boolean; agent: boolean; code: boolean; detail: string };
+  qwen: { installed: boolean; agent: boolean; code: boolean; version?: string | null; installed_at?: string | null; detail: string };
+  qwen_tools: { installed: boolean; agent: boolean; code: boolean; version?: string | null; installed_at?: string | null; detail: string };
   hermes: {
     installed: boolean;
     version: string | null;
@@ -140,9 +141,9 @@ export function InstallerSection() {
   const [status, setStatus] = useState<InstallerStatus | null>(null);
   const [venv, setVenv] = useState('~/vllm-venv');
   const [channel, setChannel] = useState<'nightly' | 'stable'>('nightly');
-  const [qwenTools, setQwenTools] = useState(false);
   const [comfyDir, setComfyDir] = useState('~/ComfyUI-plain');
-  const [installing, setInstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking'>(null);
+  const [qwenVenv, setQwenVenv] = useState('~/vllm-venv');
+  const [installing, setInstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'qwen'>(null);
   const [paitonInstalling, setPaitonInstalling] = useState(false);
   const [paitonDownloading, setPaitonDownloading] = useState(false);
   const [paitonModel, setPaitonModel] = useState('qwen38');
@@ -212,8 +213,8 @@ export function InstallerSection() {
   const [lmstudioModel, setLmstudioModel] = useState('');
   const [vllmModelDownloading, setVllmModelDownloading] = useState(false);
   const [lmstudioModelDownloading, setLmstudioModelDownloading] = useState(false);
-  const [uninstalling, setUninstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'strata' | 'radiance'>(null);
-  const [updating, setUpdating] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'strata'>(null);
+  const [uninstalling, setUninstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'strata' | 'radiance' | 'qwen'>(null);
+  const [updating, setUpdating] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'strata' | 'qwen'>(null);
   const [radianceInstalling, setRadianceInstalling] = useState(false);
   const [radianceUpdating, setRadianceUpdating] = useState(false);
   const [radianceDownloading, setRadianceDownloading] = useState(false);
@@ -243,7 +244,7 @@ export function InstallerSection() {
     let active = true;
     const poll = async () => {
       try {
-        const res = await fetch(getApiUrl(`/api/installer/status?venv=${encodeURIComponent(venv)}&comfy_dir=${encodeURIComponent(comfyDir)}`));
+        const res = await fetch(getApiUrl(`/api/installer/status?venv=${encodeURIComponent(venv)}&comfy_dir=${encodeURIComponent(comfyDir)}&tools_venv=${encodeURIComponent(qwenVenv)}`));
         const data: InstallerStatus = await res.json();
         if (active) setStatus(data);
       } catch {
@@ -256,7 +257,7 @@ export function InstallerSection() {
       active = false;
       clearInterval(id);
     };
-  }, [venv, comfyDir]);
+  }, [venv, comfyDir, qwenVenv]);
 
   // Fetch the curated model lists for the vLLM + LM Studio downloaders.
   useEffect(() => {
@@ -347,8 +348,8 @@ export function InstallerSection() {
   }, [logText]);
 
   const startInstall = useCallback(
-    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking') => {
-      const body = kind === 'vllm' ? { venv, channel, qwentools: qwenTools } : kind === 'comfyui' ? { dir: comfyDir } : {};
+    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'qwen') => {
+      const body = kind === 'vllm' ? { venv, channel } : kind === 'comfyui' ? { dir: comfyDir } : kind === 'qwen' ? { venv: qwenVenv } : {};
       setInstalling(kind);
       try {
         const res = await fetch(getApiUrl(`/api/installer/${kind}`), {
@@ -371,11 +372,11 @@ export function InstallerSection() {
         setInstalling(null);
       }
     },
-    [venv, channel, qwenTools, comfyDir, t]
+    [venv, channel, qwenVenv, comfyDir, t]
   );
 
   const startUninstall = useCallback(
-    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'strata') => {
+    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'strata' | 'qwen') => {
       if (kind === 'vllm') {
         if (!window.confirm(t('inst.uninstallConfirm', { venv: venv }))) return;
       } else if (kind === 'hermes') {
@@ -386,6 +387,8 @@ export function InstallerSection() {
         if (!window.confirm(t('inst.ovUninstallConfirm'))) return;
       } else if (kind === 'strata') {
         if (!window.confirm(t('inst.strataUninstallConfirm'))) return;
+      } else if (kind === 'qwen') {
+        if (!window.confirm(t('inst.qwenUninstallConfirm', { venv: qwenVenv }))) return;
       } else {
         if (!window.confirm(t('inst.lmsUninstallConfirm'))) return;
       }
@@ -396,6 +399,7 @@ export function InstallerSection() {
           ...(kind === 'vllm' ? { venv, remove_venv: removeVenv } : {}),
           ...(kind === 'comfyui' ? { dir: comfyDir, remove_checkout: removeCheckout } : {}),
           ...(kind === 'openviking' ? { remove_workspace: removeWorkspace } : {}),
+          ...(kind === 'qwen' ? { venv: qwenVenv } : {}),
         };
         const res = await fetch(getApiUrl('/api/installer/uninstall'), {
           method: 'POST',
@@ -417,22 +421,22 @@ export function InstallerSection() {
         setUninstalling(null);
       }
     },
-    [venv, removeVenv, comfyDir, removeCheckout, removeWorkspace, t]
+    [venv, removeVenv, qwenVenv, comfyDir, removeCheckout, removeWorkspace, t]
   );
 
   // Update = re-run the idempotent install script in place. For vLLM this
   // re-resolves the latest vendor-correct PyTorch wheels (ROCm from AMD,
   // CUDA from NVIDIA) + the latest vLLM; the others do a quick refresh.
   const startUpdate = useCallback(
-    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'strata', opts?: { qwentools?: boolean; silent?: boolean }) => {
-      if (kind === 'vllm' && !opts?.silent) {
+    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'strata' | 'qwen') => {
+      if (kind === 'vllm') {
         if (!window.confirm(t('inst.vllmUpdateConfirm', { venv: venv }))) return;
       }
       setUpdating(kind);
       try {
         const body = kind === 'vllm'
-          ? { kind, venv, channel, qwentools: opts?.qwentools ?? (qwenTools || !!status?.qwen?.installed) }
-          : kind === 'comfyui' ? { kind, dir: comfyDir } : { kind };
+          ? { kind, venv, channel }
+          : kind === 'comfyui' ? { kind, dir: comfyDir } : kind === 'qwen' ? { kind, venv: qwenVenv } : { kind };
         const res = await fetch(getApiUrl('/api/installer/update'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -453,24 +457,8 @@ export function InstallerSection() {
         setUpdating(null);
       }
     },
-    [venv, channel, qwenTools, comfyDir, status, t]
+    [venv, channel, qwenVenv, comfyDir, t]
   );
-
-  // Checking the box (when the tools aren't installed yet) kicks off the
-  // vLLM update job right away — the script is idempotent, so the vLLM part
-  // finishes fast and only the Qwen tools install takes real time.
-  // Unchecking only stops future installs from adding them (nothing uninstalls).
-  const handleQwenToolsChange = (e: ChangeEvent<HTMLInputElement>) => {
-    const checked = e.target.checked;
-    setQwenTools(checked);
-    if (checked && !status?.qwen?.installed && status?.vllm?.installed && !updating && !installing) {
-      if (!window.confirm(t('inst.qwenToolsNowConfirm'))) {
-        setQwenTools(false);
-        return;
-      }
-      startUpdate('vllm', { qwentools: true, silent: true });
-    }
-  };
 
   const startPaiton = useCallback(
     async () => {
@@ -879,7 +867,7 @@ export function InstallerSection() {
   const strata = status?.strata;
   const radiance = status?.radiance;
   const vllm = status?.vllm;
-  const qwenStatus = status?.qwen;
+  const qwenToolsStatus = status?.qwen_tools;
   const hermes = status?.hermes;
   const comfyui = status?.comfyui;
   const lms = status?.lmstudio;
@@ -1018,25 +1006,6 @@ export function InstallerSection() {
               </Button>
             </div>
             <p className="text-xs text-muted-foreground">{t('inst.channelNote')}</p>
-            {qwenStatus?.installed ? (
-              <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                <CheckCircle2 className="mr-1 h-3 w-3" />
-                {t('inst.qwenTools')}
-              </Badge>
-            ) : (
-              <label className="flex items-start gap-2 text-xs text-muted-foreground cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={qwenTools}
-                  onChange={handleQwenToolsChange}
-                  className="h-3 w-3 rounded border-input mt-0.5"
-                />
-                <span>
-                  {t('inst.qwenTools')}
-                  <span className="block text-muted-foreground/70">{t('inst.qwenToolsHint')}</span>
-                </span>
-              </label>
-            )}
           </div>
 
           {/* Model downloader (vLLM) */}
@@ -1831,6 +1800,74 @@ export function InstallerSection() {
               </label>
             )}
           </CollapsibleCard>
+
+          {/* Model tools: client-side tooling for the models (future model tools live under this header) */}
+          <div className="pt-2">
+            <h3 className="text-xs font-display font-semibold text-muted-foreground uppercase tracking-wide mb-3">{t('inst.toolsHeader')}</h3>
+            <CollapsibleCard
+              icon={<Bot className="h-4 w-4 text-primary" />}
+              title={t('inst.qwenToolsTitle')}
+              headerRight={siteLink('https://github.com/QwenLM/Qwen-Agent')}
+              statusBadges={
+                qwenToolsStatus?.installed ? (
+                  <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                    <CheckCircle2 className="mr-1 h-3 w-3" />
+                    {t('inst.installed')}
+                  </Badge>
+                ) : (
+                  <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+                )
+              }
+              expanded={expanded.has('qwen')}
+              onToggle={() => toggleCard('qwen')}
+            >
+              <CardDescription>{t('inst.qwenToolsDesc')}</CardDescription>
+              <div className="flex flex-wrap items-center gap-2">
+                {qwenToolsStatus?.agent && (
+                  <Badge className="bg-sky-500/15 text-sky-600 dark:text-sky-400">
+                    <CheckCircle2 className="mr-1 h-3 w-3" />
+                    {t('inst.qwenAgentBadge')}{qwenToolsStatus.version ? ` ${qwenToolsStatus.version}` : ''}
+                  </Badge>
+                )}
+                {qwenToolsStatus?.code && (
+                  <Badge className="bg-sky-500/15 text-sky-600 dark:text-sky-400">
+                    <CheckCircle2 className="mr-1 h-3 w-3" />
+                    {t('inst.qwenCodeBadge')}
+                  </Badge>
+                )}
+                {qwenToolsStatus?.installed_at && (
+                  <Badge variant="outline">installed {new Date(qwenToolsStatus.installed_at).toLocaleDateString()}</Badge>
+                )}
+              </div>
+              <div className="space-y-2">
+                <label className="text-xs font-medium text-muted-foreground">{t('inst.venvLabel')}</label>
+                <input
+                  value={qwenVenv}
+                  onChange={(e) => setQwenVenv(e.target.value)}
+                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-mono"
+                  placeholder="~/vllm-venv"
+                />
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <Button onClick={() => startInstall('qwen')} disabled={installing !== null || uninstalling !== null || updating !== null}>
+                  <Download className="h-3 w-3 mr-1" />
+                  {installing === 'qwen' ? t('inst.installing') : t('inst.install')}
+                </Button>
+                {qwenToolsStatus?.installed && (
+                  <Button variant="outline" onClick={() => startUpdate('qwen')} disabled={updating !== null || installing !== null || uninstalling !== null}>
+                    <RefreshCw className={`h-3 w-3 mr-1 ${updating === 'qwen' ? 'animate-spin' : ''}`} />
+                    {updating === 'qwen' ? t('inst.updating') : t('inst.update')}
+                  </Button>
+                )}
+                {qwenToolsStatus?.installed && (
+                  <Button variant="destructive" onClick={() => startUninstall('qwen')} disabled={uninstalling !== null || installing !== null || updating !== null}>
+                    <Trash2 className="h-3 w-3 mr-1" />
+                    {uninstalling === 'qwen' ? t('inst.uninstalling') : t('inst.uninstall')}
+                  </Button>
+                )}
+              </div>
+            </CollapsibleCard>
+          </div>
         </div>
       </div>
 

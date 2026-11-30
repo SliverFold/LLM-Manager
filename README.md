@@ -112,8 +112,7 @@ The **Installers** section at the bottom of the page installs:
 
 - **vLLM** — the fast LLM inference engine. The installer picks the right
   wheels for your GPU (AMD ROCm or NVIDIA CUDA). On AMD you can also add the
-  Paiton plugin for faster quantized-model performance, and optionally the
-  Qwen tools (Qwen-Agent + Qwen Code, pointed at your local endpoint).
+  Paiton plugin for faster quantized-model performance.
   The vLLM card also has a **Download a vLLM model** dropdown — pick from a
   curated list of the newest models (Qwen 3.5/3.8, Gemma 4, and more) in
   Q4/4-bit quantizations and download them with one click.
@@ -148,6 +147,13 @@ The **Installers** section at the bottom of the page installs:
   (each entry shows its size and the tensor-parallel count it needs). On the
   service card you then pick which GPUs to use, the % of VRAM to claim, and the
   context length. Requires Docker and AMD GPUs.
+- **Qwen tools (Qwen-Agent + Qwen Code)** — client-side tools for Qwen models:
+  the Qwen-Agent Python SDK (function calling, MCP, code interpreter) installs
+  into the venv you choose (default: the vLLM venv), and the Qwen Code
+  terminal CLI (Claude Code-style) installs machine-wide. Works with any Qwen
+  model on any backend that serves an OpenAI-compatible API (vLLM, Paiton,
+  LM Studio, Radiance, Ollama) — point the tools at your backend in their
+  own settings.
 
 Each card shows whether the tool is already installed, and a small
 **Website** link opens the project's site in a new tab so you can see what
@@ -353,6 +359,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.9 (2026-11-30): Qwen tools moved out of the vLLM card into their own **Qwen tools** installer card (new "Model tools" section under ComfyUI) — installs Qwen-Agent into any venv you choose + the Qwen Code CLI machine-wide, with Install / Update / Uninstall and a per-component installed badge; the tools work with any Qwen model on any OpenAI-compatible backend (vLLM, Paiton, LM Studio, Radiance, Ollama); the vLLM installer keeps its `qwentools` flag but now delegates to the shared script.
 - 0.5.8 (2026-11-30): LM Studio lifecycle is now fully card-driven — the chat launcher no longer auto-starts the LM Studio server (loading models and starting/stopping backends happens only via the service card Start/Stop); portability fix — the backend's metrics CSV path and ComfyUI log path derive from the user's home directory instead of a hardcoded one.
 - 0.5.7 (2026-11-30): Radiance is now a stable, first-class backend — per-service card selection (which AMD GPUs, tensor parallel, % VRAM claim, up to 1M-token context). All installer cards standardized on Install / Update / Uninstall (Radiance gains an Update); update flows hardened (fetch timeouts, stuck-card recovery after a backend restart, Paiton update rollback tag); the Qwen tools checkbox now installs immediately on check (with a non-root npm prefix fallback); Paiton install-detection fix (present image = installed) + clearer card wording; collapsible Getting-started card with HuggingFace backend routing; negative prefill-average fix.
 - 0.5.6 (2026-11-29): Context and KV cache quantization are now set exclusively on the service card (context slider + 8-bit/4-bit KV toggle) — the options were removed from the Add Service and Start dialogs for all backends (vLLM, Paiton, LM Studio, Strata, llama.cpp). Multi-GPU dialog options (tensor parallel, parallel mode) stay for now.

@@ -168,12 +168,26 @@ def detect_paiton(venv=None):
 def detect_qwen(venv=None):
     """Are the Qwen tools installed? (qwen-agent in the venv + qwen-code global CLI)"""
     venv_path = Path(venv or os.path.expanduser('~/vllm-venv')).expanduser()
-    out = {'installed': False, 'agent': False, 'code': False, 'detail': ''}
+    out = {'installed': False, 'agent': False, 'code': False, 'version': None, 'installed_at': None, 'detail': ''}
     if (venv_path / 'bin' / 'python').exists():
         py = str(venv_path / 'bin' / 'python')
         rc, txt = _run([py, '-m', 'pip', 'show', 'qwen-agent'], timeout=10)
         if rc == 0 and 'qwen-agent' in txt:
             out['agent'] = True
+            for line in (txt or '').splitlines():
+                if line.startswith('Version:'):
+                    out['version'] = line.split(':', 1)[1].strip()
+                    break
+        # When the agent package was last installed/updated (its dist-info)
+        try:
+            infos = sorted(
+                [p for pat in ('qwen_agent-*.dist-info', 'qwen-agent-*.dist-info')
+                 for p in venv_path.glob(f'lib/python*/site-packages/{pat}')],
+                key=lambda p: p.stat().st_mtime)
+            if infos:
+                out['installed_at'] = _iso_mtime(infos[-1])
+        except OSError:
+            pass
     # qwen-code is a global npm CLI (not in the venv) — it may live in the
     # user-local npm prefix (~/.npm-global/bin) when the default prefix
     # (e.g. /usr) isn't writable by the current user.
@@ -756,6 +770,9 @@ def _build_install_cmd(kind, params):
         return ['bash', str(SCRIPTS_DIR / 'install_openviking.sh')]
     elif kind == 'strata':
         return ['bash', str(SCRIPTS_DIR / 'install_strata.sh')]
+    elif kind == 'qwen':
+        venv = os.path.expanduser(params.get('venv') or '~/vllm-venv')
+        return ['bash', str(SCRIPTS_DIR / 'install_qwen_tools.sh'), venv]
     return None
 
 
@@ -1181,6 +1198,9 @@ def start_uninstall_job(kind, params):
         cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_openviking.sh'), remove_workspace]
     elif kind == 'strata':
         cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_strata.sh')]
+    elif kind == 'qwen':
+        venv = os.path.expanduser(params.get('venv') or '~/vllm-venv')
+        cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_qwen_tools.sh'), venv]
     else:
         return None, f'unknown kind: {kind}'
     t = threading.Thread(target=_job_worker, args=(job_id, log_file, cmd), daemon=True)
