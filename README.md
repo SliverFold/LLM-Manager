@@ -2,8 +2,9 @@
 
 A web dashboard for running AI models on your own computer. Start and stop models
 with a button, watch your GPU in real time, chat with your models in the browser,
-and install the tools you need (vLLM, Hermes, ComfyUI) from the same page — no
-terminal required.
+and install the tools you need (vLLM, Radiance, Hermes, ComfyUI) from the same
+page — no terminal required. With Radiance you can even run a single model
+tensor-parallel across several AMD GPUs, with context lengths up to 1M tokens.
 
 <div align="center">
 
@@ -41,16 +42,6 @@ generation throughput, and the one-click installers:
 
 - LLM Manager Screenshots
 - Hermes Screenshots
-
-**Adding a screenshot** (for contributors): drop the image into
-`docs/screenshots/llm-manager/` or `docs/screenshots/hermes/`, regenerate the
-manifest and the README slideshow, then commit everything:
-
-```bash
-python scripts/screenshot-manifest.py
-python scripts/make-slideshow-gif.py llm-manager
-python scripts/make-slideshow-gif.py hermes
-```
 
 ---
 
@@ -150,6 +141,13 @@ The **Installers** section at the bottom of the page installs:
   model weights without starting a container, and the model dropdown shows the
   quantization (bits) and download size for each model.
   Requires Docker and an AMD GPU.
+- **Radiance (AMD multi-GPU)** — the high-throughput inference engine. It runs
+  one model tensor-parallel across several AMD GPUs (e.g. 2× 16–32 GB cards),
+  with context lengths up to 1M tokens. The installer pulls the Radiance Docker
+  image; the card's **Download** button fetches a model from a curated list
+  (each entry shows its size and the tensor-parallel count it needs). On the
+  service card you then pick which GPUs to use, the % of VRAM to claim, and the
+  context length. Requires Docker and AMD GPUs.
 
 Each card shows whether the tool is already installed, and a small
 **Website** link opens the project's site in a new tab so you can see what
@@ -171,6 +169,9 @@ reverses the install:
   checkout" to also remove the checkout with custom nodes, outputs, configs).
 - **LM Studio + Beledarian Suite** — removes the app and the Beledarian
   Suite clone. Your models (`~/.lmstudio/models`) and settings are kept.
+- **Radiance** — removes the Radiance containers. The Docker image and your
+  downloaded models are kept, so starting the installer again re-serves them
+  without re-downloading anything.
 
 ### Uninstall the manager itself
 
@@ -190,19 +191,21 @@ touched.
 
 ## Supported backends
 
-| Backend | What it is |
-|---------|------------|
-| **vLLM** | High-performance LLM inference (the default for most users) |
-| **Ollama** | Popular local LLM runner |
-| **LM Studio** | GUI LLM runner with a built-in server |
-| **llama.cpp** | Lightweight CPU/GPU LLM inference |
+| Backend | What it is | GPU |
+|---------|------------|-----|
+| **vLLM** | High-performance LLM inference (the default for most users) | AMD (ROCm) · NVIDIA (CUDA) |
+| **Radiance** | High-throughput multi-GPU inference — one model, tensor-parallel across several AMD GPUs, up to 1M-token context | AMD (multi-GPU) |
+| **Ollama** | Popular local LLM runner | CPU · GPU |
+| **LM Studio** | GUI LLM runner with a built-in server | CPU · GPU |
+| **llama.cpp** | Lightweight CPU/GPU LLM inference | CPU · GPU |
 
 Anything with a start/stop script and a port works — the backends above get
 extra integration (model scanning, chat, etc.).
 
-> **Note:** the in-UI **Installers** section covers vLLM, Hermes, ComfyUI,
-> and LM Studio + Beledarian Suite. Ollama and llama.cpp are supported as
-> backends but installed separately (see their websites).
+> **Note:** the in-UI **Installers** section covers vLLM (plus the optional
+> Paiton plugin and Qwen tools), Paiton release models, Radiance, Hermes,
+> ComfyUI, OpenViking, and LM Studio + Beledarian Suite. Ollama and llama.cpp
+> are supported as backends but installed separately (see their websites).
 
 ---
 
@@ -293,8 +296,9 @@ The **Add Service** dialog in the UI generates entries like this for you.
 | `GET /api/system` | CPU / memory / disk usage |
 | `GET /api/models` | Scan of installed models (HF cache, GGUF dirs, loader APIs) |
 | `GET /api/models/browse?dir=/path` | List a directory (manual model picker) |
-| `GET /api/installer/status` · `POST /api/installer/{vllm,hermes,comfyui,lmstudio,openviking,paiton}` · `POST /api/installer/uninstall` (kind: vllm, hermes, comfyui, lmstudio, openviking) | Installers |
+| `GET /api/installer/status` · `POST /api/installer/{vllm,hermes,comfyui,lmstudio,openviking,paiton,radiance}` · `POST /api/installer/uninstall` (kind: vllm, hermes, comfyui, lmstudio, openviking, strata) | Installers |
 | `POST /api/installer/paiton-download` (body: `{"model": "<slug>"}`) | Paiton model weight downloader (pull image + download weights, no container start) |
+| `GET /api/installer/radiance/models` · `POST /api/installer/radiance/download` (body: `{"model": "<name>"}`) · `POST /api/installer/radiance/uninstall` | Radiance model catalog + downloader, container removal |
 | `GET /api/installer/vllm-models` · `POST /api/installer/vllm-model` (body: `{"slug": "<slug>"}`) | vLLM model downloader (curated list + download) |
 | `GET /api/installer/lmstudio-models` · `POST /api/installer/lmstudio-model` (body: `{"slug": "<slug>"}`) | LM Studio model downloader (curated list + download) |
 | `GET /api/comfyui/status` · `POST /api/comfyui/start` (body: `{"gpu": <index>}`) · `POST /api/comfyui/stop` · `GET /api/comfyui/logs` | ComfyUI start/stop + logs |
@@ -306,7 +310,7 @@ The **Add Service** dialog in the UI generates entries like this for you.
 LLM-Manager/
 ├── app.py                     # Flask backend (:9000)
 ├── installer.py               # install/uninstall job runner
-├── loaders/                   # backend loaders (vllm, ollama, lmstudio, llama_cpp)
+├── loaders/                   # backend loaders (vllm, ollama, lmstudio, llama_cpp, radiance, paiton, strata)
 ├── frontend/                  # Next.js frontend (:3000)
 │   └── build.sh               # build + copy static assets + restart service
 ├── templates/                 # per-model web chat page
@@ -317,6 +321,18 @@ LLM-Manager/
 ├── setup.sh                   # first-run installer
 ├── uninstall_manager.sh       # removes the manager itself (not the repo)
 └── vllm-manager-*.service     # systemd units (system + user templates)
+```
+
+### Screenshots
+
+**Adding a screenshot**: drop the image into `docs/screenshots/llm-manager/`
+or `docs/screenshots/hermes/`, regenerate the manifest and the README
+slideshow, then commit everything:
+
+```bash
+python scripts/screenshot-manifest.py
+python scripts/make-slideshow-gif.py llm-manager
+python scripts/make-slideshow-gif.py hermes
 ```
 
 ---
@@ -337,6 +353,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.7 (2026-11-30): Radiance is now a stable, first-class backend — per-service card selection (which AMD GPUs, tensor parallel, % VRAM claim, up to 1M-token context). All installer cards standardized on Install / Update / Uninstall (Radiance gains an Update); update flows hardened (fetch timeouts, stuck-card recovery after a backend restart, Paiton update rollback tag); the Qwen tools checkbox now installs immediately on check (with a non-root npm prefix fallback); Paiton install-detection fix (present image = installed) + clearer card wording; collapsible Getting-started card with HuggingFace backend routing; negative prefill-average fix.
 - 0.5.6 (2026-11-29): Context and KV cache quantization are now set exclusively on the service card (context slider + 8-bit/4-bit KV toggle) — the options were removed from the Add Service and Start dialogs for all backends (vLLM, Paiton, LM Studio, Strata, llama.cpp). Multi-GPU dialog options (tensor parallel, parallel mode) stay for now.
 - 0.5.5 (2026-11-29): Power & cost meter on the Generation Throughput card — live wattage per GPU (summed across up to 4 cards), session watt-hours, a cost-per-kWh input, and a live session-cost readout; service cards note that Hermes requires a minimum 60K context.
 - 0.5.4 (2026-11-29): Per-service VRAM utilization slider (0–100%, capped at 97%) + `POST /api/service/{key}/vram` endpoint; service cards now show the model name; Paiton Qwen3.8 27B renamed from "big brain" to "3-bit W3A4".
