@@ -19,6 +19,52 @@ def _is_amd_system():
     return bool(which('rocm-smi')) or os.path.isdir('/opt/rocm')
 
 
+def _detect_tool_call_parser(model):
+    """Auto-detect the appropriate tool-call parser based on the model name."""
+    model_lower = model.lower()
+    if 'qwen' in model_lower:
+        return 'qwen3_coder'
+    elif 'llama' in model_lower:
+        return 'llama3_json'
+    elif 'mistral' in model_lower or 'mixtral' in model_lower:
+        return 'mistral'
+    elif 'gemma' in model_lower:
+        return 'functiongemma'
+    elif 'phi' in model_lower:
+        return 'phi4_mini_json'
+    elif 'deepseek' in model_lower:
+        return 'deepseek_v3'
+    elif 'mistral' in model_lower:
+        return 'mistral'
+    else:
+        return 'openai'  # default
+
+def _detect_max_num_seqs(model):
+    """Auto-detect max_num_seqs for hybrid models (linear + full attention).
+    Returns 0 if not needed (let vLLM auto-detect)."""
+    # Check if the model has Mamba/hybrid layers by reading its config
+    import json
+    from pathlib import Path
+    hf_cache = Path.home() / '.cache' / 'huggingface' / 'hub'
+    cache_dir = hf_cache / f'models--{model.replace("/", "--")}'
+    if cache_dir.exists():
+        for config_file in cache_dir.glob('snapshots/*/config.json'):
+            try:
+                with open(config_file) as f:
+                    config = json.load(f)
+                # Check for hybrid/mamba layers
+                text_config = config.get('text_config', config)
+                layer_types = text_config.get('layer_types', None)
+                if layer_types:
+                    # Hybrid model — set max_num_seqs to 32 (safe default)
+                    return 32
+                # Check for mamba_ssm_dtype (indicates Mamba layers)
+                if text_config.get('mamba_ssm_dtype'):
+                    return 32
+            except Exception:
+                continue
+    return 0  # let vLLM auto-detect
+
 class VllmLoader(Loader):
     key = 'vllm'
     name = 'vLLM'
@@ -77,13 +123,16 @@ class VllmLoader(Loader):
         if kv_cache and kv_cache != 'auto':
             kv_args += f' \\\n    --kv-cache-dtype {kv_cache}'
 
-        # Build max_num_seqs arg (if set)
+        # Build max_num_seqs arg (if set or auto-detected)
+        if max_num_seqs == 0:
+            max_num_seqs = _detect_max_num_seqs(model)
         mns_args = ''
         if max_num_seqs > 0:
             mns_args = f' \\\n    --max-num-seqs {max_num_seqs}'
 
-        # Tool-calling flags (needed for Hermes)
-        tool_args = ' \\\n    --enable-auto-tool-choice \\\n    --tool-call-parser qwen3_coder'
+        # Tool-calling flags (needed for Hermes) — auto-detect the parser
+        tool_parser = _detect_tool_call_parser(model)
+        tool_args = f' \\\n    --enable-auto-tool-choice \\\n    --tool-call-parser {tool_parser}'
 
         serve_flags = (
             f'--tensor-parallel-size {tp} \\\n'
