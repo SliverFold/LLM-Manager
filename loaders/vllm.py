@@ -82,13 +82,16 @@ class VllmLoader(Loader):
         if max_num_seqs > 0:
             mns_args = f' \\\n    --max-num-seqs {max_num_seqs}'
 
+        # Tool-calling flags (needed for Hermes)
+        tool_args = ' \\\n    --enable-auto-tool-choice \\\n    --tool-call-parser qwen3_coder'
+
         serve_flags = (
             f'--tensor-parallel-size {tp} \\\n'
             f'    --port {port} \\\n'
             f'    --host 0.0.0.0 \\\n'
             f'    --gpu-memory-utilization {gmu} \\\n'
             f'    --max-model-len {mml} \\\n'
-            f'    --dtype {dtype}{kv_args}{mns_args}'
+            f'    --dtype {dtype}{kv_args}{mns_args}{tool_args}'
         )
 
         if which('vllm'):
