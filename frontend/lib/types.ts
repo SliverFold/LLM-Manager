@@ -22,6 +22,7 @@ export interface DefaultParams {
   kv_cache?: string;
   kv_cache_quant?: string;
   max_num_seqs?: number;
+  tp?: string; // radiance: 'auto' | '1' | '2' (tensor-parallel ranks)
 }
 
 export interface ServiceInfo {

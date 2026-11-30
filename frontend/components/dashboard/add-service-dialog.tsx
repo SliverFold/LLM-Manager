@@ -403,9 +403,10 @@ export function AddServiceDialog({ open, onOpenChange, gpus = [], onGenerated }:
           {/* Radiance hint: what the fields mean for this loader */}
           {loaderKey === 'radiance' && (
             <p className="text-xs text-muted-foreground">
-              Radiance sizes its context automatically from the model container and the VRAM headroom
-              (no max_model_len). The number of GPUs you pick is the tensor-parallel size —
-              1 GPU = tp 1, 2 GPUs = tp 2. Pick a free port (8000/8001 are usually taken by the
+              The GPUs you pick are the cards the model may use; "Tensor parallel (cards)" sets tp
+              ('auto' = the catalog default, capped at your pick). Context window (stretchable past
+              the model's native window — radiance applies YaRN) and %VRAM are tuned on the service
+              card after adding. Pick a free port (8000/8001 are usually taken by the
               Paiton services, 45987 by LM Studio).
             </p>
           )}

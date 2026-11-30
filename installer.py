@@ -905,6 +905,15 @@ RADIANCE_MODELS = {
         'size': '29 GiB',
         'tp': 2,
         'kind': 'llm',
+        'kv_cache': 'i8',
+    },
+    'Qwen3.8-27B IQ4R-L (IQR-V4)': {
+        'repo': 'StillDeadcode/qwen3.8-27b-iqr-v4',
+        'file': 'qwen3.8-27b-iq4r-l-v4.rad',
+        'size': '18.7 GiB',
+        'tp': 1,
+        'kind': 'llm',
+        'kv_cache': 'i8',
     },
     'MiniCPM5-2B IQ8R': {
         'repo': 'StillDeadcode/minicpm5-2b-iq8r',

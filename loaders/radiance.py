@@ -15,12 +15,135 @@ The generated service is a Docker container; its status is checked via
 `docker ps --filter name=<container>` (see app.py check_service_status).
 """
 import os
+import re
 import secrets
-from .base import Loader, _run, expand, load_platform_config, write_scripts, which
+import struct
+from .base import Loader, _run, expand, load_platform_config, write_scripts, which, _scripts_dir
 from .strata import _run as _strata_run  # reuse the same _run helper (same base)
 
 IMAGE = 'stilldeadcode/radiance'
 IMAGE_TAG = 'latest'
+
+# .rad container layout (rad_format.h, spec §4.2): magic "RAD1" (LE u32) +
+# format version u32, then the header's section table. Offsets below are from
+# the start of the file; the string blob holds every string, referenced by
+# offset (0 = empty).
+_RAD_MAGIC = 0x31444152
+_RAD_KV_SIZE = 24  # RadFileKV: stroff key, u32 type, u32 pad, union {i64,f64,stroff}
+_RAD_T_INT = 1     # RAD_P_INT
+_RAD_T_STR = 2     # RAD_P_STR
+_RAD_T_RANGE = 3   # RAD_P_RANGE (value carries the low bound)
+_RAD_T_F64 = 100   # RAD_KV_F64
+
+
+def parse_radiance_config(rad_path):
+    """Parse a Radiance .rad container's metadata section (RAD1, format v2).
+
+    The container embeds the model's full HF config as a fixed-stride
+    RadFileKV table (key string-offset, type, value) — the HF repos ship only
+    the quantized container, no config.json. Returns an HF-style config dict
+    (with nested text_config) so the manager's shared architecture helpers
+    (KV-per-token, RoPE-scaling detection) work unchanged on Radiance models,
+    or None when the file isn't a readable .rad container.
+    """
+    try:
+        with open(rad_path, 'rb') as f:
+            header = f.read(256)
+    except OSError:
+        return None
+    if len(header) < 232:
+        return None
+    magic, version = struct.unpack_from('<II', header, 0)
+    if magic != _RAD_MAGIC or version != 2:
+        return None
+    # RadFileHeader: str_off/str_bytes @56, meta_off/meta_count @72
+    str_off, _str_bytes, meta_off, meta_count = struct.unpack_from('<QQQQ', header, 56)
+    if not (0 < meta_count <= 4096):
+        return None
+    # Everything we need (the string blob + the meta table) lives before the
+    # weight data blob — read just that, not the whole container.
+    try:
+        with open(rad_path, 'rb') as f:
+            data = f.read(max(256, str_off + _str_bytes, meta_off + meta_count * _RAD_KV_SIZE))
+    except OSError:
+        return None
+    if str_off + _str_bytes > len(data) or meta_off + meta_count * _RAD_KV_SIZE > len(data):
+        return None
+
+    def s(off):
+        if not off:
+            return ''
+        end = data.find(b'\x00', str_off + off)
+        return data[str_off + off:end].decode('utf-8', 'replace')
+
+    meta = {}
+    for e in range(meta_count):
+        base = meta_off + e * _RAD_KV_SIZE
+        key_off, ktype, _pad, raw = struct.unpack_from('<QIIQ', data, base)
+        if ktype == _RAD_T_F64:
+            val = struct.unpack_from('<d', data, base + 16)[0]
+        elif ktype == _RAD_T_INT:
+            val = struct.unpack_from('<q', data, base + 16)[0]
+        elif ktype in (_RAD_T_STR, _RAD_T_RANGE):
+            val = s(raw)
+        else:
+            continue
+        meta[s(key_off)] = val
+
+    # Numeric fields may be stored as strings — coerce ("11 11 10"-style
+    # lists and enums don't parse and stay strings).
+    for k, v in list(meta.items()):
+        if isinstance(v, str) and v.strip():
+            try:
+                meta[k] = int(v)
+            except ValueError:
+                try:
+                    meta[k] = float(v)
+                except ValueError:
+                    pass
+
+    def num(key, default=None):
+        v = meta.get(key, default)
+        if v is None:
+            return default
+        try:
+            return int(v)
+        except (TypeError, ValueError):
+            return default
+
+    text = {k[len('text_config.'):]: v
+            for k, v in meta.items() if k.startswith('text_config.')}
+    if not text and num('n_layers') is None:
+        return None
+    lt = text.get('layer_types')
+    if isinstance(lt, str):
+        text['layer_types'] = [w for w in lt.split() if w]
+    # rope_parameters -> rope_scaling, only when the model actually declares
+    # scaling (rope_type "default" = capped at the native window)
+    rope_type = text.get('rope_parameters.rope_type')
+    if isinstance(rope_type, str) and rope_type not in ('default', ''):
+        try:
+            factor = float(text.get('rope_parameters.factor') or 1.0)
+        except (TypeError, ValueError):
+            factor = 1.0
+        text['rope_scaling'] = {'type': rope_type, 'factor': factor}
+    # Short-hparam fallbacks (n_layers, ...) for containers without the
+    # dotted text_config table.
+    for hf_key, src in (('num_hidden_layers', 'n_layers'),
+                        ('num_key_value_heads', 'n_head_kv'),
+                        ('num_attention_heads', 'n_head'),
+                        ('hidden_size', 'n_embd'),
+                        ('head_dim', 'head_dim'),
+                        ('max_position_embeddings', 'n_ctx_train')):
+        if text.get(hf_key) is None:
+            v = num(src)
+            if v is not None:
+                text[hf_key] = v
+    return {
+        'architectures': [meta['architectures']] if meta.get('architectures') else None,
+        'model_type': meta.get('model_type'),
+        'text_config': text,
+    }
 
 # The Radiance model catalog lives in installer.py (RADIANCE_MODELS) so the
 # installer card and the Add Service dialog share one source of truth.
@@ -29,13 +152,33 @@ def _radiance_models():
     return RADIANCE_MODELS
 
 
+def _card_vram_mib(gpu_index):
+    """Total VRAM of one card in MiB via rocm-smi (fallback 16 GiB)."""
+    try:
+        r = _run(['rocm-smi', '--showmeminfo', 'vram'], timeout=5)
+        for line in (r.stdout or '').splitlines() if r else []:
+            if f'GPU[{gpu_index}]' in line and 'Total Memory' in line:
+                m = re.search(r'(\d+)\s*$', line.strip())
+                if m:
+                    return int(m.group(1)) // (1024 * 1024)
+    except Exception:
+        pass
+    return 16 * 1024
+
+
 class RadianceLoader(Loader):
     key = 'radiance'
     name = 'Radiance'
     requires_model = True
     # Port is the dialog's generic Port field (not a schema field); GPUs come
-    # from the dialog's GPU checkboxes and drive cards/tp in the yaml.
-    param_schema = []
+    # from the dialog's GPU checkboxes and drive cards in the yaml. 'tp'
+    # overrides the catalog default — 'auto' keeps min(catalog tp, #GPUs).
+    # %VRAM (gpu_memory_utilization) is set on the service card
+    # (POST /api/service/<key>/vram) and maps to memory.gpu-memory-mib.
+    param_schema = [
+        {'name': 'tp', 'label': 'Tensor parallel (cards)', 'type': 'select',
+         'default': 'auto', 'options': ['auto', '1', '2']},
+    ]
 
     def detect(self):
         out = {'installed': False, 'version': None, 'detail': ''}
@@ -79,8 +222,7 @@ class RadianceLoader(Loader):
         # reads it), so the key survives container recreation and can be used by
         # clients (Hermes, the manager's chat page). Re-generation (changed params)
         # must keep the existing key — clients already use it.
-        scripts_dir = expand(load_platform_config().get(
-            'generated_scripts_dir', '~/Desktop/AI/vllm-model-manager-/scripts/generated'))
+        scripts_dir = _scripts_dir()
         os.makedirs(scripts_dir, exist_ok=True)
         key_file = os.path.join(scripts_dir, f'radiance_{key}.key')
         existing_key = (params.get('existing_key')
@@ -95,24 +237,71 @@ class RadianceLoader(Loader):
         # tp can never exceed the number of selected cards (a 27B model runs
         # tp=1 on a single 32GB card); `cards` names the GPUs the model may use
         # (radiance reads cards from the config, not from a GPU env var).
+        # 'auto' keeps the catalog default; an explicit choice overrides it
+        # (clamped to the number of selected cards).
+        tp_choice = str(params.get('tp') or 'auto').strip().lower()
         tp = min(int(cfg.get('tp', 1)), len(gpus))
+        if tp_choice not in {'auto', ''}:
+            try:
+                tp = max(1, min(int(tp_choice), len(gpus)))
+            except ValueError:
+                pass
         cards = ', '.join(str(g) for g in gpus)
         model_id = cfg['file'].rsplit('.', 1)[0]  # e.g. qwen3.8-27b-mxfp4
+        # Per-model serving options (radiance.yaml model keys). Defaults sized
+        # for a single 32 GB card: 64K context at 8 sequences. KV cache dtype
+        # is per-model: fp8 for FP8/MXFP4 trunks, i8 for the W8A8/IQR int8
+        # family (their plugins refuse an E4M3 cache). Override via params
+        # when the dialog exposes them.
+        max_model_len = int(params.get('max_model_len') or 64000)
+        max_num_seqs = int(params.get('max_num_seqs') or 8)
+        kv_cache = params.get('kv_cache') or cfg.get('kv_cache') or 'fp8'
+        # Context beyond the container's native window: radiance applies
+        # static YaRN over the container's own rotary keys at serve time
+        # (rope-scaling: yarn:FACTOR — no reconvert), so the card can push a
+        # 262K-native model to 500K+ whenever the VRAM fits it. Factor is
+        # target/native, rounded; skipped when the .rad can't be parsed
+        # (radiance then refuses an oversized window with a clear error).
+        rope_line = ''
+        try:
+            native_cfg = parse_radiance_config(os.path.join(models_dir, cfg['file']))
+            native_window = ((native_cfg or {}).get('text_config') or {}).get('max_position_embeddings')
+        except Exception:
+            native_window = None
+        if native_window and max_model_len > native_window:
+            rope_line = f'    rope-scaling: yarn:{round(max_model_len / native_window, 4)}\n'
+        # Memory: with the card's %VRAM setting (gpu_memory_utilization, set via
+        # POST /api/service/<key>/vram) radiance claims a fixed amount of VRAM
+        # on EVERY card in the `cards:` list — memory.gpu-memory-mib is one
+        # value, not a per-card map. On heterogeneous cards that value must fit
+        # the smallest selected card, so apply the fraction per card and take
+        # the minimum (a summed claim would exceed the small card's VRAM).
+        try:
+            gmu_f = float(params['gpu_memory_utilization']) if params.get('gpu_memory_utilization') is not None else None
+        except (TypeError, ValueError):
+            gmu_f = None
+        if gmu_f is not None and 0 < gmu_f <= 1:
+            claim_mib = min(int(_card_vram_mib(g) * gmu_f) for g in gpus)
+            memory_block = f'memory:\n  gpu-memory-mib: {claim_mib}'
+        else:
+            memory_block = 'memory:\n  gpu-headroom-mib: 160'
         radiance_yaml = f"""# Generated by LLM Manager for service {key}
 server:
   host: "::"
   port: {port}
   api-key-env: RADIANCE_API_KEY
 cards: [{cards}]
-memory:
-  gpu-headroom-mib: 160
+{memory_block}
 scheduler:
   load-timeout: 600s
 models:
   {model_id}:
     model: /models/{cfg['file']}
     tp: {tp}
-"""
+    max-model-len: {max_model_len}
+    max-num-seqs: {max_num_seqs}
+    kv-cache-dtype: {kv_cache}
+{rope_line}"""
         yaml_file = os.path.join(scripts_dir, f'radiance_{key}.yaml')
         with open(yaml_file, 'w') as f:
             f.write(radiance_yaml)
@@ -128,7 +317,7 @@ models:
             f'  -v {models_dir}:/models:ro \\',
             f'  -v {yaml_file}:/etc/radiance/radiance.yaml:ro \\',
             f'  -e RADIANCE_API_KEY="$API_KEY" \\',
-            f'  {IMAGE}:{IMAGE_TAG}',
+            f'  {IMAGE}:{IMAGE_TAG} \\',
             f'  --config /etc/radiance/radiance.yaml',
         ]
         run_block = '\n'.join(run_lines)
@@ -152,6 +341,12 @@ echo "radiance {model} stopped"
 """
 
         start_path, stop_path = write_scripts(start, stop, key)
+        # Persist the tunables that matter across restarts: the start path
+        # replaces the service's default_params with these, so drop anything
+        # out here and the card's %VRAM / context / tp choices are lost.
+        kept = {k: params[k] for k in
+                ('max_model_len', 'max_num_seqs', 'kv_cache', 'gpu_memory_utilization')
+                if params.get(k) is not None}
         service = {
             'name': f'{model} (Radiance)',
             'start_script': start_path,
@@ -162,8 +357,10 @@ echo "radiance {model} stopped"
             'generated': True,
             'api_key': api_key,
             'default_params': {
+                **kept,
                 'gpus': gpus,
                 'port': port,
+                'tp': tp_choice or 'auto',
             },
         }
         return {'service': service, 'start_script': start_path, 'stop_script': stop_path}

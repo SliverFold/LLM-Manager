@@ -498,8 +498,13 @@ def set_service_max_model_len(service_key):
         mml = int(mml)
     except (ValueError, TypeError):
         return jsonify({'success': False, 'message': 'max_model_len must be a number'}), 400
-    if not (2048 <= mml <= 262144):
-        return jsonify({'success': False, 'message': 'max_model_len out of range (2048-262144)'}), 400
+    # Radiance can stretch past a model's native window at serve time (static
+    # YaRN), so its context bound goes to the engine's 1M ceiling; other
+    # backends stay at 262144.
+    svc = SERVICES[service_key]
+    upper = 1048576 if svc.get('loader') == 'radiance' else 262144
+    if not (2048 <= mml <= upper):
+        return jsonify({'success': False, 'message': f'max_model_len out of range (2048-{upper})'}), 400
 
     default_params = SERVICES[service_key].get('default_params', {}) or {}
     default_params['max_model_len'] = mml
@@ -507,6 +512,45 @@ def set_service_max_model_len(service_key):
     save_services_config()
 
     return jsonify({'success': True, 'message': 'Max model length set', 'max_model_len': mml})
+
+@app.route('/api/service/<service_key>/gpus', methods=['POST'])
+def set_service_gpus(service_key):
+    """Set a service's GPU card selection (persisted to default_params.gpus — the
+    Start dialog preselects it, and for radiance it becomes `cards:` in the
+    generated radiance.yaml at start). Multi-card = tensor parallel: the tp
+    default follows the selection ('auto' for one card, N ranks for N cards),
+    so the next start actually splits across the chosen cards.
+    """
+    if service_key not in SERVICES:
+        return jsonify({'success': False, 'message': 'Service not found'}), 404
+
+    data = request.get_json(silent=True) or {}
+    gpus = data.get('gpus')
+    if (not isinstance(gpus, list) or not gpus or len(gpus) > 8
+            or not all(isinstance(g, int) and 0 <= g < 16 for g in gpus)):
+        return jsonify({'success': False, 'message': 'gpus must be a list of 1-8 card indices (0-15)'}), 400
+    gpus = sorted(set(gpus))
+
+    tp = data.get('tp')
+    if tp is None:
+        tp = 'auto' if len(gpus) == 1 else str(len(gpus))
+    tp = str(tp).strip().lower()
+    if tp != 'auto':
+        try:
+            tp = str(min(int(tp), len(gpus)))  # never more ranks than cards
+        except (ValueError, TypeError):
+            return jsonify({'success': False, 'message': "tp must be 'auto' or a number"}), 400
+        if not (1 <= int(tp) <= 8):
+            return jsonify({'success': False, 'message': 'tp out of range (1-8)'}), 400
+
+    default_params = SERVICES[service_key].get('default_params', {}) or {}
+    default_params['gpus'] = gpus
+    if SERVICES[service_key].get('loader') == 'radiance':
+        default_params['tp'] = tp  # vLLM/Paiton use tensor_parallel_size, not tp
+    SERVICES[service_key]['default_params'] = default_params
+    save_services_config()
+
+    return jsonify({'success': True, 'message': 'GPU selection saved', 'gpus': gpus, 'tp': tp})
 
 # Per-loader KV cache quantization: the card's 8-bit/4-bit toggle maps to
 # each backend's own flag vocabulary.
@@ -542,6 +586,48 @@ def set_service_kv_cache(service_key):
 
     return jsonify({'success': True, 'message': 'KV cache quantization set', 'kv_cache': quant, 'loader_value': KV_QUANT_MAP[loader_key][quant]})
 
+def _radiance_model_entry(model):
+    """Map a Radiance model display name to its catalog entry (installer.RADIANCE_MODELS).
+
+    Radiance services store the catalog display name (e.g. 'Qwen3.8-27B IQ4R-L
+    (IQR-V4)') as the service's model, not an HF repo id — the catalog entry
+    carries the repo (for the architecture config), the .rad file (for the real
+    loaded size) and the model's KV cache dtype.
+    """
+    try:
+        from installer import RADIANCE_MODELS
+    except Exception:
+        return None
+    return RADIANCE_MODELS.get(model)
+
+def _radiance_rad_size_gb(entry):
+    """Size in GiB of the .rad container radiance actually loads: the local
+    file first (quantized container = what lands in VRAM), then the catalog's
+    size string, then the HF API. Returns 0.0 when unknown."""
+    if not entry:
+        return 0.0
+    local = Path.home() / 'radiance' / 'models' / entry.get('file', '')
+    try:
+        if local.is_file():
+            return local.stat().st_size / 1024**3
+    except OSError:
+        pass
+    m = re.search(r'([\d.]+)\s*(GiB|GB|TiB)', str(entry.get('size', '')))
+    if m:
+        gb = float(m.group(1))
+        return gb * 1024 if m.group(2) == 'TiB' else gb
+    try:
+        url = f'https://huggingface.co/api/models/{entry["repo"]}?files=true'
+        req = urllib.request.Request(url, headers={'User-Agent': 'vllm-model-manager'})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.load(resp)
+        for f in data.get('siblings', []):
+            if f.get('rfilename') == entry.get('file'):
+                return f.get('size', 0) / 1024**3
+    except Exception:
+        pass
+    return 0.0
+
 @app.route('/api/vllm/estimate-max-context', methods=['POST'])
 def estimate_max_context():
     """Estimate the max context length for a vLLM model based on its architecture
@@ -559,17 +645,36 @@ def estimate_max_context():
     # GGUF models store their architecture + RoPE scaling in the file header, not in a
     # config.json, so we read the GGUF metadata directly for those backends.
     service = SERVICES.get(data.get('service_key') or '')
+    is_radiance = bool(service) and service.get('loader') == 'radiance'
+    radiance_entry = _radiance_model_entry(model) if is_radiance else None
     config = None
     is_gguf = bool(service) and (
         service.get('loader') in ('lmstudio', 'llama_cpp')
         or (model and model.endswith('.gguf'))
         or (service.get('full_name') and service.get('full_name').endswith('.gguf'))
     )
-    if is_gguf:
+    if is_radiance:
+        # Radiance: the service's model is a catalog display name. The HF
+        # repos ship only the quantized .rad container (no config.json), but
+        # the container embeds the model's full HF config in its metadata —
+        # parse it directly (architecture, native window, RoPE params); the
+        # catalog's HF repo is the fallback. The loaded size is the local
+        # .rad container's (the quantized weights radiance actually pins in
+        # VRAM — not the repo's unquantized checkpoints).
+        if radiance_entry:
+            from loaders.radiance import parse_radiance_config
+            rad_file = Path.home() / 'radiance' / 'models' / radiance_entry.get('file', '')
+            config = parse_radiance_config(str(rad_file))
+            if not config and radiance_entry.get('repo'):
+                config = _get_model_config(radiance_entry['repo'])
+        # KV dtype is a per-model catalog choice (i8 for the IQR/W8A8 family,
+        # fp8 for MXFP4) — the card's fp8/fp4 toggle doesn't apply.
+        kv_cache_dtype = (radiance_entry or {}).get('kv_cache') or kv_cache_dtype
+    elif is_gguf:
         config = _get_gguf_config(model, service)
-    if not config:
+    if not config and not is_radiance:
         config = _get_model_config(model)
-    if not config:
+    if not config and not is_radiance:
         # Fallback for Paiton models (display names, not HF repo names)
         # Use a default estimate based on the model size
         model_size_gb = _get_model_size_gb(model)
@@ -578,19 +683,28 @@ def estimate_max_context():
         # Default: assume 32 layers, 8 KV heads, 128 head_dim (typical for 9B-27B models)
         kv_per_token = 2 * 8 * 128 * 32 * 1  # fp8
     else:
-        # 2. Calculate KV cache per token
-        kv_per_token = _calc_kv_per_token(config, kv_cache_dtype)
+        # 2. Calculate KV cache per token (heuristic when the config is unknown)
+        kv_per_token = _calc_kv_per_token(config, kv_cache_dtype) if config else 2 * 8 * 128 * 32 * 1
         # 3. Get the model's size (from local cache or HF API)
-        model_size_gb = _get_model_size_gb(model)
+        model_size_gb = _radiance_rad_size_gb(radiance_entry) if is_radiance else _get_model_size_gb(model)
         # For GGUF models, use the actual .gguf file size (more accurate than the
         # HF-cache / 8GB fallback, since the GGUF is what's actually loaded).
         if is_gguf:
             gguf_path = _find_gguf_file(model, service)
             if gguf_path and gguf_path.exists():
                 model_size_gb = gguf_path.stat().st_size / 1024**3
+        if is_radiance and model_size_gb <= 0:
+            return jsonify({'success': False, 'message': 'Could not find radiance model size (.rad not downloaded, no catalog/HF fallback)'}), 404
 
-    # 4. Get the GPU's total VRAM
-    total_vram_gb = _get_gpu_vram_gb(gpu_index)
+    # 4. Get the GPU's total VRAM — radiance may span several cards, so track
+    # them per card (the card sends them; the service's saved gpus backstop).
+    # Other backends use one card.
+    if is_radiance:
+        cards = [int(g) for g in (data.get('gpus') or ((service or {}).get('default_params') or {}).get('gpus') or [gpu_index])]
+    else:
+        cards = [int(gpu_index)]
+    vram_gb_by_card = {g: _get_gpu_vram_gb(g) for g in cards}
+    total_vram_gb = sum(vram_gb_by_card.values())
 
     # 4b. Use the service's actual start-script flags when available — the card
     # should show what the service is configured to run, not a guess from
@@ -599,23 +713,125 @@ def estimate_max_context():
     service_key = data.get('service_key')
     kv_budget_bytes = None
     max_model_len_cap = None
+    radiance_claim_mib = None
     if service_key and service_key in SERVICES:
-        start_script = SERVICES[service_key].get('start_script')
-        if start_script and os.path.exists(start_script):
-            with open(start_script) as f:
-                script = f.read()
-            m = re.search(r'--kv-cache-memory-bytes\s+(\d+)', script)
-            if m:
-                kv_budget_bytes = int(m.group(1))
-            m = re.search(r'--gpu-memory-utilization\s+([\d.]+)', script)
-            if m:
-                gpu_mem_util = float(m.group(1))
-            m = re.search(r'--max-model-len\s+(\d+)', script)
-            if m:
-                max_model_len_cap = int(m.group(1))
+        if is_radiance:
+            # Radiance's config lives in the generated radiance.yaml (the start
+            # script just runs the container). The claimed VRAM
+            # (memory.gpu-memory-mib) is what the estimate must budget against.
+            start_script = SERVICES[service_key].get('start_script')
+            if start_script:
+                yaml_file = Path(start_script).parent / f'radiance_{service_key}.yaml'
+                if yaml_file.exists():
+                    ytext = yaml_file.read_text()
+                    m = re.search(r'max-model-len:\s*(\d+)', ytext)
+                    if m:
+                        max_model_len_cap = int(m.group(1))
+                    m = re.search(r'gpu-memory-mib:\s*(\d+)', ytext)
+                    if m:
+                        radiance_claim_mib = int(m.group(1))
+        else:
+            start_script = SERVICES[service_key].get('start_script')
+            if start_script and os.path.exists(start_script):
+                with open(start_script) as f:
+                    script = f.read()
+                m = re.search(r'--kv-cache-memory-bytes\s+(\d+)', script)
+                if m:
+                    kv_budget_bytes = int(m.group(1))
+                m = re.search(r'--gpu-memory-utilization\s+([\d.]+)', script)
+                if m:
+                    gpu_mem_util = float(m.group(1))
+                m = re.search(r'--max-model-len\s+(\d+)', script)
+                if m:
+                    max_model_len_cap = int(m.group(1))
 
     # 5. Calculate max context
-    if kv_budget_bytes:
+    tp_used = None
+    tp_options = []
+    bottleneck_gpu = None
+    if is_radiance:
+        # Radiance claims the SAME VRAM on every selected card (one
+        # memory.gpu-memory-mib value), and `tp: N` splits the weights (1/N per
+        # rank) and the KV cache (1/N per rank). So the context that fits is
+        # the bottleneck card's headroom — never the sum of the cards.
+        #   tp=1: the model is placed on one card (the planner picks; we take
+        #         the one with the most headroom) and its KV lives there.
+        #   tp>1: every rank's card needs weights/tp plus its KV slice.
+        # 'auto' (default) evaluates every valid tp and reports the best.
+        claim_gb = {}
+        if radiance_claim_mib:
+            # The generated yaml already pins the claim — budget against it
+            # (it's uniform per card, clamped to what the card actually has).
+            for g in cards:
+                claim_gb[g] = min(radiance_claim_mib, int(vram_gb_by_card[g] * 1024)) / 1024
+        else:
+            claim_gb = {g: vram_gb_by_card[g] * gpu_mem_util for g in cards}
+        text_cfg = (config or {}).get('text_config') or {}
+        attn_heads = text_cfg.get('num_attention_heads')
+        kv_heads = text_cfg.get('num_key_value_heads')
+        tp_choice = str(data.get('tp') or 'auto').strip().lower()
+
+        def _radiance_tp_fit(tp):
+            if not (1 <= tp <= len(cards)):
+                return None
+            # Attention/KV heads must divide evenly across the ranks.
+            if attn_heads and int(attn_heads) % tp:
+                return None
+            if kv_heads and int(kv_heads) % tp:
+                return None
+            per = []
+            best_toks, best_gpu = None, None
+            for g in (cards if tp == 1 else cards[:tp]):
+                c = claim_gb[g]
+                ovh = max(1.0, c * 0.05)
+                headroom = c - (w := (model_size_gb / tp if tp > 1 else model_size_gb)) - ovh
+                if headroom <= 0:
+                    if tp > 1:
+                        return None  # a rank's card can't hold its slice
+                    # tp=1: this card can't hold the model — but it still
+                    # counts in the uniform claim, so list it (0 tokens).
+                    per.append({'gpu': g, 'vram_gb': round(vram_gb_by_card[g], 1),
+                                'claim_gb': round(c, 1), 'headroom_gb': 0.0, 'tokens': 0})
+                    continue
+                toks = int(headroom * 1024**3 / (kv_per_token / tp))
+                per.append({'gpu': g, 'vram_gb': round(vram_gb_by_card[g], 1),
+                            'claim_gb': round(c, 1),
+                            'headroom_gb': round(headroom, 2), 'tokens': int(toks)})
+                if tp == 1 and (best_toks is None or toks > best_toks):
+                    best_toks, best_gpu = toks, g
+            if tp > 1:
+                bottleneck = min(per, key=lambda p: p['tokens'])
+                return {'tp': tp, 'tokens': bottleneck['tokens'],
+                        'bottleneck_gpu': bottleneck['gpu'], 'per_gpu': per}
+            if best_toks is None:
+                return None
+            return {'tp': 1, 'tokens': best_toks,
+                    'bottleneck_gpu': best_gpu, 'per_gpu': per}
+
+        all_tps = list(range(1, len(cards) + 1))
+        want = [int(tp_choice)] if (tp_choice.isdigit() and int(tp_choice) >= 1) else all_tps
+        tp_options = [fit for fit in
+                      (_radiance_tp_fit(tp) for tp in want) if fit]
+        if not tp_options and want != all_tps:
+            # The explicit tp doesn't work on these cards (head divisibility
+            # or no room) — report the options that do, not "no context".
+            tp_options = [fit for fit in
+                          (_radiance_tp_fit(tp) for tp in all_tps) if fit]
+        tp_options.sort(key=lambda f: -f['tokens'])
+        if tp_options:
+            best = tp_options[0]
+            tp_used, bottleneck_gpu = best['tp'], best['bottleneck_gpu']
+            max_context = best['tokens']
+            available_vram_gb = sum(p['headroom_gb'] for p in best['per_gpu'])
+            overhead_gb = sum(max(1.0, p['claim_gb'] * 0.05) for p in best['per_gpu'])
+        else:
+            # No tp fits (model larger than any card's claim) — report the
+            # floor; the card shows the numbers so the cause is visible.
+            tp_used = 1
+            max_context = 2048
+            available_vram_gb = 0.0
+            overhead_gb = max(1.0, total_vram_gb * 0.05)
+    elif kv_budget_bytes:
         # The service pins an explicit KV cache budget — that's the exact answer.
         available_vram_gb = kv_budget_bytes / 1024**3
         max_context = int(kv_budget_bytes / kv_per_token)
@@ -640,17 +856,30 @@ def estimate_max_context():
     max_pos = (config or {}).get('max_position_embeddings') or (config or {}).get('text_config', {}).get('max_position_embeddings')
     effective_window = (rope['effective_max_window'] if rope and rope.get('effective_max_window') else max_pos)
     caps = []
-    if effective_window:
+    if is_radiance:
+        # Radiance can stretch past the native window at serve time (static
+        # YaRN, rope-scaling), and its stored max-model-len is a serving
+        # choice, not a hardware bound — so the estimate reports what the
+        # VRAM can actually hold, up to the engine's 1M ceiling. The card
+        # shows the native window and the YaRN factor needed to reach further.
+        caps.append(1048576)
+    elif effective_window:
         caps.append(int(effective_window))
     else:
         caps.append(262144)
-    if max_model_len_cap:
+    if max_model_len_cap and not is_radiance:
         caps.append(max_model_len_cap)
     max_context = max(2048, min(max_context, min(caps)))
 
     return jsonify({
         'success': True,
         'max_context': max_context,
+        # Radiance: which tp achieves max_context, its bottleneck card, and
+        # every valid tp option (the card shows the comparison so a split
+        # that makes things worse is visible). Non-radiance: null.
+        'tp': tp_used,
+        'bottleneck_gpu': bottleneck_gpu,
+        'tp_options': tp_options,
         'kv_per_token_bytes': kv_per_token,
         'model_size_gb': round(model_size_gb, 1),
         'total_vram_gb': round(total_vram_gb, 1),
@@ -668,6 +897,7 @@ def estimate_max_context():
             'num_hidden_layers': (config or {}).get('num_hidden_layers') or (config or {}).get('text_config', {}).get('num_hidden_layers'),
             'num_key_value_heads': (config or {}).get('num_key_value_heads') or (config or {}).get('text_config', {}).get('num_key_value_heads'),
             'head_dim': (config or {}).get('head_dim') or (config or {}).get('text_config', {}).get('head_dim'),
+            'max_position_embeddings': (config or {}).get('max_position_embeddings') or (config or {}).get('text_config', {}).get('max_position_embeddings'),
         },
     })
 
@@ -863,6 +1093,9 @@ def _calc_kv_per_token(config, kv_cache_dtype):
     dtype_bytes = {
         'fp8': 1, 'auto': 1, 'fp16': 2, 'bf16': 2, 'float16': 2, 'bfloat16': 2,
         'fp4': 0.5,
+        # Radiance KV cache dtypes: i8 (int8) is 1 byte/elem; i6r / i4r are
+        # rotated int6 / int4 — 3/4 and 1/2 of i8's per-element cost.
+        'i8': 1, 'i6r': 0.75, 'i4r': 0.5,
     }.get(kv_cache_dtype, 2)
 
     # Get architecture params (handle nested text_config for multimodal models)
@@ -988,8 +1221,9 @@ def start_service(service_key):
         return jsonify({'success': False, 'message': 'gpu_memory_utilization out of range (0.1-0.97)'}), 400
 
     max_model_len = int(data.get('maxModelLen', data.get('max_model_len', default_params.get('max_model_len', 102400))))
-    if not (256 <= max_model_len <= 262144):
-        return jsonify({'success': False, 'message': 'max_model_len out of range (256-262144)'}), 400
+    mml_upper = 1048576 if (service.get('loader') or 'vllm') == 'radiance' else 262144  # radiance: YaRN stretch
+    if not (256 <= max_model_len <= mml_upper):
+        return jsonify({'success': False, 'message': f'max_model_len out of range (256-{mml_upper})'}), 400
 
     dtype = str(data.get('dtype', default_params.get('dtype', 'auto')))
     if dtype not in VALID_DTYPES:
