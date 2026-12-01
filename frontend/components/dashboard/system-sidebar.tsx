@@ -205,7 +205,7 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
               {t('sidebar.modelChats')}
             </h2>
           </div>
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 max-h-[12rem] overflow-y-auto pr-1">
             {Object.entries(services).map(([key, svc]) => (
               <button
                 key={key}
