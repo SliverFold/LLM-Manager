@@ -1810,6 +1810,11 @@ def stop_service(service_key):
         )
 
         if result.returncode == 0:
+            # A stop click is the classic "about to shut down the machine"
+            # moment: force the totals ledger to disk now, so a hard
+            # power-off can't eat the unflushed part of the 5-minute window
+            # (the SIGTERM handler only helps on graceful shutdowns).
+            _totals_flush_now(f'service stop: {service_key}')
             return jsonify({'success': True, 'message': 'Service stopped', 'output': result.stdout})
         else:
             return jsonify({'success': False, 'message': 'Failed to stop service', 'error': result.stderr})
