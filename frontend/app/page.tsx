@@ -16,7 +16,7 @@ import { InstallerSection } from '@/components/dashboard/installer-section';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
 import { Toaster } from '@/components/ui/sonner';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Server, ChevronDown, PowerOff, Plus, Brain } from 'lucide-react';
 import { toast } from 'sonner';
 import { getApiUrl } from '@/lib/api-config';
@@ -26,14 +26,19 @@ export default function DashboardPage() {
   // Dashboard refresh rate (seconds) — set by the 1/2/3 buttons in the
   // sidebar footer, next to the "Last updated" timer. Persisted so the
   // choice survives reloads. 2s is the default (see use-dashboard-data.ts).
-  const [pollSeconds, setPollSeconds] = useState<number>(() => {
+  // Restored AFTER mount, not in the useState initializer: on the server
+  // there is no localStorage, so an initializer that reads it would make
+  // the first client render differ from the SSR markup (hydration
+  // mismatch) and leave the active button stuck on the SSR default.
+  const [pollSeconds, setPollSeconds] = useState(2);
+  useEffect(() => {
     try {
       const v = parseInt(localStorage.getItem('dashboard.pollSeconds') || '', 10);
-      return v === 1 || v === 3 ? v : 2;
+      if (v === 1 || v === 3) setPollSeconds(v);
     } catch {
-      return 2;
+      // ignore
     }
-  });
+  }, []);
   const handlePollSecondsChange = (n: number) => {
     setPollSeconds(n);
     try {

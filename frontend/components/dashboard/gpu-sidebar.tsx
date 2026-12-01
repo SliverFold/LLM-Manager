@@ -24,7 +24,6 @@ export function GPUSidebar({ gpus, loading }: GPUSidebarProps) {
   return (
     <div className="space-y-1.5">
       {gpus.map((gpu) => {
-        const memoryPercent = gpu.memory_total > 0 ? (gpu.memory_used / gpu.memory_total) * 100 : 0;
         return (
           <div key={gpu.index} className="bg-sidebar-accent/50 p-2 rounded-lg border border-sidebar-border/50">
             <div className="flex items-center justify-between mb-1 gap-2">
@@ -57,10 +56,14 @@ export function GPUSidebar({ gpus, loading }: GPUSidebarProps) {
                 {gpu.power_draw.toFixed(0)}W · {Math.round(gpu.memory_used / 1024)}/{Math.round(gpu.memory_total / 1024)} GB
               </span>
             </div>
+            {/* Bar tracks GPU UTILIZATION (the headline % above). VRAM is
+                the "X/Y GB" text — vLLM reserves ~half the memory as its
+                KV-cache pool, so a busy card legitimately shows 100%
+                utilization on a half-full VRAM bar. */}
             <div className="h-1.5 w-full bg-sidebar-border rounded-full overflow-hidden mt-0.5">
               <div
                 className="h-full bg-chart-4 transition-all duration-500"
-                style={{ width: `${memoryPercent}%` }}
+                style={{ width: `${Math.min(100, Math.max(0, gpu.utilization))}%` }}
               />
             </div>
             {gpu.mem_clock_mhz ? (

@@ -289,6 +289,15 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
       })
       .catch(() => {});
   }, []);
+  // Initial profile scan on mount: the card should show the latest scan
+  // instead of "Not checked" — the GET is a read-only directory scan, so
+  // running it once in the background is cheap.
+  useEffect(() => {
+    fetch(getApiUrl('/api/hermes/profiles'))
+      .then((r) => r.json())
+      .then((d) => { if (d && Array.isArray(d.profiles)) setHpData(d); })
+      .catch(() => {});
+  }, []);
   const [logJob, setLogJob] = useState<string | null>(null);
   const [logJobType, setLogJobType] = useState<'install' | 'uninstall' | 'update'>('install');
   const [logText, setLogText] = useState('');

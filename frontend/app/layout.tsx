@@ -36,7 +36,7 @@ export default function RootLayout({
             script corrects it from localStorage before the browser renders. */}
         <script
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var m=localStorage.getItem('lm-theme')||'system';var d=m==='dark'||(m==='system'&&!window.matchMedia('(prefers-color-scheme: light)').matches);document.documentElement.classList.toggle('dark',d);}catch(e){}})();`,
+            __html: `(function(){try{var m=localStorage.getItem('lm-theme')||'system';var d=m==='dark'||(m==='system'&&!window.matchMedia('(prefers-color-scheme: light)').matches);document.documentElement.classList.toggle('dark',d);var p=localStorage.getItem('lm-palette')||'classic';document.documentElement.setAttribute('data-palette',p);}catch(e){}})();`,
           }}
         />
       </head>
