@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { getApiUrl } from '@/lib/api-config';
 import { getSettings } from '@/lib/dashboard-settings';
-import { Sigma, CalendarDays, Zap } from 'lucide-react';
+import { Sigma, CalendarDays, Zap, RotateCcw, ChevronDown, Trash2 } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useLang } from '@/lib/i18n';
 import { currencySymbol } from '@/lib/currency';
@@ -23,6 +23,14 @@ interface TotalsData {
   avg_input_per_week?: number;
   avg_output_per_week?: number;
   days?: number;
+  archives?: {
+    start?: string | null;
+    end?: string | null;
+    input?: number;
+    output?: number;
+    total?: number;
+    wh?: number;
+  }[];
 }
 
 // Big numbers use compact notation (1.24M); small ones keep plain separators.
@@ -45,6 +53,38 @@ export function TotalsCard() {
   const [costPerKwh, setCostPerKwh] = useState<string>(() =>
     typeof window !== 'undefined' ? (localStorage.getItem('dashboard.costPerKwh') ?? '') : ''
   );
+  const [resetting, setResetting] = useState(false);
+  const [archivesOpen, setArchivesOpen] = useState(false);
+
+  // Wipe the ledger (backend) and re-pull the fresh state immediately —
+  // the 10 s poll would pick it up anyway, but this makes the reset feel
+  // instant.
+  const onReset = async () => {
+    if (!window.confirm(t('tot.resetConfirm'))) return;
+    setResetting(true);
+    try {
+      await fetch(getApiUrl('/api/totals/reset'), { method: 'POST' });
+      const res = await fetch(getApiUrl('/api/totals'));
+      const d: TotalsData = await res.json();
+      if (d.success) setData(d);
+    } catch {
+      // Backend may be mid-restart; the next poll recovers.
+    } finally {
+      setResetting(false);
+    }
+  };
+
+  // Re-pull the ledger after an archive mutation (the 10 s poll would pick
+  // it up too, but this keeps the drop-down feeling instant).
+  const refreshArchives = async () => {
+    try {
+      const res = await fetch(getApiUrl('/api/totals'));
+      const d: TotalsData = await res.json();
+      if (d.success) setData(d);
+    } catch {
+      // Backend may be mid-restart; the next poll recovers.
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -87,26 +127,45 @@ export function TotalsCard() {
   const hasRate = !isNaN(rate) && rate > 0;
   const cost = hasRate ? ((data.watt_hours ?? 0) / 1000) * rate : null;
   // Total cost spread over the whole install span (days x 24h) — the
-  // "avg per hour" next to the energy line.
-  const hours = (data.days ?? 0) * 24;
-  const avgCostPerHour = cost !== null && hours > 0 ? cost / hours : null;
-  const installDate = data.install_date
-    ? new Date(data.install_date).toLocaleDateString(undefined, {
-        month: 'short', day: 'numeric', year: 'numeric',
-      })
-    : '—';
+  // "avg per hour" next to the energy line. One-day floor, same as the
+  // backend averages: the first hours after a fresh install/reset must not
+  // divide by ~0 (the readout vanished the moment the span hit 0.0).
+  const hoursEff = Math.max((data.days ?? 0) * 24, 1);
+  const avgCostPerHour = cost !== null ? cost / hoursEff : null;
+  const fmtDay = (s?: string | null) =>
+    s
+      ? new Date(s).toLocaleDateString(undefined, {
+          month: 'short', day: 'numeric', year: 'numeric',
+        })
+      : '—';
+  const installDate = fmtDay(data.install_date);
 
   return (
     <div className="bg-card border border-border/50 rounded-xl p-4 flex flex-col">
       <div className="flex items-center gap-2 mb-3">
         <Sigma className="h-4 w-4 text-primary" />
         <h3 className="text-sm font-semibold text-foreground">{t('tot.title')}</h3>
-        <span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
-          <CalendarDays className="h-3 w-3" />
-          {t('tot.since', { date: installDate })}
-          {data.days ? (
-            <span className="font-mono">· {t('tot.days', { n: data.days })}</span>
-          ) : null}
+        <span className="ml-auto flex flex-col items-end gap-1">
+          <span className="flex items-center gap-1 text-xs text-muted-foreground">
+            <CalendarDays className="h-3 w-3" />
+            {t('tot.since', { date: installDate })}
+            {data.days ? (
+              <span className="font-mono">
+                · {data.days < 1
+                  ? t('tot.hours', { n: ((data.days ?? 0) * 24).toFixed(1) })
+                  : t('tot.days', { n: data.days.toFixed(1) })}
+              </span>
+            ) : null}
+          </span>
+          <button
+            onClick={onReset}
+            disabled={resetting}
+            title={t('tot.resetConfirm')}
+            className="flex items-center gap-1 px-1.5 py-0.5 text-[10px] rounded-md border border-border/50 text-muted-foreground hover:text-foreground hover:bg-accent transition-colors disabled:opacity-50"
+          >
+            <RotateCcw className={`h-2.5 w-2.5 ${resetting ? 'animate-spin' : ''}`} />
+            {t('tot.reset')}
+          </button>
         </span>
       </div>
 
@@ -197,20 +256,24 @@ export function TotalsCard() {
 
       <div className="mt-3 pt-3 border-t border-border/40 text-xs">
         <div className="flex items-center gap-2">
-          <Zap className="h-3.5 w-3.5 text-yellow-500 shrink-0" />
-          <span className="text-muted-foreground">{t('tot.energy')}</span>
-          <span className="font-mono text-foreground">
-            {((data.watt_hours ?? 0) / 1000).toFixed(2)} kWh
+          {/* Three-part row: the avg cost/h group is pinned between two
+              flex-1 side groups, so it sits in the exact center of the row. */}
+          <span className="flex items-center gap-2 flex-1">
+            <Zap className="h-3.5 w-3.5 text-yellow-500 shrink-0" />
+            <span className="text-muted-foreground">{t('tot.energy')}</span>
+            <span className="font-mono text-foreground">
+              {((data.watt_hours ?? 0) / 1000).toFixed(2)} kWh
+            </span>
           </span>
           {avgCostPerHour !== null ? (
-            <span className="flex items-center gap-1.5">
+            <span className="flex items-center gap-1.5 shrink-0">
               <span className="text-muted-foreground">{t('tot.avgCostPerHour')}</span>
               <span className="font-mono text-foreground">
                 {currencySymbol(currency)}{avgCostPerHour.toFixed(avgCostPerHour < 0.01 ? 5 : 4)}/h
               </span>
             </span>
           ) : null}
-          <span className="ml-auto flex items-center gap-1.5">
+          <span className="flex items-center gap-1.5 flex-1 justify-end">
             <span className="text-muted-foreground">{t('tot.cost')}</span>
             <span className="font-mono text-foreground">
               {cost !== null ? `${currencySymbol(currency)}${cost.toFixed(cost < 1 ? 4 : 2)}` : '—'}
@@ -223,6 +286,65 @@ export function TotalsCard() {
           </span>
         </div>
       </div>
+      {(data.archives?.length ?? 0) > 0 && (
+        <div className="mt-3 pt-3 border-t border-border/40">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setArchivesOpen((o) => !o)}
+              className="flex items-center gap-1.5 text-[11px] uppercase tracking-wide text-muted-foreground hover:text-foreground transition-colors"
+            >
+              <ChevronDown className={`h-3 w-3 transition-transform ${archivesOpen ? 'rotate-180' : ''}`} />
+              {t('tot.archives', { n: data.archives!.length })}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (!window.confirm(t('tot.clearArchivesConfirm'))) return;
+                fetch(getApiUrl('/api/totals/archives'), { method: 'DELETE' }).then(() => refreshArchives());
+              }}
+              className="ml-auto text-[11px] text-muted-foreground hover:text-red-400 transition-colors"
+              title={t('tot.clearArchivesConfirm')}
+            >
+              {t('tot.clearArchives')}
+            </button>
+          </div>
+          {archivesOpen && (
+            <div className="mt-1.5 space-y-1 max-h-48 overflow-y-auto pr-1">
+              {data.archives!.map((a, i) => (
+                <div
+                  key={i}
+                  className="flex items-center gap-2 text-xs"
+                  title={`${t('tot.input')}: ${fmtTokens(a.input ?? 0)} · ${t('tot.output')}: ${fmtTokens(a.output ?? 0)}`}
+                >
+                  <span className="font-mono text-muted-foreground">
+                    {fmtDay(a.start)} → {fmtDay(a.end)}
+                  </span>
+                  <span className="ml-auto font-mono text-foreground">
+                    {fmtTokens(a.total ?? 0)}
+                  </span>
+                  <span className="font-mono text-muted-foreground">
+                    {(a.wh ?? 0).toFixed(2)} kWh
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!window.confirm(t('tot.deleteArchive', {
+                        range: `${fmtDay(a.start)} → ${fmtDay(a.end)}`,
+                      }))) return;
+                      fetch(getApiUrl(`/api/totals/archives/${i}`), { method: 'DELETE' }).then(() => refreshArchives());
+                    }}
+                    className="p-0.5 text-muted-foreground hover:text-red-400 transition-colors"
+                    title={t('tot.deleteArchiveTitle')}
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

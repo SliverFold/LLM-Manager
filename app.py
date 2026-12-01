@@ -3397,10 +3397,31 @@ def get_totals():
     except ValueError:
         pass
     days = (time.time() - install_ts) / 86400.0 if install_ts else 0.0
+    # A fresh install/reset has a near-zero span: without a floor, the first
+    # hours divide a small total by 0.002 days (240M/day right after a
+    # reset) and the hour-based cost average divides by ~0 and vanishes.
+    # Floor every rate denominator at one full day: the first 24h show "what
+    # we have so far", and the true averages take over after that.
+    day_span = max(days, 1.0)
+    week_span = max(days / 7.0, 1.0 / 7.0)
     tot = state.get('totals', {}) or {}
     input_tokens = int(tot.get('input', 0))
     output_tokens = int(tot.get('output', 0))
     total_tokens = input_tokens + output_tokens
+    # Frozen snapshots of previously reset periods — they never update;
+    # only the live ledger keeps counting.
+    archives = []
+    for a in state.get('archives', []) or []:
+        ai = int(a.get('input', 0))
+        ao = int(a.get('output', 0))
+        archives.append({
+            'start': a.get('start'),
+            'end': a.get('end'),
+            'input': ai,
+            'output': ao,
+            'total': ai + ao,
+            'wh': round(float(a.get('wh', 0.0)), 2),
+        })
     return jsonify({
         'success': True,
         'install_date': state.get('install_date'),
@@ -3408,16 +3429,83 @@ def get_totals():
         'output_tokens': output_tokens,
         'total_tokens': total_tokens,
         'watt_hours': round(float(tot.get('wh', 0.0)), 2),
-        'avg_tokens_per_day': round(total_tokens / days) if days > 0 else 0,
-        'avg_tokens_per_week': round(total_tokens / (days / 7.0)) if days > 0 else 0,
-        'avg_input_per_day': round(input_tokens / days) if days > 0 else 0,
-        'avg_output_per_day': round(output_tokens / days) if days > 0 else 0,
-        'avg_input_per_week': round(input_tokens / (days / 7.0)) if days > 0 else 0,
-        'avg_output_per_week': round(output_tokens / (days / 7.0)) if days > 0 else 0,
-        'days': round(days, 1),
+        'avg_tokens_per_day': round(total_tokens / day_span) if install_ts else 0,
+        'avg_tokens_per_week': round(total_tokens / week_span) if install_ts else 0,
+        'avg_input_per_day': round(input_tokens / day_span) if install_ts else 0,
+        'avg_output_per_day': round(output_tokens / day_span) if install_ts else 0,
+        'avg_input_per_week': round(input_tokens / week_span) if install_ts else 0,
+        'avg_output_per_week': round(output_tokens / week_span) if install_ts else 0,
+        'days': round(days, 3),
         'services_tracked': sorted(state.get('baselines', {}).keys()),
         'last_updated': state.get('last_updated'),
+        'archives': archives,
     })
+
+@app.route('/api/totals/reset', methods=['POST'])
+def reset_totals():
+    """Wipe the cumulative ledger: zero tokens/energy and restart the install
+    date from now, so the per-day/per-week averages count from a clean slate.
+    The per-service baselines are deliberately kept — they are diffing
+    plumbing, and keeping them means nothing generated between the reset and
+    the next poll is lost."""
+    global TOTALS_DIRTY
+    with TOTALS_LOCK:
+        state = _load_totals()
+        # Archive the finished period before wiping it. Frozen snapshot:
+        # archives never update — only the live ledger keeps counting.
+        # Skipped when there is nothing worth keeping (immediate double reset).
+        old = state.get('totals', {}) or {}
+        if int(old.get('input', 0)) or int(old.get('output', 0)) or float(old.get('wh', 0.0)) > 0:
+            state.setdefault('archives', []).append({
+                'start': state.get('install_date'),
+                'end': datetime.now().isoformat(timespec='seconds'),
+                'input': int(old.get('input', 0)),
+                'output': int(old.get('output', 0)),
+                'wh': round(float(old.get('wh', 0.0)), 2),
+            })
+        state['totals'] = {'input': 0, 'output': 0, 'wh': 0.0}
+        state['install_date'] = datetime.now().isoformat(timespec='seconds')
+        # Mark dirty so the flush below actually writes (the accumulators
+        # are the only other thing that sets it).
+        TOTALS_DIRTY = True
+    # Flush OUTSIDE the lock: _totals_flush_now acquires TOTALS_LOCK itself —
+    # calling it from inside the `with` above self-deadlocks the request
+    # thread (threading.Lock is not re-entrant) and wedges every later
+    # ledger request behind it.
+    _totals_flush_now('user reset')
+    return jsonify({'success': True, 'install_date': state['install_date']})
+
+@app.route('/api/totals/archives', methods=['DELETE'])
+def clear_totals_archives():
+    """Delete every archived period. The live ledger is untouched — only the
+    frozen snapshots from earlier resets go away."""
+    global TOTALS_DIRTY
+    with TOTALS_LOCK:
+        state = _load_totals()
+        removed = len(state.get('archives', []) or [])
+        state['archives'] = []
+        # Mark dirty so the flush below actually writes.
+        TOTALS_DIRTY = True
+    # Flush OUTSIDE the lock — _totals_flush_now acquires TOTALS_LOCK itself.
+    _totals_flush_now('archives cleared')
+    return jsonify({'success': True, 'removed': removed})
+
+@app.route('/api/totals/archives/<int:index>', methods=['DELETE'])
+def delete_totals_archive(index):
+    """Delete one archived period by index (0 = oldest). Out-of-range
+    indexes are rejected so a stale click (the list shrank after another
+    delete) can never remove the wrong row."""
+    global TOTALS_DIRTY
+    with TOTALS_LOCK:
+        state = _load_totals()
+        archives = state.get('archives', []) or []
+        if not (0 <= index < len(archives)):
+            return jsonify({'success': False, 'error': 'archive not found'})
+        archives.pop(index)
+        state['archives'] = archives
+        TOTALS_DIRTY = True
+    _totals_flush_now('archive deleted')
+    return jsonify({'success': True})
 
 # ---------------------------------------------------------------------------
 # Dashboard settings (config/dashboard-settings.json): browser-independent
