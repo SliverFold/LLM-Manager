@@ -2297,14 +2297,20 @@ def _vllm_metrics_payload(service_key, auth_key=None):
         # radiance: cache-hit tokens seen at lookups not yet matched by a
         # completion (see the pending_cached logic below)
         'pending_cached': 0.0,
-        # baseline counters for the cumulative prefill avg (rebuilt on engine
-        # restart — see the pf_base logic below)
+        # baseline counters for restart detection (see the pf_base logic
+        # below)
         'pf_base': None,
+        # paired cumulative prefill totals: Σ completion fresh tokens /
+        # Σ their TTFT (fed per-poll, see the p_delta > 0 block below)
+        'pf_fresh_cum': 0.0,
+        'pf_ttft_cum': 0.0,
     })
     state.setdefault('prefill_win', deque(maxlen=500))
     state.setdefault('prefill_avg_last', None)
     state.setdefault('pending_cached', 0.0)
     state.setdefault('pf_base', None)
+    state.setdefault('pf_fresh_cum', 0.0)
+    state.setdefault('pf_ttft_cum', 0.0)
 
     # Live rates from consecutive polls + rolling windows for hi/lo
     now = time.time()
@@ -2330,13 +2336,21 @@ def _vllm_metrics_payload(service_key, auth_key=None):
             state['pending_cached'] = state.get('pending_cached', 0.0) + c_delta
         pending = state.get('pending_cached', 0.0)
         fresh_delta = max(0.0, p_delta - pending) if p_delta > 0 else 0.0
-        if p_delta > 0:
-            state['pending_cached'] = max(0.0, pending - p_delta)
         # Clamped: a counter reset between polls (engine restart) would
         # otherwise inject a huge negative sample into the rolling window.
         live_rate = max(0.0, (gen - prev['gen']) / dt)
         ttft_delta = ttft_sum_now - prev.get('ttft_sum', 0)
         live_prefill = max(0.0, fresh_delta / dt)
+        if p_delta > 0:
+            state['pending_cached'] = max(0.0, pending - p_delta)
+            # Paired cumulative prefill totals: each completion's OWN fresh
+            # tokens paired with its OWN TTFT (pending_cached already defers
+            # the request's cache lookup until its completion lands). Feeds
+            # the stable prefill average below — the raw counter diff can't
+            # be used for it with prefix caching (in-flight lookups skew it).
+            state['pf_fresh_cum'] = state.get('pf_fresh_cum', 0.0) + fresh_delta
+            if ttft_delta >= 0:
+                state['pf_ttft_cum'] = state.get('pf_ttft_cum', 0.0) + ttft_delta
         # Rolling prefill average: fresh prompt tokens / TTFT seconds over
         # the last 10 minutes of polls. Negative deltas (engine restart,
         # unmatched lookups) are dropped, so the average can never go
@@ -2358,29 +2372,35 @@ def _vllm_metrics_payload(service_key, auth_key=None):
     # dropped from the window) or inflated by another request's cached
     # tokens (the sample spikes to 10-20K tok/s). The window's token-
     # weighted ratio then shifts on nearly every poll — the "jumping"
-    # avg. Prefer the CUMULATIVE ratio from the engine's own counters
-    # instead (like the stable avg-generation above): fresh prompt
-    # tokens / pure prefill time since service start. The lookup vs
-    # completion counter offset only ever skews it by the in-flight
-    # requests' cached tokens (a few % here, self-correcting), and the
-    # queue time is subtracted so waiting isn't counted as prefill.
-    queue_sum = (data.get('vllm:request_queue_time_seconds') or {}).get('sum') or 0
+    # avg. So prefer a CUMULATIVE ratio once it has mass. NOTE: that must
+    # be the PAIRED cumulative (pf_fresh_cum / pf_ttft_cum, fed above) —
+    # NOT a raw counter diff. Radiance records the prefix-cache LOOKUP at
+    # request start but the prompt tokens only at completion, so the raw
+    # (Δprompt − Δcached)/ΔTTFT dips for the whole generation of every
+    # cached turn (its fresh total is short by the turn's cached tokens,
+    # ~30% on a 150K-prompt/95%-cached turn: 2420 → 1677 tok/s), then
+    # jumps back at completion. Pairing each completion with its own
+    # lookup keeps it stable; queue time stays out because per-poll
+    # ttft_delta is the pure prefill time.
     base = state.get('pf_base')
     if base is None:
-        base = {'prompt': prompt, 'cached': cached, 'ttft': ttft_sum_now, 'queue': queue_sum}
-        state['pf_base'] = base
+        state['pf_base'] = {'prompt': prompt, 'cached': cached, 'ttft': ttft_sum_now}
     elif (prompt < base['prompt'] or cached < base['cached']
-          or ttft_sum_now < base['ttft'] or queue_sum < base['queue']):
+          or ttft_sum_now < base['ttft']):
         # A counter went backwards: the engine restarted and reset its
-        # histograms — re-baseline so the ratio doesn't jump.
-        base = {'prompt': prompt, 'cached': cached, 'ttft': ttft_sum_now, 'queue': queue_sum}
-        state['pf_base'] = base
-    fresh_total = max(0.0, (prompt - base['prompt']) - (cached - base['cached']))
-    prefill_time = (ttft_sum_now - queue_sum) - (base['ttft'] - base['queue'])
+        # histograms — re-baseline, zero the paired cumulative, and flush
+        # the pending buffer (old lookups can never pair with a new
+        # engine's completions).
+        state['pf_base'] = {'prompt': prompt, 'cached': cached, 'ttft': ttft_sum_now}
+        state['pf_fresh_cum'] = 0.0
+        state['pf_ttft_cum'] = 0.0
+        state['pending_cached'] = 0.0
+    pf_ttft_cum = state.get('pf_ttft_cum', 0.0)
+    pf_fresh_cum = state.get('pf_fresh_cum', 0.0)
     # Only trust the cumulative once it has meaningful mass; right after a
     # (re)start the rolling window is the better (noisier) estimate.
-    if prefill_time > 30 and fresh_total > 10000:
-        prefill_avg = fresh_total / prefill_time
+    if pf_ttft_cum > 30 and pf_fresh_cum > 10000:
+        prefill_avg = pf_fresh_cum / pf_ttft_cum
     # Radiance batch-updates its token counters at request completion, so the
     # counter-delta rates above read 0 mid-generation, then spike to thousands
     # of tok/s right after each request ends (and fresh_prompt deltas can go
@@ -3186,13 +3206,13 @@ def _totals_poll_once():
             continue
     return n
 
-TOTALS_POLL_INTERVAL = 300  # seconds
+TOTALS_POLL_INTERVAL = 30  # seconds
 
 def _totals_background_poller():
     """Keep the ledger accumulating while the dashboard is closed. The
     throughput cards only poll the SELECTED service, and an engine (re)start
     between polls wipes its counters — sampling every running service every
-    5 minutes caps the uncountable window at about one interval. First pass
+    30 seconds caps the uncountable window at about one interval. First pass
     runs immediately, so a backend restart banks the catch-up delta right
     away. Daemon thread: dies with the backend process."""
     print(f'totals poller: sampling running services every {TOTALS_POLL_INTERVAL}s', flush=True)
