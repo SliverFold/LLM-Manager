@@ -18,10 +18,21 @@ interface SystemSidebarProps {
   loading: boolean;
   gpus: GPUInfo[] | undefined;
   gpusLoading: boolean;
-  services?: Record<string, { name: string; port: number; status: string; model?: string }>;
+  services?: Record<string, { name: string; port: number; status: string; model?: string; loader?: string }>;
   pollSeconds?: number;
   onPollSecondsChange?: (n: number) => void;
 }
+
+// Loader key → display name for the Model chats list (top line of each card).
+const LOADER_LABELS: Record<string, string> = {
+  vllm: 'vLLM',
+  paiton: 'Paiton',
+  radiance: 'Radiance',
+  strata: 'Strata',
+  lmstudio: 'LM Studio',
+  llama_cpp: 'llama.cpp',
+  ollama: 'Ollama',
+};
 
 export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services, pollSeconds, onPollSecondsChange }: SystemSidebarProps) {
   const { t } = useLang();
@@ -211,10 +222,10 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
                 key={key}
                 onClick={() => openModelChat(key)}
                 className="w-full flex items-center justify-between gap-2 rounded-lg border border-sidebar-border bg-sidebar-accent/50 px-3 py-1.5 text-xs font-medium text-sidebar-foreground hover:bg-sidebar-accent transition-colors"
-                title={`Open a chat with ${svc.name} in a new tab`}
+                title={svc.model ? `${svc.model} — open a chat in a new tab` : `Open a chat with ${svc.name} in a new tab`}
               >
                 <span className="flex-1 min-w-0">
-                  <span className="block truncate">{svc.name}</span>
+                  <span className="block truncate">{LOADER_LABELS[svc.loader || ''] || svc.loader || svc.name}</span>
                   {svc.model && (
                     <span className="block truncate text-[10px] text-muted-foreground font-mono">
                       {svc.model}
