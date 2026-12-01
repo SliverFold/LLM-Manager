@@ -217,7 +217,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   const [paitonUpdating, setPaitonUpdating] = useState(false);
   // Strata model download (the card's model selector + Install button):
   // catalog from /api/installer/strata/models, selected model, download state.
-  interface StrataModel { name: string; family: string; model: string; size: string; bits: string; service: boolean }
+  interface StrataModel { name: string; family: string; model: string; size: string; bits: string; service: boolean; local?: { on_disk: boolean; bytes_gb: number; verified: boolean } }
   const [strataModels, setStrataModels] = useState<StrataModel[]>([]);
   const [strataModel, setStrataModel] = useState('');
   const [strataDownloading, setStrataDownloading] = useState(false);
@@ -1748,7 +1748,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                 >
                   {strataModels.map((m) => (
                     <option key={m.name} value={m.name}>
-                      {m.name} — {m.bits} · {m.size}{m.service ? ` (${t('inst.strataHasService')})` : ''}
+                      {m.name} — {m.bits} · {m.size}{m.service ? ` (${t('inst.strataHasService')})` : ''}{m.local?.on_disk ? ` ✓ ${t('inst.strataOnDisk')} ${m.local.bytes_gb} GB` : ''}
                     </option>
                   ))}
                 </select>

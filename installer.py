@@ -763,6 +763,71 @@ def detect_strata():
     return out
 
 
+def detect_strata_local_models():
+    """Models the Strata app has already downloaded into its default data dir
+    (~/Documents/Strata/Models). The manager's download flow only ever inspects
+    Docker volumes, so without this the UI would offer to re-download a model
+    that is already on the box.
+
+    The file layout comes from the app's own gguf_fingerprints.json
+    (family/model -> files under models/ + expected sizes), so the check always
+    matches the installed Strata build. Returns a map keyed by 'family/model':
+    {'on_disk': True, 'bytes_gb': float, 'verified': bool (sha .done markers)}."""
+    out = {}
+    home = Path.home()
+    # App data dir: app-settings.json points at it; default is ~/Documents/Strata.
+    base = home / 'Documents' / 'Strata'
+    try:
+        settings = json.loads((home / '.local' / 'share' / 'strata' / 'app-settings.json').read_text())
+        dd = (settings or {}).get('data_dir')
+        if dd:
+            base = Path(dd).expanduser()
+    except Exception:
+        pass
+    # The app writes 'Models' (some builds a lowercase 'models' symlink).
+    models_dir = None
+    for cand in (base / 'Models', base / 'models'):
+        if cand.is_dir():
+            models_dir = cand
+            break
+    if not models_dir:
+        return out
+    # Fingerprint from the newest installed CLI build (versioned components).
+    tdir = home / '.local' / 'share' / 'strata' / 'terminal'
+    fp_path = None
+    if tdir.is_dir():
+        cands = sorted(tdir.glob('*/data/gguf_fingerprints.json'), reverse=True)
+        if cands:
+            fp_path = cands[0]
+    if not fp_path:
+        return out
+    try:
+        maps = json.loads(fp_path.read_text())
+    except Exception:
+        return out
+    for key, info in (maps or {}).items():
+        files = (info or {}).get('files')
+        if not files:
+            continue
+        total, complete = 0, True
+        for rel in files:
+            p = models_dir / rel
+            if not p.exists():
+                complete = False
+                break
+            total += p.stat().st_size
+        if not complete:
+            continue
+        # The app appends <file>.done with a sha256 once each file is verified.
+        verified = all(Path(str(models_dir / rel) + '.done').exists() for rel in files)
+        out[key] = {
+            'on_disk': True,
+            'bytes_gb': round(total / 1e9, 1),
+            'verified': verified,
+        }
+    return out
+
+
 def detect_radiance():
     """Radiance: Docker image present? containers?"""
     out = {'installed': False, 'image': None, 'version': None, 'detail': '', 'containers': [], 'installed_at': None}

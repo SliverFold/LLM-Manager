@@ -4230,6 +4230,7 @@ def strata_models():
     already exists (its volume may already hold the download)."""
     from loaders.strata import STRATA_MODELS
     from loaders.base import make_service_key
+    local = installer.detect_strata_local_models()
     models = []
     for name, cfg in STRATA_MODELS.items():
         key = make_service_key('strata', name)
@@ -4241,6 +4242,7 @@ def strata_models():
             'bits': cfg.get('bits', ''),
             'repo': cfg.get('repo', ''),
             'service': key in SERVICES,
+            'local': local.get(f"{cfg['family']}/{cfg['model']}", {'on_disk': False}),
         })
     return jsonify({'success': True, 'models': models})
 
