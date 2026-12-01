@@ -109,6 +109,25 @@ interface InstallerStatus {
 // chevron) is always visible and clickable; clicking it toggles the full
 // content. Collapsed cards show only the minimal "installed / not installed"
 // status so the section stays clean.
+interface HpProfile {
+  id: string;
+  live: boolean;
+  size: number;
+  sessions: number;
+}
+
+interface HpStatus {
+  profiles: HpProfile[];
+  live_count: number;
+  orphan_count: number;
+}
+
+function fmtHpSize(bytes: number): string {
+  if (bytes >= 1048576) return (bytes / 1048576).toFixed(1) + ' MB';
+  if (bytes >= 1024) return (bytes / 1024).toFixed(0) + ' KB';
+  return bytes + ' B';
+}
+
 function CollapsibleCard({
   icon,
   title,
@@ -241,6 +260,10 @@ export function InstallerSection() {
   const [removeWorkspace, setRemoveWorkspace] = useState(false);
   const [vccProfile, setVccProfile] = useState('');
   const [vccToggling, setVccToggling] = useState<null | 'vcc' | 'compressor'>(null);
+  const [hpData, setHpData] = useState<HpStatus | null>(null);
+  const [hpChecking, setHpChecking] = useState(false);
+  const [hpRemoving, setHpRemoving] = useState('');
+  const [hpConfirm, setHpConfirm] = useState(false);
   // "Connect to a model" for the model tools (codex/aider): the manager's
   // services (for the select), the selected service, and which tool is
   // being connected right now.
@@ -447,6 +470,63 @@ export function InstallerSection() {
     },
     [vccProfile, t]
   );
+
+  // Hermes profiles: scan for orphans (profile dirs with no live service
+  // card) and remove them — the fresh-install case the card-removal path
+  // never sees.
+  const checkProfiles = useCallback(async () => {
+    setHpChecking(true);
+    setHpConfirm(false);
+    try {
+      const res = await fetch(getApiUrl('/api/hermes/profiles'));
+      const d: HpStatus = await res.json();
+      if (d && Array.isArray(d.profiles)) setHpData(d);
+    } catch (e: any) {
+      toast.error(t('inst.startFailed', { msg: e?.message || String(e) }));
+    } finally {
+      setHpChecking(false);
+    }
+  }, [t]);
+
+  const removeHermesProfile = useCallback(async (id: string) => {
+    setHpRemoving(id);
+    let ok = true;
+    try {
+      const res = await fetch(getApiUrl('/api/hermes/profiles/remove'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profile: id }),
+      });
+      const d: { success: boolean; message?: string } = await res.json();
+      if (!d.success) {
+        ok = false;
+        toast.error(d.message || 'remove failed');
+      }
+    } catch (e: any) {
+      ok = false;
+      toast.error(t('inst.startFailed', { msg: e?.message || String(e) }));
+    }
+    setHpRemoving('');
+    if (ok) checkProfiles();
+    return ok;
+  }, [checkProfiles, t]);
+
+  const removeAllOrphans = useCallback(async () => {
+    if (!hpData) return;
+    // Two-step: first click arms (5s window), second click removes.
+    if (!hpConfirm) {
+      setHpConfirm(true);
+      setTimeout(() => setHpConfirm(false), 5000);
+      return;
+    }
+    setHpConfirm(false);
+    const orphans = hpData.profiles.filter((p) => !p.live);
+    let failed = 0;
+    for (const p of orphans) {
+      if (!(await removeHermesProfile(p.id))) failed++;
+    }
+    if (failed > 0) toast.error(`${failed}/${orphans.length} failed`);
+  }, [hpConfirm, hpData, removeHermesProfile]);
 
   const startUninstall = useCallback(
     async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider') => {
@@ -1970,6 +2050,86 @@ export function InstallerSection() {
                 </div>
                 {t('inst.vccAfterInstall')}
               </div>
+            )}
+          </CollapsibleCard>
+
+          {/* Hermes profiles — orphan cleanup. Each service card owns a
+              profile; a fresh install wipes the card list without touching
+              the profiles, so this finds + removes the ones left behind. */}
+          <CollapsibleCard
+            icon={<Bot className="h-4 w-4 text-primary" />}
+            title={t('inst.hpTitle')}
+            headerRight={null}
+            statusBadges={
+              hpData ? (
+                <span className="flex items-center gap-1.5">
+                  <Badge variant="outline">{hpData.profiles.length} {t('inst.hpProfiles')}</Badge>
+                  {hpData.orphan_count > 0 ? (
+                    <Badge className="bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                      <AlertCircle className="mr-1 h-3 w-3" />
+                      {hpData.orphan_count} {t('inst.hpOrphaned')}
+                    </Badge>
+                  ) : (
+                    <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                      <CheckCircle2 className="mr-1 h-3 w-3" />
+                      {t('inst.hpClean')}
+                    </Badge>
+                  )}
+                </span>
+              ) : (
+                <Badge variant="outline">{t('inst.hpUnscanned')}</Badge>
+              )
+            }
+            expanded={expanded.has('hermesProfiles')}
+            onToggle={() => toggleCard('hermesProfiles')}
+          >
+            <CardDescription>{t('inst.hpDesc')}</CardDescription>
+
+            <div className="flex flex-wrap items-center gap-2 mt-3">
+              <Button onClick={checkProfiles} disabled={hpChecking || hpRemoving !== ''} className="h-7 text-xs">
+                <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${hpChecking ? 'animate-spin' : ''}`} />
+                {t('inst.hpCheck')}
+              </Button>
+              {hpData && hpData.orphan_count > 0 && (
+                <Button
+                  onClick={removeAllOrphans}
+                  disabled={hpRemoving !== ''}
+                  variant="destructive"
+                  className={`h-7 text-xs ${hpConfirm ? 'ring-2 ring-red-500/60' : ''}`}
+                >
+                  <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                  {hpConfirm ? t('inst.hpConfirm') : `${t('inst.hpRemoveAll')} (${hpData.orphan_count})`}
+                </Button>
+              )}
+            </div>
+
+            {hpData && hpData.profiles.length > 0 && (
+              <p className="mt-3 text-xs text-muted-foreground">
+                {hpData.live_count} {t('inst.hpLive')} · {hpData.orphan_count} {t('inst.hpOrphaned')}
+              </p>
+            )}
+
+            {hpData && hpData.orphan_count > 0 && (
+              <ul className="mt-2 space-y-1">
+                {hpData.profiles.filter((p) => !p.live).map((p) => (
+                  <li key={p.id} className="flex items-center justify-between gap-2 rounded-md border border-amber-500/20 bg-amber-500/5 px-2 py-1.5 text-xs">
+                    <div className="flex min-w-0 flex-1 items-baseline gap-2">
+                      <span className="min-w-0 truncate font-mono">{p.id}</span>
+                      <span className="shrink-0 whitespace-nowrap text-muted-foreground">
+                        {fmtHpSize(p.size)} · {p.sessions} {t('inst.hpSessions')}
+                      </span>
+                    </div>
+                    <Button
+                      onClick={() => removeHermesProfile(p.id)}
+                      disabled={hpRemoving !== ''}
+                      variant="ghost"
+                      className="h-6 w-7 shrink-0 px-0 text-red-400 hover:bg-red-500/10 hover:text-red-500"
+                    >
+                      {hpRemoving === p.id ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
             )}
           </CollapsibleCard>
 

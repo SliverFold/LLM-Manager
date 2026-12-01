@@ -1092,6 +1092,56 @@ def detect_vcc_profiles():
     return out
 
 
+def _profile_size_bytes(d):
+    """Recursive byte size of a directory tree (lstat: no symlink follow)."""
+    total = 0
+    for root, _dirs, files in os.walk(d):
+        for f in files:
+            try:
+                total += os.lstat(os.path.join(root, f)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def _profile_session_count(d):
+    """Session count from a profile's state.db (0 if absent/unreadable)."""
+    import sqlite3
+    db = d / 'state.db'
+    if not db.exists():
+        return 0
+    try:
+        conn = sqlite3.connect(f'file:{db}?mode=ro', uri=True)
+        try:
+            n = conn.execute('SELECT COUNT(*) FROM sessions').fetchone()[0]
+        finally:
+            conn.close()
+        return int(n or 0)
+    except Exception:
+        return 0
+
+
+def detect_orphan_profiles(live_names):
+    """Every Hermes profile under ~/.hermes/profiles with size, session
+    count, and whether a live manager service card maps to it
+    (live_names from _hermes_profile_for_service). A profile with no
+    matching card is an orphan — e.g. left behind when a card was removed
+    before the manager learned to clean up, or from a pre-reinstall
+    install whose service list a fresh install wiped."""
+    pdir = Path.home() / '.hermes' / 'profiles'
+    out = []
+    if pdir.is_dir():
+        for d in sorted(pdir.iterdir()):
+            if d.is_dir() and not d.name.startswith('.'):
+                out.append({
+                    'id': d.name,
+                    'live': d.name in live_names,
+                    'size': _profile_size_bytes(d),
+                    'sessions': _profile_session_count(d),
+                })
+    return out
+
+
 def set_vcc_engine(engine, profile=''):
     """Set context.engine (vcc | compressor) on a profile. Synchronous —
     a single fast CLI call. HERMES_HOME is pinned to the profile so the

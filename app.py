@@ -4100,6 +4100,53 @@ def set_vcc_engine_endpoint():
     return jsonify({'success': True, 'engine': engine})
 
 
+@app.route('/api/hermes/profiles', methods=['GET'])
+def hermes_profiles():
+    """All Hermes profiles with size, session count, and whether a live
+    service card still maps to it. Orphans = profile dirs left behind by
+    removed cards / pre-reinstall installs (a fresh install wipes the
+    service list but never the profiles)."""
+    live = set()
+    for k, s in list(SERVICES.items()):
+        try:
+            p = _hermes_profile_for_service(k, s)
+        except Exception:
+            p = ''
+        if p:
+            live.add(p)
+    profiles = installer.detect_orphan_profiles(live)
+    return jsonify({
+        'profiles': profiles,
+        'live_count': sum(1 for p in profiles if p['live']),
+        'orphan_count': sum(1 for p in profiles if not p['live']),
+    })
+
+
+@app.route('/api/hermes/profiles/remove', methods=['POST'])
+def hermes_profiles_remove():
+    """Delete one profile via the hermes CLI (also purges its
+    session/routing identity — same call the card-removal path makes).
+    Guards: never 'default' (that's the root profile, not in profiles/),
+    reject path tricks, and the directory must exist under profiles/."""
+    body = request.get_json(silent=True) or {}
+    name = (body.get('profile') or '').strip()
+    if not name or name == 'default' or '/' in name or '\\' in name or name.startswith('.') or '..' in name:
+        return jsonify({'success': False, 'message': 'invalid profile name'}), 400
+    home = Path.home() / '.hermes' / 'profiles' / name
+    if not home.is_dir():
+        return jsonify({'success': False, 'message': 'profile not found'}), 404
+    env = _hermes_env()
+    env['HERMES_HOME'] = str(Path.home() / '.hermes')  # pin: profiles live under the root home
+    try:
+        subprocess.run(['hermes', 'profile', 'delete', name, '-y'],
+                       capture_output=True, text=True, timeout=60, env=env)
+    except Exception as e:
+        return jsonify({'success': False, 'message': f'delete failed: {e}'}), 500
+    if home.is_dir():
+        return jsonify({'success': False, 'message': f'profile {name} still on disk after delete'}), 500
+    return jsonify({'success': True, 'message': f'Profile {name} removed'})
+
+
 @app.route('/api/model-tools/<tool>/connect', methods=['POST'])
 def connect_model_tool(tool):
     """Point a model tool's (codex/aider) config at a manager service.
