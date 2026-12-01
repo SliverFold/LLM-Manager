@@ -3984,6 +3984,8 @@ def get_installer_status():
         'paiton': installer.detect_paiton(venv),
         'qwen': installer.detect_qwen(venv),
         'qwen_tools': installer.detect_qwen(tools_venv),
+        'codex': installer.detect_codex(),
+        'aider': installer.detect_aider(),
         'paiton_docker': installer.detect_paiton_docker(),
         'strata': installer.detect_strata(),
         'radiance': installer.detect_radiance(),
@@ -4046,6 +4048,40 @@ def install_qwen_tools():
         return jsonify({'success': False, 'message': err}), 400
     return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
 
+@app.route('/api/installer/codex', methods=['POST'])
+def install_codex_cli():
+    """Start a Codex CLI install job (npm, machine-wide)."""
+    body = request.get_json(silent=True) or {}
+    job_id, err = installer.start_job('codex', body)
+    if err:
+        return jsonify({'success': False, 'message': err}), 400
+    return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
+
+@app.route('/api/installer/aider', methods=['POST'])
+def install_aider_cli():
+    """Start an Aider install job (dedicated venv + PATH symlink)."""
+    body = request.get_json(silent=True) or {}
+    job_id, err = installer.start_job('aider', body)
+    if err:
+        return jsonify({'success': False, 'message': err}), 400
+    return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
+
+@app.route('/api/model-tools/<tool>/connect', methods=['POST'])
+def connect_model_tool(tool):
+    """Point a model tool's (codex/aider) config at a manager service.
+    Body: {service_key}. Rewrites only the managed marker block in the
+    tool's config file; the rest of the file is preserved. Open a new
+    terminal afterwards (Codex picks up the API key export then)."""
+    body = request.get_json(silent=True) or {}
+    service_key = body.get('service_key')
+    service = SERVICES.get(service_key)
+    if not service:
+        return jsonify({'success': False, 'message': f'unknown service: {service_key}'}), 400
+    res = installer.connect_model_tool(tool, service, service_key)
+    if not res.get('success'):
+        return jsonify(res), 400
+    return jsonify(res)
+
 @app.route('/api/installer/update', methods=['POST'])
 def update_tool():
     """Start an update job — re-runs the idempotent install script in place.
@@ -4059,8 +4095,8 @@ def update_tool():
     """
     body = request.get_json(silent=True) or {}
     kind = body.get('kind')
-    if kind not in ('vllm', 'hermes', 'comfyui', 'lmstudio', 'openviking', 'strata', 'qwen'):
-        return jsonify({'success': False, 'message': 'kind must be vllm, hermes, comfyui, lmstudio, openviking, strata, or qwen'}), 400
+    if kind not in ('vllm', 'hermes', 'comfyui', 'lmstudio', 'openviking', 'strata', 'qwen', 'codex', 'aider'):
+        return jsonify({'success': False, 'message': 'kind must be vllm, hermes, comfyui, lmstudio, openviking, strata, qwen, codex, or aider'}), 400
     job_id, err = installer.start_update_job(kind, body)
     if err:
         return jsonify({'success': False, 'message': err}), 400
@@ -4305,8 +4341,8 @@ def uninstall():
     """
     body = request.get_json(silent=True) or {}
     kind = body.get('kind')
-    if kind not in ('vllm', 'hermes', 'comfyui', 'lmstudio', 'openviking', 'strata', 'qwen'):
-        return jsonify({'success': False, 'message': 'kind must be vllm, hermes, comfyui, lmstudio, openviking, strata, or qwen'}), 400
+    if kind not in ('vllm', 'hermes', 'comfyui', 'lmstudio', 'openviking', 'strata', 'qwen', 'codex', 'aider'):
+        return jsonify({'success': False, 'message': 'kind must be vllm, hermes, comfyui, lmstudio, openviking, strata, qwen, codex, or aider'}), 400
     job_id, err = installer.start_uninstall_job(kind, body)
     if err:
         return jsonify({'success': False, 'message': err}), 400

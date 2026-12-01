@@ -24,7 +24,7 @@ interface TotalsData {
 function fmtTokens(n: number): string {
   if (!n) return '0';
   if (n < 10_000) return n.toLocaleString();
-  return new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 2 }).format(n);
+  return new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 3 }).format(n);
 }
 
 // Cumulative generation since the manager's first run on this host: total /

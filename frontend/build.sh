@@ -15,6 +15,9 @@ echo "==> next build"
 npx next build
 
 echo "==> copying static assets into the standalone tree"
+# rm first: `cp -r` into an existing dir nests inside it instead of replacing
+# (a nested/out-of-sync static dir = the white-screen bug, see README)
+rm -rf .next/standalone/.next/static .next/standalone/public
 mkdir -p .next/standalone/.next
 cp -r .next/static .next/standalone/.next/static
 if [ -d public ]; then
@@ -22,9 +25,37 @@ if [ -d public ]; then
 fi
 
 echo "==> restarting frontend service"
-systemctl --user restart vllm-manager-frontend.service
+if systemctl --user cat vllm-manager-frontend.service >/dev/null 2>&1; then
+  systemctl --user restart vllm-manager-frontend.service
+  sleep 4
 
-sleep 4
-code=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:3000/")
-echo "==> frontend HTTP $code"
-[ "$code" = "200" ] && echo "OK" || echo "FAILED (expected 200)"
+  code=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:3000/" || true)
+  echo "==> frontend HTTP $code"
+  if [ "$code" != "200" ]; then
+    echo "FAILED (expected 200, got ${code:-000})"
+    exit 1
+  fi
+
+  # White-screen detector: a page that answers 200 but 404s on its own JS/CSS
+  # renders as a blank page with bare buttons + text. Fail loudly instead of
+  # printing OK for it.
+  page=$(curl -s "http://127.0.0.1:3000/" || true)
+  bad=0
+  for chunk in $(printf '%s' "$page" | grep -oE '/_next/static/[^"]+\.(js|css)' | sort -u | head -25 || true); do
+    c=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:3000${chunk}" || true)
+    if [ "$c" != "200" ]; then
+      bad=$((bad + 1))
+      echo "  missing asset: ${c:-000} ${chunk}"
+    fi
+  done
+  if [ "$bad" -gt 0 ]; then
+    echo "FAILED: ${bad} asset(s) not loading — this is the white-screen state (stale/misplaced static; see README 'white screen')"
+    exit 1
+  fi
+
+  echo "==> frontend HTTP 200, all assets OK"
+  echo "OK"
+else
+  echo "==> no frontend unit installed yet — nothing to restart (setup.sh starts it in step 4/4)"
+  echo "OK"
+fi

@@ -220,9 +220,26 @@ extra integration (model scanning, chat, etc.).
 
 ## Troubleshooting
 
-**The page is a white screen or looks unstyled.**
-The frontend build didn't finish copying its assets. Run
-`cd frontend && bash build.sh` and reload.
+**The page is a white screen or looks unstyled (bare buttons and text, no styling).**
+The HTML loads, but its JavaScript/CSS chunks 404 — the standalone tree's
+`static/` is missing or out of sync with the running `server.js` (a bare
+`npx next build` without the asset copy, or the service running an older
+build than the tree on disk). Check it in one line:
+
+```
+CH=$(curl -s http://127.0.0.1:3000/ | grep -oE '/_next/static/[^"]+\.js' | head -1)
+curl -s -o /dev/null -w '%{http_code}\n' "http://127.0.0.1:3000$CH"   # 404 = white screen
+```
+
+Fix — reset the copied assets and rebuild (this also restarts the service):
+
+```
+rm -rf frontend/.next/standalone/.next/static frontend/.next/standalone/public
+cd frontend && bash build.sh
+```
+
+`build.sh` now verifies that the served page's assets actually load and fails
+loudly (non-zero exit) if it would have produced a white screen.
 
 **GPU details don't show up.**
 Make sure `rocm-smi` (AMD) or `nvidia-smi` (NVIDIA) works from your terminal

@@ -16,10 +16,8 @@ fi
 echo "[2/4] Frontend build (Next.js standalone)"
 cd frontend
 npm install
+# build.sh = the build AND the static/public copy into the standalone tree
 npm run build
-# Next.js standalone does NOT copy static/public into the bundle — do it ourselves
-cp -rf .next/static .next/standalone/.next/static
-cp -rf public .next/standalone/public
 cd "$REPO"
 
 echo "[3/4] systemd user units"

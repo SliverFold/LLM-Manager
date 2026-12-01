@@ -50,8 +50,10 @@ interface InstallerStatus {
     containers: { name: string; running: boolean; status: string }[];
     installed_at?: string | null;
   };
-  qwen: { installed: boolean; agent: boolean; code: boolean; version?: string | null; installed_at?: string | null; detail: string };
-  qwen_tools: { installed: boolean; agent: boolean; code: boolean; version?: string | null; installed_at?: string | null; detail: string };
+  qwen: { installed: boolean; agent: boolean; code: boolean; version?: string | null; installed_at?: string | null; detail: string; connected_to?: string | null };
+  qwen_tools: { installed: boolean; agent: boolean; code: boolean; version?: string | null; installed_at?: string | null; detail: string; connected_to?: string | null };
+  codex: { installed: boolean; version: string | null; detail: string; connected_to: string | null };
+  aider: { installed: boolean; version: string | null; detail: string; connected_to: string | null };
   hermes: {
     installed: boolean;
     version: string | null;
@@ -142,7 +144,7 @@ export function InstallerSection() {
   const [channel, setChannel] = useState<'nightly' | 'stable'>('nightly');
   const [comfyDir, setComfyDir] = useState('~/ComfyUI-plain');
   const [qwenVenv, setQwenVenv] = useState('~/qwen-tools-venv');
-  const [installing, setInstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'qwen'>(null);
+  const [installing, setInstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'qwen' | 'codex' | 'aider'>(null);
   const [paitonInstalling, setPaitonInstalling] = useState(false);
   const [paitonDownloading, setPaitonDownloading] = useState(false);
   const [paitonModel, setPaitonModel] = useState('qwen38');
@@ -212,8 +214,8 @@ export function InstallerSection() {
   const [lmstudioModel, setLmstudioModel] = useState('');
   const [vllmModelDownloading, setVllmModelDownloading] = useState(false);
   const [lmstudioModelDownloading, setLmstudioModelDownloading] = useState(false);
-  const [uninstalling, setUninstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'strata' | 'radiance' | 'qwen'>(null);
-  const [updating, setUpdating] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'strata' | 'qwen'>(null);
+  const [uninstalling, setUninstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider'>(null);
+  const [updating, setUpdating] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'strata' | 'qwen' | 'codex' | 'aider'>(null);
   const [radianceInstalling, setRadianceInstalling] = useState(false);
   const [radianceUpdating, setRadianceUpdating] = useState(false);
   const [radianceDownloading, setRadianceDownloading] = useState(false);
@@ -222,6 +224,30 @@ export function InstallerSection() {
   const [removeVenv, setRemoveVenv] = useState(false);
   const [removeCheckout, setRemoveCheckout] = useState(false);
   const [removeWorkspace, setRemoveWorkspace] = useState(false);
+  // "Connect to a model" for the model tools (codex/aider): the manager's
+  // services (for the select), the selected service, and which tool is
+  // being connected right now.
+  const [svcOptions, setSvcOptions] = useState<{ key: string; name: string; running: boolean }[]>([]);
+  const [connectService, setConnectService] = useState('');
+  const [connecting, setConnecting] = useState<null | 'codex' | 'aider' | 'qwen'>(null);
+  useEffect(() => {
+    fetch(getApiUrl('/api/services'))
+      .then((r) => r.json())
+      .then((d) => {
+        const list = Object.entries(d || {}).map(([key, s]: [string, any]) => ({
+          key,
+          name: s.name || s.model || key,
+          running: s.status === 'running',
+        }));
+        setSvcOptions(list);
+        // Default to the running service (that's the "active model").
+        setConnectService((cur) => {
+          if (cur) return cur;
+          return list.find((s) => s.running)?.key || list[0]?.key || '';
+        });
+      })
+      .catch(() => {});
+  }, []);
   const [logJob, setLogJob] = useState<string | null>(null);
   const [logJobType, setLogJobType] = useState<'install' | 'uninstall' | 'update'>('install');
   const [logText, setLogText] = useState('');
@@ -347,7 +373,7 @@ export function InstallerSection() {
   }, [logText]);
 
   const startInstall = useCallback(
-    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'qwen') => {
+    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'qwen' | 'codex' | 'aider') => {
       const body = kind === 'vllm' ? { venv, channel } : kind === 'comfyui' ? { dir: comfyDir } : kind === 'qwen' ? { venv: qwenVenv } : {};
       setInstalling(kind);
       try {
@@ -375,7 +401,7 @@ export function InstallerSection() {
   );
 
   const startUninstall = useCallback(
-    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'strata' | 'qwen') => {
+    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider') => {
       if (kind === 'vllm') {
         if (!window.confirm(t('inst.uninstallConfirm', { venv: venv }))) return;
       } else if (kind === 'hermes') {
@@ -388,6 +414,10 @@ export function InstallerSection() {
         if (!window.confirm(t('inst.strataUninstallConfirm'))) return;
       } else if (kind === 'qwen') {
         if (!window.confirm(t('inst.qwenUninstallConfirm', { venv: qwenVenv }))) return;
+      } else if (kind === 'codex') {
+        if (!window.confirm(t('inst.codexUninstallConfirm'))) return;
+      } else if (kind === 'aider') {
+        if (!window.confirm(t('inst.aiderUninstallConfirm'))) return;
       } else {
         if (!window.confirm(t('inst.lmsUninstallConfirm'))) return;
       }
@@ -427,7 +457,7 @@ export function InstallerSection() {
   // re-resolves the latest vendor-correct PyTorch wheels (ROCm from AMD,
   // CUDA from NVIDIA) + the latest vLLM; the others do a quick refresh.
   const startUpdate = useCallback(
-    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'strata' | 'qwen') => {
+    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'strata' | 'qwen' | 'codex' | 'aider') => {
       if (kind === 'vllm') {
         if (!window.confirm(t('inst.vllmUpdateConfirm', { venv: venv }))) return;
       }
@@ -457,6 +487,35 @@ export function InstallerSection() {
       }
     },
     [venv, channel, qwenVenv, comfyDir, t]
+  );
+
+  // Connect a model tool's config (codex/aider) to a manager service. The
+  // backend rewrites only the managed marker block inside the tool's own
+  // config file — everything else the user has there is preserved.
+  const connectTool = useCallback(
+    async (tool: 'codex' | 'aider' | 'qwen') => {
+      if (!connectService) return;
+      setConnecting(tool);
+      try {
+        const res = await fetch(getApiUrl(`/api/model-tools/${tool}/connect`), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ service_key: connectService }),
+        });
+        const data: { success: boolean; detail?: string; message?: string } = await res.json();
+        if (data.success) {
+          const svcName = svcOptions.find((s) => s.key === connectService)?.name || connectService;
+          toast.success(t('inst.connectDone', { name: svcName }));
+        } else {
+          toast.error(data.message || data.detail || t('inst.connectFailed'));
+        }
+      } catch (e: any) {
+        toast.error(`${t('inst.connectFailed')}: ${e?.message || String(e)}`);
+      } finally {
+        setConnecting(null);
+      }
+    },
+    [connectService, svcOptions, t]
   );
 
   const startPaiton = useCallback(
@@ -867,10 +926,52 @@ export function InstallerSection() {
   const radiance = status?.radiance;
   const vllm = status?.vllm;
   const qwenToolsStatus = status?.qwen_tools;
+  const codexStatus = status?.codex;
+  const aiderStatus = status?.aider;
   const hermes = status?.hermes;
   const comfyui = status?.comfyui;
   const lms = status?.lmstudio;
   const ov = status?.openviking;
+
+  // "Connect to a model" block shared by the codex/aider cards: service
+  // select (defaults to the running service) + Connect button + state.
+  const connectBlock = (tool: 'codex' | 'aider' | 'qwen', installed: boolean, connectedTo: string | null) => {
+    const svcName = (k: string | null) => (k ? svcOptions.find((s) => s.key === k)?.name || k : '');
+    return (
+      <div className="mt-3 rounded-md border border-border/60 p-3 space-y-2">
+        <p className="text-xs font-medium text-muted-foreground">{t('inst.connectHeader')}</p>
+        <div className="flex items-center gap-2 flex-wrap">
+          <select
+            value={connectService}
+            onChange={(e) => setConnectService(e.target.value)}
+            className="rounded-md border border-input bg-background px-2 py-1.5 text-xs"
+          >
+            {svcOptions.length === 0 && <option value="">{t('inst.connectNoServices')}</option>}
+            {svcOptions.map((s) => (
+              <option key={s.key} value={s.key}>
+                {s.name}{s.running ? ' ●' : ''}
+              </option>
+            ))}
+          </select>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!installed || connecting !== null || !connectService}
+            onClick={() => connectTool(tool)}
+          >
+            <Zap className={`h-3 w-3 mr-1 ${connecting === tool ? 'animate-pulse' : ''}`} />
+            {connecting === tool ? t('inst.connecting') : t('inst.connectBtn')}
+          </Button>
+        </div>
+        {connectedTo && (
+          <p className="text-xs text-emerald-600 dark:text-emerald-400">
+            {t('inst.connectedTo', { name: svcName(connectedTo) })}
+          </p>
+        )}
+        {!installed && <p className="text-xs text-muted-foreground">{t('inst.connectNeedsInstall')}</p>}
+      </div>
+    );
+  };
 
   // Small "Website" link for the installer cards — opens the project's site
   // in a new tab so users can see what a tool is before installing it.
@@ -1811,6 +1912,7 @@ export function InstallerSection() {
               onToggle={() => toggleCard('qwen')}
             >
               <CardDescription>{t('inst.qwenToolsDesc')}</CardDescription>
+              {connectBlock('qwen', !!qwenToolsStatus?.installed, qwenToolsStatus?.connected_to ?? null)}
               <div className="flex flex-wrap items-center gap-2">
                 {qwenToolsStatus?.agent && (
                   <Badge className="bg-sky-500/15 text-sky-600 dark:text-sky-400">
@@ -1852,6 +1954,82 @@ export function InstallerSection() {
                   <Button variant="destructive" onClick={() => startUninstall('qwen')} disabled={uninstalling !== null || installing !== null || updating !== null}>
                     <Trash2 className="h-3 w-3 mr-1" />
                     {uninstalling === 'qwen' ? t('inst.uninstalling') : t('inst.uninstall')}
+                  </Button>
+                )}
+              </div>
+            </CollapsibleCard>
+            <CollapsibleCard
+              icon={<Bot className="h-4 w-4 text-primary" />}
+              title={<span className="flex items-center gap-2">{t('inst.codexTitle')}<Badge variant="outline" className="border-amber-500/30 bg-amber-500/15 text-amber-600 dark:text-amber-400">{t('inst.experimental')}</Badge></span>}
+              headerRight={siteLink('https://github.com/openai/codex')}
+              statusBadges={
+                codexStatus?.installed ? (
+                  <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                    <CheckCircle2 className="mr-1 h-3 w-3" />
+                    {t('inst.installed')}{codexStatus.version ? ` ${codexStatus.version}` : ''}
+                  </Badge>
+                ) : (
+                  <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+                )
+              }
+              expanded={expanded.has('codex')}
+              onToggle={() => toggleCard('codex')}
+            >
+              <CardDescription>{t('inst.codexDesc')}</CardDescription>
+              {connectBlock('codex', !!codexStatus?.installed, codexStatus?.connected_to ?? null)}
+              <div className="flex items-center gap-2 flex-wrap">
+                <Button onClick={() => startInstall('codex')} disabled={installing !== null || uninstalling !== null || updating !== null}>
+                  <Download className="h-3 w-3 mr-1" />
+                  {installing === 'codex' ? t('inst.installing') : t('inst.install')}
+                </Button>
+                {codexStatus?.installed && (
+                  <Button variant="outline" onClick={() => startUpdate('codex')} disabled={updating !== null || installing !== null || uninstalling !== null}>
+                    <RefreshCw className={`h-3 w-3 mr-1 ${updating === 'codex' ? 'animate-spin' : ''}`} />
+                    {updating === 'codex' ? t('inst.updating') : t('inst.update')}
+                  </Button>
+                )}
+                {codexStatus?.installed && (
+                  <Button variant="destructive" onClick={() => startUninstall('codex')} disabled={uninstalling !== null || installing !== null || updating !== null}>
+                    <Trash2 className="h-3 w-3 mr-1" />
+                    {uninstalling === 'codex' ? t('inst.uninstalling') : t('inst.uninstall')}
+                  </Button>
+                )}
+              </div>
+            </CollapsibleCard>
+            <CollapsibleCard
+              icon={<Sparkles className="h-4 w-4 text-primary" />}
+              title={<span className="flex items-center gap-2">{t('inst.aiderTitle')}<Badge variant="outline" className="border-amber-500/30 bg-amber-500/15 text-amber-600 dark:text-amber-400">{t('inst.experimental')}</Badge></span>}
+              headerRight={siteLink('https://github.com/Aider-AI/aider')}
+              statusBadges={
+                aiderStatus?.installed ? (
+                  <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                    <CheckCircle2 className="mr-1 h-3 w-3" />
+                    {t('inst.installed')}{aiderStatus.version ? ` ${aiderStatus.version}` : ''}
+                  </Badge>
+                ) : (
+                  <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+                )
+              }
+              expanded={expanded.has('aider')}
+              onToggle={() => toggleCard('aider')}
+            >
+              <CardDescription>{t('inst.aiderDesc')}</CardDescription>
+              {connectBlock('aider', !!aiderStatus?.installed, aiderStatus?.connected_to ?? null)}
+              <div className="flex items-center gap-2 flex-wrap">
+                <Button onClick={() => startInstall('aider')} disabled={installing !== null || uninstalling !== null || updating !== null}>
+                  <Download className="h-3 w-3 mr-1" />
+                  {installing === 'aider' ? t('inst.installing') : t('inst.install')}
+                </Button>
+                {aiderStatus?.installed && (
+                  <Button variant="outline" onClick={() => startUpdate('aider')} disabled={updating !== null || installing !== null || uninstalling !== null}>
+                    <RefreshCw className={`h-3 w-3 mr-1 ${updating === 'aider' ? 'animate-spin' : ''}`} />
+                    {updating === 'aider' ? t('inst.updating') : t('inst.update')}
+                  </Button>
+                )}
+                {aiderStatus?.installed && (
+                  <Button variant="destructive" onClick={() => startUninstall('aider')} disabled={uninstalling !== null || installing !== null || updating !== null}>
+                    <Trash2 className="h-3 w-3 mr-1" />
+                    {uninstalling === 'aider' ? t('inst.uninstalling') : t('inst.uninstall')}
                   </Button>
                 )}
               </div>

@@ -168,7 +168,8 @@ def detect_paiton(venv=None):
 def detect_qwen(venv=None):
     """Are the Qwen tools installed? (qwen-agent in the venv + qwen-code global CLI)"""
     venv_path = Path(venv or os.path.expanduser('~/vllm-venv')).expanduser()
-    out = {'installed': False, 'agent': False, 'code': False, 'version': None, 'installed_at': None, 'detail': ''}
+    out = {'installed': False, 'agent': False, 'code': False, 'version': None, 'installed_at': None, 'detail': '',
+           'connected_to': tool_connected_to('qwen')}
     if (venv_path / 'bin' / 'python').exists():
         py = str(venv_path / 'bin' / 'python')
         rc, txt = _run([py, '-m', 'pip', 'show', 'qwen-agent'], timeout=10)
@@ -197,6 +198,295 @@ def detect_qwen(venv=None):
     )
     out['installed'] = out['agent'] or out['code']
     return out
+
+
+def detect_codex():
+    """Is the OpenAI Codex CLI installed? (npm, machine-wide)"""
+    out = {'installed': False, 'version': None, 'detail': '',
+           'connected_to': tool_connected_to('codex')}
+    exe = shutil.which('codex')
+    if not exe and (Path.home() / '.npm-global' / 'bin' / 'codex').exists():
+        exe = str(Path.home() / '.npm-global' / 'bin' / 'codex')
+    if exe:
+        rc, txt = _run([exe, '--version'], timeout=10)
+        if rc == 0 and txt.strip():
+            out['installed'] = True
+            m = re.search(r'(\d+\.\d+\.\d+)', txt)
+            out['version'] = m.group(1) if m else txt.strip()[:40]
+        else:
+            out['detail'] = txt.strip()[:120]
+    else:
+        out['detail'] = 'codex CLI not found on PATH'
+    return out
+
+
+def detect_aider():
+    """Is Aider installed? (dedicated venv ~/aider-venv + ~/.local/bin symlink)"""
+    out = {'installed': False, 'version': None, 'detail': '',
+           'connected_to': tool_connected_to('aider')}
+    exe = shutil.which('aider')
+    if not exe and (Path.home() / '.local' / 'bin' / 'aider').exists():
+        exe = str(Path.home() / '.local' / 'bin' / 'aider')
+    if exe:
+        rc, txt = _run([exe, '--version'], timeout=15)
+        if rc == 0 and txt.strip():
+            out['installed'] = True
+            m = re.search(r'(\d+\.\d+\.\d+)', txt)
+            out['version'] = m.group(1) if m else txt.strip()[:40]
+        else:
+            out['detail'] = txt.strip()[:120]
+    else:
+        out['detail'] = 'aider not found on PATH'
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Model tools: "connect to active model" (codex / aider)
+#
+# Connecting rewrites a MANAGED MARKER BLOCK inside the tool's own config
+# file (~/.codex/config.toml, ~/.aider.conf.yml); everything the user wrote
+# outside the markers is preserved. Codex only accepts API keys via an env
+# var (env_key), so the key is also exported from a managed marker block in
+# the user's shell rc. Re-running Connect replaces the blocks in place.
+# ---------------------------------------------------------------------------
+MODEL_TOOL_KEY_ENV = 'LLM_MANAGER_KEY'
+
+def _model_tool_cfg_path(tool):
+    if tool == 'codex':
+        return Path.home() / '.codex' / 'config.toml'
+    if tool == 'qwen':
+        return Path.home() / '.qwen' / 'settings.json'
+    return Path.home() / '.aider.conf.yml'
+
+def _replace_or_append_block(text, block, start_marker, end_marker):
+    """Replace the marker block in text if present, else append it."""
+    start_idx = text.find(start_marker)
+    end_idx = text.find(end_marker)
+    if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
+        return text[:start_idx] + block + text[end_idx + len(end_marker):]
+    sep = '' if (not text or text.endswith('\n')) else '\n'
+    return text + sep + '\n' + block + '\n'
+
+def _strip_root_level_keys(text, keys):
+    """Drop `key = ...` lines at the ROOT of the file (before the first
+    `[table]` header). TOML forbids duplicate root keys, and a
+    [table] header swallows any key=value lines after it — so a
+    pre-existing user model/model_provider choice would otherwise make
+    the file invalid (or misplaced) once ours is added."""
+    out_lines = []
+    in_tables = False
+    for line in text.splitlines(keepends=True):
+        if not in_tables and line.lstrip().startswith('['):
+            in_tables = True
+        if in_tables or not re.match(r'\s*(%s)\s*=' % '|'.join(keys), line):
+            out_lines.append(line)
+    return ''.join(out_lines)
+
+def _remove_managed_block(text):
+    """Remove a previously-written managed block, wherever it sits."""
+    s = text.find('# >>> LLM-Manager connect:')
+    e = text.find('# <<< LLM-Manager connect')
+    if s != -1 and e != -1 and e > s:
+        line_start = text.rfind('\n', 0, s) + 1
+        e = e + len('# <<< LLM-Manager connect')
+        nl = text.find('\n', e)
+        e = nl + 1 if nl != -1 else len(text)
+        text = text[:line_start] + text[e:]
+        # drop a stray blank line left at the join
+        text = text.replace('\n\n\n', '\n\n', 1)
+    return text
+
+def _build_tool_block(tool, model_id, port, api_key, service_key):
+    base = f'http://127.0.0.1:{int(port)}/v1'
+    head = f'# >>> LLM-Manager connect: service={service_key} (managed block — do not edit inside)'
+    tail = '# <<< LLM-Manager connect'
+    if tool == 'codex':
+        lines = [head,
+                 f'model = "{model_id}"',
+                 'model_provider = "llm-manager"',
+                 '',
+                 '[model_providers.llm-manager]',
+                 'name = "LLM Manager local model"',
+                 f'base_url = "{base}"',
+                 f'env_key = "{MODEL_TOOL_KEY_ENV}"',
+                 # "chat" was removed in recent codex versions (0.172+);
+                 # the local engines serve the /v1/responses API.
+                 'wire_api = "responses"',
+                 tail]
+    else:  # aider — YAML: last key wins, so appending our block is enough
+        lines = [head,
+                 f'model: openai/{model_id}',
+                 f'openai_base_url: "{base}"',
+                 f'openai_api_key: "{api_key or "local"}"',
+                 tail]
+    return '\n'.join(lines)
+
+def _atomic_write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + '.tmp')
+    with open(tmp, 'w', encoding='utf-8') as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+def _probe_model_id(port, api_key):
+    """The model id the server actually serves (/v1/models), if reachable
+    right now. The manager's display name is not always the id the engine
+    exposes, so connect prefers the live answer."""
+    try:
+        headers = {'Authorization': f'Bearer {api_key}'} if api_key else {}
+        req = urllib.request.Request(f'http://127.0.0.1:{int(port)}/v1/models', headers=headers)
+        with urllib.request.urlopen(req, timeout=5) as r:
+            data = json.load(r)
+        models = data.get('data') or []
+        if models:
+            mid = models[0].get('id')
+            if mid:
+                return mid
+    except Exception:
+        pass
+    return None
+
+def _connect_qwen(model_id, port, api_key, service_key):
+    """Point qwen-code at a service via ~/.qwen/settings.json. JSON has no
+    comment markers, so the managed state is a provider entry carrying a
+    'LLM-Manager connect: service=<key>' marker in its name field
+    (tool_connected_to() parses that out). qwen-code selects the provider by
+    matching model.name against an entry id and SENDS THAT ID as the model in
+    the request — so the managed entry's id must be the model id the engine
+    serves (model_id, probed live), and a stale entry with that same id (an
+    earlier manual/manager config for this model) or a previous managed entry
+    is replaced. Everything else in the file is preserved."""
+    cfg = Path.home() / '.qwen' / 'settings.json'
+    try:
+        data = json.loads(cfg.read_text(encoding='utf-8')) if cfg.exists() else {}
+    except (OSError, json.JSONDecodeError) as e:
+        return {'success': False, 'detail': f'cannot read {cfg}: {e}'}
+    if not isinstance(data, dict):
+        return {'success': False, 'detail': f'{cfg} is not a JSON object'}
+    base = f'http://127.0.0.1:{int(port)}/v1'
+    mp = data.get('modelProviders')
+    if not isinstance(mp, dict):
+        mp = {}
+    providers = mp.get('openai')
+    if not isinstance(providers, list):
+        providers = []
+    providers = [p for p in providers
+                 if not (isinstance(p, dict)
+                         and (p.get('id') == model_id
+                              or 'LLM-Manager connect: service=' in str(p.get('name', ''))))]
+    providers.append({
+        'id': model_id,
+        'name': f'LLM-Manager connect: service={service_key} (managed \u2014 do not edit)',
+        'baseUrl': base,
+        'envKey': MODEL_TOOL_KEY_ENV,
+    })
+    mp['openai'] = providers
+    data['modelProviders'] = mp
+    sec = data.get('security')
+    if not isinstance(sec, dict):
+        sec = {}
+    auth = sec.get('auth')
+    if not isinstance(auth, dict):
+        auth = {}
+    auth['selectedType'] = 'openai'
+    sec['auth'] = auth
+    data['security'] = sec
+    model = data.get('model')
+    if not isinstance(model, dict):
+        model = {}
+    model['name'] = model_id
+    data['model'] = model
+    env = data.get('env')
+    if not isinstance(env, dict):
+        env = {}
+    env[MODEL_TOOL_KEY_ENV] = api_key or 'local'
+    data['env'] = env
+    if '$version' not in data:
+        data['$version'] = 4
+    try:
+        _atomic_write(cfg, json.dumps(data, indent=2, ensure_ascii=False) + '\n')
+    except OSError as e:
+        return {'success': False, 'detail': f'cannot write {cfg}: {e}'}
+    return {'success': True, 'model_id': model_id, 'base_url': base,
+            'detail': f'qwen-code -> {model_id} @ {base}'}
+
+
+def connect_model_tool(tool, service, service_key):
+    """Point a model tool's config at a manager service.
+    service: raw service dict from SERVICES (port from default_params;
+    api_key optional). Returns {success, model_id, base_url, detail}."""
+    if tool not in ('codex', 'aider', 'qwen'):
+        return {'success': False, 'detail': f'unknown model tool: {tool}'}
+    port = (service.get('default_params') or {}).get('port')
+    if not port:
+        return {'success': False, 'detail': 'service has no port configured'}
+    api_key = service.get('api_key') or ''
+    model_id = _probe_model_id(port, api_key) or (service.get('model') or 'local-model')
+    if tool == 'qwen':
+        return _connect_qwen(model_id, port, api_key, service_key)
+    block = _build_tool_block(tool, model_id, port, api_key, service_key)
+    cfg = _model_tool_cfg_path(tool)
+    try:
+        existing = cfg.read_text(encoding='utf-8') if cfg.exists() else ''
+    except OSError as e:
+        return {'success': False, 'detail': f'cannot read {cfg}: {e}'}
+    if tool == 'codex':
+        # TOML: [table] headers swallow key=value lines after them, and
+        # duplicate root keys are an error — so the managed block always
+        # lives at the TOP of the file, and any old root model/
+        # model_provider choice is dropped (the block replaces it).
+        existing = _remove_managed_block(existing)
+        existing = _strip_root_level_keys(existing, ('model', 'model_provider'))
+        new_text = block + '\n' + existing.lstrip('\n')
+    else:
+        # YAML (aider): last key wins, so replace-or-append is enough.
+        new_text = _replace_or_append_block(existing, block,
+                                            block.splitlines()[0], block.splitlines()[-1])
+    try:
+        _atomic_write(cfg, new_text)
+    except OSError as e:
+        return {'success': False, 'detail': f'cannot write {cfg}: {e}'}
+    # Codex takes the key via env var: keep a managed export block in the
+    # user's shell rc (same discipline as the npm-PATH block in the scripts).
+    # Only ever write the block when the service has a REAL key: connecting
+    # a keyless service must never clobber a previously connected key (a
+    # "local" placeholder in the rc broke every keyed service at once).
+    rc_files = []
+    if api_key:
+        rc_block = '\n'.join([
+            '# >>> LLM-Manager model tools (managed block — do not edit inside)',
+            f'export {MODEL_TOOL_KEY_ENV}="{api_key}"',
+            '# <<< LLM-Manager model tools',
+        ])
+        for rc in (Path.home() / '.bashrc', Path.home() / '.zshrc'):
+            if not rc.exists():
+                continue
+            try:
+                text = rc.read_text(encoding='utf-8')
+                new = _replace_or_append_block(text, rc_block,
+                                               rc_block.splitlines()[0], rc_block.splitlines()[-1])
+                if new != text:
+                    _atomic_write(rc, new)
+                    rc_files.append(rc.name)
+            except OSError:
+                pass
+    detail = f'{tool} -> {model_id} @ http://127.0.0.1:{int(port)}/v1'
+    if rc_files:
+        detail += f' (key export updated in {", ".join(rc_files)} — open a new terminal)'
+    elif not api_key:
+        detail += ' (service has no API key; no key export written)'
+    return {'success': True, 'model_id': model_id,
+            'base_url': f'http://127.0.0.1:{int(port)}/v1', 'detail': detail}
+
+def tool_connected_to(tool):
+    """Service key a tool is connected to (parsed from its managed marker
+    block), or None."""
+    try:
+        text = _model_tool_cfg_path(tool).read_text(encoding='utf-8')
+        m = re.search(r'LLM-Manager connect: service=([\w\-]+)', text)
+        return m.group(1) if m else None
+    except OSError:
+        return None
 
 
 def detect_docker():
@@ -758,6 +1048,11 @@ def _build_install_cmd(kind, params):
     elif kind == 'qwen':
         venv = os.path.expanduser(params.get('venv') or '~/vllm-venv')
         return ['bash', str(SCRIPTS_DIR / 'install_qwen_tools.sh'), venv]
+    elif kind == 'codex':
+        return ['bash', str(SCRIPTS_DIR / 'install_codex.sh')]
+    elif kind == 'aider':
+        venv = os.path.expanduser(params.get('venv') or '~/aider-venv')
+        return ['bash', str(SCRIPTS_DIR / 'install_aider.sh'), venv]
     return None
 
 
@@ -1186,6 +1481,11 @@ def start_uninstall_job(kind, params):
     elif kind == 'qwen':
         venv = os.path.expanduser(params.get('venv') or '~/vllm-venv')
         cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_qwen_tools.sh'), venv]
+    elif kind == 'codex':
+        cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_codex.sh')]
+    elif kind == 'aider':
+        venv = os.path.expanduser(params.get('venv') or '~/aider-venv')
+        cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_aider.sh'), venv]
     else:
         return None, f'unknown kind: {kind}'
     t = threading.Thread(target=_job_worker, args=(job_id, log_file, cmd), daemon=True)
