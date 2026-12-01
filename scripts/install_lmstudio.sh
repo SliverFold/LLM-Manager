@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# vllm-model-manager: install LM Studio + Beledarian's LM Studio Toolbox (agentic AI suite)
+# vllm-model-manager: install LM Studio + the OpenViking MCP bridge (agentic tools)
 #
 # Portable across Linux distros (Arch, Ubuntu, Fedora, CachyOS, …):
 #   1. Detect an existing LM Studio install (lms CLI, AppImage, /opt, flatpak)
 #   2. If missing: official one-liner (curl | bash), with AppImage fallback
-#   3. Install/refresh the Beledarian Suite plugin via `lms clone`
+#   3. Register OpenViking (Hermes' memory) as an MCP server in mcp.json —
+#      the agentic tools the LM Studio models get (replaces the old
+#      Beledarian Suite plugin, which this script now removes)
+#   4. Enable developer mode + install the metrics collector
 #
 # Idempotent: re-running updates in place instead of re-downloading.
 #
@@ -14,8 +17,6 @@ log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"; }
 
 LMS_HOME="$HOME/.lmstudio"
 LMS_BIN="$LMS_HOME/bin/lms"
-PLUGIN_REPO="beledarian/beledarians-lm-studio-tools"
-PLUGIN_DIR="$HOME/beledarians-lm-studio-tools"
 
 # --- 1. Find an existing LM Studio install (any common location) ---
 find_lms() {
@@ -45,7 +46,7 @@ else
   log "Installing LM Studio via the official installer (curl | bash)…"
   if curl -fsSL https://lmstudio.ai/install.sh | bash; then
     LMS="$(find_lms || true)"
-    [ -n "$LMS" ] || log "WARNING: official installer finished but no install found — continuing to the Beledarian Suite step"
+    [ -n "$LMS" ] || log "WARNING: official installer finished but no install found — continuing to the OpenViking bridge step"
   else
     log "Official installer failed — falling back to the AppImage download…"
     ARCH="$(uname -m)"
@@ -63,28 +64,74 @@ else
   fi
 fi
 
-# --- 2. Beledarian Suite (agentic AI toolbox plugin) ---
-# `lms clone` is the official install path and only needs the CLI, not the GUI.
-LMSCLI="$(find_lms || true)"
-if [ -z "$LMSCLI" ]; then
-  log "ERROR: lms CLI not found after install — cannot install the Beledarian Suite"
-  exit 1
-fi
-log "lms CLI: $LMSCLI ($("$LMSCLI" --version 2>/dev/null || true))"
+# --- 2. OpenViking MCP bridge (agentic tools for the LM Studio models) ---
+# The Beledarian Suite plugin used to give LM Studio its tools + a static
+# .md memory. That is now Hermes' OpenViking memory, exposed over MCP: the
+# loaded model gets the same find/read/remember toolset the Hermes profiles
+# use (27 tools, including MCP proxying to any other server registered in
+# OpenViking). The model must support tool calling; the chat UI lists the
+# available tools per model.
+#
+# LM Studio reads MCP servers from ~/.lmstudio/mcp.json (Cursor notation,
+# HTTP transport) — in-app: Program tab > Install > Edit mcp.json.
+# Auth in trusted mode: X-API-Key + X-OpenViking-Account/-User headers.
+OVCLI_CONF="$HOME/.openviking/ovcli.conf"
+MCP_JSON="$LMS_HOME/mcp.json"
+TRASH="$HOME/.local/share/Trash/files"
 
-if [ -d "$PLUGIN_DIR" ] && [ -f "$PLUGIN_DIR/manifest.json" ]; then
-  if [ -d "$PLUGIN_DIR/.git" ]; then
-    log "Beledarian Suite present (git checkout) — updating (git pull)…"
-    git -C "$PLUGIN_DIR" pull || log "WARNING: git pull failed (continuing with the existing checkout)"
-  else
-    log "Beledarian Suite already present (not a git checkout) — leaving it as-is"
-    log "Manual update if needed: rm -rf $PLUGIN_DIR && $LMSCLI clone $PLUGIN_REPO"
+# Remove the legacy Beledarian Suite if a previous install left it (the
+# installed plugin and the `lms clone` source checkout) — moved to Trash,
+# not deleted.
+for old in "$LMS_HOME/extensions/plugins/beledarian" \
+           "$HOME/beledarians-lm-studio-tools"; do
+  if [ -d "$old" ]; then
+    mkdir -p "$TRASH"
+    base="$(basename "$old")"
+    mv "$old" "$TRASH/${base}-$(date +%Y%m%d-%H%M%S)" \
+      && log "Removed legacy Beledarian Suite path ($old) — moved to Trash"
   fi
-elif [ -d "$PLUGIN_DIR" ]; then
-  log "WARNING: $PLUGIN_DIR exists but has no manifest.json — lms clone will refuse; leaving it alone"
+done
+
+if [ -f "$OVCLI_CONF" ]; then
+  log "Registering OpenViking as an MCP server ($MCP_JSON)…"
+  python3 - "$MCP_JSON" "$OVCLI_CONF" <<'PY'
+import json, os, sys, tempfile
+
+mcp_path, cli_conf = sys.argv[1], sys.argv[2]
+with open(cli_conf) as f:
+    ov = json.load(f)
+url = (ov.get("url") or "http://127.0.0.1:1934").rstrip("/")
+key = ov.get("api_key") or ov.get("root_api_key")
+account = ov.get("account") or os.environ.get("USER", "default")
+user = ov.get("user") or os.environ.get("USER", "default")
+if not key:
+    raise SystemExit("ERROR: no api_key/root_api_key in " + cli_conf)
+
+data = {"mcpServers": {}}
+if os.path.exists(mcp_path):
+    try:
+        with open(mcp_path) as f:
+            data = json.load(f)
+    except Exception:
+        pass
+data.setdefault("mcpServers", {})["openviking"] = {
+    "url": url + "/mcp",
+    "headers": {
+        "X-API-Key": key,
+        "X-OpenViking-Account": account,
+        "X-OpenViking-User": user,
+    },
+}
+d = os.path.dirname(mcp_path) or "."
+os.makedirs(d, exist_ok=True)
+fd, tmp = tempfile.mkstemp(dir=d, suffix=".tmp")
+with os.fdopen(fd, "w") as f:
+    json.dump(data, f, indent=2)
+os.replace(tmp, mcp_path)
+print("  openviking registered:", url + "/mcp (account " + account + ", user " + user + ")")
+PY
 else
-  log "Installing the Beledarian Suite: lms clone $PLUGIN_REPO"
-  "$LMSCLI" clone "$PLUGIN_REPO"
+  log "WARNING: OpenViking not found ($OVCLI_CONF missing) — skipping the MCP bridge. Install OpenViking (scripts/install_openviking.sh) and re-run this script so the models get their tools."
 fi
 
 # --- 3. Developer mode (per-request stats + advanced API surface) ---
@@ -124,7 +171,7 @@ PY
 # --- 4. Metrics collector (per-request stats for the manager's card) ---
 # Copies the collector to LM Studio's bin dir (stable path) and installs the
 # systemd user service that streams `lms log stream --stats --json` into
-# ~/.logs/lmstudio_requests.jsonl. Works whether the user runs LM Studio's
+# ~/logs/lmstudio_requests.jsonl. Works whether the user runs LM Studio's
 # GUI or headless llmster; the collector reconnects across restarts.
 COLLECTOR_SRC="$(cd "$(dirname "$0")" && pwd)/lmstudio-metrics-collector.py"
 COLLECTOR_HOME="$LMS_HOME/bin"
@@ -162,9 +209,24 @@ else
 fi
 
 # --- 5. Verify ---
-[ -f "$PLUGIN_DIR/manifest.json" ] || { log "ERROR: plugin manifest missing at $PLUGIN_DIR"; exit 1; }
-REV="$(sed -n 's/.*"revision":[[:space:]]*\([0-9]*\).*/\1/p' "$PLUGIN_DIR/manifest.json" || true)"
-log "Beledarian Suite installed: $PLUGIN_DIR (revision ${REV:-?})"
+if [ -f "$OVCLI_CONF" ]; then
+  python3 - "$MCP_JSON" <<'PY' || { echo "ERROR: openviking MCP entry missing after write"; exit 1; }
+import json, sys
+data = json.load(open(sys.argv[1]))
+assert "openviking" in data.get("mcpServers", {}), "no openviking entry"
+print("  mcp.json OK:", data["mcpServers"]["openviking"]["url"])
+PY
+else
+  log "WARNING: MCP bridge skipped (no OpenViking) — verify skipped"
+fi
+if python3 -c "import json,sys; sys.exit(0 if json.load(open('$LMS_HOME/settings.json')).get('developerMode') is True else 1)" 2>/dev/null; then
+  log "developer mode: on"
+else
+  log "WARNING: developerMode not set in $LMS_HOME/settings.json"
+fi
+[ -f "$HOME/.config/systemd/user/lmstudio-metrics-collector.service" ] \
+  && log "metrics collector: unit installed" \
+  || log "WARNING: metrics collector unit missing"
 
 # --- 6. Hermes integration (chat via the Hermes web UI) ---
 # Ensure Hermes is installed and the webapp is enabled, so the per-service chat
@@ -185,4 +247,4 @@ else
   log "WARNING: Hermes Agent is not installed — the LM Studio chat integration (per-service chat buttons) needs it. Install it from the Hermes card."
 fi
 
-log "Done — restart LM Studio to load the plugin (or serve headless via the lms server)."
+log "Done — restart LM Studio to load the MCP server (or serve headless via the lms server)."
