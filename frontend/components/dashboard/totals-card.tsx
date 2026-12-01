@@ -333,36 +333,63 @@ export function TotalsCard() {
           </div>
           {archivesOpen && (
             <div className="mt-1.5 space-y-1 max-h-48 overflow-y-auto pr-1">
-              {data.archives!.map((a, i) => (
+              {data.archives!.map((a, i) => {
+                // Cost from the CURRENT $/kWh rate (same convention as the
+                // live card), avg cost/hour over the period's own span with
+                // the same one-hour floor as the live ledger — a 20-minute
+                // period must not divide by 0.33 h and read 3x the rate.
+                const aCost = hasRate ? ((a.wh ?? 0) / 1000) * rate : null;
+                const spanH = a.start && a.end
+                  ? Math.max((new Date(a.end).getTime() - new Date(a.start).getTime()) / 3.6e6, 1)
+                  : 0;
+                const aAvg = aCost !== null && spanH > 0 ? aCost / spanH : null;
+                return (
                 <div
                   key={i}
-                  className="flex items-center gap-2 text-xs"
+                  className="flex flex-col gap-0.5"
                   title={`${t('tot.input')}: ${fmtTokens(a.input ?? 0)} · ${t('tot.output')}: ${fmtTokens(a.output ?? 0)}`}
                 >
-                  <span className="font-mono text-muted-foreground">
-                    {fmtDay(a.start)} → {fmtDay(a.end)}
-                  </span>
-                  <span className="ml-auto font-mono text-foreground">
-                    {fmtTokens(a.total ?? 0)}
-                  </span>
-                  <span className="font-mono text-muted-foreground">
-                    {(a.wh ?? 0).toFixed(2)} kWh
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!window.confirm(t('tot.deleteArchive', {
-                        range: `${fmtDay(a.start)} → ${fmtDay(a.end)}`,
-                      }))) return;
-                      fetch(getApiUrl(`/api/totals/archives/${i}`), { method: 'DELETE' }).then(() => refreshArchives());
-                    }}
-                    className="p-0.5 text-muted-foreground hover:text-red-400 transition-colors"
-                    title={t('tot.deleteArchiveTitle')}
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="font-mono text-muted-foreground">
+                      {fmtDay(a.start)} → {fmtDay(a.end)}
+                    </span>
+                    <span className="ml-auto font-mono text-foreground">
+                      {fmtTokens(a.total ?? 0)}
+                    </span>
+                    <span className="font-mono text-muted-foreground">
+                      {(a.wh ?? 0).toFixed(2)} kWh
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!window.confirm(t('tot.deleteArchive', {
+                          range: `${fmtDay(a.start)} → ${fmtDay(a.end)}`,
+                        }))) return;
+                        fetch(getApiUrl(`/api/totals/archives/${i}`), { method: 'DELETE' }).then(() => refreshArchives());
+                      }}
+                      className="p-0.5 text-muted-foreground hover:text-red-400 transition-colors"
+                      title={t('tot.deleteArchiveTitle')}
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
+                  {aCost !== null ? (
+                    <div className="flex items-center gap-3 pl-3 text-[10px] text-muted-foreground">
+                      <span>
+                        <span className="mr-1.5 text-muted-foreground/40">•</span>
+                        {t('tot.cost')} {currencySymbol(currency)}{aCost.toFixed(aCost < 1 ? 4 : 2)}
+                      </span>
+                      {aAvg !== null ? (
+                        <span>
+                          <span className="mr-1.5 text-muted-foreground/40">•</span>
+                          {t('tot.avgCostPerHour')} {currencySymbol(currency)}{aAvg.toFixed(aAvg < 0.01 ? 5 : 4)}/h
+                        </span>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
