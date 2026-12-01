@@ -234,6 +234,82 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     savedGpus.length > 0 && cardCombos.some((c) => comboKey(c) === comboKey(savedGpus))
       ? `combo:${comboKey(savedGpus)}`
       : 'custom';
+  // LM Studio GPU split strategy — the card's multi-GPU options follow the
+  // app's own hardware gating (from its main bundle): NVIDIA/CUDA runtimes
+  // offer evenly | priorityOrder | tensor, every other vendor evenly only.
+  const lmVendor = availableGpus[0]?.vendor;
+  type LmStrategy = 'evenly' | 'priorityOrder' | 'tensor';
+  const [lmStrategy, setLmStrategy] = useState<LmStrategy>(() => {
+    const s = service.default_params?.lmstudio_gpu_strategy as string | undefined;
+    return s === 'priorityOrder' || s === 'tensor' ? (s as LmStrategy) : 'evenly';
+  });
+  const [lmPriority, setLmPriority] = useState<number[]>(() => {
+    const p = service.default_params?.lmstudio_gpu_priority as number[] | undefined;
+    const g = (service.default_params?.gpus as number[] | undefined) || [0];
+    return p && p.length === g.length && [...p].sort((a, b) => a - b).join(',') === [...g].sort((a, b) => a - b).join(',')
+      ? p : [...g].sort((a, b) => a - b);
+  });
+  const saveLmGpu = async (gpus: number[], strategy: LmStrategy, priority: number[]) => {
+    setGpusSaving(true);
+    try {
+      const res = await fetch(getApiUrl(`/api/service/${serviceKey}/gpus`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ gpus, strategy, priority }),
+      });
+      const data: { success: boolean; message?: string } = await res.json();
+      if (!data.success) toast.error(data.message || 'Failed to update GPU selection');
+      return data.success;
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Failed to update GPU selection');
+      return false;
+    } finally {
+      setGpusSaving(false);
+    }
+  };
+  const handleLmCards = async (v: string) => {
+    if (!v.startsWith('combo:')) return; // custom selection — not editable here
+    const gpus = v.slice(6).split('+').map((s) => parseInt(s, 10));
+    let strategy = lmStrategy;
+    let priority = lmPriority;
+    if (gpus.length === 1) {
+      strategy = 'evenly'; // nothing to split on one card
+      priority = gpus;
+    } else if (lmVendor !== 'nvidia') {
+      strategy = 'evenly'; // the app's ROCm menu offers evenly only
+      priority = [...gpus].sort((a, b) => a - b);
+    } else if (strategy === 'priorityOrder') {
+      priority = [...gpus].sort((a, b) => a - b); // re-order after a card change
+    }
+    const ok = await saveLmGpu(gpus, strategy, priority);
+    if (ok) {
+      setLmStrategy(strategy);
+      setLmPriority(priority);
+      toast.success(
+        gpus.length > 1
+          ? `Now splitting across cards ${gpus.join('+')} (${strategy === 'tensor' ? 'tensor parallel' : strategy === 'priorityOrder' ? 'priority order' : 'even split'})`
+          : `Now pinned to card [${gpus[0]}] only`
+      );
+    }
+  };
+  const handleLmStrategy = async (s: LmStrategy) => {
+    const gpus = savedGpus.length > 0 ? savedGpus : [0];
+    const priority = s === 'priorityOrder' ? (lmPriority.length === gpus.length ? lmPriority : [...gpus].sort((a, b) => a - b)) : lmPriority;
+    const ok = await saveLmGpu(gpus, s, priority);
+    if (ok) {
+      setLmStrategy(s);
+      if (s === 'priorityOrder') setLmPriority([...gpus].sort((a, b) => a - b));
+    }
+  };
+  const moveLmPriority = async (i: number, dir: -1 | 1) => {
+    const j = i + dir;
+    if (j < 0 || j >= lmPriority.length) return;
+    const next = [...lmPriority];
+    [next[i], next[j]] = [next[j], next[i]];
+    const gpus = savedGpus.length > 0 ? savedGpus : [0];
+    const ok = await saveLmGpu(gpus, 'priorityOrder', next);
+    if (ok) setLmPriority(next);
+  };
   const handleRadianceCards = async (v: string) => {
     let gpus: number[];
     let tp: string;
@@ -631,6 +707,100 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                     ? `Supports context extension (${estimateInfo.rope_scaling.type}, ×${estimateInfo.rope_scaling.factor}) → up to ${(estimateInfo.rope_scaling.effective_max_window / 1000).toFixed(0)}K tokens`
                     : 'No RoPE scaling — capped at the native window'}
                 </p>
+              )}
+              {/* GPU selector (LM Studio) — same card picker as the other
+                  backends, but the multi-card options follow the app's own
+                  hardware gating: NVIDIA (CUDA) offers even split / priority
+                  order / tensor parallelism, AMD (ROCm) even split only. The
+                  selection pins the model (disabledGpus in the app's
+                  hardware-config.json) — applies on next start. */}
+              {availableGpus.length > 0 && (
+                <div className="space-y-1.5 pt-1">
+                  <div className="flex items-center gap-2">
+                    <label className="text-sm font-medium whitespace-nowrap">Cards</label>
+                    <select
+                      value={cardSelValue}
+                      disabled={gpusSaving}
+                      onChange={(e) => handleLmCards(e.target.value)}
+                      className="flex h-8 min-w-0 flex-1 rounded-md border border-input bg-transparent px-2 py-1 text-xs"
+                    >
+                      {cardSelValue === 'custom' && (
+                        <option value="custom" className="bg-background">
+                          {savedGpus.length > 0 ? `${savedGpus.slice().sort((a, b) => a - b).join('+')} (saved selection)` : 'No cards saved yet'}
+                        </option>
+                      )}
+                      {cardCombos.map((c) => (
+                        <option key={comboKey(c)} value={`combo:${comboKey(c)}`} className="bg-background">
+                          {c.length === 1
+                            ? `[${c[0]}] ${pickerGpus.find((g) => g.index === c[0])?.name || c[0]} — one card`
+                            : `${c.length} cards (${c.join('+')}) — split across both`}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="text-xs whitespace-nowrap text-muted-foreground">applies on next start</span>
+                  </div>
+                  {savedGpus.length > 1 && lmVendor === 'nvidia' && (
+                    <>
+                      <div className="flex items-center gap-2">
+                        <label className="text-sm font-medium whitespace-nowrap">Split strategy</label>
+                        <select
+                          value={lmStrategy}
+                          disabled={gpusSaving}
+                          onChange={(e) => handleLmStrategy(e.target.value as LmStrategy)}
+                          className="flex h-8 min-w-0 flex-1 rounded-md border border-input bg-transparent px-2 py-1 text-xs"
+                        >
+                          <option value="evenly" className="bg-background">Split evenly — each card gets the same share</option>
+                          <option value="priorityOrder" className="bg-background">Priority order — fill the first card, then spill over</option>
+                          <option value="tensor" className="bg-background">Tensor parallelism — splits every layer (fastest)</option>
+                        </select>
+                      </div>
+                      {lmStrategy === 'priorityOrder' && lmPriority.length > 1 && (
+                        <div className="flex flex-wrap items-center gap-1.5 pl-5">
+                          <span className="text-xs text-muted-foreground">Order:</span>
+                          {lmPriority.map((g, i) => (
+                            <span key={g} className="flex items-center gap-1 rounded-md border border-input px-1.5 py-0.5 text-xs font-mono">
+                              <button
+                                type="button"
+                                disabled={i === 0 || gpusSaving}
+                                onClick={() => moveLmPriority(i, -1)}
+                                className="disabled:opacity-40"
+                              >
+                                ↑
+                              </button>
+                              [{g}] {pickerGpus.find((x) => x.index === g)?.name || g}
+                              <button
+                                type="button"
+                                disabled={i === lmPriority.length - 1 || gpusSaving}
+                                onClick={() => moveLmPriority(i, 1)}
+                                className="disabled:opacity-40"
+                              >
+                                ↓
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <p className="text-xs text-muted-foreground">
+                        {lmStrategy === 'tensor'
+                          ? 'Tensor parallelism (NVIDIA, LM Studio 0.4.15+) computes every layer on all cards at once — the fast option; best when the cards are the same size.'
+                          : lmStrategy === 'priorityOrder'
+                            ? 'Priority order fills the earlier card first and spills the rest onto the later one — the right pick for a big + small card pair.'
+                            : 'Even split gives each card the same share of the model layers.'}
+                      </p>
+                    </>
+                  )}
+                  {savedGpus.length > 1 && lmVendor !== 'nvidia' && (
+                    <p className="text-xs text-muted-foreground">
+                      AMD (ROCm): even layer split only — the app's GPU menu doesn't offer priority order or tensor parallelism on ROCm.
+                      The split pools VRAM across the cards, which adds capacity rather than speed.
+                    </p>
+                  )}
+                  {savedGpus.length === 1 && (
+                    <p className="text-xs text-muted-foreground">
+                      Model pinned to this card — every other GPU is disabled for it in LM Studio's GPU settings.
+                    </p>
+                  )}
+                </div>
               )}
             </div>
           ) : (

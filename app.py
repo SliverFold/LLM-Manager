@@ -568,6 +568,35 @@ def set_service_gpus(service_key):
         # Paiton: one GPU per server — only the card selection is persisted
         # (no tp); the start script bakes --devices <first card>.
         pass
+    elif loader_key == 'lmstudio':
+        # LM Studio: the card selection pins the model (disabledGpus in the
+        # app's hardware-config.json). The split strategy is only meaningful
+        # with 2+ cards, and the app's own GPU menu gates the options by
+        # hardware (from its main bundle): NVIDIA/CUDA runtimes get
+        # evenly | priorityOrder | tensor (tensor is feature-gated by engine
+        # version), every other vendor gets evenly only.
+        strategy = str(data.get('strategy') or 'evenly').strip().lower()
+        if strategy not in ('evenly', 'priorityorder', 'tensor'):
+            return jsonify({'success': False, 'message': "strategy must be 'evenly', 'priorityorder' or 'tensor'"}), 400
+        # Canonicalize to the app's own enum casing (hardware-config.json
+        # validates against the exact strings: evenly / priorityOrder / tensor).
+        strategy = {'evenly': 'evenly', 'priorityorder': 'priorityOrder', 'tensor': 'tensor'}[strategy]
+        if len(gpus) == 1:
+            strategy = 'evenly'  # nothing to split on one card
+        if strategy == 'tensor':
+            gpus_info = get_gpu_info()
+            if not any(g.get('vendor') == 'nvidia' for g in gpus_info):
+                return jsonify({'success': False, 'message': 'Tensor parallelism is only available on NVIDIA (CUDA) hardware — LM Studio gates it to CUDA runtimes.'}), 400
+        if strategy == 'priorityOrder':
+            prio = data.get('priority')
+            if not (isinstance(prio, list) and prio
+                    and all(isinstance(g, int) for g in prio)
+                    and sorted(prio) == gpus):
+                return jsonify({'success': False, 'message': 'priority must be an ordering of the selected cards'}), 400
+            default_params['lmstudio_gpu_priority'] = prio
+        else:
+            default_params.pop('lmstudio_gpu_priority', None)
+        default_params['lmstudio_gpu_strategy'] = strategy
     SERVICES[service_key]['default_params'] = default_params
     save_services_config()
 

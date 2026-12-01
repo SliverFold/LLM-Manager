@@ -232,15 +232,30 @@ class LMStudioLoader(Loader):
         # Pin the model to this service's GPU(s) by writing LM Studio's
         # per-backend GPU split config (~/.lmstudio/.internal/hardware-config.json
         # — the same file the GUI's per-backend GPU settings write): disable
-        # every other GPU so the model can only land on the intended card.
-        # The daemon caches this file at startup, so the daemon is restarted
-        # after writing it.
+        # every other GPU so the model can only land on the intended card(s),
+        # and apply the card's split strategy. The strategy vocabulary is the
+        # app's own (evenly / priorityOrder / tensor); the app gates which
+        # options its menu offers per hardware (NVIDIA/CUDA: all three, other
+        # vendors: evenly only) and the manager enforces the same rule when
+        # the selection is saved, so whatever is persisted is valid for the
+        # machine it will run on.
         gpu_config_block = ''
         if gpus and model:
             wanted = [int(g) for g in gpus]
             others = [g for g in range(self._gpu_count()) if g not in wanted]
-            gpu_config_block = f'''# Pin the model to GPU(s) {wanted}: disable every other GPU in LM Studio's
-# per-backend GPU split config (normally set in the GUI).
+            strategy = str(params.get('lmstudio_gpu_strategy') or 'evenly').strip().lower()
+            if strategy not in ('evenly', 'priorityorder', 'tensor') or len(wanted) < 2:
+                strategy = 'evenly'
+            else:
+                # Canonicalize to the app's own enum casing (hardware-config.json
+                # validates against the exact strings: evenly / priorityOrder / tensor).
+                strategy = {'evenly': 'evenly', 'priorityorder': 'priorityOrder', 'tensor': 'tensor'}[strategy]
+            prio = [int(g) for g in (params.get('lmstudio_gpu_priority') or []) if int(g) in wanted]
+            if sorted(prio) != sorted(wanted):
+                prio = wanted  # not a valid ordering of the selection — fall back
+            split_value = {'strategy': strategy, 'disabledGpus': others, 'priority': prio, 'customRatio': []}
+            gpu_config_block = f'''# Pin the model to GPU(s) {wanted} with split strategy "{strategy}"
+# (LM Studio's per-backend GPU split config — normally set in the GUI).
 python3 - "$HOME/.lmstudio/.internal/hardware-config.json" <<'PYEOF'
 import json, os, sys
 path = sys.argv[1]
@@ -254,6 +269,7 @@ d.setdefault("json", [])
 d.setdefault("meta", {{"values": ["map"]}})
 wanted = {wanted}
 others = {others}
+split_value = {split_value}
 for entry in d["json"]:
     if not (isinstance(entry, list) and len(entry) == 2):
         continue
@@ -263,14 +279,10 @@ for entry in d["json"]:
     fields = cfg.setdefault("fields", [])
     for f in fields:
         if isinstance(f, dict) and f.get("key") == "load.gpuSplitConfig":
-            v = f.setdefault("value", {{}})
-            v["strategy"] = v.get("strategy") or "evenly"
-            v["disabledGpus"] = others
-            v["priority"] = wanted
-            v["customRatio"] = v.get("customRatio") or []
+            f["value"] = split_value
             break
     else:
-        fields.append({{"key": "load.gpuSplitConfig", "value": {{"strategy": "evenly", "disabledGpus": others, "priority": wanted, "customRatio": []}}}})
+        fields.append({{"key": "load.gpuSplitConfig", "value": split_value}})
 json.dump(d, open(path, "w"), indent=2)
 PYEOF
 '''
@@ -330,6 +342,11 @@ fi
 echo "LM Studio stopped (server + daemon + backend)"
 """
         start_path, stop_path = write_scripts(start, stop, key)
+        load_params = {'gpus': params.get('gpus') or [], 'port': port, 'context_length': ctx, 'kv_cache_quant': kv_cache_quant}
+        if params.get('lmstudio_gpu_strategy'):
+            load_params['lmstudio_gpu_strategy'] = params.get('lmstudio_gpu_strategy')
+        if params.get('lmstudio_gpu_priority'):
+            load_params['lmstudio_gpu_priority'] = params.get('lmstudio_gpu_priority')
         service = {
             'name': f'LM Studio ({full_filename or identifier or model or ""}) (port {port})',
             'start_script': start_path,
@@ -340,6 +357,6 @@ echo "LM Studio stopped (server + daemon + backend)"
             'generated': True,
             'model': model,
             'full_name': full_filename or identifier or model or '',
-            'default_params': {'gpus': params.get('gpus') or [], 'port': port, 'context_length': ctx, 'kv_cache_quant': kv_cache_quant},
+            'default_params': load_params,
         }
         return {'service': service, 'start_script': start_path, 'stop_script': stop_path}
