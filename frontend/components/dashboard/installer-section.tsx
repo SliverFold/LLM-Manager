@@ -1893,10 +1893,13 @@ export function InstallerSection() {
 
           {/* Model tools: client-side tooling for the models (future model tools live under this header) */}
           <div className="pt-2">
-            <h3 className="text-xs font-display font-semibold text-muted-foreground uppercase tracking-wide mb-3">{t('inst.toolsHeader')}</h3>
+            <div className="mb-3 flex flex-wrap items-baseline gap-x-2">
+              <h3 className="text-xs font-display font-semibold text-muted-foreground uppercase tracking-wide">{t('inst.toolsHeader')}</h3>
+              <span className="text-[11px] text-muted-foreground/70">{t('inst.toolsHeaderNote')}</span>
+            </div>
             <CollapsibleCard
               icon={<Bot className="h-4 w-4 text-primary" />}
-              title={t('inst.qwenToolsTitle')}
+              title={<span className="flex items-center gap-2">{t('inst.qwenToolsTitle')}<Badge variant="outline" className="border-amber-500/30 bg-amber-500/15 text-amber-600 dark:text-amber-400">{t('inst.experimental')}</Badge></span>}
               headerRight={siteLink('https://github.com/QwenLM/Qwen-Agent')}
               statusBadges={
                 qwenToolsStatus?.installed ? (
