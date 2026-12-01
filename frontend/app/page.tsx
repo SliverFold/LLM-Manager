@@ -267,7 +267,6 @@ export default function DashboardPage() {
       <AddServiceDialog
         open={showAddService}
         onOpenChange={setShowAddService}
-        gpus={gpus || []}
         onGenerated={() => {}}
       />
 

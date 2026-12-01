@@ -9,8 +9,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { HardDrive, Plus, Loader2 } from 'lucide-react';
-import type { GPUInfo, ParamSchemaField, StartConfig } from '@/lib/types';
+import { Loader2, Plus } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { useLoaders, useModels } from '@/hooks/use-dashboard-data';
 import { toast } from 'sonner';
@@ -20,69 +19,15 @@ import { useLang } from '@/lib/i18n';
 interface AddServiceDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  gpus: GPUInfo[];
   onGenerated: (key: string) => void;
 }
 
-// Render a single param field based on its param_schema type (shared pattern with ServiceDetail).
-function ParamField({ field, value, onChange }: {
-  field: ParamSchemaField;
-  value: number | string;
-  onChange: (v: number | string) => void;
-}) {
-  if (field.type === 'select') {
-    return (
-      <div className="space-y-2">
-        <label className="text-sm font-medium">{field.label}</label>
-        <select
-          value={String(value)}
-          onChange={(e) => onChange(e.target.value)}
-          className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm"
-        >
-          {(field.options || []).map((o) => (
-            <option key={o} value={o} className="bg-background">{o}</option>
-          ))}
-        </select>
-      </div>
-    );
-  }
-  if (field.type === 'float') {
-    return (
-      <div className="space-y-2">
-        <div className="flex justify-between">
-          <label className="text-sm font-medium">{field.label}</label>
-          <span className="text-sm text-muted-foreground">
-            {field.percent ? `${Math.round(Number(value) * 100)}%` : value}
-          </span>
-        </div>
-        <input
-          type="range"
-          min={field.min}
-          max={field.max}
-          step={field.step || 0.05}
-          value={Number(value)}
-          onChange={(e) => onChange(parseFloat(e.target.value))}
-          className="w-full h-2 bg-secondary rounded-lg cursor-pointer"
-        />
-      </div>
-    );
-  }
-  return (
-    <div className="space-y-2">
-      <label className="text-sm font-medium">{field.label}</label>
-      <input
-        type="number"
-        min={field.min}
-        max={field.max}
-        value={Number(value)}
-        onChange={(e) => onChange(parseInt(e.target.value) || 0)}
-        className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm"
-      />
-    </div>
-  );
-}
-
-export function AddServiceDialog({ open, onOpenChange, gpus = [], onGenerated }: AddServiceDialogProps) {
+// The dialog asks only for what the service card can't own: backend, model,
+// and port. Cards, TP, %VRAM, context and KV quantization are all tuned on
+// the service card after creation — the card picker is the single source of
+// truth for GPUs. The backend defaults new services' gpus (vLLM/Radiance: all
+// cards; single-card backends: the first card).
+export function AddServiceDialog({ open, onOpenChange, onGenerated }: AddServiceDialogProps) {
   const { data: loaders } = useLoaders();
   const { data: models } = useModels();
   const { t } = useLang();
@@ -90,9 +35,7 @@ export function AddServiceDialog({ open, onOpenChange, gpus = [], onGenerated }:
   const [loaderKey, setLoaderKey] = useState('');
   const [model, setModel] = useState('');
   const [manualPath, setManualPath] = useState('');
-  const [selectedGpus, setSelectedGpus] = useState<number[]>([]);
   const [port, setPort] = useState<number>(8000);
-  const [params, setParams] = useState<Record<string, number | string>>({});
   const [saving, setSaving] = useState(false);
   const [browsing, setBrowsing] = useState(false);
   const [browseDir, setBrowseDir] = useState('');
@@ -100,8 +43,6 @@ export function AddServiceDialog({ open, onOpenChange, gpus = [], onGenerated }:
   const [browseDirs, setBrowseDirs] = useState<{ name: string; path: string }[]>([]);
   const [browseParent, setBrowseParent] = useState<string | null>(null);
   const [browseError, setBrowseError] = useState('');
-  const [estimatingCtx, setEstimatingCtx] = useState(false);
-  const [estimatedCtx, setEstimatedCtx] = useState<number | null>(null);
 
   const loader = loaders?.[loaderKey];
   const installedLoaders = loaders
@@ -109,51 +50,12 @@ export function AddServiceDialog({ open, onOpenChange, gpus = [], onGenerated }:
     : [];
   // models for the selected loader (only shown if the loader requires a model)
   const loaderModels = (models || []).filter((m) => m.loader === loaderKey);
-  // param_schema fields to render (skip selects with no options, e.g. vllm's 'image';
-  // skip 'port' when the dialog's generic Port field is shown, so a loader can't
-  // duplicate it — the schema copy would silently win over the visible one)
-  const schema = (loader?.param_schema || []).filter(
-    (f) => !(f.type === 'select' && (!f.options || f.options.length === 0))
-      && (loader?.fixed_port || f.name !== 'port')
-  );
 
-  // When the loader changes, reset model + params + port to the loader's defaults
+  // When the loader changes, pin the port for fixed-port loaders (ollama, LM Studio)
   useEffect(() => {
-    if (!loader) return;
-    const p: Record<string, number | string> = {};
-    for (const field of schema) p[field.name] = field.default;
-    setParams(p);
-    if (loader.fixed_port) setPort(loader.fixed_port);
+    if (loader?.fixed_port) setPort(loader.fixed_port);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaderKey]);
-
-  // When a model is selected (for vLLM), estimate the max context that fits
-  useEffect(() => {
-    if (!model || loaderKey !== 'vllm') {
-      setEstimatedCtx(null);
-      return;
-    }
-    const gmu = parseFloat(String(params.gpu_memory_utilization || 0.9));
-    // KV cache quantization is set per-service on the service card; the
-    // estimate assumes 8-bit (fp8).
-    const kvCache = 'fp8';
-    const gpuIndex = selectedGpus[0] || 0;
-    setEstimatingCtx(true);
-    fetch(getApiUrl('/api/vllm/estimate-max-context'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, gpu_index: gpuIndex, gpu_memory_utilization: gmu, kv_cache_dtype: kvCache }),
-    })
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.success) {
-          setEstimatedCtx(data.max_context);
-        }
-      })
-      .catch(() => setEstimatedCtx(null))
-      .finally(() => setEstimatingCtx(false));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model, loaderKey, params.gpu_memory_utilization, params.kv_cache, selectedGpus]);
 
   // Fetch the contents of a directory for the manual model picker.
   const loadBrowse = async (dir: string) => {
@@ -187,23 +89,16 @@ export function AddServiceDialog({ open, onOpenChange, gpus = [], onGenerated }:
       toast.error(t('asd.selectModelToast'));
       return;
     }
-    if (selectedGpus.length === 0) {
-      toast.error(t('asd.selectGpu'));
-      return;
-    }
     setSaving(true);
     try {
       const body: Record<string, unknown> = {
         loader: loaderKey,
         model: chosenModel || undefined,
-        gpus: selectedGpus,
+        // gpus are omitted on purpose: the backend defaults them (vLLM/Radiance
+        // all cards, single-card backends the first card) and the card picker
+        // on the service card is where cards get tuned.
         port: loader?.fixed_port ? undefined : port,
-        params,
       };
-      // For vLLM: pass the estimated max_model_len if we have one
-      if (loaderKey === 'vllm' && estimatedCtx) {
-        body.params = { ...params, max_model_len: estimatedCtx };
-      }
       const response = await fetch(getApiUrl('/api/services/generate'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -290,11 +185,6 @@ export function AddServiceDialog({ open, onOpenChange, gpus = [], onGenerated }:
                   </option>
                 ))}
               </select>
-              {estimatedCtx && (
-                <p className="text-xs text-muted-foreground">
-                  {estimatingCtx ? 'Estimating max context…' : `Estimated max context: ~${(estimatedCtx / 1024).toFixed(0)}K tokens`}
-                </p>
-              )}
 
               {/* Manual path / browse — for models the scan didn't find */}
               <div className="space-y-1">
@@ -363,49 +253,6 @@ export function AddServiceDialog({ open, onOpenChange, gpus = [], onGenerated }:
             </div>
           )}
 
-          {/* GPU selection */}
-          <div className="space-y-2">
-            <label className="text-sm font-medium flex items-center gap-2">
-              {t('asd.gpuSelection')}
-            </label>
-            <div className="grid grid-cols-2 gap-2 p-3 border rounded-md">
-              {gpus.map((gpu) => (
-                <div key={gpu.index} className="flex items-center space-x-2">
-                  <input
-                    type="checkbox"
-                    id={`add-gpu-${gpu.index}`}
-                    checked={selectedGpus.includes(gpu.index)}
-                    onChange={(e) =>
-                      setSelectedGpus((prev) =>
-                        e.target.checked
-                          ? [...prev, gpu.index].sort((a, b) => a - b)
-                          : prev.filter((g) => g !== gpu.index)
-                      )
-                    }
-                    className="h-4 w-4 rounded border-primary"
-                  />
-                  <label htmlFor={`add-gpu-${gpu.index}`} className="text-xs cursor-pointer">
-                    [{gpu.index}] {gpu.name}
-                  </label>
-                </div>
-              ))}
-              {gpus.length === 0 && (
-                <span className="text-sm text-muted-foreground">{t('asd.noGpus')}</span>
-              )}
-            </div>
-          </div>
-
-          {/* Radiance hint: what the fields mean for this loader */}
-          {loaderKey === 'radiance' && (
-            <p className="text-xs text-muted-foreground">
-              The GPUs you pick are the cards the model may use; "Tensor parallel (cards)" sets tp
-              ('auto' = the catalog default, capped at your pick). Context window (stretchable past
-              the model's native window — radiance applies YaRN) and %VRAM are tuned on the service
-              card after adding. Pick a free port (8000/8001 are usually taken by the
-              Paiton services, 45987 by LM Studio).
-            </p>
-          )}
-
           {/* Port (hidden for fixed-port loaders like ollama / lmstudio) */}
           {!loader?.fixed_port && (
             <div className="space-y-2">
@@ -416,21 +263,10 @@ export function AddServiceDialog({ open, onOpenChange, gpus = [], onGenerated }:
                 onChange={(e) => setPort(parseInt(e.target.value) || 0)}
                 className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm"
               />
-            </div>
-          )}
-
-          {/* Loader-specific params */}
-          {schema.length > 0 && (
-            <div className="grid grid-cols-2 gap-4">
-              {schema.map((field) => (
-                <div key={field.name} className={field.type === 'float' ? 'col-span-2' : ''}>
-                  <ParamField
-                    field={field}
-                    value={params[field.name] ?? field.default}
-                    onChange={(v) => setParams((prev) => ({ ...prev, [field.name]: v }))}
-                  />
-                </div>
-              ))}
+              <p className="text-xs text-muted-foreground">
+                The service's address — change it by recreating the card. Cards and settings
+                (TP, %VRAM, context) are tuned on the service card after adding.
+              </p>
             </div>
           )}
         </div>

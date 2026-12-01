@@ -1,18 +1,10 @@
 'use client';
 
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Play, Square, FileText, HardDrive, Trash2 } from 'lucide-react';
-import type { ServiceInfo, GPUInfo, StartConfig, ParamSchemaField } from '@/lib/types';
+import type { ServiceInfo, GPUInfo } from '@/lib/types';
 import { useState, useEffect, useRef } from 'react';
 import { useLoaders } from '@/hooks/use-dashboard-data';
 import { toast } from 'sonner';
@@ -36,71 +28,10 @@ const formatUptime = (secs: number) => {
   return `${m}m`;
 };
 
-// Render a single param field based on its param_schema type.
-function ParamField({ field, value, onChange }: {
-  field: ParamSchemaField;
-  value: number | string;
-  onChange: (v: number | string) => void;
-}) {
-  if (field.type === 'select') {
-    return (
-      <div className="space-y-2">
-        <label className="text-sm font-medium">{field.label}</label>
-        <select
-          value={String(value)}
-          onChange={(e) => onChange(e.target.value)}
-          className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm"
-        >
-          {(field.options || []).map((o) => (
-            <option key={o} value={o} className="bg-background">{o}</option>
-          ))}
-        </select>
-      </div>
-    );
-  }
-  if (field.type === 'float') {
-    return (
-      <div className="space-y-2">
-        <div className="flex justify-between">
-          <label className="text-sm font-medium">{field.label}</label>
-          <span className="text-sm text-muted-foreground">
-            {field.percent ? `${Math.round(Number(value) * 100)}%` : value}
-          </span>
-        </div>
-        <input
-          type="range"
-          min={field.min}
-          max={field.max}
-          step={field.step || 0.05}
-          value={Number(value)}
-          onChange={(e) => onChange(parseFloat(e.target.value))}
-          className="w-full h-2 bg-secondary rounded-lg cursor-pointer"
-        />
-      </div>
-    );
-  }
-  // int
-  return (
-    <div className="space-y-2">
-      <label className="text-sm font-medium">{field.label}</label>
-      <input
-        type="number"
-        min={field.min}
-        max={field.max}
-        value={Number(value)}
-        onChange={(e) => onChange(parseInt(e.target.value) || 0)}
-        className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm"
-      />
-    </div>
-  );
-}
-
 export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewLogs, onRemoved }: ServiceDetailProps) {
   const { data: loaders } = useLoaders();
   const { t } = useLang();
   const [isLoading, setIsLoading] = useState(false);
-  const [showConfig, setShowConfig] = useState(false);
-  const [config, setConfig] = useState<StartConfig | null>(null);
   const [hermesContext, setHermesContext] = useState<number | null>(null);
   const [hermesCtxLoading, setHermesCtxLoading] = useState(false);
   const [contextLength, setContextLength] = useState<number | null>(null);
@@ -458,66 +389,18 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     }
   };
 
-  // param_schema fields to render, skipping selects with no options (e.g. vllm's 'image')
-  const schema = (loader?.param_schema || []).filter(
-    (f) => !(f.type === 'select' && (!f.options || f.options.length === 0))
-  );
-
-  const buildConfig = (dp: Record<string, unknown>): StartConfig => {
-    const params: Record<string, number | string> = {};
-    for (const field of schema) {
-      params[field.name] = (dp[field.name] as number | string) ?? field.default;
-    }
-    return {
-      gpus: (dp.gpus as number[]) || service.gpus || (availableGpus.length > 0 ? [availableGpus[0].index] : []),
-      port: (dp.port as number) || service.port,
-      saveAsDefault: false,
-      params,
-      parallelMode: (dp.parallel_mode as string) || 'tp',
-    };
-  };
-
-  // Fetch the service's CURRENT default params before opening the Start dialog.
-  // The `service` prop comes from the ~2s status poll, so it can lag a card Set
-  // the user just saved (e.g. %VRAM, cards/tp) — and the dialog's fields ride in
-  // the start body, where they win over the backend's fresh defaults. Starting
-  // from the stale prop would silently revert the card's setting (and the start
-  // regen would re-bake the stale value into the script and config).
+  // Start just launches the service with the settings saved on the card — the
+  // backend reads the service's default_params (cards, port, tp, %VRAM,
+  // context) directly. Tune a setting on the card first; the next start picks
+  // it up. There is no per-start override dialog: the card is the single
+  // source of truth.
   const handleStartClick = async () => {
-    let dp = (service.default_params || {}) as Record<string, unknown>;
-    try {
-      const res = await fetch(getApiUrl(`/api/service/${serviceKey}/config`));
-      const data: { success: boolean; config?: Record<string, unknown> } = await res.json();
-      if (data.success && data.config) dp = data.config;
-    } catch (e) {
-      console.error('Failed to load fresh start config; using last polled values', e);
-    }
-    setConfig(buildConfig(dp));
-    setShowConfig(true);
-  };
-
-  const handleConfirmStart = async () => {
-    if (!config) return;
-    if (config.gpus.length === 0) {
-      toast.error(t('sd.selectGpu'));
-      return;
-    }
-    setShowConfig(false);
     setIsLoading(true);
     try {
-      const body: Record<string, unknown> = {
-        gpus: config.gpus,
-        port: config.port,
-        saveAsDefault: config.saveAsDefault,
-        ...config.params, // top-level snake_case fields the backend reads
-      };
-      if (loaderKey === 'vllm' && config.parallelMode) {
-        body.parallelMode = config.parallelMode;
-      }
       const response = await fetch(getApiUrl(`/api/service/${serviceKey}/start`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify({}),
       });
       const result = await response.json();
       if (result.success) toast.success(t('sd.startSuccess'));
@@ -959,172 +842,6 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
         </div>
       </CardContent>
 
-      <Dialog open={showConfig} onOpenChange={setShowConfig}>
-        <DialogContent className="sm:max-w-[500px]">
-          <DialogHeader>
-            <DialogTitle>{t('sd.startConfigTitle', { name: service.name })}</DialogTitle>
-            <DialogDescription>
-              {t('sd.startConfigDesc')}{loader ? ` (${loader.name})` : ''}
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="grid gap-4 py-4">
-            {config && (
-              <>
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">{t('sd.gpuSelection')}</label>
-                  <div className="grid grid-cols-2 gap-2 p-3 border rounded-md max-h-40 overflow-y-auto">
-                    {availableGpus.map((gpu) => (
-                      <div key={gpu.index} className="flex items-center space-x-2">
-                        <input
-                          type="checkbox"
-                          id={`gpu-${serviceKey}-${gpu.index}`}
-                          checked={config.gpus.includes(gpu.index)}
-                          onChange={(e) =>
-                            setConfig((prev) =>
-                              prev
-                                ? {
-                                    ...prev,
-                                    gpus: e.target.checked
-                                      ? [...prev.gpus, gpu.index].sort((a, b) => a - b)
-                                      : prev.gpus.filter((g) => g !== gpu.index),
-                                  }
-                                : prev
-                            )
-                          }
-                          className="h-4 w-4 rounded border-primary"
-                        />
-                        <label htmlFor={`gpu-${serviceKey}-${gpu.index}`} className="text-xs cursor-pointer">
-                          [{gpu.index}] {gpu.name}
-                        </label>
-                      </div>
-                    ))}
-                    {availableGpus.length === 0 && (
-                      <span className="text-sm text-muted-foreground">{t('sd.noGpus')}</span>
-                    )}
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">{t('sd.portLabel')}</label>
-                  <input
-                    type="number"
-                    value={config.port}
-                    onChange={(e) =>
-                      setConfig((prev) =>
-                        prev ? { ...prev, port: parseInt(e.target.value) || 0 } : prev
-                      )
-                    }
-                    className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm"
-                  />
-                </div>
-
-                {schema.length > 0 && (
-                  <div className="grid grid-cols-2 gap-4">
-                    {schema.map((field) => {
-                      // Radiance-only: scale the tp select to auto + 1..N (N = available
-                      // cards) so any card count can pick its split, and explain what it
-                      // does — TP splits weights AND the KV cache, one rank per card.
-                      const isRadianceTp = loaderKey === 'radiance' && field.name === 'tp';
-                      // vLLM: the tensor_parallel_size int field gets the same
-                      // treatment (hint + full width) when the service is
-                      // multi-card capable — the card picker is the primary
-                      // control, this is the per-start override.
-                      const isVllmTp = loaderKey === 'vllm' && field.name === 'tensor_parallel_size';
-                      const f: ParamSchemaField = isRadianceTp
-                        ? {
-                            ...field,
-                            options: ['auto', ...Array.from({ length: Math.max(1, Math.min(availableGpus.length, 8)) }, (_, i) => String(i + 1))],
-                          }
-                        : field;
-                      const tpVal = isRadianceTp ? String(config.params[f.name] ?? f.default) : 'auto';
-                      const tpNum = tpVal === 'auto' ? 0 : parseInt(tpVal, 10) || 0;
-                      const vllmTpNum = isVllmTp ? (parseInt(String(config.params[f.name] ?? f.default), 10) || 1) : 0;
-                      return (
-                        <div key={f.name} className={f.type === 'float' || isRadianceTp || isVllmTp ? 'col-span-2' : ''}>
-                          <ParamField
-                            field={f}
-                            value={config.params[f.name] ?? f.default}
-                            onChange={(v) =>
-                              setConfig((prev) =>
-                                prev
-                                  ? { ...prev, params: { ...prev.params, [f.name]: v } }
-                                  : prev
-                              )
-                            }
-                          />
-                          {isRadianceTp && (
-                            <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
-                              Splits the weights and the KV cache across the selected cards (tensor parallel) — one card per rank.
-                              {tpNum > config.gpus.length && (
-                                <span className="text-amber-500">
-                                  {' '}TP{tpNum} needs {tpNum} cards — only {config.gpus.length} selected, start will clamp to {config.gpus.length}.
-                                </span>
-                              )}
-                            </p>
-                          )}
-                          {isVllmTp && (
-                            <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
-                              Splits the weights and the KV cache across the selected cards (tensor parallel) — one card per rank. The smallest selected card sets the ceiling: vLLM sizes the KV pool from the tightest rank.
-                              {vllmTpNum > config.gpus.length && (
-                                <span className="text-amber-500">
-                                  {' '}TP{vllmTpNum} needs {vllmTpNum} cards — only {config.gpus.length} selected, start will clamp to {config.gpus.length}.
-                                </span>
-                              )}
-                            </p>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {loaderKey === 'vllm' && (
-                  <div className="space-y-2">
-                    <label className="text-sm font-medium">{t('sd.parallelMode')}</label>
-                    <select
-                      value={config.parallelMode}
-                      onChange={(e) =>
-                        setConfig((prev) =>
-                          prev ? { ...prev, parallelMode: e.target.value } : prev
-                        )
-                      }
-                      className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm"
-                    >
-                      <option value="tp" className="bg-background">{t('sd.tp')}</option>
-                      <option value="pp" className="bg-background">{t('sd.pp')}</option>
-                    </select>
-                  </div>
-                )}
-
-                <div className="flex items-center space-x-2 pt-2">
-                  <input
-                    type="checkbox"
-                    id={`save-default-${serviceKey}`}
-                    checked={config.saveAsDefault}
-                    onChange={(e) =>
-                      setConfig((prev) =>
-                        prev ? { ...prev, saveAsDefault: e.target.checked } : prev
-                      )
-                    }
-                    className="h-4 w-4 rounded border-primary"
-                  />
-                  <label htmlFor={`save-default-${serviceKey}`} className="text-sm font-medium">
-                    {t('sd.saveAsDefault')}
-                  </label>
-                </div>
-              </>
-            )}
-          </div>
-
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setShowConfig(false)}>{t('sd.cancel')}</Button>
-            <Button onClick={handleConfirmStart} disabled={isLoading}>
-              {isLoading ? t('sd.starting') : t('sd.confirmStart')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </Card>
   );
 }

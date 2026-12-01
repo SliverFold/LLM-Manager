@@ -1434,6 +1434,19 @@ def _get_gpu_vram_gb(gpu_index):
     # Default: 16 GB (common for 9070) — fallback only, never cached
     return _VRAM_TOTALS_GB.get(gpu_index, 16.0)
 
+def _port_in_use(port):
+    """True when something is already bound to the port on this host."""
+    import socket
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind(('0.0.0.0', port))
+        return False
+    except OSError:
+        return True
+    finally:
+        s.close()
+
+
 @app.route('/api/service/<service_key>/start', methods=['POST'])
 def start_service(service_key):
     """Start a service (supports dynamic parameters)"""
@@ -1454,13 +1467,18 @@ def start_service(service_key):
     # Parameter validation
     VALID_DTYPES = {'auto', 'float16', 'bfloat16', 'float32'}
 
-    gpus = data.get('gpus', default_params.get('gpus', [0]))
+    gpus = data.get('gpus') or default_params.get('gpus') or [0]
     if not isinstance(gpus, list) or not all(isinstance(g, int) and 0 <= g < 16 for g in gpus):
         return jsonify({'success': False, 'message': 'Invalid GPU parameter'}), 400
 
-    port = int(data.get('port', default_params.get('port', 8000)))
+    port = int(data.get('port') or default_params.get('port') or 8000)
     if not (1024 <= port <= 65535):
         return jsonify({'success': False, 'message': 'Port out of range (1024-65535)'}), 400
+    # The Start button sends no overrides — the service starts exactly as the
+    # card saved it. Fail loudly (before touching the container) when the
+    # saved port is occupied: the fix is a free port, i.e. recreate the card.
+    if _port_in_use(port):
+        return jsonify({'success': False, 'message': f'Port {port} is already in use — stop whatever holds it or recreate this service on a free port'}), 409
 
     tensor_parallel_size = int(data.get('tensorParallelSize', data.get('tensor_parallel_size', default_params.get('tensor_parallel_size', 1))))
     if not (1 <= tensor_parallel_size <= 16):
@@ -3034,7 +3052,16 @@ def generate_service():
     if loader.requires_model and not model:
         return jsonify({'success': False, 'message': 'model is required for this loader'}), 400
     gpus = data.get('gpus') or []
+    if not gpus:
+        # The Add-service dialog no longer asks for cards: vLLM/Radiance default
+        # to the whole machine (the card picker on the service card is the
+        # primary control); single-card backends (Paiton) and the rest get the
+        # first card.
+        cards = sorted({g['index'] for g in get_gpu_info()}) or [0]
+        gpus = cards if loader.key in ('vllm', 'radiance') else cards[:1]
     port = loader.fixed_port if loader.fixed_port else int(data.get('port') or next_free_port())
+    if not loader.fixed_port and data.get('port') and _port_in_use(port):
+        return jsonify({'success': False, 'message': f'Port {port} is already in use — pick a free port'}), 400
     key = make_service_key(loader.key, model or loader.key)
     existing = set(SERVICES.keys())
     if key in existing:
