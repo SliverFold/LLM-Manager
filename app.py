@@ -130,10 +130,13 @@ def get_gpu_info():
                 clock_mhz = float(match.group(1)) if match else 0.0
             except (ValueError, TypeError):
                 clock_mhz = 0.0
-            # mclk = VRAM memory clock
+            # mclk = VRAM memory clock. rocm-smi reports the memory BASE clock;
+            # the effective data rate is DDR (both edges) — the same basis
+            # nvidia-smi's clocks.mem reports — so double it. Never double on
+            # the NVIDIA path: nvidia-smi already reports the effective rate.
             try:
                 mmatch = re.search(r'\((\d+)Mhz\)', str(m.get('mclk clock speed:', '')))
-                mem_clock_mhz = float(mmatch.group(1)) if mmatch else 0.0
+                mem_clock_mhz = float(mmatch.group(1)) * 2 if mmatch else 0.0
             except (ValueError, TypeError):
                 mem_clock_mhz = 0.0
             try:

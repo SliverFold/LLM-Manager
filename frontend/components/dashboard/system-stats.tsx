@@ -58,10 +58,10 @@ export function SystemStats({ info, loading }: SystemStatsProps) {
   ];
 
   return (
-    <div className="w-full space-y-2">
+    <div className="w-full space-y-1.5">
       {stats.map((stat) => (
-        <div key={stat.label} className="bg-sidebar-accent/50 p-2.5 rounded-lg border border-sidebar-border/50">
-          <div className="flex items-center justify-between mb-1.5">
+        <div key={stat.label} className="bg-sidebar-accent/50 p-2 rounded-lg border border-sidebar-border/50">
+          <div className="flex items-center justify-between mb-1">
             <div className="flex items-center gap-2 text-muted-foreground">
               <stat.icon className="h-4 w-4" />
               <span className="text-xs font-medium">{stat.label}</span>

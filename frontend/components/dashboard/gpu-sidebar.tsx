@@ -22,12 +22,12 @@ export function GPUSidebar({ gpus, loading }: GPUSidebarProps) {
   }
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-1.5">
       {gpus.map((gpu) => {
         const memoryPercent = gpu.memory_total > 0 ? (gpu.memory_used / gpu.memory_total) * 100 : 0;
         return (
-          <div key={gpu.index} className="bg-sidebar-accent/50 p-2.5 rounded-lg border border-sidebar-border/50">
-            <div className="flex items-center justify-between mb-1.5 gap-2">
+          <div key={gpu.index} className="bg-sidebar-accent/50 p-2 rounded-lg border border-sidebar-border/50">
+            <div className="flex items-center justify-between mb-1 gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <span
                   className="shrink-0 font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-primary/10 border border-primary/30 text-primary"
