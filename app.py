@@ -2376,37 +2376,164 @@ def _ollama_metrics(port):
     return out
 
 
+def _lmstudio_lms_bin():
+    """Path to the lms CLI (LM Studio's own control plane)."""
+    for cand in (os.environ.get('LMS_BIN'),
+                 str(Path.home() / '.lmstudio' / 'bin' / 'lms')):
+        if cand and os.path.exists(cand) and os.access(cand, os.X_OK):
+            return cand
+    return shutil.which('lms')
+
+
+def _lmstudio_ps_json():
+    """`lms ps --json` — models currently loaded + live generation state.
+    Returns parsed JSON (a list when nothing is loaded), or None if the CLI
+    is missing / LM Studio is unreachable."""
+    lms = _lmstudio_lms_bin()
+    if not lms:
+        return None
+    try:
+        proc = subprocess.run([lms, 'ps', '--json'], capture_output=True,
+                              text=True, timeout=6)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    text = (proc.stdout or '') + (proc.stderr or '')
+    for opener, closer in (('[', ']'), ('{', '}')):
+        start = text.find(opener)
+        end = text.rfind(closer)
+        if start != -1 and end > start:
+            try:
+                return json.loads(text[start:end + 1])
+            except ValueError:
+                continue
+    return None
+
+
+def _lmstudio_normalize_ps(ps):
+    """(loaded_models, requests_running, requests_waiting) from lms ps --json.
+    `lms ps` only lists models that are loaded, so every entry is a loaded
+    model; state/generation fields vary by version, so read defensively."""
+    items = ps
+    if isinstance(ps, dict):
+        for key in ('models', 'data', 'items'):
+            if isinstance(ps.get(key), list):
+                items = ps[key]
+                break
+    if not isinstance(items, list):
+        return [], 0, 0
+    loaded, running, waiting = [], 0, 0
+    for m in items:
+        if not isinstance(m, dict):
+            continue
+        name = (m.get('id') or m.get('name') or m.get('model')
+                or m.get('modelIdentifier') or '')
+        quant = m.get('quantization') or ''
+        entry = {'name': name}
+        if quant:
+            entry['quant'] = quant
+        loaded.append(entry)
+        state = str(m.get('state') or m.get('status') or '').lower()
+        generating = (m.get('generating') is True
+                      or m.get('isGenerating') is True
+                      or state in ('generating', 'predicting', 'processing'))
+        for k in ('activePredictions', 'activeRequests', 'runningRequests'):
+            if isinstance(m.get(k), (int, float)):
+                running += int(m[k])
+                break
+        else:
+            if generating:
+                running += 1
+        for k in ('queuedPredictions', 'queue', 'requestsQueued', 'waitingRequests'):
+            if isinstance(m.get(k), (int, float)):
+                waiting += int(m[k])
+                break
+    return loaded, running, waiting
+
+
+def _lmstudio_requests_window(seconds=900):
+    """Per-request events from the metrics collector's JSONL (recent window).
+    Each record: {ts, event: input|output, model, stats?} — stats only on
+    completed outputs (tokensPerSecond, timeToFirstTokenSec, …)."""
+    file = Path.home() / 'logs' / 'lmstudio_requests.jsonl'
+    if not file.is_file():
+        return []
+    cutoff = time.time() * 1000 - seconds * 1000
+    recs = []
+    try:
+        with open(file) as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if (r.get('ts') or 0) >= cutoff:
+                    recs.append(r)
+    except OSError:
+        return []
+    return recs
+
+
 def _lmstudio_metrics(service):
-    """LM Studio live stats: loaded models + throughput metrics from the metrics-proxy CSV."""
-    port = service.get('default_params', {}).get('port', 45987)
-    out = {'loader': 'lmstudio', 'loaded_models': []}
-    # Loaded models from the local server's /v1/models (OpenAI-compatible)
-    try:
-        with urllib.request.urlopen(f'http://localhost:{port}/v1/models', timeout=3) as r:
-            models = json.loads(r.read().decode()).get('data', [])
-        for m in models:
-            out['loaded_models'].append({'name': m.get('id')})
-    except Exception as e:
-        out['detail'] = f'local server /v1/models unavailable: {e}'
-    # Throughput metrics from the metrics-proxy CSV (per-user logs dir)
-    csv_file = str(Path.home() / 'logs' / 'metrics_lmstudio.csv')
-    try:
-        import csv
-        with open(csv_file) as f:
-            rows = list(csv.DictReader(f))
-        if rows:
-            # Most recent request
-            last = rows[-1]
-            out['live_tokens_per_sec'] = float(last.get('tokens_per_second', 0) or 0)
-            out['requests_running'] = 0
-            out['requests_waiting'] = 0
-            # Averages over the last 10 requests
-            recent = rows[-10:]
-            tps_vals = [float(r.get('tokens_per_second', 0) or 0) for r in recent]
-            out['avg_tokens_per_sec'] = sum(tps_vals) / len(tps_vals) if tps_vals else 0
-            out['total_requests'] = len(rows)
-    except Exception:
-        pass
+    """LM Studio live stats — pulled straight from LM Studio's own developer-
+    mode interfaces (no proxy, no CSV):
+      * `lms ps --json` — loaded models, live generation state, queue
+      * the metrics collector (~/.logs/lmstudio_requests.jsonl) — measured
+        per-request stats from `lms log stream --source model --stats --json`
+    'Live' throughput is the most recent measured request while generation
+    is in progress, 0 when idle (honest, not a stale number)."""
+    out = {'loader': 'lmstudio', 'loaded_models': [],
+           'requests_running': 0, 'requests_waiting': 0}
+    generating = False
+
+    ps = _lmstudio_ps_json()
+    if ps is not None:
+        models, running, waiting = _lmstudio_normalize_ps(ps)
+        out['loaded_models'] = models
+        out['requests_running'] = running
+        out['requests_waiting'] = waiting
+        generating = running > 0
+    else:
+        # CLI unavailable: fall back to the server's model list.
+        port = service.get('default_params', {}).get('port', 45987)
+        try:
+            with urllib.request.urlopen(
+                    f'http://localhost:{port}/v1/models', timeout=3) as r:
+                for m in json.loads(r.read().decode()).get('data', []):
+                    out['loaded_models'].append({'name': m.get('id')})
+        except Exception as e:
+            out['detail'] = f'lms ps and local server unavailable: {e}'
+
+    # Per-request stats from the collector (last 15 minutes).
+    recs = _lmstudio_requests_window()
+    inputs = [r for r in recs if r.get('event') == 'input']
+    outputs = [r for r in recs
+               if r.get('event') == 'output' and isinstance(r.get('stats'), dict)]
+    last_input_ts = max((r.get('ts') or 0) for r in inputs) if inputs else 0
+    last_output_ts = max((r.get('ts') or 0) for r in outputs) if outputs else 0
+    if not generating and last_input_ts > last_output_ts \
+            and (time.time() * 1000 - last_input_ts) < 120000:
+        generating = True  # request started, not yet complete
+
+    if outputs:
+        tps = [r['stats'].get('tokensPerSecond') or 0 for r in outputs]
+        out['avg_tokens_per_sec'] = round(sum(tps) / len(tps), 1)
+        ttfts = [r['stats'].get('timeToFirstTokenSec') for r in outputs
+                 if isinstance(r['stats'].get('timeToFirstTokenSec'),
+                               (int, float))]
+        if ttfts:
+            out['ttft_avg_s'] = round(sum(ttfts) / len(ttfts), 2)
+            out['ttft_min_s'] = round(min(ttfts), 2)
+            out['ttft_max_s'] = round(max(ttfts), 2)
+        last_tps = outputs[-1]['stats'].get('tokensPerSecond') or 0
+        out['live_tokens_per_sec'] = round(last_tps, 1) if generating else 0.0
+        out['total_requests'] = len(outputs)
+    elif generating:
+        out['live_tokens_per_sec'] = 0.0
+        out['detail'] = ('generation in progress — stats arrive when the '
+                         'request completes')
     return out
 
 

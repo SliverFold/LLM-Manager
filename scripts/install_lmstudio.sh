@@ -87,12 +87,86 @@ else
   "$LMSCLI" clone "$PLUGIN_REPO"
 fi
 
-# --- 3. Verify ---
+# --- 3. Developer mode (per-request stats + advanced API surface) ---
+# The manager's throughput card reads LM Studio's own developer-mode
+# interfaces (lms ps --json + lms log stream --stats), and the native API
+# response `stats` object requires developer mode. settings.json is at
+# ~/.lmstudio/settings.json for the official installer and the AppImage on
+# Linux; merge the key (never overwrite the user's other settings) and write
+# atomically so a running LM Studio can't see a torn file.
+SETTINGS="$LMS_HOME/settings.json"
+log "Ensuring LM Studio developer mode is enabled ($SETTINGS)…"
+python3 - "$SETTINGS" <<'PY'
+import json, os, sys, tempfile
+
+path = sys.argv[1]
+data = {}
+if os.path.exists(path):
+    try:
+        with open(path) as f:
+            data = json.load(f)
+    except Exception:
+        bak = path + ".bak-lms-install"
+        try:
+            os.replace(path, bak)
+            print(f"  WARNING: could not parse {path} — moved it to {bak}")
+        except OSError:
+            data = {}
+was_on = data.get("developerMode") is True
+data["developerMode"] = True
+fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", suffix=".tmp")
+with os.fdopen(fd, "w") as f:
+    json.dump(data, f, indent=2)
+os.replace(tmp, path)
+print("  already enabled" if was_on else "  enabled (was off)")
+PY
+
+# --- 4. Metrics collector (per-request stats for the manager's card) ---
+# Copies the collector to LM Studio's bin dir (stable path) and installs the
+# systemd user service that streams `lms log stream --stats --json` into
+# ~/.logs/lmstudio_requests.jsonl. Works whether the user runs LM Studio's
+# GUI or headless llmster; the collector reconnects across restarts.
+COLLECTOR_SRC="$(cd "$(dirname "$0")" && pwd)/lmstudio-metrics-collector.py"
+COLLECTOR_HOME="$LMS_HOME/bin"
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+if [ -f "$COLLECTOR_SRC" ]; then
+  mkdir -p "$COLLECTOR_HOME"
+  cp -f "$COLLECTOR_SRC" "$COLLECTOR_HOME/lmstudio-metrics-collector.py"
+  PYTHON="$REPO/.venv/bin/python"
+  [ -x "$PYTHON" ] || PYTHON="$(command -v python3 || echo /usr/bin/python3)"
+  UNIT="$HOME/.config/systemd/user/lmstudio-metrics-collector.service"
+  mkdir -p "$(dirname "$UNIT")"
+  cat > "$UNIT" <<EOF
+[Unit]
+Description=LM Studio metrics collector (lms log stream --stats)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=$PYTHON $COLLECTOR_HOME/lmstudio-metrics-collector.py
+Restart=always
+RestartSec=10
+Environment="PYTHONUNBUFFERED=1"
+
+[Install]
+WantedBy=default.target
+EOF
+  if systemctl --user daemon-reload 2>/dev/null \
+     && systemctl --user enable --now lmstudio-metrics-collector 2>/dev/null; then
+    log "Metrics collector installed and running (lmstudio-metrics-collector.service)"
+  else
+    log "WARNING: could not start lmstudio-metrics-collector via systemd — the manager will still show live state via lms ps; per-request stats need the collector (see $UNIT)"
+  fi
+else
+  log "WARNING: $COLLECTOR_SRC not found — skipping the metrics collector"
+fi
+
+# --- 5. Verify ---
 [ -f "$PLUGIN_DIR/manifest.json" ] || { log "ERROR: plugin manifest missing at $PLUGIN_DIR"; exit 1; }
 REV="$(sed -n 's/.*"revision":[[:space:]]*\([0-9]*\).*/\1/p' "$PLUGIN_DIR/manifest.json" || true)"
 log "Beledarian Suite installed: $PLUGIN_DIR (revision ${REV:-?})"
 
-# --- 4. Hermes integration (chat via the Hermes web UI) ---
+# --- 6. Hermes integration (chat via the Hermes web UI) ---
 # Ensure Hermes is installed and the webapp is enabled, so the per-service chat
 # buttons (which open a Hermes profile bound to the LM Studio model on :45987)
 # work out of the box. Non-fatal: if Hermes is missing, warn and let the user
