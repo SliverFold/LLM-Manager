@@ -8,10 +8,12 @@ from flask import Flask, render_template, jsonify, request
 from flask_cors import CORS
 import subprocess
 import os
+import atexit
 import glob
 import shutil
 import psutil
 import json
+import signal
 import threading
 import time
 import re
@@ -2300,17 +2302,17 @@ def _vllm_metrics_payload(service_key, auth_key=None):
         # baseline counters for restart detection (see the pf_base logic
         # below)
         'pf_base': None,
-        # paired cumulative prefill totals: Σ completion fresh tokens /
-        # Σ their TTFT (fed per-poll, see the p_delta > 0 block below)
-        'pf_fresh_cum': 0.0,
-        'pf_ttft_cum': 0.0,
+        # calibrated prefill rates (fresh tok/s, cache-read tok/s) — see
+        # the prefill_avg logic below
+        'r_fresh': None,
+        'r_cache': None,
     })
     state.setdefault('prefill_win', deque(maxlen=500))
     state.setdefault('prefill_avg_last', None)
     state.setdefault('pending_cached', 0.0)
     state.setdefault('pf_base', None)
-    state.setdefault('pf_fresh_cum', 0.0)
-    state.setdefault('pf_ttft_cum', 0.0)
+    state.setdefault('r_fresh', None)
+    state.setdefault('r_cache', None)
 
     # Live rates from consecutive polls + rolling windows for hi/lo
     now = time.time()
@@ -2343,64 +2345,68 @@ def _vllm_metrics_payload(service_key, auth_key=None):
         live_prefill = max(0.0, fresh_delta / dt)
         if p_delta > 0:
             state['pending_cached'] = max(0.0, pending - p_delta)
-            # Paired cumulative prefill totals: each completion's OWN fresh
-            # tokens paired with its OWN TTFT (pending_cached already defers
-            # the request's cache lookup until its completion lands). Feeds
-            # the stable prefill average below — the raw counter diff can't
-            # be used for it with prefix caching (in-flight lookups skew it).
-            state['pf_fresh_cum'] = state.get('pf_fresh_cum', 0.0) + fresh_delta
-            if ttft_delta >= 0:
-                state['pf_ttft_cum'] = state.get('pf_ttft_cum', 0.0) + ttft_delta
-        # Rolling prefill average: fresh prompt tokens / TTFT seconds over
-        # the last 10 minutes of polls. Negative deltas (engine restart,
-        # unmatched lookups) are dropped, so the average can never go
-        # negative, and the rolling window tracks current traffic instead
-        # of a stale since-restart cumulative.
-        if fresh_delta > 0 and ttft_delta >= 0:
-            state['prefill_win'].append((fresh_delta, ttft_delta, now))
-    while state['prefill_win'] and state['prefill_win'][0][2] < now - 600:
+            # Per-completion sample: this request's OWN fresh tokens
+            # (pending_cached already defers its cache lookup until the
+            # completion lands), its OWN cached portion, and its OWN TTFT.
+            if fresh_delta > 0 and ttft_delta >= 0:
+                state['prefill_win'].append(
+                    (fresh_delta, min(pending, p_delta), ttft_delta, now))
+    while state['prefill_win'] and state['prefill_win'][0][3] < now - 600:
         state['prefill_win'].popleft()
-    win_f = sum(f for f, s, t in state['prefill_win'])
-    win_s = sum(s for f, s, t in state['prefill_win'])
-    if win_s > 0.5:
-        state['prefill_avg_last'] = win_f / win_s
-    prefill_avg = state['prefill_avg_last']
-    # The rolling window above is built from per-poll samples, and with
-    # radiance the pending_cached buffer can only pair each request's
-    # cache hits with its OWN completion under serial traffic: with
-    # concurrent requests, completions read fresh=0 (their TTFT is
-    # dropped from the window) or inflated by another request's cached
-    # tokens (the sample spikes to 10-20K tok/s). The window's token-
-    # weighted ratio then shifts on nearly every poll — the "jumping"
-    # avg. So prefer a CUMULATIVE ratio once it has mass. NOTE: that must
-    # be the PAIRED cumulative (pf_fresh_cum / pf_ttft_cum, fed above) —
-    # NOT a raw counter diff. Radiance records the prefix-cache LOOKUP at
-    # request start but the prompt tokens only at completion, so the raw
-    # (Δprompt − Δcached)/ΔTTFT dips for the whole generation of every
-    # cached turn (its fresh total is short by the turn's cached tokens,
-    # ~30% on a 150K-prompt/95%-cached turn: 2420 → 1677 tok/s), then
-    # jumps back at completion. Pairing each completion with its own
-    # lookup keeps it stable; queue time stays out because per-poll
-    # ttft_delta is the pure prefill time.
+    # Prefill speed = how fast NON-CACHED prompt tokens get prefilled —
+    # the machine's real prefill throughput. A naive fresh/TTFT average
+    # collapses to a few hundred tok/s on cache-heavy multi-turn traffic
+    # (the user's 4000 → 500): each turn's TTFT is mostly the time to
+    # READ its ~100K cached prefix, which yields zero fresh tokens. So
+    # calibrate two rates from the window and subtract the cache-read
+    # time out of each sample's TTFT:
+    #   r_fresh — from nearly-FRESH requests (cache < 5% of prompt):
+    #             prompt/TTFT is the fresh speed, almost uncontaminated.
+    #   r_cache — from CACHED-heavy requests (cache > 60%), solved with
+    #             r_fresh: TTFT ≈ F/r_fresh + C/r_cache.
+    # Average = ΣF / Σ(TTFT − C/r_cache) over the last 10 minutes.
+    # Guards: a correction is only applied when it consumes <90% of the
+    # sample's TTFT (else the estimates drifted → uncorrected, which is
+    # the safe low side). Idle adds no samples, so the average holds its
+    # last value instead of falling to 0.
+    r_fresh = None
+    rfs = [(f + c) / s for f, c, s, _t in state['prefill_win']
+           if f + c >= 100 and s > 0.05 and c / (f + c) < 0.05]
+    if rfs:
+        r_fresh = sum(rfs) / len(rfs)
+    r_cache = None
+    if r_fresh is not None:
+        rcs = [c / (s - f / r_fresh) for f, c, s, _t in state['prefill_win']
+               if f + c >= 100 and c / (f + c) > 0.6
+               and s - f / r_fresh > 0.05]
+        if rcs:
+            r_cache = sum(rcs) / len(rcs)
+    state['r_fresh'] = r_fresh
+    state['r_cache'] = r_cache
+    win_f = 0.0
+    win_t = 0.0
+    for f, c, s, _t in state['prefill_win']:
+        pure = s
+        if r_cache is not None and c > 0 and s - c / r_cache > 0.05 \
+                and c / r_cache < 0.9 * s:
+            pure = s - c / r_cache
+        win_f += f
+        win_t += max(0.05, pure)
+    if win_f >= 3000 and win_t >= 3:
+        state['prefill_avg_last'] = win_f / win_t
+    prefill_avg = state.get('prefill_avg_last')
     base = state.get('pf_base')
     if base is None:
         state['pf_base'] = {'prompt': prompt, 'cached': cached, 'ttft': ttft_sum_now}
     elif (prompt < base['prompt'] or cached < base['cached']
           or ttft_sum_now < base['ttft']):
         # A counter went backwards: the engine restarted and reset its
-        # histograms — re-baseline, zero the paired cumulative, and flush
-        # the pending buffer (old lookups can never pair with a new
-        # engine's completions).
+        # histograms — drop the old window and flush the pending buffer
+        # (old lookups can never pair with a new engine's completions).
+        # r_fresh/r_cache are hardware-level facts and survive.
         state['pf_base'] = {'prompt': prompt, 'cached': cached, 'ttft': ttft_sum_now}
-        state['pf_fresh_cum'] = 0.0
-        state['pf_ttft_cum'] = 0.0
+        state['prefill_win'].clear()
         state['pending_cached'] = 0.0
-    pf_ttft_cum = state.get('pf_ttft_cum', 0.0)
-    pf_fresh_cum = state.get('pf_fresh_cum', 0.0)
-    # Only trust the cumulative once it has meaningful mass; right after a
-    # (re)start the rolling window is the better (noisier) estimate.
-    if pf_ttft_cum > 30 and pf_fresh_cum > 10000:
-        prefill_avg = pf_fresh_cum / pf_ttft_cum
     # Radiance batch-updates its token counters at request completion, so the
     # counter-delta rates above read 0 mid-generation, then spike to thousands
     # of tok/s right after each request ends (and fresh_prompt deltas can go
@@ -3074,6 +3080,21 @@ TOTALS_STATE_FILE = Path(__file__).parent / 'config' / 'totals.json'
 TOTALS_LOCK = threading.Lock()
 _LOGS_DIR = Path.home() / 'logs'
 
+# The ledger lives in RAM for the process lifetime: disk is read exactly
+# once (first call) and then only written, never read back. The 5-s poller
+# mutates RAM constantly; disk flushes at most once every TOTALS_FLUSH_EVERY
+# seconds and always on shutdown (SIGTERM/SIGINT handler + atexit). A hard
+# crash without a clean stop loses at most one flush interval — and only
+# tokens the engine also (re)started inside that window, because the disk
+# baseline is BEHIND RAM: on reload the next delta re-diffs from the older
+# baseline and banks exactly the missed amount (never double-counts).
+# First mutation after a process start flushes immediately (LAST_FLUSH=0),
+# so a crash within the first 5 minutes still loses nothing.
+TOTALS_RAM = None          # in-RAM ledger
+TOTALS_DIRTY = False       # RAM has changes since the last disk write
+TOTALS_LAST_FLUSH = 0.0    # wall time of the last disk write
+TOTALS_FLUSH_EVERY = 300   # seconds between disk writes (5 min)
+
 def _seed_install_date():
     """The manager's first footprint on this host: the oldest file in ~/logs
     (created when it first ran a model), else now. Persisted on first write
@@ -3092,37 +3113,81 @@ def _seed_install_date():
     return datetime.now().isoformat(timespec='seconds')
 
 def _load_totals():
-    if TOTALS_STATE_FILE.exists():
-        try:
-            with open(TOTALS_STATE_FILE, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except Exception:
-            pass
-    return {
-        'install_date': _seed_install_date(),
-        'totals': {'input': 0, 'output': 0, 'wh': 0.0},
-        'baselines': {},
-        'last_updated': None,
-    }
+    """The ledger, kept in RAM for the process lifetime: disk is read exactly
+    once (first call), then RAM is the single source of truth. MUST be called
+    with TOTALS_LOCK held (all callers do)."""
+    global TOTALS_RAM
+    if TOTALS_RAM is None:
+        if TOTALS_STATE_FILE.exists():
+            try:
+                with open(TOTALS_STATE_FILE, 'r', encoding='utf-8') as f:
+                    TOTALS_RAM = json.load(f)
+            except Exception:
+                TOTALS_RAM = None
+        if TOTALS_RAM is None:
+            TOTALS_RAM = {
+                'install_date': _seed_install_date(),
+                'totals': {'input': 0, 'output': 0, 'wh': 0.0},
+                'baselines': {},
+                'last_updated': None,
+            }
+    return TOTALS_RAM
 
-def _save_totals(state):
+def _save_totals():
+    """Flush the RAM ledger to disk (atomic tmp+rename). MUST be called with
+    TOTALS_LOCK held."""
+    global TOTALS_DIRTY, TOTALS_LAST_FLUSH
+    if TOTALS_RAM is None:
+        return
     try:
-        state['last_updated'] = time.strftime('%Y-%m-%dT%H:%M:%S')
-        # Atomic: the 5-s poller writes this often, so never leave a
-        # truncated file if the process dies mid-write (a truncated file
-        # would drop the baselines on the next load).
+        TOTALS_RAM['last_updated'] = time.strftime('%Y-%m-%dT%H:%M:%S')
         tmp = TOTALS_STATE_FILE.with_name(TOTALS_STATE_FILE.name + '.tmp')
         with open(tmp, 'w', encoding='utf-8') as f:
-            json.dump(state, f, indent=2)
+            json.dump(TOTALS_RAM, f, indent=2)
         os.replace(tmp, TOTALS_STATE_FILE)
+        TOTALS_LAST_FLUSH = time.time()
+        TOTALS_DIRTY = False
     except Exception as e:
         print(f"Failed to save totals state: {e}")
+
+def _totals_maybe_flush():
+    """Flush if dirty and the 5-minute budget has elapsed. MUST be called
+    with TOTALS_LOCK held."""
+    if TOTALS_DIRTY and time.time() - TOTALS_LAST_FLUSH >= TOTALS_FLUSH_EVERY:
+        _save_totals()
+
+def _totals_flush_now(reason):
+    """Force a disk write of any pending RAM changes (shutdown path)."""
+    try:
+        with TOTALS_LOCK:
+            if TOTALS_RAM is not None and TOTALS_DIRTY:
+                _save_totals()
+                print(f'totals: flushed to disk ({reason})', flush=True)
+    except Exception as e:
+        print(f'totals: flush failed ({reason}): {e}')
+
+def _totals_signal_handler(signum, frame):
+    # SIGTERM (systemctl stop/restart) and SIGINT would otherwise kill the
+    # process without running atexit handlers — flush, then exit clean.
+    _totals_flush_now(f'signal {signum}')
+    os._exit(0)
+
+# Flush on every exit path: SIGTERM/SIGINT (systemctl stop/restart) and
+# plain interpreter exit (atexit). Module level, not __main__, so the
+# wiring holds no matter how the app is launched.
+try:
+    signal.signal(signal.SIGTERM, _totals_signal_handler)
+    signal.signal(signal.SIGINT, _totals_signal_handler)
+except ValueError:
+    pass  # imported from a non-main thread — atexit still covers the flush
+atexit.register(_totals_flush_now, 'exit')
 
 def _accumulate_tokens(service_key, prompt_tokens, generation_tokens):
     """Fold the delta of a vLLM-style engine's cumulative token counters
     (prompt_tokens_total / generation_tokens_total) into the persistent
     totals. Counters reset to 0 when the engine (re)starts, so a negative
     delta means a restart: re-baseline, count nothing, never subtract."""
+    global TOTALS_DIRTY
     with TOTALS_LOCK:
         state = _load_totals()
         base = state['baselines'].get(service_key)
@@ -3139,7 +3204,8 @@ def _accumulate_tokens(service_key, prompt_tokens, generation_tokens):
                 state['totals']['input'] += d_in
                 state['totals']['output'] += d_out
                 state['baselines'][service_key] = new_base
-        _save_totals(state)
+        TOTALS_DIRTY = True
+        _totals_maybe_flush()
 
 def _accumulate_energy(service_key, watts):
     """Integrate watts x time into the persistent energy total. Same
@@ -3147,6 +3213,7 @@ def _accumulate_energy(service_key, watts):
     current draw, so a closed dashboard or backend restart doesn't lose
     time. watts is 0 while the service is down, so stopped time adds
     nothing. The gap is capped at 6h at the current draw (clock jumps)."""
+    global TOTALS_DIRTY
     now = time.time()
     with TOTALS_LOCK:
         state = _load_totals()
@@ -3155,7 +3222,8 @@ def _accumulate_energy(service_key, watts):
         if gap > 0:
             state['totals']['wh'] += watts * min(gap, 6 * 3600) / 3600.0
         state['baselines'][service_key] = {**base, 'watts_ts': now}
-        _save_totals(state)
+        TOTALS_DIRTY = True
+        _totals_maybe_flush()
 
 @app.route('/api/totals')
 def get_totals():
@@ -3165,6 +3233,7 @@ def get_totals():
     (same localStorage value as the power card)."""
     with TOTALS_LOCK:
         state = _load_totals()
+        _totals_maybe_flush()  # a dashboard read also moves the flush clock
     install_ts = None
     try:
         install_ts = datetime.fromisoformat(state.get('install_date') or '').timestamp()
