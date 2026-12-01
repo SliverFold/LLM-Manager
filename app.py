@@ -3246,16 +3246,22 @@ def get_totals():
         pass
     days = (time.time() - install_ts) / 86400.0 if install_ts else 0.0
     tot = state.get('totals', {}) or {}
-    total_tokens = int(tot.get('input', 0)) + int(tot.get('output', 0))
+    input_tokens = int(tot.get('input', 0))
+    output_tokens = int(tot.get('output', 0))
+    total_tokens = input_tokens + output_tokens
     return jsonify({
         'success': True,
         'install_date': state.get('install_date'),
-        'input_tokens': int(tot.get('input', 0)),
-        'output_tokens': int(tot.get('output', 0)),
+        'input_tokens': input_tokens,
+        'output_tokens': output_tokens,
         'total_tokens': total_tokens,
         'watt_hours': round(float(tot.get('wh', 0.0)), 2),
         'avg_tokens_per_day': round(total_tokens / days) if days > 0 else 0,
         'avg_tokens_per_week': round(total_tokens / (days / 7.0)) if days > 0 else 0,
+        'avg_input_per_day': round(input_tokens / days) if days > 0 else 0,
+        'avg_output_per_day': round(output_tokens / days) if days > 0 else 0,
+        'avg_input_per_week': round(input_tokens / (days / 7.0)) if days > 0 else 0,
+        'avg_output_per_week': round(output_tokens / (days / 7.0)) if days > 0 else 0,
         'days': round(days, 1),
         'services_tracked': sorted(state.get('baselines', {}).keys()),
         'last_updated': state.get('last_updated'),

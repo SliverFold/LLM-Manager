@@ -16,6 +16,10 @@ interface TotalsData {
   watt_hours?: number;
   avg_tokens_per_day?: number;
   avg_tokens_per_week?: number;
+  avg_input_per_day?: number;
+  avg_output_per_day?: number;
+  avg_input_per_week?: number;
+  avg_output_per_week?: number;
   days?: number;
 }
 
@@ -79,6 +83,10 @@ export function TotalsCard() {
   const rate = parseFloat(costPerKwh);
   const hasRate = !isNaN(rate) && rate > 0;
   const cost = hasRate ? ((data.watt_hours ?? 0) / 1000) * rate : null;
+  // Total cost spread over the whole install span (days x 24h) — the
+  // "avg per hour" next to the energy line.
+  const hours = (data.days ?? 0) * 24;
+  const avgCostPerHour = cost !== null && hours > 0 ? cost / hours : null;
   const installDate = data.install_date
     ? new Date(data.install_date).toLocaleDateString(undefined, {
         month: 'short', day: 'numeric', year: 'numeric',
@@ -131,15 +139,39 @@ export function TotalsCard() {
           </span>
         </div>
         <div className="flex items-baseline justify-between gap-2">
-          <span className="text-muted-foreground">{t('tot.perDay')}</span>
-          <span className="font-mono text-foreground">
-            {fmtTokens(data.avg_tokens_per_day ?? 0)}
+          <span className="text-muted-foreground">{t('tot.perDayIn')}</span>
+          <span
+            className="font-mono text-foreground"
+            title={(data.avg_input_per_day ?? 0).toLocaleString()}
+          >
+            {fmtTokens(data.avg_input_per_day ?? 0)}
           </span>
         </div>
         <div className="flex items-baseline justify-between gap-2">
-          <span className="text-muted-foreground">{t('tot.perWeek')}</span>
-          <span className="font-mono text-foreground">
-            {fmtTokens(data.avg_tokens_per_week ?? 0)}
+          <span className="text-muted-foreground">{t('tot.perDayOut')}</span>
+          <span
+            className="font-mono text-foreground"
+            title={(data.avg_output_per_day ?? 0).toLocaleString()}
+          >
+            {fmtTokens(data.avg_output_per_day ?? 0)}
+          </span>
+        </div>
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="text-muted-foreground">{t('tot.perWeekIn')}</span>
+          <span
+            className="font-mono text-foreground"
+            title={(data.avg_input_per_week ?? 0).toLocaleString()}
+          >
+            {fmtTokens(data.avg_input_per_week ?? 0)}
+          </span>
+        </div>
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="text-muted-foreground">{t('tot.perWeekOut')}</span>
+          <span
+            className="font-mono text-foreground"
+            title={(data.avg_output_per_week ?? 0).toLocaleString()}
+          >
+            {fmtTokens(data.avg_output_per_week ?? 0)}
           </span>
         </div>
       </div>
@@ -151,6 +183,14 @@ export function TotalsCard() {
           <span className="font-mono text-foreground">
             {((data.watt_hours ?? 0) / 1000).toFixed(2)} kWh
           </span>
+          {avgCostPerHour !== null ? (
+            <span className="flex items-center gap-1.5">
+              <span className="text-muted-foreground">{t('tot.avgCostPerHour')}</span>
+              <span className="font-mono text-foreground">
+                ${avgCostPerHour.toFixed(avgCostPerHour < 0.01 ? 5 : 4)}/h
+              </span>
+            </span>
+          ) : null}
           <span className="ml-auto flex items-center gap-1.5">
             <span className="text-muted-foreground">{t('tot.cost')}</span>
             <span className="font-mono text-foreground">
