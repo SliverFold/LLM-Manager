@@ -1119,14 +1119,14 @@ export function InstallerSection() {
 
   return (
     <section>
-      <div className="flex items-center gap-2 mb-6">
+      <div className="flex items-center gap-2 mb-3">
         <Download className="h-5 w-5 text-primary" />
         <h2 className="text-xl font-display font-bold text-foreground">{t('inst.title')}</h2>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
         {/* left column: vLLM + LM Studio stacked */}
-        <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-3">
         <CollapsibleCard
           icon={<Cpu className="h-4 w-4 text-primary" />}
           title="vLLM"
@@ -1800,7 +1800,7 @@ export function InstallerSection() {
         </div>
 
         {/* right column: Hermes (compact) + ComfyUI stacked */}
-        <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-3">
           {/* Hermes webapp card (compact) */}
           <CollapsibleCard
             icon={<Bot className="h-4 w-4 text-primary" />}

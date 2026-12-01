@@ -601,6 +601,18 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             {isRunning ? t('sd.running') : t('sd.stopped')}
           </Badge>
         </CardTitle>
+        {/* Remove sits under the name, away from Start/Stop — accidental
+            clicks while starting/stopping were the old layout's problem. */}
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-6 -ml-2 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+          onClick={handleRemove}
+          disabled={isLoading}
+        >
+          <Trash2 className="h-3 w-3 mr-1" />
+          {t('sd.removeService')}
+        </Button>
       </CardHeader>
 
       <CardContent className="space-y-4">
@@ -676,19 +688,6 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             {t('sd.logs')}
           </Button>
         </div>
-        <div className="pt-1">
-          <Button
-            size="sm"
-            variant="ghost"
-            className="text-destructive hover:text-destructive hover:bg-destructive/10"
-            onClick={handleRemove}
-            disabled={isLoading}
-          >
-            <Trash2 className="h-3 w-3 mr-1" />
-            {t('sd.removeService')}
-          </Button>
-        </div>
-
         <div className="pt-2 border-t border-border/50">
           {/* KV cache quantization — every backend that supports it */}
           {kvQuantSupported && (
