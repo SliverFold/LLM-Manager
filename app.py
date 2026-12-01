@@ -3162,6 +3162,48 @@ def get_totals():
         'last_updated': state.get('last_updated'),
     })
 
+def _totals_poll_once():
+    """Sample every running vLLM-style service once: bank token deltas into
+    the ledger and integrate energy (same path the power card uses).
+    Returns the number of services sampled."""
+    n = 0
+    for key, service in list(SERVICES.items()):
+        try:
+            loader_key = service.get('loader') or 'vllm'
+            if loader_key not in ('vllm', 'paiton', 'radiance'):
+                continue
+            status = check_service_status(key)
+            if not status or status.get('status') != 'running':
+                continue
+            payload, err = _vllm_metrics_payload(key, auth_key=service.get('api_key'))
+            if err or payload is None:
+                continue
+            _accumulate_tokens(key, int(payload.get('prompt_tokens') or 0),
+                               int(payload.get('generation_tokens') or 0))
+            get_service_power(key)  # integrates energy, calls _accumulate_energy
+            n += 1
+        except Exception:
+            continue
+    return n
+
+TOTALS_POLL_INTERVAL = 300  # seconds
+
+def _totals_background_poller():
+    """Keep the ledger accumulating while the dashboard is closed. The
+    throughput cards only poll the SELECTED service, and an engine (re)start
+    between polls wipes its counters — sampling every running service every
+    5 minutes caps the uncountable window at about one interval. First pass
+    runs immediately, so a backend restart banks the catch-up delta right
+    away. Daemon thread: dies with the backend process."""
+    print(f'totals poller: sampling running services every {TOTALS_POLL_INTERVAL}s', flush=True)
+    while True:
+        try:
+            n = _totals_poll_once()
+            print(f'totals poller: sampled {n} running service(s)', flush=True)
+        except Exception as e:
+            print(f'totals poller: {e}', flush=True)
+        time.sleep(TOTALS_POLL_INTERVAL)
+
 @app.route('/api/service/<service_key>/chat')
 def get_service_chat(service_key):
     """Serve a minimal self-contained web chat that talks to the service's model
@@ -4166,5 +4208,10 @@ if __name__ == '__main__':
     print(f"Config file: {CONFIG_FILE}")
     print(f"Services managed: {len(SERVICES)}")
     print("=" * 60)
+
+    # Cumulative ledger background poller (tokens + energy while the
+    # dashboard is closed). Daemon thread: ends with the process.
+    threading.Thread(target=_totals_background_poller, daemon=True,
+                     name='totals-poller').start()
 
     app.run(host=host, port=port, debug=False)
