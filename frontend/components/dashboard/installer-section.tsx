@@ -87,6 +87,13 @@ interface InstallerStatus {
     profile: string;
     hermes: boolean;
     detail: string;
+    profiles?: {
+      id: string;
+      installed: boolean;
+      version: string | null;
+      engine: string | null;
+      is_default: boolean;
+    }[];
   };
   jobs: { kind: string; status: string; log_file: string; started_at: string }[];
 }
@@ -293,6 +300,15 @@ export function InstallerSection() {
       clearInterval(id);
     };
   }, [venv, comfyDir, qwenVenv, vccProfile]);
+
+  // Preselect the hermes default profile for VCC on first load (never
+  // overrides a profile the user picked).
+  useEffect(() => {
+    const list = status?.vcc?.profiles;
+    if (vccProfile === '' && list && list.length > 0) {
+      setVccProfile((list.find((p) => p.is_default) || list[0]).id);
+    }
+  }, [status, vccProfile]);
 
   // Fetch the curated model lists for the vLLM + LM Studio downloaders.
   useEffect(() => {
@@ -1887,12 +1903,27 @@ export function InstallerSection() {
 
             <div className="flex flex-wrap items-center gap-2 mt-3">
               <label className="text-xs text-muted-foreground">{t('inst.vccProfile')}</label>
-              <input
-                value={vccProfile}
-                onChange={(e) => setVccProfile(e.target.value)}
-                placeholder={t('inst.vccProfilePh')}
-                className="h-7 w-64 rounded-md border border-input bg-background px-2 text-xs"
-              />
+              {vcc?.profiles && vcc.profiles.length > 0 ? (
+                <select
+                  value={vccProfile}
+                  onChange={(e) => setVccProfile(e.target.value)}
+                  className="w-96 rounded-md border border-input bg-transparent px-3 py-1.5 text-xs shadow-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  {vcc.profiles.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.id}{p.is_default ? ` (${t('inst.vccHermesDefault')})` : ''}
+                      {p.installed ? (p.engine === 'vcc' ? ` ✓ ${t('inst.vccActive')}` : ` ✓ ${t('inst.vccStandard')}`) : ''}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  value={vccProfile}
+                  onChange={(e) => setVccProfile(e.target.value)}
+                  placeholder={t('inst.vccProfilePh')}
+                  className="h-7 w-64 rounded-md border border-input bg-background px-2 text-xs"
+                />
+              )}
               {vcc && <Badge variant="outline">profile: {vcc.profile || 'default'}</Badge>}
               {vcc?.engine && (
                 <Badge variant={vcc.engine === 'vcc' ? 'secondary' : 'outline'}>

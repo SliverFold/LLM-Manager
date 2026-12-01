@@ -1022,22 +1022,14 @@ def _hermes_bin():
     return None
 
 
-def detect_vcc(profile=''):
-    """Hermes-VCC (instant context compaction) state for a profile.
+def _detect_vcc_home(home):
+    """VCC state for one profile home dir (filesystem-only, no CLI spawn).
 
-    Filesystem-only (no CLI spawn per status poll): plugin dir under
-    <home>/plugins (version from its plugin.yaml), engine from
-    context.engine in config.yaml (absent -> 'compressor', the stock engine).
+    Plugin dir under <home>/plugins (version from its plugin.yaml), engine
+    from context.engine in config.yaml (absent -> 'compressor', the stock
+    engine).
     """
-    home, name = _hermes_profile_home(profile)
-    out = {
-        'installed': False,
-        'version': None,
-        'engine': None,
-        'profile': name,
-        'hermes': _hermes_bin() is not None,
-        'detail': '',
-    }
+    out = {'installed': False, 'version': None, 'engine': None}
     plugins = home / 'plugins'
     if plugins.is_dir():
         for d in sorted(plugins.iterdir()):
@@ -1060,8 +1052,43 @@ def detect_vcc(profile=''):
                 out['engine'] = ctx.get('engine') or 'compressor'
         except Exception:
             pass
-    if not out['installed']:
-        out['detail'] = f'plugin not found in {plugins}'
+    return out
+
+
+def detect_vcc(profile=''):
+    """Hermes-VCC (instant context compaction) state for one profile."""
+    home, name = _hermes_profile_home(profile)
+    out = _detect_vcc_home(home)
+    out['profile'] = name
+    out['hermes'] = _hermes_bin() is not None
+    out['detail'] = '' if out['installed'] else f'plugin not found in {home / "plugins"}'
+    return out
+
+
+def detect_vcc_profiles():
+    """Every Hermes profile with its VCC state — for the installer
+    dropdown. 'default' lives at ~/.hermes (root); the rest under
+    ~/.hermes/profiles/<name>. is_default marks the sticky default
+    (~/.hermes/active_profile, else 'default')."""
+    root = Path.home() / '.hermes'
+    try:
+        sticky = (root / 'active_profile').read_text(encoding='utf-8').strip()
+    except OSError:
+        sticky = ''
+    out = []
+    candidates = []
+    if (root / 'config.yaml').exists():
+        candidates.append(('default', root))
+    pdir = root / 'profiles'
+    if pdir.is_dir():
+        for d in sorted(pdir.iterdir()):
+            if d.is_dir() and not d.name.startswith('.'):
+                candidates.append((d.name, d))
+    for name, home in candidates:
+        state = _detect_vcc_home(home)
+        state['id'] = name
+        state['is_default'] = (name == (sticky or 'default'))
+        out.append(state)
     return out
 
 

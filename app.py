@@ -4005,7 +4005,7 @@ def get_installer_status():
         'comfyui': installer.detect_comfyui(comfy_dir),
         'lmstudio': installer.detect_lmstudio(),
         'openviking': installer.detect_openviking(),
-        'vcc': installer.detect_vcc(vcc_profile),
+        'vcc': {**installer.detect_vcc(vcc_profile), 'profiles': installer.detect_vcc_profiles()},
         'jobs': jobs,
     })
 
