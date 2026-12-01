@@ -1,0 +1,148 @@
+'use client';
+
+import { useState } from 'react';
+import { getApiUrl } from '@/lib/api-config';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { AlertCircle, CheckCircle2, RefreshCw } from 'lucide-react';
+import { useLang } from '@/lib/i18n';
+import { toast } from 'sonner';
+
+// LLM Manager updater (check GitHub for updates) — button + confirmation
+// dialog. Rendered in the main content header, below the Hugging Face /
+// Unload All buttons; it used to sit in the sidebar header next to the
+// language toggle.
+export function UpdaterButton() {
+  const { t } = useLang();
+
+  interface UpdateCheck {
+    up_to_date: boolean;
+    commit: string;
+    remote_commit?: string;
+    behind?: number;
+    ahead?: number;
+    commits?: string[];
+    diffstat?: string[];
+  }
+  const [updateCheck, setUpdateCheck] = useState<UpdateCheck | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [updating, setUpdating] = useState(false);
+
+  const checkForUpdates = async () => {
+    setChecking(true);
+    try {
+      const res = await fetch(getApiUrl('/api/updater/check'));
+      const data: { success: boolean; message?: string } & UpdateCheck = await res.json();
+      if (data.success) {
+        setUpdateCheck(data);
+      } else {
+        toast.error(data.message || t('sidebar.checkFailed'));
+      }
+    } catch (e: any) {
+      toast.error(t('sidebar.checkFailed', { msg: e?.message || String(e) }));
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const applyUpdate = async () => {
+    setUpdating(true);
+    try {
+      const res = await fetch(getApiUrl('/api/updater/apply'), { method: 'POST' });
+      const data: { success: boolean; message?: string } = await res.json();
+      if (data.success) {
+        toast.success(data.message || t('sidebar.updated'));
+        // The backend restarts itself (and the frontend was rebuilt) — the page
+        // reloads itself shortly; give the toast a moment to show.
+        setTimeout(() => window.location.reload(), 3000);
+      } else {
+        toast.error(data.message || t('sidebar.updateFailed'));
+      }
+    } catch (e: any) {
+      // The backend restarts itself mid-update, so a dropped response is expected —
+      // the page reload will confirm the result.
+      setTimeout(() => window.location.reload(), 3000);
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  return (
+    <>
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={checkForUpdates}
+        disabled={checking || updating}
+        title={t('sidebar.updaterTitle')}
+      >
+        <RefreshCw className={`h-3 w-3 mr-1 ${checking ? 'animate-spin' : ''}`} />
+        {checking ? t('sidebar.checking') : t('sidebar.updater')}
+      </Button>
+
+      {/* LLM Manager updater dialog */}
+      <Dialog open={updateCheck !== null} onOpenChange={(open) => { if (!open) setUpdateCheck(null); }}>
+        <DialogContent className="max-w-md bg-background/95 backdrop-blur-xl border-border shadow-2xl">
+          <DialogHeader>
+            <DialogTitle className="font-display flex items-center gap-2">
+              {updateCheck?.up_to_date ? (
+                <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+              ) : (
+                <RefreshCw className="h-4 w-4 text-primary" />
+              )}
+              {t('sidebar.updaterTitle')}
+            </DialogTitle>
+          </DialogHeader>
+          {updateCheck?.up_to_date ? (
+            <p className="mt-3 text-sm text-muted-foreground">
+              {t('sidebar.upToDate')} <span className="font-mono">({updateCheck.commit})</span>
+            </p>
+          ) : (
+            updateCheck && (
+              <div className="mt-3 space-y-3">
+                {(updateCheck.ahead ?? 0) > 0 && (
+                  <div className="flex items-start gap-2 text-xs text-amber-600 dark:text-amber-400">
+                    <AlertCircle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                    {t('sidebar.localAhead')}
+                  </div>
+                )}
+                <div>
+                  <div className="text-xs font-medium text-muted-foreground mb-1">{t('sidebar.changes')}</div>
+                  <div className="bg-black/50 rounded-lg p-3 max-h-40 overflow-y-auto border border-border/50">
+                    <pre className="text-xs font-mono text-foreground whitespace-pre-wrap">
+                      {updateCheck.commits?.join('\n') || '—'}
+                    </pre>
+                  </div>
+                </div>
+                {updateCheck.diffstat && updateCheck.diffstat.length > 0 && (
+                  <div>
+                    <div className="text-xs font-medium text-muted-foreground mb-1">{t('sidebar.filesChanged')}</div>
+                    <div className="bg-black/50 rounded-lg p-3 max-h-24 overflow-y-auto border border-border/50">
+                      <pre className="text-xs font-mono text-muted-foreground whitespace-pre-wrap">
+                        {updateCheck.diffstat.join('\n')}
+                      </pre>
+                    </div>
+                  </div>
+                )}
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-muted-foreground font-mono">
+                    {updateCheck.commit} → {updateCheck.remote_commit}
+                  </span>
+                  <div className="ml-auto flex gap-2">
+                    <Button onClick={applyUpdate} disabled={updating || (updateCheck.ahead ?? 0) > 0}>
+                      <RefreshCw className={`h-3 w-3 mr-1 ${updating ? 'animate-spin' : ''}`} />
+                      {updating ? t('sidebar.updating') : t('sidebar.installUpdates')}
+                    </Button>
+                    <Button variant="outline" onClick={() => setUpdateCheck(null)}>
+                      {t('sidebar.decline')}
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            )
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

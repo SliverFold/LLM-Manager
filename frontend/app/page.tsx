@@ -9,6 +9,8 @@ import { GettingStartedCard } from '@/components/dashboard/getting-started-card'
 import { ComfyUIStats } from '@/components/dashboard/comfyui-stats';
 import { LogsViewer } from '@/components/dashboard/logs-viewer';
 import { AddServiceDialog } from '@/components/dashboard/add-service-dialog';
+import { LanguageToggle } from '@/components/dashboard/language-toggle';
+import { UpdaterButton } from '@/components/dashboard/updater-button';
 import { WelcomeDialog } from '@/components/dashboard/welcome-dialog';
 import { InstallerSection } from '@/components/dashboard/installer-section';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -179,24 +181,30 @@ export default function DashboardPage() {
                 <Plus className="h-3 w-3 mr-1" />
                 {t('page.addService')}
               </Button>
-              <div className="ml-auto flex items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => window.open('https://huggingface.co/models', '_blank', 'noopener')}
-                >
-                  <Brain className="h-3 w-3 mr-1" />
-                  {t('page.huggingface')}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="destructive"
-                  onClick={handleStopAll}
-                  disabled={stopAllLoading}
-                >
-                  <PowerOff className="h-3 w-3 mr-1" />
-                  {stopAllLoading ? t('page.unloading') : t('page.unloadAll')}
-                </Button>
+              <div className="ml-auto flex flex-col items-end gap-2">
+                <div className="flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => window.open('https://huggingface.co/models', '_blank', 'noopener')}
+                  >
+                    <Brain className="h-3 w-3 mr-1" />
+                    {t('page.huggingface')}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    onClick={handleStopAll}
+                    disabled={stopAllLoading}
+                  >
+                    <PowerOff className="h-3 w-3 mr-1" />
+                    {stopAllLoading ? t('page.unloading') : t('page.unloadAll')}
+                  </Button>
+                </div>
+                <div className="flex items-center gap-2">
+                  <LanguageToggle />
+                  <UpdaterButton />
+                </div>
               </div>
             </div>
 
