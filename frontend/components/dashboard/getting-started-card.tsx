@@ -16,7 +16,7 @@ const MODEL_ROUTES: { file: string; backend: string; note: string }[] = [
   {
     file: 'safetensors checkpoints (BF16, AWQ, INT4, FP8, NVFP4)',
     backend: 'vLLM',
-    note: 'full-precision and quantized HF checkpoints, CUDA or ROCm',
+    note: 'full-precision and quantized HF checkpoints, CUDA or ROCm (GGUF works experimentally)',
   },
   {
     file: 'Paiton release models (W3A4 / MXFP4 packs)',
@@ -36,10 +36,9 @@ const MODEL_ROUTES: { file: string; backend: string; note: string }[] = [
 ];
 
 export function GettingStartedCard() {
-  // Collapsible like the installer cards (header click + chevron). Collapsed
-  // by default so a refresh keeps the right column compact — expand for the
-  // model→backend routing info.
-  const [expanded, setExpanded] = useState(false);
+  // Collapsible like the installer cards (header click + chevron). Expanded by
+  // default: this is the only place the model→backend routing is explained.
+  const [expanded, setExpanded] = useState(true);
   return (
     <Card className="bg-card border border-border/50">
       <CardHeader className="cursor-pointer select-none" onClick={() => setExpanded(!expanded)}>
@@ -59,22 +58,27 @@ export function GettingStartedCard() {
             The file format decides the backend. Browse models with the HuggingFace button
             above the service list, then pick the matching backend in “Add service”.
           </p>
-          <table className="w-full text-xs">
-            <tbody>
-              {MODEL_ROUTES.map((r) => (
-                <tr key={r.backend} className="align-top">
-                  <td className="py-1 pr-2 font-mono text-foreground whitespace-nowrap">{r.file}</td>
-                  <td className="py-1">
-                    <span className="font-semibold text-foreground">{r.backend}</span>
-                    <span className="text-muted-foreground"> — {r.note}</span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          {/* Stacked rows, not a 2-column table: the monospace format strings
+              are long and a nowrap first column overflows the card on normal
+              display widths (measured: 501px content in a 427px card). */}
+          <div className="space-y-2">
+            {MODEL_ROUTES.map((r) => (
+              <div key={r.backend}>
+                <p className="font-mono text-xs text-foreground break-words">{r.file}</p>
+                <p className="text-xs pl-4">
+                  <span className="text-muted-foreground">→ </span>
+                  <span className="font-semibold text-foreground">{r.backend}</span>
+                  <span className="text-muted-foreground"> — {r.note}</span>
+                </p>
+              </div>
+            ))}
+          </div>
           <p className="text-xs text-muted-foreground">
-            Format picks the loader; VRAM decides which card the model fits on. The
-            installer cards below show which backends are ready on this machine.
+            Format picks the loader, VRAM decides which card the model fits on. Once added,
+            the service card is the single source of truth — cards, TP, %VRAM and context are
+            all tuned there, and <span className="font-medium text-foreground">Start</span> launches
+            exactly what the card saved. The installer cards below show which backends are ready
+            on this machine.
           </p>
         </div>
 
