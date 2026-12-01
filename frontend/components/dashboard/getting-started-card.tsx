@@ -132,6 +132,8 @@ export function GettingStartedContent() {
           <li>
             Chat with any model here to write or fix a ComfyUI workflow — paste the
             workflow JSON (or a screenshot) into the chat and ask for changes.
+            Or, ask your LLM agent to find the install and search through your current
+            setup. It can figure it all out for you.
           </li>
           <li>
             Start/stop ComfyUI from its card (next to the service detail) and watch its
