@@ -28,6 +28,7 @@ const en: Record<string, string> = {
   'sidebar.lastUpdated': 'Last updated',
   'sidebar.refreshEvery': 'Refresh every {n}s',
   'sidebar.version': 'Version',
+  'sidebar.newVersion': 'New manager version deployed — reloading…',
   'sidebar.updater': 'Manager Update',
   'sidebar.updaterTitle': 'LLM Manager updater',
   'sidebar.checking': 'Checking…',
@@ -424,6 +425,14 @@ const en: Record<string, string> = {
   'tot.cost': 'Total cost',
   'tot.avgCostPerHour': 'Avg cost/hour',
   'tot.rate': '@ {rate}/kWh',
+  'theme.managerStyle': 'Manager Style',
+  'theme.hermesStyle': 'Hermes Style',
+  'theme.light': 'Light',
+  'theme.dark': 'Dark',
+  'theme.system': 'System',
+  'theme.applying': 'Applying…',
+  'theme.mixed': 'Mixed',
+  'theme.loading': 'Loading…',
 };
 
 const zh: Record<string, string> = {
@@ -436,6 +445,7 @@ const zh: Record<string, string> = {
   'sidebar.restartConfirm': '重启管理器后端？在重新加载配置 (services.json) 期间，界面将短暂不可用。',
   'sidebar.lastUpdated': '最后更新',
   'sidebar.version': '版本',
+  'sidebar.newVersion': '已部署新版本 — 正在重新加载…',
   'sidebar.updater': '管理器更新',
   'sidebar.updaterTitle': 'LLM 管理器更新程序',
   'sidebar.checking': '检查中…',
@@ -833,6 +843,14 @@ const zh: Record<string, string> = {
   'tot.cost': '总成本',
   'tot.avgCostPerHour': '平均每小时成本',
   'tot.rate': '@ {rate}/kWh',
+  'theme.managerStyle': '管理器样式',
+  'theme.hermesStyle': 'Hermes 样式',
+  'theme.light': '浅色',
+  'theme.dark': '深色',
+  'theme.system': '系统',
+  'theme.applying': '应用中…',
+  'theme.mixed': '不一致',
+  'theme.loading': '加载中…',
 };
 
 const fr: Record<string, string> = {
@@ -845,6 +863,7 @@ const fr: Record<string, string> = {
   'sidebar.restartConfirm': "Redémarrer le backend du gestionnaire ? L'interface sera indisponible quelques secondes pendant le rechargement de la config (services.json).",
   'sidebar.lastUpdated': 'Dernière mise à jour',
   'sidebar.version': 'Version',
+  'sidebar.newVersion': 'Nouvelle version du manager déployée — rechargement…',
   'sidebar.updater': 'Mise à jour du gestionnaire',
   'sidebar.updaterTitle': 'Mise à jour du LLM Manager',
   'sidebar.checking': 'Vérification…',
@@ -1242,6 +1261,14 @@ const fr: Record<string, string> = {
   'tot.cost': 'Coût total',
   'tot.avgCostPerHour': 'Coût moyen/heure',
   'tot.rate': '@ {rate}/kWh',
+  'theme.managerStyle': 'Style du manager',
+  'theme.hermesStyle': 'Style de Hermes',
+  'theme.light': 'Clair',
+  'theme.dark': 'Sombre',
+  'theme.system': 'Système',
+  'theme.applying': 'Application…',
+  'theme.mixed': 'Mixte',
+  'theme.loading': 'Chargement…',
 };
 
 const es: Record<string, string> = {
@@ -1254,6 +1281,7 @@ const es: Record<string, string> = {
   'sidebar.restartConfirm': '¿Reiniciar el backend del gestor? La interfaz no estará disponible unos segundos mientras recarga su config (services.json).',
   'sidebar.lastUpdated': 'Última actualización',
   'sidebar.version': 'Versión',
+  'sidebar.newVersion': 'Nueva versión del gestor desplegada — recargando…',
   'sidebar.updater': 'Actualizar gestor',
   'sidebar.updaterTitle': 'Actualizador del LLM Manager',
   'sidebar.checking': 'Comprobando…',
@@ -1651,6 +1679,14 @@ const es: Record<string, string> = {
   'tot.cost': 'Coste total',
   'tot.avgCostPerHour': 'Coste medio/hora',
   'tot.rate': '@ {rate}/kWh',
+  'theme.managerStyle': 'Estilo del gestor',
+  'theme.hermesStyle': 'Estilo de Hermes',
+  'theme.light': 'Claro',
+  'theme.dark': 'Oscuro',
+  'theme.system': 'Sistema',
+  'theme.applying': 'Aplicando…',
+  'theme.mixed': 'Mixto',
+  'theme.loading': 'Cargando…',
 };
 
 const de: Record<string, string> = {
@@ -1663,6 +1699,7 @@ const de: Record<string, string> = {
   'sidebar.restartConfirm': 'Backend des Managers neu starten? Die Oberfläche ist während des Neuladens der Konfiguration (services.json) für wenige Sekunden nicht verfügbar.',
   'sidebar.lastUpdated': 'Zuletzt aktualisiert',
   'sidebar.version': 'Version',
+  'sidebar.newVersion': 'Neue Manager-Version deployt — neu laden…',
   'sidebar.updater': 'Manager aktualisieren',
   'sidebar.updaterTitle': 'LLM-Manager-Updater',
   'sidebar.checking': 'Prüfe…',
@@ -2060,6 +2097,14 @@ const de: Record<string, string> = {
   'tot.cost': 'Gesamtkosten',
   'tot.avgCostPerHour': 'Ø Kosten/Stunde',
   'tot.rate': '@ {rate}/kWh',
+  'theme.managerStyle': 'Manager-Stil',
+  'theme.hermesStyle': 'Hermes-Stil',
+  'theme.light': 'Hell',
+  'theme.dark': 'Dunkel',
+  'theme.system': 'System',
+  'theme.applying': 'Wird angewendet…',
+  'theme.mixed': 'Gemischt',
+  'theme.loading': 'Lädt…',
 };
 
 const pt: Record<string, string> = {
@@ -2072,6 +2117,7 @@ const pt: Record<string, string> = {
   'sidebar.restartConfirm': 'Reiniciar o backend do gerenciador? A interface ficará indisponível por alguns segundos enquanto a config (services.json) é recarregada.',
   'sidebar.lastUpdated': 'Última atualização',
   'sidebar.version': 'Versão',
+  'sidebar.newVersion': 'Nova versão do gerenciador implantada — recarregando…',
   'sidebar.updater': 'Atualizar gerenciador',
   'sidebar.updaterTitle': 'Atualizador do LLM Manager',
   'sidebar.checking': 'Verificando…',
@@ -2469,6 +2515,14 @@ const pt: Record<string, string> = {
   'tot.cost': 'Custo total',
   'tot.avgCostPerHour': 'Custo médio/hora',
   'tot.rate': '@ {rate}/kWh',
+  'theme.managerStyle': 'Estilo do gerenciador',
+  'theme.hermesStyle': 'Estilo do Hermes',
+  'theme.light': 'Claro',
+  'theme.dark': 'Escuro',
+  'theme.system': 'Sistema',
+  'theme.applying': 'Aplicando…',
+  'theme.mixed': 'Misto',
+  'theme.loading': 'Carregando…',
 };
 
 const ja: Record<string, string> = {
@@ -2481,6 +2535,7 @@ const ja: Record<string, string> = {
   'sidebar.restartConfirm': 'マネージャーのバックエンドを再起動しますか？設定 (services.json) を再読み込みしている数秒間、UI は利用できません。',
   'sidebar.lastUpdated': '最終更新',
   'sidebar.version': 'バージョン',
+  'sidebar.newVersion': '新しいバージョンがデプロイされました — 再読み込み中…',
   'sidebar.updater': 'マネージャーを更新',
   'sidebar.updaterTitle': 'LLM Manager アプデーター',
   'sidebar.checking': '確認中…',
@@ -2878,6 +2933,14 @@ const ja: Record<string, string> = {
   'tot.cost': '総コスト',
   'tot.avgCostPerHour': '1時間あたり平均コスト',
   'tot.rate': '@ {rate}/kWh',
+  'theme.managerStyle': 'マネージャー表示',
+  'theme.hermesStyle': 'Hermes スタイル',
+  'theme.light': 'ライト',
+  'theme.dark': 'ダーク',
+  'theme.system': 'システム',
+  'theme.applying': '適用中…',
+  'theme.mixed': '混在',
+  'theme.loading': '読み込み中…',
 };
 
 const ko: Record<string, string> = {
@@ -2890,6 +2953,7 @@ const ko: Record<string, string> = {
   'sidebar.restartConfirm': '매니저 백엔드를 재시작하시겠습니까? 설정 (services.json)을 다시 로드하는 몇 초 동안 UI를 사용할 수 없습니다.',
   'sidebar.lastUpdated': '마지막 업데이트',
   'sidebar.version': '버전',
+  'sidebar.newVersion': '새 버전이 배포되었습니다 — 다시 불러오는 중…',
   'sidebar.updater': '매니저 업데이트',
   'sidebar.updaterTitle': 'LLM Manager 업데이트 프로그램',
   'sidebar.checking': '확인 중…',
@@ -3287,6 +3351,14 @@ const ko: Record<string, string> = {
   'tot.cost': '총 비용',
   'tot.avgCostPerHour': '시간당 평균 비용',
   'tot.rate': '@ {rate}/kWh',
+  'theme.managerStyle': '매니저 스타일',
+  'theme.hermesStyle': 'Hermes 스타일',
+  'theme.light': '밝은',
+  'theme.dark': '어두운',
+  'theme.system': '시스템',
+  'theme.applying': '적용 중…',
+  'theme.mixed': '혼합',
+  'theme.loading': '불러오는 중…',
 };
 
 const ru: Record<string, string> = {
@@ -3299,6 +3371,7 @@ const ru: Record<string, string> = {
   'sidebar.restartConfirm': 'Перезапустить бэкенд менеджера? На несколько секунд интерфейс будет недоступен во время перезагрузки конфигурации (services.json).',
   'sidebar.lastUpdated': 'Обновлено',
   'sidebar.version': 'Версия',
+  'sidebar.newVersion': 'Задеплоен новый менеджер — перезагрузка…',
   'sidebar.updater': 'Обновить менеджер',
   'sidebar.updaterTitle': 'Обновлятор LLM Manager',
   'sidebar.checking': 'Проверка…',
@@ -3696,6 +3769,14 @@ const ru: Record<string, string> = {
   'tot.cost': 'Общие затраты',
   'tot.avgCostPerHour': 'Средн. стоимость/час',
   'tot.rate': '@ {rate}/kWh',
+  'theme.managerStyle': 'Стиль менеджера',
+  'theme.hermesStyle': 'Стиль Hermes',
+  'theme.light': 'Светлая',
+  'theme.dark': 'Тёмная',
+  'theme.system': 'Система',
+  'theme.applying': 'Применяется…',
+  'theme.mixed': 'Смешанный',
+  'theme.loading': 'Загрузка…',
 };
 
 const translations: Record<Lang, Record<string, string>> = { en, zh, fr, es, de, pt, ja, ko, ru };

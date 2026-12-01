@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import { toast } from 'sonner';
 import type { SystemInfo, GPUInfo } from '@/lib/types';
 import { getApiUrl } from '@/lib/api-config';
 import { SystemStats } from './system-stats';
@@ -75,14 +76,34 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
   // The second line of the file is the date the version first landed.
   const [version, setVersion] = useState('0.5.0');
   const [versionDate, setVersionDate] = useState('');
+  const initialVersion = useRef<string | null>(null);
   useEffect(() => {
-    fetch(getApiUrl('/api/manager/version'))
-      .then((r) => r.json())
-      .then((d) => {
-        if (d && d.version) setVersion(d.version);
-        if (d && d.date) setVersionDate(d.date);
-      })
-      .catch(() => {});
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const check = (first: boolean) => {
+      fetch(getApiUrl('/api/manager/version'))
+        .then((r) => r.json())
+        .then((d) => {
+          if (!d || !d.version) return;
+          if (d.date) setVersionDate(d.date);
+          if (first) {
+            initialVersion.current = d.version;
+            setVersion(d.version);
+            timer = setInterval(() => check(false), 10000);
+          } else if (d.version !== initialVersion.current) {
+            // A newer manager (backend + frontend bundle) was deployed while
+            // this tab was open. The old build's JS chunks are gone from
+            // disk, so any client-side navigation 404s on them and the page
+            // degrades to the white-screen-with-bare-text state. A full
+            // reload picks up the fresh bundle before that can happen.
+            if (timer) clearInterval(timer);
+            toast(t('sidebar.newVersion'), { duration: 3500 });
+            setTimeout(() => window.location.reload(), 3500);
+          }
+        })
+        .catch(() => {});
+    };
+    check(true);
+    return () => { if (timer) clearInterval(timer); };
   }, []);
 
   // Live "last updated" time for the footer: the systemInfo object is replaced

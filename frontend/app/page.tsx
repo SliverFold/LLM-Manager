@@ -9,6 +9,7 @@ import { ComfyUIStats } from '@/components/dashboard/comfyui-stats';
 import { LogsViewer } from '@/components/dashboard/logs-viewer';
 import { AddServiceDialog } from '@/components/dashboard/add-service-dialog';
 import { LanguageToggle } from '@/components/dashboard/language-toggle';
+import { ThemeToggle } from '@/components/dashboard/theme-toggle';
 import { UpdaterButton } from '@/components/dashboard/updater-button';
 import { WelcomeDialog } from '@/components/dashboard/welcome-dialog';
 import { InstallerSection } from '@/components/dashboard/installer-section';
@@ -201,6 +202,7 @@ export default function DashboardPage() {
                   </Button>
                 </div>
                 <div className="flex items-center gap-2">
+                  <ThemeToggle />
                   <LanguageToggle />
                   <UpdaterButton />
                 </div>

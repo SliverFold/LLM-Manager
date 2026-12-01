@@ -29,7 +29,17 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark">
+    <html lang="en" className="dark" suppressHydrationWarning>
+      <head>
+        {/* Apply the saved Manager style before first paint (default: system).
+            The static className="dark" above is the SSR fallback — this
+            script corrects it from localStorage before the browser renders. */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{var m=localStorage.getItem('lm-theme')||'system';var d=m==='dark'||(m==='system'&&!window.matchMedia('(prefers-color-scheme: light)').matches);document.documentElement.classList.toggle('dark',d);}catch(e){}})();`,
+          }}
+        />
+      </head>
       <body
         className={`${sora.variable} ${manrope.variable} ${jetbrainsMono.variable} antialiased`}
       >

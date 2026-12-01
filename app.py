@@ -2161,6 +2161,141 @@ def manager_version():
     """The manager version + date shown in the sidebar footer."""
     return jsonify({'version': _manager_version(), 'date': _manager_version_date()})
 
+
+# ---------------------------------------------------------------- Hermes style
+# The Hermes desktop app, CLI and TUI all repaint from the active profile's
+# display.skin (gateway skin watchers push changes live, ~1 s).  The desktop
+# app pulls the skin over IPC from the profile it is connected to, so setting
+# it in each profile's config covers every surface on this machine.
+
+_HERMES_SKIN_CACHE = {'at': 0.0, 'skins': []}
+
+
+def _hermes_bin():
+    """The hermes CLI, by absolute path (the backend service PATH does not
+    include the install dirs, so a bare 'hermes' would not resolve)."""
+    b = shutil.which('hermes')
+    if b:
+        return b
+    for cand in (
+        Path.home() / '.hermes' / 'hermes-agent' / '.hermes' / 'bin' / 'hermes',
+        Path.home() / '.local' / 'bin' / 'hermes',
+        Path.home() / '.hermes' / 'bin' / 'hermes',
+    ):
+        if cand.exists():
+            return str(cand)
+    return None
+
+
+def _hermes_profile_homes():
+    """Every Hermes home on this box: the default plus each profile."""
+    base = Path.home() / '.hermes'
+    homes = [base]
+    pdir = base / 'profiles'
+    if pdir.is_dir():
+        homes += [p for p in sorted(pdir.iterdir()) if p.is_dir()]
+    return homes
+
+
+def _profile_name(home):
+    """'default' for the root home, the dir name for profiles/*."""
+    return 'default' if home == Path.home() / '.hermes' else home.name
+
+
+def _hermes_skins():
+    """Built-in + custom Hermes skins (name, description). Cached for an hour."""
+    import time as _time
+    now = _time.time()
+    if now - _HERMES_SKIN_CACHE['at'] < 3600 and _HERMES_SKIN_CACHE['skins']:
+        return _HERMES_SKIN_CACHE['skins']
+    skins, seen = [], set()
+    binpath = _hermes_bin()
+    if binpath:
+        env = dict(os.environ, HERMES_HOME=str(Path.home() / '.hermes'))
+        try:
+            p = subprocess.run([binpath, 'skin', 'list'],
+                               capture_output=True, text=True, timeout=30, env=env)
+            for line in (p.stdout or '').splitlines():
+                line = line.strip().lstrip('*').strip()
+                if not line:
+                    continue
+                parts = line.split(None, 2)
+                if len(parts) >= 2 and parts[1] == 'builtin' and parts[0] not in seen:
+                    seen.add(parts[0])
+                    skins.append({'name': parts[0],
+                                  'description': parts[2] if len(parts) > 2 else ''})
+        except Exception:
+            pass
+    # Custom skins from every profile's skins/ dir (the CLI list only shows
+    # the one profile its HERMES_HOME points at).
+    for home in _hermes_profile_homes():
+        sdir = home / 'skins'
+        if sdir.is_dir():
+            for f in sorted(sdir.glob('*.y*ml')):
+                if f.stem not in seen:
+                    seen.add(f.stem)
+                    skins.append({'name': f.stem, 'description': 'Custom skin'})
+    if skins:
+        _HERMES_SKIN_CACHE.update(at=now, skins=skins)
+    return skins
+
+
+def _hermes_active_skins():
+    """The active skin per profile (display.skin from each config.yaml)."""
+    out = {}
+    for home in _hermes_profile_homes():
+        cfg = home / 'config.yaml'
+        if not cfg.exists():
+            continue
+        try:
+            m = re.search(r'^\s*skin:\s*(\S+)', cfg.read_text(errors='ignore'), re.M)
+        except Exception:
+            continue
+        out[_profile_name(home)] = m.group(1) if m else 'default'
+    return out
+
+
+@app.route('/api/theme/hermes', methods=['GET'])
+def theme_hermes():
+    """Hermes style options: every available skin plus the active skin per
+    profile.  The desktop app repaints live when a profile's skin changes."""
+    return jsonify({'success': True,
+                    'skins': _hermes_skins(),
+                    'active': _hermes_active_skins()})
+
+
+@app.route('/api/theme/hermes', methods=['POST'])
+def theme_hermes_set():
+    """Set the active Hermes skin on every profile (default + profiles/*).
+    The gateways' skin watchers repaint the desktop / CLI / TUI live (~1 s),
+    so no restart is needed."""
+    name = (request.get_json(silent=True) or {}).get('skin') or ''
+    valid = {s['name'] for s in _hermes_skins()}
+    if name not in valid:
+        return jsonify({'success': False,
+                        'error': 'Unknown skin: %r' % name}), 400
+    binpath = _hermes_bin()
+    if not binpath:
+        return jsonify({'success': False, 'error': 'hermes CLI not found'}), 500
+    results = []
+    for home in _hermes_profile_homes():
+        if not (home / 'config.yaml').exists():
+            continue
+        env = dict(os.environ, HERMES_HOME=str(home))
+        try:
+            p = subprocess.run([binpath, 'config', 'set', 'display.skin', name],
+                               capture_output=True, text=True, timeout=60, env=env)
+            ok = p.returncode == 0
+            detail = ''
+            if not ok:
+                detail = ((p.stderr or p.stdout) or '').strip()[:200]
+        except Exception as e:
+            ok = False
+            detail = str(e)[:200]
+        results.append({'profile': _profile_name(home), 'ok': ok, 'detail': detail})
+    return jsonify({'success': all(r['ok'] for r in results), 'results': results})
+
+
 @app.route('/api/updater/check')
 def updater_check():
     """Compare the local checkout against origin/main on GitHub.
