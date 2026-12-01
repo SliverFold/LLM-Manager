@@ -14,10 +14,10 @@ export function SystemStats({ info, loading }: SystemStatsProps) {
   const { t } = useLang();
   if (loading || !info) {
     return (
-      <div className="space-y-6 flex flex-col items-center">
-        <Skeleton className="h-24 w-full" />
-        <Skeleton className="h-24 w-full" />
-        <Skeleton className="h-24 w-full" />
+      <div className="space-y-3 flex flex-col items-center">
+        <Skeleton className="h-16 w-full" />
+        <Skeleton className="h-16 w-full" />
+        <Skeleton className="h-16 w-full" />
       </div>
     );
   }
@@ -58,10 +58,10 @@ export function SystemStats({ info, loading }: SystemStatsProps) {
   ];
 
   return (
-    <div className="w-full space-y-4">
+    <div className="w-full space-y-2">
       {stats.map((stat) => (
-        <div key={stat.label} className="bg-sidebar-accent/50 p-3 rounded-lg border border-sidebar-border/50">
-          <div className="flex items-center justify-between mb-2">
+        <div key={stat.label} className="bg-sidebar-accent/50 p-2.5 rounded-lg border border-sidebar-border/50">
+          <div className="flex items-center justify-between mb-1.5">
             <div className="flex items-center gap-2 text-muted-foreground">
               <stat.icon className="h-4 w-4" />
               <span className="text-xs font-medium">{stat.label}</span>
@@ -75,7 +75,7 @@ export function SystemStats({ info, loading }: SystemStatsProps) {
             />
           </div>
           {stat.detail && (
-            <p className="text-[10px] text-right text-muted-foreground mt-1 font-mono">{stat.detail}</p>
+            <p className="text-[10px] text-right text-muted-foreground mt-0.5 font-mono">{stat.detail}</p>
           )}
         </div>
       ))}
