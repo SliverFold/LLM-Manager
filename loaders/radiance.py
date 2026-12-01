@@ -178,6 +178,66 @@ def _card_vram_mib(gpu_index):
     return _CARD_VRAM_MIB_CACHE.get(gpu_index, 16 * 1024)
 
 
+# ---------------------------------------------------------------------------
+# VRAM fit model — shared with app.py's context estimate (single source of
+# truth), calibrated against the engine's own startup reports
+# (logs/radiance_*.log, "startup report" table).
+#
+# Inside one card's claim, per rank, BEFORE a single KV token:
+#   ~2.2 GiB        driver-held + drift + activation arena + step staging +
+#                   hardware queues (9070 report, 11.94 GiB claim)
+#   ~0.15 GiB/seq   linear/conv attention state (1.16 GiB at 8 sequences)
+# On big cards the fixed costs scale with the claim (~4.8 GiB inside a 27 GiB
+# claim on the R9700), hence a floor plus a fraction of the claim. The old
+# max(1 GiB, 5%-of-claim) model promised 2-7x the context radiance can
+# allocate: it advertised 250K tokens on the 16 GB card while the engine OOMed
+# at a 75% claim (fixed KV state didn't fit the leftovers).
+OVERHEAD_FLOOR_GB = 2.5
+OVERHEAD_FRAC = 0.18
+KV_FIXED_PER_SEQ_GB = 0.15
+
+
+def claim_fit_tokens(claim_gb, model_gb, kv_per_token_bytes, tp, max_num_seqs=8):
+    """How many KV tokens one rank's claim can hold (0 when the model + fixed
+    costs don't fit). The engine OOMs when the fixed KV state (linear/conv)
+    doesn't fit the claim's leftovers; beyond that it shrinks the token pool
+    and refuses over-length prompts — so this is the honest ceiling for
+    max-model-len. With tp>1 the claim, the weight slice and the KV slice are
+    all per rank, so one rank's fit is the context ceiling."""
+    if not tp or tp < 1:
+        tp = 1
+    ovh = max(OVERHEAD_FLOOR_GB, claim_gb * OVERHEAD_FRAC)
+    headroom = (claim_gb
+                - (model_gb / tp if tp > 1 else model_gb)
+                - ovh
+                - KV_FIXED_PER_SEQ_GB * max_num_seqs)
+    if headroom <= 0:
+        return 0
+    return int(headroom * 1024**3 / (kv_per_token_bytes / tp))
+
+
+def kv_per_token_bytes(text_config, kv_cache_dtype):
+    """KV cache bytes per token: 2 * kv_heads * head_dim * layers * dtype.
+    Hybrid (linear + full attention) models count only their full_attention
+    layers — the linear layers keep a small per-sequence state instead,
+    charged separately (KV_FIXED_PER_SEQ_GB). None when the config is unknown.
+    """
+    dtype_bytes = {'fp8': 1, 'i8': 1, 'i6r': 0.75, 'i4r': 0.5,
+                   'auto': 1, 'bf16': 2, 'fp16': 2, 'bfloat16': 2}.get(
+        kv_cache_dtype, 2)
+    heads = text_config.get('num_key_value_heads')
+    dim = text_config.get('head_dim')
+    layers = text_config.get('num_hidden_layers')
+    if not (heads and dim and layers):
+        return None
+    lt = text_config.get('layer_types')
+    if isinstance(lt, list) and lt:
+        full = sum(1 for x in lt if 'full' in str(x))
+        if full:
+            layers = full
+    return int(2 * heads * dim * layers * dtype_bytes)
+
+
 class RadianceLoader(Loader):
     key = 'radiance'
     name = 'Radiance'
@@ -268,20 +328,15 @@ class RadianceLoader(Loader):
         max_model_len = int(params.get('max_model_len') or 64000)
         max_num_seqs = int(params.get('max_num_seqs') or 8)
         kv_cache = params.get('kv_cache') or cfg.get('kv_cache') or 'fp8'
-        # Context beyond the container's native window: radiance applies
-        # static YaRN over the container's own rotary keys at serve time
-        # (rope-scaling: yarn:FACTOR — no reconvert), so the card can push a
-        # 262K-native model to 500K+ whenever the VRAM fits it. Factor is
-        # target/native, rounded; skipped when the .rad can't be parsed
-        # (radiance then refuses an oversized window with a clear error).
-        rope_line = ''
+        # Container metadata (architecture for the fit math below + the native
+        # window for the YaRN factor).
+        native_cfg = None
+        native_window = None
         try:
             native_cfg = parse_radiance_config(os.path.join(models_dir, cfg['file']))
             native_window = ((native_cfg or {}).get('text_config') or {}).get('max_position_embeddings')
         except Exception:
             native_window = None
-        if native_window and max_model_len > native_window:
-            rope_line = f'    rope-scaling: yarn:{round(max_model_len / native_window, 4)}\n'
         # Memory: with the card's %VRAM setting (gpu_memory_utilization, set via
         # POST /api/service/<key>/vram) radiance claims a fixed amount of VRAM
         # on EVERY card in the `cards:` list — memory.gpu-memory-mib is one
@@ -295,8 +350,43 @@ class RadianceLoader(Loader):
         if gmu_f is not None and 0 < gmu_f <= 1:
             claim_mib = min(int(_card_vram_mib(g) * gmu_f) for g in gpus)
             memory_block = f'memory:\n  gpu-memory-mib: {claim_mib}'
+            effective_claim_gb = claim_mib / 1024
         else:
             memory_block = 'memory:\n  gpu-headroom-mib: 160'
+            # Default headroom: each card claims total-minus-160 MiB; the
+            # bottleneck is still the smallest card.
+            effective_claim_gb = (min(_card_vram_mib(g) for g in gpus) - 160) / 1024
+        # Context window fit: radiance sizes its KV pool from max-model-len and
+        # refuses to start (out of memory) when the fixed KV state
+        # (~0.15 GiB/seq, linear/conv) doesn't fit the claim's leftovers —
+        # observed with a 264K window on a 12.2 GiB dual-card claim while the
+        # card's readout still advertised it. Clamp the window to what the
+        # claim actually holds (same model as the estimate endpoint, 5% margin
+        # for plane-rearrangement weight growth); below the native window the
+        # YaRN line simply doesn't apply.
+        try:
+            rad_path = os.path.join(models_dir, cfg['file'])
+            if os.path.isfile(rad_path):
+                model_gb = os.path.getsize(rad_path) / 1024**3
+                kv_pt = kv_per_token_bytes(
+                    (native_cfg or {}).get('text_config') or {}, kv_cache)
+                if kv_pt:
+                    fit = claim_fit_tokens(
+                        effective_claim_gb, model_gb, kv_pt, tp, max_num_seqs)
+                    cap = max(2048, (int(fit * 0.95) // 1024) * 1024)
+                    if fit and max_model_len > cap:
+                        max_model_len = cap
+        except Exception:
+            pass  # fit math is best-effort — never block a start on it
+        # Context beyond the container's native window: radiance applies
+        # static YaRN over the container's own rotary keys at serve time
+        # (rope-scaling: yarn:FACTOR — no reconvert), so the card can push a
+        # 262K-native model to 500K+ whenever the VRAM fits it. Factor is
+        # target/native, rounded; skipped when the .rad can't be parsed
+        # (radiance then refuses an oversized window with a clear error).
+        rope_line = ''
+        if native_window and max_model_len > native_window:
+            rope_line = f'    rope-scaling: yarn:{round(max_model_len / native_window, 4)}\n'
         radiance_yaml = f"""# Generated by LLM Manager for service {key}
 server:
   host: "::"

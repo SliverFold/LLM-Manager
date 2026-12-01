@@ -5,7 +5,15 @@ Each chat/LLM model in the paiton-vllm-plugin repo has a Docker launcher
 (`run-*.sh` or `serve-docker.sh`) that builds the correct, performance-qualified
 `docker run` command (pinned image, KV budgets, draft model, etc.). This loader
 generates start/stop scripts that delegate to those launchers, parameterized by
-port + container name.
+port + container name + card (--devices).
+
+Multi-GPU: the Qwen3.8 release is ONE GPU per server — the launcher's
+--devices takes a single card, and the release is R9700-only (--list-gpus marks
+the RX 9070 "not supported by this release"). Paiton's only multi-GPU release
+is Qwen3.8 Flash Next (TP2, two R9700s), which is not in this catalog. So the
+manager treats every Paiton service as single-card: the card picker offers each
+card individually (no multi options) and the estimate compares cards side by
+side.
 
 The generated service is a Docker container; its status is checked via
 `docker ps --filter name=<container>` (see app.py check_service_status).
@@ -58,9 +66,13 @@ PAITON_MODELS = {
             'PAITON_DRAFT_DIR': 'model-cache/qwen38-dflash2',
             'PAITON_CACHE_DIR': 'runtime-cache/qwen38-rocm10-20261107',
         },
-        # Default 65k mode: the launcher only accepts a --context smaller than
-        # the mode's window (a bigger one selects/contradicts another mode).
-        'context_max': 65536,
+        # The launcher's 65k preset switches to the long-context mode
+        # automatically when --context is above 65,536. MXFP4 long mode is
+        # the one-request profile: its fp8 KV pool holds 231,067 tokens
+        # (262,144 cannot start), 200,000 is the mode's default context, and
+        # 220,000 is the largest tested — that's the ceiling the card's
+        # estimate uses (see the paiton branch of /api/vllm/estimate-max-context).
+        'context_max': 220000,
     },
     'GPT-OSS 20B': {
         'slug': 'gpt-oss-20b',
@@ -198,6 +210,11 @@ class PaitonLoader(Loader):
             # Card %VRAM / context choices (set on the service card). Appended
             # AFTER the profile's extra_flags so an explicit user choice
             # overrides a profile pin — argparse takes the last occurrence.
+            # --devices: the card the service card's picker selected (one GPU
+            # per server — the launcher refuses anything but a 32 GiB R9700,
+            # so a 9070 selection fails at start with the launcher's own
+            # message instead of silently running on the wrong card).
+            extra_flags = f' --devices {int(gpus[0])}' + extra_flags
             if gmu is not None:
                 extra_flags += f' --gpu-memory-utilization {gmu:g}'
             # The launcher refuses a --context that contradicts the mode's

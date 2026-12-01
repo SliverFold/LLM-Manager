@@ -151,7 +151,8 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     rope_scaling?: { type: string; factor: number; max_position_embeddings: number | null; effective_max_window: number | null } | null;
     config?: { num_hidden_layers: number | null; num_key_value_heads: number | null; head_dim: number | null; max_position_embeddings: number | null };
     tp?: number | null; bottleneck_gpu?: number | null;
-    tp_options?: { tp: number; tokens: number; bottleneck_gpu: number; per_gpu: { gpu: number; vram_gb: number; claim_gb: number; headroom_gb: number; tokens: number }[] }[];
+    overhead_floor_gb?: number | null; overhead_frac?: number | null;
+    tp_options?: { tp: number; tokens: number; bottleneck_gpu: number; per_gpu: { gpu: number; vram_gb: number; claim_gb: number; headroom_gb: number; tokens: number; ovh_gb?: number; kv_fixed_gb?: number }[] }[];
   } | null>(null);
   const isRunning = service.status === 'running';
 
@@ -185,13 +186,13 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
               setContextLength(data.config.context_length);
             }
           } else {
-            // Show the saved VRAM % (null -> the input falls back to 90)
+            // Show the saved VRAM % (null -> the input falls back to 97)
             setHermesContext(data.config.gpu_memory_utilization != null
               ? Math.round(data.config.gpu_memory_utilization * 100) : null);
-            // Only set if the config has a value (don't reset to 102400 on re-mount)
-            if (data.config.max_model_len != null) {
-              setMaxModelLen(data.config.max_model_len);
-            }
+            // Always reset to THIS service's saved context (or null -> the
+            // estimate fills in its own max), so switching services doesn't
+            // leak the previous card's slider position onto this one.
+            setMaxModelLen(data.config.max_model_len != null ? data.config.max_model_len : null);
           }
         }
       } catch (e) {
@@ -227,11 +228,11 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     if (!model) return;
     const gpus = (service.default_params?.gpus || [0]) as number[];
     const gpuIndex = gpus[0] || 0;
-    const gmu = (service.default_params?.gpu_memory_utilization ?? 0.9) as number;
+    const gmu = (service.default_params?.gpu_memory_utilization ?? 0.97) as number;
     fetch(getApiUrl('/api/vllm/estimate-max-context'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, gpu_index: gpuIndex, gpus, gpu_memory_utilization: gmu, kv_cache_dtype: kvQuant, service_key: serviceKey, tp: (service.default_params?.tp as string) || 'auto' }),
+      body: JSON.stringify({ model, gpu_index: gpuIndex, gpus, gpu_memory_utilization: gmu, kv_cache_dtype: kvQuant, service_key: serviceKey, tp: (service.default_params?.tp as string) || (service.default_params?.tensor_parallel_size != null ? String(service.default_params.tensor_parallel_size) : 'auto') }),
     })
       .then((res) => res.json())
       .then((data) => {
@@ -246,6 +247,8 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             config: data.config ?? null,
             tp: data.tp ?? null,
             bottleneck_gpu: data.bottleneck_gpu ?? null,
+            overhead_floor_gb: data.overhead_floor_gb ?? null,
+            overhead_frac: data.overhead_frac ?? null,
             tp_options: data.tp_options ?? null,
           });
           // Show the %VRAM the service is actually configured with — but ONLY on the
@@ -273,25 +276,39 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
       .catch(() => setEstimatedMaxCtx(null));
   }, [loaderKey, service.model, gpusSel, service.default_params?.gpu_memory_utilization, kvQuant, serviceKey]);
 
-  // Radiance card selection (1 card = TP1, all cards = TPN). Persisted via
-  // POST /gpus; the parent's 2s poll refreshes the service prop and the
-  // estimate effect above (dep on gpusSel) re-runs the context max for the
-  // new cards. The Start dialog preselects the same cards + tp.
+  // Card selection (radiance / vLLM / Paiton): each card individually, plus
+  // one multi-card option per size for radiance / vLLM — 2 cards, 3 cards,
+  // 4 cards (the first N in index order; picker capped at the first 4).
+  // Paiton runs ONE card per server (its launchers take a single --devices
+  // and the release is R9700-only), so its picker offers the cards
+  // individually only — the estimate compares them side by side.
+  // Persisted via POST /gpus; the parent's 2s poll refreshes the service
+  // prop and the estimate effect above (dep on gpusSel) re-runs the context
+  // max for the new cards. The Start dialog preselects the same cards + tp.
   const [gpusSaving, setGpusSaving] = useState(false);
   const savedGpus = ((service.default_params?.gpus as number[]) || []);
+  const pickerGpus = availableGpus.slice(0, 4);
+  const pickerIdx = pickerGpus.map((g) => g.index);
+  // Configs: each card individually, then the multi-card prefixes —
+  // [0, 1], [0, 1, 2], [0, 1, 2, 3] (2 cards, 3 cards, 4 cards). Paiton is
+  // one card per server, so its configs are the singles only.
+  const cardCombos: number[][] = [
+    ...pickerIdx.map((i) => [i]),
+    ...(loaderKey === 'paiton'
+      ? []
+      : pickerIdx.slice(1).map((_, i) => pickerIdx.slice(0, i + 2))),
+  ];
+  const comboKey = (gs: number[]) => gs.slice().sort((a, b) => a - b).join('+');
   const cardSelValue =
-    savedGpus.length === 1 ? `single:${savedGpus[0]}`
-      : availableGpus.length > 1 && savedGpus.length >= availableGpus.length ? 'all'
+    savedGpus.length > 0 && cardCombos.some((c) => comboKey(c) === comboKey(savedGpus))
+      ? `combo:${comboKey(savedGpus)}`
       : 'custom';
   const handleRadianceCards = async (v: string) => {
     let gpus: number[];
     let tp: string;
-    if (v === 'all') {
-      gpus = availableGpus.map((g) => g.index);
-      tp = String(gpus.length);
-    } else if (v.startsWith('single:')) {
-      gpus = [parseInt(v.slice(7), 10)];
-      tp = 'auto';
+    if (v.startsWith('combo:')) {
+      gpus = v.slice(6).split('+').map((s) => parseInt(s, 10));
+      tp = gpus.length > 1 ? String(gpus.length) : 'auto';
     } else {
       return; // custom selection — edited via the Start dialog
     }
@@ -320,8 +337,8 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   };
 
   const handleSetHermesContext = async () => {
-    // Default 90 when the service has no saved gpu_memory_utilization
-    const vramPct = hermesContext ?? 90;
+    // Default 97 when the service has no saved gpu_memory_utilization
+    const vramPct = hermesContext ?? 97;
     setHermesCtxLoading(true);
     try {
       // The context slider is tied to this % (moving one moves the other), so
@@ -742,22 +759,32 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   type="number"
                   min={0}
                   max={100}
-                  value={hermesContext ?? 90}
+                  value={hermesContext ?? 97}
                   onChange={(e) => {
                     const pct = parseInt(e.target.value) || 0;
                     setHermesContext(pct);
                     // Sync the context slider: exact mapping (model size +
                     // overhead are fixed offsets, so pct -> context is not linear)
                     if (estimateInfo) {
-                      if (loaderKey === 'radiance' && estimateInfo.tp_options?.length) {
-                        // Radiance claims one uniform value on every card (the
-                        // smallest selected card sets it), and tp splits weights
-                        // + KV across ranks — so sync from the bottleneck card.
-                        const opt = estimateInfo.tp_options[0];
+                      if (estimateInfo.tp_options?.length) {
+                        // Multi-card backends (radiance / vLLM) claim one
+                        // UNIFORM value on the selected card(s) — the
+                        // smallest sets it (never the big card's share, never
+                        // the sum) — tp splits weights + KV across ranks, and
+                        // per rank the engine spends a fixed overhead before
+                        // any token. Same model the estimate endpoint uses —
+                        // keep in sync. Budget the option that matches the
+                        // split the card will actually start with: same tp,
+                        // and — for single-card backends like Paiton, where
+                        // every option is tp=1 — the same bottleneck card.
+                        const opt = estimateInfo.tp_options.find((o) => o.tp === estimateInfo.tp && o.bottleneck_gpu === estimateInfo.bottleneck_gpu)
+                          ?? estimateInfo.tp_options.find((o) => o.tp === estimateInfo.tp)
+                          ?? estimateInfo.tp_options[0];
                         const minVram = Math.min(...opt.per_gpu.map((p) => p.vram_gb));
                         const claim = (pct / 100) * minVram;
-                        const ovh = Math.max(1.0, claim * 0.05);
-                        const headroom = claim - (opt.tp > 1 ? estimateInfo.model_size_gb / opt.tp : estimateInfo.model_size_gb) - ovh;
+                        const ovh = Math.max(estimateInfo.overhead_floor_gb ?? 2.5, claim * (estimateInfo.overhead_frac ?? 0.18));
+                        const kvFixed = opt.per_gpu[0].kv_fixed_gb ?? 0;
+                        const headroom = claim - (opt.tp > 1 ? estimateInfo.model_size_gb / opt.tp : estimateInfo.model_size_gb) - ovh - kvFixed;
                         const ctx = Math.floor(headroom * 1024**3 / (estimateInfo.kv_per_token_bytes / opt.tp) / 1024) * 1024;
                         setMaxModelLen(Math.max(2048, Math.min(ctxMax, Math.max(0, ctx))));
                       } else {
@@ -784,13 +811,25 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
               </div>
               <p className="text-xs text-muted-foreground">
                 {loaderKey === 'radiance'
-                  ? "Claims this % of the selected card(s)' VRAM for model + context (radiance memory.gpu-memory-mib); applies on next start. Until set, radiance keeps its default headroom."
-                  : 'Sets the service\'s GPU VRAM utilization. Capped at 97% to leave room for OS/driver overhead.'}
+                  ? "Reserves this % of the selected card(s)' VRAM for model + context (radiance memory.gpu-memory-mib); applies on next start. Until set, radiance keeps its default headroom."
+                  : loaderKey === 'vllm'
+                    ? "Reserves this % of the selected card(s)' VRAM for model + context (vLLM --gpu-memory-utilization) — the smallest selected card sets the claim; the others join the split. Applies on next start."
+                    : loaderKey === 'paiton'
+                      ? "Reserves this % of the card's VRAM for model + context (Paiton --gpu-memory-utilization); applies on next start. The release profiles cap context at their own tested budgets."
+                      : `Reserves this % of the card's VRAM for model + context; applies on next start.`}
               </p>
-              {/* Radiance: which card(s) the service runs on. The context max
-                  below depends on the selection, so the switch lives here too —
-                  1 card = TP1, all cards = TP across them (applies on start). */}
-              {loaderKey === 'radiance' && availableGpus.length > 0 && (
+              <p className="text-xs text-muted-foreground">
+                Capped at 97% to leave room for OS/driver overhead. Tip: the Context Window slider below
+                is linked to this field — set a %, then drag the slider to its right end to take the max
+                context that fits at that VRAM; hit Set to save both.
+              </p>
+              {/* Which card(s) the service runs on (Radiance / vLLM / Paiton).
+                  The context max below depends on the selection, so the
+                  switch lives here too — each card individually, plus 2 / 3 /
+                  4 cards (first N in index order), n cards = TPn for radiance
+                  and vLLM (applies on start). Paiton: single cards only —
+                  its launchers run one card per server. */}
+              {(loaderKey === 'radiance' || loaderKey === 'vllm' || loaderKey === 'paiton') && availableGpus.length > 0 && (
                 <div className="flex items-center gap-2 pt-1">
                   <label className="text-sm font-medium whitespace-nowrap">Cards</label>
                   <select
@@ -804,16 +843,15 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                         {savedGpus.slice().sort((a, b) => a - b).join('+')} (change in Start dialog)
                       </option>
                     )}
-                    {availableGpus.map((g) => (
-                      <option key={g.index} value={`single:${g.index}`} className="bg-background">
-                        [{g.index}] {g.name} — one card
+                    {cardCombos.map((c) => (
+                      <option key={comboKey(c)} value={`combo:${comboKey(c)}`} className="bg-background">
+                        {c.length === 1
+                          ? `[${c[0]}] ${pickerGpus.find((g) => g.index === c[0])?.name || c[0]} — one card`
+                          : (c.length === pickerIdx.length && pickerGpus.length === availableGpus.length)
+                            ? `All cards (${c.join('+')}) — TP${c.length}`
+                            : `${c.length} cards (${c.join('+')}) — TP${c.length}`}
                       </option>
                     ))}
-                    {availableGpus.length > 1 && (
-                      <option value="all" className="bg-background">
-                        All cards ({availableGpus.map((g) => g.index).join('+')}) — TP{availableGpus.length}
-                      </option>
-                    )}
                   </select>
                   <span className="text-xs whitespace-nowrap text-muted-foreground">applies on next start</span>
                 </div>
@@ -836,15 +874,24 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                     onChange={(e) => {
                       const ctx = parseInt(e.target.value);
                       setMaxModelLen(ctx);
-                      // Sync the VRAM % slider: exact mapping
+                      // Sync the VRAM % field: exact mapping. The %VRAM field and this
+                      // slider are two linked views of one state (the same lockstep the
+                      // Radiance card uses) — moving either moves the other, and each
+                      // Set co-persists both.
                       if (estimateInfo) {
-                        if (loaderKey === 'radiance' && estimateInfo.tp_options?.length) {
-                          const opt = estimateInfo.tp_options[0];
+                        if (estimateInfo.tp_options?.length) {
+                          // Uniform claim on the selected card(s) (smallest
+                          // card sets it), with the same per-rank overhead
+                          // model as the %VRAM->context sync: claim =
+                          // weights/tp + max(floor, frac*claim) + KV-for-ctx.
+                          const opt = estimateInfo.tp_options.find((o) => o.tp === estimateInfo.tp) ?? estimateInfo.tp_options[0];
                           const minVram = Math.min(...opt.per_gpu.map((p) => p.vram_gb));
-                          const ranks = opt.tp > 1 ? opt.per_gpu.length : 1;
-                          const claim = (opt.tp > 1 ? estimateInfo.model_size_gb / opt.tp : estimateInfo.model_size_gb)
-                            + estimateInfo.overhead_gb / ranks
-                            + ctx * estimateInfo.kv_per_token_bytes / opt.tp / 1024**3;
+                          const floor = estimateInfo.overhead_floor_gb ?? 2.5;
+                          const frac = estimateInfo.overhead_frac ?? 0.18;
+                          const kvFixed = opt.per_gpu[0].kv_fixed_gb ?? 0;
+                          const w = opt.tp > 1 ? estimateInfo.model_size_gb / opt.tp : estimateInfo.model_size_gb;
+                          const kvCtx = ctx * estimateInfo.kv_per_token_bytes / opt.tp / 1024**3;
+                          const claim = Math.max(w + floor + kvFixed + kvCtx, (w + kvFixed + kvCtx) / (1 - frac));
                           setHermesContext(Math.max(0, Math.min(100, Math.round(claim / minVram * 100))));
                         } else {
                           const vramNeeded = estimateInfo.model_size_gb + estimateInfo.overhead_gb + ctx * estimateInfo.kv_per_token_bytes / 1024**3;
@@ -868,14 +915,15 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                 </div>
                 <p className="text-xs text-muted-foreground">
                   {estimatedMaxCtx
-                    ? loaderKey === 'radiance' && estimateInfo?.tp_options?.length
+                    ? estimateInfo?.tp_options?.length
                       ? <>
                           Max context at current VRAM: {(estimatedMaxCtx / 1000).toFixed(0)}K tokens
                           {' '}(TP{estimateInfo.tp}, card {estimateInfo.bottleneck_gpu})
                           {estimateInfo.tp_options.length > 1 && (
                             <>
                               {' — '}
-                          {estimateInfo.tp_options.slice(1).map((o) =>
+                          {estimateInfo.tp_options.filter((o) => o.tp !== estimateInfo.tp
+                            || (estimateInfo.bottleneck_gpu != null && o.bottleneck_gpu !== estimateInfo.bottleneck_gpu)).map((o) =>
                                 `TP${o.tp}: ${(o.tokens / 1000).toFixed(0)}K (card ${o.bottleneck_gpu} bottleneck)`
                               ).join(' · ')}
                             </>
@@ -978,6 +1026,11 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                       // cards) so any card count can pick its split, and explain what it
                       // does — TP splits weights AND the KV cache, one rank per card.
                       const isRadianceTp = loaderKey === 'radiance' && field.name === 'tp';
+                      // vLLM: the tensor_parallel_size int field gets the same
+                      // treatment (hint + full width) when the service is
+                      // multi-card capable — the card picker is the primary
+                      // control, this is the per-start override.
+                      const isVllmTp = loaderKey === 'vllm' && field.name === 'tensor_parallel_size';
                       const f: ParamSchemaField = isRadianceTp
                         ? {
                             ...field,
@@ -986,8 +1039,9 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                         : field;
                       const tpVal = isRadianceTp ? String(config.params[f.name] ?? f.default) : 'auto';
                       const tpNum = tpVal === 'auto' ? 0 : parseInt(tpVal, 10) || 0;
+                      const vllmTpNum = isVllmTp ? (parseInt(String(config.params[f.name] ?? f.default), 10) || 1) : 0;
                       return (
-                        <div key={f.name} className={f.type === 'float' || isRadianceTp ? 'col-span-2' : ''}>
+                        <div key={f.name} className={f.type === 'float' || isRadianceTp || isVllmTp ? 'col-span-2' : ''}>
                           <ParamField
                             field={f}
                             value={config.params[f.name] ?? f.default}
@@ -1005,6 +1059,16 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                               {tpNum > config.gpus.length && (
                                 <span className="text-amber-500">
                                   {' '}TP{tpNum} needs {tpNum} cards — only {config.gpus.length} selected, start will clamp to {config.gpus.length}.
+                                </span>
+                              )}
+                            </p>
+                          )}
+                          {isVllmTp && (
+                            <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
+                              Splits the weights and the KV cache across the selected cards (tensor parallel) — one card per rank. The smallest selected card sets the ceiling: vLLM sizes the KV pool from the tightest rank.
+                              {vllmTpNum > config.gpus.length && (
+                                <span className="text-amber-500">
+                                  {' '}TP{vllmTpNum} needs {vllmTpNum} cards — only {config.gpus.length} selected, start will clamp to {config.gpus.length}.
                                 </span>
                               )}
                             </p>

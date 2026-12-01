@@ -8,6 +8,23 @@ Multi-GPU (tensor parallel > 1) notes per vendor:
            where stock RCCL still fails at init, pick a no-hostcall RCCL
            docker image in the 'Docker image' select (the dialog lists the
            images installed on this machine).
+
+  Heterogeneous cards (e.g. 32GB + 16GB): vLLM shards the weights (1/tp per
+  rank) and the KV cache (kv_heads/tp per rank), then sizes the scheduler's
+  KV pool from the rank with the LEAST free memory — "every rank must agree
+  on one block count, so the minimum becomes the scheduler's num_blocks".
+  So the SMALLEST selected card sets the ceiling and the big card's extra
+  VRAM is unreachable (the same uniform-claim rule as Radiance; the
+  estimate endpoint reports the per-tp comparison so a split that makes
+  things worse than one big card is visible). Verified live on this machine
+  (R9700 + 9070, nohostcall RCCL image, 2026-11-17): TP2 scheduler pool was
+  set by the 16GB rank exactly as the fit model predicts.
+
+  GGUF: vLLM's GGUF support is EXPERIMENTAL. Single-card GGUF is proven on
+  this box; TP>1 on a GGUF has not been verified here (the verified
+  dual-card run used NVFP4 weights). The context estimate is
+  architecture-driven (attention KV + GDN state, independent of the weight
+  quant), so its numbers carry over to GGUF.
 """
 import os
 import shutil
@@ -17,6 +34,92 @@ from .base import Loader, _run, expand, load_platform_config, scan_hf_cache, wri
 def _is_amd_system():
     """True if this machine has ROCm (AMD GPUs)."""
     return bool(which('rocm-smi')) or os.path.isdir('/opt/rocm')
+
+
+# ---------------------------------------------------------------------------
+# VRAM fit model — shared with app.py's context estimate (single source of
+# truth), calibrated against vLLM's own startup reports (logs/vllm_*.log,
+# "Free memory on device (F/T GiB) ... consumed memory (weights + non-torch),
+# peak activation ...").
+#
+# Per rank, BEFORE a single KV token:
+#   ~0.6 GiB        non-torch (driver context, RCCL buffers, CUDA/HIP graphs)
+#   ~0.5-1.5 GiB    peak activation — scales with max_num_seqs and the
+#                   context/chunk size, NOT with the card size (the same
+#                   1.46 GiB peak on both the 16GB and 32GB ranks in the
+#                   verified TP2 run)
+# => a floor that covers small cards plus a small fraction of the claim for
+# large cards. The radiance model (max(2.5, 0.18*claim) + 0.15 GiB/seq) is
+# its own engine's numbers; vLLM's are leaner.
+VLLM_OVERHEAD_FLOOR_GB = 1.5
+VLLM_OVERHEAD_FRAC = 0.06
+# vLLM does not clamp max-model-len at build time (radiance's loader does),
+# so the estimate itself carries the 5% safety margin against
+# plane-rearrangement weight growth and activation drift.
+VLLM_FIT_MARGIN = 0.95
+# Hybrid linear/full-attention models (Qwen3.8-27B: 48 GDN layers + 16
+# attention layers): vLLM keeps each sequence's GDN state resident in the
+# SAME GPU budget as the attention KV — page_size * (2 + num_speculative
+# blocks + prefill-checkpoint blocks) copies per layer (MambaSpec.
+# max_memory_usage_bytes). The state is a fixed PER-SEQUENCE cost, not a
+# per-token one: one long context pays it once no matter its length, so it
+# is subtracted from the per-rank headroom BEFORE dividing by the
+# per-token attention KV. Calibrated live 2026-11-17 (NVFP4 27B, TP2, MTP
+# on: 4 copies = 2 base + 1 spec + 1 prefill checkpoint reproduced the
+# scheduler's 36,739-token pool within 2%).
+VLLM_MAMBA_STATE_COPIES = 4
+
+
+def vllm_gdn_state_bytes_per_seq(config, tp):
+    """Per-sequence GDN (linear-attention) state in bytes PER TP RANK for
+    hybrid linear/full-attention models; 0 for pure-attention models.
+
+    vLLM's own formula (model_executor/layers/mamba/mamba_utils.py,
+    gated_delta_net_state_shape): conv state (conv_dim/tp x (k-1), model
+    dtype) + temporal state (n_v/tp x d_v x d_k, fp32 per mamba_ssm_dtype),
+    summed over the linear-attention layers. conv_dim counts q AND k through
+    the conv plus v: 2*d_k*n_k + d_v*n_v.
+    """
+    if not config:
+        return 0
+    text = config.get('text_config') or config
+    layer_types = text.get('layer_types') or []
+    n_gdn = sum(1 for lt in layer_types if 'linear' in str(lt))
+    if not n_gdn:
+        return 0
+    try:
+        n_k = int(text['linear_num_key_heads'])
+        n_v = int(text['linear_num_value_heads'])
+        d_k = int(text['linear_key_head_dim'])
+        d_v = int(text['linear_value_head_dim'])
+        k_conv = int(text.get('linear_conv_kernel_dim', 4))
+    except (KeyError, TypeError, ValueError):
+        return 0
+    tp = max(1, tp or 1)
+    conv_dim = 2 * d_k * n_k + d_v * n_v
+    conv_bytes = (conv_dim // tp) * max(1, k_conv - 1) * 2       # model dtype (bf16)
+    temporal_bytes = (n_v // tp) * d_v * d_k * 4                # fp32 (mamba_ssm_dtype)
+    return n_gdn * (conv_bytes + temporal_bytes)
+
+
+def vllm_claim_fit_tokens(claim_gb, model_gb, kv_per_token_bytes, tp, fixed_kv_gb=0.0):
+    """How many KV tokens one rank's claim can hold (0 when the weight slice
+    + overhead don't fit). With tp>1 the claim and the weight slice are per
+    rank and each rank stores kv_heads/tp of the KV, so one rank's fit is
+    headroom*1024**3/(kv_per_token/tp) — and vLLM's scheduler takes the MIN
+    over ranks, so the bottleneck (smallest) card's fit is the ceiling.
+
+    fixed_kv_gb: per-rank KV cost that does NOT scale with the token count
+    (the GDN state of hybrid models — vllm_gdn_state_bytes_per_seq *
+    VLLM_MAMBA_STATE_COPIES). It comes out of the headroom before the
+    division, the same way the overhead does."""
+    if not tp or tp < 1:
+        tp = 1
+    ovh = max(VLLM_OVERHEAD_FLOOR_GB, claim_gb * VLLM_OVERHEAD_FRAC)
+    headroom = (claim_gb - (model_gb / tp if tp > 1 else model_gb) - ovh - fixed_kv_gb)
+    if headroom <= 0:
+        return 0
+    return int(headroom * 1024**3 / (kv_per_token_bytes / tp) * VLLM_FIT_MARGIN)
 
 
 def _detect_tool_call_parser(model):
@@ -73,7 +176,7 @@ class VllmLoader(Loader):
         {'name': 'vendor', 'label': 'GPU vendor', 'type': 'select', 'default': 'auto',
          'options': ['auto', 'nvidia', 'amd']},
         {'name': 'tensor_parallel_size', 'label': 'Tensor Parallel Size', 'type': 'int', 'default': 1, 'min': 1, 'max': 16},
-        {'name': 'gpu_memory_utilization', 'label': 'GPU VRAM utilization', 'type': 'float', 'default': 0.9, 'min': 0.1, 'max': 0.97, 'step': 0.01, 'percent': True},
+        {'name': 'gpu_memory_utilization', 'label': 'GPU VRAM utilization', 'type': 'float', 'default': 0.97, 'min': 0.1, 'max': 0.97, 'step': 0.01, 'percent': True},
         # KV cache quantization is set per-service on the service card
         # (POST /api/service/<key>/kv-cache), not at service creation.
         {'name': 'dtype', 'label': 'Data type', 'type': 'select', 'default': 'auto', 'options': ['auto', 'float16', 'bfloat16', 'float32']},
@@ -102,7 +205,12 @@ class VllmLoader(Loader):
         gpus = params.get('gpus') or [0]
         port = params.get('port') or 8000
         tp = int(params.get('tensor_parallel_size') or 1)
-        gmu = float(params.get('gpu_memory_utilization') or 0.9)
+        # tp can never exceed the number of selected cards (vLLM's ranks are
+        # the first `tp` visible devices — a bigger tp fails at init with a
+        # rank-count error). Clamp: the card picker keeps the two in sync,
+        # this covers a stale saved value after a card switch.
+        tp = max(1, min(tp, len(gpus)))
+        gmu = float(params.get('gpu_memory_utilization') or 0.97)
         # Context length: no longer a dialog option — the script uses the
         # default (102400) unless the caller passes max_model_len explicitly.
         mml = int(params.get('max_model_len') or 102400)

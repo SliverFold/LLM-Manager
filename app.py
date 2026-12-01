@@ -386,7 +386,7 @@ def get_service_config(service_key):
         'gpus': service.get('gpus', [0]),
         'port': service.get('port', 8000),
         'tensor_parallel_size': 1,
-        'gpu_memory_utilization': 0.9,
+        'gpu_memory_utilization': 0.97,
         'max_model_len': 102400,
         'dtype': 'auto'
     })
@@ -412,7 +412,7 @@ def save_service_config(service_key):
             'gpus': params.get('gpus', [0]),
             'port': params.get('port', 8000),
             'tensor_parallel_size': params.get('tensorParallelSize', params.get('tensor_parallel_size', 1)),
-            'gpu_memory_utilization': params.get('gpuUtil', params.get('gpu_memory_utilization', 0.9)),
+            'gpu_memory_utilization': params.get('gpuUtil', params.get('gpu_memory_utilization', 0.97)),
             'max_model_len': params.get('maxModelLen', params.get('max_model_len', 102400)),
             'dtype': params.get('dtype', 'auto')
         }
@@ -520,11 +520,16 @@ def set_service_max_model_len(service_key):
 
 @app.route('/api/service/<service_key>/gpus', methods=['POST'])
 def set_service_gpus(service_key):
-    """Set a service's GPU card selection (persisted to default_params.gpus — the
-    Start dialog preselects it, and for radiance it becomes `cards:` in the
-    generated radiance.yaml at start). Multi-card = tensor parallel: the tp
-    default follows the selection ('auto' for one card, N ranks for N cards),
-    so the next start actually splits across the chosen cards.
+    """Set a service's GPU card selection (persisted to default_params.gpus —
+    the Start dialog preselects it, and for radiance it becomes `cards:` in
+    the generated radiance.yaml at start; for vLLM it sets
+    tensor_parallel_size, baked into --tensor-parallel-size at start; for
+    Paiton it's the single card the one-GPU-per-server launcher runs on,
+    baked into --devices at start).
+    Multi-card = tensor parallel: the tp default follows the selection
+    ('auto' for one card, N ranks for N cards), so the next start actually
+    splits across the chosen cards (radiance / vLLM only — Paiton's release
+    launchers take one card).
     """
     if service_key not in SERVICES:
         return jsonify({'success': False, 'message': 'Service not found'}), 404
@@ -550,8 +555,19 @@ def set_service_gpus(service_key):
 
     default_params = SERVICES[service_key].get('default_params', {}) or {}
     default_params['gpus'] = gpus
-    if SERVICES[service_key].get('loader') == 'radiance':
-        default_params['tp'] = tp  # vLLM/Paiton use tensor_parallel_size, not tp
+    loader_key = SERVICES[service_key].get('loader')
+    if loader_key == 'radiance':
+        default_params['tp'] = tp  # vLLM uses tensor_parallel_size, not tp
+    elif loader_key == 'vllm':
+        # The card selection drives the split (same rule as radiance): the
+        # next start bakes --tensor-parallel-size matching the cards, so the
+        # card's estimate and the launched engine agree. 'auto' = all
+        # selected cards (1 card = TP1).
+        default_params['tensor_parallel_size'] = int(tp) if tp.isdigit() else len(gpus)
+    elif loader_key == 'paiton':
+        # Paiton: one GPU per server — only the card selection is persisted
+        # (no tp); the start script bakes --devices <first card>.
+        pass
     SERVICES[service_key]['default_params'] = default_params
     save_services_config()
 
@@ -640,7 +656,7 @@ def estimate_max_context():
     data = request.get_json(silent=True) or {}
     model = data.get('model')  # e.g., "cyankiwi/Qwen3.5-9B-AWQ-4bit"
     gpu_index = data.get('gpu_index', 0)
-    gpu_mem_util = data.get('gpu_memory_utilization', 0.9)
+    gpu_mem_util = data.get('gpu_memory_utilization', 0.97)
     kv_cache_dtype = data.get('kv_cache_dtype', 'fp8')
 
     if not model:
@@ -651,6 +667,8 @@ def estimate_max_context():
     # config.json, so we read the GGUF metadata directly for those backends.
     service = SERVICES.get(data.get('service_key') or '')
     is_radiance = bool(service) and service.get('loader') == 'radiance'
+    is_vllm = bool(service) and service.get('loader') == 'vllm'
+    is_paiton = bool(service) and service.get('loader') == 'paiton'
     radiance_entry = _radiance_model_entry(model) if is_radiance else None
     config = None
     is_gguf = bool(service) and (
@@ -701,10 +719,12 @@ def estimate_max_context():
         if is_radiance and model_size_gb <= 0:
             return jsonify({'success': False, 'message': 'Could not find radiance model size (.rad not downloaded, no catalog/HF fallback)'}), 404
 
-    # 4. Get the GPU's total VRAM — radiance may span several cards, so track
-    # them per card (the card sends them; the service's saved gpus backstop).
-    # Other backends use one card.
-    if is_radiance:
+    # 4. Get the GPU's total VRAM — radiance and vLLM may span several cards,
+    # and Paiton tracks the selection the same way (one card per server — its
+    # options list every card, not just the selected one), so track them per
+    # card (the card sends them; the service's saved gpus backstop). Other
+    # backends use one card.
+    if is_radiance or is_vllm or is_paiton:
         cards = [int(g) for g in (data.get('gpus') or ((service or {}).get('default_params') or {}).get('gpus') or [gpu_index])]
     else:
         cards = [int(gpu_index)]
@@ -723,6 +743,8 @@ def estimate_max_context():
     kv_budget_bytes = None
     max_model_len_cap = None
     radiance_claim_mib = None
+    radiance_max_num_seqs = 8
+    overhead_floor_gb = overhead_frac = None  # radiance only (set below)
     dp = ((service or {}).get('default_params') or {})
     if service_key and service_key in SERVICES:
         if is_radiance:
@@ -740,6 +762,9 @@ def estimate_max_context():
                     m = re.search(r'gpu-memory-mib:\s*(\d+)', ytext)
                     if m:
                         radiance_claim_mib = int(m.group(1))
+                    m = re.search(r'max-num-seqs:\s*(\d+)', ytext)
+                    if m:
+                        radiance_max_num_seqs = int(m.group(1))
             # Persisted %VRAM: recompute the claim (the yaml may predate it) —
             # same math as the loader: one uniform claim, smallest card sets it.
             try:
@@ -810,11 +835,22 @@ def estimate_max_context():
             for g in cards:
                 claim_gb[g] = min(radiance_claim_mib, int(vram_gb_by_card[g] * 1024)) / 1024
         else:
-            claim_gb = {g: vram_gb_by_card[g] * gpu_mem_util for g in cards}
+            # One UNIFORM claim on every card, set by the SMALLEST: radiance's
+            # memory.gpu-memory-mib is a single value and the loader applies
+            # the fraction per card and takes the minimum. Claiming each card's
+            # own share would let the estimate promise what the small card
+            # cannot hold (the big card's headroom is unreachable once the
+            # claim is uniform).
+            min_vram_gb = min(vram_gb_by_card.values())
+            claim_gb = {g: min_vram_gb * gpu_mem_util for g in cards}
         text_cfg = (config or {}).get('text_config') or {}
         attn_heads = text_cfg.get('num_attention_heads')
         kv_heads = text_cfg.get('num_key_value_heads')
         tp_choice = str(data.get('tp') or 'auto').strip().lower()
+        from loaders.radiance import (claim_fit_tokens, OVERHEAD_FLOOR_GB,
+                                      OVERHEAD_FRAC, KV_FIXED_PER_SEQ_GB)
+        overhead_floor_gb, overhead_frac = OVERHEAD_FLOOR_GB, OVERHEAD_FRAC
+        kv_fixed_gb = KV_FIXED_PER_SEQ_GB * radiance_max_num_seqs
 
         def _radiance_tp_fit(tp):
             if not (1 <= tp <= len(cards)):
@@ -828,20 +864,29 @@ def estimate_max_context():
             best_toks, best_gpu = None, None
             for g in (cards if tp == 1 else cards[:tp]):
                 c = claim_gb[g]
-                ovh = max(1.0, c * 0.05)
-                headroom = c - (w := (model_size_gb / tp if tp > 1 else model_size_gb)) - ovh
+                # Per-rank costs before any KV token (calibrated against the
+                # engine's startup reports — see loaders.radiance): fixed
+                # overhead (floor + fraction of the claim) plus the per-
+                # sequence linear/conv state.
+                ovh = max(OVERHEAD_FLOOR_GB, c * OVERHEAD_FRAC)
+                headroom = (c
+                            - (w := (model_size_gb / tp if tp > 1 else model_size_gb))
+                            - ovh - kv_fixed_gb)
+                toks = claim_fit_tokens(c, model_size_gb, kv_per_token,
+                                        tp, radiance_max_num_seqs)
                 if headroom <= 0:
                     if tp > 1:
                         return None  # a rank's card can't hold its slice
                     # tp=1: this card can't hold the model — but it still
                     # counts in the uniform claim, so list it (0 tokens).
                     per.append({'gpu': g, 'vram_gb': round(vram_gb_by_card[g], 1),
-                                'claim_gb': round(c, 1), 'headroom_gb': 0.0, 'tokens': 0})
+                                'claim_gb': round(c, 1), 'headroom_gb': 0.0, 'tokens': 0,
+                                'ovh_gb': round(ovh, 2), 'kv_fixed_gb': round(kv_fixed_gb, 2)})
                     continue
-                toks = int(headroom * 1024**3 / (kv_per_token / tp))
                 per.append({'gpu': g, 'vram_gb': round(vram_gb_by_card[g], 1),
                             'claim_gb': round(c, 1),
-                            'headroom_gb': round(headroom, 2), 'tokens': int(toks)})
+                            'headroom_gb': round(headroom, 2), 'tokens': toks,
+                            'ovh_gb': round(ovh, 2), 'kv_fixed_gb': round(kv_fixed_gb, 2)})
                 if tp == 1 and (best_toks is None or toks > best_toks):
                     best_toks, best_gpu = toks, g
             if tp > 1:
@@ -868,14 +913,151 @@ def estimate_max_context():
             tp_used, bottleneck_gpu = best['tp'], best['bottleneck_gpu']
             max_context = best['tokens']
             available_vram_gb = sum(p['headroom_gb'] for p in best['per_gpu'])
-            overhead_gb = sum(max(1.0, p['claim_gb'] * 0.05) for p in best['per_gpu'])
+            overhead_gb = sum(p['ovh_gb'] + p['kv_fixed_gb'] for p in best['per_gpu'])
         else:
             # No tp fits (model larger than any card's claim) — report the
             # floor; the card shows the numbers so the cause is visible.
             tp_used = 1
             max_context = 2048
             available_vram_gb = 0.0
-            overhead_gb = max(1.0, total_vram_gb * 0.05)
+            min_claim = min(claim_gb.values())
+            overhead_gb = (max(OVERHEAD_FLOOR_GB, min_claim * OVERHEAD_FRAC)
+                           + kv_fixed_gb)
+    elif is_vllm:
+        # vLLM shards the weights (1/tp per rank) and the KV cache (kv_heads/tp
+        # per rank) across the FIRST `tp` of the selected cards, and sizes the
+        # scheduler's KV pool from the rank with the LEAST free memory — so
+        # the claim that matters is one UNIFORM value set by the SMALLEST rank
+        # card (never the big card's share, never the sum — the big card's
+        # headroom is unreachable once the pool is pinned to the minimum).
+        # tp=1 runs on the FIRST selected card only; the rest sit idle.
+        # Every valid tp is reported (the card shows the comparison so a split
+        # that makes things worse than one card is visible); the sliders
+        # budget against the SAVED split — what the next start bakes into
+        # --tensor-parallel-size.
+        from loaders.vllm import (vllm_claim_fit_tokens, vllm_gdn_state_bytes_per_seq,
+                                  VLLM_MAMBA_STATE_COPIES, VLLM_OVERHEAD_FLOOR_GB,
+                                  VLLM_OVERHEAD_FRAC)
+        overhead_floor_gb, overhead_frac = VLLM_OVERHEAD_FLOOR_GB, VLLM_OVERHEAD_FRAC
+        vllm_cfg = (config or {})
+        text_cfg = vllm_cfg.get('text_config') or vllm_cfg
+        attn_heads = text_cfg.get('num_attention_heads')
+        kv_heads = text_cfg.get('num_key_value_heads')
+        tp_choice = str(data.get('tp') or dp.get('tensor_parallel_size') or 'auto').strip().lower()
+
+        def _vllm_tp_fit(tp):
+            if not (1 <= tp <= len(cards)):
+                return None
+            # Attention/KV heads must divide evenly across the ranks.
+            if attn_heads and int(attn_heads) % tp:
+                return None
+            if kv_heads and int(kv_heads) % tp:
+                return None
+            rank_cards = cards[:tp]  # vLLM's ranks are the first tp cards
+            claim = min(vram_gb_by_card[g] for g in rank_cards) * gpu_mem_util
+            ovh = max(overhead_floor_gb, claim * overhead_frac)
+            # Hybrid GDN models: each sequence's linear-attention state is
+            # charged to the same GPU budget — a fixed per-rank cost (not
+            # per-token), out of the headroom before the token math.
+            kv_fixed = (vllm_gdn_state_bytes_per_seq(vllm_cfg, tp)
+                        * VLLM_MAMBA_STATE_COPIES / 1024**3)
+            headroom = (claim - (model_size_gb / tp if tp > 1 else model_size_gb)
+                        - ovh - kv_fixed)
+            toks = vllm_claim_fit_tokens(claim, model_size_gb, kv_per_token, tp,
+                                         fixed_kv_gb=kv_fixed)
+            per = [{'gpu': g, 'vram_gb': round(vram_gb_by_card[g], 1),
+                    'claim_gb': round(claim, 1), 'headroom_gb': round(max(0.0, headroom), 2),
+                    'tokens': toks, 'ovh_gb': round(ovh, 2),
+                    'kv_fixed_gb': round(kv_fixed, 3)}
+                   for g in rank_cards]
+            # Ranks report the same token count (uniform claim), so the
+            # bottleneck is the smallest card — it sets the claim itself.
+            bottleneck = per[0] if tp == 1 else min(
+                per, key=lambda p: (p['tokens'], p['vram_gb']))
+            return {'tp': tp, 'tokens': bottleneck['tokens'],
+                    'bottleneck_gpu': bottleneck['gpu'], 'per_gpu': per}
+
+        all_tps = list(range(1, len(cards) + 1))
+        tp_options = [fit for fit in (_vllm_tp_fit(tp) for tp in all_tps) if fit]
+        tp_options.sort(key=lambda f: -f['tokens'])
+        saved_tp = int(tp_choice) if tp_choice.isdigit() else None
+        tp_used = (saved_tp if (saved_tp and any(o['tp'] == saved_tp for o in tp_options))
+                   else (tp_options[0]['tp'] if tp_options else 1))
+        if tp_options:
+            chosen = next((o for o in tp_options if o['tp'] == tp_used), tp_options[0])
+            bottleneck_gpu = chosen['bottleneck_gpu']
+            max_context = chosen['tokens']
+            available_vram_gb = sum(p['headroom_gb'] for p in chosen['per_gpu'])
+            overhead_gb = sum(p['ovh_gb'] + p['kv_fixed_gb'] for p in chosen['per_gpu'])
+        else:
+            # No tp fits (model larger than any card's claim) — report the
+            # floor; the card shows the numbers so the cause is visible.
+            tp_used = 1
+            max_context = 2048
+            available_vram_gb = 0.0
+            overhead_gb = overhead_floor_gb
+    elif is_paiton:
+        # Paiton = vLLM + the AMD kernel plugin, so the same per-card overhead
+        # model + hybrid GDN state apply — but ONE card per server: the
+        # launcher's --devices takes a single GPU (and the release is R9700 —
+        # --list-gpus marks the RX 9070 "not supported by this release"). No
+        # catalog model splits cards (Paiton's only multi-GPU release is
+        # Qwen3.8 Flash Next, TP2 on two R9700s), so there are no tp options:
+        # every machine card is its own tp=1 fit, reported side by side so the
+        # readout shows which card the model runs on — and that a card it
+        # doesn't fit reports 0.
+        from loaders.vllm import (vllm_claim_fit_tokens, vllm_gdn_state_bytes_per_seq,
+                                  VLLM_MAMBA_STATE_COPIES, VLLM_OVERHEAD_FLOOR_GB,
+                                  VLLM_OVERHEAD_FRAC)
+        from loaders.paiton import PAITON_MODELS
+        overhead_floor_gb, overhead_frac = VLLM_OVERHEAD_FLOOR_GB, VLLM_OVERHEAD_FRAC
+        # Release-profile context ceiling: the profiles pin their own KV
+        # budgets per mode (MXFP4 long mode is the one-request profile — its
+        # fp8 pool holds 231,067 tokens, 220,000 is the largest tested;
+        # 3-bit long+vision: 245,000). VRAM fit beyond the profile's tested
+        # ceiling is not servable, so the profile caps the fit.
+        paiton_entry = PAITON_MODELS.get(model)
+        profile_max = paiton_entry.get('context_max') if paiton_entry else None
+        gdn_fixed = (vllm_gdn_state_bytes_per_seq(config, 1)
+                     * VLLM_MAMBA_STATE_COPIES / 1024**3) if config else 0.0
+        all_cards = sorted({g['index'] for g in get_gpu_info()} | set(cards))
+
+        def _paiton_card_fit(g):
+            vram = vram_gb_by_card.get(g) or _get_gpu_vram_gb(g)
+            claim = vram * gpu_mem_util
+            ovh = max(overhead_floor_gb, claim * overhead_frac)
+            headroom = claim - model_size_gb - ovh - gdn_fixed
+            toks = vllm_claim_fit_tokens(claim, model_size_gb, kv_per_token, 1,
+                                         fixed_kv_gb=gdn_fixed)
+            if kv_budget_bytes:  # profile-pinned KV budget (3-bit long)
+                toks = min(toks, int(kv_budget_bytes / kv_per_token))
+            if profile_max:      # release profile's tested context ceiling
+                toks = min(toks, int(profile_max))
+            return {'tp': 1, 'tokens': toks, 'bottleneck_gpu': g,
+                    'per_gpu': [{'gpu': g, 'vram_gb': round(vram, 1),
+                                 'claim_gb': round(claim, 1),
+                                 'headroom_gb': round(max(0.0, headroom), 2),
+                                 'tokens': toks, 'ovh_gb': round(ovh, 2),
+                                 'kv_fixed_gb': round(gdn_fixed, 3)}]}
+
+        tp_options = [_paiton_card_fit(g) for g in all_cards]
+        tp_options.sort(key=lambda f: -f['tokens'])
+        tp_used = 1
+        if not tp_options:
+            bottleneck_gpu = None
+            max_context = 2048
+            available_vram_gb = 0.0
+            overhead_gb = overhead_floor_gb
+        else:
+            # The answer is the SELECTED card's fit — that's the card the next
+            # start runs on (--devices); the other cards ride along as the
+            # comparison (a card the model doesn't fit shows 0K there).
+            chosen = next((o for o in tp_options if o['bottleneck_gpu'] == cards[0]), None)
+            ref = chosen or tp_options[0]
+            bottleneck_gpu = ref['bottleneck_gpu']
+            max_context = ref['tokens']
+            available_vram_gb = sum(p['headroom_gb'] for p in ref['per_gpu'])
+            overhead_gb = sum(p['ovh_gb'] + p['kv_fixed_gb'] for p in ref['per_gpu'])
     elif kv_budget_bytes:
         # The service pins an explicit KV cache budget — that's the exact answer.
         available_vram_gb = kv_budget_bytes / 1024**3
@@ -912,8 +1094,14 @@ def estimate_max_context():
         caps.append(int(effective_window))
     else:
         caps.append(262144)
-    if max_model_len_cap and not is_radiance:
+    if max_model_len_cap and not is_radiance and not is_vllm and not is_paiton:
         caps.append(max_model_len_cap)
+    # (vLLM / Paiton, like radiance: the stored max-model-len is the slider's
+    # POSITION, not its ceiling — when the card/VRAM selection changes, the
+    # slider max must track what the new VRAM holds, and the % input must be
+    # able to reach it. Capping at the saved value would freeze the slider in
+    # place. Paiton's real ceiling is the release profile's tested context,
+    # already applied in the fit.)
     max_context = max(2048, min(max_context, min(caps)))
 
     return jsonify({
@@ -934,6 +1122,12 @@ def estimate_max_context():
         # overhead are fixed offsets).
         'gpu_mem_util': gpu_mem_util,
         'overhead_gb': round(overhead_gb, 2),
+        # Radiance: the per-rank overhead model (floor + fraction of the
+        # claim, plus the per-sequence KV state in tp_options[].per_gpu) so
+        # the frontend can re-derive the %VRAM <-> context tie at slider
+        # claims other than the estimate's.
+        'overhead_floor_gb': overhead_floor_gb,
+        'overhead_frac': overhead_frac,
         # RoPE scaling / context-extension info: tells the frontend whether the
         # model can be pushed past its native window (and to what effective
         # window), so it can show the "push to 300-400K" capability.
@@ -1272,7 +1466,7 @@ def start_service(service_key):
     if not (1 <= tensor_parallel_size <= 16):
         return jsonify({'success': False, 'message': 'tensor_parallel_size out of range (1-16)'}), 400
 
-    gpu_memory_utilization = float(data.get('gpuUtil', data.get('gpu_memory_utilization', default_params.get('gpu_memory_utilization', 0.9))))
+    gpu_memory_utilization = float(data.get('gpuUtil', data.get('gpu_memory_utilization', default_params.get('gpu_memory_utilization', 0.97))))
     if not (0.1 <= gpu_memory_utilization <= 0.97):
         return jsonify({'success': False, 'message': 'gpu_memory_utilization out of range (0.1-0.97)'}), 400
 
