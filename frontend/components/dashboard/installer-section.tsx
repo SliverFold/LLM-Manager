@@ -67,7 +67,6 @@ interface InstallerStatus {
     version: string | null;
     installed_at?: string | null;
     detail: string;
-    suite: { installed: boolean; dir: string; revision: number | null; detail: string };
   };
   openviking: {
     installed: boolean;
@@ -705,7 +704,7 @@ export function InstallerSection() {
       }, 300000);
       const data: { success: boolean; message?: string } = await res.json();
       if (data.success) {
-        toast.success(data.message || 'Radiance uninstalled');
+        toast.success(data.message || t('inst.radianceUninstalled'));
       } else {
         toast.error(data.message || t('inst.uninstallFailed'));
       }
@@ -1241,7 +1240,7 @@ export function InstallerSection() {
         {/* Radiance — AMD multi-GPU inference engine (Docker) */}
         <CollapsibleCard
           icon={<Zap className="h-4 w-4 text-primary" />}
-          title="Radiance (AMD multi-GPU)"
+          title={t('inst.radianceTitle')}
           headerRight={siteLink('https://codeberg.org/StillDeadcode/radiance')}
           statusBadges={
             <>
@@ -1333,30 +1332,20 @@ export function InstallerSection() {
           </div>
         </CollapsibleCard>
 
-      {/* LM Studio + Beledarian Suite card */}
+      {/* LM Studio card */}
       <CollapsibleCard
           icon={<Sparkles className="h-4 w-4 text-primary" />}
           title={t('inst.lmsTitle')}
           headerRight={siteLink('https://lmstudio.ai')}
           statusBadges={
-            <>
-              {lms?.installed ? (
-                <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                  <CheckCircle2 className="mr-1 h-3 w-3" />
-                  {t('inst.installed')} {lms.version}
-                </Badge>
-              ) : (
-                <Badge variant="outline">{t('inst.notInstalled')}</Badge>
-              )}
-              {lms?.suite?.installed ? (
-                <Badge className="bg-violet-500/15 text-violet-600 dark:text-violet-400">
-                  <CheckCircle2 className="mr-1 h-3 w-3" />
-                  {t('inst.lmsSuite')}{lms.suite.revision ? ` rev ${lms.suite.revision}` : ''}
-                </Badge>
-              ) : (
-                <Badge variant="secondary">{t('inst.lmsSuiteMissing')}</Badge>
-              )}
-            </>
+            lms?.installed ? (
+              <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                <CheckCircle2 className="mr-1 h-3 w-3" />
+                {t('inst.installed')} {lms.version}
+              </Badge>
+            ) : (
+              <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+            )
           }
           expanded={expanded.has('lmstudio')}
           onToggle={() => toggleCard('lmstudio')}

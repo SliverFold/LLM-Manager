@@ -3655,7 +3655,7 @@ def install_comfyui():
 
 @app.route('/api/installer/lmstudio', methods=['POST'])
 def install_lmstudio():
-    """Start an LM Studio + Beledarian Suite install job (any Linux distro)."""
+    """Start an LM Studio install job (any Linux distro; wires the OpenViking MCP bridge + metrics)."""
     job_id, err = installer.start_job('lmstudio', {})
     if err:
         return jsonify({'success': False, 'message': err}), 400
@@ -3686,7 +3686,8 @@ def update_tool():
 
     vLLM re-resolves the latest vendor-correct PyTorch wheels (ROCm from AMD,
     CUDA from NVIDIA) + the latest vLLM; Hermes runs `hermes update`; ComfyUI
-    does `git pull` + refreshes deps; LM Studio updates the Beledarian Suite;
+    does `git pull` + refreshes deps; LM Studio re-runs its installer (app,
+    OpenViking MCP bridge, developer mode + metrics collector);
     OpenViking re-pips the packages.
     """
     body = request.get_json(silent=True) or {}

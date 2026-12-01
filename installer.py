@@ -573,20 +573,13 @@ def detect_comfyui(venv=None):
 
 
 def detect_lmstudio():
-    """LM Studio: installed? (lms CLI / AppImage / /opt, any distro) + Beledarian Suite present?"""
+    """LM Studio: installed? (lms CLI / AppImage / /opt, any distro)."""
     home = Path.home()
-    suite_dir = home / 'beledarians-lm-studio-tools'
     out = {
         'installed': False,
         'lms': None,
         'version': None,
         'detail': '',
-        'suite': {
-            'installed': False,
-            'dir': str(suite_dir),
-            'revision': None,
-            'detail': '',
-        },
     }
     # lms CLI: PATH, then the official curl|bash location, then common AppImage / .deb spots
     lms = shutil.which('lms')
@@ -623,15 +616,6 @@ def detect_lmstudio():
                 pass
     else:
         out['detail'] = 'no LM Studio found (lms CLI, AppImage, /opt/LM Studio)'
-    if suite_dir.exists() and (suite_dir / 'manifest.json').exists():
-        out['suite']['installed'] = True
-        try:
-            m = re.search(r'"revision"\s*:\s*(\d+)', (suite_dir / 'manifest.json').read_text())
-            out['suite']['revision'] = int(m.group(1)) if m else None
-        except Exception:
-            pass
-    else:
-        out['suite']['detail'] = f'no Beledarian Suite at {suite_dir}'
     return out
 
 
@@ -750,7 +734,8 @@ def _build_install_cmd(kind, params):
                indexes, CUDA from the NVIDIA wheel index) + vLLM.
       Hermes   runs `hermes update` (or a fresh install) + enables the webapp.
       ComfyUI  does `git pull` on the checkout + refreshes the venv deps.
-      LM Studio updates the Beledarian Suite (git pull) / installs the app.
+      LM Studio re-runs its installer (app, OpenViking MCP bridge, developer
+               mode + metrics collector) / installs the app.
       OpenViking re-pips the packages (upgrade) + ensures the services.
     """
     if kind == 'vllm':

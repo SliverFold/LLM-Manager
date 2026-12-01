@@ -66,10 +66,10 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
       });
       const data = await res.json();
       if (!data.success) {
-        toast.error(data.message || 'Failed to set KV cache quantization');
+        toast.error(data.message || t('sd.kvSetFailed'));
       }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Failed to set KV cache quantization');
+      toast.error(e instanceof Error ? e.message : t('sd.kvSetFailed'));
     }
   };
   // The component doesn't remount when the selected service changes, so the
@@ -269,10 +269,10 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
         body: JSON.stringify({ gpus, strategy, priority }),
       });
       const data: { success: boolean; message?: string } = await res.json();
-      if (!data.success) toast.error(data.message || 'Failed to update GPU selection');
+      if (!data.success) toast.error(data.message || t('sd.gpuSelFailed'));
       return data.success;
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Failed to update GPU selection');
+      toast.error(e instanceof Error ? e.message : t('sd.gpuSelFailed'));
       return false;
     } finally {
       setGpusSaving(false);
@@ -298,8 +298,8 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
       setLmPriority(priority);
       toast.success(
         gpus.length > 1
-          ? `Now splitting across cards ${gpus.join('+')} (${strategy === 'tensor' ? 'tensor parallel' : strategy === 'priorityOrder' ? 'priority order' : 'even split'})`
-          : `Now pinned to card [${gpus[0]}] only`
+          ? t('sd.nowSplitting', { combo: gpus.join('+'), strategy: strategy === 'tensor' ? t('sd.stratTensor') : strategy === 'priorityOrder' ? t('sd.stratPriority') : t('sd.stratEven') })
+          : t('sd.nowPinned', { index: gpus[0] })
       );
     }
   };
@@ -341,14 +341,14 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
       if (data.success) {
         toast.success(
           gpus.length > 1
-            ? `Now using cards ${gpus.join('+')} (TP${gpus.length}) — context max updates in a moment`
-            : `Now using card [${gpus[0]}] only`
+            ? t('sd.nowUsingTps', { combo: gpus.join('+'), tp: gpus.length })
+            : t('sd.nowUsing', { index: gpus[0] })
         );
       } else {
-        toast.error(data.message || 'Failed to update cards');
+        toast.error(data.message || t('sd.cardsFailed'));
       }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Failed to update cards');
+      toast.error(e instanceof Error ? e.message : t('sd.cardsFailed'));
     } finally {
       setGpusSaving(false);
     }
@@ -390,17 +390,17 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
         if (ctxResult) setMaxModelLen(ctxResult.max_model_len ?? maxModelLen);
         toast.success(
           ctxResult
-            ? `VRAM utilization set — context saved to ${ctxResult.max_model_len ?? maxModelLen} to match`
-            : data.message || 'VRAM utilization updated'
+            ? t('sd.vramSetCtx', { n: ctxResult.max_model_len ?? maxModelLen ?? 0 })
+            : data.message || t('sd.vramUpdated')
         );
         if (ctxResult && !ctxResult.success) {
-          toast.error(ctxResult.message || 'Failed to set max model length');
+          toast.error(ctxResult.message || t('sd.maxLenFailed'));
         }
       } else {
-        toast.error(data.message || 'Failed to set VRAM utilization');
+        toast.error(data.message || t('sd.vramFailed'));
       }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Failed to set VRAM utilization');
+      toast.error(e instanceof Error ? e.message : t('sd.vramFailed'));
     } finally {
       setHermesCtxLoading(false);
     }
@@ -417,13 +417,13 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
       });
       const data: { success: boolean; message?: string; context_length?: number } = await res.json();
       if (data.success) {
-        toast.success(data.message || 'Context length updated');
+        toast.success(data.message || t('sd.ctxUpdated'));
         setContextLength(data.context_length ?? contextLength);
       } else {
-        toast.error(data.message || 'Failed to set context length');
+        toast.error(data.message || t('sd.ctxFailed'));
       }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Failed to set context length');
+      toast.error(e instanceof Error ? e.message : t('sd.ctxFailed'));
     } finally {
       setContextLoading(false);
     }
@@ -451,14 +451,14 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
         }).then((r) => r.json()) as Promise<{ success: boolean; message?: string; context_length?: number }>,
       ]);
       if (vramRes.success && ctxRes.success) {
-        toast.success(`VRAM budget ${vramRes.vram_pct ?? vramPct}% — context ${ctxRes.context_length ?? contextLength} tokens saved`);
+        toast.success(t('sd.budgetSaved', { pct: vramRes.vram_pct ?? vramPct, n: ctxRes.context_length ?? contextLength }));
         setHermesContext(vramRes.vram_pct ?? vramPct);
         setContextLength(ctxRes.context_length ?? contextLength);
       } else {
-        toast.error((!vramRes.success ? vramRes.message : ctxRes.message) || 'Failed to save VRAM budget / context');
+        toast.error((!vramRes.success ? vramRes.message : ctxRes.message) || t('sd.budgetFailed'));
       }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Failed to save VRAM budget / context');
+      toast.error(e instanceof Error ? e.message : t('sd.budgetFailed'));
     } finally {
       setHermesCtxLoading(false);
     }
@@ -497,15 +497,15 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
       if (data.success) {
         setMaxModelLen(data.max_model_len ?? maxModelLen);
         if (vramResult) setHermesContext(vramResult.vram_pct ?? hermesContext);
-        toast.success(data.message || 'Max model length updated');
+        toast.success(data.message || t('sd.maxLenUpdated'));
         if (vramResult && !vramResult.success) {
-          toast.error(vramResult.message || 'Failed to set VRAM utilization');
+          toast.error(vramResult.message || t('sd.vramFailed'));
         }
       } else {
-        toast.error(data.message || 'Failed to set max model length');
+        toast.error(data.message || t('sd.maxLenFailed'));
       }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Failed to set max model length');
+      toast.error(e instanceof Error ? e.message : t('sd.maxLenFailed'));
     } finally {
       setMaxModelLenLoading(false);
     }
@@ -693,7 +693,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
           {/* KV cache quantization — every backend that supports it */}
           {kvQuantSupported && (
             <div className="flex items-center gap-2 pb-2">
-              <label className="text-sm font-medium">KV cache</label>
+              <label className="text-sm font-medium">{t('sd.kvCache')}</label>
               <div className="flex gap-1">
                 {(loaderKey === 'lmstudio' ? (['auto', 'fp8', 'fp4'] as const) : (['fp8', 'fp4'] as const)).map((q) => (
                   <Button
@@ -702,7 +702,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                     variant={kvQuant === q ? 'default' : 'outline'}
                     onClick={() => handleKvQuant(q)}
                   >
-                    {q === 'auto' ? 'Auto (16-bit)' : q === 'fp8' ? '8-bit' : '4-bit'}
+                    {q === 'auto' ? t('sd.kvAuto16') : q === 'fp8' ? t('sd.kv8') : t('sd.kv4')}
                   </Button>
                 ))}
               </div>
@@ -716,7 +716,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   persists the budget + the linked context, and the estimate
                   below reports what fits that budget. */}
               <div className="flex items-center gap-2">
-                <label className="text-sm font-medium">% of total VRAM to use for Model + Context</label>
+                <label className="text-sm font-medium">{t('sd.vramPctLabel')}</label>
                 <input
                   type="number"
                   min={0}
@@ -742,17 +742,14 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   onClick={handleSetLmContext}
                   disabled={hermesCtxLoading || contextLength === null}
                 >
-                  {hermesCtxLoading ? 'Setting…' : 'Set'}
+                  {hermesCtxLoading ? t('sd.setting') : t('sd.set')}
                 </Button>
               </div>
               <p className="text-xs text-muted-foreground">
-                LM Studio has no VRAM clamp — this is a fit budget (capped at 97%): the estimate below is the
-                largest context that stays in this % of {savedGpus.length > 1 ? "the pooled cards' VRAM" : "the card's VRAM"}.
-                Above it, LM Studio still runs but silently spills layers into system RAM (works, slower)
-                {savedGpus.length > 1 ? " — and on uneven cards the smaller card limits the usable total" : ''}.
+                {t('sd.lmFitNote', { scope: savedGpus.length > 1 ? t('sd.vramScopePooled') : t('sd.vramScopeCard'), tail: savedGpus.length > 1 ? t('sd.vramUnevenTail') : '' })}
               </p>
               <div className="flex items-center justify-between">
-                <label className="text-sm font-medium">Context Length (tokens)</label>
+                <label className="text-sm font-medium">{t('sd.ctxLenLabel')}</label>
                 <span className="text-sm font-mono text-muted-foreground">
                   {(contextLength ?? 60000) / 1000}K
                 </span>
@@ -777,27 +774,26 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                 </Button>
               </div>
               <p className="text-xs text-muted-foreground">
-                Sets the LM Studio model's context length (30K–260K, 5K increments).
+                {t('sd.lmCtxSetNote')}
               </p>
               <p className="text-xs text-muted-foreground">
                 {t('sd.hermesCtxMin')}
               </p>
               {estimatedMaxCtx && (
                 <p className="text-xs text-muted-foreground">
-                  Max context that fits the {hermesContext ?? 97}% budget: {(estimatedMaxCtx / 1000).toFixed(0)}K tokens
+                  {t('sd.maxCtxFit', { pct: hermesContext ?? 97, k: (estimatedMaxCtx / 1000).toFixed(0) })}
                 </p>
               )}
               {contextLength != null && estimatedMaxCtx != null && contextLength > estimatedMaxCtx && (
                 <p className="text-xs text-amber-500">
-                  {(contextLength / 1000).toFixed(0)}K exceeds the budget (~{(estimatedMaxCtx / 1000).toFixed(0)}K) — LM Studio
-                  will spill layers into system RAM. Works, but slower.
+                  {t('sd.ctxExceeds', { k: (contextLength / 1000).toFixed(0), max: (estimatedMaxCtx / 1000).toFixed(0) })}
                 </p>
               )}
               {estimateInfo && (
                 <p className="text-xs text-muted-foreground">
                   {estimateInfo.rope_scaling?.effective_max_window
-                    ? `Supports context extension (${estimateInfo.rope_scaling.type}, ×${estimateInfo.rope_scaling.factor}) → up to ${(estimateInfo.rope_scaling.effective_max_window / 1000).toFixed(0)}K tokens`
-                    : 'No RoPE scaling — capped at the native window'}
+                    ? t('sd.ropeSupport', { type: estimateInfo.rope_scaling.type, factor: estimateInfo.rope_scaling.factor, k: (estimateInfo.rope_scaling.effective_max_window / 1000).toFixed(0) })
+                    : t('sd.ropeNone')}
                 </p>
               )}
               {/* GPU selector (LM Studio) — same card picker as the other
@@ -809,7 +805,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
               {availableGpus.length > 0 && (
                 <div className="space-y-1.5 pt-1">
                   <div className="flex items-center gap-2">
-                    <label className="text-sm font-medium whitespace-nowrap">Cards</label>
+                    <label className="text-sm font-medium whitespace-nowrap">{t('sd.cardsLabel')}</label>
                     <select
                       value={cardSelValue}
                       disabled={gpusSaving}
@@ -818,37 +814,37 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                     >
                       {cardSelValue === 'custom' && (
                         <option value="custom" className="bg-background">
-                          {savedGpus.length > 0 ? `${savedGpus.slice().sort((a, b) => a - b).join('+')} (saved selection)` : 'No cards saved yet'}
+                          {savedGpus.length > 0 ? `${savedGpus.slice().sort((a, b) => a - b).join('+')}${t('sd.cardsSavedSuffix')}` : t('sd.cardsNone')}
                         </option>
                       )}
                       {cardCombos.map((c) => (
                         <option key={comboKey(c)} value={`combo:${comboKey(c)}`} className="bg-background">
                           {c.length === 1
-                            ? `[${c[0]}] ${pickerGpus.find((g) => g.index === c[0])?.name || c[0]} — one card`
-                            : `${c.length} cards (${c.join('+')}) — split across both`}
+                            ? t('sd.cardOpt1', { index: c[0], name: pickerGpus.find((g) => g.index === c[0])?.name || c[0] })
+                            : t('sd.cardOptSplit', { n: c.length, combo: c.join('+') })}
                         </option>
                       ))}
                     </select>
-                    <span className="text-xs whitespace-nowrap text-muted-foreground">applies on next start</span>
+                    <span className="text-xs whitespace-nowrap text-muted-foreground">{t('sd.appliesNext')}</span>
                   </div>
                   {savedGpus.length > 1 && lmVendor === 'nvidia' && (
                     <>
                       <div className="flex items-center gap-2">
-                        <label className="text-sm font-medium whitespace-nowrap">Split strategy</label>
+                        <label className="text-sm font-medium whitespace-nowrap">{t('sd.lmStratLabel')}</label>
                         <select
                           value={lmStrategy}
                           disabled={gpusSaving}
                           onChange={(e) => handleLmStrategy(e.target.value as LmStrategy)}
                           className="flex h-8 min-w-0 flex-1 rounded-md border border-input bg-transparent px-2 py-1 text-xs"
                         >
-                          <option value="evenly" className="bg-background">Split evenly — each card gets the same share</option>
-                          <option value="priorityOrder" className="bg-background">Priority order — fill the first card, then spill over</option>
-                          <option value="tensor" className="bg-background">Tensor parallelism — splits every layer (fastest)</option>
+                          <option value="evenly" className="bg-background">{t('sd.lmStratEven')}</option>
+                          <option value="priorityOrder" className="bg-background">{t('sd.lmStratPriority')}</option>
+                          <option value="tensor" className="bg-background">{t('sd.lmStratTensor')}</option>
                         </select>
                       </div>
                       {lmStrategy === 'priorityOrder' && lmPriority.length > 1 && (
                         <div className="flex flex-wrap items-center gap-1.5 pl-5">
-                          <span className="text-xs text-muted-foreground">Order:</span>
+                          <span className="text-xs text-muted-foreground">{t('sd.lmOrder')}</span>
                           {lmPriority.map((g, i) => (
                             <span key={g} className="flex items-center gap-1 rounded-md border border-input px-1.5 py-0.5 text-xs font-mono">
                               <button
@@ -874,22 +870,21 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                       )}
                       <p className="text-xs text-muted-foreground">
                         {lmStrategy === 'tensor'
-                          ? 'Tensor parallelism (NVIDIA, LM Studio 0.4.15+) computes every layer on all cards at once — the fast option; best when the cards are the same size.'
+                          ? t('sd.lmStratNoteTensor')
                           : lmStrategy === 'priorityOrder'
-                            ? 'Priority order fills the earlier card first and spills the rest onto the later one — the right pick for a big + small card pair.'
-                            : 'Even split gives each card the same share of the model layers.'}
+                            ? t('sd.lmStratNotePriority')
+                            : t('sd.lmStratNoteEven')}
                       </p>
                     </>
                   )}
                   {savedGpus.length > 1 && lmVendor !== 'nvidia' && (
                     <p className="text-xs text-muted-foreground">
-                      AMD (ROCm): even layer split only — the app's GPU menu doesn't offer priority order or tensor parallelism on ROCm.
-                      The split pools VRAM across the cards, which adds capacity rather than speed.
+                      {t('sd.lmRocmNote')}
                     </p>
                   )}
                   {savedGpus.length === 1 && (
                     <p className="text-xs text-muted-foreground">
-                      Model pinned to this card — every other GPU is disabled for it in LM Studio's GPU settings.
+                      {t('sd.lmPinnedNote')}
                     </p>
                   )}
                 </div>
@@ -899,7 +894,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             // VRAM % slider (vLLM / Paiton / Radiance)
             <div className="space-y-2">
               <div className="flex items-center gap-2">
-                <label className="text-sm font-medium">% of total VRAM to use for Model + Context</label>
+                <label className="text-sm font-medium">{t('sd.vramPctLabel')}</label>
                 <input
                   type="number"
                   min={0}
@@ -951,22 +946,20 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   onClick={handleSetHermesContext}
                   disabled={hermesCtxLoading || hermesContext === null}
                 >
-                  {hermesCtxLoading ? 'Setting…' : 'Set'}
+                  {hermesCtxLoading ? t('sd.setting') : t('sd.set')}
                 </Button>
               </div>
               <p className="text-xs text-muted-foreground">
                 {loaderKey === 'radiance'
-                  ? "Reserves this % of the selected card(s)' VRAM for model + context (radiance memory.gpu-memory-mib); applies on next start. Until set, radiance keeps its default headroom."
+                  ? t('sd.vramNoteRadiance')
                   : loaderKey === 'vllm'
-                    ? "Reserves this % of the selected card(s)' VRAM for model + context (vLLM --gpu-memory-utilization) — the smallest selected card sets the claim; the others join the split. Applies on next start."
+                    ? t('sd.vramNoteVllm')
                     : loaderKey === 'paiton'
-                      ? "Reserves this % of the card's VRAM for model + context (Paiton --gpu-memory-utilization); applies on next start. The release profiles cap context at their own tested budgets."
-                      : `Reserves this % of the card's VRAM for model + context; applies on next start.`}
+                      ? t('sd.vramNotePaiton')
+                      : t('sd.vramNoteDefault')}
               </p>
               <p className="text-xs text-muted-foreground">
-                Capped at 97% to leave room for OS/driver overhead. Tip: the Context Window slider below
-                is linked to this field — set a %, then drag the slider to its right end to take the max
-                context that fits at that VRAM; hit Set to save both.
+                {t('sd.vramCapped97')}
               </p>
               {/* Which card(s) the service runs on (Radiance / vLLM / Paiton).
                   The context max below depends on the selection, so the
@@ -976,7 +969,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   its launchers run one card per server. */}
               {(loaderKey === 'radiance' || loaderKey === 'vllm' || loaderKey === 'paiton') && availableGpus.length > 0 && (
                 <div className="flex items-center gap-2 pt-1">
-                  <label className="text-sm font-medium whitespace-nowrap">Cards</label>
+                  <label className="text-sm font-medium whitespace-nowrap">{t('sd.cardsLabel')}</label>
                   <select
                     value={cardSelValue}
                     disabled={gpusSaving}
@@ -985,26 +978,26 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   >
                     {cardSelValue === 'custom' && (
                       <option value="custom" className="bg-background">
-                        {savedGpus.slice().sort((a, b) => a - b).join('+')} (change in Start dialog)
+                        {t('sd.cardOptCustom', { combo: savedGpus.slice().sort((a, b) => a - b).join('+') })}
                       </option>
                     )}
                     {cardCombos.map((c) => (
                       <option key={comboKey(c)} value={`combo:${comboKey(c)}`} className="bg-background">
                         {c.length === 1
-                          ? `[${c[0]}] ${pickerGpus.find((g) => g.index === c[0])?.name || c[0]} — one card`
+                          ? t('sd.cardOpt1', { index: c[0], name: pickerGpus.find((g) => g.index === c[0])?.name || c[0] })
                           : (c.length === pickerIdx.length && pickerGpus.length === availableGpus.length)
-                            ? `All cards (${c.join('+')}) — TP${c.length}`
-                            : `${c.length} cards (${c.join('+')}) — TP${c.length}`}
+                            ? t('sd.cardOptAll', { combo: c.join('+'), tp: c.length })
+                            : t('sd.cardOptTP', { n: c.length, combo: c.join('+'), tp: c.length })}
                       </option>
                     ))}
                   </select>
-                  <span className="text-xs whitespace-nowrap text-muted-foreground">applies on next start</span>
+                  <span className="text-xs whitespace-nowrap text-muted-foreground">{t('sd.appliesNext')}</span>
                 </div>
               )}
               {/* Max model length slider (vLLM / Paiton) */}
               <div className="space-y-1 pt-2">
                 <div className="flex items-center justify-between">
-                  <label className="text-sm font-medium">Context Window (tokens)</label>
+                  <label className="text-sm font-medium">{t('sd.ctxWinLabel')}</label>
                   <span className="text-sm font-mono text-muted-foreground">
                     {(ctxValue / 1000).toFixed(0)}K
                   </span>
@@ -1055,29 +1048,29 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                     onClick={handleSetMaxModelLen}
                     disabled={maxModelLenLoading || maxModelLen === null}
                   >
-                    {maxModelLenLoading ? 'Setting…' : 'Set'}
+                    {maxModelLenLoading ? t('sd.setting') : t('sd.set')}
                   </Button>
                 </div>
                 <p className="text-xs text-muted-foreground">
                   {estimatedMaxCtx
                     ? estimateInfo?.tp_options?.length
                       ? <>
-                          Max context at current VRAM: {(estimatedMaxCtx / 1000).toFixed(0)}K tokens
-                          {' '}(TP{estimateInfo.tp}, card {estimateInfo.bottleneck_gpu})
+                          {t('sd.maxCtxNow', { k: (estimatedMaxCtx / 1000).toFixed(0) })}
+                          {' '}{t('sd.maxCtxNowTp', { tp: estimateInfo.tp ?? 1, gpu: estimateInfo.bottleneck_gpu ?? 0 })}
                           {estimateInfo.tp_options.length > 1 && (
                             <>
                               {' — '}
                           {estimateInfo.tp_options.filter((o) => o.tp !== estimateInfo.tp
                             || (estimateInfo.bottleneck_gpu != null && o.bottleneck_gpu !== estimateInfo.bottleneck_gpu)).map((o) =>
-                                `TP${o.tp}: ${(o.tokens / 1000).toFixed(0)}K (card ${o.bottleneck_gpu} bottleneck)`
+                                t('sd.maxCtxTpOpt', { tp: o.tp, k: (o.tokens / 1000).toFixed(0), gpu: o.bottleneck_gpu })
                               ).join(' · ')}
                             </>
                           )}
                         </>
-                      : `Max context at current VRAM: ${(estimatedMaxCtx / 1000).toFixed(0)}K tokens`
+                      : t('sd.maxCtxNow', { k: (estimatedMaxCtx / 1000).toFixed(0) })
                     : loaderKey === 'radiance'
-                      ? 'Sets the context window (64K–1M, 1K increments — past the native window, radiance stretches with YaRN)'
-                      : 'Sets the context window (64K–262K, 1K increments)'}
+                      ? t('sd.ctxWinNoteRadiance')
+                      : t('sd.ctxWinNoteDefault')}
                 </p>
                 <p className="text-xs text-muted-foreground">
                   {t('sd.hermesCtxMin')}
@@ -1085,17 +1078,17 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                 {estimateInfo && (
                   <p className="text-xs text-muted-foreground">
                     {estimateInfo.rope_scaling?.effective_max_window
-                      ? `Supports context extension (${estimateInfo.rope_scaling.type}, ×${estimateInfo.rope_scaling.factor}) → up to ${(estimateInfo.rope_scaling.effective_max_window / 1000).toFixed(0)}K tokens`
+                      ? t('sd.ropeSupport', { type: estimateInfo.rope_scaling.type, factor: estimateInfo.rope_scaling.factor, k: (estimateInfo.rope_scaling.effective_max_window / 1000).toFixed(0) })
                       : loaderKey === 'radiance'
                         ? (() => {
                             const native = estimateInfo.config?.max_position_embeddings;
-                            if (!native) return 'Native window unknown for this model';
+                            if (!native) return t('sd.nativeUnknown');
                             if (ctxValue > native) {
-                              return `Beyond the native ${Math.round(native / 1000)}K window — radiance stretches it with static YaRN ×${(ctxValue / native).toFixed(2)} (rope-scaling) at start`;
+                              return t('sd.nativeBeyond', { k: Math.round(native / 1000), factor: (ctxValue / native).toFixed(2) });
                             }
-                            return `Native window ${Math.round(native / 1000)}K — radiance can stretch past it (YaRN) as far as the VRAM allows`;
+                            return t('sd.nativeWithin', { k: Math.round(native / 1000) });
                           })()
-                        : 'No RoPE scaling — capped at the native window'}
+                        : t('sd.ropeNone')}
                   </p>
                 )}
               </div>
