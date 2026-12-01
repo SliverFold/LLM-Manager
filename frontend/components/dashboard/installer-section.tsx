@@ -1991,8 +1991,7 @@ export function InstallerSection() {
                 >
                   {vcc.profiles.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.id}{p.is_default ? ` (${t('inst.vccHermesDefault')})` : ''}
-                      {p.installed ? (p.engine === 'vcc' ? ` ✓ ${t('inst.vccActive')}` : ` ✓ ${t('inst.vccStandard')}`) : ''}
+                      {p.id}{p.is_default ? ` (${t('inst.vccHermesDefault')})` : ''}{p.installed ? ' ✓' : ''}
                     </option>
                   ))}
                 </select>
