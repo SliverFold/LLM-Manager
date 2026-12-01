@@ -370,6 +370,17 @@ const en: Record<string, string> = {
   'sd.ctxWinNoteDefault': 'Sets the context window (64K–262K, 1K increments)',
   'inst.radianceTitle': 'Radiance (AMD multi-GPU)',
   'experimental.multiGpu': 'Multi-GPU (tensor parallelism) is experimental — may not work on all hardware.',
+  'tot.title': 'Total Generation',
+  'tot.since': 'Since {date}',
+  'tot.days': '{n} days',
+  'tot.total': 'Total tokens',
+  'tot.input': 'Input',
+  'tot.output': 'Output',
+  'tot.perDay': 'Per day',
+  'tot.perWeek': 'Per week',
+  'tot.energy': 'Energy',
+  'tot.cost': 'Total cost',
+  'tot.rate': '@ {rate}/kWh',
 };
 
 const zh: Record<string, string> = {
@@ -725,6 +736,17 @@ const zh: Record<string, string> = {
   'inst.radianceUninstalled': 'Radiance 已卸载',
   'inst.radianceTitle': 'Radiance（AMD 多 GPU）',
 
+  'tot.title': '累计生成',
+  'tot.since': '自 {date} 起',
+  'tot.days': '{n} 天',
+  'tot.total': '总 token 数',
+  'tot.input': '输入',
+  'tot.output': '输出',
+  'tot.perDay': '每天',
+  'tot.perWeek': '每周',
+  'tot.energy': '能耗',
+  'tot.cost': '总成本',
+  'tot.rate': '@ {rate}/kWh',
 };
 
 const fr: Record<string, string> = {
@@ -1080,6 +1102,17 @@ const fr: Record<string, string> = {
   'inst.radianceUninstalled': 'Radiance désinstallé',
   'inst.radianceTitle': 'Radiance (multi-GPU AMD)',
 
+  'tot.title': 'Génération totale',
+  'tot.since': 'Depuis le {date}',
+  'tot.days': '{n} jours',
+  'tot.total': 'Total de tokens',
+  'tot.input': 'Entrée',
+  'tot.output': 'Sortie',
+  'tot.perDay': 'Par jour',
+  'tot.perWeek': 'Par semaine',
+  'tot.energy': 'Énergie',
+  'tot.cost': 'Coût total',
+  'tot.rate': '@ {rate}/kWh',
 };
 
 const es: Record<string, string> = {
@@ -1435,6 +1468,17 @@ const es: Record<string, string> = {
   'inst.radianceUninstalled': 'Radiance desinstalado',
   'inst.radianceTitle': 'Radiance (multi-GPU AMD)',
 
+  'tot.title': 'Generación total',
+  'tot.since': 'Desde el {date}',
+  'tot.days': '{n} días',
+  'tot.total': 'Total de tokens',
+  'tot.input': 'Entrada',
+  'tot.output': 'Salida',
+  'tot.perDay': 'Por día',
+  'tot.perWeek': 'Por semana',
+  'tot.energy': 'Energía',
+  'tot.cost': 'Coste total',
+  'tot.rate': '@ {rate}/kWh',
 };
 
 const de: Record<string, string> = {
@@ -1790,6 +1834,17 @@ const de: Record<string, string> = {
   'inst.radianceUninstalled': 'Radiance deinstalliert',
   'inst.radianceTitle': 'Radiance (AMD Multi-GPU)',
 
+  'tot.title': 'Gesamtgenerierung',
+  'tot.since': 'Seit {date}',
+  'tot.days': '{n} Tage',
+  'tot.total': 'Gesamt-Tokens',
+  'tot.input': 'Eingabe',
+  'tot.output': 'Ausgabe',
+  'tot.perDay': 'Pro Tag',
+  'tot.perWeek': 'Pro Woche',
+  'tot.energy': 'Energie',
+  'tot.cost': 'Gesamtkosten',
+  'tot.rate': '@ {rate}/kWh',
 };
 
 const pt: Record<string, string> = {
@@ -2145,6 +2200,17 @@ const pt: Record<string, string> = {
   'inst.radianceUninstalled': 'Radiance desinstalado',
   'inst.radianceTitle': 'Radiance (multi-GPU AMD)',
 
+  'tot.title': 'Geração total',
+  'tot.since': 'Desde {date}',
+  'tot.days': '{n} dias',
+  'tot.total': 'Total de tokens',
+  'tot.input': 'Entrada',
+  'tot.output': 'Saída',
+  'tot.perDay': 'Por dia',
+  'tot.perWeek': 'Por semana',
+  'tot.energy': 'Energia',
+  'tot.cost': 'Custo total',
+  'tot.rate': '@ {rate}/kWh',
 };
 
 const ja: Record<string, string> = {
@@ -2500,6 +2566,17 @@ const ja: Record<string, string> = {
   'inst.radianceUninstalled': 'Radiance をアンインストールしました',
   'inst.radianceTitle': 'Radiance（AMD マルチ GPU）',
 
+  'tot.title': '累計生成量',
+  'tot.since': '{date} から',
+  'tot.days': '{n} 日間',
+  'tot.total': '合計 token 数',
+  'tot.input': '入力',
+  'tot.output': '出力',
+  'tot.perDay': '1日あたり',
+  'tot.perWeek': '1週間あたり',
+  'tot.energy': 'エネルギー',
+  'tot.cost': '総コスト',
+  'tot.rate': '@ {rate}/kWh',
 };
 
 const ko: Record<string, string> = {
@@ -2855,6 +2932,17 @@ const ko: Record<string, string> = {
   'inst.radianceUninstalled': 'Radiance가 삭제되었습니다',
   'inst.radianceTitle': 'Radiance(AMD 멀티 GPU)',
 
+  'tot.title': '총 생성량',
+  'tot.since': '{date} 이후',
+  'tot.days': '{n}일',
+  'tot.total': '총 token 수',
+  'tot.input': '입력',
+  'tot.output': '출력',
+  'tot.perDay': '일 평균',
+  'tot.perWeek': '주 평균',
+  'tot.energy': '에너지',
+  'tot.cost': '총 비용',
+  'tot.rate': '@ {rate}/kWh',
 };
 
 const ru: Record<string, string> = {
@@ -3210,6 +3298,17 @@ const ru: Record<string, string> = {
   'inst.radianceUninstalled': 'Radiance удалён',
   'inst.radianceTitle': 'Radiance (AMD multi-GPU)',
 
+  'tot.title': 'Всего сгенерировано',
+  'tot.since': 'С {date}',
+  'tot.days': '{n} дн.',
+  'tot.total': 'Всего token',
+  'tot.input': 'Вход',
+  'tot.output': 'Выход',
+  'tot.perDay': 'В день',
+  'tot.perWeek': 'В неделю',
+  'tot.energy': 'Энергия',
+  'tot.cost': 'Общие затраты',
+  'tot.rate': '@ {rate}/kWh',
 };
 
 const translations: Record<Lang, Record<string, string>> = { en, zh, fr, es, de, pt, ja, ko, ru };

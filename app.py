@@ -2937,6 +2937,9 @@ def get_service_metrics(service_key):
             payload, err = _vllm_metrics_payload(service_key, auth_key=service.get('api_key'))
             if err:
                 return jsonify({'success': False, 'message': err, 'loader': loader_key})
+            _accumulate_tokens(service_key,
+                               int(payload.get('prompt_tokens') or 0),
+                               int(payload.get('generation_tokens') or 0))
             return jsonify({'success': True, 'loader': loader_key, **payload})
         if loader_key == 'strata':
             return jsonify({'success': True, **_strata_metrics(service)})
@@ -3016,6 +3019,7 @@ def get_service_power(service_key):
                 state['last_ts'] = now
             _save_power_state({**_load_power_state(), service_key: state})
         result_state = state
+    _accumulate_energy(service_key, watts)
     return {
         'success': True,
         'running': running,
@@ -3035,6 +3039,128 @@ def get_service_power_endpoint(service_key):
         return jsonify(get_service_power(service_key))
     except Exception as e:
         return jsonify({'success': False, 'message': str(e)})
+
+# ---------------------------------------------------------------------------
+# Cumulative generation ledger: tokens + energy since the manager's first
+# run on this host. Poll-driven, like the power card: every time a service's
+# metrics or power endpoint is polled, the delta since the last sample is
+# folded into the persistent totals (config/totals.json). Engine counters
+# reset to 0 on a service restart -> a negative delta re-baselines instead
+# of subtracting, so totals only ever grow. First sighting of a service
+# baselines WITHOUT counting: its counters cover a window we did not
+# observe, and under-counting is cheaper than double-counting.
+# ---------------------------------------------------------------------------
+TOTALS_STATE_FILE = Path(__file__).parent / 'config' / 'totals.json'
+TOTALS_LOCK = threading.Lock()
+_LOGS_DIR = Path.home() / 'logs'
+
+def _seed_install_date():
+    """The manager's first footprint on this host: the oldest file in ~/logs
+    (created when it first ran a model), else now. Persisted on first write
+    and never changed after."""
+    try:
+        oldest = None
+        for p in _LOGS_DIR.iterdir():
+            if p.is_file():
+                mt = p.stat().st_mtime
+                if oldest is None or mt < oldest:
+                    oldest = mt
+        if oldest is not None:
+            return datetime.fromtimestamp(oldest).isoformat(timespec='seconds')
+    except OSError:
+        pass
+    return datetime.now().isoformat(timespec='seconds')
+
+def _load_totals():
+    if TOTALS_STATE_FILE.exists():
+        try:
+            with open(TOTALS_STATE_FILE, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return {
+        'install_date': _seed_install_date(),
+        'totals': {'input': 0, 'output': 0, 'wh': 0.0},
+        'baselines': {},
+        'last_updated': None,
+    }
+
+def _save_totals(state):
+    try:
+        state['last_updated'] = time.strftime('%Y-%m-%dT%H:%M:%S')
+        with open(TOTALS_STATE_FILE, 'w', encoding='utf-8') as f:
+            json.dump(state, f, indent=2)
+    except Exception as e:
+        print(f"Failed to save totals state: {e}")
+
+def _accumulate_tokens(service_key, prompt_tokens, generation_tokens):
+    """Fold the delta of a vLLM-style engine's cumulative token counters
+    (prompt_tokens_total / generation_tokens_total) into the persistent
+    totals. Counters reset to 0 when the engine (re)starts, so a negative
+    delta means a restart: re-baseline, count nothing, never subtract."""
+    with TOTALS_LOCK:
+        state = _load_totals()
+        base = state['baselines'].get(service_key)
+        new_base = {'input': prompt_tokens, 'output': generation_tokens,
+                    'watts_ts': base.get('watts_ts') if base else None}
+        if base is None:
+            state['baselines'][service_key] = new_base
+        else:
+            d_in = prompt_tokens - base.get('input', 0)
+            d_out = generation_tokens - base.get('output', 0)
+            if d_in < 0 or d_out < 0:
+                state['baselines'][service_key] = new_base  # engine restarted
+            else:
+                state['totals']['input'] += d_in
+                state['totals']['output'] += d_out
+                state['baselines'][service_key] = new_base
+        _save_totals(state)
+
+def _accumulate_energy(service_key, watts):
+    """Integrate watts x time into the persistent energy total. Same
+    estimate the power card uses: a gap since the last sample counts at the
+    current draw, so a closed dashboard or backend restart doesn't lose
+    time. watts is 0 while the service is down, so stopped time adds
+    nothing. The gap is capped at 6h at the current draw (clock jumps)."""
+    now = time.time()
+    with TOTALS_LOCK:
+        state = _load_totals()
+        base = state['baselines'].get(service_key) or {}
+        gap = now - base['watts_ts'] if base.get('watts_ts') else 0.0
+        if gap > 0:
+            state['totals']['wh'] += watts * min(gap, 6 * 3600) / 3600.0
+        state['baselines'][service_key] = {**base, 'watts_ts': now}
+        _save_totals(state)
+
+@app.route('/api/totals')
+def get_totals():
+    """Cumulative generation since the manager's first run on this host:
+    input/output tokens from the engines' cumulative counters, energy from
+    the power polls. Cost is added by the frontend from its $/kWh setting
+    (same localStorage value as the power card)."""
+    with TOTALS_LOCK:
+        state = _load_totals()
+    install_ts = None
+    try:
+        install_ts = datetime.fromisoformat(state.get('install_date') or '').timestamp()
+    except ValueError:
+        pass
+    days = (time.time() - install_ts) / 86400.0 if install_ts else 0.0
+    tot = state.get('totals', {}) or {}
+    total_tokens = int(tot.get('input', 0)) + int(tot.get('output', 0))
+    return jsonify({
+        'success': True,
+        'install_date': state.get('install_date'),
+        'input_tokens': int(tot.get('input', 0)),
+        'output_tokens': int(tot.get('output', 0)),
+        'total_tokens': total_tokens,
+        'watt_hours': round(float(tot.get('wh', 0.0)), 2),
+        'avg_tokens_per_day': round(total_tokens / days) if days > 0 else 0,
+        'avg_tokens_per_week': round(total_tokens / (days / 7.0)) if days > 0 else 0,
+        'days': round(days, 1),
+        'services_tracked': sorted(state.get('baselines', {}).keys()),
+        'last_updated': state.get('last_updated'),
+    })
 
 @app.route('/api/service/<service_key>/chat')
 def get_service_chat(service_key):
