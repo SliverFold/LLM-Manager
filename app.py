@@ -12,6 +12,7 @@ import glob
 import shutil
 import psutil
 import json
+import threading
 import time
 import re
 import urllib.request
@@ -607,16 +608,17 @@ def set_service_gpus(service_key):
 KV_QUANT_MAP = {
     'vllm': {'fp8': 'fp8', 'fp4': 'fp4'},
     'paiton': {'fp8': 'fp8', 'fp4': 'kv4'},
-    'lmstudio': {'fp8': 'q8_0', 'fp4': 'q4_0'},
+    'lmstudio': {'fp8': 'q8_0', 'fp4': 'q4_0', 'auto': 'auto'},
 }
 KV_QUANT_PARAM = {'vllm': 'kv_cache', 'paiton': 'kv_cache', 'lmstudio': 'kv_cache_quant'}
 
 @app.route('/api/service/<service_key>/kv-cache', methods=['POST'])
 def set_service_kv_cache(service_key):
-    """Set a service's KV cache quantization (8-bit/4-bit) — for loaders that
-    support it (vLLM, Paiton, LM Studio). Merges into the service's
+    """Set a service's KV cache quantization (auto/8-bit/4-bit) — for loaders
+    that support it (vLLM, Paiton, LM Studio). Merges into the service's
     default_params in the loader's own vocabulary; the start script picks it
-    up on the next start."""
+    up on the next start. 'auto' is LM-Studio-only (engine default = f16 KV;
+    the manager then stops managing the model's KV quant)."""
     if service_key not in SERVICES:
         return jsonify({'success': False, 'message': 'Service not found'}), 404
 
@@ -626,8 +628,10 @@ def set_service_kv_cache(service_key):
 
     data = request.get_json(silent=True) or {}
     quant = data.get('kv_cache')
-    if quant not in ('fp8', 'fp4'):
-        return jsonify({'success': False, 'message': "kv_cache must be 'fp8' or 'fp4'"}), 400
+    allowed = ('fp8', 'fp4') + (('auto',) if loader_key == 'lmstudio' else ())
+    quant = str(quant) if quant is not None else ''
+    if quant not in allowed:
+        return jsonify({'success': False, 'message': "kv_cache must be 'fp8' or 'fp4' (LM Studio also accepts 'auto')"}), 400
 
     default_params = SERVICES[service_key].get('default_params', {}) or {}
     default_params[KV_QUANT_PARAM[loader_key]] = KV_QUANT_MAP[loader_key][quant]
@@ -724,6 +728,12 @@ def estimate_max_context():
         kv_cache_dtype = (radiance_entry or {}).get('kv_cache') or kv_cache_dtype
     elif is_gguf:
         config = _get_gguf_config(model, service)
+        # The service's PERSISTED KV quant is what the engine runs with on the
+        # next start — budget against it, not the value the card echoes.
+        # LM Studio's 'auto' = the engine default (f16 KV, 2 bytes/elem),
+        # NOT fp8 — budgeting it as fp8 would promise ~2x the real context.
+        _qq = str(((service or {}).get('default_params') or {}).get('kv_cache_quant') or 'auto').lower()
+        kv_cache_dtype = {'q8_0': 'fp8', 'q4_0': 'fp4'}.get(_qq, 'fp16')
     if not config and not is_radiance:
         config = _get_model_config(model)
     if not config and not is_radiance:
@@ -738,22 +748,30 @@ def estimate_max_context():
         # 2. Calculate KV cache per token (heuristic when the config is unknown)
         kv_per_token = _calc_kv_per_token(config, kv_cache_dtype) if config else 2 * 8 * 128 * 32 * 1
         # 3. Get the model's size (from local cache or HF API)
-        model_size_gb = _radiance_rad_size_gb(radiance_entry) if is_radiance else _get_model_size_gb(model)
-        # For GGUF models, use the actual .gguf file size (more accurate than the
-        # HF-cache / 8GB fallback, since the GGUF is what's actually loaded).
-        if is_gguf:
+        if is_radiance:
+            model_size_gb = _radiance_rad_size_gb(radiance_entry)
+        elif is_gguf:
+            # The GGUF is what's actually loaded — use its real file size
+            # (more accurate than the HF-cache / 8GB fallback, and it skips
+            # the generic path's HF-API round-trip with a raw filename).
             gguf_path = _find_gguf_file(model, service)
             if gguf_path and gguf_path.exists():
                 model_size_gb = gguf_path.stat().st_size / 1024**3
+            else:
+                model_size_gb = _get_model_size_gb(model)
+        else:
+            model_size_gb = _get_model_size_gb(model)
         if is_radiance and model_size_gb <= 0:
             return jsonify({'success': False, 'message': 'Could not find radiance model size (.rad not downloaded, no catalog/HF fallback)'}), 404
 
     # 4. Get the GPU's total VRAM — radiance and vLLM may span several cards,
     # and Paiton tracks the selection the same way (one card per server — its
     # options list every card, not just the selected one), so track them per
-    # card (the card sends them; the service's saved gpus backstop). Other
-    # backends use one card.
-    if is_radiance or is_vllm or is_paiton:
+    # card (the card sends them; the service's saved gpus backstop). LM
+    # Studio's layer split POOLS VRAM across the selected cards, so its
+    # budget is their sum (unlike vLLM's min-of-ranks). Other backends use
+    # one card.
+    if is_radiance or is_vllm or is_paiton or is_gguf:
         cards = [int(g) for g in (data.get('gpus') or ((service or {}).get('default_params') or {}).get('gpus') or [gpu_index])]
     else:
         cards = [int(gpu_index)]
@@ -1248,6 +1266,19 @@ def _find_gguf_file(model, service):
                     return f
     return None
 
+# Cache of parsed GGUF configs. GGUFReader on a 10GB+ file is SLOW (~7s
+# solo, 40s+ when two parses run concurrently — the card double-fires the
+# estimate on every service switch, so concurrent parses blew past the
+# :3000 proxy's 30s timeout and 500'd the card's context estimate).
+# The header only changes if the model is re-downloaded, so key on
+# (path, mtime, size) and cache the parse.
+_GGUF_CONFIG_CACHE: dict = {}
+# Serializes the (slow) parse itself: the card double-fires the estimate on
+# every switch, so without the lock two cold-cache requests would both parse
+# the 10GB header concurrently (the 40s stall). With it, the second request
+# waits out the first parse (~7s) and then hits the cache.
+_GGUF_CONFIG_LOCK = threading.Lock()
+
 def _get_gguf_config(model, service):
     """Read a GGUF file's metadata and return a synthetic HF-like config dict.
 
@@ -1261,6 +1292,27 @@ def _get_gguf_config(model, service):
     gguf_path = _find_gguf_file(model, service)
     if not gguf_path:
         return None
+    try:
+        st = gguf_path.stat()
+        cache_key = (str(gguf_path), st.st_mtime_ns, st.st_size)
+    except OSError:
+        cache_key = None
+    if cache_key is not None and cache_key in _GGUF_CONFIG_CACHE:
+        return _GGUF_CONFIG_CACHE[cache_key]
+    with _GGUF_CONFIG_LOCK:
+        # Double-checked: another request may have finished the parse while
+        # we waited for the lock.
+        if cache_key is not None and cache_key in _GGUF_CONFIG_CACHE:
+            return _GGUF_CONFIG_CACHE[cache_key]
+        config = _parse_gguf_header(gguf_path)
+        if cache_key is not None and config is not None:
+            _GGUF_CONFIG_CACHE[cache_key] = config
+        return config
+
+def _parse_gguf_header(gguf_path):
+    """Parse a GGUF header into the synthetic config dict — the slow part
+    (GGUFReader memmaps the whole file). No caching here; _get_gguf_config
+    owns that. Returns None on any read failure."""
     try:
         from gguf import GGUFReader, GGUFValueType
     except ImportError:

@@ -44,12 +44,19 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   // It's persisted per loader vocabulary (fp4 -> kv4 for Paiton, q4_0 for
   // LM Studio) via POST /api/service/<key>/kv-cache.
   const kvQuantSupported = ['vllm', 'paiton', 'lmstudio'].includes(service.loader || 'vllm');
-  const [kvQuant, setKvQuant] = useState<'fp8' | 'fp4'>(() => {
+  const [kvQuant, setKvQuant] = useState<'fp8' | 'fp4' | 'auto'>(() => {
     const dp = service.default_params;
     const kv = (dp && (dp.kv_cache || dp.kv_cache_quant)) || '';
+    if (service.loader === 'lmstudio') {
+      // LM Studio also runs on 'auto' (the engine default, f16 KV) — the
+      // card must not pretend it's 8-bit just because the value isn't 4-bit.
+      if (kv === 'q4_0') return 'fp4';
+      if (kv === 'q8_0' || kv === 'fp8') return 'fp8';
+      return 'auto';
+    }
     return (kv === 'fp4' || kv === 'kv4' || kv === 'q4_0') ? 'fp4' : 'fp8';
   });
-  const handleKvQuant = async (q: 'fp8' | 'fp4') => {
+  const handleKvQuant = async (q: 'fp8' | 'fp4' | 'auto') => {
     setKvQuant(q);
     try {
       const res = await fetch(getApiUrl(`/api/service/${serviceKey}/kv-cache`), {
@@ -73,7 +80,11 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   useEffect(() => {
     const dp = service.default_params;
     const kv = (dp && (dp.kv_cache || dp.kv_cache_quant)) || '';
-    setKvQuant((kv === 'fp4' || kv === 'kv4' || kv === 'q4_0') ? 'fp4' : 'fp8');
+    if (service.loader === 'lmstudio') {
+      setKvQuant(kv === 'q4_0' ? 'fp4' : (kv === 'q8_0' || kv === 'fp8') ? 'fp8' : 'auto');
+    } else {
+      setKvQuant((kv === 'fp4' || kv === 'kv4' || kv === 'q4_0') ? 'fp4' : 'fp8');
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [serviceKey]);
   // The estimate's inputs, used to tie the %VRAM and context sliders together.
@@ -418,6 +429,41 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     }
   };
 
+  const handleSetLmContext = async () => {
+    // LM Studio's %VRAM row: persist BOTH the fit budget and the context the
+    // card currently shows (the slider is linked to the %), so a next start
+    // matches what the card advertised — the same co-persist contract as the
+    // other cards' Set button (they save % + max-model-len together).
+    const vramPct = hermesContext ?? 97;
+    if (contextLength === null) return;
+    setHermesCtxLoading(true);
+    try {
+      const [vramRes, ctxRes] = await Promise.all([
+        fetch(getApiUrl(`/api/service/${serviceKey}/vram`), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ vram_pct: vramPct }),
+        }).then((r) => r.json()) as Promise<{ success: boolean; message?: string; vram_pct?: number }>,
+        fetch(getApiUrl(`/api/service/${serviceKey}/context`), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ context_length: contextLength }),
+        }).then((r) => r.json()) as Promise<{ success: boolean; message?: string; context_length?: number }>,
+      ]);
+      if (vramRes.success && ctxRes.success) {
+        toast.success(`VRAM budget ${vramRes.vram_pct ?? vramPct}% — context ${ctxRes.context_length ?? contextLength} tokens saved`);
+        setHermesContext(vramRes.vram_pct ?? vramPct);
+        setContextLength(ctxRes.context_length ?? contextLength);
+      } else {
+        toast.error((!vramRes.success ? vramRes.message : ctxRes.message) || 'Failed to save VRAM budget / context');
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Failed to save VRAM budget / context');
+    } finally {
+      setHermesCtxLoading(false);
+    }
+  };
+
   const handleSetMaxModelLen = async () => {
     if (maxModelLen === null) return;
     setMaxModelLenLoading(true);
@@ -649,22 +695,62 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             <div className="flex items-center gap-2 pb-2">
               <label className="text-sm font-medium">KV cache</label>
               <div className="flex gap-1">
-                {(['fp8', 'fp4'] as const).map((q) => (
+                {(loaderKey === 'lmstudio' ? (['auto', 'fp8', 'fp4'] as const) : (['fp8', 'fp4'] as const)).map((q) => (
                   <Button
                     key={q}
                     size="sm"
                     variant={kvQuant === q ? 'default' : 'outline'}
                     onClick={() => handleKvQuant(q)}
                   >
-                    {q === 'fp8' ? '8-bit' : '4-bit'}
+                    {q === 'auto' ? 'Auto (16-bit)' : q === 'fp8' ? '8-bit' : '4-bit'}
                   </Button>
                 ))}
               </div>
             </div>
           )}
           {loaderKey === 'lmstudio' ? (
-            // Context length slider (LM Studio)
+            // VRAM % budget + context length (LM Studio)
             <div className="space-y-2">
+              {/* %VRAM here is a FIT BUDGET, not an engine flag: llama.cpp
+                  has no VRAM clamp (it auto-fits and spills to RAM), so Set
+                  persists the budget + the linked context, and the estimate
+                  below reports what fits that budget. */}
+              <div className="flex items-center gap-2">
+                <label className="text-sm font-medium">% of total VRAM to use for Model + Context</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={hermesContext ?? 97}
+                  onChange={(e) => {
+                    const pct = parseInt(e.target.value) || 0;
+                    setHermesContext(pct);
+                    // Link the context slider: the same equation the estimate
+                    // uses — (budget - model - overhead) / bytes-per-KV-token,
+                    // snapped to the slider's 5K step.
+                    if (estimateInfo) {
+                      const kvGb = (pct / 100) * estimateInfo.total_vram_gb - estimateInfo.model_size_gb - estimateInfo.overhead_gb;
+                      const ctx = Math.floor(kvGb * 1024**3 / estimateInfo.kv_per_token_bytes / 1024) * 1024;
+                      setContextLength(Math.max(30000, Math.min(260000, Math.round(ctx / 5000) * 5000)));
+                    }
+                  }}
+                  className="flex h-9 w-28 rounded-md border border-input bg-transparent px-3 py-1 text-sm font-mono"
+                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={handleSetLmContext}
+                  disabled={hermesCtxLoading || contextLength === null}
+                >
+                  {hermesCtxLoading ? 'Setting…' : 'Set'}
+                </Button>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                LM Studio has no VRAM clamp — this is a fit budget (capped at 97%): the estimate below is the
+                largest context that stays in this % of {savedGpus.length > 1 ? "the pooled cards' VRAM" : "the card's VRAM"}.
+                Above it, LM Studio still runs but silently spills layers into system RAM (works, slower)
+                {savedGpus.length > 1 ? " — and on uneven cards the smaller card limits the usable total" : ''}.
+              </p>
               <div className="flex items-center justify-between">
                 <label className="text-sm font-medium">Context Length (tokens)</label>
                 <span className="text-sm font-mono text-muted-foreground">
@@ -698,7 +784,13 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
               </p>
               {estimatedMaxCtx && (
                 <p className="text-xs text-muted-foreground">
-                  Max context at current VRAM: {(estimatedMaxCtx / 1000).toFixed(0)}K tokens
+                  Max context that fits the {hermesContext ?? 97}% budget: {(estimatedMaxCtx / 1000).toFixed(0)}K tokens
+                </p>
+              )}
+              {contextLength != null && estimatedMaxCtx != null && contextLength > estimatedMaxCtx && (
+                <p className="text-xs text-amber-500">
+                  {(contextLength / 1000).toFixed(0)}K exceeds the budget (~{(estimatedMaxCtx / 1000).toFixed(0)}K) — LM Studio
+                  will spill layers into system RAM. Works, but slower.
                 </p>
               )}
               {estimateInfo && (

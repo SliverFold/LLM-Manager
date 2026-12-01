@@ -156,7 +156,7 @@ class LMStudioLoader(Loader):
 
         Merges with any existing config (preserves other fields).
         """
-        if not model or kv_cache_quant in (None, '', 'auto'):
+        if not model or kv_cache_quant in (None, ''):
             return
         try:
             config_dir = os.path.expanduser('~/.lmstudio/.internal/user-concrete-model-default-config')
@@ -168,6 +168,29 @@ class LMStudioLoader(Loader):
             if len(parts) < 2:
                 return  # bare model key, no repo — can't derive the config path
             config_path = os.path.join(config_dir, *parts[:-1], parts[-1] + '.json')
+            if kv_cache_quant == 'auto':
+                # 'auto' = the manager stops managing this model's KV quant —
+                # remove any fields we previously wrote so the engine/GUI
+                # default takes effect (the engine's 'auto' is f16 KV). Never
+                # create a file for a model we never wrote for.
+                if not os.path.exists(config_path):
+                    return
+                try:
+                    with open(config_path) as f:
+                        config = json.load(f)
+                except (ValueError, OSError):
+                    return
+                load_cfg = (config.get('load') or {}).get('fields')
+                if isinstance(load_cfg, list):
+                    load_cfg[:] = [f for f in load_cfg if not (
+                        isinstance(f, dict) and f.get('key') in (
+                            'llm.load.llama.kCacheQuantizationType',
+                            'llm.load.llama.vCacheQuantizationType'
+                        )
+                    )]
+                    with open(config_path, 'w') as f:
+                        json.dump(config, f, indent=2)
+                return
             os.makedirs(os.path.dirname(config_path), exist_ok=True)
             # Load existing config (or start fresh)
             config = {}
