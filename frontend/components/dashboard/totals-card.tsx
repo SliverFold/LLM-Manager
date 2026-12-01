@@ -183,20 +183,25 @@ export function TotalsCard() {
 
       <div className="grid grid-cols-2 gap-x-4 gap-y-2 mt-3 text-xs">
         <div className="flex flex-col gap-1">
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="text-muted-foreground">{t('tot.input')}</span>
-            <span
-              className="font-mono text-foreground"
-              title={(data.input_tokens ?? 0).toLocaleString()}
-            >
-              {fmtTokens(data.input_tokens ?? 0)}
-            </span>
-          </div>
-          <div
-            className="w-full border border-dashed border-border/50 rounded px-1.5 py-0.5 text-[10px] leading-tight text-muted-foreground/80"
-            title={t('tot.inputHint')}
-          >
-            {t('tot.inputHint')}
+          <div className="relative group">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-muted-foreground group-hover:text-foreground transition-colors">
+                {t('tot.input')}
+              </span>
+              <span className="font-mono text-foreground">
+                {fmtTokens(data.input_tokens ?? 0)}
+              </span>
+            </div>
+            {/* Hover pop-out: the exact count (previously a native title on the
+                number) plus what this column actually counts. */}
+            <div className="absolute left-0 top-full z-30 mt-1 hidden w-72 rounded-md border border-border bg-popover p-2.5 shadow-md group-hover:block">
+              <div className="font-mono text-xs text-popover-foreground">
+                {(data.input_tokens ?? 0).toLocaleString()}
+              </div>
+              <div className="mt-1 text-[11px] leading-snug text-popover-foreground/70">
+                {t('tot.inputHint')}
+              </div>
+            </div>
           </div>
           <div className="flex items-baseline justify-between gap-2 pl-3">
             <span className="text-muted-foreground">
@@ -224,20 +229,25 @@ export function TotalsCard() {
           </div>
         </div>
         <div className="flex flex-col gap-1">
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="text-muted-foreground">{t('tot.output')}</span>
-            <span
-              className="font-mono text-foreground"
-              title={(data.output_tokens ?? 0).toLocaleString()}
-            >
-              {fmtTokens(data.output_tokens ?? 0)}
-            </span>
-          </div>
-          <div
-            className="w-full border border-dashed border-border/50 rounded px-1.5 py-0.5 text-[10px] leading-tight text-muted-foreground/80"
-            title={t('tot.outputHint')}
-          >
-            {t('tot.outputHint')}
+          <div className="relative group">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-muted-foreground group-hover:text-foreground transition-colors">
+                {t('tot.output')}
+              </span>
+              <span className="font-mono text-foreground">
+                {fmtTokens(data.output_tokens ?? 0)}
+              </span>
+            </div>
+            {/* Hover pop-out (right-anchored so it stays inside the card on
+                the right-hand column). */}
+            <div className="absolute right-0 top-full z-30 mt-1 hidden w-72 rounded-md border border-border bg-popover p-2.5 shadow-md group-hover:block">
+              <div className="font-mono text-xs text-popover-foreground">
+                {(data.output_tokens ?? 0).toLocaleString()}
+              </div>
+              <div className="mt-1 text-[11px] leading-snug text-popover-foreground/70">
+                {t('tot.outputHint')}
+              </div>
+            </div>
           </div>
           <div className="flex items-baseline justify-between gap-2 pl-3">
             <span className="text-muted-foreground">
