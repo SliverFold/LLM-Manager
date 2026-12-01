@@ -192,6 +192,12 @@ export function TotalsCard() {
               {fmtTokens(data.input_tokens ?? 0)}
             </span>
           </div>
+          <div
+            className="w-full border border-dashed border-border/50 rounded px-1.5 py-0.5 text-[10px] leading-tight text-muted-foreground/80"
+            title={t('tot.inputHint')}
+          >
+            {t('tot.inputHint')}
+          </div>
           <div className="flex items-baseline justify-between gap-2 pl-3">
             <span className="text-muted-foreground">
               <span className="mr-1.5 text-muted-foreground/40">•</span>
@@ -226,6 +232,12 @@ export function TotalsCard() {
             >
               {fmtTokens(data.output_tokens ?? 0)}
             </span>
+          </div>
+          <div
+            className="w-full border border-dashed border-border/50 rounded px-1.5 py-0.5 text-[10px] leading-tight text-muted-foreground/80"
+            title={t('tot.outputHint')}
+          >
+            {t('tot.outputHint')}
           </div>
           <div className="flex items-baseline justify-between gap-2 pl-3">
             <span className="text-muted-foreground">
