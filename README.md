@@ -47,11 +47,12 @@ generation throughput, and the one-click installers:
 
 ## Quick start
 
-Three steps:
+Four steps:
 
 ```bash
 git clone https://github.com/SliverFold/LLM-Manager.git
 cd LLM-Manager
+chmod +x setup.sh
 ./setup.sh
 ```
 
