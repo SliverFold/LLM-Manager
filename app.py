@@ -3477,7 +3477,8 @@ def update_settings():
             # Fixed set of supported currencies (see frontend/lib/currency.ts).
             # Unknown values are ignored, not 400'd, so a stale client or a
             # typo can never break a settings save.
-            if isinstance(c, str) and c in ('USD', 'CNY', 'EUR', 'JPY', 'KRW', 'RUB'):
+            if isinstance(c, str) and c in ('USD', 'CNY', 'EUR', 'JPY', 'KRW', 'RUB',
+                                            'BRL', 'MXN', 'GBP', 'CAD', 'AUD'):
                 settings['currency'] = c
         try:
             _save_settings(settings)

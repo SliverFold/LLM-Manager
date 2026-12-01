@@ -3,12 +3,20 @@
 // ALWAYS denominated in the selected currency — electricity rates are
 // local, so switching currency does NOT convert the stored rate.
 export const CURRENCIES = [
+  // Language defaults first (the six per-language local currencies)…
   { code: 'USD', symbol: '$' },
   { code: 'CNY', symbol: '¥' },
   { code: 'EUR', symbol: '€' },
   { code: 'JPY', symbol: '¥' },
   { code: 'KRW', symbol: '₩' },
   { code: 'RUB', symbol: '₽' },
+  // …then the common extras: languages spoken in many countries (Spanish →
+  // MXN, Portuguese → BRL, English → GBP/CAD/AUD).
+  { code: 'BRL', symbol: 'R$' },
+  { code: 'MXN', symbol: 'Mex$' },
+  { code: 'GBP', symbol: '£' },
+  { code: 'CAD', symbol: 'C$' },
+  { code: 'AUD', symbol: 'A$' },
 ] as const;
 
 export const CURRENCY_CODES = CURRENCIES.map(c => c.code);
