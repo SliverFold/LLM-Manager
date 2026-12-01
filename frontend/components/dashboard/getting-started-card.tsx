@@ -39,6 +39,64 @@ export function GettingStartedContent() {
   return (
     <div className="space-y-4 text-sm">
       <div className="space-y-2">
+        <p className="font-medium text-foreground">Get a model chatting — then make it stick</p>
+        <p className="text-xs text-muted-foreground">
+          Two clicks take you from model file to chat; three optional installs make the chat
+          remember and stay fast.
+        </p>
+        <div className="space-y-2">
+          <div>
+            <p className="text-xs">
+              <span className="font-semibold text-foreground">1. Add a service card</span>
+              <span className="text-muted-foreground"> — the “+ Add service” button next to the
+              Model Services heading. Pick the model and its backend (the format table below
+              says which fits), tune GPUs, %VRAM and context on the card, then
+              <span className="font-medium text-foreground"> Start</span> launches the model.</span>
+            </p>
+          </div>
+          <div>
+            <p className="text-xs">
+              <span className="font-semibold text-foreground">2. Open the chat</span>
+              <span className="text-muted-foreground"> — in the left sidebar under
+              <span className="font-medium text-foreground"> Model chats</span>, click the chat
+              bubble on the service's row. That loads the model into a Hermes web chat — each
+              service card gets its own Hermes profile.</span>
+            </p>
+          </div>
+        </div>
+        <p className="font-medium text-foreground">The three installs that make it better</p>
+        <div className="space-y-2">
+          <div>
+            <p className="text-xs">
+              <span className="font-semibold text-foreground">Hermes</span>
+              <span className="text-muted-foreground"> — the chat + agent layer behind the web
+              chat in step 2. Install from the Hermes installer card further down.</span>
+            </p>
+          </div>
+          <div>
+            <p className="text-xs">
+              <span className="font-semibold text-foreground">OpenViking</span>
+              <span className="text-muted-foreground"> — memory management. Automatically captures what the chat
+              learns and recalls it in later sessions with semantic search, so the model doesn't
+              start from zero every time.</span>
+            </p>
+          </div>
+          <div>
+            <p className="text-xs">
+              <span className="font-semibold text-foreground">Hermes VCC</span>
+              <span className="text-muted-foreground"> — makes chat summaries instant. When the context fills up,
+              it compacts the conversation deterministically instead of spending an LLM call on the
+              summary: no model call, ~0.05s, and every compressed line stays recallable by reference.
+              Pick a profile, install, then restart the gateway.</span>
+            </p>
+          </div>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          All three have installer cards further down the page — Hermes, OpenViking and Hermes VCC.
+        </p>
+      </div>
+
+      <div className="space-y-2">
         <p className="font-medium text-foreground">Where does a HuggingFace download go?</p>
         <p className="text-xs text-muted-foreground">
           The file format decides the backend. Browse models with the HuggingFace button
