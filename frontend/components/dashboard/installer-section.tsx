@@ -1119,7 +1119,7 @@ export function InstallerSection() {
 
   return (
     <section>
-      <div className="flex items-center gap-2 mb-3">
+      <div className="flex items-center gap-2 mb-2">
         <Download className="h-5 w-5 text-primary" />
         <h2 className="text-xl font-display font-bold text-foreground">{t('inst.title')}</h2>
       </div>

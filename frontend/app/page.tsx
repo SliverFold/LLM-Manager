@@ -167,10 +167,10 @@ export default function DashboardPage() {
         onPollSecondsChange={handlePollSecondsChange}
       />
 
-      <main className="flex-1 ml-72 pt-4 px-6 pb-6 overflow-y-auto">
-        <div className="max-w-7xl mx-auto space-y-4">
+      <main className="flex-1 ml-72 pt-2 px-6 pb-6 overflow-y-auto">
+        <div className="max-w-7xl mx-auto space-y-3">
           <section>
-            <div className="flex items-center gap-2 mb-3">
+            <div className="flex items-center gap-2 mb-2">
               <Server className="h-5 w-5 text-primary" />
               <h2 className="text-xl font-display font-bold text-foreground">{t('page.modelServices')}</h2>
               <Button
@@ -216,7 +216,7 @@ export default function DashboardPage() {
             ) : services && selectedService ? (
               <>
                 {/* Dropdown to select the service */}
-                <div className="flex items-center gap-3 mb-3">
+                <div className="flex items-center gap-3 mb-2">
                   <label className="text-sm font-medium text-muted-foreground">{t('page.serviceLabel')}</label>
                   <div className="relative">
                     <select
