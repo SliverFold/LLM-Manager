@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Button } from "@/components/ui/button";
 import { Brain, MessageSquare, AlertTriangle } from "lucide-react";
 import { useLang } from "@/lib/i18n";
+import { getSettings, saveSettings } from "@/lib/dashboard-settings";
 
 const STORAGE_KEY = "dashboard.welcomeShown";
 
@@ -19,17 +20,29 @@ export function WelcomeDialog() {
   const [open, setOpen] = React.useState(false);
   const [hermesInstalled, setHermesInstalled] = React.useState<boolean | null>(null);
 
-  // Show the dialog on first load (if not already dismissed) and check
-  // whether Hermes is installed so we can show the right message.
+  // Show the dialog on first load (if not already shown) and check whether
+  // Hermes is installed so we can show the right message. "Shown" lives in
+  // the backend settings first (survives browsers that wipe localStorage);
+  // localStorage is the fallback when the backend can't be reached.
   React.useEffect(() => {
+    let cancelled = false;
     let alreadyShown = false;
     try {
       alreadyShown = localStorage.getItem(STORAGE_KEY) === "true";
     } catch {
       // ignore
     }
-    if (!alreadyShown) {
+    const showIfNeeded = (serverShown: boolean) => {
+      if (cancelled || alreadyShown || serverShown) return;
       setOpen(true);
+      // Mark shown as soon as it appears — not only on dismiss — so closing
+      // the tab/window before clicking "Got it" can't re-trigger it.
+      try {
+        localStorage.setItem(STORAGE_KEY, "true");
+      } catch {
+        // ignore
+      }
+      saveSettings({ welcome_shown: true });
       // Check the installer status to see if Hermes is installed
       fetch("/api/installer/status")
         .then(r => r.json())
@@ -40,7 +53,11 @@ export function WelcomeDialog() {
           }
         })
         .catch(() => {});
-    }
+    };
+    getSettings()
+      .then(s => showIfNeeded(!!s?.welcome_shown))
+      .catch(() => showIfNeeded(false));
+    return () => { cancelled = true; };
   }, []);
 
   const handleDismiss = () => {

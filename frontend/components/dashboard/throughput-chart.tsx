@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { getApiUrl } from '@/lib/api-config';
+import { getSettings, saveSettings } from '@/lib/dashboard-settings';
 import { Activity, Zap, Clock, Layers, List, Cpu, HardDrive } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { ServiceMetrics } from '@/lib/types';
@@ -153,6 +154,17 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
       clearInterval(id);
     };
   }, [serviceKey]);
+
+  // The $/kWh rate's durable home is the backend (dashboard settings);
+  // localStorage can be wiped between launches by some browsers.
+  useEffect(() => {
+    getSettings().then(s => {
+      if (s && typeof s.cost_per_kwh === 'number') {
+        setCostPerKwh(String(s.cost_per_kwh));
+        try { localStorage.setItem('dashboard.costPerKwh', String(s.cost_per_kwh)); } catch {}
+      }
+    });
+  }, []);
 
   const rate = parseFloat(costPerKwh);
   const sessionCost = power && power.watt_hours != null && !isNaN(rate) && rate > 0
@@ -387,7 +399,13 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
               value={costPerKwh}
               onChange={(e) => {
                 setCostPerKwh(e.target.value);
-                localStorage.setItem('dashboard.costPerKwh', e.target.value);
+                try { localStorage.setItem('dashboard.costPerKwh', e.target.value); } catch {}
+                // Also persist server-side so the rate survives browsers
+                // that wipe localStorage. Only when it parses as a number.
+                const v = e.target.value;
+                if (v !== '' && !isNaN(parseFloat(v))) {
+                  saveSettings({ cost_per_kwh: parseFloat(v) });
+                }
               }}
               placeholder="0.00"
               className="w-16 rounded-md border border-input bg-background px-1.5 py-0.5 text-xs font-mono text-foreground"

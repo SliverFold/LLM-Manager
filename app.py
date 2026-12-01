@@ -3230,7 +3230,7 @@ def get_totals():
     """Cumulative generation since the manager's first run on this host:
     input/output tokens from the engines' cumulative counters, energy from
     the power polls. Cost is added by the frontend from its $/kWh setting
-    (same localStorage value as the power card)."""
+    (dashboard settings, /api/settings; localStorage is a cache)."""
     with TOTALS_LOCK:
         state = _load_totals()
         _totals_maybe_flush()  # a dashboard read also moves the flush clock
@@ -3255,6 +3255,65 @@ def get_totals():
         'services_tracked': sorted(state.get('baselines', {}).keys()),
         'last_updated': state.get('last_updated'),
     })
+
+# ---------------------------------------------------------------------------
+# Dashboard settings (config/dashboard-settings.json): browser-independent
+# persistence for UI values that used to live in localStorage only. Some
+# browser setups wipe localStorage between launches (private windows,
+# per-origin storage on a changing IP), which re-triggered the welcome
+# dialog and reset the $/kWh rate every time. The backend is now the
+# source of truth; the frontend keeps localStorage as a fast initial value
+# and offline fallback.
+# Keys: welcome_shown (bool), cost_per_kwh (float).
+# ---------------------------------------------------------------------------
+SETTINGS_FILE = Path(__file__).parent / 'config' / 'dashboard-settings.json'
+SETTINGS_LOCK = threading.Lock()
+
+def _load_settings():
+    try:
+        if SETTINGS_FILE.exists():
+            with open(SETTINGS_FILE, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return data
+    except Exception as e:
+        print(f'Failed to load dashboard settings: {e}')
+    return {}
+
+def _save_settings(settings):
+    tmp = SETTINGS_FILE.with_name(SETTINGS_FILE.name + '.tmp')
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(settings, f, indent=2)
+    os.replace(tmp, SETTINGS_FILE)
+
+@app.route('/api/settings')
+def get_settings():
+    """Dashboard settings (see SETTINGS_FILE)."""
+    with SETTINGS_LOCK:
+        return jsonify(_load_settings())
+
+@app.route('/api/settings', methods=['POST'])
+def update_settings():
+    """Merge known dashboard settings (welcome_shown: bool, cost_per_kwh:
+    float). Unknown keys are ignored so future keys never 400 old builds."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'error': 'invalid JSON body'}), 400
+    with SETTINGS_LOCK:
+        settings = _load_settings()
+        if 'welcome_shown' in data:
+            settings['welcome_shown'] = bool(data['welcome_shown'])
+        if 'cost_per_kwh' in data:
+            try:
+                settings['cost_per_kwh'] = float(data['cost_per_kwh'])
+            except (TypeError, ValueError):
+                return jsonify({'success': False,
+                                'error': 'cost_per_kwh must be a number'}), 400
+        try:
+            _save_settings(settings)
+        except Exception as e:
+            return jsonify({'success': False, 'error': str(e)}), 500
+        return jsonify(settings)
 
 def _totals_poll_once():
     """Sample every running vLLM-style service once: bank token deltas into

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { getApiUrl } from '@/lib/api-config';
+import { getSettings } from '@/lib/dashboard-settings';
 import { Sigma, CalendarDays, Zap } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useLang } from '@/lib/i18n';
@@ -52,6 +53,17 @@ export function TotalsCard() {
     poll();
     const id = setInterval(poll, 10_000);
     return () => { cancelled = true; clearInterval(id); };
+  }, []);
+
+  // The $/kWh rate's durable home is the backend (dashboard settings);
+  // localStorage can be wiped between launches by some browsers.
+  useEffect(() => {
+    getSettings().then(s => {
+      if (s && typeof s.cost_per_kwh === 'number') {
+        setCostPerKwh(String(s.cost_per_kwh));
+        try { localStorage.setItem('dashboard.costPerKwh', String(s.cost_per_kwh)); } catch {}
+      }
+    });
   }, []);
 
   if (!data) {

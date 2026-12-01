@@ -42,6 +42,8 @@ config/services.json
 config/power_usage.json
 config/totals.json
 config/totals.json.tmp
+config/dashboard-settings.json
+config/dashboard-settings.json.tmp
 
 # Environment variables
 .env
