@@ -6,6 +6,8 @@ import { getSettings } from '@/lib/dashboard-settings';
 import { Sigma, CalendarDays, Zap } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useLang } from '@/lib/i18n';
+import { currencySymbol } from '@/lib/currency';
+import { useCurrency } from '@/lib/use-currency';
 
 interface TotalsData {
   success?: boolean;
@@ -38,6 +40,7 @@ function fmtTokens(n: number): string {
 // cards poll their metrics — see /api/totals in app.py.
 export function TotalsCard() {
   const { t } = useLang();
+  const { currency } = useCurrency();
   const [data, setData] = useState<TotalsData | null>(null);
   const [costPerKwh, setCostPerKwh] = useState<string>(() =>
     typeof window !== 'undefined' ? (localStorage.getItem('dashboard.costPerKwh') ?? '') : ''
@@ -203,18 +206,18 @@ export function TotalsCard() {
             <span className="flex items-center gap-1.5">
               <span className="text-muted-foreground">{t('tot.avgCostPerHour')}</span>
               <span className="font-mono text-foreground">
-                ${avgCostPerHour.toFixed(avgCostPerHour < 0.01 ? 5 : 4)}/h
+                {currencySymbol(currency)}{avgCostPerHour.toFixed(avgCostPerHour < 0.01 ? 5 : 4)}/h
               </span>
             </span>
           ) : null}
           <span className="ml-auto flex items-center gap-1.5">
             <span className="text-muted-foreground">{t('tot.cost')}</span>
             <span className="font-mono text-foreground">
-              {cost !== null ? `$${cost.toFixed(cost < 1 ? 4 : 2)}` : '—'}
+              {cost !== null ? `${currencySymbol(currency)}${cost.toFixed(cost < 1 ? 4 : 2)}` : '—'}
             </span>
             {hasRate ? (
               <span className="text-muted-foreground text-[10px]">
-                {t('tot.rate', { rate: costPerKwh })}
+                {t('tot.rate', { rate: `${currencySymbol(currency)}${costPerKwh}` })}
               </span>
             ) : null}
           </span>

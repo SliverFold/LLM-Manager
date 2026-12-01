@@ -7,6 +7,8 @@ import { Activity, Zap, Clock, Layers, List, Cpu, HardDrive } from 'lucide-react
 import { Skeleton } from '@/components/ui/skeleton';
 import type { ServiceMetrics } from '@/lib/types';
 import { useLang } from '@/lib/i18n';
+import { CURRENCIES, currencySymbol, parseDecimal } from '@/lib/currency';
+import { useCurrency } from '@/lib/use-currency';
 
 interface DataPoint {
   liveRate: number;
@@ -52,6 +54,7 @@ const VLLM_COMPATIBLE = new Set(['vllm', 'lmstudio', 'paiton', 'radiance']);
 
 export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps) {
   const { t } = useLang();
+  const { currency, setCurrency } = useCurrency();
   const [history, setHistory] = useState<DataPoint[]>([]);
   const [current, setCurrent] = useState<CurrentMetrics>({});
   const [metrics, setMetrics] = useState<ServiceMetrics | null>(null);
@@ -166,7 +169,7 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
     });
   }, []);
 
-  const rate = parseFloat(costPerKwh);
+  const rate = parseDecimal(costPerKwh);
   const sessionCost = power && power.watt_hours != null && !isNaN(rate) && rate > 0
     ? (power.watt_hours / 1000) * rate
     : null;
@@ -393,18 +396,20 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
           <span className="ml-auto flex items-center gap-1.5">
             <span className="text-muted-foreground">{t('tc.costPerKwh')}</span>
             <input
-              type="number"
-              min="0"
-              step="0.01"
+              type="text"
+              inputMode="decimal"
               value={costPerKwh}
               onChange={(e) => {
                 setCostPerKwh(e.target.value);
                 try { localStorage.setItem('dashboard.costPerKwh', e.target.value); } catch {}
                 // Also persist server-side so the rate survives browsers
-                // that wipe localStorage. Only when it parses as a number.
+                // that wipe localStorage. Text input on purpose: a number
+                // input would reject comma decimals (fr/de/es/pt/ru) —
+                // parseDecimal normalizes "0,12" -> 0.12 before saving.
                 const v = e.target.value;
-                if (v !== '' && !isNaN(parseFloat(v))) {
-                  saveSettings({ cost_per_kwh: parseFloat(v) });
+                const n = parseDecimal(v);
+                if (v !== '' && !isNaN(n)) {
+                  saveSettings({ cost_per_kwh: n });
                 }
               }}
               placeholder="0.00"
@@ -413,9 +418,23 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
           </span>
         </div>
         <div className="flex items-center gap-2 mt-1.5">
+          <span className="ml-auto flex items-center gap-1.5">
+            <span className="text-muted-foreground">{t('tc.currency')}</span>
+            <select
+              value={currency}
+              onChange={(e) => setCurrency(e.target.value)}
+              className="rounded-md border border-input bg-background px-1.5 py-0.5 text-xs font-mono text-foreground"
+            >
+              {CURRENCIES.map((c) => (
+                <option key={c.code} value={c.code}>{c.symbol} {c.code}</option>
+              ))}
+            </select>
+          </span>
+        </div>
+        <div className="flex items-center gap-2 mt-1.5">
           <span className="text-muted-foreground">{t('tc.sessionCost')}</span>
           <span className="font-mono text-foreground">
-            {sessionCost !== null ? sessionCost.toFixed(sessionCost < 1 ? 4 : 2) : '—'}
+            {sessionCost !== null ? `${currencySymbol(currency)}${sessionCost.toFixed(sessionCost < 1 ? 4 : 2)}` : '—'}
           </span>
           <span className="text-muted-foreground text-[10px]">{t('tc.powerNote')}</span>
         </div>

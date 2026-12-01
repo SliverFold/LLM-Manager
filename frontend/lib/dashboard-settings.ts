@@ -8,6 +8,7 @@
 export interface DashboardSettings {
   welcome_shown?: boolean;
   cost_per_kwh?: number;
+  currency?: string;
 }
 
 export async function getSettings(): Promise<DashboardSettings | null> {

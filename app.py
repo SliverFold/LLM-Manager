@@ -3472,6 +3472,13 @@ def update_settings():
             except (TypeError, ValueError):
                 return jsonify({'success': False,
                                 'error': 'cost_per_kwh must be a number'}), 400
+        if 'currency' in data:
+            c = data['currency']
+            # Fixed set of supported currencies (see frontend/lib/currency.ts).
+            # Unknown values are ignored, not 400'd, so a stale client or a
+            # typo can never break a settings save.
+            if isinstance(c, str) and c in ('USD', 'CNY', 'EUR', 'JPY', 'KRW', 'RUB'):
+                settings['currency'] = c
         try:
             _save_settings(settings)
         except Exception as e:
