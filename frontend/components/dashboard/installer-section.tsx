@@ -94,6 +94,7 @@ interface InstallerStatus {
       engine: string | null;
       is_default: boolean;
     }[];
+    service_profiles?: Record<string, string>;
   };
   jobs: { kind: string; status: string; log_file: string; started_at: string }[];
 }
@@ -171,7 +172,7 @@ function CollapsibleCard({
   );
 }
 
-export function InstallerSection() {
+export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?: string }) {
   const { t } = useLang();
   const [status, setStatus] = useState<InstallerStatus | null>(null);
   const [venv, setVenv] = useState('~/vllm-venv');
@@ -332,6 +333,24 @@ export function InstallerSection() {
       setVccProfile((list.find((p) => p.is_default) || list[0]).id);
     }
   }, [status, vccProfile]);
+
+  // Sync the VCC profile dropdown to the ACTIVE service card's Hermes
+  // profile: switch cards and the VCC card follows, so it shows the install
+  // state of the profile that card's chat actually uses. Re-fires only when
+  // the active card, the mapping, or the profile list actually changes, so a
+  // manual pick sticks until the next card switch.
+  const vccSp = status?.vcc?.service_profiles;
+  const spSig = vccSp ? JSON.stringify(vccSp) : '';
+  const profSig = (status?.vcc?.profiles || []).map((p) => p.id).join(',');
+  useEffect(() => {
+    if (!activeServiceKey || !vccSp) return;
+    const target = vccSp[activeServiceKey];
+    const list = status?.vcc?.profiles || [];
+    if (target && list.some((p) => p.id === target)) {
+      setVccProfile(target);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeServiceKey, spSig, profSig]);
 
   // Fetch the curated model lists for the vLLM + LM Studio downloaders.
   useEffect(() => {

@@ -2834,6 +2834,20 @@ def _write_profile_env(pdir, var, value):
         raise RuntimeError(f'could not write profile .env: {e}')
 
 
+def _service_profile_map():
+    """service key -> Hermes profile name (same naming as the per-card rules),
+    for UIs that follow the active service card (e.g. the VCC installer)."""
+    out = {}
+    for k, s in list(SERVICES.items()):
+        try:
+            p = _hermes_profile_for_service(k, s)
+        except Exception:
+            p = ''
+        if p:
+            out[k] = p
+    return out
+
+
 def _ensure_hermes_profile(service_key, service):
     """Create + configure a Hermes profile for a paiton/vllm/lmstudio service on
     first use, so the chat button can open a Hermes chat bound to this service's
@@ -4005,7 +4019,8 @@ def get_installer_status():
         'comfyui': installer.detect_comfyui(comfy_dir),
         'lmstudio': installer.detect_lmstudio(),
         'openviking': installer.detect_openviking(),
-        'vcc': {**installer.detect_vcc(vcc_profile), 'profiles': installer.detect_vcc_profiles()},
+        'vcc': {**installer.detect_vcc(vcc_profile), 'profiles': installer.detect_vcc_profiles(),
+                 'service_profiles': _service_profile_map()},
         'jobs': jobs,
     })
 

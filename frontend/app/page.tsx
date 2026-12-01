@@ -261,7 +261,7 @@ export default function DashboardPage() {
             ) : null}
           </section>
 
-          <InstallerSection />
+          <InstallerSection activeServiceKey={effectiveKey} />
         </div>
       </main>
 
