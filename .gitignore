@@ -41,6 +41,7 @@ logs/
 config/services.json
 config/power_usage.json
 config/totals.json
+config/totals.json.tmp
 
 # Environment variables
 .env

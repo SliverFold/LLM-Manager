@@ -3108,8 +3108,13 @@ def _load_totals():
 def _save_totals(state):
     try:
         state['last_updated'] = time.strftime('%Y-%m-%dT%H:%M:%S')
-        with open(TOTALS_STATE_FILE, 'w', encoding='utf-8') as f:
+        # Atomic: the 5-s poller writes this often, so never leave a
+        # truncated file if the process dies mid-write (a truncated file
+        # would drop the baselines on the next load).
+        tmp = TOTALS_STATE_FILE.with_name(TOTALS_STATE_FILE.name + '.tmp')
+        with open(tmp, 'w', encoding='utf-8') as f:
             json.dump(state, f, indent=2)
+        os.replace(tmp, TOTALS_STATE_FILE)
     except Exception as e:
         print(f"Failed to save totals state: {e}")
 
@@ -3206,15 +3211,17 @@ def _totals_poll_once():
             continue
     return n
 
-TOTALS_POLL_INTERVAL = 30  # seconds
+TOTALS_POLL_INTERVAL = 5  # seconds
 
 def _totals_background_poller():
     """Keep the ledger accumulating while the dashboard is closed. The
     throughput cards only poll the SELECTED service, and an engine (re)start
     between polls wipes its counters — sampling every running service every
-    30 seconds caps the uncountable window at about one interval. First pass
-    runs immediately, so a backend restart banks the catch-up delta right
-    away. Daemon thread: dies with the backend process."""
+    5 seconds caps the uncountable window at about one interval. Per cycle
+    this is ~6 name-filtered `docker ps` calls plus one /metrics fetch and a
+    rocm-smi per running service: a few hundred ms, trivial at 5 s. First
+    pass runs immediately, so a backend restart banks the catch-up delta
+    right away. Daemon thread: dies with the backend process."""
     print(f'totals poller: sampling running services every {TOTALS_POLL_INTERVAL}s', flush=True)
     while True:
         try:
