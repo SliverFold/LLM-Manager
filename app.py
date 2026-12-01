@@ -3848,6 +3848,43 @@ def get_models():
     return jsonify(_collect_all_models())
 
 
+# Models the user explicitly untracked from the Model Map ("trashcan").
+# The file is NOT deleted — it's just hidden from the map and the rogue
+# scan until unignored.
+MODEL_IGNORE_FILE = Path(__file__).parent / 'config' / 'model-ignore.json'
+
+
+def _model_ignore_load():
+    try:
+        with open(MODEL_IGNORE_FILE) as f:
+            return set(json.load(f).get('ignored', []))
+    except (OSError, json.JSONDecodeError):
+        return set()
+
+
+def _model_ignore_save(paths):
+    tmp = MODEL_IGNORE_FILE.with_name('model-ignore.json.tmp')
+    with open(tmp, 'w') as f:
+        json.dump({'ignored': sorted(paths)}, f, indent=2)
+    os.replace(tmp, MODEL_IGNORE_FILE)
+
+
+@app.route('/api/models/map/ignore', methods=['POST'])
+def model_map_ignore():
+    """Add/remove a model path from the untracked list (file is kept on disk)."""
+    data = request.get_json(silent=True) or {}
+    p = (data.get('path') or '').strip()
+    if not p or not p.startswith('/'):
+        return jsonify({'success': False, 'error': 'absolute path required'}), 400
+    cur = _model_ignore_load()
+    if data.get('remove'):
+        cur.discard(p)
+    else:
+        cur.add(p)
+    _model_ignore_save(cur)
+    return jsonify({'success': True, 'ignored': sorted(cur)})
+
+
 @app.route('/api/models/map')
 def models_map():
     """Model Map: detected models grouped by top-level drive location.
@@ -4034,11 +4071,14 @@ def models_map():
 
     # Only models that are actually installed (local weight size > 0), and
     # one entry per physical file.
+    ignored = _model_ignore_load()
     final = []
     seen_k = set()
     for key in order:
         m = dedup[key]
         if (m.get('size_gb') or 0) <= 0:
+            continue
+        if m.get('path') and m['path'] in ignored:
             continue
         k = m.get('path') or m['name'].lower()
         if k in seen_k:
@@ -4141,9 +4181,12 @@ MODEL_SCAN_SKIP_DIRS = {
     'node_modules', '.git', 'venv', '.venv', '__pycache__', 'site-packages',
     '.npm', '.cargo', '.rustup', '.local', '.cache', '.npm-global',
     '.hermes', '.config', '.vscode', '.idea', '.flatpak', '.snap',
-    'lost+found', '.docker',
+    'lost+found', '.docker', 'CMakeFiles', 'testdata', '.godot', '.internal',
 }
 MODEL_SCAN_SUFFIXES = ('.gguf', '.safetensors', '.bin', '.rad')
+# .bin is ambiguous (CMake ABI probes, LibreOffice helpers, test fixtures) —
+# only treat a .bin as a rogue model weight when it's actually weight-sized.
+MODEL_SCAN_BIN_MIN = 0.5 * 1024 ** 3
 
 
 def _model_scan_known_dirs():
@@ -4206,8 +4249,16 @@ def _model_scan_walk():
                     continue
                 p = os.path.join(dirpath, name)
                 try:
+                    # Symlinks to a model are duplicates — the target is
+                    # scanned (or already mapped) at its real location.
+                    if os.path.islink(p):
+                        continue
                     size = os.path.getsize(p)
                 except OSError:
+                    continue
+                if size < 1024:
+                    continue
+                if name.lower().endswith('.bin') and size < MODEL_SCAN_BIN_MIN:
                     continue
                 with MODEL_SCAN_LOCK:
                     MODEL_SCAN_STATE['checked'] += 1
@@ -4273,6 +4324,9 @@ def model_scan_status():
                 st['elapsed_s'] = None
         else:
             st['elapsed_s'] = None
+    # Files the user untracked from the map stay out of the rogue list too.
+    ignored = _model_ignore_load()
+    st['rogue'] = [r for r in st['rogue'] if r.get('path') not in ignored]
     return jsonify(st)
 
 

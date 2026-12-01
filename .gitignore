@@ -45,6 +45,7 @@ config/totals.json.tmp
 config/dashboard-settings.json
 config/dashboard-settings.json.tmp
 config/model-scan.json
+config/model-ignore.json
 
 # Environment variables
 .env

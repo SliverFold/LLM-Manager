@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle, ChevronDown, FolderSearch, RefreshCw, ScanSearch,
+  AlertTriangle, ChevronDown, FolderSearch, RefreshCw, ScanSearch, Trash2,
 } from 'lucide-react';
 import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
@@ -56,6 +56,8 @@ interface Group {
 
 // localStorage mirror of the expanded-sections state (fast initial value).
 const MAP_EXP_KEY = 'llm-manager.model-map.expanded';
+// Pseudo-location key so the rogue section remembers open/closed too.
+const ROGUE_KEY = '__rogue__';
 
 export function ModelMapCard() {
   const { t } = useLang();
@@ -96,7 +98,10 @@ export function ModelMapCard() {
   }, [expanded]);
   const toggleSection = (key: string) => {
     touched.current = true;
-    setExpanded((e) => ({ ...e, [key]: !e[key] }));
+    // Rogue defaults OPEN, locations default CLOSED — toggle the effective
+    // state, not the raw flag (raw !undefined would be a no-op for rogue).
+    const open = key === ROGUE_KEY ? expanded[key] !== false : !!expanded[key];
+    setExpanded((e) => ({ ...e, [key]: !open }));
   };
 
   const load = useCallback(async () => {
@@ -117,6 +122,25 @@ export function ModelMapCard() {
       /* backend restarting */
     }
   }, []);
+
+  // "Trashcan": untrack a model from the manager. The file itself is
+  // NEVER deleted — it just disappears from the map and the rogue list.
+  const ignoreModel = (path: string, name: string) => {
+    if (!window.confirm(t('map.ignoreConfirm', { name }))) return;
+    fetch(getApiUrl('/api/models/map/ignore'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path }),
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.success) {
+          load();
+          loadScan();
+        }
+      })
+      .catch(() => {});
+  };
 
   useEffect(() => {
     load();
@@ -159,7 +183,10 @@ export function ModelMapCard() {
     return { groups: gs, totalModels: map.total_models, totalGb: map.total_gb };
   }, [map, t]);
 
-  const maxGb = Math.max(...groups.map((g) => g.totalGb), 0.001);
+  // The rogue section defaults OPEN (it's the reason people look for it);
+  // any other location defaults closed.
+  const rogueOpen = expanded[ROGUE_KEY] !== false;
+  const maxGb = Math.max(...groups.map((g) => g.totalGb), 1);
   const rogue = scan?.rogue || [];
   const rogueTotalGb = rogue.reduce((s, f) => s + (f.size_gb || 0), 0);
   // Path relative to the location root (full path as fallback).
@@ -280,6 +307,18 @@ export function ModelMapCard() {
                           <span className="w-16 text-right tabular-nums shrink-0">
                             {(m.size_gb || 0).toFixed(1)} GB
                           </span>
+                          {m.path && (
+                            <button
+                              type="button"
+                              title={t('map.ignoreTitle')}
+                              onClick={() => {
+                                if (m.path) ignoreModel(m.path, m.name);
+                              }}
+                              className="p-0.5 -m-0.5 rounded text-muted-foreground/30 hover:text-red-400 transition-colors shrink-0"
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          )}
                         </div>
                         {m.path && (
                           <div
@@ -308,35 +347,55 @@ export function ModelMapCard() {
         </div>
       ) : rogue.length > 0 ? (
         <div className="rounded-md border border-amber-500/40 bg-amber-500/5">
-          <div className="flex items-center gap-2 px-2.5 py-1.5 text-xs">
-            <AlertTriangle size={13} className="text-amber-500" />
-            <span className="font-medium text-amber-600 dark:text-amber-400">
+          <button
+            type="button"
+            onClick={() => toggleSection(ROGUE_KEY)}
+            className="w-full flex items-center gap-2 px-2.5 py-1.5 text-xs hover:bg-amber-500/5 transition-colors"
+          >
+            <ChevronDown
+              size={12}
+              className={`text-amber-500 transition-transform ${
+                rogueOpen ? '' : '-rotate-90'
+              }`}
+            />
+            <AlertTriangle size={13} className="text-amber-500 shrink-0" />
+            <span className="font-medium text-amber-600 dark:text-amber-400 shrink-0">
               {t('map.rogue', { n: rogue.length })}
             </span>
-            <span className="text-muted-foreground flex-1 truncate">
+            <span className="text-muted-foreground flex-1 truncate text-left">
               {t('map.rogueHint')}
             </span>
             <span className="tabular-nums shrink-0">
               {rogueTotalGb.toFixed(1)} GB
             </span>
-          </div>
-          <div className="px-2.5 pb-2 space-y-0.5 max-h-40 overflow-y-auto">
-            {[...rogue]
-              .sort((a, b) => b.size_gb - a.size_gb)
-              .map((f) => (
-                <div key={f.path} className="flex items-center gap-2 text-xs py-0.5">
-                  <span className="flex-1 truncate text-muted-foreground" title={f.path}>
-                    {f.path}
-                  </span>
-                  <span className="text-[10px] text-muted-foreground w-20 text-right shrink-0 uppercase">
-                    {f.format}
-                  </span>
-                  <span className="w-16 text-right tabular-nums shrink-0">
-                    {f.size_gb.toFixed(1)} GB
-                  </span>
-                </div>
-              ))}
-          </div>
+          </button>
+          {rogueOpen && (
+            <div className="px-2.5 pb-2 space-y-0.5 max-h-40 overflow-y-auto">
+              {[...rogue]
+                .sort((a, b) => b.size_gb - a.size_gb)
+                .map((f) => (
+                  <div key={f.path} className="flex items-center gap-2 text-xs py-0.5">
+                    <span className="flex-1 truncate text-muted-foreground" title={f.path}>
+                      {f.path}
+                    </span>
+                    <span className="text-[10px] text-muted-foreground w-20 text-right shrink-0 uppercase">
+                      {f.format}
+                    </span>
+                    <span className="w-16 text-right tabular-nums shrink-0">
+                      {f.size_gb.toFixed(1)} GB
+                    </span>
+                    <button
+                      type="button"
+                      title={t('map.ignoreTitle')}
+                      onClick={() => ignoreModel(f.path, f.path.split('/').pop() || f.path)}
+                      className="p-0.5 -m-0.5 rounded text-muted-foreground/40 hover:text-red-400 transition-colors shrink-0"
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                ))}
+            </div>
+          )}
         </div>
       ) : scan?.finished_at ? (
         <div className="text-xs text-muted-foreground pt-1 flex items-center gap-2">
