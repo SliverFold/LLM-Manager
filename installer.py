@@ -15,6 +15,7 @@ import threading
 import time
 import urllib.request
 import json
+import yaml
 from datetime import datetime
 from pathlib import Path
 
@@ -26,10 +27,10 @@ JOBS_LOCK = threading.Lock()
 _ACTIVE = {}       # kind -> job_id (one job per kind at a time)
 
 
-def _run(cmd, timeout=None):
+def _run(cmd, timeout=None, env=None):
     """Run a command, return (rc, combined stdout+stderr)."""
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
         return r.returncode, (r.stdout or '') + (r.stderr or '')
     except subprocess.TimeoutExpired:
         return 124, 'timeout'
@@ -989,7 +990,102 @@ def detect_openviking():
     return out
 
 
+def _hermes_profile_home(profile=''):
+    """Resolve a Hermes profile id to (home_dir, resolved_name).
+
+    '' -> sticky default (~/.hermes/active_profile), else 'default'.
+    'default' lives at ~/.hermes (the root); other profiles at
+    ~/.hermes/profiles/<name>.
+    """
+    p = (profile or '').strip().strip('"').strip("'")
+    if not p:
+        active = Path.home() / '.hermes' / 'active_profile'
+        try:
+            p = active.read_text(encoding='utf-8').strip()
+        except OSError:
+            p = ''
+    if not p or p == 'default':
+        return Path.home() / '.hermes', (p or 'default')
+    return Path.home() / '.hermes' / 'profiles' / p, p
+
+
+def _hermes_bin():
+    """Locate the hermes CLI (manager jobs run with a minimal PATH)."""
+    b = shutil.which('hermes')
+    if b:
+        return b
+    for cand in ('.local/bin/hermes', '.hermes/bin/hermes',
+                 '.hermes/hermes-agent/.hermes/bin/hermes'):
+        p = Path.home() / cand
+        if p.exists() and os.access(p, os.X_OK):
+            return str(p)
+    return None
+
+
+def detect_vcc(profile=''):
+    """Hermes-VCC (instant context compaction) state for a profile.
+
+    Filesystem-only (no CLI spawn per status poll): plugin dir under
+    <home>/plugins (version from its plugin.yaml), engine from
+    context.engine in config.yaml (absent -> 'compressor', the stock engine).
+    """
+    home, name = _hermes_profile_home(profile)
+    out = {
+        'installed': False,
+        'version': None,
+        'engine': None,
+        'profile': name,
+        'hermes': _hermes_bin() is not None,
+        'detail': '',
+    }
+    plugins = home / 'plugins'
+    if plugins.is_dir():
+        for d in sorted(plugins.iterdir()):
+            if d.is_dir() and 'vcc' in d.name.lower():
+                manifest = d / 'plugin.yaml'
+                if manifest.exists():
+                    out['installed'] = True
+                    try:
+                        m = yaml.safe_load(manifest.read_text(encoding='utf-8')) or {}
+                        out['version'] = str(m.get('version') or '') or None
+                    except Exception:
+                        pass
+                break
+    cfg = home / 'config.yaml'
+    if cfg.exists():
+        try:
+            data = yaml.safe_load(cfg.read_text(encoding='utf-8')) or {}
+            ctx = data.get('context')
+            if isinstance(ctx, dict):
+                out['engine'] = ctx.get('engine') or 'compressor'
+        except Exception:
+            pass
+    if not out['installed']:
+        out['detail'] = f'plugin not found in {plugins}'
+    return out
+
+
+def set_vcc_engine(engine, profile=''):
+    """Set context.engine (vcc | compressor) on a profile. Synchronous —
+    a single fast CLI call. HERMES_HOME is pinned to the profile so the
+    command can never land in the wrong profile. Returns (engine, error)."""
+    if engine not in ('vcc', 'compressor'):
+        return None, f'unknown engine: {engine!r} (vcc | compressor)'
+    home, _ = _hermes_profile_home(profile)
+    binp = _hermes_bin()
+    if not binp:
+        return None, 'hermes CLI not found — install Hermes first'
+    if not (home / 'config.yaml').exists():
+        return None, f'no Hermes profile config at {home}'
+    env = dict(os.environ, HERMES_HOME=str(home))
+    rc, txt = _run([binp, 'config', 'set', 'context.engine', engine], timeout=60, env=env)
+    if rc != 0:
+        return None, (txt or '').strip()[:200] or f'hermes config set failed (rc {rc})'
+    return engine, None
+
+
 def _job_worker(job_id, log_file, cmd):
+
     """Run the install command, streaming its output to the job log file."""
     try:
         with open(log_file, 'a') as lf:
@@ -1053,6 +1149,9 @@ def _build_install_cmd(kind, params):
     elif kind == 'aider':
         venv = os.path.expanduser(params.get('venv') or '~/aider-venv')
         return ['bash', str(SCRIPTS_DIR / 'install_aider.sh'), venv]
+    elif kind == 'vcc':
+        profile = (params.get('profile') or '').strip()
+        return ['bash', str(SCRIPTS_DIR / 'install_vcc.sh'), profile]
     return None
 
 

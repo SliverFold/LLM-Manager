@@ -80,6 +80,14 @@ interface InstallerStatus {
     installed_at?: string | null;
     detail: string;
   };
+  vcc: {
+    installed: boolean;
+    version: string | null;
+    engine: string | null;
+    profile: string;
+    hermes: boolean;
+    detail: string;
+  };
   jobs: { kind: string; status: string; log_file: string; started_at: string }[];
 }
 
@@ -144,7 +152,7 @@ export function InstallerSection() {
   const [channel, setChannel] = useState<'nightly' | 'stable'>('nightly');
   const [comfyDir, setComfyDir] = useState('~/ComfyUI-plain');
   const [qwenVenv, setQwenVenv] = useState('~/qwen-tools-venv');
-  const [installing, setInstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'qwen' | 'codex' | 'aider'>(null);
+  const [installing, setInstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc'>(null);
   const [paitonInstalling, setPaitonInstalling] = useState(false);
   const [paitonDownloading, setPaitonDownloading] = useState(false);
   const [paitonModel, setPaitonModel] = useState('qwen38');
@@ -224,6 +232,8 @@ export function InstallerSection() {
   const [removeVenv, setRemoveVenv] = useState(false);
   const [removeCheckout, setRemoveCheckout] = useState(false);
   const [removeWorkspace, setRemoveWorkspace] = useState(false);
+  const [vccProfile, setVccProfile] = useState('');
+  const [vccToggling, setVccToggling] = useState<null | 'vcc' | 'compressor'>(null);
   // "Connect to a model" for the model tools (codex/aider): the manager's
   // services (for the select), the selected service, and which tool is
   // being connected right now.
@@ -269,7 +279,7 @@ export function InstallerSection() {
     let active = true;
     const poll = async () => {
       try {
-        const res = await fetch(getApiUrl(`/api/installer/status?venv=${encodeURIComponent(venv)}&comfy_dir=${encodeURIComponent(comfyDir)}&tools_venv=${encodeURIComponent(qwenVenv)}`));
+        const res = await fetch(getApiUrl(`/api/installer/status?venv=${encodeURIComponent(venv)}&comfy_dir=${encodeURIComponent(comfyDir)}&tools_venv=${encodeURIComponent(qwenVenv)}&vcc_profile=${encodeURIComponent(vccProfile)}`));
         const data: InstallerStatus = await res.json();
         if (active) setStatus(data);
       } catch {
@@ -282,7 +292,7 @@ export function InstallerSection() {
       active = false;
       clearInterval(id);
     };
-  }, [venv, comfyDir, qwenVenv]);
+  }, [venv, comfyDir, qwenVenv, vccProfile]);
 
   // Fetch the curated model lists for the vLLM + LM Studio downloaders.
   useEffect(() => {
@@ -373,8 +383,8 @@ export function InstallerSection() {
   }, [logText]);
 
   const startInstall = useCallback(
-    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'qwen' | 'codex' | 'aider') => {
-      const body = kind === 'vllm' ? { venv, channel } : kind === 'comfyui' ? { dir: comfyDir } : kind === 'qwen' ? { venv: qwenVenv } : {};
+    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc') => {
+      const body = kind === 'vllm' ? { venv, channel } : kind === 'comfyui' ? { dir: comfyDir } : kind === 'qwen' ? { venv: qwenVenv } : kind === 'vcc' ? { profile: vccProfile } : {};
       setInstalling(kind);
       try {
         const res = await fetch(getApiUrl(`/api/installer/${kind}`), {
@@ -397,7 +407,29 @@ export function InstallerSection() {
         setInstalling(null);
       }
     },
-    [venv, channel, qwenVenv, comfyDir, t]
+    [venv, channel, qwenVenv, comfyDir, vccProfile, t]
+  );
+
+  // Switch a profile's compaction engine (vcc <-> compressor). Synchronous:
+  // one fast CLI call behind the scenes.
+  const setVccEngine = useCallback(
+    async (engine: 'vcc' | 'compressor') => {
+      setVccToggling(engine);
+      try {
+        const res = await fetch(getApiUrl('/api/installer/vcc/engine'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ engine, profile: vccProfile }),
+        });
+        const data: { success: boolean; engine?: string; message?: string } = await res.json();
+        if (!data.success) toast.error(data.message || t('inst.startFailed'));
+      } catch (e: any) {
+        toast.error(t('inst.startFailed', { msg: e?.message || String(e) }));
+      } finally {
+        setVccToggling(null);
+      }
+    },
+    [vccProfile, t]
   );
 
   const startUninstall = useCallback(
@@ -932,6 +964,7 @@ export function InstallerSection() {
   const comfyui = status?.comfyui;
   const lms = status?.lmstudio;
   const ov = status?.openviking;
+  const vcc = status?.vcc;
 
   // "Connect to a model" block shared by the codex/aider cards: service
   // select (defaults to the running service) + Connect button + state.
@@ -1817,6 +1850,95 @@ export function InstallerSection() {
                 />
                 {t('inst.ovRemoveWorkspace')}
               </label>
+            )}
+          </CollapsibleCard>
+
+          {/* Hermes VCC — instant context compaction (deterministic, zero extra
+              model calls). Sits under the OpenViking card: same family —
+              Hermes engine upgrades, not model services. */}
+          <CollapsibleCard
+            icon={<Zap className="h-4 w-4 text-primary" />}
+            title={t('inst.vccTitle')}
+            headerRight={siteLink('https://github.com/danbiocchi/hermes-vcc-engine')}
+            statusBadges={
+              vcc?.installed ? (
+                <span className="flex items-center gap-1.5">
+                  <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                    <CheckCircle2 className="mr-1 h-3 w-3" />
+                    {t('inst.installed')} {vcc.version || ''}
+                  </Badge>
+                  {vcc.engine === 'vcc' ? (
+                    <Badge className="bg-violet-500/15 text-violet-600 dark:text-violet-400">
+                      <Zap className="mr-1 h-3 w-3" />
+                      {t('inst.vccActive')}
+                    </Badge>
+                  ) : (
+                    <Badge variant="outline">{t('inst.vccStandard')}</Badge>
+                  )}
+                </span>
+              ) : (
+                <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+              )
+            }
+            expanded={expanded.has('vcc')}
+            onToggle={() => toggleCard('vcc')}
+          >
+            <CardDescription>{t('inst.vccDesc')}</CardDescription>
+
+            <div className="flex flex-wrap items-center gap-2 mt-3">
+              <label className="text-xs text-muted-foreground">{t('inst.vccProfile')}</label>
+              <input
+                value={vccProfile}
+                onChange={(e) => setVccProfile(e.target.value)}
+                placeholder={t('inst.vccProfilePh')}
+                className="h-7 w-64 rounded-md border border-input bg-background px-2 text-xs"
+              />
+              {vcc && <Badge variant="outline">profile: {vcc.profile || 'default'}</Badge>}
+              {vcc?.engine && (
+                <Badge variant={vcc.engine === 'vcc' ? 'secondary' : 'outline'}>
+                  {t('inst.vccEngine')}: {vcc.engine}
+                </Badge>
+              )}
+              {vcc && !vcc.hermes && (
+                <Badge variant="outline" className="text-amber-600 dark:text-amber-400">{t('inst.vccNoHermes')}</Badge>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap mt-3">
+              {!vcc?.installed ? (
+                <Button onClick={() => startInstall('vcc')} disabled={installing !== null || uninstalling !== null || updating !== null}>
+                  <Download className="h-3 w-3 mr-1" />
+                  {installing === 'vcc' ? t('inst.installing') : t('inst.install')}
+                </Button>
+              ) : (
+                <>
+                  <Button variant="outline" onClick={restartGateway} disabled={restartingGateway}>
+                    <RefreshCw className={`h-3 w-3 mr-1 ${restartingGateway ? 'animate-spin' : ''}`} />
+                    {t('inst.restartGateway')}
+                  </Button>
+                  {vcc.engine === 'vcc' ? (
+                    <Button variant="outline" onClick={() => setVccEngine('compressor')} disabled={vccToggling !== null}>
+                      <RefreshCw className={`h-3 w-3 mr-1 ${vccToggling === 'compressor' ? 'animate-spin' : ''}`} />
+                      {t('inst.vccRevert')}
+                    </Button>
+                  ) : (
+                    <Button onClick={() => setVccEngine('vcc')} disabled={vccToggling !== null}>
+                      {vccToggling === 'vcc' ? <RefreshCw className="h-3 w-3 mr-1 animate-spin" /> : <Zap className="h-3 w-3 mr-1" />}
+                      {t('inst.vccEnable')}
+                    </Button>
+                  )}
+                </>
+              )}
+            </div>
+
+            {vcc?.installed && (
+              <div className="mt-3 rounded-md border border-violet-500/25 bg-violet-500/5 p-3 text-xs text-muted-foreground leading-relaxed">
+                <div className="mb-1 flex items-center gap-1.5 font-medium text-violet-600 dark:text-violet-400">
+                  <Zap className="h-3 w-3" />
+                  {t('inst.vccNextTitle')}
+                </div>
+                {t('inst.vccAfterInstall')}
+              </div>
             )}
           </CollapsibleCard>
 

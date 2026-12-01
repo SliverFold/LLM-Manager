@@ -3986,6 +3986,7 @@ def get_installer_status():
     venv = request.args.get('venv') or os.path.expanduser('~/vllm-venv')
     comfy_dir = request.args.get('comfy_dir') or os.path.expanduser('~/ComfyUI-plain')
     tools_venv = request.args.get('tools_venv') or os.path.expanduser('~/vllm-venv')
+    vcc_profile = request.args.get('vcc_profile') or ''
     with installer.JOBS_LOCK:
         jobs = [dict(j) for j in installer.JOBS.values()]
     return jsonify({
@@ -4004,6 +4005,7 @@ def get_installer_status():
         'comfyui': installer.detect_comfyui(comfy_dir),
         'lmstudio': installer.detect_lmstudio(),
         'openviking': installer.detect_openviking(),
+        'vcc': installer.detect_vcc(vcc_profile),
         'jobs': jobs,
     })
 
@@ -4076,6 +4078,27 @@ def install_aider_cli():
     if err:
         return jsonify({'success': False, 'message': err}), 400
     return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
+
+@app.route('/api/installer/vcc', methods=['POST'])
+def install_vcc():
+    """Start a Hermes-VCC install job. Body: {profile?} — installs the
+    hermes-vcc-engine plugin and sets context.engine=vcc on that profile."""
+    body = request.get_json(silent=True) or {}
+    job_id, err = installer.start_job('vcc', body)
+    if err:
+        return jsonify({'success': False, 'message': err}), 400
+    return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
+
+
+@app.route('/api/installer/vcc/engine', methods=['POST'])
+def set_vcc_engine_endpoint():
+    """Switch a profile's compaction engine. Body: {engine: 'vcc'|'compressor', profile?}."""
+    body = request.get_json(silent=True) or {}
+    engine, err = installer.set_vcc_engine(body.get('engine'), body.get('profile') or '')
+    if err:
+        return jsonify({'success': False, 'message': err}), 400
+    return jsonify({'success': True, 'engine': engine})
+
 
 @app.route('/api/model-tools/<tool>/connect', methods=['POST'])
 def connect_model_tool(tool):
