@@ -418,6 +418,11 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
           </span>
         </div>
         <div className="flex items-center gap-2 mt-1.5">
+          <span className="text-muted-foreground">{t('tc.sessionCost')}</span>
+          <span className="font-mono text-foreground">
+            {sessionCost !== null ? `${currencySymbol(currency)}${sessionCost.toFixed(sessionCost < 1 ? 4 : 2)}` : '—'}
+          </span>
+          <span className="text-muted-foreground text-[10px]">{t('tc.powerNote')}</span>
           <span className="ml-auto flex items-center gap-1.5">
             <span className="text-muted-foreground">{t('tc.currency')}</span>
             <select
@@ -430,13 +435,6 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
               ))}
             </select>
           </span>
-        </div>
-        <div className="flex items-center gap-2 mt-1.5">
-          <span className="text-muted-foreground">{t('tc.sessionCost')}</span>
-          <span className="font-mono text-foreground">
-            {sessionCost !== null ? `${currencySymbol(currency)}${sessionCost.toFixed(sessionCost < 1 ? 4 : 2)}` : '—'}
-          </span>
-          <span className="text-muted-foreground text-[10px]">{t('tc.powerNote')}</span>
         </div>
       </div>
     </div>
