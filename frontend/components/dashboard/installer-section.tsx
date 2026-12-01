@@ -1899,17 +1899,20 @@ export function InstallerSection() {
             </div>
             <CollapsibleCard
               icon={<Bot className="h-4 w-4 text-primary" />}
-              title={<span className="flex items-center gap-2">{t('inst.qwenToolsTitle')}<Badge variant="outline" className="border-amber-500/30 bg-amber-500/15 text-amber-600 dark:text-amber-400">{t('inst.experimental')}</Badge></span>}
+              title={t('inst.qwenToolsTitle')}
               headerRight={siteLink('https://github.com/QwenLM/Qwen-Agent')}
               statusBadges={
-                qwenToolsStatus?.installed ? (
-                  <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                    <CheckCircle2 className="mr-1 h-3 w-3" />
-                    {t('inst.installed')}
-                  </Badge>
-                ) : (
-                  <Badge variant="outline">{t('inst.notInstalled')}</Badge>
-                )
+                <span className="flex items-center gap-1.5">
+                  <Badge variant="outline" className="border-amber-500/30 bg-amber-500/15 text-amber-600 dark:text-amber-400">{t('inst.experimental')}</Badge>
+                  {qwenToolsStatus?.installed ? (
+                    <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                      <CheckCircle2 className="mr-1 h-3 w-3" />
+                      {t('inst.installed')}
+                    </Badge>
+                  ) : (
+                    <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+                  )}
+                </span>
               }
               expanded={expanded.has('qwen')}
               onToggle={() => toggleCard('qwen')}
@@ -1963,17 +1966,20 @@ export function InstallerSection() {
             </CollapsibleCard>
             <CollapsibleCard
               icon={<Bot className="h-4 w-4 text-primary" />}
-              title={<span className="flex items-center gap-2">{t('inst.codexTitle')}<Badge variant="outline" className="border-amber-500/30 bg-amber-500/15 text-amber-600 dark:text-amber-400">{t('inst.experimental')}</Badge></span>}
+              title={t('inst.codexTitle')}
               headerRight={siteLink('https://github.com/openai/codex')}
               statusBadges={
-                codexStatus?.installed ? (
-                  <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                    <CheckCircle2 className="mr-1 h-3 w-3" />
-                    {t('inst.installed')}{codexStatus.version ? ` ${codexStatus.version}` : ''}
-                  </Badge>
-                ) : (
-                  <Badge variant="outline">{t('inst.notInstalled')}</Badge>
-                )
+                <span className="flex items-center gap-1.5">
+                  <Badge variant="outline" className="border-amber-500/30 bg-amber-500/15 text-amber-600 dark:text-amber-400">{t('inst.experimental')}</Badge>
+                  {codexStatus?.installed ? (
+                    <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                      <CheckCircle2 className="mr-1 h-3 w-3" />
+                      {t('inst.installed')}{codexStatus.version ? ` ${codexStatus.version}` : ''}
+                    </Badge>
+                  ) : (
+                    <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+                  )}
+                </span>
               }
               expanded={expanded.has('codex')}
               onToggle={() => toggleCard('codex')}
@@ -2001,17 +2007,20 @@ export function InstallerSection() {
             </CollapsibleCard>
             <CollapsibleCard
               icon={<Sparkles className="h-4 w-4 text-primary" />}
-              title={<span className="flex items-center gap-2">{t('inst.aiderTitle')}<Badge variant="outline" className="border-amber-500/30 bg-amber-500/15 text-amber-600 dark:text-amber-400">{t('inst.experimental')}</Badge></span>}
+              title={t('inst.aiderTitle')}
               headerRight={siteLink('https://github.com/Aider-AI/aider')}
               statusBadges={
-                aiderStatus?.installed ? (
-                  <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                    <CheckCircle2 className="mr-1 h-3 w-3" />
-                    {t('inst.installed')}{aiderStatus.version ? ` ${aiderStatus.version}` : ''}
-                  </Badge>
-                ) : (
-                  <Badge variant="outline">{t('inst.notInstalled')}</Badge>
-                )
+                <span className="flex items-center gap-1.5">
+                  <Badge variant="outline" className="border-amber-500/30 bg-amber-500/15 text-amber-600 dark:text-amber-400">{t('inst.experimental')}</Badge>
+                  {aiderStatus?.installed ? (
+                    <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                      <CheckCircle2 className="mr-1 h-3 w-3" />
+                      {t('inst.installed')}{aiderStatus.version ? ` ${aiderStatus.version}` : ''}
+                    </Badge>
+                  ) : (
+                    <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+                  )}
+                </span>
               }
               expanded={expanded.has('aider')}
               onToggle={() => toggleCard('aider')}
