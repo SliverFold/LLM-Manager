@@ -120,59 +120,75 @@ export function TotalsCard() {
       </div>
 
       <div className="grid grid-cols-2 gap-x-4 gap-y-2 mt-3 text-xs">
-        <div className="flex items-baseline justify-between gap-2">
-          <span className="text-muted-foreground">{t('tot.input')}</span>
-          <span
-            className="font-mono text-foreground"
-            title={(data.input_tokens ?? 0).toLocaleString()}
-          >
-            {fmtTokens(data.input_tokens ?? 0)}
-          </span>
+        <div className="flex flex-col gap-1">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-muted-foreground">{t('tot.input')}</span>
+            <span
+              className="font-mono text-foreground"
+              title={(data.input_tokens ?? 0).toLocaleString()}
+            >
+              {fmtTokens(data.input_tokens ?? 0)}
+            </span>
+          </div>
+          <div className="flex items-baseline justify-between gap-2 pl-3">
+            <span className="text-muted-foreground">
+              <span className="mr-1.5 text-muted-foreground/40">•</span>
+              {t('tot.avgPerDay')}
+            </span>
+            <span
+              className="font-mono text-foreground"
+              title={(data.avg_input_per_day ?? 0).toLocaleString()}
+            >
+              {fmtTokens(data.avg_input_per_day ?? 0)}
+            </span>
+          </div>
+          <div className="flex items-baseline justify-between gap-2 pl-3">
+            <span className="text-muted-foreground">
+              <span className="mr-1.5 text-muted-foreground/40">•</span>
+              {t('tot.avgPerWeek')}
+            </span>
+            <span
+              className="font-mono text-foreground"
+              title={(data.avg_input_per_week ?? 0).toLocaleString()}
+            >
+              {fmtTokens(data.avg_input_per_week ?? 0)}
+            </span>
+          </div>
         </div>
-        <div className="flex items-baseline justify-between gap-2">
-          <span className="text-muted-foreground">{t('tot.output')}</span>
-          <span
-            className="font-mono text-foreground"
-            title={(data.output_tokens ?? 0).toLocaleString()}
-          >
-            {fmtTokens(data.output_tokens ?? 0)}
-          </span>
-        </div>
-        <div className="flex items-baseline justify-between gap-2">
-          <span className="text-muted-foreground">{t('tot.perDayIn')}</span>
-          <span
-            className="font-mono text-foreground"
-            title={(data.avg_input_per_day ?? 0).toLocaleString()}
-          >
-            {fmtTokens(data.avg_input_per_day ?? 0)}
-          </span>
-        </div>
-        <div className="flex items-baseline justify-between gap-2">
-          <span className="text-muted-foreground">{t('tot.perDayOut')}</span>
-          <span
-            className="font-mono text-foreground"
-            title={(data.avg_output_per_day ?? 0).toLocaleString()}
-          >
-            {fmtTokens(data.avg_output_per_day ?? 0)}
-          </span>
-        </div>
-        <div className="flex items-baseline justify-between gap-2">
-          <span className="text-muted-foreground">{t('tot.perWeekIn')}</span>
-          <span
-            className="font-mono text-foreground"
-            title={(data.avg_input_per_week ?? 0).toLocaleString()}
-          >
-            {fmtTokens(data.avg_input_per_week ?? 0)}
-          </span>
-        </div>
-        <div className="flex items-baseline justify-between gap-2">
-          <span className="text-muted-foreground">{t('tot.perWeekOut')}</span>
-          <span
-            className="font-mono text-foreground"
-            title={(data.avg_output_per_week ?? 0).toLocaleString()}
-          >
-            {fmtTokens(data.avg_output_per_week ?? 0)}
-          </span>
+        <div className="flex flex-col gap-1">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-muted-foreground">{t('tot.output')}</span>
+            <span
+              className="font-mono text-foreground"
+              title={(data.output_tokens ?? 0).toLocaleString()}
+            >
+              {fmtTokens(data.output_tokens ?? 0)}
+            </span>
+          </div>
+          <div className="flex items-baseline justify-between gap-2 pl-3">
+            <span className="text-muted-foreground">
+              <span className="mr-1.5 text-muted-foreground/40">•</span>
+              {t('tot.avgPerDay')}
+            </span>
+            <span
+              className="font-mono text-foreground"
+              title={(data.avg_output_per_day ?? 0).toLocaleString()}
+            >
+              {fmtTokens(data.avg_output_per_day ?? 0)}
+            </span>
+          </div>
+          <div className="flex items-baseline justify-between gap-2 pl-3">
+            <span className="text-muted-foreground">
+              <span className="mr-1.5 text-muted-foreground/40">•</span>
+              {t('tot.avgPerWeek')}
+            </span>
+            <span
+              className="font-mono text-foreground"
+              title={(data.avg_output_per_week ?? 0).toLocaleString()}
+            >
+              {fmtTokens(data.avg_output_per_week ?? 0)}
+            </span>
+          </div>
         </div>
       </div>
 
