@@ -22,6 +22,10 @@ DEFAULT_PLATFORM_CONFIG = {
     "gguf_dirs": ["~/models/gguf"],
     # Extra model dirs to scan (any loader)
     "extra_model_dirs": [],
+    # Dirs scanned for the Model Map only — model homes the manager doesn't
+    # serve itself (Strata, ComfyUI, Radiance, paiton caches, …). Never
+    # fed to the service picker.
+    "model_map_dirs": [],
     # Base for auto-assigned service ports
     "port_base": 8000,
     # Never assign these ports
@@ -158,6 +162,96 @@ def scan_gguf_dirs(cfg=None):
                 'size_gb': round(size / 1024 ** 3, 1),
                 'format': 'gguf',
                 'source': 'gguf_dir',
+            })
+    return models
+
+
+# Weight file extensions the model map recognizes.
+MODEL_MAP_WEIGHT_EXTS = ('.gguf', '.safetensors', '.bin', '.rad', '.pt', '.torch', '.onnx')
+# Trees that never hold weight files.
+MODEL_MAP_SKIP_DIRS = {
+    'node_modules', '.git', '__pycache__', 'venv', '.venv', 'site-packages',
+    '.npm', '.cache', 'lost+found',
+}
+# Basenames that carry no identity of their own — prefix with parent dir.
+_GENERIC_WEIGHT_PREFIXES = ('model', 'weights', 'pytorch_model', 'consolidated')
+
+
+def scan_model_map_dirs(cfg=None):
+    """Scan the configured model-map dirs for weight files of ANY format.
+
+    These dirs hold models the manager doesn't serve directly (Strata,
+    ComfyUI, Radiance, paiton caches) — results feed the Model Map only.
+    Multi-shard files (…00001-of-00002) are grouped into one model;
+    generic basenames (model.safetensors) get their parent dir as a name
+    prefix so several of them stay distinguishable.
+    """
+    cfg = cfg or load_platform_config()
+    models = []
+    seen_paths = set()
+    for root_base in cfg.get('model_map_dirs', []):
+        root = expand(root_base)
+        if not os.path.isdir(root):
+            continue
+        shards = {}
+        for dirpath, dirnames, filenames in os.walk(root, onerror=lambda e: None):
+            dirnames[:] = [d for d in dirnames if d not in MODEL_MAP_SKIP_DIRS]
+            for name in filenames:
+                ext = os.path.splitext(name)[1].lower()
+                if ext not in MODEL_MAP_WEIGHT_EXTS:
+                    continue
+                p = os.path.join(dirpath, name)
+                try:
+                    size = os.path.getsize(p)
+                except OSError:
+                    continue
+                stem = os.path.splitext(name)[0]
+                sm = re.search(r'^(.*?)-\d{4,5}-of-\d{4,5}$', stem)
+                lm = re.search(r'^(.*?)[-_]L?\d{2,5}$', stem)
+                if sm:
+                    key = (dirpath, sm.group(1))
+                    e = shards.setdefault(key, {'name': sm.group(1), 'size': 0, 'path': p, 'dir': dirpath, 'kind': 'shard'})
+                    e['size'] += size
+                    continue
+                if lm:
+                    # per-layer files (w3rot-L00…L63) — group when siblings
+                    # share the same stem in the same dir
+                    key = (dirpath, lm.group(1), ext)
+                    e = shards.setdefault(key, {'name': lm.group(1), 'size': 0, 'path': p, 'dir': dirpath, 'kind': 'layer'})
+                    e['size'] += size
+                    continue
+                if p in seen_paths:
+                    continue
+                seen_paths.add(p)
+                base_name = stem.lower()
+                generic = base_name.startswith(_GENERIC_WEIGHT_PREFIXES)
+                parent = os.path.basename(dirpath)
+                display = (f'{parent}/{name}' if (generic and parent) else name)
+                models.append({
+                    'name': display,
+                    'path': p,
+                    'size_gb': round(size / 1024 ** 3, 2),
+                    'format': ext.lstrip('.'),
+                    'source': 'map_dir',
+                    'loaders': [],
+                })
+        for e in shards.values():
+            ext = os.path.splitext(e['path'])[1]
+            stem = e['name']
+            parent = os.path.basename(e['dir'])
+            if e.get('kind') == 'layer':
+                # per-layer group: the parent dir IS the model identity
+                display = parent or f'{stem}{ext}'
+            else:
+                generic = stem.lower().startswith(_GENERIC_WEIGHT_PREFIXES)
+                display = f'{parent}/{stem}{ext}' if (generic and parent) else f'{stem}{ext}'
+            models.append({
+                'name': display,
+                'path': e['path'],
+                'size_gb': round(e['size'] / 1024 ** 3, 2),
+                'format': ext.lstrip('.'),
+                'source': 'map_dir',
+                'loaders': [],
             })
     return models
 

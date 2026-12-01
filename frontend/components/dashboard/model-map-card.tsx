@@ -1,0 +1,352 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle, ChevronDown, FolderSearch, RefreshCw, ScanSearch,
+} from 'lucide-react';
+import { getApiUrl } from '@/lib/api-config';
+import { useLang } from '@/lib/i18n';
+import { getSettings, saveSettings } from '@/lib/dashboard-settings';
+
+interface MapModel {
+  name: string;
+  path?: string | null;
+  size_gb?: number;
+  format?: string;
+  source?: string;
+  loader?: string;
+  from_service?: string;
+}
+
+interface RogueFile {
+  path: string;
+  size_gb: number;
+  format: string;
+}
+
+interface ScanState {
+  running?: boolean;
+  checked?: number;
+  elapsed_s?: number | null;
+  finished_at?: string | null;
+  rogue?: RogueFile[];
+  last_error?: string | null;
+}
+
+interface MapLocation {
+  path: string;
+  models: MapModel[];
+  count: number;
+  total_gb: number;
+}
+
+interface MapResponse {
+  locations: MapLocation[];
+  store: MapModel[];
+  total_models: number;
+  total_gb: number;
+}
+
+interface Group {
+  key: string;
+  label: string;
+  models: MapModel[];
+  totalGb: number;
+}
+
+// localStorage mirror of the expanded-sections state (fast initial value).
+const MAP_EXP_KEY = 'llm-manager.model-map.expanded';
+
+export function ModelMapCard() {
+  const { t } = useLang();
+  const [map, setMap] = useState<MapResponse | null>(null);
+  const [scan, setScan] = useState<ScanState | null>(null);
+  // Location sections default collapsed; which ones are open is remembered —
+  // localStorage for an instant restore, the settings store as the durable
+  // source of truth (some browser setups wipe localStorage on launch).
+  const [expanded, setExpanded] = useState<Record<string, boolean>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(MAP_EXP_KEY) || '{}');
+    } catch {
+      return {};
+    }
+  });
+  // Once the user toggles, late-arriving server state must not clobber it.
+  const touched = useRef(false);
+  useEffect(() => {
+    let cancelled = false;
+    getSettings()
+      .then((s) => {
+        if (cancelled || touched.current) return;
+        setExpanded(
+          Object.fromEntries((s?.model_map_expanded || []).map((k) => [k, true]))
+        );
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+  useEffect(() => {
+    if (!touched.current) return;
+    try {
+      localStorage.setItem(MAP_EXP_KEY, JSON.stringify(expanded));
+    } catch { /* private mode */ }
+    saveSettings({
+      model_map_expanded: Object.keys(expanded).filter((k) => expanded[k]),
+    }).catch(() => {});
+  }, [expanded]);
+  const toggleSection = (key: string) => {
+    touched.current = true;
+    setExpanded((e) => ({ ...e, [key]: !e[key] }));
+  };
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch(getApiUrl('/api/models/map'));
+      const d = await res.json();
+      setMap(d && Array.isArray(d.locations) ? d : null);
+    } catch {
+      /* backend restarting */
+    }
+  }, []);
+
+  const loadScan = useCallback(async () => {
+    try {
+      const res = await fetch(getApiUrl('/api/models/scan'));
+      setScan(await res.json());
+    } catch {
+      /* backend restarting */
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+    loadScan();
+  }, [load, loadScan]);
+
+  // Poll while a scan is running.
+  useEffect(() => {
+    if (!scan?.running) return;
+    const id = setInterval(loadScan, 2000);
+    return () => clearInterval(id);
+  }, [scan?.running, loadScan]);
+
+  const startScan = async () => {
+    try {
+      await fetch(getApiUrl('/api/models/scan'), { method: 'POST' });
+      await loadScan();
+    } catch { /* ignore */ }
+  };
+
+  // The backend groups by top-level drive location (per-repo folders
+  // roll up into their parent); we only add the store bucket.
+  const { groups, totalModels, totalGb } = useMemo(() => {
+    if (!map) return { groups: [] as Group[], totalModels: 0, totalGb: 0 };
+    const gs: Group[] = map.locations.map((l) => ({
+      key: l.path,
+      label: l.path,
+      models: l.models,
+      totalGb: l.total_gb,
+    }));
+    if (map.store.length > 0) {
+      const storeGb = map.store.reduce((sum, m) => sum + (m.size_gb || 0), 0);
+      gs.push({
+        key: 'store',
+        label: t('map.store'),
+        models: map.store,
+        totalGb: storeGb,
+      });
+    }
+    return { groups: gs, totalModels: map.total_models, totalGb: map.total_gb };
+  }, [map, t]);
+
+  const maxGb = Math.max(...groups.map((g) => g.totalGb), 0.001);
+  const rogue = scan?.rogue || [];
+  const rogueTotalGb = rogue.reduce((s, f) => s + (f.size_gb || 0), 0);
+  // Path relative to the location root (full path as fallback).
+  const relPath = (p: string, root: string) =>
+    p.startsWith(root + '/') ? p.slice(root.length + 1) : p;
+
+  return (
+    <div className="bg-card border border-border rounded-xl p-4 space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <FolderSearch size={15} className="text-muted-foreground shrink-0" />
+          <span className="font-medium text-sm">{t('map.title')}</span>
+          {map && (
+            <span className="text-xs text-muted-foreground">
+              {t('map.summary', { n: totalModels, gb: totalGb.toFixed(1) })}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            onClick={startScan}
+            disabled={scan?.running}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed transition-opacity"
+          >
+            <ScanSearch size={13} className={scan?.running ? 'animate-pulse' : ''} />
+            {scan?.running
+              ? t('map.scanning', { n: scan.checked || 0 })
+              : t('map.scan')}
+          </button>
+          <button
+            onClick={load}
+            title={t('map.refresh')}
+            className="p-1.5 rounded-md hover:bg-muted transition-colors"
+          >
+            <RefreshCw size={13} className="text-muted-foreground" />
+          </button>
+        </div>
+      </div>
+
+      {map === null ? (
+        <div className="text-xs text-muted-foreground py-2">…</div>
+      ) : totalModels === 0 ? (
+        <div className="text-xs text-muted-foreground py-2">{t('map.noModels')}</div>
+      ) : (
+        <>
+          {/* Size chart — one bar per location */}
+          <div className="space-y-1.5">
+            {groups.map((g) => (
+              <div key={g.key} className="flex items-center gap-2 text-xs">
+                <span
+                  className="w-56 shrink-0 truncate text-muted-foreground"
+                  title={g.label}
+                >
+                  {g.label}
+                </span>
+                <div className="flex-1 h-2 bg-muted rounded overflow-hidden">
+                  <div
+                    className="h-full bg-primary/60 rounded"
+                    style={{ width: `${Math.max((g.totalGb / maxGb) * 100, 1.5)}%` }}
+                  />
+                </div>
+                <span className="w-28 shrink-0 text-right tabular-nums">
+                  {g.models.length}
+                  <span className="text-muted-foreground">
+                    {' · '}{g.totalGb.toFixed(1)} GB
+                  </span>
+                </span>
+              </div>
+            ))}
+          </div>
+
+          {/* Per-location model lists */}
+          <div className="space-y-1">
+            {groups.map((g) => (
+              <div key={g.key} className="rounded-md border border-border/60">
+                <button
+                  onClick={() => toggleSection(g.key)}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 text-xs hover:bg-muted/50 transition-colors"
+                >
+                  <ChevronDown
+                    size={12}
+                    className={`text-muted-foreground transition-transform ${
+                      expanded[g.key] ? '' : '-rotate-90'
+                    }`}
+                  />
+                  <span className="truncate flex-1 text-left" title={g.label}>
+                    {g.label}
+                  </span>
+                  <span className="text-muted-foreground shrink-0">
+                    {t('map.modelsN', { n: g.models.length })}
+                    {' · '}{g.totalGb.toFixed(1)} GB
+                  </span>
+                </button>
+                {expanded[g.key] && (
+                  <div className="px-2.5 pb-2 space-y-0.5">
+                    {g.models.map((m) => (
+                      <div
+                        key={`${m.name}|${m.path || ''}`}
+                        className="py-0.5"
+                      >
+                        <div className="flex items-center gap-2 text-xs">
+                          <span
+                            className="flex-1 truncate"
+                            title={m.name}
+                          >
+                            {m.name}
+                          </span>
+                          {m.from_service && (
+                            <span className="px-1.5 py-px rounded-full bg-primary/15 text-primary text-[10px] shrink-0">
+                              {t('map.usedBy', { name: m.from_service })}
+                            </span>
+                          )}
+                          {m.format && (
+                            <span className="text-[10px] text-muted-foreground w-20 text-right shrink-0 uppercase">
+                              {m.format}
+                            </span>
+                          )}
+                          <span className="w-16 text-right tabular-nums shrink-0">
+                            {(m.size_gb || 0).toFixed(1)} GB
+                          </span>
+                        </div>
+                        {m.path && (
+                          <div
+                            className="pl-0.5 text-[10px] leading-tight text-muted-foreground/70 truncate"
+                            title={m.path}
+                          >
+                            {relPath(m.path, g.label)}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      {/* Rogue models from the system scan */}
+      {scan?.running ? (
+        <div className="text-xs text-muted-foreground flex items-center gap-2 pt-1">
+          <ScanSearch size={13} className="animate-pulse" />
+          {t('map.scanning', { n: scan.checked || 0 })}
+          {scan.elapsed_s != null && ` · ${Math.floor(scan.elapsed_s / 60)}m ${scan.elapsed_s % 60}s`}
+        </div>
+      ) : rogue.length > 0 ? (
+        <div className="rounded-md border border-amber-500/40 bg-amber-500/5">
+          <div className="flex items-center gap-2 px-2.5 py-1.5 text-xs">
+            <AlertTriangle size={13} className="text-amber-500" />
+            <span className="font-medium text-amber-600 dark:text-amber-400">
+              {t('map.rogue', { n: rogue.length })}
+            </span>
+            <span className="text-muted-foreground flex-1 truncate">
+              {t('map.rogueHint')}
+            </span>
+            <span className="tabular-nums shrink-0">
+              {rogueTotalGb.toFixed(1)} GB
+            </span>
+          </div>
+          <div className="px-2.5 pb-2 space-y-0.5 max-h-40 overflow-y-auto">
+            {[...rogue]
+              .sort((a, b) => b.size_gb - a.size_gb)
+              .map((f) => (
+                <div key={f.path} className="flex items-center gap-2 text-xs py-0.5">
+                  <span className="flex-1 truncate text-muted-foreground" title={f.path}>
+                    {f.path}
+                  </span>
+                  <span className="text-[10px] text-muted-foreground w-20 text-right shrink-0 uppercase">
+                    {f.format}
+                  </span>
+                  <span className="w-16 text-right tabular-nums shrink-0">
+                    {f.size_gb.toFixed(1)} GB
+                  </span>
+                </div>
+              ))}
+          </div>
+        </div>
+      ) : scan?.finished_at ? (
+        <div className="text-xs text-muted-foreground pt-1 flex items-center gap-2">
+          <ScanSearch size={13} />
+          {t('map.noRogue')}
+          <span className="opacity-60">
+            {t('map.lastScan', { when: scan.finished_at })}
+          </span>
+        </div>
+      ) : null}
+    </div>
+  );
+}

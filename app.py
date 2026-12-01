@@ -3546,7 +3546,8 @@ def get_settings():
 @app.route('/api/settings', methods=['POST'])
 def update_settings():
     """Merge known dashboard settings (welcome_shown: bool, cost_per_kwh:
-    float). Unknown keys are ignored so future keys never 400 old builds."""
+    float, currency: str, model_map_expanded: [str]). Unknown keys are
+    ignored so future keys never 400 old builds."""
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({'success': False, 'error': 'invalid JSON body'}), 400
@@ -3568,6 +3569,12 @@ def update_settings():
             if isinstance(c, str) and c in ('USD', 'CNY', 'EUR', 'JPY', 'KRW', 'RUB',
                                             'BRL', 'MXN', 'GBP', 'CAD', 'AUD'):
                 settings['currency'] = c
+        if 'model_map_expanded' in data:
+            # Location keys the user expanded in the Model Map — a list of
+            # strings; anything else is ignored.
+            v = data['model_map_expanded']
+            if isinstance(v, list) and all(isinstance(k, str) for k in v):
+                settings['model_map_expanded'] = v
         try:
             _save_settings(settings)
         except Exception as e:
@@ -3767,8 +3774,7 @@ def get_loaders():
         }
     return jsonify(out)
 
-@app.route('/api/models')
-def get_models():
+def _collect_all_models():
     """All models across all loaders, tagged with source + format.
 
     Uses the unified scan_all_model_dirs() (filesystem scan of all known
@@ -3833,7 +3839,250 @@ def get_models():
             'from_service': key,
         })
 
-    return jsonify(models)
+    return models
+
+
+@app.route('/api/models')
+def get_models():
+    """Flat list of all detected models (see _collect_all_models)."""
+    return jsonify(_collect_all_models())
+
+
+@app.route('/api/models/map')
+def models_map():
+    """Model Map: detected models grouped by top-level drive location.
+
+    Each model's path is collapsed to its nearest model root (HF cache,
+    LM Studio models dir, configured GGUF/extra dirs, a service's model
+    dir) so per-repo folders roll up into their parent location. Models
+    without a path (store-managed, catalog) go to 'store'.
+    """
+    from loaders.base import load_platform_config, expand
+    cfg = load_platform_config()
+    roots = []
+
+    def _add_root(base):
+        try:
+            p = os.path.realpath(expand(base))
+        except (OSError, RuntimeError, TypeError):
+            return
+        if os.path.isdir(p) and p not in roots:
+            roots.append(p)
+
+    for base in [cfg.get('hf_cache', '~/.cache/huggingface'),
+                 '~/.lmstudio/models', '~/.ollama/models'] + \
+                list(cfg.get('gguf_dirs', [])) + list(cfg.get('extra_model_dirs', [])) + \
+                list(cfg.get('model_map_dirs', [])):
+        _add_root(base)
+    try:
+        for svc in load_services_config():
+            p = svc.get('model_path')
+            if p:
+                _add_root(os.path.dirname(expand(p)))
+    except Exception:
+        pass
+    roots.sort(key=len, reverse=True)  # deepest first
+
+    # Dedupe by (name, path), merging size + from_service across entries.
+    dedup = {}
+    order = []
+    for m in _collect_all_models():
+        key = (m['name'], m.get('path') or '')
+        if key not in dedup:
+            dedup[key] = dict(m)
+            order.append(key)
+        else:
+            e = dedup[key]
+            if m.get('from_service') and not e.get('from_service'):
+                e['from_service'] = m['from_service']
+            if e.get('size_gb') is None and m.get('size_gb') is not None:
+                e['size_gb'] = m['size_gb']
+
+    # Fill missing sizes (service entries carry none) — a single file or a
+    # directory of weight files.
+    for m in dedup.values():
+        if m.get('size_gb'):
+            continue
+        p = m.get('path')
+        if not p:
+            continue
+        try:
+            if os.path.isfile(p):
+                m['size_gb'] = round(os.path.getsize(p) / 1024 ** 3, 1)
+            elif os.path.isdir(p):
+                tot = 0
+                for dirpath, _dirnames, filenames in os.walk(p):
+                    for f in filenames:
+                        if f.endswith(MODEL_SCAN_SUFFIXES):
+                            try:
+                                tot += os.path.getsize(os.path.join(dirpath, f))
+                            except OSError:
+                                pass
+                m['size_gb'] = round(tot / 1024 ** 3, 1)
+        except OSError:
+            pass
+
+    # Merge in the model-map dirs (Strata, ComfyUI, Radiance, paiton
+    # caches) — models that live on this drive but that the manager
+    # doesn't serve itself.
+    from loaders.base import scan_model_map_dirs
+    have_paths = {m.get('path') for m in dedup.values() if m.get('path')}
+    for m in scan_model_map_dirs(cfg):
+        if m['path'] in have_paths:
+            continue
+        dedup[(m['name'], m['path'])] = m
+        order.append((m['name'], m['path']))
+        have_paths.add(m['path'])
+
+    # Resolve store-managed and service references (no direct path) to the
+    # physical files they point at, so every entry shows a real location.
+    def _toks(name):
+        parts = [x for x in re.split(r'[^a-z0-9]+', name.lower()) if x]
+        t = set(parts)
+        merged = set()
+        for i in range(len(parts) - 1):
+            # dotted-number merges: qwen3.8 → also qwen38 (paiton dir names)
+            if re.match(r'^[a-z]+[0-9]+$', parts[i]) and re.match(r'^[0-9]{1,2}b?$', parts[i + 1]):
+                merged.add(parts[i] + parts[i + 1])
+        return t | merged
+
+    def _quants(t):
+        return {x for x in t if re.match(
+            r'^(iq[0-9]|q[0-9]|bf[0-9]|fp[0-9]|nvfp[0-9]|mxfp[0-9]|w[0-9])', x)}
+
+    def _collapsed(name):
+        return re.sub(r'[^a-z0-9]+', '', name.lower())
+
+    disk = [m for m in dedup.values()
+            if m.get('path') and (m.get('size_gb') or 0) > 0]
+    for m in dedup.values():
+        if m.get('path'):
+            continue
+        # service refs can say "LM Studio (<model>) (port N)" — the ref is
+        # what's inside the parens
+        mm = re.match(r'^LM Studio \((.+?)\)', m['name'])
+        ref = mm.group(1) if mm else m['name']
+        st_name = ref.split('/').pop()
+        # drop a trailing loader label ("… (Radiance)", "… (vLLM)")
+        sl = re.sub(r'\s*\([^()]*\)$', '', st_name).strip()
+        if len([x for x in re.split(r'[^a-z0-9]+', sl.lower()) if x]) >= 4:
+            st_name = sl
+        st_full = _toks(ref)  # keeps org prefix — better overlap scoring
+        is_svc = bool(m.get('from_service'))
+        cand = None
+        # A) exact / ends-with name match (LM Studio service models are
+        #    filenames; HF org/repo matches the scan name).
+        for d in disk:
+            if d.get('_claimed') and not is_svc:
+                continue
+            if d['name'].lower() == st_name.lower() or \
+               st_name.lower().endswith(d['name'].lower()):
+                cand = d
+                break
+        # B) token subset: store tokens ⊆ file tokens (org prefix dropped).
+        if cand is None:
+            st = _toks(st_name)
+            if st:
+                for d in disk:
+                    if (d.get('_claimed') and not is_svc) or re.search(r'mmproj|projector', d['name'], re.I):
+                        continue
+                    dt = _toks(os.path.basename(d['path']) + ' ' +
+                               os.path.basename(os.path.dirname(d['path'])))
+                    if st <= dt:
+                        cand = d
+                        break
+        # C) relaxed: ≥70% of store tokens overlap, and every quant token
+        #    of the reference must be in the file (no Q2→IQ3 mismatches).
+        #    Scores on the full ref (org prefix included) so org repos win
+        #    over same-size local files.
+        if cand is None:
+            st = st_full
+            if len(st) >= 4:
+                best, best_score = None, (0, 0.0)
+                for d in disk:
+                    if (d.get('_claimed') and not is_svc) or re.search(r'mmproj|projector', d['name'], re.I):
+                        continue
+                    dt = _toks(os.path.basename(d['path']) + ' ' +
+                               os.path.basename(os.path.dirname(d['path'])))
+                    overlap = len(st & dt)
+                    if overlap >= 0.7 * len(st) and overlap >= 3 and _quants(st) <= dt:
+                        score = (overlap, d.get('size_gb') or 0.0)
+                        if score > best_score:
+                            best, best_score = d, score
+                cand = best
+        # D) subsequence: collapsed file/parent name inside the store name
+        #    (paiton model-cache: qwen38-mxfp4 ⊂ "Qwen3.8 27B (MXFP4)").
+        if cand is None:
+            mc = _collapsed(m['name'])
+            for d in disk:
+                if d.get('_claimed') and not is_svc:
+                    continue
+                fc = _collapsed(os.path.basename(os.path.dirname(d['path'])))
+                if len(fc) >= 8:
+                    it = iter(mc)
+                    if all(c in it for c in fc):
+                        cand = d
+                        break
+        if cand is not None:
+            cand['_claimed'] = True
+            m['path'] = cand['path']
+            m['size_gb'] = cand['size_gb']
+            m['format'] = cand.get('format') or m.get('format')
+            m['name'] = cand['name']
+            if not m.get('from_service'):
+                m['from_service'] = cand.get('from_service')
+
+    # Only models that are actually installed (local weight size > 0), and
+    # one entry per physical file.
+    final = []
+    seen_k = set()
+    for key in order:
+        m = dedup[key]
+        if (m.get('size_gb') or 0) <= 0:
+            continue
+        k = m.get('path') or m['name'].lower()
+        if k in seen_k:
+            for fm in final:
+                if (fm.get('path') or fm['name'].lower()) == k:
+                    if m.get('from_service') and not fm.get('from_service'):
+                        fm['from_service'] = m['from_service']
+                    break
+            continue
+        seen_k.add(k)
+        final.append(dict(m))
+
+    loc_map = {}
+    store = []
+    for m in final:
+        p = m.get('path')
+        if not p:
+            store.append(m)
+            continue
+        try:
+            rp = os.path.realpath(os.path.dirname(p))
+        except (OSError, RuntimeError):
+            rp = os.path.dirname(p)
+        label = next((r for r in roots if rp == r or rp.startswith(r + os.sep)), rp)
+        g = loc_map.setdefault(label, {'path': label, 'models': [], 'total_gb': 0.0})
+        g['models'].append(m)
+        g['total_gb'] += m.get('size_gb') or 0.0
+
+    locations = []
+    for g in loc_map.values():
+        g['models'].sort(key=lambda m: (m.get('size_gb') or 0), reverse=True)
+        g['count'] = len(g['models'])
+        g['total_gb'] = round(g['total_gb'], 1)
+        locations.append(g)
+    locations.sort(key=lambda g: g['total_gb'], reverse=True)
+    total_models = len(final)
+    total_gb = round(sum((m.get('size_gb') or 0) for m in final), 1)
+    return jsonify({
+        'locations': locations,
+        'store': store,
+        'total_models': total_models,
+        'total_gb': total_gb,
+    })
+
 
 @app.route('/api/models/browse')
 def browse_models():
@@ -3867,6 +4116,165 @@ def browse_models():
         return jsonify({'success': False, 'message': str(e)}), 400
     parent = os.path.dirname(d) if d != os.path.expanduser('~') else None
     return jsonify({'success': True, 'dir': d, 'parent': parent, 'files': files, 'dirs': dirs})
+
+# ---------------------------------------------------------------------------
+# Model Map — rogue-model system scan.
+# Known model locations (already mapped by /api/models): hf_cache,
+# gguf_dirs + extra_model_dirs, ~/.lmstudio/models, ~/.ollama/models.
+# This walk covers the home dir + common data roots and reports weight
+# files found OUTSIDE the known locations — rogue downloads, leftovers,
+# models the automatic scan missed. Read-only: it never moves or deletes
+# anything, just tells you what's sitting where.
+MODEL_SCAN_LOCK = threading.Lock()
+MODEL_SCAN_STATE = {
+    'running': False,
+    'started_at': None,
+    'checked': 0,
+    'rogue': [],
+    'finished_at': None,
+    'last_error': None,
+}
+MODEL_SCAN_RESULTS_FILE = Path(__file__).parent / 'config' / 'model-scan.json'
+MODEL_SCAN_ROOTS = [str(Path.home()), '/data', '/mnt', '/media']
+# Junk trees that can never hold user models — pruned in place for speed.
+MODEL_SCAN_SKIP_DIRS = {
+    'node_modules', '.git', 'venv', '.venv', '__pycache__', 'site-packages',
+    '.npm', '.cargo', '.rustup', '.local', '.cache', '.npm-global',
+    '.hermes', '.config', '.vscode', '.idea', '.flatpak', '.snap',
+    'lost+found', '.docker',
+}
+MODEL_SCAN_SUFFIXES = ('.gguf', '.safetensors', '.bin', '.rad')
+
+
+def _model_scan_known_dirs():
+    """Directories whose contents are already mapped — not rogue.
+
+    Includes the platform-config locations AND every directory the unified
+    model scan detects (service model_paths, the paiton plugin's own model
+    dir, etc.) — if the manager already maps a model, it isn't rogue.
+    """
+    from loaders.base import load_platform_config, expand, scan_all_model_dirs
+    cfg = load_platform_config()
+    known = [
+        expand(cfg.get('hf_cache', '~/.cache/huggingface')),
+        expand('~/.lmstudio/models'),
+        expand('~/.ollama/models'),
+    ]
+    for base in cfg.get('gguf_dirs', []) + cfg.get('extra_model_dirs', []) + \
+                cfg.get('model_map_dirs', []):
+        known.append(expand(base))
+    try:
+        for m in scan_all_model_dirs(cfg):
+            if m.get('path'):
+                known.append(os.path.dirname(m['path']))
+    except Exception:
+        pass
+    try:
+        for svc in load_services_config():
+            p = svc.get('model_path')
+            if p:
+                known.append(os.path.dirname(expand(p)))
+    except Exception:
+        pass
+    return [os.path.realpath(k) for k in known if os.path.isdir(k)]
+
+
+def _model_scan_walk():
+    roots = [r for r in MODEL_SCAN_ROOTS if os.path.isdir(r)]
+    known = set(_model_scan_known_dirs())
+    found = []
+    with MODEL_SCAN_LOCK:
+        MODEL_SCAN_STATE['running'] = True
+        MODEL_SCAN_STATE['started_at'] = datetime.now().isoformat(timespec='seconds')
+        MODEL_SCAN_STATE['checked'] = 0
+        MODEL_SCAN_STATE['last_error'] = None
+    for root in roots:
+        for dirpath, dirnames, filenames in os.walk(root, onerror=lambda e: None):
+            keep = []
+            for d in dirnames:
+                p = os.path.join(dirpath, d)
+                try:
+                    rp = os.path.realpath(p)
+                except OSError:
+                    continue
+                if rp in known or d in MODEL_SCAN_SKIP_DIRS:
+                    continue
+                keep.append(d)
+            dirnames[:] = keep
+            for name in filenames:
+                if not name.endswith(MODEL_SCAN_SUFFIXES):
+                    continue
+                p = os.path.join(dirpath, name)
+                try:
+                    size = os.path.getsize(p)
+                except OSError:
+                    continue
+                with MODEL_SCAN_LOCK:
+                    MODEL_SCAN_STATE['checked'] += 1
+                found.append({
+                    'path': p,
+                    'size_gb': round(size / 1024 ** 3, 2),
+                    'format': name.rsplit('.', 1)[-1],
+                })
+    with MODEL_SCAN_LOCK:
+        MODEL_SCAN_STATE['running'] = False
+        MODEL_SCAN_STATE['finished_at'] = datetime.now().isoformat(timespec='seconds')
+        MODEL_SCAN_STATE['rogue'] = found
+    # Persist so a backend restart doesn't lose the last scan.
+    try:
+        with MODEL_SCAN_LOCK:
+            payload = {
+                'finished_at': MODEL_SCAN_STATE['finished_at'],
+                'checked': MODEL_SCAN_STATE['checked'],
+                'rogue': MODEL_SCAN_STATE['rogue'],
+            }
+        tmp = MODEL_SCAN_RESULTS_FILE.with_name('model-scan.json.tmp')
+        with open(tmp, 'w') as f:
+            json.dump(payload, f, indent=2)
+        os.replace(tmp, MODEL_SCAN_RESULTS_FILE)
+    except OSError:
+        pass
+
+
+def _load_model_scan_state():
+    try:
+        with open(MODEL_SCAN_RESULTS_FILE) as f:
+            d = json.load(f)
+        with MODEL_SCAN_LOCK:
+            MODEL_SCAN_STATE['rogue'] = d.get('rogue', [])
+            MODEL_SCAN_STATE['finished_at'] = d.get('finished_at')
+            MODEL_SCAN_STATE['checked'] = d.get('checked', 0)
+    except (OSError, json.JSONDecodeError):
+        pass
+
+
+_load_model_scan_state()
+
+
+@app.route('/api/models/scan', methods=['POST'])
+def start_model_scan():
+    """Kick off the rogue-model walk in a background thread (read-only)."""
+    with MODEL_SCAN_LOCK:
+        if MODEL_SCAN_STATE['running']:
+            return jsonify({'success': True, 'already_running': True})
+    threading.Thread(target=_model_scan_walk, daemon=True).start()
+    return jsonify({'success': True, 'started': True})
+
+
+@app.route('/api/models/scan')
+def model_scan_status():
+    """Scan progress + last results."""
+    with MODEL_SCAN_LOCK:
+        st = dict(MODEL_SCAN_STATE)
+        if st['running'] and st.get('started_at'):
+            try:
+                st['elapsed_s'] = round(time.time() - datetime.fromisoformat(st['started_at']).timestamp())
+            except ValueError:
+                st['elapsed_s'] = None
+        else:
+            st['elapsed_s'] = None
+    return jsonify(st)
+
 
 @app.route('/api/services/generate', methods=['POST'])
 def generate_service():

@@ -10,16 +10,96 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Loader2, Plus } from 'lucide-react';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useLoaders, useModels } from '@/hooks/use-dashboard-data';
 import { toast } from 'sonner';
 import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
+import type { ModelInfo } from '@/lib/types';
 
 interface AddServiceDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onGenerated: (key: string) => void;
+}
+
+const normTokens = (s: string): Set<string> =>
+  new Set(s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
+
+// The same model can arrive several ways: a disk-scan entry (name =
+// filename, carries path + size), a store entry (lms ls / ollama list —
+// the name the loader actually loads, no path), and a "(Loader)"-suffixed
+// entry while it is being served. Collapse each model to ONE option:
+// keep the store name (loadable) + disk size/path, mark in-use models.
+function dedupeModelOptions(ms: ModelInfo[], t: (k: string) => string): ModelInfo[] {
+  const out: ModelInfo[] = [];
+  const byBase = new Map<string, ModelInfo>();
+  for (const m of ms) {
+    if (m.source === 'service') continue;
+    const c = { ...m };
+    const b = m.name.toLowerCase();
+    if (!byBase.has(b)) byBase.set(b, c);
+    out.push(c);
+  }
+  // 1) Service entries: "X (Loader)" → mark the base entry as in use.
+  for (const m of ms) {
+    if (m.source !== 'service') continue;
+    const name = m.name;
+    if (name.endsWith(')')) {
+      const inner = name.slice(0, -1);
+      const i = inner.lastIndexOf(' (');
+      if (i > 0) {
+        const hit = byBase.get(inner.slice(0, i).toLowerCase());
+        if (hit) {
+          hit.detail = [hit.detail, t('asd.inUse')].filter(Boolean).join(' · ');
+          continue;
+        }
+      }
+    }
+    out.push({ ...m });
+  }
+  // 2) Disk <-> store: merge on token subset, 1:1 greedy best-score first.
+  const disk = out.filter((m) => m.path && !/mmproj|projector/i.test(m.name));
+  const store = out.filter((m) => !m.path);
+  const pairs: { s: ModelInfo; d: ModelInfo; score: number }[] = [];
+  for (const s of store) {
+    // Drop any org prefix ("qwen/qwen3.5-9b@q4_k_m" → "qwen3.5-9b@q4_k_m")
+    // — the org isn't part of the filename the disk entry carries.
+    const st = normTokens(s.name.split('/').pop() || s.name);
+    if (st.size < 2) continue;
+    for (const d of disk) {
+      const dt = normTokens(d.name);
+      const overlap = [...st].filter((tk) => dt.has(tk)).length;
+      if (overlap === st.size) pairs.push({ s, d, score: overlap });
+    }
+  }
+  pairs.sort((a, b) => b.score - a.score || (b.d.size_gb || 0) - (a.d.size_gb || 0));
+  const usedS = new Set<ModelInfo>();
+  const usedD = new Set<ModelInfo>();
+  for (const p of pairs) {
+    if (usedS.has(p.s) || usedD.has(p.d)) continue;
+    usedS.add(p.s);
+    usedD.add(p.d);
+  }
+  const merged: ModelInfo[] = [];
+  for (const m of out) {
+    if (usedS.has(m)) {
+      const p = pairs.find((q) => q.s === m && usedD.has(q.d))!;
+      merged.push({ ...p.d, name: m.name, source: m.source, detail: m.detail || p.d.detail });
+    } else if (usedD.has(m)) {
+      continue; // collapsed into its store entry
+    } else {
+      merged.push(m);
+    }
+  }
+  // 3) Remaining exact-name duplicates (two sources, same name).
+  const seen = new Set<string>();
+  return merged.filter((m) => {
+    const k = m.name.toLowerCase();
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
 }
 
 // The dialog asks only for what the service card can't own: backend, model,
@@ -48,8 +128,17 @@ export function AddServiceDialog({ open, onOpenChange, onGenerated }: AddService
   const installedLoaders = loaders
     ? Object.entries(loaders).filter(([, l]) => l.installed)
     : [];
-  // models for the selected loader (only shown if the loader requires a model)
-  const loaderModels = (models || []).filter((m) => m.loader === loaderKey);
+  // Models for the selected loader (only shown if the loader requires a
+  // model), collapsed so each model appears once.
+  const loaderModels = useMemo(
+    () => dedupeModelOptions(
+      // Only what's actually installed — catalog entries with no local
+      // weight (0 GB) don't show.
+      (models || []).filter((m) => m.loader === loaderKey && (m.size_gb || 0) > 0),
+      t,
+    ),
+    [models, loaderKey, t],
+  );
 
   // When the loader changes, pin the port for fixed-port loaders (ollama, LM Studio)
   useEffect(() => {

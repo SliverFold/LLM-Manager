@@ -13,6 +13,7 @@ import { ThemeToggle } from '@/components/dashboard/theme-toggle';
 import { UpdaterButton } from '@/components/dashboard/updater-button';
 import { WelcomeDialog } from '@/components/dashboard/welcome-dialog';
 import { InstallerSection } from '@/components/dashboard/installer-section';
+import { ModelMapCard } from '@/components/dashboard/model-map-card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
 import { Toaster } from '@/components/ui/sonner';
@@ -269,6 +270,8 @@ export default function DashboardPage() {
           </section>
 
           <InstallerSection activeServiceKey={effectiveKey} />
+
+          <ModelMapCard />
         </div>
       </main>
 

@@ -12,5 +12,13 @@
         45987,
         8188
     ],
-    "generated_scripts_dir": "scripts/generated"
+    "generated_scripts_dir": "scripts/generated",
+    "model_map_dirs": [
+        "~/Documents/Strata",
+        "~/Desktop/AI/paiton-vllm-plugin/model-cache",
+        "~/radiance/models",
+        "~/ComfyUI-Shared/models",
+        "~/vllm-models",
+        "~/minecraft-bot/models"
+    ]
 }
