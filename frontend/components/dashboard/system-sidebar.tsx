@@ -6,8 +6,10 @@ import { getApiUrl } from '@/lib/api-config';
 import { SystemStats } from './system-stats';
 import { GPUSidebar } from './gpu-sidebar';
 import { Separator } from '@/components/ui/separator';
-import { Activity, Server, ExternalLink, RefreshCw, MessageSquare } from 'lucide-react';
+import { Activity, Server, ExternalLink, RefreshCw, MessageSquare, Lightbulb } from 'lucide-react';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useLang } from '@/lib/i18n';
+import { GettingStartedContent } from './getting-started-card';
 
 interface SystemSidebarProps {
   systemInfo: SystemInfo | undefined;
@@ -32,6 +34,8 @@ const LOADER_LABELS: Record<string, string> = {
 
 export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services, pollSeconds, onPollSecondsChange }: SystemSidebarProps) {
   const { t } = useLang();
+  // Getting started: full-area pop-out (Dialog), not locked to the sidebar.
+  const [gsOpen, setGsOpen] = useState(false);
 
   // Open a model's chat in a Hermes Webapp tab (one-use launch ticket).
   // The backend resolves the service key to the right Hermes profile
@@ -120,21 +124,43 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
 
   return (
     <aside className="w-72 fixed left-0 top-0 bottom-0 bg-sidebar border-r border-sidebar-border px-6 pt-4 pb-6 flex flex-col z-30">
-      <div className="flex items-center gap-3 mb-4">
-        <div className="relative flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10">
-          <Server className="h-6 w-6 text-primary" />
-          <span className="absolute right-0 top-0 flex h-3 w-3">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-secondary opacity-75" />
-            <span className="relative inline-flex rounded-full h-3 w-3 bg-secondary" />
-          </span>
-        </div>
-        <div>
-          <h1 className="font-display font-bold text-lg leading-tight tracking-tight">
-            LLM
-            <span className="block text-muted-foreground text-xs font-normal">{t('app.titleBottom')}</span>
-          </h1>
+      <div className="mb-4">
+        <div className="flex items-center gap-3">
+          <div className="relative flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10">
+            <Server className="h-6 w-6 text-primary" />
+            <span className="absolute right-0 top-0 flex h-3 w-3">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-secondary opacity-75" />
+              <span className="relative inline-flex rounded-full h-3 w-3 bg-secondary" />
+            </span>
+          </div>
+          <div>
+            <h1 className="font-display font-bold text-lg leading-tight tracking-tight">
+              LLM
+              <span className="block text-muted-foreground text-xs font-normal">{t('app.titleBottom')}</span>
+            </h1>
+          </div>
+          <button
+            type="button"
+            onClick={() => setGsOpen(true)}
+            className="ml-auto flex h-7 items-center gap-1.5 rounded-md border border-border/60 bg-card/50 px-2 text-[10px] font-semibold text-muted-foreground transition-colors hover:border-border hover:text-foreground"
+          >
+            <Lightbulb className="h-3 w-3" />
+            Getting Started
+          </button>
         </div>
       </div>
+      {/* Getting started — full-area pop-out over the whole dashboard */}
+      <Dialog open={gsOpen} onOpenChange={setGsOpen}>
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Lightbulb className="h-4 w-4 text-primary" />
+              Getting started
+            </DialogTitle>
+          </DialogHeader>
+          <GettingStartedContent />
+        </DialogContent>
+      </Dialog>
 
       <Separator className="bg-sidebar-border mb-4" />
 
