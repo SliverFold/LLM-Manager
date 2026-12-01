@@ -1528,6 +1528,42 @@ def _port_in_use(port):
         s.close()
 
 
+def _clear_stale_container(service, port):
+    """Clear this service's own stale/exiting docker container if it exists,
+    and wait for the port to be released.
+
+    `docker stop --time 60` can take up to a minute to release the port, and
+    check_service_status (running-only `docker ps`) already reports the service
+    as "stopped" during that window — so a Stop→Start in that window hits the
+    _port_in_use 409 even though the start script's own `docker rm -f` would
+    have handled it. Only force-clears THIS service's named container, never
+    anything else. Returns True when the port is (now) free, False when some
+    other process is still holding it.
+    """
+    container = service.get('container_name')
+    if not container:
+        return False
+    try:
+        r = subprocess.run(
+            ['docker', 'inspect', container, '--format', '{{.State.Status}}'],
+            capture_output=True, text=True, timeout=10)
+    except Exception:
+        return False
+    if r.returncode != 0 or not (r.stdout or '').strip():
+        return False  # no such container — the port is held by something else
+    # Our own container exists (running/exiting/created) — force-clear it.
+    try:
+        subprocess.run(['docker', 'rm', '-f', container],
+                       capture_output=True, timeout=30)
+    except Exception:
+        pass
+    for _ in range(20):  # wait up to ~20s for the port to release
+        if not _port_in_use(port):
+            return True
+        time.sleep(1)
+    return not _port_in_use(port)
+
+
 @app.route('/api/service/<service_key>/start', methods=['POST'])
 def start_service(service_key):
     """Start a service (supports dynamic parameters)"""
@@ -1556,9 +1592,11 @@ def start_service(service_key):
     if not (1024 <= port <= 65535):
         return jsonify({'success': False, 'message': 'Port out of range (1024-65535)'}), 400
     # The Start button sends no overrides — the service starts exactly as the
-    # card saved it. Fail loudly (before touching the container) when the
-    # saved port is occupied: the fix is a free port, i.e. recreate the card.
-    if _port_in_use(port):
+    # card saved it. A still-exiting instance of this same service may hold the
+    # saved port (docker stop takes up to 60s) — clear the stale container and
+    # wait for the port. Fail loudly only when something ELSE occupies it:
+    # then the fix is a free port, i.e. recreate the card.
+    if _port_in_use(port) and not _clear_stale_container(service, port):
         return jsonify({'success': False, 'message': f'Port {port} is already in use — stop whatever holds it or recreate this service on a free port'}), 409
 
     tensor_parallel_size = int(data.get('tensorParallelSize', data.get('tensor_parallel_size', default_params.get('tensor_parallel_size', 1))))
@@ -1585,6 +1623,12 @@ def start_service(service_key):
     parallel_mode = str(data.get('parallelMode', data.get('parallel_mode', default_params.get('parallel_mode', 'tp'))))
     if parallel_mode not in {'tp', 'pp'}:
         return jsonify({'success': False, 'message': 'parallel_mode must be "tp" or "pp"'}), 400
+
+    # Debug aid: the exact card selection this start bakes into the script.
+    # (A "picked 2 cards but it loaded on one" report is otherwise untraceable
+    # — the generated yaml is overwritten by the next start.)
+    print(f'start {service_key}: loader={service.get("loader")} gpus={gpus} '
+          f'port={port} tp={default_params.get("tp") or tensor_parallel_size}', flush=True)
 
     save_as_default = data.get('saveAsDefault', False)
 

@@ -1,6 +1,11 @@
-flask>=3.0.0
-flask-cors>=4.0.0
-psutil>=5.9.0
+# Pinned to the last known-good set (2026-11-30): after a system Python
+# update on this rolling distro the venv went half-broken (model loading
+# failed until `pip install -r requirements.txt` was re-run). Loose >= pins
+# let a fresh install drift to whatever is newest; pin so a reinstall is
+# reproducible. Bump deliberately, then re-test the estimate + start paths.
+flask==3.1.3
+flask-cors==6.0.5
+psutil==7.2.2
 # GGUF header reader — used by the estimate endpoint to read RoPE scaling /
 # context-extension info from LM Studio / llama.cpp GGUF models (no config.json).
-gguf>=0.19.0
+gguf==0.19.0
