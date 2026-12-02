@@ -795,6 +795,36 @@ def estimate_max_context():
     else:
         cards = [int(gpu_index)]
     vram_gb_by_card = {g: _get_gpu_vram_gb(g) for g in cards}
+    # Free-VRAM cap: a NEW launch can only get what is free right now.
+    # Without this, a card still holding another model (radiance mid-
+    # teardown — Stop can lag a full minute — Strata, ComfyUI) budgets its
+    # FULL total, and the slider promises contexts the driver cannot
+    # allocate (segfault at load). Exception: the service being estimated
+    # is ITSELF running on the card — its own occupancy frees on the next
+    # restart, so it budgets against the full card. A probe failure (no
+    # free value for a card) keeps the total: don't lie in either
+    # direction.
+    try:
+        # get_gpu_info() reports memory_used / memory_total in MB (both
+        # vendor paths) — the free GB per card is (total - used) / 1024.
+        free_by_card = {
+            int(g['index']): max(0.0, (g.get('memory_total') or 0) - (g.get('memory_used') or 0)) / 1024
+            for g in (get_gpu_info() or [])
+        }
+    except Exception:
+        free_by_card = {}
+    running_gpus = set()
+    sk = data.get('service_key')
+    if sk and sk in SERVICES and free_by_card:
+        try:
+            if check_service_status(sk).get('status') == 'running':
+                running_gpus = {int(g) for g in ((SERVICES[sk].get('default_params') or {}).get('gpus') or [])}
+        except Exception:
+            running_gpus = set()
+    if free_by_card:
+        for g in cards:
+            if g in free_by_card and g not in running_gpus:
+                vram_gb_by_card[g] = min(vram_gb_by_card[g], free_by_card[g])
     total_vram_gb = sum(vram_gb_by_card.values())
 
     # 4b. Effective %VRAM / context / KV budget for the estimate. The
@@ -1699,6 +1729,22 @@ def _llama_cpp_context_guard(service, gpus, data):
     # budget is the sum of their VRAM (same model as the estimate endpoint:
     # total * util - model - overhead).
     total_gb = sum(_get_gpu_vram_gb(g) for g in gpus)
+    # Cap each card by what is ACTUALLY free right now: a card still holding
+    # another model (radiance mid-teardown — Stop can lag a full minute —
+    # ComfyUI, Strata) cannot hand the launch its full total, and the driver
+    # segfaults mid weight-copy when the copy outruns real VRAM. Budgeting
+    # the total green-lit exactly that crash, so the launch is rejected
+    # HERE with a fix-it message instead of dying inside the driver.
+    free_gb = {}
+    try:
+        # get_gpu_info() reports memory in MB (both vendor paths).
+        for g in (get_gpu_info() or []):
+            free_gb[int(g.get('index', -1))] = max(
+                0.0, (g.get('memory_total') or 0) - (g.get('memory_used') or 0)) / 1024
+    except Exception:
+        free_gb = {}
+    if free_gb:
+        total_gb = sum(min(_get_gpu_vram_gb(g), free_gb[g]) for g in gpus if g in free_gb)
     util = float(params.get('gpu_memory_utilization') or 0.97)
     overhead = max(2.0, total_gb * 0.05)
     avail_gb = max(0.0, total_gb * util - model_gb - overhead)
@@ -1707,9 +1753,14 @@ def _llama_cpp_context_guard(service, gpus, data):
         fit_k = max(2, (fit // 1024) * 1024 // 1000)
         need_gb = ctx * kv_per_token / 1024**3
         cards = ' and '.join(map(str, gpus))
+        usage_notes = [f'GPU {g}: only ~{free_gb[g]:.1f} GB free of {_get_gpu_vram_gb(g):.1f}'
+                       for g in gpus if g in free_gb and free_gb[g] < _get_gpu_vram_gb(g) - 0.5]
+        usage_line = (' ' + '; '.join(usage_notes)
+                      + ' — the card is still in use (Stop can lag a minute), wait for it to free up.') if usage_notes else ''
         return (f"Context {ctx:,} won't fit on card{'s' if len(gpus) > 1 else ''} {cards}: it needs "
                 f"~{need_gb:.1f} GB of KV cache, but only ~{avail_gb:.1f} GB is free after the "
-                f"model ({model_gb:.1f} GB) and overhead on {total_gb:.0f} GB @ {int(util * 100)}% VRAM. "
+                f"model ({model_gb:.1f} GB) and overhead on {total_gb:.0f} GB @ {int(util * 100)}% VRAM."
+                f"{usage_line} "
                 f"Max context here is ~{fit_k}K — lower the context window, or switch the KV cache "
                 f"to q8_0 / q5_0 / q4_0 on the card to fit more.")
     return None
@@ -2001,6 +2052,34 @@ def stop_service(service_key):
                             capture_output=True, text=True
                         )
                         time.sleep(1)
+            else:
+                # The docker stop script is SUPPOSED to block until the
+                # container exits, but that has been observed to fail: a stop
+                # returned in ~1s while the container (and its VRAM) stayed
+                # alive 45+ seconds more, and the Stop->Start into it crashed
+                # the new model mid weight-copy (driver segfault). Don't trust
+                # the script's exit code alone — wait until the container is
+                # actually gone, or the budget runs out: "stopped" must mean
+                # "the cards are free", not "I asked".
+                cname = service['container_name']
+                deadline = time.time() + 120
+                while time.time() < deadline:
+                    try:
+                        r = subprocess.run(
+                            ['docker', 'ps', '--filter', f'name={cname}',
+                             '--format', '{{.Names}}'],
+                            capture_output=True, text=True, timeout=10)
+                    except Exception:
+                        r = None
+                    if r is not None and r.returncode == 0 and not r.stdout.strip():
+                        break
+                    time.sleep(2)
+                else:
+                    return jsonify({
+                        'success': False,
+                        'message': (f'Stop timed out: container "{cname}" is still alive after '
+                                    f'2 minutes — kill it with: docker kill {cname}')
+                    })
             return jsonify({'success': True, 'message': 'Service stopped', 'output': result.stdout})
         else:
             return jsonify({'success': False, 'message': 'Failed to stop service', 'error': result.stderr})
@@ -4912,11 +4991,18 @@ def generate_service():
         while f'{key}_{i}' in existing:
             i += 1
         key = f'{key}_{i}'
-    result = loader.build_service(key, model, {
-        'gpus': gpus,
-        'port': port,
-        **(data.get('params') or {}),
-    })
+    try:
+        result = loader.build_service(key, model, {
+            'gpus': gpus,
+            'port': port,
+            **(data.get('params') or {}),
+        })
+    except (FileNotFoundError, ValueError) as e:
+        # The loader's message is user-facing ("re-pick the model on this
+        # service card", "pick a different model") — surface it as a clean
+        # 400 instead of a 500 HTML error page, which the frontend chokes on
+        # as an unparsable "json error" toast.
+        return jsonify({'success': False, 'message': str(e)}), 400
     # Store the model name in the service config so the card can display it.
     if model:
         result['service']['model'] = model
