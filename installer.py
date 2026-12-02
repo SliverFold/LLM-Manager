@@ -2698,9 +2698,53 @@ _INSTALLER_LOG_PATTERNS = {
     'radiance': r'^radiance(?:_(dl))?_(\d+)\.log$',
 }
 
+# Every installer card kind (for the "Updated:" date line + last-logs endpoint).
+_LAST_LOG_KINDS = (
+    'vllm', 'paiton', 'radiance', 'lmstudio', 'llamacpp', 'ollama', 'strata',
+    'hermes', 'openviking', 'vcc', 'comfyui', 'guidellm', 'qwen', 'codex', 'aider',
+)
+
 
 def _installer_log_pattern(kind):
     return _INSTALLER_LOG_PATTERNS.get(kind, rf'^(install|update|uninstall)_{kind}_(\d+)\.log$')
+
+
+def latest_installer_log_times():
+    """Newest log mtime per installer kind, in a single pass over LOG_DIR.
+
+    Returns {kind: mtime-or-None} for every known kind — the installer cards
+    show this as a small "Updated: date" line under the Logs button.
+    """
+    import re as _re
+    kind_rx = {}
+    for kind in _INSTALLER_LOG_PATTERNS:
+        kind_rx[kind] = _re.compile(_INSTALLER_LOG_PATTERNS[kind])
+    generic_rx = {k: _re.compile(_installer_log_pattern(k)) for k in _LAST_LOG_KINDS}
+    latest: dict = {k: None for k in _LAST_LOG_KINDS}
+    if LOG_DIR.exists():
+        for f in LOG_DIR.iterdir():
+            if not f.is_file():
+                continue
+            for kind, rx in kind_rx.items():
+                if rx.match(f.name):
+                    try:
+                        mt = f.stat().st_mtime
+                    except OSError:
+                        continue
+                    if latest[kind] is None or mt > latest[kind]:
+                        latest[kind] = mt
+                    break
+            else:
+                for kind, rx in generic_rx.items():
+                    if rx.match(f.name):
+                        try:
+                            mt = f.stat().st_mtime
+                        except OSError:
+                            continue
+                        if latest[kind] is None or mt > latest[kind]:
+                            latest[kind] = mt
+                        break
+    return latest
 
 
 def list_installer_logs(kind, limit=10):

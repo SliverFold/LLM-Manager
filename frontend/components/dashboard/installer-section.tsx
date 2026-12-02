@@ -320,28 +320,33 @@ function InstallerLogsButton({ kind, label, t }: {
             <p className="text-sm text-muted-foreground">{t('inst.logsEmpty')}</p>
           ) : (
             <div className="space-y-3">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {entries.map((e) => (
-                  <button key={e.file} type="button" onClick={() => setSelFile(e.file)}
-                    className={`rounded-full px-2.5 py-0.5 text-xs transition-colors ${selFile === e.file ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:bg-muted/70'}`}>
-                    {e.running && <span className="mr-1.5 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />}
-                    {e.action} · {new Date(e.mtime * 1000).toLocaleString()}
-                  </button>
-                ))}
-                <div className="ml-auto flex items-center gap-1">
-                  <Button variant="outline" size="sm" className="h-7 text-xs"
-                    onClick={() => { setLoading(true); Promise.all([load(), loadFile(selFile)]).finally(() => setLoading(false)); }}>
-                    <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
-                  </Button>
-                  <Button variant="outline" size="sm" className="h-7 gap-1 text-xs" onClick={copy} disabled={!log}>
-                    <Copy className="h-3 w-3" />
-                    {copied ? t('inst.copied') : t('inst.copy')}
-                  </Button>
-                </div>
+              <div className="flex items-center gap-1.5">
+                {/* Recent run times as a compact dropdown (native options list
+                    scrolls when there are many) — keeps the header uncluttered. */}
+                <select
+                  value={selFile}
+                  onChange={(e) => setSelFile(e.target.value)}
+                  className="h-8 w-full min-w-0 flex-1 rounded-md border border-border/60 bg-muted/40 px-2 text-xs text-foreground outline-none focus:border-primary/60"
+                  title={t('inst.logsTitle')}
+                >
+                  {entries.map((e) => (
+                    <option key={e.file} value={e.file}>
+                      {e.action} · {new Date(e.mtime * 1000).toLocaleString()}{e.running ? ' — ' + t('inst.running') : ''}
+                    </option>
+                  ))}
+                </select>
+                <Button variant="outline" size="sm" className="h-8 shrink-0 text-xs"
+                  onClick={() => { setLoading(true); Promise.all([load(), loadFile(selFile)]).finally(() => setLoading(false)); }}>
+                  <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
+                </Button>
+                <Button variant="outline" size="sm" className="h-8 shrink-0 gap-1 text-xs" onClick={copy} disabled={!log}>
+                  <Copy className="h-3 w-3" />
+                  {copied ? t('inst.copied') : t('inst.copy')}
+                </Button>
               </div>
               {selFile ? (
                 <div ref={scrollRef} className="bg-black/50 rounded-lg p-4 max-h-[55vh] overflow-y-auto border border-border/50 custom-scrollbar">
-                  <pre className="text-xs font-mono text-foreground whitespace-pre-wrap">{log || t('inst.logWaiting')}</pre>
+                  <pre className="text-xs font-mono text-foreground whitespace-pre-wrap break-words">{log || t('inst.logWaiting')}</pre>
                 </div>
               ) : (
                 <p className="text-xs text-muted-foreground">{t('inst.logsEmpty')}</p>
@@ -413,6 +418,22 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   const [installing, setInstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc' | 'llamacpp' | 'ollama'>(null);
   const [paitonInstalling, setPaitonInstalling] = useState(false);
   const [paitonDownloading, setPaitonDownloading] = useState(false);
+  // Newest install/update/uninstall log time per kind — the small "Updated:
+  // date" line under each card's Logs button. Polls every 60 s so the date
+  // refreshes once an install/update/uninstall finishes.
+  const [lastLogTimes, setLastLogTimes] = useState<Record<string, number | null>>({});
+  useEffect(() => {
+    let cancelled = false;
+    const load = () => {
+      fetch(getApiUrl('/api/installer/last-logs'))
+        .then((r) => r.json())
+        .then((d) => { if (!cancelled && d?.success && d.last) setLastLogTimes(d.last); })
+        .catch(() => {});
+    };
+    load();
+    const iv = setInterval(load, 60_000);
+    return () => { cancelled = true; clearInterval(iv); };
+  }, []);
   const [paitonModel, setPaitonModel] = useState('qwen38');
   const [strataInstalling, setStrataInstalling] = useState(false);
   // Strata update check (the card's Update button): the check result + the
@@ -1410,11 +1431,18 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           icon={<Cpu className="h-4 w-4 text-primary" />}
           title="vLLM"
           headerRight={
-          <>
-            {siteLink('https://github.com/vllm-project/vllm')}
-            <InstallerLogsButton kind="vllm" label="vLLM" t={t} />
-          </>
-}
+            <div className="flex items-center gap-2">
+              {siteLink('https://github.com/vllm-project/vllm')}
+              <div className="flex flex-col items-end gap-1">
+                <InstallerLogsButton kind="vllm" label="vLLM" t={t} />
+                {lastLogTimes['vllm'] && (
+                  <span className="text-[10px] leading-none text-muted-foreground">
+                    {t('inst.updated')} {new Date(lastLogTimes['vllm'] * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                  </span>
+                )}
+              </div>
+            </div>
+          }
           statusBadges={
             vllm?.installed ? (
               <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
@@ -1544,11 +1572,18 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           icon={<Brain className="h-4 w-4 text-primary" />}
           title={t('inst.paitonTitle')}
           headerRight={
-          <>
-            {siteLink('https://github.com/Eliovp-BV/paiton-vllm-plugin')}
-            <InstallerLogsButton kind="paiton" label="Paiton" t={t} />
-          </>
-}
+            <div className="flex items-center gap-2">
+              {siteLink('https://github.com/Eliovp-BV/paiton-vllm-plugin')}
+              <div className="flex flex-col items-end gap-1">
+                <InstallerLogsButton kind="paiton" label="Paiton" t={t} />
+                {lastLogTimes['paiton'] && (
+                  <span className="text-[10px] leading-none text-muted-foreground">
+                    {t('inst.updated')} {new Date(lastLogTimes['paiton'] * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                  </span>
+                )}
+              </div>
+            </div>
+          }
           statusBadges={
             <>
               {paitonDocker?.installed ? (
@@ -1771,11 +1806,18 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           icon={<Zap className="h-4 w-4 text-primary" />}
           title={t('inst.radianceTitle')}
           headerRight={
-          <>
-            {siteLink('https://codeberg.org/StillDeadcode/radiance')}
-            <InstallerLogsButton kind="radiance" label="Radiance" t={t} />
-          </>
-}
+            <div className="flex items-center gap-2">
+              {siteLink('https://codeberg.org/StillDeadcode/radiance')}
+              <div className="flex flex-col items-end gap-1">
+                <InstallerLogsButton kind="radiance" label="Radiance" t={t} />
+                {lastLogTimes['radiance'] && (
+                  <span className="text-[10px] leading-none text-muted-foreground">
+                    {t('inst.updated')} {new Date(lastLogTimes['radiance'] * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                  </span>
+                )}
+              </div>
+            </div>
+          }
           statusBadges={
             <>
               {radiance?.installed ? (
@@ -1878,11 +1920,18 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           icon={<Sparkles className="h-4 w-4 text-primary" />}
           title={t('inst.lmsTitle')}
           headerRight={
-          <>
-            {siteLink('https://lmstudio.ai')}
-            <InstallerLogsButton kind="lmstudio" label="LM Studio" t={t} />
-          </>
-}
+            <div className="flex items-center gap-2">
+              {siteLink('https://lmstudio.ai')}
+              <div className="flex flex-col items-end gap-1">
+                <InstallerLogsButton kind="lmstudio" label="LM Studio" t={t} />
+                {lastLogTimes['lmstudio'] && (
+                  <span className="text-[10px] leading-none text-muted-foreground">
+                    {t('inst.updated')} {new Date(lastLogTimes['lmstudio'] * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                  </span>
+                )}
+              </div>
+            </div>
+          }
           statusBadges={
             lms?.installed ? (
               <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
@@ -1945,11 +1994,18 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           icon={<Terminal className="h-4 w-4 text-primary" />}
           title={t('inst.llamacppTitle')}
           headerRight={
-          <>
-            {siteLink('https://github.com/ggml-org/llama.cpp')}
-            <InstallerLogsButton kind="llamacpp" label="llama.cpp" t={t} />
-          </>
-}
+            <div className="flex items-center gap-2">
+              {siteLink('https://github.com/ggml-org/llama.cpp')}
+              <div className="flex flex-col items-end gap-1">
+                <InstallerLogsButton kind="llamacpp" label="llama.cpp" t={t} />
+                {lastLogTimes['llamacpp'] && (
+                  <span className="text-[10px] leading-none text-muted-foreground">
+                    {t('inst.updated')} {new Date(lastLogTimes['llamacpp'] * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                  </span>
+                )}
+              </div>
+            </div>
+          }
           statusBadges={
             llamacpp?.installed ? (
               <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
@@ -2000,11 +2056,18 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           icon={<Boxes className="h-4 w-4 text-primary" />}
           title={t('inst.ollamaTitle')}
           headerRight={
-          <>
-            {siteLink('https://ollama.com')}
-            <InstallerLogsButton kind="ollama" label="Ollama" t={t} />
-          </>
-}
+            <div className="flex items-center gap-2">
+              {siteLink('https://ollama.com')}
+              <div className="flex flex-col items-end gap-1">
+                <InstallerLogsButton kind="ollama" label="Ollama" t={t} />
+                {lastLogTimes['ollama'] && (
+                  <span className="text-[10px] leading-none text-muted-foreground">
+                    {t('inst.updated')} {new Date(lastLogTimes['ollama'] * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                  </span>
+                )}
+              </div>
+            </div>
+          }
           statusBadges={
             ollama?.installed ? (
               <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
@@ -2055,11 +2118,18 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           icon={<Sparkles className="h-4 w-4 text-primary" />}
           title={t('inst.strataTitle')}
           headerRight={
-          <>
-            {siteLink('https://github.com/niko1221/strata')}
-            <InstallerLogsButton kind="strata" label="Strata" t={t} />
-          </>
-}
+            <div className="flex items-center gap-2">
+              {siteLink('https://github.com/niko1221/strata')}
+              <div className="flex flex-col items-end gap-1">
+                <InstallerLogsButton kind="strata" label="Strata" t={t} />
+                {lastLogTimes['strata'] && (
+                  <span className="text-[10px] leading-none text-muted-foreground">
+                    {t('inst.updated')} {new Date(lastLogTimes['strata'] * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                  </span>
+                )}
+              </div>
+            </div>
+          }
           statusBadges={
             <>
               <Badge className="bg-amber-500/15 text-amber-600 dark:text-amber-400" title={t('experimental.strata')}>
@@ -2233,11 +2303,18 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             icon={<Bot className="h-4 w-4 text-primary" />}
             title={t('inst.hermesTitle')}
             headerRight={
-            <>
+            <div className="flex items-center gap-2">
               {siteLink('https://hermes-agent.nousresearch.com')}
-              <InstallerLogsButton kind="hermes" label="Hermes" t={t} />
-            </>
-}
+              <div className="flex flex-col items-end gap-1">
+                <InstallerLogsButton kind="hermes" label="Hermes" t={t} />
+                {lastLogTimes['hermes'] && (
+                  <span className="text-[10px] leading-none text-muted-foreground">
+                    {t('inst.updated')} {new Date(lastLogTimes['hermes'] * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                  </span>
+                )}
+              </div>
+            </div>
+          }
             statusBadges={
               hermes?.installed ? (
                 <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
@@ -2304,11 +2381,18 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             icon={<Brain className="h-4 w-4 text-primary" />}
             title={t('inst.ovTitle')}
             headerRight={
-            <>
+            <div className="flex items-center gap-2">
               {siteLink('https://github.com/volcengine/OpenViking')}
-              <InstallerLogsButton kind="openviking" label="OpenViking" t={t} />
-            </>
-}
+              <div className="flex flex-col items-end gap-1">
+                <InstallerLogsButton kind="openviking" label="OpenViking" t={t} />
+                {lastLogTimes['openviking'] && (
+                  <span className="text-[10px] leading-none text-muted-foreground">
+                    {t('inst.updated')} {new Date(lastLogTimes['openviking'] * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                  </span>
+                )}
+              </div>
+            </div>
+          }
             statusBadges={
               ov?.installed ? (
                 <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
@@ -2420,11 +2504,18 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             icon={<Zap className="h-4 w-4 text-primary" />}
             title={t('inst.vccTitle')}
             headerRight={
-            <>
+            <div className="flex items-center gap-2">
               {siteLink('https://github.com/danbiocchi/hermes-vcc-engine')}
-              <InstallerLogsButton kind="vcc" label="VCC" t={t} />
-            </>
-}
+              <div className="flex flex-col items-end gap-1">
+                <InstallerLogsButton kind="vcc" label="VCC" t={t} />
+                {lastLogTimes['vcc'] && (
+                  <span className="text-[10px] leading-none text-muted-foreground">
+                    {t('inst.updated')} {new Date(lastLogTimes['vcc'] * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                  </span>
+                )}
+              </div>
+            </div>
+          }
             statusBadges={
               vcc?.installed ? (
                 <span className="flex items-center gap-1.5">
@@ -2606,11 +2697,18 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             icon={<ImageIcon className="h-4 w-4 text-primary" />}
             title={t('inst.comfyuiTitle')}
             headerRight={
-            <>
+            <div className="flex items-center gap-2">
               {siteLink('https://github.com/comfyanonymous/ComfyUI')}
-              <InstallerLogsButton kind="comfyui" label="ComfyUI" t={t} />
-            </>
-}
+              <div className="flex flex-col items-end gap-1">
+                <InstallerLogsButton kind="comfyui" label="ComfyUI" t={t} />
+                {lastLogTimes['comfyui'] && (
+                  <span className="text-[10px] leading-none text-muted-foreground">
+                    {t('inst.updated')} {new Date(lastLogTimes['comfyui'] * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                  </span>
+                )}
+              </div>
+            </div>
+          }
             statusBadges={
               comfyui?.installed ? (
                 <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
@@ -2682,11 +2780,18 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             icon={<Gauge className="h-4 w-4 text-primary" />}
             title={t('inst.glTitle')}
             headerRight={
-            <>
+            <div className="flex items-center gap-2">
               {siteLink('https://github.com/vllm-project/guidellm')}
-              <InstallerLogsButton kind="guidellm" label="GuidLLM" t={t} />
-            </>
-}
+              <div className="flex flex-col items-end gap-1">
+                <InstallerLogsButton kind="guidellm" label="GuidLLM" t={t} />
+                {lastLogTimes['guidellm'] && (
+                  <span className="text-[10px] leading-none text-muted-foreground">
+                    {t('inst.updated')} {new Date(lastLogTimes['guidellm'] * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                  </span>
+                )}
+              </div>
+            </div>
+          }
             statusBadges={
               gl?.installed ? (
                 <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
@@ -2729,11 +2834,18 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
               icon={<Bot className="h-4 w-4 text-primary" />}
               title={t('inst.qwenToolsTitle')}
               headerRight={
-              <>
-                {siteLink('https://github.com/QwenLM/Qwen-Agent')}
+            <div className="flex items-center gap-2">
+              {siteLink('https://github.com/QwenLM/Qwen-Agent')}
+              <div className="flex flex-col items-end gap-1">
                 <InstallerLogsButton kind="qwen" label="Qwen tools" t={t} />
-              </>
-}
+                {lastLogTimes['qwen'] && (
+                  <span className="text-[10px] leading-none text-muted-foreground">
+                    {t('inst.updated')} {new Date(lastLogTimes['qwen'] * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                  </span>
+                )}
+              </div>
+            </div>
+          }
               statusBadges={
                 <span className="flex items-center gap-1.5">
                   <Badge variant="outline" className="border-amber-500/30 bg-amber-500/15 text-amber-600 dark:text-amber-400">{t('inst.experimental')}</Badge>
@@ -2801,11 +2913,18 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
               icon={<Bot className="h-4 w-4 text-primary" />}
               title={t('inst.codexTitle')}
               headerRight={
-              <>
-                {siteLink('https://github.com/openai/codex')}
+            <div className="flex items-center gap-2">
+              {siteLink('https://github.com/openai/codex')}
+              <div className="flex flex-col items-end gap-1">
                 <InstallerLogsButton kind="codex" label="Codex" t={t} />
-              </>
-}
+                {lastLogTimes['codex'] && (
+                  <span className="text-[10px] leading-none text-muted-foreground">
+                    {t('inst.updated')} {new Date(lastLogTimes['codex'] * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                  </span>
+                )}
+              </div>
+            </div>
+          }
               statusBadges={
                 <span className="flex items-center gap-1.5">
                   <Badge variant="outline" className="border-amber-500/30 bg-amber-500/15 text-amber-600 dark:text-amber-400">{t('inst.experimental')}</Badge>
@@ -2847,11 +2966,18 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
               icon={<Sparkles className="h-4 w-4 text-primary" />}
               title={t('inst.aiderTitle')}
               headerRight={
-              <>
-                {siteLink('https://github.com/Aider-AI/aider')}
+            <div className="flex items-center gap-2">
+              {siteLink('https://github.com/Aider-AI/aider')}
+              <div className="flex flex-col items-end gap-1">
                 <InstallerLogsButton kind="aider" label="Aider" t={t} />
-              </>
-}
+                {lastLogTimes['aider'] && (
+                  <span className="text-[10px] leading-none text-muted-foreground">
+                    {t('inst.updated')} {new Date(lastLogTimes['aider'] * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                  </span>
+                )}
+              </div>
+            </div>
+          }
               statusBadges={
                 <span className="flex items-center gap-1.5">
                   <Badge variant="outline" className="border-amber-500/30 bg-amber-500/15 text-amber-600 dark:text-amber-400">{t('inst.experimental')}</Badge>

@@ -6429,6 +6429,16 @@ def get_installer_logs():
     return jsonify({'success': True, 'logs': txt, 'status': job['status'], 'job': job['kind']})
 
 
+@app.route('/api/installer/last-logs')
+def get_installer_last_logs():
+    """Newest install/update/uninstall log time per installer kind.
+
+    One small map {kind: mtime-or-None} so the cards can show a discreet
+    "Updated: date" line under their Logs button.
+    """
+    return jsonify({'success': True, 'last': installer.latest_installer_log_times()})
+
+
 @app.route('/api/installer/logs/<kind>')
 def get_installer_logs_for_kind(kind):
     """Persistent install/update/uninstall logs for one installer card.

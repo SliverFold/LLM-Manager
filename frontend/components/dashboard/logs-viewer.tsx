@@ -77,7 +77,7 @@ export function LogsViewer({ logUrl, serviceName, isOpen, onClose }: LogsViewerP
               ))}
             </div>
           ) : (
-            <pre className="text-xs font-mono text-foreground whitespace-pre-wrap">
+            <pre className="text-xs font-mono text-foreground whitespace-pre-wrap break-words">
               {logs}
             </pre>
           )}
