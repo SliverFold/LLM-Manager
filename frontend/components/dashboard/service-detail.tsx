@@ -651,8 +651,18 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
         body: JSON.stringify({}),
       });
       const result = await response.json();
-      if (result.success) toast.success(t('sd.startSuccess'));
-      else toast.error(t('sd.startFailed', { msg: result.message }));
+      if (result.success) {
+        toast.success(t('sd.startSuccess'));
+        // The launch went through, but the VRAM pre-flight may have trimmed the
+        // card's %VRAM claim or flagged a context that cannot fit the card.
+        // Show it — a service that dies a minute into loading otherwise looks
+        // like an unexplained crash, and the guard is an estimate, not a veto.
+        for (const w of (Array.isArray(result.warnings) ? result.warnings : []).slice(0, 3)) {
+          toast.warning(w, { duration: 12000 });
+        }
+      } else {
+        toast.error(t('sd.startFailed', { msg: result.message }));
+      }
     } catch (error) {
       toast.error(t('sd.startFailed', { msg: error instanceof Error ? error.message : t('page.unknownError') }));
     } finally {

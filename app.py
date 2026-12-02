@@ -1590,6 +1590,52 @@ def _get_gpu_vram_gb(gpu_index):
     # Default: 16 GB (common for 9070) — fallback only, never cached
     return _VRAM_TOTALS_GB.get(gpu_index, 16.0)
 
+def _gpu_free_gb():
+    """{card index: GB of VRAM free RIGHT NOW} — {} when it can't be read.
+
+    Whatever else holds the card — a desktop compositor on the display card, an
+    engine this manager does not own (Strata, ComfyUI) — is already counted as
+    used here, so this figure is what a NEW launch can actually be handed. It is
+    NOT the budget for a service that is about to be replaced: that occupancy
+    frees on its own, and is credited separately via own_cards.
+    """
+    try:
+        # get_gpu_info() reports memory in MB on both vendor paths.
+        return {
+            int(g['index']): max(0.0, (g.get('memory_total') or 0) - (g.get('memory_used') or 0)) / 1024
+            for g in (get_gpu_info() or [])
+        }
+    except Exception:
+        return {}
+
+def _own_stale_holder(service):
+    """True when this service's OWN container/process is still alive or still
+    being torn down.
+
+    check_service_status flips to 'stopped' the moment `docker ps` drops the
+    container, but the driver can keep its VRAM for seconds after that — so the
+    pre-flight checks must not budget a restart against occupancy that is
+    already on its way out. (The old self-exclusion keyed on a RUNNING service,
+    which start_service rejects before the guards ever run: unreachable.)
+    """
+    container = service.get('container_name')
+    if container:
+        try:
+            r = subprocess.run(
+                ['docker', 'ps', '--filter', f'name=^/{container}$', '--format', '{{.Status}}'],
+                capture_output=True, text=True, timeout=10)
+            return bool((r.stdout or '').strip())
+        except Exception:
+            return False
+    pattern = service.get('process_pattern')
+    if not pattern:
+        return False
+    try:
+        r = subprocess.run(['pgrep', '-f', pattern], capture_output=True, text=True, timeout=10)
+        return any(int(pid) != os.getpid() for pid in (r.stdout or '').split())
+    except Exception:
+        return False
+
 def _port_in_use(port):
     """True when a socket is actively LISTENing on the port on this host.
 
@@ -1711,21 +1757,24 @@ def _clear_stale_container(service, port):
     return not _port_in_use(port)
 
 
-def _llama_cpp_context_guard(service, gpus, data, service_key=None):
-    """Fail fast (with a fix-it message) when the card's context can't fit on
-    the selected card(s). llama.cpp's auto-fit path does not report an OOM on
-    an oversized KV reservation — it segfaults inside the HIP driver (coredump:
-    sched_reserve -> ggml_backend_sched_synchronize -> hipStreamCreateWithFlags),
-    so the user sees "it stopped after a second" instead of an answer.
-    Returns None when the context fits (or the budget can't be computed),
-    otherwise the message to show.
+def _llama_cpp_context_guard(service, gpus, data, service_key=None, own_cards=None):
+    """Advise (never block) when the saved context can't fit the card llama.cpp
+    will actually load onto.
+
+    llama.cpp's auto-fit probe (-fit on, its default) does not report an OOM for
+    an oversized KV reservation — it dies inside the HIP driver (coredump:
+    common_fit_params -> graph_reserve -> ggml_backend_sched_synchronize ->
+    hipStreamCreateWithFlags), which reads as "it stopped after a second". This
+    check says so BEFORE a minute of model load is burned. Returns a list of
+    warnings — Start proceeds either way: a pre-flight estimate must never be
+    the thing that stops a card from starting.
     """
     params = service.get('default_params') or {}
     ctx = int(data.get('context') or data.get('max_model_len')
               or params.get('max_model_len') or params.get('context_length') or 4096)
     model = service.get('model') or ''
     if not model:
-        return None
+        return []
     model_path = model
     if not os.path.isfile(model_path) and not os.path.isabs(model_path):
         # A bare name — resolve it against the GGUF dirs the same way the
@@ -1739,126 +1788,106 @@ def _llama_cpp_context_guard(service, gpus, data, service_key=None):
         except Exception:
             pass
     if not os.path.isfile(model_path):
-        return None  # let the engine's own error speak (missing file, ...)
+        return []  # let the engine's own error speak (missing file, ...)
     config = _get_gguf_config(model, service)
     if not config:
-        return None  # arch unknown — can't compute a budget
+        return []  # arch unknown — can't compute a budget
     kv = str(params.get('kv_cache_type') or 'f16').lower()
     kv_per_token = _calc_kv_per_token(config, kv)
     model_gb = os.path.getsize(model_path) / 1024**3
-    # A pipeline split spreads the model + KV over the selected cards, so the
-    # budget is the sum of their VRAM (same model as the estimate endpoint:
-    # total * util - model - overhead).
-    total_gb = sum(_get_gpu_vram_gb(g) for g in gpus)
-    # Cap each card by what is ACTUALLY free right now: a card still holding
-    # another model (radiance mid-teardown — Stop can lag a full minute —
-    # ComfyUI, Strata) cannot hand the launch its full total, and the driver
-    # segfaults mid weight-copy when the copy outruns real VRAM. Budgeting
-    # the total green-lit exactly that crash, so the launch is rejected
-    # HERE with a fix-it message instead of dying inside the driver.
-    free_gb = {}
-    try:
-        # get_gpu_info() reports memory in MB (both vendor paths).
-        for g in (get_gpu_info() or []):
-            free_gb[int(g.get('index', -1))] = max(
-                0.0, (g.get('memory_total') or 0) - (g.get('memory_used') or 0)) / 1024
-    except Exception:
-        free_gb = {}
-    # A RUNNING instance of this same service is about to be restarted: its
-    # own occupancy frees at launch, so its cards budget the full total —
-    # without this, "restart with new settings" 400s against the service's
-    # own model ("card is still in use"), which reads as "not enough space".
-    own_gpus = set()
-    if free_gb and service_key:
-        try:
-            if check_service_status(service_key).get('status') == 'running':
-                own_gpus = {int(g) for g in ((service.get('default_params') or {}).get('gpus') or gpus)}
-        except Exception:
-            own_gpus = set()
-    if free_gb:
-        total_gb = 0.0
-        for g in gpus:
-            if g in own_gpus or g not in free_gb:
-                total_gb += _get_gpu_vram_gb(g)
-            else:
-                total_gb += min(_get_gpu_vram_gb(g), free_gb[g])
-    util = float(params.get('gpu_memory_utilization') or 0.97)
+    # ONE card: llama.cpp defaults to --split-mode none, so it puts the model
+    # on a single device no matter how many are visible. Summing the whole
+    # selection — what this guard used to do — green-lit a 262K context that
+    # one 16 GB card could never hold.
+    card = int(gpus[0]) if gpus else 0
+    total_gb = _get_gpu_vram_gb(card)
+    free_gb = _gpu_free_gb()
+    own_cards = {int(g) for g in (own_cards or ())}
+    # Only occupancy that is NOT this service's own is subtracted: its own
+    # teardown releases as the launch proceeds.
+    budget = total_gb if (card in own_cards or card not in free_gb) else min(total_gb, free_gb[card])
     overhead = max(2.0, total_gb * 0.05)
-    avail_gb = max(0.0, total_gb * util - model_gb - overhead)
-    fit = int(avail_gb * 1024**3 / kv_per_token)
-    if ctx > fit:
-        fit_k = max(2, (fit // 1024) * 1024 // 1000)
-        need_gb = ctx * kv_per_token / 1024**3
-        cards = ' and '.join(map(str, gpus))
-        usage_notes = [f'GPU {g}: only ~{free_gb[g]:.1f} GB free of {_get_gpu_vram_gb(g):.1f}'
-                       for g in gpus if g in free_gb and g not in own_gpus and free_gb[g] < _get_gpu_vram_gb(g) - 0.5]
-        usage_line = (' ' + '; '.join(usage_notes)
-                      + ' — the card is still in use (Stop can lag a minute), wait for it to free up.') if usage_notes else ''
-        return (f"Context {ctx:,} won't fit on card{'s' if len(gpus) > 1 else ''} {cards}: it needs "
-                f"~{need_gb:.1f} GB of KV cache, but only ~{avail_gb:.1f} GB is free after the "
-                f"model ({model_gb:.1f} GB) and overhead on {total_gb:.0f} GB @ {int(util * 100)}% VRAM."
-                f"{usage_line} "
-                f"Max context here is ~{fit_k}K — lower the context window, or switch the KV cache "
-                f"to q8_0 / q5_0 / q4_0 on the card to fit more.")
-    return None
+    avail_gb = max(0.0, budget - model_gb - overhead)
+    warnings = []
+    if len(gpus) > 1:
+        others = ', '.join(str(g) for g in gpus[1:])
+        warnings.append(f'llama.cpp defaults to --split-mode none, so the model lands on card {card} '
+                        f'and card(s) {others} are not used — this check sizes the context for '
+                        f'card {card} alone (splitting one model across cards needs '
+                        f'--split-mode/--tensor-split on the start command)')
+    if model_gb + overhead > budget:
+        warnings.append(f'the model file alone ({model_gb:.1f} GB) does not fit in the {budget:.1f} GB '
+                        f'available on card {card} of {total_gb:.1f} — llama.cpp will keep layers on the '
+                        f'CPU (lower the GPU layers) or refuse the load')
+    else:
+        fit = int(avail_gb * 1024**3 / kv_per_token) if kv_per_token else 0
+        if ctx > fit:
+            need_gb = ctx * kv_per_token / 1024**3
+            ceiling = (f'~{fit:,} tokens is the ceiling here: lower the context, pick a smaller KV '
+                       f'cache type, or use a card with more free VRAM'
+                       if fit >= 4096 else
+                       'there is no room left on this card for a usable context right now')
+            warnings.append(f"Context {ctx:,} wants ~{need_gb:.1f} GB of KV cache, but only ~{avail_gb:.1f} GB "
+                            f"is left on card {card} after the model ({model_gb:.1f} GB) and overhead "
+                            f'(KV {kv} = {kv_per_token:,.0f} B/token) — the load is likely to fail. '
+                            f'{ceiling}')
+    if card in free_gb and card not in own_cards and free_gb[card] < total_gb - 0.5:
+        warnings.append(f'card {card} is holding {total_gb - free_gb[card]:.1f} GB this manager does not own — '
+                        f'only ~{free_gb[card]:.1f} GB of {total_gb:.1f} is free for this start')
+    return warnings
 
-def _docker_claim_guard(service, gpus, service_key):
-    """Fail fast (with a fix-it message) when a containerized engine's per-card
-    VRAM claim can't be reserved on the live cards. radiance reserves one
-    uniform claim (gmu × smallest selected card) on every selected card;
-    vLLM/Paiton reserve gmu × card total per card. A launch whose claim
-    outruns the card's live free VRAM dies at reservation ("not enough space
-    on card") after already burning through the model load — nothing
-    catchable from Python. Returns None when the claim fits (or can't be
-    computed), otherwise the message to show.
+def _docker_claim_guard(service, gpus, gmu, service_key=None, own_cards=None):
+    """Advise + trim (never block) a containerized engine's per-card VRAM claim.
+
+    radiance reserves one uniform claim (gmu x smallest selected card) on every
+    selected card; vLLM/Paiton reserve gmu x card total per card. When that
+    claim outruns the cards' live free VRAM the engine dies at reservation
+    ("not enough space on card") AFTER already paying for the model load —
+    nothing catchable from Python. Rather than refuse the start (a pre-flight
+    guess must never be the reason a card cannot start), the claim is TRIMMED
+    to what the cards can actually hand over for this launch: a smaller KV
+    cache beats a launch that dies a minute in. Returns (warnings, gmu_to_use).
     """
     loader = service.get('loader') or 'vllm'
     if loader not in ('radiance', 'vllm', 'paiton'):
-        return None
-    params = service.get('default_params') or {}
-    try:
-        gmu = float(params.get('gpu_memory_utilization') or 0.97)
-    except (TypeError, ValueError):
-        gmu = 0.97
-    if not (0 < gmu <= 1):
-        return None
-    try:
-        # get_gpu_info() reports memory in MB (both vendor paths).
-        free_map = {
-            int(g['index']): max(0.0, (g.get('memory_total') or 0) - (g.get('memory_used') or 0)) / 1024
-            for g in (get_gpu_info() or [])
-        }
-    except Exception:
-        return None
+        return [], gmu
+    free_map = _gpu_free_gb()
     if not free_map:
-        return None
+        return [], gmu
     totals = {g: _get_gpu_vram_gb(g) for g in gpus if g in free_map}
     if not totals:
-        return None
-    # This service's OWN running occupancy frees on the restart — budget its
-    # cards by the full total (a restart must not 400 against itself).
-    own = set()
-    try:
-        if check_service_status(service_key).get('status') == 'running':
-            own = {int(g) for g in (params.get('gpus') or gpus)}
-    except Exception:
-        own = set()
-    uniform_claim = gmu * min(totals.values()) if loader == 'radiance' else None
-    notes = []
-    for g in gpus:
-        if g not in totals:
-            continue
-        available = totals[g] if g in own else free_map[g]
-        needed = uniform_claim if uniform_claim is not None else gmu * totals[g]
-        # 256 MB above raw free: the engine keeps its own headroom/staging
-        # slice out of the claim, so claiming the exact free GB is a coin flip.
-        if needed > available + 0.25:
-            notes.append(f'GPU {g}: needs ~{needed:.1f} GB but only ~{available:.1f} GB is free of {totals[g]:.1f}')
-    if notes:
-        return (f"{service.get('name') or service_key}: its VRAM claim can't be reserved right now — "
-                + '; '.join(notes)
-                + '. Another service is still holding the card (Stop can lag a minute); wait for it to free up and start again.')
-    return None
+        return [], gmu
+    # This service's OWN teardown frees as the launch proceeds, so those cards
+    # budget their full total (a restart must not be sized against itself).
+    own = {int(g) for g in (own_cards or ())}
+    # 256 MB of margin per card: the engine keeps its own headroom/staging
+    # slice out of the claim, so claiming the exact free GB is a coin flip.
+    usable = {g: (totals[g] if g in own else free_map[g]) - 0.25 for g in totals}
+    smallest = min(totals.values())
+    # Biggest fraction of a card total the live cards can support, in the
+    # loader's own claiming model (radiance: one uniform claim sized by the
+    # SMALLEST card, so the whole selection is only as big as its weakest card).
+    cap = min(usable.values()) / smallest if loader == 'radiance' else min(usable[g] / totals[g] for g in totals)
+    cap = max(0.0, min(cap, 1.0))
+    if gmu <= cap + 0.005:
+        return [], gmu
+    claim = gmu * smallest if loader == 'radiance' else None
+    occupancy = '; '.join(
+        f'GPU {g}: claims ~{(claim if claim is not None else gmu * totals[g]):.1f} GB, '
+        f'{max(0.0, usable[g]):.1f} GB free of {totals[g]:.1f}' for g in totals)
+    if cap < 0.15:
+        # Not a sizing problem — the cards are essentially full. Trimming to a
+        # token utilization would only move the failure into the engine, so say
+        # what is actually true and let the operator decide.
+        return ([f"{service.get('name') or service_key}: the selected card(s) are essentially full — "
+                 + occupancy
+                 + '. Nothing meaningful of the saved claim fits; free the card (or Stop what holds it) '
+                   'and start again. Starting anyway — expect the engine to refuse the reservation.'], gmu)
+    trimmed = round(cap, 3)
+    return ([f"{service.get('name') or service_key}: the {int(gmu * 100)}% VRAM claim does not fit the "
+             'live cards — ' + occupancy
+             + f'. Using {int(trimmed * 100)}% for this start (a smaller KV cache); the saved setting is unchanged.'],
+            trimmed)
 
 @app.route('/api/service/<service_key>/start', methods=['POST'])
 def start_service(service_key):
@@ -1893,6 +1922,15 @@ def start_service(service_key):
     # just as long to release its allocations) — clear the service's OWN stale
     # process/container and wait for the port. Fail loudly only when something
     # ELSE occupies it: then the fix is a free port, i.e. recreate the card.
+    # The guards below must not size a restart against the service's OWN dying
+    # occupancy: check_service_status already says "stopped" while the driver
+    # still holds the VRAM, and the port may already be released even though the
+    # allocations are not. Detected BEFORE this start clears them, so the cards
+    # that are about to come free budget their full total.
+    own_cards = set()
+    if _own_stale_holder(service):
+        own_cards = {int(g) for g in (default_params.get('gpus') or gpus)}
+
     if _port_in_use(port):
         if service.get('container_name'):
             cleared = _clear_stale_container(service, port)
@@ -1901,23 +1939,12 @@ def start_service(service_key):
         if not cleared:
             return jsonify({'success': False, 'message': f'Port {port} is already in use — stop whatever holds it or recreate this service on a free port'}), 409
 
-    # llama.cpp: refuse (with a fix-it message) a context that can't fit
-    # BEFORE launching — the engine segfaults in the GPU driver instead of
-    # reporting OOM, which just looks like "it stopped after a second".
+    # llama.cpp: warn (loudly, in the log and the toast) when the saved context
+    # can't fit — the engine segfaults in the GPU driver instead of reporting
+    # OOM, which otherwise just looks like "it stopped after a second".
+    vram_warnings = []
     if (service.get('loader') or 'vllm') == 'llama_cpp':
-        guard_msg = _llama_cpp_context_guard(service, gpus, data, service_key)
-        if guard_msg:
-            return jsonify({'success': False, 'message': guard_msg}), 400
-
-    # Containerized engines (radiance/vLLM/Paiton) reserve a per-card VRAM
-    # claim at boot. With another service still holding the card (or a
-    # teardown still draining it), the engine dies at reservation ("not
-    # enough space on card") only AFTER a long model load — the classic
-    # "seems like it might work, then stops". Refuse the launch here.
-    if service.get('container_name') and (service.get('loader') or 'vllm') in ('radiance', 'vllm', 'paiton'):
-        claim_msg = _docker_claim_guard(service, gpus, service_key)
-        if claim_msg:
-            return jsonify({'success': False, 'message': claim_msg}), 400
+        vram_warnings += _llama_cpp_context_guard(service, gpus, data, service_key, own_cards)
 
     tensor_parallel_size = int(data.get('tensorParallelSize', data.get('tensor_parallel_size', default_params.get('tensor_parallel_size', 1))))
     if not (1 <= tensor_parallel_size <= 16):
@@ -1926,6 +1953,21 @@ def start_service(service_key):
     gpu_memory_utilization = float(data.get('gpuUtil', data.get('gpu_memory_utilization', default_params.get('gpu_memory_utilization', 0.97))))
     if not (0.1 <= gpu_memory_utilization <= 0.97):
         return jsonify({'success': False, 'message': 'gpu_memory_utilization out of range (0.1-0.97)'}), 400
+
+    # Containerized engines (radiance/vLLM/Paiton) reserve a per-card VRAM claim
+    # at boot. With another engine still holding the card (a desktop on the
+    # display card, an unmanaged Strata, a teardown still draining), the engine
+    # dies at reservation ("not enough space on card") only AFTER a long model
+    # load — the classic "seems like it might work, then stops". Trim the claim
+    # to what the cards can actually hand over for THIS start and say so; the
+    # card's saved setting is untouched. Applies whether or not the service
+    # names a container — every one of these loaders takes the flag.
+    requested_gmu = gpu_memory_utilization
+    claim_warnings, gpu_memory_utilization = _docker_claim_guard(
+        service, gpus, gpu_memory_utilization, service_key, own_cards)
+    vram_warnings += claim_warnings
+    for w in vram_warnings:
+        print(f'start {service_key}: VRAM advisory — {w}', flush=True)
 
     max_model_len = int(data.get('maxModelLen', data.get('max_model_len', default_params.get('max_model_len', 102400))))
     mml_upper = 1048576 if (service.get('loader') or 'vllm') == 'radiance' else 262144  # radiance: YaRN stretch
@@ -2022,6 +2064,7 @@ echo "Starting service, log: {log_file}"
                 'success': True,
                 'message': 'Service started',
                 'output': result.stdout,
+                'warnings': vram_warnings,
                 'params': {
                     'gpus': gpus,
                     'port': port,
@@ -2032,7 +2075,8 @@ echo "Starting service, log: {log_file}"
                 }
             })
         except subprocess.TimeoutExpired:
-            return jsonify({'success': True, 'message': 'Service is starting in the background'})
+            return jsonify({'success': True, 'message': 'Service is starting in the background',
+                            'warnings': vram_warnings})
         except Exception as e:
             return jsonify({'success': False, 'message': str(e)})
     else:
@@ -2057,6 +2101,10 @@ echo "Starting service, log: {log_file}"
                     'port': port,
                     'gpus': gpus,
                     **{k: v for k, v in data.items() if k in schema_names},
+                    # Last on purpose: when the live cards can't honor the
+                    # requested claim the guard trims it, and the script must
+                    # get the trimmed number (the warning spells it out).
+                    'gpu_memory_utilization': gpu_memory_utilization,
                 })
                 service['start_script'] = regen['service']['start_script']
                 service['stop_script'] = regen['service']['stop_script']
@@ -2069,6 +2117,12 @@ echo "Starting service, log: {log_file}"
                     **service.get('default_params', {}),
                     **regen['service']['default_params'],
                 }
+                if gpu_memory_utilization != requested_gmu:
+                    # The claim guard trimmed THIS launch (the script above got
+                    # the smaller claim); the card keeps the number the user
+                    # set, so the next start re-sizes against the cards as they
+                    # are then instead of ratcheting the setting down.
+                    service['default_params']['gpu_memory_utilization'] = requested_gmu
                 service['generated'] = True
                 save_services_config()
                 start_script = service['start_script']
@@ -2097,7 +2151,8 @@ echo "Starting service, log: {log_file}"
             )
 
             if result.returncode == 0:
-                return jsonify({'success': True, 'message': 'Service started', 'output': result.stdout})
+                return jsonify({'success': True, 'message': 'Service started', 'output': result.stdout,
+                                'warnings': vram_warnings})
             else:
                 return jsonify({'success': False, 'message': 'Failed to start service', 'error': result.stderr})
         except subprocess.TimeoutExpired:
