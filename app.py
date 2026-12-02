@@ -6223,6 +6223,7 @@ def radiance_models():
             'size': cfg['size'],
             'tp': cfg['tp'],
             'kind': cfg['kind'],
+            'family': cfg.get('family', ''),
             'downloaded': file_path.exists(),
         })
     return jsonify({'success': True, 'models': models})

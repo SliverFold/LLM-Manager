@@ -269,8 +269,37 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   const [radianceInstalling, setRadianceInstalling] = useState(false);
   const [radianceUpdating, setRadianceUpdating] = useState(false);
   const [radianceDownloading, setRadianceDownloading] = useState(false);
-  const [radianceModels, setRadianceModels] = useState<{ name: string; repo: string; file: string; size: string; tp: number; kind: string; downloaded?: boolean }[]>([]);
+  const [radianceModels, setRadianceModels] = useState<{ name: string; repo: string; file: string; size: string; tp: number; kind: string; family?: string; downloaded?: boolean }[]>([]);
   const [radianceModel, setRadianceModel] = useState('');
+  const [radianceQuery, setRadianceQuery] = useState('');
+  const [radiancePickerOpen, setRadiancePickerOpen] = useState(false);
+  const [radianceKind, setRadianceKind] = useState<'all' | 'llm' | 'image' | 'video' | 'other'>('all');
+  const radiancePickerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!radiancePickerOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (radiancePickerRef.current && !radiancePickerRef.current.contains(e.target as Node)) {
+        setRadiancePickerOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [radiancePickerOpen]);
+
+  const radianceFiltered = radianceModels.filter((m) => {
+    const q = radianceQuery.trim().toLowerCase();
+    const kindOk = radianceKind === 'all'
+      || (radianceKind === 'other' ? !['llm', 'image', 'video'].includes(m.kind) : m.kind === radianceKind);
+    return kindOk && (!q || m.name.toLowerCase().includes(q) || (m.family || '').toLowerCase().includes(q));
+  });
+  const radianceGroups: { family: string; models: typeof radianceFiltered }[] = [];
+  for (const m of radianceFiltered) {
+    const f = m.family || 'Other';
+    const g = radianceGroups.find((x) => x.family === f);
+    if (g) g.models.push(m);
+    else radianceGroups.push({ family: f, models: [m] });
+  }
   const [removeVenv, setRemoveVenv] = useState(false);
   const [removeCheckout, setRemoveCheckout] = useState(false);
   const [removeWorkspace, setRemoveWorkspace] = useState(false);
@@ -1594,17 +1623,62 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             <label className="text-xs font-medium text-muted-foreground">Model</label>
             <div className="flex items-center gap-2 flex-wrap">
               {radianceModels.length > 0 && (
-                <select
-                  value={radianceModel}
-                  onChange={(e) => setRadianceModel(e.target.value)}
-                  className="w-[380px] rounded-md border border-input bg-transparent px-3 py-1.5 text-sm shadow-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                >
-                  {radianceModels.map((m) => (
-                    <option key={m.name} value={m.name}>
-                      {m.name} — {m.size} · tp{m.tp} ({m.kind}){m.downloaded ? ' ✓' : ''}
-                    </option>
-                  ))}
-                </select>
+                <div className="relative w-[420px] max-w-full" ref={radiancePickerRef}>
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <input
+                    value={radiancePickerOpen ? radianceQuery : radianceModel}
+                    placeholder="Search models…"
+                    onFocus={() => { setRadianceQuery(''); setRadiancePickerOpen(true); }}
+                    onChange={(e) => { setRadianceQuery(e.target.value); setRadiancePickerOpen(true); }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') setRadiancePickerOpen(false);
+                      if (e.key === 'Enter' && radianceFiltered.length > 0) {
+                        setRadianceModel(radianceFiltered[0].name);
+                        setRadiancePickerOpen(false);
+                      }
+                    }}
+                    className="w-full rounded-md border border-input bg-transparent py-1.5 pl-8 pr-8 text-sm shadow-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  />
+                  <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                  {radiancePickerOpen && (
+                    <div className="absolute z-50 mt-1 w-full overflow-hidden rounded-md border border-border bg-popover shadow-lg">
+                      <div className="flex gap-1 border-b border-border/60 p-1.5">
+                        {([['all', 'All'], ['llm', 'LLM'], ['image', 'Image'], ['video', 'Video'], ['other', 'Other']] as const).map(([k, label]) => (
+                          <button
+                            key={k}
+                            type="button"
+                            onClick={() => setRadianceKind(k)}
+                            className={`rounded px-2 py-0.5 text-xs transition-colors ${radianceKind === k ? 'bg-primary/15 text-primary' : 'text-muted-foreground hover:bg-accent'}`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="max-h-72 overflow-y-auto">
+                        {radianceGroups.length === 0 && (
+                          <div className="px-3 py-2 text-xs text-muted-foreground">No models match</div>
+                        )}
+                        {radianceGroups.map((g) => (
+                          <div key={g.family}>
+                            <div className="bg-muted/40 px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{g.family}</div>
+                            {g.models.map((m) => (
+                              <button
+                                key={m.name}
+                                type="button"
+                                onClick={() => { setRadianceModel(m.name); setRadiancePickerOpen(false); }}
+                                className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent ${radianceModel === m.name ? 'bg-accent/70' : ''}`}
+                              >
+                                <span className="flex-1 truncate">{m.name}</span>
+                                <span className="shrink-0 text-[11px] text-muted-foreground">{m.size} · tp{m.tp} ({m.kind})</span>
+                                {m.downloaded && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />}
+                              </button>
+                            ))}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
               <Button
                 variant="outline"
