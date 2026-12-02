@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { toast } from 'sonner';
 import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
-import { Cpu, Bot, Download, RefreshCw, ExternalLink, CheckCircle2, AlertCircle, Trash2, XCircle, Image as ImageIcon, Sparkles, Brain, ChevronDown, Search, Zap, Gauge } from 'lucide-react';
+import { Cpu, Bot, Download, RefreshCw, ExternalLink, CheckCircle2, AlertCircle, Trash2, XCircle, Image as ImageIcon, Sparkles, Brain, ChevronDown, Search, Zap, Gauge, Terminal, Boxes } from 'lucide-react';
 
 interface InstallerStatus {
   system: {
@@ -70,6 +70,8 @@ interface InstallerStatus {
     installed_at?: string | null;
     detail: string;
   };
+  llamacpp: { installed: boolean; version: string | null; installed_at?: string | null; detail: string };
+  ollama: { installed: boolean; version: string | null; installed_at?: string | null; detail: string };
   guidellm: {
     installed: boolean;
     venv: string;
@@ -192,7 +194,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   const [channel, setChannel] = useState<'nightly' | 'stable'>('nightly');
   const [comfyDir, setComfyDir] = useState('~/ComfyUI-plain');
   const [qwenVenv, setQwenVenv] = useState('~/qwen-tools-venv');
-  const [installing, setInstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc'>(null);
+  const [installing, setInstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc' | 'llamacpp' | 'ollama'>(null);
   const [paitonInstalling, setPaitonInstalling] = useState(false);
   const [paitonDownloading, setPaitonDownloading] = useState(false);
   const [paitonModel, setPaitonModel] = useState('qwen38');
@@ -262,8 +264,8 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   const [lmstudioModel, setLmstudioModel] = useState('');
   const [vllmModelDownloading, setVllmModelDownloading] = useState(false);
   const [lmstudioModelDownloading, setLmstudioModelDownloading] = useState(false);
-  const [uninstalling, setUninstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider'>(null);
-  const [updating, setUpdating] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'openviking' | 'strata' | 'qwen' | 'codex' | 'aider'>(null);
+  const [uninstalling, setUninstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama'>(null);
+  const [updating, setUpdating] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'openviking' | 'strata' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama'>(null);
   const [radianceInstalling, setRadianceInstalling] = useState(false);
   const [radianceUpdating, setRadianceUpdating] = useState(false);
   const [radianceDownloading, setRadianceDownloading] = useState(false);
@@ -467,7 +469,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   }, [logText]);
 
   const startInstall = useCallback(
-    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc') => {
+    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc' | 'llamacpp' | 'ollama') => {
       const body = kind === 'vllm' ? { venv, channel } : kind === 'comfyui' ? { dir: comfyDir } : kind === 'qwen' ? { venv: qwenVenv } : kind === 'vcc' ? { profile: vccProfile } : kind === 'openviking' ? { profile: ovProfile } : {};
       setInstalling(kind);
       try {
@@ -574,7 +576,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   }, [hpConfirm, hpData, removeHermesProfile]);
 
   const startUninstall = useCallback(
-    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider') => {
+    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama') => {
       if (kind === 'vllm') {
         if (!window.confirm(t('inst.uninstallConfirm', { venv: venv }))) return;
       } else if (kind === 'guidellm') {
@@ -593,6 +595,10 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
         if (!window.confirm(t('inst.codexUninstallConfirm'))) return;
       } else if (kind === 'aider') {
         if (!window.confirm(t('inst.aiderUninstallConfirm'))) return;
+      } else if (kind === 'llamacpp') {
+        if (!window.confirm(t('inst.llamacppUninstallConfirm', { dir: '~/llama.cpp' }))) return;
+      } else if (kind === 'ollama') {
+        if (!window.confirm(t('inst.ollamaUninstallConfirm', { dir: '~/ollama' }))) return;
       } else {
         if (!window.confirm(t('inst.lmsUninstallConfirm'))) return;
       }
@@ -632,7 +638,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   // re-resolves the latest vendor-correct PyTorch wheels (ROCm from AMD,
   // CUDA from NVIDIA) + the latest vLLM; the others do a quick refresh.
   const startUpdate = useCallback(
-    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'openviking' | 'strata' | 'qwen' | 'codex' | 'aider') => {
+    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'openviking' | 'strata' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama') => {
       if (kind === 'vllm') {
         if (!window.confirm(t('inst.vllmUpdateConfirm', { venv: venv }))) return;
       }
@@ -1106,6 +1112,8 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   const hermes = status?.hermes;
   const comfyui = status?.comfyui;
   const lms = status?.lmstudio;
+  const llamacpp = status?.llamacpp;
+  const ollama = status?.ollama;
   const gl = status?.guidellm;
   const ov = status?.openviking;
   const vcc = status?.vcc;
@@ -2313,6 +2321,106 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                 {t('inst.comfyuiRemoveCheckout')}
               </label>
             )}
+          </CollapsibleCard>
+
+          {/* llama.cpp card */}
+          <CollapsibleCard
+            icon={<Terminal className="h-4 w-4 text-primary" />}
+            title={t('inst.llamacppTitle')}
+            headerRight={siteLink('https://github.com/ggml-org/llama.cpp')}
+            statusBadges={
+              llamacpp?.installed ? (
+                <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                  <CheckCircle2 className="mr-1 h-3 w-3" />
+                  {t('inst.installed')} {llamacpp.version}
+                </Badge>
+              ) : (
+                <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+              )
+            }
+            expanded={expanded.has('llamacpp')}
+            onToggle={() => toggleCard('llamacpp')}
+          >
+            <CardDescription>{t('inst.llamacppDesc')}</CardDescription>
+            <div className="flex flex-wrap items-center gap-2">
+              {llamacpp?.installed_at && (
+                <Badge variant="outline">installed {new Date(llamacpp.installed_at).toLocaleDateString()}</Badge>
+              )}
+              {llamacpp?.detail && (
+                <span className="text-xs text-muted-foreground font-mono truncate">{llamacpp.detail}</span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Button onClick={() => startInstall('llamacpp')} disabled={installing !== null || uninstalling !== null || updating !== null}>
+                <Download className="h-3 w-3 mr-1" />
+                {installing === 'llamacpp' ? t('inst.installing') : t('inst.install')}
+              </Button>
+              {llamacpp?.installed && (
+                <Button variant="outline" onClick={() => startUpdate('llamacpp')} disabled={updating !== null || installing !== null || uninstalling !== null}>
+                  <RefreshCw className={`h-3 w-3 mr-1 ${updating === 'llamacpp' ? 'animate-spin' : ''}`} />
+                  {updating === 'llamacpp' ? t('inst.updating') : t('inst.update')}
+                </Button>
+              )}
+              {llamacpp?.installed && (
+                <Button variant="destructive" onClick={() => startUninstall('llamacpp')} disabled={uninstalling !== null || installing !== null || updating !== null}>
+                  <Trash2 className="h-3 w-3 mr-1" />
+                  {uninstalling === 'llamacpp' ? t('inst.uninstalling') : t('inst.uninstall')}
+                </Button>
+              )}
+              {llamacpp?.installed && (
+                <span className="text-xs text-muted-foreground font-mono truncate">~/llama.cpp</span>
+              )}
+            </div>
+          </CollapsibleCard>
+
+          {/* Ollama card */}
+          <CollapsibleCard
+            icon={<Boxes className="h-4 w-4 text-primary" />}
+            title={t('inst.ollamaTitle')}
+            headerRight={siteLink('https://ollama.com')}
+            statusBadges={
+              ollama?.installed ? (
+                <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                  <CheckCircle2 className="mr-1 h-3 w-3" />
+                  {t('inst.installed')} {ollama.version}
+                </Badge>
+              ) : (
+                <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+              )
+            }
+            expanded={expanded.has('ollama')}
+            onToggle={() => toggleCard('ollama')}
+          >
+            <CardDescription>{t('inst.ollamaDesc')}</CardDescription>
+            <div className="flex flex-wrap items-center gap-2">
+              {ollama?.installed_at && (
+                <Badge variant="outline">installed {new Date(ollama.installed_at).toLocaleDateString()}</Badge>
+              )}
+              {ollama?.detail && (
+                <span className="text-xs text-muted-foreground font-mono truncate">{ollama.detail}</span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Button onClick={() => startInstall('ollama')} disabled={installing !== null || uninstalling !== null || updating !== null}>
+                <Download className="h-3 w-3 mr-1" />
+                {installing === 'ollama' ? t('inst.installing') : t('inst.install')}
+              </Button>
+              {ollama?.installed && (
+                <Button variant="outline" onClick={() => startUpdate('ollama')} disabled={updating !== null || installing !== null || uninstalling !== null}>
+                  <RefreshCw className={`h-3 w-3 mr-1 ${updating === 'ollama' ? 'animate-spin' : ''}`} />
+                  {updating === 'ollama' ? t('inst.updating') : t('inst.update')}
+                </Button>
+              )}
+              {ollama?.installed && (
+                <Button variant="destructive" onClick={() => startUninstall('ollama')} disabled={uninstalling !== null || installing !== null || updating !== null}>
+                  <Trash2 className="h-3 w-3 mr-1" />
+                  {uninstalling === 'ollama' ? t('inst.uninstalling') : t('inst.uninstall')}
+                </Button>
+              )}
+              {ollama?.installed && (
+                <span className="text-xs text-muted-foreground font-mono truncate">~/ollama</span>
+              )}
+            </div>
           </CollapsibleCard>
 
           {/* Model tools: client-side tooling for the models (future model tools live under this header) */}

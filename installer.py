@@ -975,6 +975,89 @@ def detect_lmstudio():
     return out
 
 
+def detect_llamacpp():
+    """llama.cpp (llama-server): installed? Filesystem-only.
+
+    Candidates: the ~/.local/bin symlink the installer writes, the install
+    prefix (or build tree) under the ~/llama.cpp checkout, and a manual
+    /usr/local/bin. The version marker is written by install_llamacpp.sh
+    (git describe at build time) — no CLI spawn per poll.
+    """
+    home = Path.home()
+    cands = [
+        home / '.local' / 'bin' / 'llama-server',
+        home / 'llama.cpp' / 'install' / 'bin' / 'llama-server',
+        home / 'llama.cpp' / 'build' / 'bin' / 'llama-server',
+        Path('/usr/local/bin/llama-server'),
+    ]
+    binary = None
+    for c in cands:
+        if c.exists():
+            binary = str(c)
+            break
+    if not binary:
+        binary = shutil.which('llama-server')
+    out = {'installed': False, 'version': None, 'installed_at': None, 'detail': ''}
+    if binary:
+        out['installed'] = True
+        out['detail'] = binary
+        out['installed_at'] = _iso_mtime(binary)
+        for marker in (home / 'llama.cpp' / '.llama_cpp_version',):
+            if marker.exists():
+                try:
+                    first = marker.read_text().strip().splitlines()[0]
+                    out['version'] = first[:60]
+                except (OSError, IndexError):
+                    pass
+    else:
+        out['detail'] = 'no llama-server binary (native build or docker image)'
+    return out
+
+
+def detect_ollama():
+    """Ollama: installed? Filesystem-only.
+
+    Candidates: the ~/.local/bin symlink the installer writes, the binary in
+    the ~/ollama install prefix, and a manual /usr/local/bin. The version
+    marker is written by install_ollama.sh (`ollama -v` output) — no CLI
+    spawn per poll. The model store (~/.ollama) is data, not install state.
+    """
+    home = Path.home()
+    cands = [
+        home / '.local' / 'bin' / 'ollama',
+        home / 'ollama' / 'bin' / 'ollama',
+        Path('/usr/local/bin/ollama'),
+    ]
+    binary = None
+    for c in cands:
+        if c.exists():
+            binary = str(c)
+            break
+    if not binary:
+        binary = shutil.which('ollama')
+    out = {'installed': False, 'version': None, 'installed_at': None, 'detail': ''}
+    if binary:
+        out['installed'] = True
+        out['detail'] = binary
+        out['installed_at'] = _iso_mtime(binary)
+        markers = [home / 'ollama' / '.version']
+        try:
+            resolved = Path(binary).resolve()
+            markers.append(resolved.parent.parent / '.version')
+        except OSError:
+            pass
+        for marker in markers:
+            if marker.exists():
+                try:
+                    out['version'] = marker.read_text().strip().splitlines()[0][:60]
+                except (OSError, IndexError):
+                    pass
+                break
+    else:
+        out['detail'] = 'no ollama binary or docker image'
+    return out
+
+
 def detect_guidellm(venv='~/guidellm-venv'):
     """GuideLLM benchmark engine: own venv + pip package. Filesystem-only
     (the status poll runs every 5 s — a `pip show` spawn would be fine but a
@@ -1379,6 +1462,12 @@ def _build_install_cmd(kind, params):
     elif kind == 'vcc':
         profile = (params.get('profile') or '').strip()
         return ['bash', str(SCRIPTS_DIR / 'install_vcc.sh'), profile]
+    elif kind == 'llamacpp':
+        d = os.path.expanduser(params.get('dir') or '~/llama.cpp')
+        return ['bash', str(SCRIPTS_DIR / 'install_llamacpp.sh'), d]
+    elif kind == 'ollama':
+        d = os.path.expanduser(params.get('dir') or '~/ollama')
+        return ['bash', str(SCRIPTS_DIR / 'install_ollama.sh'), d]
     return None
 
 
@@ -1816,6 +1905,12 @@ def start_uninstall_job(kind, params):
     elif kind == 'aider':
         venv = os.path.expanduser(params.get('venv') or '~/aider-venv')
         cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_aider.sh'), venv]
+    elif kind == 'llamacpp':
+        d = os.path.expanduser(params.get('dir') or '~/llama.cpp')
+        cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_llamacpp.sh'), d]
+    elif kind == 'ollama':
+        d = os.path.expanduser(params.get('dir') or '~/ollama')
+        cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_ollama.sh'), d]
     else:
         return None, f'unknown kind: {kind}'
     t = threading.Thread(target=_job_worker, args=(job_id, log_file, cmd), daemon=True)

@@ -178,6 +178,15 @@ The **Installers** section at the bottom of the page installs:
   the ComfyUI card (below the services section) has **Start** / **Stop**
   buttons: Start opens a GPU picker so you choose which card to run on, and
   **Open UI** opens the web interface in a new tab.
+- **llama.cpp (llama-server)** — installed from source, built for your GPU
+  vendor (ROCm on AMD with the detected `gfx*` archs, CUDA on NVIDIA, CPU
+  otherwise). With two cards, the default layer split pipelines the model
+  across both GPUs (pipeline parallelism) — the multi-GPU option the other
+  backends lack.
+- **Ollama** — the latest linux-amd64 release, which bundles both the ROCm
+  (AMD) and CUDA (NVIDIA) runtimes and auto-selects at serve time. One
+  server, many GGUF models, OpenAI-compatible API on port 11434. No system
+  service is created: the service card starts and stops `ollama serve`.
 - **LM Studio + Beledarian Suite** — the LM Studio app (any Linux distro)
   plus Beledarian's Toolbox, the agentic AI suite of LLM tools. The LM Studio
   card also has a **Download an LM Studio model** dropdown — pick from a
@@ -282,9 +291,8 @@ extra integration (model scanning, chat, etc.).
 
 > **Note:** the in-UI **Installers** section covers vLLM (plus the optional
 > Paiton plugin), Paiton release models, Radiance, Hermes, Hermes VCC,
-> ComfyUI, OpenViking, LM Studio + Beledarian Suite, GuideLLM, and the model
-> tools (Codex CLI, Aider, Qwen tools). Ollama and llama.cpp
-> are supported as backends but installed separately (see their websites).
+> ComfyUI, OpenViking, LM Studio + Beledarian Suite, GuideLLM, llama.cpp,
+> Ollama, and the model tools (Codex CLI, Aider, Qwen tools).
 
 ---
 
@@ -392,7 +400,7 @@ The **Add Service** dialog in the UI generates entries like this for you.
 | `GET /api/system` | CPU / memory / disk usage |
 | `GET /api/models` | Scan of installed models (HF cache, GGUF dirs, loader APIs) |
 | `GET /api/models/browse?dir=/path` | List a directory (manual model picker) |
-| `GET /api/installer/status` · `POST /api/installer/{vllm,hermes,comfyui,lmstudio,openviking,paiton,radiance}` · `POST /api/installer/uninstall` (kind: vllm, hermes, comfyui, lmstudio, openviking, strata) | Installers |
+| `GET /api/installer/status` · `POST /api/installer/{vllm,hermes,comfyui,lmstudio,openviking,paiton,radiance,llamacpp,ollama}` · `POST /api/installer/uninstall` (kind: vllm, hermes, comfyui, lmstudio, openviking, strata, qwen, codex, aider, llamacpp, ollama) | Installers |
 | `POST /api/installer/paiton-download` (body: `{"model": "<slug>"}`) | Paiton model weight downloader (pull image + download weights, no container start) |
 | `GET /api/installer/radiance/models` · `POST /api/installer/radiance/download` (body: `{"model": "<name>"}`) · `POST /api/installer/radiance/uninstall` | Radiance model catalog + downloader, container removal |
 | `GET /api/installer/vllm-models` · `POST /api/installer/vllm-model` (body: `{"slug": "<slug>"}`) | vLLM model downloader (curated list + download) |
