@@ -44,6 +44,13 @@ interface InstallerStatus {
     detail: string;
     containers: { name: string; running: boolean; status: string }[];
     installed_at?: string | null;
+    // Which Strata image family this computer needs (loaders/strata.py resolves
+    // it from the card): 'rocm-gfx120x', its vendor ('amd' | 'nvidia' | 'intel')
+    // and whether the card has no published image at all.
+    family?: string;
+    family_backend?: string;
+    family_unsupported?: boolean;
+    family_note?: string;
   };
   radiance: {
     installed: boolean;
@@ -2341,6 +2348,35 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           >
             <CardDescription>{t('inst.strataDesc')}</CardDescription>
             <div className="flex flex-wrap items-center gap-2">
+              {/* The image family comes from the card, so this chip says which
+                  vendor's build this machine runs — and which one Install pulls.
+                  A family with no published image falls back to a plain note. */}
+              {strata && (strata.family ? (
+                <Badge
+                  className={
+                    strata.family_backend === 'amd'
+                      ? 'bg-red-500/15 text-red-600 dark:text-red-400'
+                      : strata.family_backend === 'nvidia'
+                        ? 'bg-green-500/15 text-green-600 dark:text-green-400'
+                        : 'bg-sky-500/15 text-sky-600 dark:text-sky-400'}
+                  title={t('inst.strataFamilyNote', { family: strata.family })}
+                >
+                  <Cpu className="mr-1 h-3 w-3" />
+                  {strata.family_backend === 'amd' ? 'AMD'
+                    : strata.family_backend === 'nvidia' ? 'NVIDIA'
+                    : strata.family_backend === 'intel' ? 'Intel'
+                    : strata.family_backend}
+                </Badge>
+              ) : (
+                <Badge
+                  variant="outline"
+                  className="border-amber-500/40 text-amber-600 dark:text-amber-400"
+                  title={strata.family_unsupported ? t('inst.strataFamilyUnsupportedNote') : t('inst.strataFamilyUnknownNote')}
+                >
+                  <Cpu className="mr-1 h-3 w-3" />
+                  {t('inst.strataFamilyUnknown')}
+                </Badge>
+              ))}
               {docker && (
                 docker.installed && docker.running ? (
                   <Badge className="bg-sky-500/15 text-sky-600 dark:text-sky-400">

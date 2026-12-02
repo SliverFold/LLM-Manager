@@ -712,11 +712,25 @@ def update_paiton_repo():
 
 
 def detect_strata():
-    """Strata: Docker image present? terminal CLI installed? containers?"""
-    out = {'installed': False, 'image': None, 'version': None, 'cli': False, 'detail': '', 'containers': [], 'installed_at': None, 'family_note': ''}
+    """Strata: Docker image present? terminal CLI installed? containers?
+
+    Also reports which image family this computer needs (`family` /
+    `family_backend`) so the installer card can show the vendor it runs on, and
+    `family_unsupported` when the card is recognised but has no published image
+    (an older AMD gfx target, for example). An Intel card is not recognised
+    here — set STRATA_IMAGE_FAMILY=sycl for it.
+    """
+    out = {'installed': False, 'image': None, 'version': None, 'cli': False, 'detail': '', 'containers': [], 'installed_at': None,
+           'family': '', 'family_backend': '', 'family_unsupported': False, 'family_note': ''}
     if not shutil.which('docker'):
         out['detail'] = 'docker not found'
         return out
+    from loaders.strata import family_backend, family_of_tag, host_backend, host_family
+    want = host_family()
+    backend = host_backend()
+    out['family'] = want or ''
+    out['family_backend'] = family_backend(want) if want else (backend or '')
+    out['family_unsupported'] = bool(backend) and not want
     rc, txt = _run(['docker', 'images', 'ghcr.io/niko1221/strata', '--format', '{{.Tag}}\t{{.CreatedAt}}'], timeout=10)
     imgs = []
     for line in (txt.strip().splitlines() or []):
@@ -729,8 +743,6 @@ def detect_strata():
         out['installed'] = True
         # Several card families can be pulled side by side; the one built for
         # this computer is what the services would actually run.
-        from loaders.strata import family_of_tag, host_family
-        want = host_family()
         mine = [i for i in imgs if family_of_tag(i['tag']) == want] if want else []
         chosen = (mine or imgs)[0]
         out['image'] = 'ghcr.io/niko1221/strata'
