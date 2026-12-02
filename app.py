@@ -5300,14 +5300,21 @@ def _bench_summary(f):
             return None
 
     def _stat(m):
-        """mean/p50/p95 from a metric's per-outcome stats block, or None."""
+        """mean/p50/p95/min/max from a metric's per-outcome stats block, or None."""
         if not isinstance(m, dict):
             return None
         s = m.get('successful')
         if not isinstance(s, dict):
             return None
         p = s.get('percentiles') or {}
-        return {'mean': _num(s.get('mean')), 'p50': _num(p.get('p50')), 'p95': _num(p.get('p95'))}
+        return {'mean': _num(s.get('mean')), 'p50': _num(p.get('p50')),
+                'p95': _num(p.get('p95')), 'min': _num(s.get('min')),
+                'max': _num(s.get('max'))}
+
+    def _total(m):
+        """total_sum from a metric's per-outcome stats block, or None."""
+        s = (m or {}).get('successful') if isinstance(m, dict) else None
+        return _num(s.get('total_sum')) if isinstance(s, dict) else None
 
     for b in raw.get('benchmarks') or []:
         m = b.get('metrics') or {}
@@ -5317,21 +5324,36 @@ def _bench_summary(f):
         tps = _stat(m.get('output_tokens_per_second'))
         ttft = _stat(m.get('time_to_first_token_ms'))
         itl = _stat(m.get('inter_token_latency_ms'))
+        rps = _stat(m.get('requests_per_second'))
+        total_tps = _stat(m.get('tokens_per_second'))
         lvl = {
             'concurrency': int(streams or 1),
             'reqs': _num(rt.get('total')),
             'ok': _num(rt.get('successful')),
             'err': _num(rt.get('errored')),
+            'incomplete': _num(rt.get('incomplete')),
+            'rps': rps['mean'] if rps else None,
+            'total_tps': total_tps['mean'] if total_tps else None,
+            'prompt_tokens': _total(m.get('prompt_token_count')),
+            'output_tokens': _total(m.get('output_token_count')),
+            'total_tokens': _total(m.get('total_token_count')),
             'output_tps': tps['mean'] if tps else None,
             'output_tps_p50': tps['p50'] if tps else None,
             'ttft_ms': ttft['mean'] if ttft else None,
             'ttft_ms_p95': ttft['p95'] if ttft else None,
+            'ttft_ms_min': ttft['min'] if ttft else None,
+            'ttft_ms_max': ttft['max'] if ttft else None,
             'itl_ms': itl['mean'] if itl else None,
+            'itl_ms_p50': itl['p50'] if itl else None,
             'itl_ms_p95': itl['p95'] if itl else None,
+            'duration_s': _num(b.get('duration')),
         }
         if any(lvl.get(k) is not None for k in ('output_tps', 'ttft_ms')):
             out['levels'].append(lvl)
     out['levels'].sort(key=lambda l: l.get('concurrency') or 0)
+    ds = [l.get('duration_s') for l in out['levels'] if l.get('duration_s') is not None]
+    if ds:
+        out['total_seconds'] = sum(ds)
     # A run where nothing succeeded carries no real numbers — suppress the
     # headline so the UI can show a failure row instead of "0 words/s".
     if not out['levels'] or all((l.get('ok') or 0) == 0 for l in out['levels']):

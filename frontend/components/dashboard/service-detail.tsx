@@ -23,12 +23,22 @@ interface BenchLevel {
   reqs: number | null;
   ok: number | null;
   err: number | null;
+  incomplete?: number | null;
+  rps?: number | null;
+  total_tps?: number | null;
+  prompt_tokens?: number | null;
+  output_tokens?: number | null;
+  total_tokens?: number | null;
   output_tps: number | null;
   output_tps_p50: number | null;
   ttft_ms: number | null;
   ttft_ms_p95: number | null;
+  ttft_ms_min?: number | null;
+  ttft_ms_max?: number | null;
   itl_ms: number | null;
+  itl_ms_p50?: number | null;
   itl_ms_p95: number | null;
+  duration_s?: number | null;
 }
 
 interface BenchRun {
@@ -1296,8 +1306,11 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                           <tr className="text-muted-foreground">
                             <th className="text-left font-medium">{t('sd.benchUsers')}</th>
                             <th className="text-right font-medium">{t('sd.benchSpeed')}</th>
-                            <th className="text-right font-medium">{t('sd.benchFirstWord')}</th>
-                            <th className="text-right font-medium">{t('sd.benchGap')}</th>
+                            <th className="text-right font-medium">{t('sd.benchTotal')}</th>
+                            <th className="text-right font-medium">{t('sd.benchFirstWord')} <span className="text-muted-foreground">(avg/p95)</span></th>
+                            <th className="text-right font-medium">{t('sd.benchGap')} <span className="text-muted-foreground">(avg/p95)</span></th>
+                            <th className="text-right font-medium">{t('sd.benchTokens')}</th>
+                            <th className="text-right font-medium">{t('sd.benchTime')}</th>
                             <th className="text-right font-medium">{t('sd.benchOk')}</th>
                           </tr>
                         </thead>
@@ -1306,8 +1319,15 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                             <tr key={l.concurrency}>
                               <td className="py-0.5">{l.concurrency}</td>
                               <td className="text-right">{l.output_tps != null ? l.output_tps.toFixed(1) : '—'}</td>
-                              <td className="text-right">{l.ttft_ms != null ? `${Math.round(l.ttft_ms)} ms` : '—'}</td>
-                              <td className="text-right">{l.itl_ms != null ? `${l.itl_ms.toFixed(1)} ms` : '—'}</td>
+                              <td className="text-right">{l.total_tps != null ? l.total_tps.toFixed(1) : '—'}</td>
+                              <td className="text-right">{l.ttft_ms != null
+                                ? `${Math.round(l.ttft_ms)}${l.ttft_ms_p95 != null ? ` / ${Math.round(l.ttft_ms_p95)}` : ''} ms` : '—'}</td>
+                              <td className="text-right">{l.itl_ms != null
+                                ? `${l.itl_ms.toFixed(1)}${l.itl_ms_p95 != null ? ` / ${l.itl_ms_p95.toFixed(1)}` : ''} ms` : '—'}</td>
+                              <td className="text-right">{l.output_tokens != null
+                                ? Math.round(l.output_tokens).toLocaleString() : '—'}</td>
+                              <td className="text-right">{l.duration_s != null
+                                ? (l.duration_s < 60 ? `${Math.round(l.duration_s)} s` : `${(l.duration_s / 60).toFixed(1)} min`) : '—'}</td>
                               <td className="text-right">{l.ok != null ? `${Math.round(l.ok)}/${Math.round(l.reqs || l.ok)}` : '—'}</td>
                             </tr>
                           ))}
@@ -1322,6 +1342,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                 <div>{t('sd.benchReadTps')}</div>
                 <div>{t('sd.benchReadTtft')}</div>
                 <div>{t('sd.benchReadItl')}</div>
+                <div>{t('sd.benchReadTotal')}</div>
               </div>
             </div>
           )}
