@@ -1412,13 +1412,34 @@ def _parse_gguf_header(gguf_path):
     embd = decode(f'{arch}.embedding_length') or decode(f'{arch}.n_embd')
     if embd:
         config['hidden_size'] = int(embd)
-    # attention head counts (when the GGUF exposes them)
-    n_head = decode(f'{arch}.attention_head_count')
+    # Attention head counts. llama.cpp writes these DOTTED —
+    # '<arch>.attention.head_count' / '.head_count_kv'; the underscored
+    # spelling never appears in a real GGUF, so these reads always missed and
+    # _calc_kv_per_token silently guessed 8 KV heads x hidden/32 for EVERY
+    # GGUF. 'n_head' / 'n_head_kv' is the legacy spelling of older archs.
+    n_head = decode(f'{arch}.attention.head_count') or decode(f'{arch}.n_head')
     if n_head:
         config['num_attention_heads'] = int(n_head)
-    n_head_kv = decode(f'{arch}.attention_head_count_kv')
+    n_head_kv = decode(f'{arch}.attention.head_count_kv') or decode(f'{arch}.n_head_kv')
     if n_head_kv:
         config['num_key_value_heads'] = int(n_head_kv)
+    # head_dim is stored directly as the per-head K/V width. Guessing it as
+    # hidden_size // num_heads is wrong whenever head_dim is decoupled from the
+    # embedding width (Qwen3-family: 256 vs 5120/24 = 213), which inflates KV.
+    head_dim = decode(f'{arch}.attention.key_length') or decode(f'{arch}.attention.value_length')
+    if head_dim:
+        config['head_dim'] = int(head_dim)
+    # Hybrid attention (Qwen3-Next and friends): only every Nth layer keeps a
+    # KV cache — the linear-attention layers cost nothing per token. Emit the
+    # same layer_types shape the HF path already understands, so a 65-layer
+    # hybrid is sized as ~17 caching layers instead of 65.
+    interval = decode(f'{arch}.full_attention_interval')
+    total_layers = int(config.get('num_hidden_layers') or 0)
+    if interval and int(interval) > 1 and total_layers > 0:
+        interval = int(interval)
+        config['full_attention_interval'] = interval
+        config['layer_types'] = ['full_attention' if i % interval == 0 else 'linear_attention'
+                                 for i in range(total_layers)]
 
     return config
 
