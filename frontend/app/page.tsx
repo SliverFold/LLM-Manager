@@ -11,7 +11,6 @@ import { AddServiceDialog } from '@/components/dashboard/add-service-dialog';
 import { LanguageToggle } from '@/components/dashboard/language-toggle';
 import { ThemeToggle } from '@/components/dashboard/theme-toggle';
 import { UpdaterButton } from '@/components/dashboard/updater-button';
-import { WelcomeDialog } from '@/components/dashboard/welcome-dialog';
 import { InstallerSection } from '@/components/dashboard/installer-section';
 import { ModelMapCard } from '@/components/dashboard/model-map-card';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -293,8 +292,6 @@ export default function DashboardPage() {
         onOpenChange={setShowAddService}
         onGenerated={() => {}}
       />
-
-      <WelcomeDialog />
 
       <Toaster position="top-right" />
     </div>
