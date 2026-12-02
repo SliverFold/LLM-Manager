@@ -135,8 +135,9 @@ function SysGroup({ title, rows, totalGb, open, onToggle, note }: {
 const MAP_EXP_KEY = 'llm-manager.model-map.expanded';
 // Pseudo-location key so the rogue section remembers open/closed too.
 const ROGUE_KEY = '__rogue__';
-// System data (docker / venvs / memory / chats) — defaults CLOSED.
-const SYS_KEY = '__system__';
+// System data (docker / venvs / memory / chats) — always expanded; the
+// header row shows the "Scanning…" state, the files stay visible and
+// update in place.
 
 export function ModelMapCard() {
   const { t } = useLang();
@@ -181,9 +182,6 @@ export function ModelMapCard() {
     // state, not the raw flag (raw !undefined would be a no-op for rogue).
     const open = key === ROGUE_KEY ? expanded[key] !== false : !!expanded[key];
     setExpanded((e) => ({ ...e, [key]: !open }));
-    // System data is fetched lazily the first time the section is opened
-    // (it spawns du + docker; the backend caches the result 60 s).
-    if (key === SYS_KEY && !open && !systemRef.current) loadSystem();
   };
 
   const load = useCallback(async () => {
@@ -206,7 +204,9 @@ export function ModelMapCard() {
   }, []);
 
   // System data: docker images/containers/volumes, python venvs, OpenViking
-  // memory, chat files. Lazy-loaded on first open; refresh re-fetches.
+  // memory, chat files. Loaded on mount (the backend serves the persisted
+  // scan instantly) and re-polled every 2 min so the visible rows update
+  // in place; refresh re-fetches with a forced rescan.
   const [system, setSystem] = useState<SystemData | null>(null);
   const [sysLoading, setSysLoading] = useState(false);
   const systemRef = useRef<SystemData | null>(null);
@@ -221,6 +221,12 @@ export function ModelMapCard() {
     }
     setSysLoading(false);
   }, []);
+  // Load once on mount, then keep the always-visible section fresh.
+  useEffect(() => {
+    loadSystem();
+    const id = setInterval(() => loadSystem(), 120_000);
+    return () => clearInterval(id);
+  }, [loadSystem]);
   // Open/closed state of the System data sub-groups (default: all closed).
   const [sysGroups, setSysGroups] = useState<Record<string, boolean>>({});
   const toggleSysGroup = (k: string) =>
@@ -578,32 +584,27 @@ export function ModelMapCard() {
 
       {/* System data: Docker, venvs, agent memory, chat files */}
       <div className="rounded-md border border-border/60">
-        <button
-          onClick={() => toggleSection(SYS_KEY)}
-          className="w-full flex items-center gap-2 px-2.5 py-1.5 text-xs hover:bg-muted/50 transition-colors"
-        >
-          <ChevronDown
-            size={12}
-            className={`text-muted-foreground transition-transform ${
-              expanded[SYS_KEY] ? '' : '-rotate-90'
-            }`}
-          />
+        <div className="w-full flex items-center gap-2 px-2.5 py-1.5 text-xs">
           <span className="truncate flex-1 text-left">
             {t('map.sysTitle')}
           </span>
-          {system && (
+          {system ? (
             <span className="text-muted-foreground shrink-0 tabular-nums">
               {t('map.sysSummary', { n: sysCount, gb: sysTotalGb.toFixed(1) })}
             </span>
+          ) : (
+            <span className="flex items-center gap-1.5 text-muted-foreground shrink-0">
+              <RefreshCw size={11} className="animate-spin" />
+              {t('map.sysLoading')}
+            </span>
           )}
-        </button>
-        {expanded[SYS_KEY] && (
-          <div className="px-2.5 pb-2 space-y-1">
-            {!system ? (
-              <div className="text-xs text-muted-foreground py-1.5">
-                {t('map.sysLoading')}
-              </div>
-            ) : (
+        </div>
+        <div className="px-2.5 pb-2 space-y-1">
+          {!system ? (
+            <div className="text-xs text-muted-foreground py-1.5 animate-pulse">
+              · · ·
+            </div>
+          ) : (
               <>
                 <SysGroup
                   title={t('map.dockerImages')}
@@ -659,9 +660,8 @@ export function ModelMapCard() {
                   onToggle={() => toggleSysGroup('chats')}
                 />
               </>
-            )}
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {/* Trashcan dialog: untrack only, or delete from the drive */}
