@@ -871,10 +871,10 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                 <input
                   type="number"
                   min={0}
-                  max={100}
+                  max={97}
                   value={hermesContext ?? 97}
                   onChange={(e) => {
-                    const pct = parseInt(e.target.value) || 0;
+                    const pct = Math.min(97, parseInt(e.target.value) || 0);
                     setHermesContext(pct);
                     // Link the context slider: the same equation the estimate
                     // uses — (budget - model - overhead) / bytes-per-KV-token,
@@ -902,7 +902,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
               <div className="flex items-center justify-between">
                 <label className="text-sm font-medium">{t('sd.ctxLenLabel')}</label>
                 <span className="text-sm font-mono text-muted-foreground">
-                  {(contextLength ?? 60000) / 1000}K
+                  {(contextLength ?? 60000).toLocaleString()}
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -932,18 +932,18 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
               </p>
               {estimatedMaxCtx && (
                 <p className="text-xs text-muted-foreground">
-                  {t('sd.maxCtxFit', { pct: hermesContext ?? 97, k: (estimatedMaxCtx / 1000).toFixed(0) })}
+                  {t('sd.maxCtxFit', { pct: hermesContext ?? 97, k: (estimatedMaxCtx / 1000).toFixed(1) })}
                 </p>
               )}
               {contextLength != null && estimatedMaxCtx != null && contextLength > estimatedMaxCtx && (
                 <p className="text-xs text-amber-500">
-                  {t('sd.ctxExceeds', { k: (contextLength / 1000).toFixed(0), max: (estimatedMaxCtx / 1000).toFixed(0) })}
+                  {t('sd.ctxExceeds', { k: (contextLength / 1000).toFixed(1), max: (estimatedMaxCtx / 1000).toFixed(1) })}
                 </p>
               )}
               {estimateInfo && (
                 <p className="text-xs text-muted-foreground">
                   {estimateInfo.rope_scaling?.effective_max_window
-                    ? t('sd.ropeSupport', { type: estimateInfo.rope_scaling.type, factor: estimateInfo.rope_scaling.factor, k: (estimateInfo.rope_scaling.effective_max_window / 1000).toFixed(0) })
+                    ? t('sd.ropeSupport', { type: estimateInfo.rope_scaling.type, factor: estimateInfo.rope_scaling.factor, k: (estimateInfo.rope_scaling.effective_max_window / 1000).toFixed(1) })
                     : t('sd.ropeNone')}
                 </p>
               )}
@@ -1049,10 +1049,10 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                 <input
                   type="number"
                   min={0}
-                  max={100}
+                  max={97}
                   value={hermesContext ?? 97}
                   onChange={(e) => {
-                    const pct = parseInt(e.target.value) || 0;
+                    const pct = Math.min(97, parseInt(e.target.value) || 0);
                     setHermesContext(pct);
                     // Sync the context slider: exact mapping (model size +
                     // overhead are fixed offsets, so pct -> context is not linear)
@@ -1153,7 +1153,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                 <div className="flex items-center justify-between">
                   <label className="text-sm font-medium">{t('sd.ctxWinLabel')}</label>
                   <span className="text-sm font-mono text-muted-foreground">
-                    {(ctxValue / 1000).toFixed(0)}K
+                    {ctxValue.toLocaleString()}
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
@@ -1209,19 +1209,19 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   {estimatedMaxCtx
                     ? estimateInfo?.tp_options?.length
                       ? <>
-                          {t('sd.maxCtxNow', { k: (estimatedMaxCtx / 1000).toFixed(0) })}
+                          {t('sd.maxCtxNow', { k: (estimatedMaxCtx / 1000).toFixed(1) })}
                           {' '}{t('sd.maxCtxNowTp', { tp: estimateInfo.tp ?? 1, gpu: estimateInfo.bottleneck_gpu ?? 0 })}
                           {estimateInfo.tp_options.length > 1 && (
                             <>
                               {' — '}
                           {estimateInfo.tp_options.filter((o) => o.tp !== estimateInfo.tp
                             || (estimateInfo.bottleneck_gpu != null && o.bottleneck_gpu !== estimateInfo.bottleneck_gpu)).map((o) =>
-                                t('sd.maxCtxTpOpt', { tp: o.tp, k: (o.tokens / 1000).toFixed(0), gpu: o.bottleneck_gpu })
+                                t('sd.maxCtxTpOpt', { tp: o.tp, k: (o.tokens / 1000).toFixed(1), gpu: o.bottleneck_gpu })
                               ).join(' · ')}
                             </>
                           )}
                         </>
-                      : t('sd.maxCtxNow', { k: (estimatedMaxCtx / 1000).toFixed(0) })
+                      : t('sd.maxCtxNow', { k: (estimatedMaxCtx / 1000).toFixed(1) })
                     : loaderKey === 'radiance'
                       ? t('sd.ctxWinNoteRadiance')
                       : t('sd.ctxWinNoteDefault')}
@@ -1232,15 +1232,15 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                 {estimateInfo && (
                   <p className="text-xs text-muted-foreground">
                     {estimateInfo.rope_scaling?.effective_max_window
-                      ? t('sd.ropeSupport', { type: estimateInfo.rope_scaling.type, factor: estimateInfo.rope_scaling.factor, k: (estimateInfo.rope_scaling.effective_max_window / 1000).toFixed(0) })
+                      ? t('sd.ropeSupport', { type: estimateInfo.rope_scaling.type, factor: estimateInfo.rope_scaling.factor, k: (estimateInfo.rope_scaling.effective_max_window / 1000).toFixed(1) })
                       : loaderKey === 'radiance'
                         ? (() => {
                             const native = estimateInfo.config?.max_position_embeddings;
                             if (!native) return t('sd.nativeUnknown');
                             if (ctxValue > native) {
-                              return t('sd.nativeBeyond', { k: Math.round(native / 1000), factor: (ctxValue / native).toFixed(2) });
+                              return t('sd.nativeBeyond', { k: (native / 1000).toFixed(1), factor: (ctxValue / native).toFixed(2) });
                             }
-                            return t('sd.nativeWithin', { k: Math.round(native / 1000) });
+                            return t('sd.nativeWithin', { k: (native / 1000).toFixed(1) });
                           })()
                         : t('sd.ropeNone')}
                   </p>

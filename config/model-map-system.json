@@ -74,7 +74,7 @@
       },
       {
         "name": "mgr_vllm_unsloth_qwen3_8_27b_gguf",
-        "status": "Exited (1) 28 hours ago",
+        "status": "Exited (1) 30 hours ago",
         "size_gb": 0.09
       },
       {
@@ -94,7 +94,7 @@
       },
       {
         "name": "radiance_qwen3_8_27b_mxfp4",
-        "status": "Exited (1) 9 minutes ago",
+        "status": "Exited (1) 2 hours ago",
         "size_gb": 0.0
       }
     ],
@@ -189,11 +189,6 @@
       "size_gb": 0.012
     },
     {
-      "name": "Hermes \u00b7 radiance-qwen3-8-27b-mxfp4",
-      "files": 9,
-      "size_gb": 0.002
-    },
-    {
       "name": "Hermes \u00b7 paiton-qwen3-8-27b-mxfp4",
       "files": 0,
       "size_gb": 0.0
@@ -222,10 +217,10 @@
   "memory": {
     "openviking": {
       "path": "/home/j/.openviking",
-      "size_gb": 1.291,
-      "workspace_gb": 0.047,
+      "size_gb": 1.292,
+      "workspace_gb": 0.048,
       "models_gb": 0.063
     }
   },
-  "computed_at": "2026-12-02T01:55:04"
+  "computed_at": "2026-12-02T04:08:40"
 }

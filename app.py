@@ -804,27 +804,39 @@ def estimate_max_context():
     # restart, so it budgets against the full card. A probe failure (no
     # free value for a card) keeps the total: don't lie in either
     # direction.
+    # The driver/OS baseline that sits on EVERY ROCm card (~1 GiB — amdgpu
+    # state, surfaces, kernel). It is not a competitor for a new launch:
+    # subtracting it from the cap made the card's advertised max rattle
+    # between ~110K and ~180K tokens with the driver's transient state, and
+    # the card persisted whichever transient low it saw as the service's
+    # max_model_len on the next start — a "rogue clamp" that baked a
+    # permanently smaller context below what the 97% claim actually holds.
+    DRIVER_BASELINE_GB = 1.2
     try:
         # get_gpu_info() reports memory_used / memory_total in MB (both
-        # vendor paths) — the free GB per card is (total - used) / 1024.
-        free_by_card = {
-            int(g['index']): max(0.0, (g.get('memory_total') or 0) - (g.get('memory_used') or 0)) / 1024
-            for g in (get_gpu_info() or [])
-        }
+        # vendor paths).
+        gpus_now = get_gpu_info() or []
+        used_by_card = {int(g['index']): (g.get('memory_used') or 0) / 1024 for g in gpus_now}
+        total_by_card = {int(g['index']): (g.get('memory_total') or 0) / 1024 for g in gpus_now}
     except Exception:
-        free_by_card = {}
+        used_by_card, total_by_card = {}, {}
     running_gpus = set()
     sk = data.get('service_key')
-    if sk and sk in SERVICES and free_by_card:
+    if sk and sk in SERVICES and used_by_card:
         try:
             if check_service_status(sk).get('status') == 'running':
                 running_gpus = {int(g) for g in ((SERVICES[sk].get('default_params') or {}).get('gpus') or [])}
         except Exception:
             running_gpus = set()
-    if free_by_card:
+    if used_by_card:
         for g in cards:
-            if g in free_by_card and g not in running_gpus:
-                vram_gb_by_card[g] = min(vram_gb_by_card[g], free_by_card[g])
+            if g in used_by_card and g not in running_gpus:
+                # Cap on real third-party usage (above the driver baseline)
+                # only — a card still holding ANOTHER model budgets against
+                # the space that model actually occupies.
+                real_used = max(0.0, used_by_card[g] - DRIVER_BASELINE_GB)
+                cap_gb = max(0.0, total_by_card.get(g, vram_gb_by_card[g]) - real_used)
+                vram_gb_by_card[g] = min(vram_gb_by_card[g], cap_gb)
     total_vram_gb = sum(vram_gb_by_card.values())
 
     # 4b. Effective %VRAM / context / KV budget for the estimate. The
@@ -1559,15 +1571,19 @@ def _get_model_size_gb(model):
     # Default estimate for a 9B model
     return 8.0
 
-# Card total VRAM never changes at runtime, so cache every successful probe.
-# (Without the cache, a rocm-smi hiccup — timeout under GPU load, deprecation
-# banner churn — would silently fall back to 16 GB below and compute VRAM
-# claims and context estimates against the wrong card size.)
+# Card total VRAM never changes at runtime, so probe at most once per TTL: a
+# rocm-smi hiccup (timeout under GPU load, deprecation banner churn) can't
+# silently fall back to 16 GB within the window, yet a one-off BAD probe (a
+# boot-time read before the driver settles) self-corrects on the next call
+# instead of sticking for the backend's whole life.
 _VRAM_TOTALS_GB: dict = {}
+_VRAM_TOTALS_TS: dict = {}
+_VRAM_TOTALS_TTL_S = 300  # 5 min: re-probe if the last good read is older
 
 def _get_gpu_vram_gb(gpu_index):
-    """Get the GPU's total VRAM in GB (cached after a successful probe)."""
-    if gpu_index in _VRAM_TOTALS_GB:
+    """Get the GPU's total VRAM in GB (TTL-cached after a successful probe)."""
+    ts = _VRAM_TOTALS_TS.get(gpu_index)
+    if ts is not None and (time.monotonic() - ts) < _VRAM_TOTALS_TTL_S:
         return _VRAM_TOTALS_GB[gpu_index]
     try:
         # rocm-smi --showmeminfo needs a type ('vram'); output is in BYTES:
@@ -1583,7 +1599,11 @@ def _get_gpu_vram_gb(gpu_index):
         for line in result.stdout.splitlines():
             match = re.search(r'GPU\[(\d+)\]\s*:\s*VRAM Total Memory \(B\):\s*(\d+)', line)
             if match:
-                _VRAM_TOTALS_GB[int(match.group(1))] = int(match.group(2)) / 1024**3
+                g = int(match.group(1))
+                gb = int(match.group(2)) / 1024**3
+                if gb >= 1.0:  # a real card is >= 1 GiB; reject a garbage read
+                    _VRAM_TOTALS_GB[g] = gb
+                    _VRAM_TOTALS_TS[g] = time.monotonic()
     except Exception:
         pass
 
@@ -1612,17 +1632,20 @@ def _own_stale_holder(service):
     """True when this service's OWN container/process is still alive or still
     being torn down.
 
-    check_service_status flips to 'stopped' the moment `docker ps` drops the
-    container, but the driver can keep its VRAM for seconds after that — so the
-    pre-flight checks must not budget a restart against occupancy that is
-    already on its way out. (The old self-exclusion keyed on a RUNNING service,
-    which start_service rejects before the guards ever run: unreachable.)
+    `docker ps -a` (not the running-only `docker ps`) so an Exited/Stopping
+    container that the driver is still draining VRAM from is also recognized as
+    our own teardown. check_service_status flips to 'stopped' the moment the
+    running list drops the container, but the driver can keep its VRAM for
+    seconds after that — so the pre-flight checks must not budget a restart
+    against occupancy that is already on its way out. A *different* service's
+    container is real occupancy and must count (the trim there is the safety
+    net); the anchored name filter keeps this check scoped to this service.
     """
     container = service.get('container_name')
     if container:
         try:
             r = subprocess.run(
-                ['docker', 'ps', '--filter', f'name=^/{container}$', '--format', '{{.Status}}'],
+                ['docker', 'ps', '-a', '--filter', f'name=^/{container}$', '--format', '{{.Status}}'],
                 capture_output=True, text=True, timeout=10)
             return bool((r.stdout or '').strip())
         except Exception:
@@ -1871,11 +1894,91 @@ def _llama_cpp_context_guard(service, gpus, data, service_key=None, own_cards=No
                         f'only ~{free_gb[card]:.1f} GB of {total_gb:.1f} is free for this start')
     return warnings
 
+def _resident_process_vram():
+    """[(pid, name, gpus_str, vram_mib)] per KFD process right now
+    (rocm-smi --showpids); [] when unreadable.
+    Used to refuse a radiance launch under a FOREIGN engine — a 97% claim
+    will not fit under it and the engine would die mid-load at reservation."""
+    out = []
+    try:
+        r = subprocess.run(['rocm-smi', '--showpids'], capture_output=True, text=True, timeout=10)
+        for line in (r.stdout or '').splitlines():
+            m = re.match(r'\s*(\d+)\s+(\S+)\s+(\S+)\s+(\d+)', line)
+            if m:
+                pid, name, gpus_s, vram = m.groups()
+                out.append((int(pid), name, gpus_s, int(vram) / 1024**2))
+    except Exception:
+        pass
+    return out
+
+
+def _wait_radiance_cards_settled(gpus, port, service_key, timeout_s=150, settle_s=8,
+                                 margin_mib=256, foreign_mib=1536):
+    """Wait until the selected cards ACTUALLY free up before a radiance launch.
+
+    A Stop->Start looks clean the moment the old container is rm'd, but the
+    AMD driver keeps the old engine's VRAM for ~1-2 min after that (observed
+    drain: 15 GB -> 1 GB). Launching at the saved 97% claim against that
+    residual is what produced the "clamped card": the claim guard trimmed the
+    claim to fit the residual, and the loader shrank max-model-len to match —
+    for the whole life of the container. So for radiance we do not trim: we
+    wait until every selected card plateaus (drain done), the service port has
+    no live listener, and no foreign engine is still resident. A foreign
+    holder >1.5 GiB is named and the launch refused — 97% will not fit under
+    it anyway. Returns (ok, detail).
+    """
+    gpus = [int(g) for g in gpus]
+    deadline = time.monotonic() + timeout_s
+    min_used = {}
+    stable_since = {}
+    used = {}
+    while time.monotonic() < deadline:
+        try:
+            for g in (get_gpu_info() or []):
+                if g.get('index') is not None:
+                    used[int(g['index'])] = g.get('memory_used') or 0
+        except Exception:
+            used = {}
+        now = time.monotonic()
+        for g in gpus:
+            u = used.get(g)
+            if u is None:
+                continue
+            if g not in min_used or u < min_used[g]:
+                min_used[g] = u
+                stable_since[g] = now
+            elif u - min_used[g] > margin_mib:
+                # plateau broke (something newly allocated) — start a fresh
+                # epoch at the current level; a stable HIGH level then fails
+                # the foreign-holder check below with a name
+                min_used[g] = u
+                stable_since[g] = now
+        settled = all(
+            g in min_used and g in used
+            and used[g] - min_used[g] <= margin_mib
+            and now - stable_since[g] >= settle_s
+            for g in gpus)
+        if settled and not _port_in_use(port):
+            for pid, name, gpus_s, vram in _resident_process_vram():
+                if vram > foreign_mib:
+                    return False, (f'{name} (PID {pid}, GPU(s) {gpus_s}) still holds '
+                                   f'{vram / 1024:.1f} GiB — a 97% claim will not fit under it')
+            return True, 'settle ok — ' + '; '.join(
+                f'GPU {g} baseline {min_used[g] / 1024:.2f} GiB' for g in gpus if g in min_used)
+        time.sleep(4)
+    detail = '; '.join(
+        (f'GPU {g} {used.get(g, 0) / 1024:.2f} GiB used '
+         f'(lowest seen {min_used.get(g, used.get(g, 0)) / 1024:.2f} GiB)' if g in used
+         else f'GPU {g} unreadable') for g in gpus)
+    return False, f'cards did not settle within {timeout_s}s — {detail}'
+
+
 def _docker_claim_guard(service, gpus, gmu, service_key=None, own_cards=None):
     """Advise + trim (never block) a containerized engine's per-card VRAM claim.
 
-    radiance reserves one uniform claim (gmu x smallest selected card) on every
-    selected card; vLLM/Paiton reserve gmu x card total per card. When that
+    vLLM/Paiton reserve gmu x card total per card. Radiance is EXCLUDED: its
+    start path waits for the cards to settle first and launches at the saved
+    claim — a trim there bakes a permanently smaller max-model-len. When the
     claim outruns the cards' live free VRAM the engine dies at reservation
     ("not enough space on card") AFTER already paying for the model load —
     nothing catchable from Python. Rather than refuse the start (a pre-flight
@@ -1884,7 +1987,7 @@ def _docker_claim_guard(service, gpus, gmu, service_key=None, own_cards=None):
     cache beats a launch that dies a minute in. Returns (warnings, gmu_to_use).
     """
     loader = service.get('loader') or 'vllm'
-    if loader not in ('radiance', 'vllm', 'paiton'):
+    if loader not in ('vllm', 'paiton'):
         return [], gmu
     free_map = _gpu_free_gb()
     if not free_map:
@@ -1989,14 +2092,25 @@ def start_service(service_key):
     if not (0.1 <= gpu_memory_utilization <= 0.97):
         return jsonify({'success': False, 'message': 'gpu_memory_utilization out of range (0.1-0.97)'}), 400
 
-    # Containerized engines (radiance/vLLM/Paiton) reserve a per-card VRAM claim
-    # at boot. With another engine still holding the card (a desktop on the
+    # Radiance launches at the SAVED claim — never a trim. A stop->start must
+    # wait for the old engine's VRAM drain (up to ~2 min) instead of baking a
+    # smaller claim against the residual: trimming is what produced the
+    # permanently clamped max-model-len ("97% card that only gives 128K").
+    # The settle wait refuses loudly when a FOREIGN engine still holds a card —
+    # 97% can never fit under it.
+    if (service.get('loader') or 'vllm') == 'radiance':
+        settled, settle_detail = _wait_radiance_cards_settled(gpus, port, service_key)
+        if not settled:
+            return jsonify({'success': False, 'message': f'{service.get("name") or service_key}: cannot launch — {settle_detail}.'}), 503
+
+    # Containerized engines (vLLM/Paiton) reserve a per-card VRAM claim at
+    # boot. With another engine still holding the card (a desktop on the
     # display card, an unmanaged Strata, a teardown still draining), the engine
     # dies at reservation ("not enough space on card") only AFTER a long model
     # load — the classic "seems like it might work, then stops". Trim the claim
     # to what the cards can actually hand over for THIS start and say so; the
-    # card's saved setting is untouched. Applies whether or not the service
-    # names a container — every one of these loaders takes the flag.
+    # card's saved setting is untouched. Radiance is excluded (settle wait
+    # above): a trim there bakes a permanently smaller max-model-len.
     requested_gmu = gpu_memory_utilization
     claim_warnings, gpu_memory_utilization = _docker_claim_guard(
         service, gpus, gpu_memory_utilization, service_key, own_cards)

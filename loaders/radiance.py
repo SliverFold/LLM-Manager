@@ -14,10 +14,12 @@ config file). Models are .rad containers under /models, mounted read-only from
 The generated service is a Docker container; its status is checked via
 `docker ps --filter name=<container>` (see app.py check_service_status).
 """
+import json
 import os
 import re
 import secrets
 import struct
+import time
 from .base import Loader, _run, expand, load_platform_config, write_scripts, which, _scripts_dir
 from .strata import _run as _strata_run  # reuse the same _run helper (same base)
 
@@ -152,30 +154,81 @@ def _radiance_models():
     return RADIANCE_MODELS
 
 
-# Card total VRAM never changes at runtime — cache every successful probe so
-# a rocm-smi hiccup (timeout under GPU load) can't silently drop the claim
-# math to the 16 GiB fallback below.
+# Card total VRAM is a fixed hardware constant — but a rocm-smi read of it is
+# not. "VRAM Total Memory" dips during driver state transitions (boot settle,
+# container teardown): this box read the 9070 at 15514 MiB at boot and 15497
+# MiB during a stop/start transition instead of its true 16304. Every claim
+# built on such a read under-sized the model (97% of 15497 = 15032, which
+# reads as "stuck at 92%" of the real card), and every estimate built on it
+# wandered. The total never DECREASES at runtime, so the value to trust is a
+# sticky max: a fresh read may raise it (driver settling, bigger card) but
+# can never lower it. The max is persisted across backend restarts so a
+# first-read-after-restart dip can't re-shrink the claim. If you ever swap to
+# a SMALLER card, delete ~/.cache/llm-manager/card_vram_mib.json to re-probe.
 _CARD_VRAM_MIB_CACHE: dict = {}
+_CARD_VRAM_MIB_TS: dict = {}
+_CARD_VRAM_MIB_TTL_S = 300  # 5 min: re-probe if the last read is older
+_CARD_VRAM_STICKY_FILE = os.path.expanduser(
+    '~/.cache/llm-manager/card_vram_mib.json')
+
+
+def _card_vram_sticky_load():
+    try:
+        with open(_CARD_VRAM_STICKY_FILE) as f:
+            return {int(k): int(v) for k, v in json.load(f).items()}
+    except Exception:
+        return {}
+
+
+def _card_vram_sticky_save(sticky):
+    try:
+        os.makedirs(os.path.dirname(_CARD_VRAM_STICKY_FILE), exist_ok=True)
+        with open(_CARD_VRAM_STICKY_FILE, 'w') as f:
+            json.dump({str(k): v for k, v in sticky.items()}, f)
+    except Exception:
+        pass
 
 
 def _card_vram_mib(gpu_index):
-    """Total VRAM of one card in MiB via rocm-smi (cached; fallback 16 GiB).
+    """Total VRAM of one card in MiB (sticky-max across probes and restarts;
+    fallback 16 GiB).
 
     Matches ONLY the "VRAM Total Memory" line — the "VRAM Total Used Memory"
     line also contains "Total Memory", and claiming on the used figure would
     make the yaml's gpu-memory-mib depend on what happens to be resident.
+    The returned value is the highest total ever read for the card: a
+    transition-dip read (module comment) can lower a single probe but never
+    the sticky value, so the claim math only ever gets the true total.
     """
-    if gpu_index in _CARD_VRAM_MIB_CACHE:
+    ts = _CARD_VRAM_MIB_TS.get(gpu_index)
+    if ts is not None and (time.monotonic() - ts) < _CARD_VRAM_MIB_TTL_S:
+        # TS and cache are always written together, so a live TS implies an
+        # entry — direct index, no None path (keeps the type int at callers).
         return _CARD_VRAM_MIB_CACHE[gpu_index]
+    sticky = _card_vram_sticky_load()
     try:
         r = _run(['rocm-smi', '--showmeminfo', 'vram'], timeout=15)
         for line in (r.stdout or '').splitlines() if r else []:
             m = re.search(r'GPU\[(\d+)\]\s*:\s*VRAM Total Memory \(B\):\s*(\d+)', line)
-            if m:
-                _CARD_VRAM_MIB_CACHE[int(m.group(1))] = int(m.group(2)) // (1024 * 1024)
+            if not m:
+                continue
+            g = int(m.group(1))
+            v = int(m.group(2)) // (1024 * 1024)
+            if v < 1024:  # a real card is >= 1 GiB; reject a garbage/partial read
+                continue
+            known = max(_CARD_VRAM_MIB_CACHE.get(g, 0), sticky.get(g, 0))
+            best = max(v, known)  # sticky max — a dip read can never lower it
+            _CARD_VRAM_MIB_CACHE[g] = best
+            _CARD_VRAM_MIB_TS[g] = time.monotonic()
+            if best > sticky.get(g, 0):
+                sticky[g] = best
+        _card_vram_sticky_save(sticky)
     except Exception:
         pass
-    return _CARD_VRAM_MIB_CACHE.get(gpu_index, 16 * 1024)
+    # A failed re-probe keeps the (sticky) cached value rather than falling
+    # to the 16 GiB default — a hiccup should not silently shrink the claim.
+    return _CARD_VRAM_MIB_CACHE.get(gpu_index,
+           sticky.get(gpu_index, 16 * 1024))
 
 
 # ---------------------------------------------------------------------------
