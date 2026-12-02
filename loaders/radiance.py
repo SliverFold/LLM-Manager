@@ -269,11 +269,17 @@ class RadianceLoader(Loader):
 
     def list_models(self):
         models = []
+        models_dir = os.path.expanduser('~/radiance/models')
         for name, cfg in _radiance_models().items():
+            # Report the real .rad size when the model is downloaded: the
+            # Add Service dialog hides 0 GB catalog entries (not yet
+            # downloaded), so a flat 0.0 made every Radiance model invisible.
+            rad = os.path.join(models_dir, cfg.get('file', ''))
+            size_gb = round(os.path.getsize(rad) / 1024**3, 2) if os.path.isfile(rad) else 0.0
             models.append({
                 'name': name,
-                'path': None,
-                'size_gb': 0.0,
+                'path': rad if size_gb > 0 else None,
+                'size_gb': size_gb,
                 'format': 'rad',
                 'source': 'radiance_catalog',
             })
