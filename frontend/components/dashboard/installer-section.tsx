@@ -249,7 +249,9 @@ function InstallerLogsButton({ kind, label, t }: {
   const [open, setOpen] = useState(false);
   const [entries, setEntries] = useState<{ file: string; action: string; mtime: number; size: number; running: boolean }[] | null>(null);
   const [selFile, setSelFile] = useState('');
+  const [menuOpen, setMenuOpen] = useState(false);
   const [log, setLog] = useState('');
+  const currentEntry = entries?.find((e) => e.file === selFile);
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -306,7 +308,7 @@ function InstallerLogsButton({ kind, label, t }: {
         <FileText className="h-3 w-3" />
         {t('inst.logs')}
       </Button>
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) { setLog(''); setEntries([]); setSelFile(''); setMenuOpen(false); } }}>
         <DialogContent className="max-w-4xl max-h-[80vh] bg-background/95 backdrop-blur-xl border-border shadow-2xl">
           <DialogHeader>
             <DialogTitle className="font-display flex items-center gap-2">
@@ -321,20 +323,33 @@ function InstallerLogsButton({ kind, label, t }: {
           ) : (
             <div className="space-y-3">
               <div className="flex items-center gap-1.5">
-                {/* Recent run times as a compact dropdown (native options list
-                    scrolls when there are many) — keeps the header uncluttered. */}
-                <select
-                  value={selFile}
-                  onChange={(e) => setSelFile(e.target.value)}
-                  className="h-8 w-full min-w-0 flex-1 rounded-md border border-border/60 bg-muted/40 px-2 text-xs text-foreground outline-none focus:border-primary/60"
-                  title={t('inst.logsTitle')}
-                >
-                  {entries.map((e) => (
-                    <option key={e.file} value={e.file}>
-                      {e.action} · {new Date(e.mtime * 1000).toLocaleString()}{e.running ? ' — ' + t('inst.running') : ''}
-                    </option>
-                  ))}
-                </select>
+                {/* Recent run times as a themed dropdown (custom listbox, so it
+                    follows the app's dark/light style — a native <select>
+                    options list ignores it and shows up white). */}
+                <div className="relative w-full min-w-0 flex-1">
+                  <button type="button" onClick={() => setMenuOpen((o) => !o)}
+                    className="flex h-8 w-full items-center justify-between gap-2 rounded-md border border-border/60 bg-muted/40 px-2 text-xs text-foreground hover:bg-muted/60"
+                    title={t('inst.logsTitle')}>
+                    <span className="truncate">{currentEntry
+                      ? currentEntry.action + ' · ' + new Date(currentEntry.mtime * 1000).toLocaleString() + (currentEntry.running ? ' — ' + t('inst.running') : '')
+                      : t('inst.logsEmpty')}</span>
+                    <ChevronDown className={`h-3.5 w-3.5 shrink-0 transition-transform ${menuOpen ? 'rotate-180' : ''}`} />
+                  </button>
+                  {menuOpen && (
+                    <>
+                      <div className="fixed inset-0 z-10" onClick={() => setMenuOpen(false)} />
+                      <div className="custom-scrollbar absolute left-0 right-0 top-full z-20 mt-1 max-h-52 overflow-y-auto rounded-md border border-border/60 bg-popover py-1 shadow-lg">
+                        {entries.map((e) => (
+                          <button key={e.file} type="button"
+                            onClick={() => { setSelFile(e.file); setMenuOpen(false); }}
+                            className={`block w-full whitespace-nowrap px-2.5 py-1.5 text-left text-xs ${selFile === e.file ? 'bg-primary text-primary-foreground' : 'text-popover-foreground hover:bg-muted'}`}>
+                            {e.action} · {new Date(e.mtime * 1000).toLocaleString()}{e.running ? ' — ' + t('inst.running') : ''}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </div>
                 <Button variant="outline" size="sm" className="h-8 shrink-0 text-xs"
                   onClick={() => { setLoading(true); Promise.all([load(), loadFile(selFile)]).finally(() => setLoading(false)); }}>
                   <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
@@ -421,7 +436,12 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   // Newest install/update/uninstall log time per kind — the small "Updated:
   // date" line under each card's Logs button. Polls every 60 s so the date
   // refreshes once an install/update/uninstall finishes.
-  const [lastLogTimes, setLastLogTimes] = useState<Record<string, number | null>>({});
+  const [lastLogTimes, setLastLogTimes] = useState<Record<string, { ts: number; action: string } | null>>({});
+  // Small date-line label — matches the newest log's action word
+  const lastLogLabel = (action?: string) =>
+    action === 'install' ? t('inst.installedDate')
+    : action === 'uninstall' ? t('inst.uninstalled')
+    : t('inst.updated');
   useEffect(() => {
     let cancelled = false;
     const load = () => {
@@ -1432,15 +1452,15 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           title="vLLM"
           headerRight={
             <div className="flex items-center gap-2">
-              {siteLink('https://github.com/vllm-project/vllm')}
               <div className="flex flex-col items-end gap-1">
                 <InstallerLogsButton kind="vllm" label="vLLM" t={t} />
                 {lastLogTimes['vllm'] && (
                   <span className="text-[10px] leading-none text-muted-foreground">
-                    {t('inst.updated')} {new Date(lastLogTimes['vllm'] * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                    {lastLogLabel(lastLogTimes['vllm']?.action)} {new Date(lastLogTimes['vllm'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
                   </span>
                 )}
               </div>
+              {siteLink('https://github.com/vllm-project/vllm')}
             </div>
           }
           statusBadges={
@@ -1573,15 +1593,15 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           title={t('inst.paitonTitle')}
           headerRight={
             <div className="flex items-center gap-2">
-              {siteLink('https://github.com/Eliovp-BV/paiton-vllm-plugin')}
               <div className="flex flex-col items-end gap-1">
                 <InstallerLogsButton kind="paiton" label="Paiton" t={t} />
                 {lastLogTimes['paiton'] && (
                   <span className="text-[10px] leading-none text-muted-foreground">
-                    {t('inst.updated')} {new Date(lastLogTimes['paiton'] * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                    {lastLogLabel(lastLogTimes['paiton']?.action)} {new Date(lastLogTimes['paiton'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
                   </span>
                 )}
               </div>
+              {siteLink('https://github.com/Eliovp-BV/paiton-vllm-plugin')}
             </div>
           }
           statusBadges={
@@ -1807,15 +1827,15 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           title={t('inst.radianceTitle')}
           headerRight={
             <div className="flex items-center gap-2">
-              {siteLink('https://codeberg.org/StillDeadcode/radiance')}
               <div className="flex flex-col items-end gap-1">
                 <InstallerLogsButton kind="radiance" label="Radiance" t={t} />
                 {lastLogTimes['radiance'] && (
                   <span className="text-[10px] leading-none text-muted-foreground">
-                    {t('inst.updated')} {new Date(lastLogTimes['radiance'] * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                    {lastLogLabel(lastLogTimes['radiance']?.action)} {new Date(lastLogTimes['radiance'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
                   </span>
                 )}
               </div>
+              {siteLink('https://codeberg.org/StillDeadcode/radiance')}
             </div>
           }
           statusBadges={
@@ -1921,15 +1941,15 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           title={t('inst.lmsTitle')}
           headerRight={
             <div className="flex items-center gap-2">
-              {siteLink('https://lmstudio.ai')}
               <div className="flex flex-col items-end gap-1">
                 <InstallerLogsButton kind="lmstudio" label="LM Studio" t={t} />
                 {lastLogTimes['lmstudio'] && (
                   <span className="text-[10px] leading-none text-muted-foreground">
-                    {t('inst.updated')} {new Date(lastLogTimes['lmstudio'] * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                    {lastLogLabel(lastLogTimes['lmstudio']?.action)} {new Date(lastLogTimes['lmstudio'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
                   </span>
                 )}
               </div>
+              {siteLink('https://lmstudio.ai')}
             </div>
           }
           statusBadges={
@@ -1995,15 +2015,15 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           title={t('inst.llamacppTitle')}
           headerRight={
             <div className="flex items-center gap-2">
-              {siteLink('https://github.com/ggml-org/llama.cpp')}
               <div className="flex flex-col items-end gap-1">
                 <InstallerLogsButton kind="llamacpp" label="llama.cpp" t={t} />
                 {lastLogTimes['llamacpp'] && (
                   <span className="text-[10px] leading-none text-muted-foreground">
-                    {t('inst.updated')} {new Date(lastLogTimes['llamacpp'] * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                    {lastLogLabel(lastLogTimes['llamacpp']?.action)} {new Date(lastLogTimes['llamacpp'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
                   </span>
                 )}
               </div>
+              {siteLink('https://github.com/ggml-org/llama.cpp')}
             </div>
           }
           statusBadges={
@@ -2057,15 +2077,15 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           title={t('inst.ollamaTitle')}
           headerRight={
             <div className="flex items-center gap-2">
-              {siteLink('https://ollama.com')}
               <div className="flex flex-col items-end gap-1">
                 <InstallerLogsButton kind="ollama" label="Ollama" t={t} />
                 {lastLogTimes['ollama'] && (
                   <span className="text-[10px] leading-none text-muted-foreground">
-                    {t('inst.updated')} {new Date(lastLogTimes['ollama'] * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                    {lastLogLabel(lastLogTimes['ollama']?.action)} {new Date(lastLogTimes['ollama'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
                   </span>
                 )}
               </div>
+              {siteLink('https://ollama.com')}
             </div>
           }
           statusBadges={
@@ -2119,15 +2139,15 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           title={t('inst.strataTitle')}
           headerRight={
             <div className="flex items-center gap-2">
-              {siteLink('https://github.com/niko1221/strata')}
               <div className="flex flex-col items-end gap-1">
                 <InstallerLogsButton kind="strata" label="Strata" t={t} />
                 {lastLogTimes['strata'] && (
                   <span className="text-[10px] leading-none text-muted-foreground">
-                    {t('inst.updated')} {new Date(lastLogTimes['strata'] * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                    {lastLogLabel(lastLogTimes['strata']?.action)} {new Date(lastLogTimes['strata'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
                   </span>
                 )}
               </div>
+              {siteLink('https://github.com/niko1221/strata')}
             </div>
           }
           statusBadges={
@@ -2304,15 +2324,15 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             title={t('inst.hermesTitle')}
             headerRight={
             <div className="flex items-center gap-2">
-              {siteLink('https://hermes-agent.nousresearch.com')}
               <div className="flex flex-col items-end gap-1">
                 <InstallerLogsButton kind="hermes" label="Hermes" t={t} />
                 {lastLogTimes['hermes'] && (
                   <span className="text-[10px] leading-none text-muted-foreground">
-                    {t('inst.updated')} {new Date(lastLogTimes['hermes'] * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                    {lastLogLabel(lastLogTimes['hermes']?.action)} {new Date(lastLogTimes['hermes'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
                   </span>
                 )}
               </div>
+              {siteLink('https://hermes-agent.nousresearch.com')}
             </div>
           }
             statusBadges={
@@ -2382,15 +2402,15 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             title={t('inst.ovTitle')}
             headerRight={
             <div className="flex items-center gap-2">
-              {siteLink('https://github.com/volcengine/OpenViking')}
               <div className="flex flex-col items-end gap-1">
                 <InstallerLogsButton kind="openviking" label="OpenViking" t={t} />
                 {lastLogTimes['openviking'] && (
                   <span className="text-[10px] leading-none text-muted-foreground">
-                    {t('inst.updated')} {new Date(lastLogTimes['openviking'] * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                    {lastLogLabel(lastLogTimes['openviking']?.action)} {new Date(lastLogTimes['openviking'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
                   </span>
                 )}
               </div>
+              {siteLink('https://github.com/volcengine/OpenViking')}
             </div>
           }
             statusBadges={
@@ -2505,15 +2525,15 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             title={t('inst.vccTitle')}
             headerRight={
             <div className="flex items-center gap-2">
-              {siteLink('https://github.com/danbiocchi/hermes-vcc-engine')}
               <div className="flex flex-col items-end gap-1">
                 <InstallerLogsButton kind="vcc" label="VCC" t={t} />
                 {lastLogTimes['vcc'] && (
                   <span className="text-[10px] leading-none text-muted-foreground">
-                    {t('inst.updated')} {new Date(lastLogTimes['vcc'] * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                    {lastLogLabel(lastLogTimes['vcc']?.action)} {new Date(lastLogTimes['vcc'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
                   </span>
                 )}
               </div>
+              {siteLink('https://github.com/danbiocchi/hermes-vcc-engine')}
             </div>
           }
             statusBadges={
@@ -2698,15 +2718,15 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             title={t('inst.comfyuiTitle')}
             headerRight={
             <div className="flex items-center gap-2">
-              {siteLink('https://github.com/comfyanonymous/ComfyUI')}
               <div className="flex flex-col items-end gap-1">
                 <InstallerLogsButton kind="comfyui" label="ComfyUI" t={t} />
                 {lastLogTimes['comfyui'] && (
                   <span className="text-[10px] leading-none text-muted-foreground">
-                    {t('inst.updated')} {new Date(lastLogTimes['comfyui'] * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                    {lastLogLabel(lastLogTimes['comfyui']?.action)} {new Date(lastLogTimes['comfyui'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
                   </span>
                 )}
               </div>
+              {siteLink('https://github.com/comfyanonymous/ComfyUI')}
             </div>
           }
             statusBadges={
@@ -2781,15 +2801,15 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             title={t('inst.glTitle')}
             headerRight={
             <div className="flex items-center gap-2">
-              {siteLink('https://github.com/vllm-project/guidellm')}
               <div className="flex flex-col items-end gap-1">
                 <InstallerLogsButton kind="guidellm" label="GuidLLM" t={t} />
                 {lastLogTimes['guidellm'] && (
                   <span className="text-[10px] leading-none text-muted-foreground">
-                    {t('inst.updated')} {new Date(lastLogTimes['guidellm'] * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                    {lastLogLabel(lastLogTimes['guidellm']?.action)} {new Date(lastLogTimes['guidellm'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
                   </span>
                 )}
               </div>
+              {siteLink('https://github.com/vllm-project/guidellm')}
             </div>
           }
             statusBadges={
@@ -2835,15 +2855,15 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
               title={t('inst.qwenToolsTitle')}
               headerRight={
             <div className="flex items-center gap-2">
-              {siteLink('https://github.com/QwenLM/Qwen-Agent')}
               <div className="flex flex-col items-end gap-1">
                 <InstallerLogsButton kind="qwen" label="Qwen tools" t={t} />
                 {lastLogTimes['qwen'] && (
                   <span className="text-[10px] leading-none text-muted-foreground">
-                    {t('inst.updated')} {new Date(lastLogTimes['qwen'] * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                    {lastLogLabel(lastLogTimes['qwen']?.action)} {new Date(lastLogTimes['qwen'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
                   </span>
                 )}
               </div>
+              {siteLink('https://github.com/QwenLM/Qwen-Agent')}
             </div>
           }
               statusBadges={
@@ -2914,15 +2934,15 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
               title={t('inst.codexTitle')}
               headerRight={
             <div className="flex items-center gap-2">
-              {siteLink('https://github.com/openai/codex')}
               <div className="flex flex-col items-end gap-1">
                 <InstallerLogsButton kind="codex" label="Codex" t={t} />
                 {lastLogTimes['codex'] && (
                   <span className="text-[10px] leading-none text-muted-foreground">
-                    {t('inst.updated')} {new Date(lastLogTimes['codex'] * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                    {lastLogLabel(lastLogTimes['codex']?.action)} {new Date(lastLogTimes['codex'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
                   </span>
                 )}
               </div>
+              {siteLink('https://github.com/openai/codex')}
             </div>
           }
               statusBadges={
@@ -2967,15 +2987,15 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
               title={t('inst.aiderTitle')}
               headerRight={
             <div className="flex items-center gap-2">
-              {siteLink('https://github.com/Aider-AI/aider')}
               <div className="flex flex-col items-end gap-1">
                 <InstallerLogsButton kind="aider" label="Aider" t={t} />
                 {lastLogTimes['aider'] && (
                   <span className="text-[10px] leading-none text-muted-foreground">
-                    {t('inst.updated')} {new Date(lastLogTimes['aider'] * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                    {lastLogLabel(lastLogTimes['aider']?.action)} {new Date(lastLogTimes['aider'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
                   </span>
                 )}
               </div>
+              {siteLink('https://github.com/Aider-AI/aider')}
             </div>
           }
               statusBadges={

@@ -2710,10 +2710,12 @@ def _installer_log_pattern(kind):
 
 
 def latest_installer_log_times():
-    """Newest log mtime per installer kind, in a single pass over LOG_DIR.
+    """Newest install/update/uninstall log per kind, with its action word.
 
-    Returns {kind: mtime-or-None} for every known kind — the installer cards
-    show this as a small "Updated: date" line under the Logs button.
+    Returns {kind: {"ts": mtime, "action": "install"|"update"|"uninstall"}
+    or None} for every known kind — the installer cards show this as a small
+    "Installed: date" / "Updated: date" / "Uninstalled: date" line under the
+    Logs button.
     """
     import re as _re
     kind_rx = {}
@@ -2731,18 +2733,21 @@ def latest_installer_log_times():
                         mt = f.stat().st_mtime
                     except OSError:
                         continue
-                    if latest[kind] is None or mt > latest[kind]:
-                        latest[kind] = mt
+                    if latest[kind] is None or mt > latest[kind]['ts']:
+                        # paiton/strata/radiance log names carry no action
+                        # word — downloads are part of the install, so "install"
+                        latest[kind] = {'ts': mt, 'action': 'install'}
                     break
             else:
                 for kind, rx in generic_rx.items():
-                    if rx.match(f.name):
+                    m = rx.match(f.name)
+                    if m:
                         try:
                             mt = f.stat().st_mtime
                         except OSError:
                             continue
-                        if latest[kind] is None or mt > latest[kind]:
-                            latest[kind] = mt
+                        if latest[kind] is None or mt > latest[kind]['ts']:
+                            latest[kind] = {'ts': mt, 'action': m.group(1)}
                         break
     return latest
 
