@@ -5,11 +5,15 @@
 #   1. OpenViking server (own venv, port 1934)
 #   2. CPU embedding service (bge-small-en-v1.5 GGUF via llama.cpp, port 8091)
 #   3. systemd user services for both (auto-restart)
-#   4. Hermes openviking plugin + memory provider config
+#   4. Hermes openviking plugin + memory provider wiring for ONE profile:
+#      plugin install, memory.provider=openviking, built-in MEMORY.md/
+#      USER.md memory disabled (files kept), OPENVIKING_* vars in the
+#      profile's .env. $1 = profile id ('' = sticky default profile).
 #
 # Idempotent: existing config files and data are never overwritten.
-# Optional args: $1 = VLM api_base (default http://127.0.0.1:8000/v1),
-#                $2 = VLM model name (default Qwen3.8)
+# Optional args: $1 = Hermes profile id (default: sticky default),
+#                $2 = VLM api_base (default http://127.0.0.1:8000/v1),
+#                $3 = VLM model name (default Qwen3.8)
 set -euo pipefail
 log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"; }
 
@@ -18,8 +22,8 @@ OV_PORT=1934
 EMBED_PORT=8091
 MODEL_FILE="bge-small-en-v1.5-f16.gguf"
 MODEL_URL="https://huggingface.co/CompendiumLabs/bge-small-en-v1.5-gguf/resolve/main/bge-small-en-v1.5-f16.gguf"
-VLM_API_BASE="${1:-http://127.0.0.1:8000/v1}"
-VLM_MODEL="${2:-Qwen3.8}"
+VLM_API_BASE="${2:-http://127.0.0.1:8000/v1}"
+VLM_MODEL="${3:-Qwen3.8}"
 
 log "=== OpenViking install ==="
 
@@ -190,21 +194,57 @@ curl -fsS "http://127.0.0.1:$OV_PORT/health" >/dev/null || { log "ERROR: OpenVik
 log "OpenViking server healthy"
 
 # ---------------------------------------------------------------------------
-# 7. Hermes integration
+# 7. Hermes integration (profile-aware)
+#    $1 = profile id ('' = sticky default ~/.hermes/active_profile).
+#    The profile's plugin + memory provider get wired; the built-in
+#    MEMORY.md/USER.md memory is switched OFF (files stay on disk).
+#    HERMES_HOME is pinned so the CLI can never touch the wrong profile.
 # ---------------------------------------------------------------------------
-export PATH="$HOME/.local/bin:$HOME/.hermes/bin:$HOME/.hermes/hermes-agent/.hermes/bin:$PATH"
+PROFILE="${1:-}"
+if [ -z "$PROFILE" ]; then
+  ACTIVE_FILE="$HOME/.hermes/active_profile"
+  PROFILE=$( [ -f "$ACTIVE_FILE" ] && head -1 "$ACTIVE_FILE" | tr -d '[:space:]' || true )
+  [ -z "$PROFILE" ] && PROFILE="default"
+fi
+if [ "$PROFILE" = "default" ]; then
+  PROFILE_HOME="$HOME/.hermes"
+else
+  PROFILE_HOME="$HOME/.hermes/profiles/$PROFILE"
+fi
+if [ ! -f "$PROFILE_HOME/config.yaml" ]; then
+  log "ERROR: no Hermes profile '$PROFILE' (expected $PROFILE_HOME/config.yaml)"
+  exit 1
+fi
+log "Hermes profile: $PROFILE → $PROFILE_HOME"
+
+export HERMES_HOME="$PROFILE_HOME"
+export PATH="$HOME/.local/bin:$PROFILE_HOME/bin:$PROFILE_HOME/hermes-agent/.hermes/bin:$PATH"
 command -v hermes >/dev/null 2>&1 || { log "ERROR: hermes not found — install Hermes first"; exit 1; }
 
-PLUGINS_LIST=$(hermes plugins list 2>/dev/null || true)
-if echo "$PLUGINS_LIST" | grep -q 'openviking'; then
+# 7a. openviking plugin (install also sets memory.provider: openviking)
+if hermes plugins list 2>/dev/null | grep -q 'openviking'; then
   log "Hermes openviking plugin already installed"
 else
   log "Installing Hermes openviking plugin …"
   hermes plugins install openviking --enable --yes-deps
 fi
 
-# Memory provider env vars (never overwrite existing values)
-ENV_FILE="$HOME/.hermes/.env"
+# 7b. memory provider (verify — the install sets it; fallback if absent)
+if ! hermes config get memory.provider 2>/dev/null | grep -q 'openviking'; then
+  log "Setting memory provider: openviking …"
+  hermes config set memory.provider openviking
+fi
+
+# 7c. Built-in memory (MEMORY.md/USER.md) off for this profile — the files
+#     stay on disk, they just stop being injected/updated. OpenViking
+#     replaces them as the long-term memory.
+hermes config set memory.memory_enabled false
+hermes config set memory.user_profile_enabled false
+hermes config set memory.nudge_interval 0
+log "Built-in memory disabled for $PROFILE (files kept on disk)"
+
+# 7d. Memory provider env vars → the PROFILE's .env (never overwrite existing values)
+ENV_FILE="$PROFILE_HOME/.env"
 touch "$ENV_FILE"
 for kv in \
   "OPENVIKING_ENDPOINT=http://127.0.0.1:$OV_PORT" \
@@ -220,53 +260,6 @@ for kv in \
   fi
 done
 
-# memory: provider: openviking in config.yaml (line-based edit — keeps comments)
-"$OV_HOME/venv/bin/python" - <<'PYEOF'
-import pathlib, re
-p = pathlib.Path.home() / ".hermes" / "config.yaml"
-lines = p.read_text().splitlines()
-out = []
-i, n = 0, len(lines)
-done = False
-while i < n:
-    line = lines[i]
-    if re.match(r'^memory:\s*$', line):
-        out.append(line)
-        j = i + 1
-        found = False
-        while j < n:
-            if re.match(r'^\S', lines[j]) and not lines[j].lstrip().startswith('#'):
-                break  # real top-level key — end of the memory block
-            m = re.match(r'^  provider:\s*(\S+)', lines[j])
-            if m:
-                if m.group(1).strip('"\'') == 'openviking':
-                    out.append(lines[j])
-                else:
-                    out.append('  provider: openviking')
-                found = True
-                break
-            out.append(lines[j])
-            j += 1
-        if not found:
-            out.append('  provider: openviking')
-            found = True
-            i = j  # j sits at the next top-level key (or EOF) — continue there
-        else:
-            i = j + 1  # lines[j] was consumed (replaced or kept)
-        done = True
-        continue
-    out.append(line)
-    i += 1
-if not done:
-    out.append('')
-    out.append('memory:')
-    out.append('  provider: openviking')
-    print('added memory: provider: openviking (no memory block found)')
-else:
-    print('memory provider: openviking')
-p.write_text('\n'.join(out) + '\n')
-PYEOF
-
 log "=== OpenViking install complete ==="
 log "Server: http://127.0.0.1:$OV_PORT  |  Embeddings: http://127.0.0.1:$EMBED_PORT"
-log "Restart the Hermes gateway to load the memory provider (button in the UI)."
+log "Memory provider wired on profile '$PROFILE'. Restart the Hermes gateway to load it (button in the UI)."

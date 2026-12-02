@@ -4037,6 +4037,7 @@ def _du_gb(p, timeout=30):
 
 
 MAP_SYSTEM_CACHE = {'at': 0.0, 'data': None}
+MAP_SYSTEM_RESCAN = threading.Lock()
 MAP_SYSTEM_TTL = 60  # seconds — the card only polls this when the section is open
 
 
@@ -4196,10 +4197,34 @@ def _map_system_chats():
 
 def _map_system_data(force=False):
     """Docker + venvs + agent memory + chat files for the Model Map's
-    System data section. du + docker spawns, so the result is cached 60 s."""
+    System data section. du + docker spawns are slow, so the result is
+    cached for MAP_SYSTEM_TTL seconds. Stale-while-revalidate: after the
+    first scan the endpoint NEVER blocks on a rescan — it returns the
+    (possibly stale) data immediately and refreshes in a background
+    thread. Only a forced refresh with no background scan running, or the
+    very first scan, blocks (a few seconds)."""
     now = time.time()
-    if not force and MAP_SYSTEM_CACHE['data'] and now - MAP_SYSTEM_CACHE['at'] < MAP_SYSTEM_TTL:
+    fresh = MAP_SYSTEM_CACHE['data'] is not None and now - MAP_SYSTEM_CACHE['at'] < MAP_SYSTEM_TTL
+    if not force and fresh:
         return MAP_SYSTEM_CACHE['data']
+    if not force and MAP_SYSTEM_CACHE['data'] is not None:
+        # Stale data available: serve it now, refresh in the background.
+        if MAP_SYSTEM_RESCAN.acquire(blocking=False):
+            def _bg_refresh():
+                try:
+                    _map_system_scan()
+                finally:
+                    MAP_SYSTEM_RESCAN.release()
+            threading.Thread(target=_bg_refresh, daemon=True).start()
+        return MAP_SYSTEM_CACHE['data']
+    with MAP_SYSTEM_RESCAN:
+        _map_system_scan()
+    return MAP_SYSTEM_CACHE['data']
+
+
+def _map_system_scan():
+    """Run the du + docker scan and replace the cache. Caller holds
+    MAP_SYSTEM_RESCAN (foreground or background)."""
     data = {
         'docker': _map_system_docker(),
         'venvs': _map_system_venvs(),
@@ -4214,9 +4239,8 @@ def _map_system_data(force=False):
         },
         'computed_at': datetime.now().isoformat(timespec='seconds'),
     }
-    MAP_SYSTEM_CACHE['at'] = now
+    MAP_SYSTEM_CACHE['at'] = time.time()
     MAP_SYSTEM_CACHE['data'] = data
-    return data
 
 
 @app.route('/api/models/map/system')
@@ -5037,6 +5061,7 @@ def get_installer_status():
     comfy_dir = request.args.get('comfy_dir') or os.path.expanduser('~/ComfyUI-plain')
     tools_venv = request.args.get('tools_venv') or os.path.expanduser('~/vllm-venv')
     vcc_profile = request.args.get('vcc_profile') or ''
+    ov_profile = request.args.get('ov_profile') or ''
     with installer.JOBS_LOCK:
         jobs = [dict(j) for j in installer.JOBS.values()]
     return jsonify({
@@ -5054,7 +5079,8 @@ def get_installer_status():
         'hermes': installer.detect_hermes(),
         'comfyui': installer.detect_comfyui(comfy_dir),
         'lmstudio': installer.detect_lmstudio(),
-        'openviking': installer.detect_openviking(),
+        'openviking': {**installer.detect_openviking(ov_profile),
+                        'profiles': installer.detect_openviking_profiles()},
         'vcc': {**installer.detect_vcc(vcc_profile), 'profiles': installer.detect_vcc_profiles(),
                  'service_profiles': _service_profile_map()},
         'jobs': jobs,
@@ -5096,8 +5122,10 @@ def install_lmstudio():
 
 @app.route('/api/installer/openviking', methods=['POST'])
 def install_openviking():
-    """Start an OpenViking install job (Hermes long-term memory: server + embeddings + plugin)."""
-    job_id, err = installer.start_job('openviking', {})
+    """Start an OpenViking install job (Hermes long-term memory: server + embeddings +
+    the profile's memory wiring). Body: {profile?} — '' = sticky default profile."""
+    body = request.get_json(silent=True) or {}
+    job_id, err = installer.start_job('openviking', body)
     if err:
         return jsonify({'success': False, 'message': err}), 400
     return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})

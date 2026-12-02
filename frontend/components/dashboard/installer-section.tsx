@@ -77,6 +77,13 @@ interface InstallerStatus {
     embed: boolean;
     plugin: boolean;
     hermes_configured: boolean;
+    profile?: string;
+    profiles?: {
+      id: string;
+      plugin: boolean;
+      configured: boolean;
+      is_default: boolean;
+    }[];
     installed_at?: string | null;
     detail: string;
   };
@@ -260,6 +267,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   const [removeCheckout, setRemoveCheckout] = useState(false);
   const [removeWorkspace, setRemoveWorkspace] = useState(false);
   const [vccProfile, setVccProfile] = useState('');
+  const [ovProfile, setOvProfile] = useState('');
   const [vccToggling, setVccToggling] = useState<null | 'vcc' | 'compressor'>(null);
   const [hpData, setHpData] = useState<HpStatus | null>(null);
   const [hpChecking, setHpChecking] = useState(false);
@@ -319,7 +327,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
     let active = true;
     const poll = async () => {
       try {
-        const res = await fetch(getApiUrl(`/api/installer/status?venv=${encodeURIComponent(venv)}&comfy_dir=${encodeURIComponent(comfyDir)}&tools_venv=${encodeURIComponent(qwenVenv)}&vcc_profile=${encodeURIComponent(vccProfile)}`));
+        const res = await fetch(getApiUrl(`/api/installer/status?venv=${encodeURIComponent(venv)}&comfy_dir=${encodeURIComponent(comfyDir)}&tools_venv=${encodeURIComponent(qwenVenv)}&vcc_profile=${encodeURIComponent(vccProfile)}&ov_profile=${encodeURIComponent(ovProfile)}`));
         const data: InstallerStatus = await res.json();
         if (active) setStatus(data);
       } catch {
@@ -332,16 +340,18 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
       active = false;
       clearInterval(id);
     };
-  }, [venv, comfyDir, qwenVenv, vccProfile]);
+  }, [venv, comfyDir, qwenVenv, vccProfile, ovProfile]);
 
-  // Preselect the hermes default profile for VCC on first load (never
-  // overrides a profile the user picked).
+  // Preselect the hermes default profile for VCC + OpenViking on first load
+  // (never overrides a profile the user picked).
   useEffect(() => {
     const list = status?.vcc?.profiles;
-    if (vccProfile === '' && list && list.length > 0) {
-      setVccProfile((list.find((p) => p.is_default) || list[0]).id);
+    if (list && list.length > 0) {
+      const def = (list.find((p) => p.is_default) || list[0]).id;
+      if (vccProfile === '') setVccProfile(def);
+      if (ovProfile === '') setOvProfile(def);
     }
-  }, [status, vccProfile]);
+  }, [status, vccProfile, ovProfile]);
 
   // Sync the VCC profile dropdown to the ACTIVE service card's Hermes
   // profile: switch cards and the VCC card follows, so it shows the install
@@ -357,6 +367,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
     const list = status?.vcc?.profiles || [];
     if (target && list.some((p) => p.id === target)) {
       setVccProfile(target);
+      setOvProfile(target);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeServiceKey, spSig, profSig]);
@@ -451,7 +462,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
 
   const startInstall = useCallback(
     async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc') => {
-      const body = kind === 'vllm' ? { venv, channel } : kind === 'comfyui' ? { dir: comfyDir } : kind === 'qwen' ? { venv: qwenVenv } : kind === 'vcc' ? { profile: vccProfile } : {};
+      const body = kind === 'vllm' ? { venv, channel } : kind === 'comfyui' ? { dir: comfyDir } : kind === 'qwen' ? { venv: qwenVenv } : kind === 'vcc' ? { profile: vccProfile } : kind === 'openviking' ? { profile: ovProfile } : {};
       setInstalling(kind);
       try {
         const res = await fetch(getApiUrl(`/api/installer/${kind}`), {
@@ -474,7 +485,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
         setInstalling(null);
       }
     },
-    [venv, channel, qwenVenv, comfyDir, vccProfile, t]
+    [venv, channel, qwenVenv, comfyDir, vccProfile, ovProfile, t]
   );
 
   // Switch a profile's compaction engine (vcc <-> compressor). Synchronous:
@@ -583,7 +594,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           kind,
           ...(kind === 'vllm' ? { venv, remove_venv: removeVenv } : {}),
           ...(kind === 'comfyui' ? { dir: comfyDir, remove_checkout: removeCheckout } : {}),
-          ...(kind === 'openviking' ? { remove_workspace: removeWorkspace } : {}),
+          ...(kind === 'openviking' ? { remove_workspace: removeWorkspace, profile: ovProfile } : {}),
           ...(kind === 'qwen' ? { venv: qwenVenv } : {}),
         };
         const res = await fetch(getApiUrl('/api/installer/uninstall'), {
@@ -606,7 +617,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
         setUninstalling(null);
       }
     },
-    [venv, removeVenv, qwenVenv, comfyDir, removeCheckout, removeWorkspace, t]
+    [venv, removeVenv, qwenVenv, comfyDir, removeCheckout, removeWorkspace, ovProfile, t]
   );
 
   // Update = re-run the idempotent install script in place. For vLLM this
@@ -1937,6 +1948,33 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                     <Badge variant="outline">installed {new Date(ov.installed_at).toLocaleDateString()}</Badge>
                   )}
                 </>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 mt-3">
+              <label className="text-xs text-muted-foreground">{t('inst.vccProfile')}</label>
+              {ov?.profiles && ov.profiles.length > 0 ? (
+                <select
+                  value={ovProfile}
+                  onChange={(e) => setOvProfile(e.target.value)}
+                  className="w-96 rounded-md border border-input bg-transparent px-3 py-1.5 text-xs shadow-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  {ov.profiles.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.id}{p.is_default ? ` (${t('inst.vccHermesDefault')})` : ''}{p.plugin && p.configured ? ' ✓' : ''}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  value={ovProfile}
+                  onChange={(e) => setOvProfile(e.target.value)}
+                  placeholder={t('inst.vccProfilePh')}
+                  className="h-7 w-64 rounded-md border border-input bg-background px-2 text-xs"
+                />
+              )}
+              {ov?.profile && ov.plugin && ov.hermes_configured && (
+                <Badge variant="outline" className="text-emerald-600 dark:text-emerald-400">profile: {ov.profile} ✓</Badge>
               )}
             </div>
 

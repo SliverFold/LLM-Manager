@@ -975,9 +975,10 @@ def detect_lmstudio():
     return out
 
 
-def _hermes_memory_provider():
-    """Value of `memory: provider:` in ~/.hermes/config.yaml (line-based, no YAML dep)."""
-    cfg = Path.home() / '.hermes' / 'config.yaml'
+def _hermes_memory_provider(profile=''):
+    """Value of `memory: provider:` in a profile's config.yaml (line-based, no YAML dep)."""
+    home, _ = _hermes_profile_home(profile)
+    cfg = home / 'config.yaml'
     if not cfg.exists():
         return None
     try:
@@ -1000,8 +1001,13 @@ def _hermes_memory_provider():
     return None
 
 
-def detect_openviking():
-    """OpenViking (Hermes long-term memory): server, embeddings, plugin, Hermes config."""
+def detect_openviking(profile=''):
+    """OpenViking (Hermes long-term memory): server, embeddings, plugin, Hermes config.
+
+    profile: '' = sticky default. The server/embedding state is host-wide;
+    the plugin + memory-provider checks are per-profile (that's what the
+    installer wires on install)."""
+    home, name = _hermes_profile_home(profile)
     out = {
         'installed': False,
         'server': False,
@@ -1009,6 +1015,7 @@ def detect_openviking():
         'embed': False,
         'plugin': False,
         'hermes_configured': False,
+        'profile': name,
         'installed_at': None,
         'detail': '',
     }
@@ -1029,10 +1036,10 @@ def detect_openviking():
                 out['embed'] = bool(data.get('ready'))
     except Exception:
         pass
-    # Hermes plugin
-    out['plugin'] = (Path.home() / '.hermes' / 'plugins' / 'openviking' / '__init__.py').exists()
-    # Hermes memory provider
-    provider = _hermes_memory_provider()
+    # Hermes plugin (per-profile: each profile installs its own copy)
+    out['plugin'] = (home / 'plugins' / 'openviking' / '__init__.py').exists()
+    # Hermes memory provider (per-profile config)
+    provider = _hermes_memory_provider(profile)
     out['hermes_configured'] = (provider == 'openviking')
     # When the server package was last installed/updated (its own venv)
     try:
@@ -1127,6 +1134,35 @@ def detect_vcc(profile=''):
     out['profile'] = name
     out['hermes'] = _hermes_bin() is not None
     out['detail'] = '' if out['installed'] else f'plugin not found in {home / "plugins"}'
+    return out
+
+
+def detect_openviking_profiles():
+    """Every Hermes profile with its OpenViking wiring state — for the
+    installer dropdown (✓ = plugin + memory provider both set). Cheap:
+    file/config checks only, no CLI. Same profile enumeration as
+    detect_vcc_profiles."""
+    root = Path.home() / '.hermes'
+    try:
+        sticky = (root / 'active_profile').read_text(encoding='utf-8').strip()
+    except OSError:
+        sticky = ''
+    out = []
+    candidates = []
+    if (root / 'config.yaml').exists():
+        candidates.append(('default', root))
+    pdir = root / 'profiles'
+    if pdir.is_dir():
+        for d in sorted(pdir.iterdir()):
+            if d.is_dir() and not d.name.startswith('.'):
+                candidates.append((d.name, d))
+    for name, home in candidates:
+        out.append({
+            'id': name,
+            'plugin': (home / 'plugins' / 'openviking' / '__init__.py').exists(),
+            'configured': _hermes_memory_provider(name) == 'openviking',
+            'is_default': (name == (sticky or 'default')),
+        })
     return out
 
 
@@ -1280,7 +1316,8 @@ def _build_install_cmd(kind, params):
     elif kind == 'lmstudio':
         return ['bash', str(SCRIPTS_DIR / 'install_lmstudio.sh')]
     elif kind == 'openviking':
-        return ['bash', str(SCRIPTS_DIR / 'install_openviking.sh')]
+        profile = (params.get('profile') or '').strip()
+        return ['bash', str(SCRIPTS_DIR / 'install_openviking.sh'), profile]
     elif kind == 'strata':
         return ['bash', str(SCRIPTS_DIR / 'install_strata.sh')]
     elif kind == 'qwen':
@@ -1715,8 +1752,9 @@ def start_uninstall_job(kind, params):
     elif kind == 'lmstudio':
         cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_lmstudio.sh')]
     elif kind == 'openviking':
+        profile = (params.get('profile') or '').strip()
         remove_workspace = 'true' if params.get('remove_workspace') else 'false'
-        cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_openviking.sh'), remove_workspace]
+        cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_openviking.sh'), profile, remove_workspace]
     elif kind == 'strata':
         cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_strata.sh')]
     elif kind == 'qwen':
