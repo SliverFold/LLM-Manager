@@ -1718,21 +1718,38 @@ def _clear_stale_native_process(service, port):
     return not _port_in_use(port)
 
 
-def _clear_stale_container(service, port):
+def _clear_stale_container(service, port, service_key=None):
     """Clear this service's own stale/exiting docker container if it exists,
-    and wait for the port to be released.
+    and wait for the port AND the VRAM to be released.
 
     `docker stop --time 60` can take up to a minute to release the port, and
     check_service_status (running-only `docker ps`) already reports the service
     as "stopped" during that window — so a Stop→Start in that window hits the
     _port_in_use 409 even though the start script's own `docker rm -f` would
     have handled it. Only force-clears THIS service's named container, never
-    anything else. Returns True when the port is (now) free, False when some
-    other process is still holding it.
+    anything else. A big dual-card teardown can hold the port for ~90s and the
+    driver keeps draining the VRAM a while AFTER the port frees (observed
+    2026-12-02: three 409s on a radiance Stop→Start) — so the wait covers
+    both: the port is the hard gate, and when we know the old claim we also
+    wait for the cards to hand it back, so the new engine's reservation
+    doesn't OOM on a card that is only half-drained. Returns True when the
+    port is (now) free, False when some other process is still holding it.
     """
     container = service.get('container_name')
     if not container:
         return False
+    # The OLD claim, read before anything regenerates the config: for radiance
+    # that is the uniform per-card gpu-memory-mib in the generated yaml.
+    old_claim_mib = None
+    if service_key and (service.get('loader') or 'vllm') == 'radiance' and service.get('start_script'):
+        try:
+            yaml_file = Path(service['start_script']).parent / f'radiance_{service_key}.yaml'
+            if yaml_file.exists():
+                m = re.search(r'gpu-memory-mib:\s*(\d+)', yaml_file.read_text())
+                if m:
+                    old_claim_mib = int(m.group(1))
+        except Exception:
+            pass
     try:
         r = subprocess.run(
             ['docker', 'inspect', container, '--format', '{{.State.Status}}'],
@@ -1747,13 +1764,31 @@ def _clear_stale_container(service, port):
     # turned this path into a spurious 409 during a Stop->Start.
     try:
         subprocess.run(['docker', 'rm', '-f', container],
-                       capture_output=True, timeout=60)
+                       capture_output=True, timeout=90)
     except Exception:
         pass
-    for _ in range(45):  # wait up to ~45s for the port to release
-        if not _port_in_use(port):
+    gpus = []
+    try:
+        gpus = [int(g) for g in (service.get('default_params') or {}).get('gpus') or []]
+    except Exception:
+        pass
+    deadline = time.time() + 150  # up to ~2.5 min for a full dual-card teardown
+    while True:
+        port_free = not _port_in_use(port)
+        vram_free = True
+        if port_free and old_claim_mib and gpus:
+            need = old_claim_mib / 1024.0 - 0.25  # the 256 MB margin, as in the guard
+            free_map = _gpu_free_gb()
+            vram_free = all(free_map.get(g, 0.0) >= need for g in gpus if g in free_map) or not free_map
+        if port_free and vram_free:
             return True
+        if time.time() >= deadline:
+            break
         time.sleep(1)
+    # Out of budget: the port is the hard gate — if it still holds, it is held
+    # by something we must not touch. A slow VRAM drain alone is tolerable:
+    # the claim guard budgets the card and the engine will say so if it can't
+    # reserve, which is strictly more informative than a 409 loop.
     return not _port_in_use(port)
 
 
@@ -1933,7 +1968,7 @@ def start_service(service_key):
 
     if _port_in_use(port):
         if service.get('container_name'):
-            cleared = _clear_stale_container(service, port)
+            cleared = _clear_stale_container(service, port, service_key)
         else:
             cleared = _clear_stale_native_process(service, port)
         if not cleared:

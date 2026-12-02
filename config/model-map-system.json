@@ -74,7 +74,7 @@
       },
       {
         "name": "mgr_vllm_unsloth_qwen3_8_27b_gguf",
-        "status": "Exited (1) 27 hours ago",
+        "status": "Exited (1) 28 hours ago",
         "size_gb": 0.09
       },
       {
@@ -89,7 +89,12 @@
       },
       {
         "name": "radiance_qwen3_8_27b_iq4r_l_iqr_v4",
-        "status": "Up 2 hours",
+        "status": "Up 8 minutes",
+        "size_gb": 0.0
+      },
+      {
+        "name": "radiance_qwen3_8_27b_mxfp4",
+        "status": "Exited (1) 9 minutes ago",
         "size_gb": 0.0
       }
     ],
@@ -222,5 +227,5 @@
       "models_gb": 0.063
     }
   },
-  "computed_at": "2026-12-02T01:27:40"
+  "computed_at": "2026-12-02T01:55:04"
 }
