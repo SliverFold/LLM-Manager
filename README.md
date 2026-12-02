@@ -2,9 +2,11 @@
 
 A web dashboard for running AI models on your own computer. Start and stop models
 with a button, watch your GPU in real time, chat with your models in the browser,
-and install the tools you need (vLLM, Radiance, Hermes, ComfyUI) from the same
-page — no terminal required. With Radiance you can even run a single model
-tensor-parallel across several AMD GPUs, with context lengths up to 1M tokens.
+benchmark any running model with real numbers, see every model and data store on
+your disk in one map, and install the tools you need (vLLM, Radiance, Hermes,
+ComfyUI) from the same page — no terminal required. With Radiance you can even
+run a single model tensor-parallel across several AMD GPUs, with context lengths
+up to 1M tokens.
 
 <div align="center">
 
@@ -87,6 +89,18 @@ power: it shows the live wattage of the service's GPUs (summed across up to
 4 cards), the session's watt-hours, and — enter your cost per kWh once — the
 live electricity cost of the current session.
 
+Next to it, the **Total Generation** card keeps the lifetime ledger: total
+input and output tokens (3-decimal precision), per-day and per-week averages
+for each direction, and — with a cost per kWh set — the average cost per hour.
+Hover the small chips under the totals to see exactly what is counted
+(streamed vs non-streamed, which requests, what happens on stop). **Reset**
+archives the ledger before zeroing it (an archive dropdown lists past ledgers
+with per-archive totals and deletes), so a reset never loses history.
+
+The sidebar has a **currency selector** next to the cost input: each of the
+supported languages defaults to its region's currency (with BRL, MXN, GBP,
+CAD, AUD, and more available), and every cost readout in the app follows it.
+
 The sidebar's **Manager Update** button (below the language toggle) checks
 GitHub for updates to the manager itself: it lists the new commits and lets
 you install them (fast-forward pull + rebuild + restart) or decline. Each
@@ -107,6 +121,36 @@ filesystem to point at a model the scan missed. The **HuggingFace** button
 next to it opens the HuggingFace model hub in a new tab, so you can browse
 and download models before adding a service.
 
+### Benchmark your model
+
+Every service card has a **Benchmark** button that runs a
+[GuideLLM](https://github.com/lecl0429/GuideLLM) load test against the live
+service and explains the results in plain language: throughput (tokens/sec),
+time to first token, how fast it answers per user at each concurrency level,
+and the point where the GPU saturates. Pick a suite — **Quick** (~6 requests,
+about a minute) or **Full** (a concurrency sweep, ~10 minutes) — watch the
+live log in the dialog (it's safe to close and reopen; the run keeps going in
+the background), and past runs stay listed under **Recent runs** with their
+numbers. Install GuideLLM itself from the **GuideLLM** installer card; the
+button on the service card appears once it's installed and the service is
+running.
+
+### See where everything lives — the Model Map
+
+The **Model Map** card answers "what's actually on this disk, and what's it
+for?" It scans your whole drive (not just the usual model folders) and groups
+everything by home directory:
+
+- **Model homes** — every model folder found, with file counts and sizes per
+  group, and which manager services use which folders.
+- **Trashcan** — click the trashcan to **untrack** (stop scanning, keep the
+  files) or **delete** a model, a whole group (shards/layers), or a folder.
+  Anything in use by a running service is guarded against deletion.
+- **System data** — collapsible sections for Docker images, containers, and
+  volumes; Python venvs; OpenViking memory (so you know how big your agent's
+  memory has grown); and chat/session files — each with its size, plus a
+  combined total so you can see how much of the disk is AI.
+
 ### Install tools with one click
 
 The **Installers** section at the bottom of the page installs:
@@ -124,6 +168,12 @@ The **Installers** section at the bottom of the page installs:
   GGUF via llama.cpp, port 8091, zero VRAM), the Hermes memory plugin, and the
   Hermes memory-provider config. Everything runs as systemd user services
   with auto-restart.
+- **Hermes VCC — instant compaction** — an alternative context-compression
+  engine for Hermes Agent: it compacts long sessions deterministically (zero
+  LLM calls, ~milliseconds instead of minutes) with recall links back to the
+  original messages. Pick the profile to install it into (a picker lists your
+  Hermes profiles and shows which already have it), flip the **VCC engine**
+  switch, and a gateway restart activates it.
 - **ComfyUI** — the AI image/video generation framework. Once installed,
   the ComfyUI card (below the services section) has **Start** / **Stop**
   buttons: Start opens a GPU picker so you choose which card to run on, and
@@ -148,6 +198,13 @@ The **Installers** section at the bottom of the page installs:
   (each entry shows its size and the tensor-parallel count it needs). On the
   service card you then pick which GPUs to use, the % of VRAM to claim, and the
   context length. Requires Docker and AMD GPUs.
+- **GuideLLM (benchmarks)** — the load-test engine behind the service cards'
+  **Benchmark** button: pip package into a dedicated venv, nothing running
+  until you start a benchmark.
+- **Codex CLI & Aider (model tools)** — terminal coding agents that work with
+  any OpenAI-compatible endpoint — no account or cloud needed when pointed at
+  a local model. Each card has a **Connect** button that aims the tool at a
+  manager service (these cards are marked **Experimental**).
 - **Qwen tools (Qwen-Agent + Qwen Code)** — client-side tools for Qwen models:
   the Qwen-Agent Python SDK (function calling, MCP, code interpreter) installs
   into a venv you choose (default: a dedicated `~/qwen-tools-venv`, kept out
@@ -196,6 +253,18 @@ This does **not** delete the repo itself (your clone, `config/`, and
 tools (vLLM venvs, Hermes, ComfyUI, LM Studio) and your models are never
 touched.
 
+### Make it yours
+
+- **9 languages** — English, 中文, Français, Español, Deutsch, Português,
+  日本語, 한국어, Русский (sidebar toggle, remembers your choice).
+- **Color templates** — six themes (Classic, Ocean, Ember, Forest, Violet,
+  Rose), each in light and dark, picked from the header.
+- **Style pickers** — *Manager Style* (light / dark / follow system) for the
+  dashboard itself, and *Hermes Style* to skin the Hermes web UI on any
+  profile; both repaint live.
+- **Stale-tab auto-reload** — open tabs detect when the manager updates and
+  reload themselves, so you're never looking at an old UI.
+
 ---
 
 ## Supported backends
@@ -212,8 +281,9 @@ Anything with a start/stop script and a port works — the backends above get
 extra integration (model scanning, chat, etc.).
 
 > **Note:** the in-UI **Installers** section covers vLLM (plus the optional
-> Paiton plugin and Qwen tools), Paiton release models, Radiance, Hermes,
-> ComfyUI, OpenViking, and LM Studio + Beledarian Suite. Ollama and llama.cpp
+> Paiton plugin), Paiton release models, Radiance, Hermes, Hermes VCC,
+> ComfyUI, OpenViking, LM Studio + Beledarian Suite, GuideLLM, and the model
+> tools (Codex CLI, Aider, Qwen tools). Ollama and llama.cpp
 > are supported as backends but installed separately (see their websites).
 
 ---
@@ -329,6 +399,13 @@ The **Add Service** dialog in the UI generates entries like this for you.
 | `GET /api/installer/lmstudio-models` · `POST /api/installer/lmstudio-model` (body: `{"slug": "<slug>"}`) | LM Studio model downloader (curated list + download) |
 | `GET /api/comfyui/status` · `POST /api/comfyui/start` (body: `{"gpu": <index>}`) · `POST /api/comfyui/stop` · `GET /api/comfyui/logs` | ComfyUI start/stop + logs |
 | `GET /api/hermes/webapp-link?profile=<name>` | One-use link to the Hermes web UI |
+| `GET /api/hermes/profiles` · `POST /api/hermes/profiles/remove` | Hermes profiles (name, path, VCC status) + removal |
+| `POST /api/installer/vcc` (body: `{"profile": "<name>"}`) · `POST /api/installer/vcc/engine` (body: `{"profile": "...", "engine": "vcc"\|"hermes"}`) | Hermes VCC install/uninstall + compression-engine switch |
+| `POST /api/benchmarks/run` (body: `{"service": "<key>", "suite": "quick"\|"full"}`) · `GET /api/benchmarks/results?service=<key>` | GuideLLM benchmark runs + parsed results |
+| `GET /api/models/map` · `GET /api/models/map/system` | Model Map: model homes (groups, sizes, service refs) + system data (docker, venvs, OpenViking, chat files) |
+| `POST /api/models/map/ignore` · `POST /api/models/map/delete` | Untrack (stop scanning) or delete a model/group/folder (in-use guarded) |
+| `GET /api/totals` · `POST /api/totals/reset` · `DELETE /api/totals/archives` | Total Generation ledger (tokens, day/week averages), archive-and-reset, archive deletes |
+| `POST /api/model-tools/<tool>/connect` (body: `{"service": "<key>"}`) | Point Codex/Aider/Qwen tools at a manager service (tool: codex, aider, qwen) |
 
 ### Project structure
 
@@ -379,6 +456,12 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.280 (2026-12-01): **Benchmarks land** — service cards gain a **Benchmark** button (GuideLLM load test against the live service): Quick/Full suites, plain-language results (tokens/sec, time to first token, per-user speed at each concurrency, saturation point), live log dialog you can close and reopen mid-run, **Recent runs** history, and a **GuideLLM** installer card. Dialog is wider, and the Start button disables only while a job is actually in flight.
+- 0.5.278 (2026-12-01): **OpenViking installer goes per-profile** — the card installs the server + embedding service + Hermes memory plugin into any profile and wires that profile's memory provider; System data in the Model Map uses stale-while-revalidate so it never shows a stale "Scanning" state.
+- 0.5.273–0.5.277 (2026-12-01): **Model Map** — the dashboard now maps the whole disk: model homes grouped by location with file counts/sizes and resolved service references, a **trashcan** (untrack-or-delete with shard/layer group deletion and an in-use guard), a collapsible rogue section, and a **System data** section (Docker images/containers/volumes, Python venvs, OpenViking memory size, chat/session files) — indented and individually collapsible.
+- 0.5.269–0.5.272 (2026-12-01): **Total Generation** — per-direction input/output totals with day and week averages (3-decimal tokens), average cost/hour, hover pop-outs explaining exactly what is counted, and a reset that archives the ledger first (archive dropdown with per-archive totals and deletes).
+- 0.5.264–0.5.268 (2026-12-01): Appearance — six color templates (Classic/Ocean/Ember/Forest/Violet/Rose, light+dark), header style pickers (Manager Style + Hermes Style on any profile, live repaint), a sidebar currency selector (per-language defaults, BRL/MXN/GBP/CAD/AUD added), refresh-rate persistence fix, and stale tabs auto-reloading when a new version is installed.
+- 0.5.251–0.5.260 (2026-12-01): **Hermes VCC** — installer card for the deterministic context-compaction engine (zero LLM calls) with a profile picker showing per-profile install status, an engine switch, and gateway-restart guidance; **model tools** cards (Codex CLI, Aider, Qwen tools) with a **Connect** button that aims the tool at a manager service, each marked Experimental; Getting-started pop-out (sidebar button + chat workflow); GPU card VRAM clock fixed to the effective rate (AMD); compact sidebar monitor cards.
 - 0.5.10 (2026-11-30): Qwen tools card now defaults to a dedicated `~/qwen-tools-venv` instead of the vLLM venv — the tools are client-side and don't need the engine's venv, and sharing it let the tools' `pip -U` lifecycle touch the engine's pinned dependencies (pip check flagged a triton mismatch in the shared venv).
 - 0.5.9 (2026-11-30): Qwen tools moved out of the vLLM card into their own **Qwen tools** installer card (new "Model tools" section under ComfyUI) — installs Qwen-Agent into any venv you choose + the Qwen Code CLI machine-wide, with Install / Update / Uninstall and a per-component installed badge; the tools work with any Qwen model on any OpenAI-compatible backend (vLLM, Paiton, LM Studio, Radiance, Ollama); the vLLM installer keeps its `qwentools` flag but now delegates to the shared script.
 - 0.5.8 (2026-11-30): LM Studio lifecycle is now fully card-driven — the chat launcher no longer auto-starts the LM Studio server (loading models and starting/stopping backends happens only via the service card Start/Stop); portability fix — the backend's metrics CSV path and ComfyUI log path derive from the user's home directory instead of a hardcoded one.
