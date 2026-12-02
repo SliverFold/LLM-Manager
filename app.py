@@ -3985,6 +3985,10 @@ TOTALS_RAM = None          # in-RAM ledger
 TOTALS_DIRTY = False       # RAM has changes since the last disk write
 TOTALS_LAST_FLUSH = 0.0    # wall time of the last disk write
 TOTALS_FLUSH_EVERY = 300   # seconds between disk writes (5 min)
+# ComfyUI history diffing (_comfyui_track_history): scan the newest N
+# prompts per cycle; cap the persisted seen-id set (oldest dropped first).
+COMFYUI_HISTORY_MAX_ITEMS = 200
+COMFYUI_SEEN_CAP = 4096
 
 def _seed_install_date():
     """The manager's first footprint on this host: the oldest file in ~/logs
@@ -4022,6 +4026,10 @@ def _load_totals():
                 'baselines': {},
                 'last_updated': None,
             }
+    # Backfill the ComfyUI media counters for ledgers written before they
+    # existed (empty seen set + baselined=False = first scan baselines).
+    TOTALS_RAM.setdefault('comfyui', {'images': 0, 'videos': 0, 'audio': 0,
+                                      'seen': {}, 'baselined': False})
     return TOTALS_RAM
 
 def _save_totals():
@@ -4139,6 +4147,7 @@ def get_totals():
     day_span = max(days, 1.0)
     week_span = max(days / 7.0, 1.0 / 7.0)
     tot = state.get('totals', {}) or {}
+    cu = state.get('comfyui') or {}
     input_tokens = int(tot.get('input', 0))
     output_tokens = int(tot.get('output', 0))
     total_tokens = input_tokens + output_tokens
@@ -4155,6 +4164,9 @@ def get_totals():
             'output': ao,
             'total': ai + ao,
             'wh': round(float(a.get('wh', 0.0)), 2),
+            'ci': int(a.get('ci', 0)),
+            'cv': int(a.get('cv', 0)),
+            'ca': int(a.get('ca', 0)),
         })
     return jsonify({
         'success': True,
@@ -4163,6 +4175,9 @@ def get_totals():
         'output_tokens': output_tokens,
         'total_tokens': total_tokens,
         'watt_hours': round(float(tot.get('wh', 0.0)), 2),
+        'comfyui_images': int(cu.get('images', 0)),
+        'comfyui_videos': int(cu.get('videos', 0)),
+        'comfyui_audio': int(cu.get('audio', 0)),
         'avg_tokens_per_day': round(total_tokens / day_span) if install_ts else 0,
         'avg_tokens_per_week': round(total_tokens / week_span) if install_ts else 0,
         'avg_input_per_day': round(input_tokens / day_span) if install_ts else 0,
@@ -4189,15 +4204,24 @@ def reset_totals():
         # archives never update — only the live ledger keeps counting.
         # Skipped when there is nothing worth keeping (immediate double reset).
         old = state.get('totals', {}) or {}
-        if int(old.get('input', 0)) or int(old.get('output', 0)) or float(old.get('wh', 0.0)) > 0:
+        cu = state['comfyui']
+        ci, cv, ca = int(cu.get('images', 0)), int(cu.get('videos', 0)), int(cu.get('audio', 0))
+        if int(old.get('input', 0)) or int(old.get('output', 0)) or float(old.get('wh', 0.0)) > 0 or ci or cv or ca:
             state.setdefault('archives', []).append({
                 'start': state.get('install_date'),
                 'end': datetime.now().isoformat(timespec='seconds'),
                 'input': int(old.get('input', 0)),
                 'output': int(old.get('output', 0)),
                 'wh': round(float(old.get('wh', 0.0)), 2),
+                'ci': ci, 'cv': cv, 'ca': ca,
             })
         state['totals'] = {'input': 0, 'output': 0, 'wh': 0.0}
+        # ComfyUI media counters: zero them, but KEEP the seen set — the
+        # diffing plumbing, exactly like the per-service baselines above.
+        # Dropping it would make the next scan re-baseline the (persisted)
+        # ComfyUI history AND swallow anything generated between the reset
+        # and the next poll.
+        cu['images'] = cu['videos'] = cu['audio'] = 0
         state['install_date'] = datetime.now().isoformat(timespec='seconds')
         # Mark dirty so the flush below actually writes (the accumulators
         # are the only other thing that sets it).
@@ -4315,9 +4339,70 @@ def update_settings():
             return jsonify({'success': False, 'error': str(e)}), 500
         return jsonify(settings)
 
+def _comfyui_track_history():
+    """Count ComfyUI generations by diffing /api/history across cycles.
+    ComfyUI records every COMPLETED prompt in its history, and saved files
+    are stored per node, typed: images / videos / audio (each entry = one
+    saved file). First sighting baselines WITHOUT counting (same rule as
+    the token ledger): the very first scan marks all pre-existing prompts
+    seen, so the ledger only counts generations completed while tracking.
+    New prompt_ids thereafter count their output files. The seen set is
+    persisted with the ledger — ComfyUI 0.4x persists its history in its
+    own SQLite DB, so without it a manager or ComfyUI restart would
+    re-count the whole old history. Runs from the 5-s background poller,
+    so it works with the dashboard closed, and a backend restart banks
+    the catch-up count on its first pass."""
+    import requests
+    port, _pid = _find_comfyui_server()
+    if port is None:
+        return
+    try:
+        history = requests.get(f'http://127.0.0.1:{port}/api/history',
+                               params={'max_items': COMFYUI_HISTORY_MAX_ITEMS},
+                               timeout=5).json()
+    except Exception:
+        return
+    if not isinstance(history, dict):
+        return
+    global TOTALS_DIRTY
+    with TOTALS_LOCK:
+        state = _load_totals()
+        cu = state['comfyui']
+        seen = cu.setdefault('seen', {})
+        baselined = bool(cu.get('baselined'))
+        di = dv = da = 0
+        added = 0
+        for pid, entry in history.items():
+            if pid in seen:
+                continue
+            seen[pid] = 1
+            added += 1
+            if not baselined:
+                continue  # first scan: baseline only, count nothing
+            outputs = (entry or {}).get('outputs') or {}
+            if not isinstance(outputs, dict):
+                continue
+            for node_out in outputs.values():
+                if not isinstance(node_out, dict):
+                    continue
+                di += len(node_out.get('images') or [])
+                dv += len(node_out.get('videos') or [])
+                da += len(node_out.get('audio') or [])
+        cu['baselined'] = True
+        cu['images'] = int(cu.get('images', 0)) + di
+        cu['videos'] = int(cu.get('videos', 0)) + dv
+        cu['audio'] = int(cu.get('audio', 0)) + da
+        # Bound the seen set (dict insertion order = first-seen order).
+        while len(seen) > COMFYUI_SEEN_CAP:
+            seen.pop(next(iter(seen)))
+        if added:
+            TOTALS_DIRTY = True
+            _totals_maybe_flush()
+
 def _totals_poll_once():
     """Sample every running vLLM-style service once: bank token deltas into
     the ledger and integrate energy (same path the power card uses).
+    Also diffs ComfyUI's history for new image/video/audio generations.
     Returns the number of services sampled."""
     n = 0
     for key, service in list(SERVICES.items()):
@@ -4337,6 +4422,10 @@ def _totals_poll_once():
             n += 1
         except Exception:
             continue
+    try:
+        _comfyui_track_history()
+    except Exception as e:
+        print(f'totals poller: comfyui track failed: {e}', flush=True)
     return n
 
 TOTALS_POLL_INTERVAL = 5  # seconds
@@ -5593,6 +5682,13 @@ def get_comfyui_status():
         'avg_gen_s': None, 'last_gen_s': None, 'total_images': 0, 'current_gen_s': None,
         'port': port,
     }
+    # Persistent media counters (totals ledger) — shown on the card even
+    # while stopped; the 5-s background poller is what updates them.
+    with TOTALS_LOCK:
+        _cu = _load_totals().get('comfyui') or {}
+        result['media_images'] = int(_cu.get('images', 0))
+        result['media_videos'] = int(_cu.get('videos', 0))
+        result['media_audio'] = int(_cu.get('audio', 0))
     if port is None:
         return jsonify(result)
     base = f'http://127.0.0.1:{port}'

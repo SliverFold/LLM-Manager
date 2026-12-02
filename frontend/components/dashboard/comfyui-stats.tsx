@@ -26,6 +26,11 @@ interface ComfyUIStatus {
   total_images: number;
   current_gen_s: number | null;
   port: number | null;
+  // Persistent media counters (totals ledger) — cumulative since the
+  // manager first tracked this ComfyUI, independent of stop/start cycles.
+  media_images?: number;
+  media_videos?: number;
+  media_audio?: number;
 }
 
 function cleanGpuName(name: string): string {
@@ -37,6 +42,20 @@ function Metric({ label, value, accent }: { label: string; value: string; accent
     <div className="flex items-center justify-between gap-2">
       <span className="text-muted-foreground">{label}</span>
       <span className={`font-mono truncate ${accent ? 'text-primary' : 'text-foreground'}`}>{value}</span>
+    </div>
+  );
+}
+
+// Persistent media counters (totals ledger). Full-width row under the
+// metrics — shown even while stopped, since the numbers are cumulative
+// across stop/start cycles.
+function MediaCounters({ s, dim }: { s: ComfyUIStatus; dim?: boolean }) {
+  const { t } = useLang();
+  const value = `${s.media_images ?? 0} ${t('cu.images')} · ${s.media_videos ?? 0} ${t('cu.videos')} · ${s.media_audio ?? 0} ${t('cu.audio')}`;
+  return (
+    <div className="flex items-center gap-3">
+      <span className="text-muted-foreground shrink-0">{t('cu.generated')}</span>
+      <span className={`font-mono truncate ml-auto ${dim ? 'text-muted-foreground' : 'text-foreground'}`}>{value}</span>
     </div>
   );
 }
@@ -226,8 +245,13 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: () => void }) {
 
       <CardContent>
         {!status.running ? (
-          <div className="text-sm text-muted-foreground">
-            {t('cu.notRunning')}
+          <div>
+            <div className="text-sm text-muted-foreground">
+              {t('cu.notRunning')}
+            </div>
+            <div className="mt-2 text-xs">
+              <MediaCounters s={status} dim />
+            </div>
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-xs">
@@ -245,6 +269,9 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: () => void }) {
               value={smoothGenS != null ? t('cu.elapsed', { n: smoothGenS.toFixed(1) }) : t('cu.idle')}
               accent={smoothGenS != null}
             />
+            <div className="col-span-2 border-t border-border/40 pt-1.5">
+              <MediaCounters s={status} />
+            </div>
           </div>
         )}
       </CardContent>

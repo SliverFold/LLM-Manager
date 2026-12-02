@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { getApiUrl } from '@/lib/api-config';
 import { getSettings } from '@/lib/dashboard-settings';
-import { Sigma, CalendarDays, Zap, RotateCcw, ChevronDown, Trash2 } from 'lucide-react';
+import { Sigma, CalendarDays, Zap, RotateCcw, ChevronDown, Trash2, Palette } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useLang } from '@/lib/i18n';
 import { currencySymbol } from '@/lib/currency';
@@ -22,6 +22,9 @@ interface TotalsData {
   avg_output_per_day?: number;
   avg_input_per_week?: number;
   avg_output_per_week?: number;
+  comfyui_images?: number;
+  comfyui_videos?: number;
+  comfyui_audio?: number;
   days?: number;
   archives?: {
     start?: string | null;
@@ -30,6 +33,9 @@ interface TotalsData {
     output?: number;
     total?: number;
     wh?: number;
+    ci?: number;
+    cv?: number;
+    ca?: number;
   }[];
 }
 
@@ -273,6 +279,18 @@ export function TotalsCard() {
               {fmtTokens(data.avg_output_per_week ?? 0)}
             </span>
           </div>
+        </div>
+      </div>
+
+      {/* ComfyUI media totals (same counters as the ComfyUI card's
+          "Generated" row): cumulative files saved by completed prompts. */}
+      <div className="mt-3 pt-3 border-t border-border/40 text-xs">
+        <div className="flex items-center gap-2">
+          <Palette className="h-3.5 w-3.5 text-primary shrink-0" />
+          <span className="text-muted-foreground shrink-0">{t('tot.comfyui')}</span>
+          <span className="font-mono text-foreground">
+            {data.comfyui_images ?? 0} {t('cu.images')} · {data.comfyui_videos ?? 0} {t('cu.videos')} · {data.comfyui_audio ?? 0} {t('cu.audio')}
+          </span>
         </div>
       </div>
 
