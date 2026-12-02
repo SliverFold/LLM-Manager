@@ -117,6 +117,9 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     };
   }, [benchJob, refreshBenchRuns]);
 
+  // true only while a job is actually in flight (fresh tab = no job = not busy)
+  const benchBusy = !!benchJob && benchStatus === 'running';
+
   const startBench = useCallback(async () => {
     setBenchStarting(true);
     setBenchStatus('running');
@@ -1208,14 +1211,8 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
       </CardContent>
 
       {/* Benchmark dialog (GuideLLM) */}
-      <Dialog
-        open={benchOpen}
-        onOpenChange={(o) => {
-          // Keep the dialog open while a benchmark is in flight.
-          if (o || benchStatus !== 'running') setBenchOpen(o);
-        }}
-      >
-        <DialogContent className="sm:max-w-2xl max-h-[85vh] overflow-y-auto">
+      <Dialog open={benchOpen} onOpenChange={setBenchOpen}>
+        <DialogContent className="sm:max-w-4xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{t('sd.benchTitle', { model: service.model || service.name })}</DialogTitle>
             <DialogDescription>{t('sd.benchDesc')}</DialogDescription>
@@ -1231,7 +1228,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   benchSuite === su
                     ? 'border-primary bg-primary/5'
                     : 'border-border hover:bg-accent/50'
-                } ${benchJob ? 'opacity-50' : ''}`}
+                } ${benchBusy ? 'opacity-50' : ''}`}
               >
                 <div className="text-sm font-medium">
                   {t(su === 'quick' ? 'sd.benchQuick' : 'sd.benchFull')}
@@ -1243,7 +1240,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             ))}
           </div>
 
-          <Button onClick={startBench} disabled={!!benchJob || benchStarting || !isRunning} className="w-full">
+          <Button onClick={startBench} disabled={benchBusy || benchStarting || !isRunning} className="w-full">
             <Gauge className="h-3 w-3 mr-1" />
             {benchStarting ? t('sd.benchStarting') : t('sd.benchStart')}
           </Button>
