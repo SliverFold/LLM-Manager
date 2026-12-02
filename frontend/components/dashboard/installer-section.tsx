@@ -1685,41 +1685,104 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           </div>
         </CollapsibleCard>
 
-        {/* GuideLLM — benchmark engine (powers the Benchmark buttons on service cards) */}
+        {/* llama.cpp card */}
         <CollapsibleCard
-          icon={<Gauge className="h-4 w-4 text-primary" />}
-          title={t('inst.glTitle')}
-          headerRight={siteLink('https://github.com/vllm-project/guidellm')}
+          icon={<Terminal className="h-4 w-4 text-primary" />}
+          title={t('inst.llamacppTitle')}
+          headerRight={siteLink('https://github.com/ggml-org/llama.cpp')}
           statusBadges={
-            gl?.installed ? (
+            llamacpp?.installed ? (
               <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
                 <CheckCircle2 className="mr-1 h-3 w-3" />
-                {t('inst.installed')} {gl.version}
+                {t('inst.installed')} {llamacpp.version}
               </Badge>
             ) : (
               <Badge variant="outline">{t('inst.notInstalled')}</Badge>
             )
           }
-          expanded={expanded.has('guidellm')}
-          onToggle={() => toggleCard('guidellm')}
+          expanded={expanded.has('llamacpp')}
+          onToggle={() => toggleCard('llamacpp')}
         >
-          <CardDescription>{t('inst.glDesc')}</CardDescription>
-          <div className="flex items-center gap-2 flex-wrap">
-            <Button onClick={() => startInstall('guidellm')} disabled={installing !== null || uninstalling !== null || updating !== null}>
-              <Download className="h-3 w-3 mr-1" />
-              {installing === 'guidellm' ? t('inst.installing') : gl?.installed ? t('inst.update') : t('inst.install')}
-            </Button>
-            {gl?.installed && (
-              <Button variant="destructive" onClick={() => startUninstall('guidellm')} disabled={uninstalling !== null || installing !== null || updating !== null}>
-                <Trash2 className="h-3 w-3 mr-1" />
-                {uninstalling === 'guidellm' ? t('inst.uninstalling') : t('inst.uninstall')}
-              </Button>
+          <CardDescription>{t('inst.llamacppDesc')}</CardDescription>
+          <div className="flex flex-wrap items-center gap-2">
+            {llamacpp?.installed_at && (
+              <Badge variant="outline">installed {new Date(llamacpp.installed_at).toLocaleDateString()}</Badge>
             )}
-            {gl?.installed && (
-              <span className="text-xs text-muted-foreground font-mono truncate">{gl.venv}</span>
+            {llamacpp?.detail && (
+              <span className="text-xs text-muted-foreground font-mono truncate">{llamacpp.detail}</span>
             )}
           </div>
-          <p className="text-xs text-muted-foreground">{t('inst.glHint')}</p>
+          <div className="flex items-center gap-2 flex-wrap">
+            <Button onClick={() => startInstall('llamacpp')} disabled={installing !== null || uninstalling !== null || updating !== null}>
+              <Download className="h-3 w-3 mr-1" />
+              {installing === 'llamacpp' ? t('inst.installing') : t('inst.install')}
+            </Button>
+            {llamacpp?.installed && (
+              <Button variant="outline" onClick={() => startUpdate('llamacpp')} disabled={updating !== null || installing !== null || uninstalling !== null}>
+                <RefreshCw className={`h-3 w-3 mr-1 ${updating === 'llamacpp' ? 'animate-spin' : ''}`} />
+                {updating === 'llamacpp' ? t('inst.updating') : t('inst.update')}
+              </Button>
+            )}
+            {llamacpp?.installed && (
+              <Button variant="destructive" onClick={() => startUninstall('llamacpp')} disabled={uninstalling !== null || installing !== null || updating !== null}>
+                <Trash2 className="h-3 w-3 mr-1" />
+                {uninstalling === 'llamacpp' ? t('inst.uninstalling') : t('inst.uninstall')}
+              </Button>
+            )}
+            {llamacpp?.installed && (
+              <span className="text-xs text-muted-foreground font-mono truncate">~/llama.cpp</span>
+            )}
+          </div>
+        </CollapsibleCard>
+
+        {/* Ollama card */}
+        <CollapsibleCard
+          icon={<Boxes className="h-4 w-4 text-primary" />}
+          title={t('inst.ollamaTitle')}
+          headerRight={siteLink('https://ollama.com')}
+          statusBadges={
+            ollama?.installed ? (
+              <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                <CheckCircle2 className="mr-1 h-3 w-3" />
+                {t('inst.installed')} {ollama.version}
+              </Badge>
+            ) : (
+              <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+            )
+          }
+          expanded={expanded.has('ollama')}
+          onToggle={() => toggleCard('ollama')}
+        >
+          <CardDescription>{t('inst.ollamaDesc')}</CardDescription>
+          <div className="flex flex-wrap items-center gap-2">
+            {ollama?.installed_at && (
+              <Badge variant="outline">installed {new Date(ollama.installed_at).toLocaleDateString()}</Badge>
+            )}
+            {ollama?.detail && (
+              <span className="text-xs text-muted-foreground font-mono truncate">{ollama.detail}</span>
+            )}
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <Button onClick={() => startInstall('ollama')} disabled={installing !== null || uninstalling !== null || updating !== null}>
+              <Download className="h-3 w-3 mr-1" />
+              {installing === 'ollama' ? t('inst.installing') : t('inst.install')}
+            </Button>
+            {ollama?.installed && (
+              <Button variant="outline" onClick={() => startUpdate('ollama')} disabled={updating !== null || installing !== null || uninstalling !== null}>
+                <RefreshCw className={`h-3 w-3 mr-1 ${updating === 'ollama' ? 'animate-spin' : ''}`} />
+                {updating === 'ollama' ? t('inst.updating') : t('inst.update')}
+              </Button>
+            )}
+            {ollama?.installed && (
+              <Button variant="destructive" onClick={() => startUninstall('ollama')} disabled={uninstalling !== null || installing !== null || updating !== null}>
+                <Trash2 className="h-3 w-3 mr-1" />
+                {uninstalling === 'ollama' ? t('inst.uninstalling') : t('inst.uninstall')}
+              </Button>
+            )}
+            {ollama?.installed && (
+              <span className="text-xs text-muted-foreground font-mono truncate">~/ollama</span>
+            )}
+          </div>
         </CollapsibleCard>
 
         {/* Strata — local AI engine (Docker image + terminal CLI) */}
@@ -2323,104 +2386,41 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             )}
           </CollapsibleCard>
 
-          {/* llama.cpp card */}
+          {/* GuideLLM — benchmark engine (powers the Benchmark buttons on service cards) */}
           <CollapsibleCard
-            icon={<Terminal className="h-4 w-4 text-primary" />}
-            title={t('inst.llamacppTitle')}
-            headerRight={siteLink('https://github.com/ggml-org/llama.cpp')}
+            icon={<Gauge className="h-4 w-4 text-primary" />}
+            title={t('inst.glTitle')}
+            headerRight={siteLink('https://github.com/vllm-project/guidellm')}
             statusBadges={
-              llamacpp?.installed ? (
+              gl?.installed ? (
                 <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
                   <CheckCircle2 className="mr-1 h-3 w-3" />
-                  {t('inst.installed')} {llamacpp.version}
+                  {t('inst.installed')} {gl.version}
                 </Badge>
               ) : (
                 <Badge variant="outline">{t('inst.notInstalled')}</Badge>
               )
             }
-            expanded={expanded.has('llamacpp')}
-            onToggle={() => toggleCard('llamacpp')}
+            expanded={expanded.has('guidellm')}
+            onToggle={() => toggleCard('guidellm')}
           >
-            <CardDescription>{t('inst.llamacppDesc')}</CardDescription>
-            <div className="flex flex-wrap items-center gap-2">
-              {llamacpp?.installed_at && (
-                <Badge variant="outline">installed {new Date(llamacpp.installed_at).toLocaleDateString()}</Badge>
-              )}
-              {llamacpp?.detail && (
-                <span className="text-xs text-muted-foreground font-mono truncate">{llamacpp.detail}</span>
-              )}
-            </div>
+            <CardDescription>{t('inst.glDesc')}</CardDescription>
             <div className="flex items-center gap-2 flex-wrap">
-              <Button onClick={() => startInstall('llamacpp')} disabled={installing !== null || uninstalling !== null || updating !== null}>
+              <Button onClick={() => startInstall('guidellm')} disabled={installing !== null || uninstalling !== null || updating !== null}>
                 <Download className="h-3 w-3 mr-1" />
-                {installing === 'llamacpp' ? t('inst.installing') : t('inst.install')}
+                {installing === 'guidellm' ? t('inst.installing') : gl?.installed ? t('inst.update') : t('inst.install')}
               </Button>
-              {llamacpp?.installed && (
-                <Button variant="outline" onClick={() => startUpdate('llamacpp')} disabled={updating !== null || installing !== null || uninstalling !== null}>
-                  <RefreshCw className={`h-3 w-3 mr-1 ${updating === 'llamacpp' ? 'animate-spin' : ''}`} />
-                  {updating === 'llamacpp' ? t('inst.updating') : t('inst.update')}
-                </Button>
-              )}
-              {llamacpp?.installed && (
-                <Button variant="destructive" onClick={() => startUninstall('llamacpp')} disabled={uninstalling !== null || installing !== null || updating !== null}>
+              {gl?.installed && (
+                <Button variant="destructive" onClick={() => startUninstall('guidellm')} disabled={uninstalling !== null || installing !== null || updating !== null}>
                   <Trash2 className="h-3 w-3 mr-1" />
-                  {uninstalling === 'llamacpp' ? t('inst.uninstalling') : t('inst.uninstall')}
+                  {uninstalling === 'guidellm' ? t('inst.uninstalling') : t('inst.uninstall')}
                 </Button>
               )}
-              {llamacpp?.installed && (
-                <span className="text-xs text-muted-foreground font-mono truncate">~/llama.cpp</span>
+              {gl?.installed && (
+                <span className="text-xs text-muted-foreground font-mono truncate">{gl.venv}</span>
               )}
             </div>
-          </CollapsibleCard>
-
-          {/* Ollama card */}
-          <CollapsibleCard
-            icon={<Boxes className="h-4 w-4 text-primary" />}
-            title={t('inst.ollamaTitle')}
-            headerRight={siteLink('https://ollama.com')}
-            statusBadges={
-              ollama?.installed ? (
-                <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                  <CheckCircle2 className="mr-1 h-3 w-3" />
-                  {t('inst.installed')} {ollama.version}
-                </Badge>
-              ) : (
-                <Badge variant="outline">{t('inst.notInstalled')}</Badge>
-              )
-            }
-            expanded={expanded.has('ollama')}
-            onToggle={() => toggleCard('ollama')}
-          >
-            <CardDescription>{t('inst.ollamaDesc')}</CardDescription>
-            <div className="flex flex-wrap items-center gap-2">
-              {ollama?.installed_at && (
-                <Badge variant="outline">installed {new Date(ollama.installed_at).toLocaleDateString()}</Badge>
-              )}
-              {ollama?.detail && (
-                <span className="text-xs text-muted-foreground font-mono truncate">{ollama.detail}</span>
-              )}
-            </div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <Button onClick={() => startInstall('ollama')} disabled={installing !== null || uninstalling !== null || updating !== null}>
-                <Download className="h-3 w-3 mr-1" />
-                {installing === 'ollama' ? t('inst.installing') : t('inst.install')}
-              </Button>
-              {ollama?.installed && (
-                <Button variant="outline" onClick={() => startUpdate('ollama')} disabled={updating !== null || installing !== null || uninstalling !== null}>
-                  <RefreshCw className={`h-3 w-3 mr-1 ${updating === 'ollama' ? 'animate-spin' : ''}`} />
-                  {updating === 'ollama' ? t('inst.updating') : t('inst.update')}
-                </Button>
-              )}
-              {ollama?.installed && (
-                <Button variant="destructive" onClick={() => startUninstall('ollama')} disabled={uninstalling !== null || installing !== null || updating !== null}>
-                  <Trash2 className="h-3 w-3 mr-1" />
-                  {uninstalling === 'ollama' ? t('inst.uninstalling') : t('inst.uninstall')}
-                </Button>
-              )}
-              {ollama?.installed && (
-                <span className="text-xs text-muted-foreground font-mono truncate">~/ollama</span>
-              )}
-            </div>
+            <p className="text-xs text-muted-foreground">{t('inst.glHint')}</p>
           </CollapsibleCard>
 
           {/* Model tools: client-side tooling for the models (future model tools live under this header) */}
