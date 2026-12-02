@@ -233,7 +233,13 @@ export default function DashboardPage() {
                     >
                       {serviceKeys.map((key) => (
                         <option key={key} value={key}>
-                          {services[key].name}
+                          {/* Running services get a ● + state word (native
+                              options can't be colored, so text carries it).
+                              Stopped ones stay plain — the marker IS the
+                              signal; no per-option suffix for the common case. */}
+                          {services[key].status === 'running'
+                            ? `● ${services[key].name} — ${t('sd.running')}`
+                            : services[key].name}
                         </option>
                       ))}
                     </select>
