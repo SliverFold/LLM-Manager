@@ -380,6 +380,13 @@ function InstallerLogsButton({ kind, label, t }: {
   );
 }
 
+// ── Model tools (Qwen / Codex / Aider) — HIDDEN for now ──────────────
+// The whole feature stays in the system (backend installers, status
+// polling, i18n keys) — only this section's UI is hidden. NOTE: we plan
+// to return to the model tools later; flip this back to true to bring the
+// section back.
+const SHOW_MODEL_TOOLS = false;
+
 function CollapsibleCard({
   icon,
   title,
@@ -398,14 +405,14 @@ function CollapsibleCard({
   children: React.ReactNode;
 }) {
   return (
-    <Card>
+    <Card className="min-w-0">
       <CardHeader className="cursor-pointer select-none" onClick={onToggle}>
         <CardTitle className="flex items-center gap-2 justify-between">
-          <span className="flex items-center gap-2">
+          <span className="flex min-w-0 items-center gap-2">
             {icon}
-            {title}
+            <span className="break-words">{title}</span>
           </span>
-          <span className="flex items-center gap-2">
+          <span className="flex shrink-0 items-center gap-2">
             {headerRight}
             <ChevronDown className={`h-4 w-4 text-muted-foreground transition-transform ${expanded ? 'rotate-180' : ''}`} />
           </span>
@@ -415,7 +422,7 @@ function CollapsibleCard({
         </div>
       </CardHeader>
       {expanded && (
-        <CardContent className="space-y-4">
+        <CardContent className="min-w-0 break-words space-y-4">
           {children}
         </CardContent>
       )}
@@ -2844,7 +2851,8 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             <p className="text-xs text-muted-foreground">{t('inst.glHint')}</p>
           </CollapsibleCard>
 
-          {/* Model tools: client-side tooling for the models (future model tools live under this header) */}
+          {/* Model tools: client-side tooling for the models (future model tools live under this header) — hidden for now, see SHOW_MODEL_TOOLS */}
+          {SHOW_MODEL_TOOLS && (
           <div className="pt-2">
             <div className="mb-3 flex flex-wrap items-baseline gap-x-2">
               <h3 className="text-xs font-display font-semibold text-muted-foreground uppercase tracking-wide">{t('inst.toolsHeader')}</h3>
@@ -3036,6 +3044,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
               </div>
             </CollapsibleCard>
           </div>
+          )}
         </div>
       </div>
 
@@ -3055,7 +3064,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             </DialogTitle>
           </DialogHeader>
           <div ref={scrollRef} className="mt-4 bg-black/50 rounded-lg p-4 max-h-[60vh] overflow-y-auto border border-border/50 custom-scrollbar">
-            <pre className="text-xs font-mono text-foreground whitespace-pre-wrap">{logText || t('inst.logWaiting')}</pre>
+            <pre className="text-xs font-mono text-foreground whitespace-pre-wrap break-words">{logText || t('inst.logWaiting')}</pre>
           </div>
         </DialogContent>
       </Dialog>
