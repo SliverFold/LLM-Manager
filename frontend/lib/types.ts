@@ -22,6 +22,7 @@ export interface DefaultParams {
   dtype: string;
   kv_cache?: string;
   kv_cache_quant?: string;
+  kv_cache_type?: string; // llama.cpp: raw --cache-type-k/v value (f16/q8_0/q5_0/q4_0)
   max_num_seqs?: number;
   tp?: string; // radiance: 'auto' | '1' | '2' (tensor-parallel ranks)
   lmstudio_gpu_strategy?: 'evenly' | 'priorityOrder' | 'tensor'; // LM Studio multi-GPU split (app's hardware-config.json vocabulary)

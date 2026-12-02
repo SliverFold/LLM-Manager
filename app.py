@@ -614,16 +614,21 @@ KV_QUANT_MAP = {
     'vllm': {'fp8': 'fp8', 'fp4': 'fp4'},
     'paiton': {'fp8': 'fp8', 'fp4': 'kv4'},
     'lmstudio': {'fp8': 'q8_0', 'fp4': 'q4_0', 'auto': 'auto'},
+    # llama.cpp: its own --cache-type-k/v vocabulary. f16 is the engine
+    # default (full precision); the quantized types shrink the KV cache so a
+    # bigger context fits the same card.
+    'llama_cpp': {'f16': 'f16', 'q8_0': 'q8_0', 'q5_0': 'q5_0', 'q4_0': 'q4_0'},
 }
-KV_QUANT_PARAM = {'vllm': 'kv_cache', 'paiton': 'kv_cache', 'lmstudio': 'kv_cache_quant'}
+KV_QUANT_PARAM = {'vllm': 'kv_cache', 'paiton': 'kv_cache', 'lmstudio': 'kv_cache_quant', 'llama_cpp': 'kv_cache_type'}
 
 @app.route('/api/service/<service_key>/kv-cache', methods=['POST'])
 def set_service_kv_cache(service_key):
-    """Set a service's KV cache quantization (auto/8-bit/4-bit) — for loaders
-    that support it (vLLM, Paiton, LM Studio). Merges into the service's
+    """Set a service's KV cache quantization — for loaders that support it
+    (vLLM, Paiton, LM Studio, llama.cpp). Merges into the service's
     default_params in the loader's own vocabulary; the start script picks it
     up on the next start. 'auto' is LM-Studio-only (engine default = f16 KV;
-    the manager then stops managing the model's KV quant)."""
+    the manager then stops managing the model's KV quant); f16 is
+    llama.cpp-only (its engine default, full-precision KV)."""
     if service_key not in SERVICES:
         return jsonify({'success': False, 'message': 'Service not found'}), 404
 
@@ -633,10 +638,10 @@ def set_service_kv_cache(service_key):
 
     data = request.get_json(silent=True) or {}
     quant = data.get('kv_cache')
-    allowed = ('fp8', 'fp4') + (('auto',) if loader_key == 'lmstudio' else ())
+    allowed = tuple(KV_QUANT_MAP[loader_key])
     quant = str(quant) if quant is not None else ''
     if quant not in allowed:
-        return jsonify({'success': False, 'message': "kv_cache must be 'fp8' or 'fp4' (LM Studio also accepts 'auto')"}), 400
+        return jsonify({'success': False, 'message': f"kv_cache must be one of: {', '.join(allowed)}"}), 400
 
     default_params = SERVICES[service_key].get('default_params', {}) or {}
     default_params[KV_QUANT_PARAM[loader_key]] = KV_QUANT_MAP[loader_key][quant]
@@ -707,6 +712,7 @@ def estimate_max_context():
     is_radiance = bool(service) and service.get('loader') == 'radiance'
     is_vllm = bool(service) and service.get('loader') == 'vllm'
     is_paiton = bool(service) and service.get('loader') == 'paiton'
+    is_llama_cpp = bool(service) and service.get('loader') == 'llama_cpp'
     radiance_entry = _radiance_model_entry(model) if is_radiance else None
     config = None
     is_gguf = bool(service) and (
@@ -735,10 +741,18 @@ def estimate_max_context():
         config = _get_gguf_config(model, service)
         # The service's PERSISTED KV quant is what the engine runs with on the
         # next start — budget against it, not the value the card echoes.
-        # LM Studio's 'auto' = the engine default (f16 KV, 2 bytes/elem),
-        # NOT fp8 — budgeting it as fp8 would promise ~2x the real context.
-        _qq = str(((service or {}).get('default_params') or {}).get('kv_cache_quant') or 'auto').lower()
-        kv_cache_dtype = {'q8_0': 'fp8', 'q4_0': 'fp4'}.get(_qq, 'fp16')
+        # llama.cpp persists its --cache-type-k/v type directly (f16 = engine
+        # default, full precision; q8_0/q5_0/q4_0 shrink the KV ~2x/2.5x/6x
+        # for a bigger context). LM Studio's 'auto' = the engine default
+        # (f16 KV, 2 bytes/elem), NOT fp8 — budgeting it as fp8 would promise
+        # ~2x the real context.
+        _dp = (service or {}).get('default_params') or {}
+        _lt = str(_dp.get('kv_cache_type') or '').lower()
+        if _lt in ('f16', 'bf16', 'q8_0', 'q5_0', 'q4_0', 'q5_1', 'q4_1'):
+            kv_cache_dtype = _lt
+        else:
+            _qq = str(_dp.get('kv_cache_quant') or 'auto').lower()
+            kv_cache_dtype = {'q8_0': 'fp8', 'q4_0': 'fp4'}.get(_qq, 'fp16')
     if not config and not is_radiance:
         config = _get_model_config(model)
     if not config and not is_radiance:
@@ -1146,14 +1160,14 @@ def estimate_max_context():
         caps.append(int(effective_window))
     else:
         caps.append(262144)
-    if max_model_len_cap and not is_radiance and not is_vllm and not is_paiton:
+    if max_model_len_cap and not is_radiance and not is_vllm and not is_paiton and not is_llama_cpp:
         caps.append(max_model_len_cap)
-    # (vLLM / Paiton, like radiance: the stored max-model-len is the slider's
-    # POSITION, not its ceiling — when the card/VRAM selection changes, the
-    # slider max must track what the new VRAM holds, and the % input must be
-    # able to reach it. Capping at the saved value would freeze the slider in
-    # place. Paiton's real ceiling is the release profile's tested context,
-    # already applied in the fit.)
+    # (vLLM / Paiton / llama.cpp, like radiance: the stored max-model-len is
+    # the slider's POSITION, not its ceiling — when the card/VRAM/KV-quant
+    # selection changes, the slider max must track what the new VRAM holds,
+    # and the % input must be able to reach it. Capping at the saved value
+    # would freeze the slider in place. Paiton's real ceiling is the release
+    # profile's tested context, already applied in the fit.)
     max_context = max(2048, min(max_context, min(caps)))
 
     return jsonify({
@@ -1421,6 +1435,11 @@ def _calc_kv_per_token(config, kv_cache_dtype):
         # Radiance KV cache dtypes: i8 (int8) is 1 byte/elem; i6r / i4r are
         # rotated int6 / int4 — 3/4 and 1/2 of i8's per-element cost.
         'i8': 1, 'i6r': 0.75, 'i4r': 0.5,
+        # llama.cpp GGUF block quants for --cache-type-k/v: bytes per element
+        # INCLUDING each block's scale/min overhead (Q8_0: 65B/64, Q5_0:
+        # 26B/32, Q4_0: 10B/32, Q5_1: 28B/32, Q4_1: 12B/32).
+        'q8_0': 1.125, 'q5_0': 0.8125, 'q4_0': 0.3125,
+        'q5_1': 0.875, 'q4_1': 0.375,
     }.get(kv_cache_dtype, 2)
 
     # Get architecture params (handle nested text_config for multimodal models)
@@ -1521,10 +1540,22 @@ def _get_gpu_vram_gb(gpu_index):
     return _VRAM_TOTALS_GB.get(gpu_index, 16.0)
 
 def _port_in_use(port):
-    """True when something is already bound to the port on this host."""
+    """True when a socket is actively LISTENing on the port on this host.
+
+    The check is for a LIVE LISTENER, not a bind probe: freshly-closed
+    connections (e.g. a chat streaming through the service port at stop time)
+    leave TIME_WAIT entries for ~60 s, and a bare bind without SO_REUSEADDR
+    reports those as in-use — which false-409'd Stop->Start for up to a full
+    minute after any shutdown ("the manager reload fixed it" was really the
+    60 s expiring). The LISTEN check ignores TIME_WAIT; the bind probe is only
+    a fallback for when psutil can't read connections, with SO_REUSEADDR so
+    TIME_WAIT can't trip it there either."""
+    if _port_holder_pids(port):
+        return True
     import socket
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         s.bind(('0.0.0.0', port))
         return False
     except OSError:
@@ -1629,6 +1660,60 @@ def _clear_stale_container(service, port):
     return not _port_in_use(port)
 
 
+def _llama_cpp_context_guard(service, gpus, data):
+    """Fail fast (with a fix-it message) when the card's context can't fit on
+    the selected card(s). llama.cpp's auto-fit path does not report an OOM on
+    an oversized KV reservation — it segfaults inside the HIP driver (coredump:
+    sched_reserve -> ggml_backend_sched_synchronize -> hipStreamCreateWithFlags),
+    so the user sees "it stopped after a second" instead of an answer.
+    Returns None when the context fits (or the budget can't be computed),
+    otherwise the message to show.
+    """
+    params = service.get('default_params') or {}
+    ctx = int(data.get('context') or data.get('max_model_len')
+              or params.get('max_model_len') or params.get('context_length') or 4096)
+    model = service.get('model') or ''
+    if not model:
+        return None
+    model_path = model
+    if not os.path.isfile(model_path) and not os.path.isabs(model_path):
+        # A bare name — resolve it against the GGUF dirs the same way the
+        # loader does (the service stores the display name, not a path).
+        try:
+            from loaders.base import scan_gguf_dirs
+            for m in scan_gguf_dirs():
+                if m['name'] == model or m['name'].startswith(model):
+                    model_path = m['path']
+                    break
+        except Exception:
+            pass
+    if not os.path.isfile(model_path):
+        return None  # let the engine's own error speak (missing file, ...)
+    config = _get_gguf_config(model, service)
+    if not config:
+        return None  # arch unknown — can't compute a budget
+    kv = str(params.get('kv_cache_type') or 'f16').lower()
+    kv_per_token = _calc_kv_per_token(config, kv)
+    model_gb = os.path.getsize(model_path) / 1024**3
+    # A pipeline split spreads the model + KV over the selected cards, so the
+    # budget is the sum of their VRAM (same model as the estimate endpoint:
+    # total * util - model - overhead).
+    total_gb = sum(_get_gpu_vram_gb(g) for g in gpus)
+    util = float(params.get('gpu_memory_utilization') or 0.97)
+    overhead = max(2.0, total_gb * 0.05)
+    avail_gb = max(0.0, total_gb * util - model_gb - overhead)
+    fit = int(avail_gb * 1024**3 / kv_per_token)
+    if ctx > fit:
+        fit_k = max(2, (fit // 1024) * 1024 // 1000)
+        need_gb = ctx * kv_per_token / 1024**3
+        cards = ' and '.join(map(str, gpus))
+        return (f"Context {ctx:,} won't fit on card{'s' if len(gpus) > 1 else ''} {cards}: it needs "
+                f"~{need_gb:.1f} GB of KV cache, but only ~{avail_gb:.1f} GB is free after the "
+                f"model ({model_gb:.1f} GB) and overhead on {total_gb:.0f} GB @ {int(util * 100)}% VRAM. "
+                f"Max context here is ~{fit_k}K — lower the context window, or switch the KV cache "
+                f"to q8_0 / q5_0 / q4_0 on the card to fit more.")
+    return None
+
 @app.route('/api/service/<service_key>/start', methods=['POST'])
 def start_service(service_key):
     """Start a service (supports dynamic parameters)"""
@@ -1669,6 +1754,14 @@ def start_service(service_key):
             cleared = _clear_stale_native_process(service, port)
         if not cleared:
             return jsonify({'success': False, 'message': f'Port {port} is already in use — stop whatever holds it or recreate this service on a free port'}), 409
+
+    # llama.cpp: refuse (with a fix-it message) a context that can't fit
+    # BEFORE launching — the engine segfaults in the GPU driver instead of
+    # reporting OOM, which just looks like "it stopped after a second".
+    if (service.get('loader') or 'vllm') == 'llama_cpp':
+        guard_msg = _llama_cpp_context_guard(service, gpus, data)
+        if guard_msg:
+            return jsonify({'success': False, 'message': guard_msg}), 400
 
     tensor_parallel_size = int(data.get('tensorParallelSize', data.get('tensor_parallel_size', default_params.get('tensor_parallel_size', 1))))
     if not (1 <= tensor_parallel_size <= 16):

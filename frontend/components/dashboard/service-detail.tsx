@@ -153,12 +153,20 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     }
   }, [serviceKey, benchSuite, t]);
   // KV cache quantization (8-bit fp8 / 4-bit fp4) — a per-service setting,
-  // shown for every backend that supports it (vLLM, Paiton, LM Studio).
-  // It's persisted per loader vocabulary (fp4 -> kv4 for Paiton, q4_0 for
-  // LM Studio) via POST /api/service/<key>/kv-cache.
-  const kvQuantSupported = ['vllm', 'paiton', 'lmstudio'].includes(service.loader || 'vllm');
-  const [kvQuant, setKvQuant] = useState<'fp8' | 'fp4' | 'auto'>(() => {
+  // shown for every backend that supports it (vLLM, Paiton, LM Studio,
+  // llama.cpp). It's persisted per loader vocabulary (fp4 -> kv4 for Paiton,
+  // q4_0 for LM Studio, the raw --cache-type-k/v type for llama.cpp) via
+  // POST /api/service/<key>/kv-cache.
+  const kvQuantSupported = ['vllm', 'paiton', 'lmstudio', 'llama_cpp'].includes(service.loader || 'vllm');
+  type KvQuant = 'fp8' | 'fp4' | 'auto' | 'f16' | 'q8_0' | 'q5_0' | 'q4_0';
+  const LLAMA_KV_TYPES: string[] = ['f16', 'q8_0', 'q5_0', 'q4_0'];
+  const [kvQuant, setKvQuant] = useState<KvQuant>(() => {
     const dp = service.default_params;
+    if (service.loader === 'llama_cpp') {
+      // llama.cpp persists the raw --cache-type-k/v value (f16 = engine default).
+      const kv = String((dp && dp.kv_cache_type) || 'f16');
+      return LLAMA_KV_TYPES.includes(kv) ? (kv as KvQuant) : 'f16';
+    }
     const kv = (dp && (dp.kv_cache || dp.kv_cache_quant)) || '';
     if (service.loader === 'lmstudio') {
       // LM Studio also runs on 'auto' (the engine default, f16 KV) — the
@@ -169,7 +177,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     }
     return (kv === 'fp4' || kv === 'kv4' || kv === 'q4_0') ? 'fp4' : 'fp8';
   });
-  const handleKvQuant = async (q: 'fp8' | 'fp4' | 'auto') => {
+  const handleKvQuant = async (q: KvQuant) => {
     setKvQuant(q);
     try {
       const res = await fetch(getApiUrl(`/api/service/${serviceKey}/kv-cache`), {
@@ -192,6 +200,11 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   // fresh click before the next poll reflects the POST.
   useEffect(() => {
     const dp = service.default_params;
+    if (service.loader === 'llama_cpp') {
+      const kv = String((dp && dp.kv_cache_type) || 'f16');
+      setKvQuant(LLAMA_KV_TYPES.includes(kv) ? (kv as KvQuant) : 'f16');
+      return;
+    }
     const kv = (dp && (dp.kv_cache || dp.kv_cache_quant)) || '';
     if (service.loader === 'lmstudio') {
       setKvQuant(kv === 'q4_0' ? 'fp4' : (kv === 'q8_0' || kv === 'fp8') ? 'fp8' : 'auto');
@@ -278,7 +291,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     prevKvQuantRef.current = kvQuant;
     const gpusChanged = gpusSel !== prevGpusRef.current;
     prevGpusRef.current = gpusSel;
-    if (loaderKey !== 'vllm' && loaderKey !== 'paiton' && loaderKey !== 'lmstudio' && loaderKey !== 'radiance') return;
+    if (loaderKey !== 'vllm' && loaderKey !== 'paiton' && loaderKey !== 'lmstudio' && loaderKey !== 'radiance' && loaderKey !== 'llama_cpp') return;
     const model = service.model;
     if (!model) return;
     const gpus = (service.default_params?.gpus || [0]) as number[];
@@ -818,18 +831,23 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             <div className="flex items-center gap-2 pb-2">
               <label className="text-sm font-medium">{t('sd.kvCache')}</label>
               <div className="flex gap-1">
-                {(loaderKey === 'lmstudio' ? (['auto', 'fp8', 'fp4'] as const) : (['fp8', 'fp4'] as const)).map((q) => (
+                {(loaderKey === 'lmstudio' ? (['auto', 'fp8', 'fp4'] as const) : loaderKey === 'llama_cpp' ? (['f16', 'q8_0', 'q5_0', 'q4_0'] as const) : (['fp8', 'fp4'] as const)).map((q) => (
                   <Button
                     key={q}
                     size="sm"
                     variant={kvQuant === q ? 'default' : 'outline'}
                     onClick={() => handleKvQuant(q)}
                   >
-                    {q === 'auto' ? t('sd.kvAuto16') : q === 'fp8' ? t('sd.kv8') : t('sd.kv4')}
+                    {q === 'auto' ? t('sd.kvAuto16') : q === 'fp8' ? t('sd.kv8') : q === 'fp4' ? t('sd.kv4') : q}
                   </Button>
                 ))}
               </div>
             </div>
+          )}
+          {loaderKey === 'llama_cpp' && (
+            <p className="text-xs text-muted-foreground -mt-1 pb-2">
+              {t('sd.kvLlamaNote')}
+            </p>
           )}
           {loaderKey === 'lmstudio' ? (
             // VRAM % budget + context length (LM Studio)

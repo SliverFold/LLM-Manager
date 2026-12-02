@@ -36,6 +36,13 @@ class LlamaCppLoader(Loader):
         # fall back to the legacy context_length field (older cards).
         ctx = int(params.get('max_model_len') or params.get('context_length') or 4096)
         ngl = int(params.get('gpu_layers') if params.get('gpu_layers') is not None else -1)
+        # KV cache quantization (--cache-type-k/v): f16 is llama.cpp's engine
+        # default; q8_0/q5_0/q4_0 shrink the KV cache ~2x/2.5x/6x so the same
+        # card holds a bigger context (the card's KV row offers those).
+        kv = str(params.get('kv_cache_type') or 'f16')
+        if kv not in ('f16', 'bf16', 'q8_0', 'q5_0', 'q4_0', 'q5_1', 'q4_1'):
+            kv = 'f16'
+        kv_flags = '' if kv == 'f16' else f'    --cache-type-k {kv} \\\n    --cache-type-v {kv} \\\n'
         log_file = f'/home/{os.getlogin()}/logs/llamacpp_{key}.log'
         os.makedirs(os.path.dirname(log_file), exist_ok=True)
         # model may be a path or a bare name (resolve against gguf_dirs)
@@ -71,13 +78,13 @@ class LlamaCppLoader(Loader):
             start = f"""#!/usr/bin/env bash
 set -euo pipefail
 {lib_export}mkdir -p "$(dirname {log_file})"
-{gpu_env}={hip} nohup llama-server \\
-    -m "{model_path}" \\
-    --port {port} \\
-    --host 0.0.0.0 \\
-    -c {ctx} \\
-    --gpu-layers {ngl} \\
-    > {log_file} 2>&1 &
+{gpu_env}={hip} nohup llama-server \
+    -m "{model_path}" \
+    --port {port} \
+    --host 0.0.0.0 \
+    -c {ctx} \
+    --gpu-layers {ngl} \
+{kv_flags}    > {log_file} 2>&1 &
 echo "llama-server {model_base} starting on port {port} (log: {log_file})"
 """
         else:
@@ -98,12 +105,12 @@ docker run -d --name mgr_{key} \\
     --network=host --ipc=host \\
     {docker_gpu}    -v "{model_path}":/models/model.gguf:ro \\
     {image} llama-server \\
-        -m /models/model.gguf \\
-        --port {port} \\
-        --host 0.0.0.0 \\
-        -c {ctx} \\
-        --gpu-layers {ngl} \\
-    > {log_file} 2>&1
+        -m /models/model.gguf \
+        --port {port} \
+        --host 0.0.0.0 \
+        -c {ctx} \
+        --gpu-layers {ngl} \
+{kv_flags}    > {log_file} 2>&1
 echo "llama-server {model_base} starting on port {port} (log: {log_file})"
 """
         stop = f"""#!/usr/bin/env bash
@@ -121,7 +128,7 @@ echo "llama-server {key} stopped"
             'log_file': log_file,
             'loader': self.key,
             'generated': True,
-            'default_params': {'gpus': gpus, 'port': port, 'context_length': ctx, 'gpu_layers': ngl},
+            'default_params': {'gpus': gpus, 'port': port, 'context_length': ctx, 'gpu_layers': ngl, 'kv_cache_type': kv},
         }
         return {'service': service, 'start_script': start_path, 'stop_script': stop_path}
 
