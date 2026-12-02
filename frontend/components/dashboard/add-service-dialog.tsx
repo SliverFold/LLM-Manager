@@ -134,11 +134,18 @@ export function AddServiceDialog({ open, onOpenChange, onGenerated }: AddService
     () => dedupeModelOptions(
       // Only what's actually installed — catalog entries with no local
       // weight (0 GB) don't show.
-      (models || []).filter((m) => m.loader === loaderKey && (m.size_gb || 0) > 0),
+      (models || []).filter((m) => m.loader === loaderKey && (m.size_gb || 0) > 0 && m.downloaded !== false),
       t,
     ),
     [models, loaderKey, t],
   );
+  // Strata is the one loader whose list is a catalog rather than a scan: the
+  // packs it hasn't downloaded yet are counted here and mentioned under the
+  // selector, so the short list reads as "downloaded" and not as "all there is".
+  const strataUndownloaded =
+    loaderKey === 'strata'
+      ? (models || []).filter((m) => m.loader === 'strata' && m.downloaded === false).length
+      : 0;
 
   // When the loader changes, pin the port for fixed-port loaders (ollama, LM Studio)
   useEffect(() => {
@@ -274,6 +281,12 @@ export function AddServiceDialog({ open, onOpenChange, onGenerated }: AddService
                   </option>
                 ))}
               </select>
+
+              {strataUndownloaded > 0 && (
+                <p className="text-xs text-muted-foreground">
+                  {t('asd.strataMoreModels', { count: strataUndownloaded })}
+                </p>
+              )}
 
               {/* Manual path / browse — for models the scan didn't find */}
               <div className="space-y-1">

@@ -12,9 +12,11 @@ matches the host. The container listens on 8080 inside, is bound to
 The generated service is a Docker container; its status is checked via
 `docker ps --filter name=<container>` (see app.py check_service_status).
 """
+import json
 import os
 import re
 import secrets
+from pathlib import Path
 from .base import Loader, _run, _scripts_dir, expand, load_platform_config, write_scripts, which
 
 IMAGE = 'ghcr.io/niko1221/strata'
@@ -252,6 +254,88 @@ def _num(value):
     return n if n > 0 else None
 
 
+# --- What the Strata app already has on disk ---------------------------------
+# The catalog below is every pack the engine supports, which is far more than
+# any one machine has downloaded, so "can I start this now?" needs the app's own
+# file lists. installer.py keeps thin wrappers around these two so its download
+# and deletion paths share one implementation.
+
+def local_layout():
+    """(models_dir, fingerprint-map) of the Strata app's data dir, or (None, {})
+    when the layout can't be found. Shared by local_models() and model deletion
+    so the file lists both come from exactly the installed Strata build —
+    deletion must never guess paths."""
+    home = Path.home()
+    # App data dir: app-settings.json points at it; default is ~/Documents/Strata.
+    base = home / 'Documents' / 'Strata'
+    try:
+        settings = json.loads((home / '.local' / 'share' / 'strata' / 'app-settings.json').read_text())
+        dd = (settings or {}).get('data_dir')
+        if dd:
+            base = Path(dd).expanduser()
+    except Exception:
+        pass
+    # The app writes 'Models' (some builds a lowercase 'models' symlink).
+    models_dir = None
+    for cand in (base / 'Models', base / 'models'):
+        if cand.is_dir():
+            models_dir = cand
+            break
+    if not models_dir:
+        return None, {}
+    # Fingerprint from the newest installed CLI build (versioned components).
+    tdir = home / '.local' / 'share' / 'strata' / 'terminal'
+    fp_path = None
+    if tdir.is_dir():
+        cands = sorted(tdir.glob('*/data/gguf_fingerprints.json'), reverse=True)
+        if cands:
+            fp_path = cands[0]
+    if not fp_path:
+        return None, {}
+    try:
+        maps = json.loads(fp_path.read_text())
+    except Exception:
+        return None, {}
+    return models_dir, maps or {}
+
+
+def local_models():
+    """Models the Strata app has already downloaded into its default data dir
+    (~/Documents/Strata/Models). The manager's download flow only ever inspects
+    Docker volumes, so without this the UI would offer to re-download a model
+    that is already on the box.
+
+    The file layout comes from the app's own gguf_fingerprints.json
+    (family/model -> files under models/ + expected sizes), so the check always
+    matches the installed Strata build. Returns a map keyed by 'family/model':
+    {'on_disk': True, 'bytes_gb': float, 'verified': bool (sha .done markers)}."""
+    out = {}
+    models_dir, maps = local_layout()
+    if not models_dir:
+        return out
+    for key, info in (maps or {}).items():
+        files = (info or {}).get('files')
+        if not files:
+            continue
+        total, complete = 0, True
+        for rel in files:
+            p = models_dir / rel
+            if not p.exists():
+                complete = False
+                break
+            total += p.stat().st_size
+        if not complete:
+            continue
+        # The app appends <file>.done with a sha256 once each file is verified.
+        verified = all(Path(str(models_dir / rel) + '.done').exists() for rel in files)
+        out[key] = {
+            'on_disk': True,
+            'bytes_gb': round(total / 1e9, 1),
+            'verified': verified,
+        }
+    return out
+
+
 class StrataLoader(Loader):
     key = 'strata'
     name = 'Strata'
@@ -295,20 +379,29 @@ class StrataLoader(Loader):
         return out
 
     def list_models(self):
+        # STRATA_MODELS is the engine's whole supported catalog, not a scan of
+        # this machine, so every entry is flagged: `downloaded` means the weight
+        # files are already in the Strata app's data dir and can start now. The
+        # Add Service dialog lists only those; the Strata installer card keeps
+        # showing the full catalog beside its Download button.
+        local = local_models()
         models = []
         for name, cfg in STRATA_MODELS.items():
             if cfg.get('nvidia') and not _has_nvidia():
                 continue
+            have = local.get(f"{cfg.get('family')}/{cfg.get('model')}")
             models.append({
                 'name': name,
                 'path': None,
                 # Must be a real number: the Add Service dialog filters out
                 # entries with `(m.size_gb || 0) > 0`, which is exactly why no
-                # Strata model has ever appeared there.
-                'size_gb': _size_gb(cfg.get('size')),
+                # Strata model has ever appeared there. Prefer the measured
+                # on-disk size over the catalog's "~70 GB" estimate.
+                'size_gb': (have or {}).get('bytes_gb') or _size_gb(cfg.get('size')),
                 'format': 'strata',
                 'source': 'strata_catalog',
                 'nvidia_only': bool(cfg.get('nvidia')),
+                'downloaded': bool(have),
             })
         return models
 

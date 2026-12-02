@@ -147,6 +147,10 @@ export interface ModelInfo {
   format: string;
   source: string;
   detail?: string;
+  // Strata only: the catalog lists every pack the engine supports, so an entry
+  // can be a download offer rather than a weight on this machine.
+  downloaded?: boolean;
+  nvidia_only?: boolean;
 }
 
 // --- Unified live metrics (from GET /api/service/<key>/metrics) ---
