@@ -160,18 +160,24 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   }, [serviceKey, benchSuite, t]);
   // KV cache quantization (8-bit fp8 / 4-bit fp4) — a per-service setting,
   // shown for every backend that supports it (vLLM, Paiton, LM Studio,
-  // llama.cpp). It's persisted per loader vocabulary (fp4 -> kv4 for Paiton,
-  // q4_0 for LM Studio, the raw --cache-type-k/v type for llama.cpp) via
-  // POST /api/service/<key>/kv-cache.
-  const kvQuantSupported = ['vllm', 'paiton', 'lmstudio', 'llama_cpp'].includes(service.loader || 'vllm');
-  type KvQuant = 'fp8' | 'fp4' | 'auto' | 'f16' | 'q8_0' | 'q5_0' | 'q4_0';
+  // llama.cpp, Strata). It's persisted per loader vocabulary (fp4 -> kv4 for Paiton,
+  // q4_0 for LM Studio, the raw --cache-type-k/v type for llama.cpp, the raw
+  // --kv type for Strata) via POST /api/service/<key>/kv-cache.
+  const kvQuantSupported = ['vllm', 'paiton', 'lmstudio', 'llama_cpp', 'strata'].includes(service.loader || 'vllm');
+  type KvQuant = 'fp8' | 'fp4' | 'auto' | 'f16' | 'q8_0' | 'q5_0' | 'q4_0' | 'int8' | 'k8v4' | 'fp16';
   const LLAMA_KV_TYPES: string[] = ['f16', 'q8_0', 'q5_0', 'q4_0'];
+  const STRATA_KV_TYPES: string[] = ['int8', 'q4_0', 'k8v4', 'fp16'];
   const [kvQuant, setKvQuant] = useState<KvQuant>(() => {
     const dp = service.default_params;
     if (service.loader === 'llama_cpp') {
       // llama.cpp persists the raw --cache-type-k/v value (f16 = engine default).
       const kv = String((dp && dp.kv_cache_type) || 'f16');
       return LLAMA_KV_TYPES.includes(kv) ? (kv as KvQuant) : 'f16';
+    }
+    if (service.loader === 'strata') {
+      // Strata persists the raw --kv value; int8 is the engine's default.
+      const kv = String((dp && dp.kv) || 'int8');
+      return STRATA_KV_TYPES.includes(kv) ? (kv as KvQuant) : 'int8';
     }
     const kv = (dp && (dp.kv_cache || dp.kv_cache_quant)) || '';
     if (service.loader === 'lmstudio') {
@@ -211,6 +217,11 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
       setKvQuant(LLAMA_KV_TYPES.includes(kv) ? (kv as KvQuant) : 'f16');
       return;
     }
+    if (service.loader === 'strata') {
+      const kv = String((dp && dp.kv) || 'int8');
+      setKvQuant(STRATA_KV_TYPES.includes(kv) ? (kv as KvQuant) : 'int8');
+      return;
+    }
     const kv = (dp && (dp.kv_cache || dp.kv_cache_quant)) || '';
     if (service.loader === 'lmstudio') {
       setKvQuant(kv === 'q4_0' ? 'fp4' : (kv === 'q8_0' || kv === 'fp8') ? 'fp8' : 'auto');
@@ -219,6 +230,65 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [serviceKey]);
+  // Strata's Memory & CPU settings. These decide where the model lives: experts
+  // pinned in RAM (fast) or read from the file when the RAM budget is too small
+  // (slower, same answers), how much of the KV cache stays in VRAM, how much
+  // VRAM is left unclaimed for the desktop, and how many CPU threads answer.
+  // The fields mirror the polled default_params, so they show what the next
+  // start will bake into the container; a selection is kept in strataForm so it
+  // reads as changed before the next poll arrives, and cleared again on service
+  // switch. A number left empty (or 0) means "let Strata size it".
+  const STRATA_NUMBERS: { key: string; label: string; title: string }[] = [
+    { key: 'ram_budget_gib', label: t('sd.strataRamBudget'), title: t('sd.strataRamBudgetNote') },
+    { key: 'ram_keep_gib', label: t('sd.strataRamKeep'), title: t('sd.strataRamKeepNote') },
+    { key: 'kv_resident_cells', label: t('sd.strataKvResident'), title: t('sd.strataKvResidentNote') },
+    { key: 'pool_workers', label: t('sd.strataWorkers'), title: t('sd.strataWorkersNote') },
+    { key: 'vram_reserve_mib', label: t('sd.strataVramReserve'), title: t('sd.strataVramReserveNote') },
+  ];
+  const [strataForm, setStrataForm] = useState<Record<string, string>>({});
+  const [strataSaving, setStrataSaving] = useState(false);
+  useEffect(() => { setStrataForm({}); }, [serviceKey]);
+  const strataValue = (key: string) => {
+    const draft = strataForm[key];
+    if (draft !== undefined) return draft;
+    const v = (service.default_params as Record<string, unknown> | undefined)?.[key];
+    return v === undefined || v === null || v === '' ? '' : String(v);
+  };
+  const postStrata = async (fields: Record<string, string | number>) => {
+    setStrataSaving(true);
+    try {
+      const res = await fetch(getApiUrl(`/api/service/${serviceKey}/strata-params`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(fields),
+      });
+      const data = await res.json();
+      if (!data.success) {
+        toast.error(data.message || t('sd.strataSetFailed'));
+        return false;
+      }
+      return true;
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : t('sd.strataSetFailed'));
+      return false;
+    } finally {
+      setStrataSaving(false);
+    }
+  };
+  const applyStrataNumbers = async () => {
+    const fields: Record<string, number> = {};
+    STRATA_NUMBERS.forEach((f) => {
+      const n = parseInt(strataValue(f.key), 10);
+      fields[f.key] = Number.isFinite(n) && n > 0 ? n : 0;  // 0 = let Strata size it
+    });
+    if (await postStrata(fields)) setStrataForm({});
+  };
+  const setStrataChoice = async (key: string, value: string) => {
+    setStrataForm((prev) => ({ ...prev, [key]: value }));
+    if (!(await postStrata({ [key]: value }))) {
+      setStrataForm((prev) => { const next = { ...prev }; delete next[key]; return next; });
+    }
+  };
   // The estimate's inputs, used to tie the %VRAM and context sliders together.
   const [estimateInfo, setEstimateInfo] = useState<{
     total_vram_gb: number; model_size_gb: number; kv_per_token_bytes: number; overhead_gb: number;
@@ -373,6 +443,14 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
       : pickerIdx.slice(1).map((_, i) => pickerIdx.slice(0, i + 2))),
   ];
   const comboKey = (gs: number[]) => gs.slice().sort((a, b) => a - b).join('+');
+  // Strata reads its card list in order and the first entry is the main card, so
+  // the label has to say which card leads. It's the biggest one in the selection —
+  // the same order POST /api/service/<key>/gpus persists for strata (paging the
+  // smaller card was measured at several times the cost of the bigger one).
+  const strataMain = (combo: number[]) =>
+    combo.slice().sort((a, b) =>
+      ((availableGpus.find((g) => g.index === b)?.memory_total) || 0)
+      - ((availableGpus.find((g) => g.index === a)?.memory_total) || 0))[0];
   const cardSelValue =
     savedGpus.length > 0 && cardCombos.some((c) => comboKey(c) === comboKey(savedGpus))
       ? `combo:${comboKey(savedGpus)}`
@@ -738,14 +816,23 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   // The selector buttons are shrunk to the same 24px line as the action row
   // above (h-8 -> h-6, px-3 -> px-2, text-sm -> text-[11px]) so the group reads
   // as one compact strip instead of tall pills.
+  // Strata's strip shows the engine's own --kv vocabulary, with the two
+  // quantized steps named the same way the other backends name them.
+  const kvLabel = (q: string) =>
+    q === 'auto' ? t('sd.kvAuto16')
+    : q === 'fp8' ? t('sd.kv8')
+    : q === 'fp4' ? t('sd.kv4')
+    : loaderKey === 'strata' && q === 'int8' ? t('sd.kv8')
+    : loaderKey === 'strata' && q === 'q4_0' ? t('sd.kv4')
+    : q;
   const kvStrip = kvQuantSupported ? (
     <div className="flex items-center gap-2 py-2">
       <label className="text-xs font-medium">{t('sd.kvCache')}</label>
       <div
         className="flex gap-1"
-        title={loaderKey === 'llama_cpp' ? t('sd.kvLlamaNote') : undefined}
+        title={loaderKey === 'llama_cpp' ? t('sd.kvLlamaNote') : loaderKey === 'strata' ? t('sd.kvStrataNote') : undefined}
       >
-        {(loaderKey === 'lmstudio' ? (['auto', 'fp8', 'fp4'] as const) : loaderKey === 'llama_cpp' ? (['f16', 'q8_0', 'q5_0', 'q4_0'] as const) : (['fp8', 'fp4'] as const)).map((q) => (
+        {(loaderKey === 'lmstudio' ? (['auto', 'fp8', 'fp4'] as const) : loaderKey === 'llama_cpp' ? (['f16', 'q8_0', 'q5_0', 'q4_0'] as const) : loaderKey === 'strata' ? (['int8', 'q4_0', 'k8v4', 'fp16'] as const) : (['fp8', 'fp4'] as const)).map((q) => (
           <Button
             key={q}
             size="sm"
@@ -753,7 +840,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             className="h-6 rounded px-1.5 text-[11px]"
             onClick={() => handleKvQuant(q)}
           >
-            {q === 'auto' ? t('sd.kvAuto16') : q === 'fp8' ? t('sd.kv8') : q === 'fp4' ? t('sd.kv4') : q}
+            {kvLabel(q)}
           </Button>
         ))}
       </div>
@@ -1112,13 +1199,15 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             // context slider.
             <div className="space-y-2">
               {/* Which card(s) the service runs on (Radiance / vLLM / Paiton /
-                  llama.cpp). The context max below depends on the selection,
+                  llama.cpp / Strata). The context max below depends on the selection,
                   so the switch lives here too — each card individually, plus
                   2 / 3 / 4 cards (first N in index order), n cards = TPn for
                   radiance and vLLM (applies on start). Paiton: single cards
                   only — its launchers run one card per server. llama.cpp:
-                  the default layer split pipelines across the selected cards. */}
-              {(loaderKey === 'radiance' || loaderKey === 'vllm' || loaderKey === 'paiton' || loaderKey === 'llama_cpp') && availableGpus.length > 0 && (
+                  the default layer split pipelines across the selected cards.
+                  Strata: the extra card is a helper, not a second rank, so its
+                  label names the main card (the biggest one) instead of a tp. */}
+              {(loaderKey === 'radiance' || loaderKey === 'vllm' || loaderKey === 'paiton' || loaderKey === 'llama_cpp' || loaderKey === 'strata') && availableGpus.length > 0 && (
                 <div className="space-y-1 pb-1">
                   <label className="text-sm font-medium">{t('sd.cardsLabel')}</label>
                   {/* Full card width at the model selector's size (h-9, text-sm):
@@ -1140,6 +1229,11 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                       <option key={comboKey(c)} value={`combo:${comboKey(c)}`} className="bg-background">
                         {c.length === 1
                           ? t('sd.cardOpt1', { index: c[0], name: pickerGpus.find((g) => g.index === c[0])?.name || c[0] })
+                          : loaderKey === 'strata'
+                            ? t('sd.cardOptStrata', {
+                                main: pickerGpus.find((g) => g.index === strataMain(c))?.name || strataMain(c),
+                                rest: c.filter((g) => g !== strataMain(c)).sort((a, b) => a - b).join('+'),
+                              })
                           : loaderKey === 'llama_cpp'
                             ? t('sd.cardOptPipeline', { n: c.length, combo: c.join('+') })
                             : (c.length === pickerIdx.length && pickerGpus.length === availableGpus.length)
@@ -1151,6 +1245,11 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   <p className="text-xs text-muted-foreground">{t('sd.appliesNext')}</p>
                 </div>
               )}
+              {/* %VRAM: the share of the card the engine is allowed to claim.
+                  Strata has no such knob — it sizes itself against the selected
+                  cards and the RAM budget below — so the row is hidden there
+                  instead of sitting on the card doing nothing. */}
+              {loaderKey !== 'strata' && (
               <div className="flex items-center gap-2">
                 <HoverNote
                   label={t('sd.vramPctLabel')}
@@ -1216,9 +1315,72 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   {hermesCtxLoading ? t('sd.setting') : t('sd.set')}
                 </Button>
               </div>
+              )}
               {/* The cap note used to print here; it now rides on the %VRAM label's
                   hover pop-out, and the KV strip takes this slot. */}
               {kvStrip}
+              {/* Strata only: where the model actually lives. A big mixture of
+                  experts never fits on the cards, so Strata pins part of it in
+                  RAM and only reads the rest from the file when that RAM budget
+                  runs short — which is exactly the difference between our fast
+                  container runs and the ones that stalled for a minute waiting
+                  for memory. Empty / 0 hands the decision to Strata's own sizing
+                  rules. Nothing here moves a running container: the settings are
+                  baked as `-e` lines when the start script is regenerated. */}
+              {loaderKey === 'strata' && (
+                <div className="space-y-1.5 pt-2">
+                  <HoverNote label={t('sd.strataMemoryLabel')} text={t('sd.strataMemoryNote')} />
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
+                    {STRATA_NUMBERS.map((f) => (
+                      <label key={f.key} className="flex flex-col gap-1" title={f.title}>
+                        <span className="text-[10px] text-muted-foreground">{f.label}</span>
+                        <input
+                          type="number"
+                          min={0}
+                          value={strataValue(f.key)}
+                          placeholder={t('sd.strataAuto')}
+                          disabled={strataSaving}
+                          onChange={(e) => setStrataForm((prev) => ({ ...prev, [f.key]: e.target.value }))}
+                          className="h-6 w-full min-w-0 rounded-md border border-input bg-transparent px-2 text-[11px] font-mono"
+                        />
+                      </label>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-2 pb-1">
+                    <Button
+                      size="sm"
+                      className="h-6 gap-1 px-2 text-[11px]"
+                      onClick={applyStrataNumbers}
+                      disabled={strataSaving}
+                    >
+                      {strataSaving ? t('sd.setting') : t('sd.set')}
+                    </Button>
+                    <span className="text-[10px] text-muted-foreground">{t('sd.strataEmptyAuto')}</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
+                    {([
+                      { key: 'drafting', label: t('sd.strataDrafting'), note: t('sd.strataDraftingNote'), dflt: 'auto', options: ['auto', 'mtp', 'dflash2', 'off'] },
+                      { key: 'tune', label: t('sd.strataTune'), note: t('sd.strataTuneNote'), dflt: 'quick', options: ['auto', 'quick', 'thorough', 'skip'] },
+                      { key: 'parallel', label: t('sd.strataStreams'), note: t('sd.strataStreamsNote'), dflt: 'auto', options: ['auto', '1', '2', '3', '4', '6', '8'] },
+                      { key: 'vision', label: t('sd.strataVision'), note: t('sd.strataVisionNote'), dflt: 'on', options: ['on', 'off', 'gpu', 'cpu'] },
+                    ] as const).map((f) => (
+                      <label key={f.key} className="flex flex-col gap-1" title={f.note}>
+                        <span className="text-[10px] text-muted-foreground">{f.label}</span>
+                        <select
+                          value={strataValue(f.key) || f.dflt}
+                          disabled={strataSaving}
+                          onChange={(e) => setStrataChoice(f.key, e.target.value)}
+                          className="h-6 w-full min-w-0 rounded-md border border-input bg-transparent px-1.5 text-[11px]"
+                        >
+                          {f.options.map((o) => (
+                            <option key={o} value={o} className="bg-background">{o === 'auto' ? t('sd.strataAuto') : o}</option>
+                          ))}
+                        </select>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
               {/* Max model length slider (vLLM / Paiton) */}
               <div className="space-y-1 pt-2">
                 <div className="flex items-center justify-between">

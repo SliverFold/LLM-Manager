@@ -491,6 +491,8 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   const [strataModel, setStrataModel] = useState('');
   const [strataDownloading, setStrataDownloading] = useState(false);
   const [strataDeleting, setStrataDeleting] = useState(false);
+  // Turn a downloaded model into a service from this card (Create service).
+  const [strataCreating, setStrataCreating] = useState(false);
   // Display labels for the Strata family keys (shown as group headers in the picker).
   const STRATA_FAMILY_LABELS: Record<string, string> = {
     qwen: 'Qwen3.8-Flash-Next', swift: 'Swift 1.5', coder: 'Qwen3.8 Coder',
@@ -1133,6 +1135,49 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
       }
     },
     [status, t, strataModel]
+  );
+
+  // A downloaded Strata model straight into a service, without the Add-service
+  // dialog: the picker here already chose the model, so hand it to the same
+  // POST /api/services/generate the dialog uses (same defaults — first card, a
+  // free port). The download step puts the files in the volume that exact
+  // service key would use, so this picks up the download instead of redoing it.
+  // Like the dialog, the backend is restarted afterwards (services.json is only
+  // read at startup) and we wait for it to answer again before calling it done.
+  const createStrataService = useCallback(
+    async () => {
+      if (!strataModel) return;
+      setStrataCreating(true);
+      try {
+        const res = await fetch(getApiUrl('/api/services/generate'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ loader: 'strata', model: strataModel }),
+        });
+        const data: { success: boolean; key?: string; message?: string } = await res.json();
+        if (!data.success || !data.key) {
+          toast.error(t('inst.strataServiceFailed', { msg: data.message || t('page.unknownError') }));
+          return;
+        }
+        toast.success(t('inst.strataServiceCreated', { key: data.key }));
+        await fetch(getApiUrl('/api/manager/restart'), { method: 'POST' }).catch(() => {});
+        for (let i = 0; i < 15; i++) {
+          await new Promise((r) => setTimeout(r, 2000));
+          try {
+            const back = await fetch(getApiUrl('/api/system'));
+            if (back.ok) break;
+          } catch {
+            // backend still restarting
+          }
+        }
+        toast.success(t('inst.strataBackendRestarted'));
+      } catch (e: any) {
+        toast.error(t('inst.strataServiceFailed', { msg: e?.message || String(e) }));
+      } finally {
+        setStrataCreating(false);
+      }
+    },
+    [t, strataModel]
   );
 
   // Check for a newer Strata release (GitHub + GHCR), then show the dialog.
@@ -2378,16 +2423,34 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                   disabled={strataModels.length === 0}
                 />
                 {strataModels.find((m) => m.name === strataModel)?.local?.on_disk ? (
-                  <Button
-                    variant="destructive"
-                    size="sm"
-                    className="h-6 gap-1 px-2 text-[11px]"
-                    onClick={() => deleteDownloadedModel('strata', strataModel, strataModel, setStrataDeleting)}
-                    disabled={strataDeleting || strataInstalling || strataUpdating || installing !== null || uninstalling !== null || updating !== null || !strataModel}
-                  >
-                    <Trash2 className="h-3 w-3 mr-1" />
-                    {t('inst.delete')}
-                  </Button>
+                  <>
+                    <Button
+                      variant="destructive"
+                      size="sm"
+                      className="h-6 gap-1 px-2 text-[11px]"
+                      onClick={() => deleteDownloadedModel('strata', strataModel, strataModel, setStrataDeleting)}
+                      disabled={strataDeleting || strataInstalling || strataUpdating || installing !== null || uninstalling !== null || updating !== null || !strataModel}
+                    >
+                      <Trash2 className="h-3 w-3 mr-1" />
+                      {t('inst.delete')}
+                    </Button>
+                    {/* The download landed in the volume this service key would
+                        use, so once the files are on disk the only missing piece
+                        is the service itself — offered here, next to the model it
+                        belongs to, instead of making the Add-service dialog guess
+                        the same model name again. Hidden once a service exists. */}
+                    {!strataModels.find((m) => m.name === strataModel)?.service && (
+                      <Button
+                        size="sm"
+                        className="h-6 gap-1 px-2 text-[11px]"
+                        onClick={createStrataService}
+                        disabled={strataCreating || strataDeleting || strataInstalling || strataUpdating || installing !== null || uninstalling !== null || updating !== null || !strataModel}
+                      >
+                        <Bot className="h-3 w-3 mr-1" />
+                        {strataCreating ? t('inst.strataCreatingService') : t('inst.strataCreateService')}
+                      </Button>
+                    )}
+                  </>
                 ) : (
                   <Button
                     variant="outline"

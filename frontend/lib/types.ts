@@ -27,6 +27,18 @@ export interface DefaultParams {
   tp?: string; // radiance: 'auto' | '1' | '2' (tensor-parallel ranks)
   lmstudio_gpu_strategy?: 'evenly' | 'priorityOrder' | 'tensor'; // LM Studio multi-GPU split (app's hardware-config.json vocabulary)
   lmstudio_gpu_priority?: number[]; // card order when lmstudio_gpu_strategy = 'priorityOrder'
+  // Strata (loaders/strata.py reads these when it bakes the container's -e lines;
+  // the numbers ride into the container as STRATA_SET "--set name=value" pairs).
+  kv?: string; // raw --kv value: int8 (engine default) | q4_0 | k8v4 | fp16
+  vision?: string; // on | off | gpu | cpu
+  parallel?: number | string; // 'auto' or how many requests to serve at once
+  drafting?: string; // 'auto' | 'mtp' | 'dflash2' | 'off'
+  tune?: string; // 'auto' | 'quick' | 'thorough' | 'skip'
+  ram_budget_gib?: number | null; // --resident-budget-gib (empty/null = Strata decides)
+  ram_keep_gib?: number | null; // --ram-keep-gib
+  kv_resident_cells?: number | null; // --kv-resident
+  pool_workers?: number | null; // --pool-workers
+  vram_reserve_mib?: number | null; // --vram-reserve-mib
 }
 
 export interface ServiceInfo {

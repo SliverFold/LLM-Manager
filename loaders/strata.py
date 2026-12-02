@@ -16,6 +16,29 @@ from .base import Loader, _run, _scripts_dir, expand, load_platform_config, writ
 IMAGE = 'ghcr.io/niko1221/strata'
 IMAGE_TAG = '0.2.24-rocm-gfx120x'  # AMD RDNA4 (gfx1200/gfx1201): R9700 + RX 9070
 
+# Deliberate container defaults (see docs/strata-plan.md for the log evidence).
+# CONTEXT: the engine's "auto" takes the model's whole window (128k on the big
+# packs), which is what spilled KV out of VRAM in the slow runs — 64k keeps the
+# resident KV cells on the card on this host.
+CONTEXT_DEFAULT = 65536
+# TUNE: if unset the image never runs `--tune` at all, so the per-card expert
+# cache / prefill depth stay guesses. Changing the card list deletes the saved
+# preset anyway (the entrypoint re-does the one-time model prep), so re-tuning
+# after a GPU change is expected rather than a surprise.
+TUNE_DEFAULT = 'quick'
+# Engine flags that carry the CPU/RAM offload settings. These are NOT
+# first-class container env — the entrypoint warns and drops RESIDENT_BUDGET_GIB,
+# LAYER_SPLIT, KV_STREAMING, LOW_RAM — so they ride in STRATA_SET, which the
+# entrypoint turns into repeated `--set name=value` for the engine. Unknown
+# names only produce a warning, never a failed start.
+STRATA_SET_FLAGS = (
+    ('resident-budget-gib', 'ram_budget_gib'),   # GiB of experts pinned in RAM
+    ('ram-keep-gib', 'ram_keep_gib'),            # GiB left free before the arena is used
+    ('kv-resident', 'kv_resident_cells'),        # KV cells kept in VRAM
+    ('pool-workers', 'pool_workers'),            # CPU worker threads
+    ('vram-reserve-mib', 'vram_reserve_mib'),    # VRAM held back for the desktop/driver
+)
+
 # Catalog of models servable from the container — the FULL setup catalog
 # (docs/MODELS.md, v0.2.24). Keyed by display name (shown in the Add Service
 # dropdown and the card picker); build_service maps the name to (family, model).
@@ -75,6 +98,36 @@ STRATA_MODELS = {
 }
 
 
+def _size_gb(text):
+    """'~80 GB' / '~10.7 GB' -> 80.0 / 10.7 (0.0 when unparseable)."""
+    num = ''
+    for ch in (text or ''):
+        if ch.isdigit() or ch == '.':
+            num += ch
+        elif num:
+            break
+    try:
+        return float(num)
+    except ValueError:
+        return 0.0
+
+
+def _has_nvidia():
+    """Cheap host check: the NVFP4 packs only run on NVIDIA cards."""
+    return which('nvidia-smi') is not None
+
+
+def _num(value):
+    """Parse a numeric Strata param. None (or 'auto'/garbage) means 'let Strata decide'."""
+    if value in (None, '', 'auto'):
+        return None
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
+
 class StrataLoader(Loader):
     key = 'strata'
     name = 'Strata'
@@ -84,7 +137,14 @@ class StrataLoader(Loader):
         # creation defaults / on the service card), not dialog options.
         {'name': 'vision', 'label': 'Picture reading', 'type': 'select', 'default': 'on',
          'options': ['on', 'off', 'gpu', 'cpu']},
-        {'name': 'parallel', 'label': 'Parallel requests', 'type': 'int', 'default': 1, 'min': 1, 'max': 8},
+        {'name': 'parallel', 'label': 'Parallel requests', 'type': 'select', 'default': 'auto',
+         'options': ['auto', 1, 2, 3, 4, 6, 8]},
+        {'name': 'drafting', 'label': 'Draft layer', 'type': 'select', 'default': 'auto',
+         'options': ['auto', 'mtp', 'dflash2', 'off']},
+        # Tuning is what makes the per-card expert cache/prefill/spec choices;
+        # unset, the image never tunes the preset at all.
+        {'name': 'tune', 'label': 'Tune for these cards', 'type': 'select', 'default': 'quick',
+         'options': ['auto', 'quick', 'thorough', 'skip']},
     ]
 
     def detect(self):
@@ -105,12 +165,18 @@ class StrataLoader(Loader):
     def list_models(self):
         models = []
         for name, cfg in STRATA_MODELS.items():
+            if cfg.get('nvidia') and not _has_nvidia():
+                continue
             models.append({
                 'name': name,
                 'path': None,
-                'size_gb': 0.0,
+                # Must be a real number: the Add Service dialog filters out
+                # entries with `(m.size_gb || 0) > 0`, which is exactly why no
+                # Strata model has ever appeared there.
+                'size_gb': _size_gb(cfg.get('size')),
                 'format': 'strata',
                 'source': 'strata_catalog',
+                'nvidia_only': bool(cfg.get('nvidia')),
             })
         return models
 
@@ -142,8 +208,18 @@ class StrataLoader(Loader):
 
         # Optional env vars (omit the auto defaults so Strata picks for the card).
         env_lines = []
-        context = params.get('context') or 'auto'
-        if context and context != 'auto':
+        # Context window. The card's Context slider saves through the shared
+        # endpoint, which writes max_model_len, so that key wins; 'context' is
+        # this loader's own key (creation defaults + the card's Strata settings),
+        # 'context_length' the LM Studio spelling. An explicit 'auto' asks
+        # Strata for the model's full window (the slow 128k KV spill — see
+        # CONTEXT_DEFAULT).
+        if params.get('context') == 'auto':
+            context = 'auto'
+        else:
+            context = (_num(params.get('max_model_len')) or _num(params.get('context'))
+                       or _num(params.get('context_length')) or CONTEXT_DEFAULT)
+        if str(context) != 'auto':
             env_lines.append(f'      -e CONTEXT="{context}" \\')
         vision = params.get('vision') or 'on'
         if vision != 'on':
@@ -151,8 +227,26 @@ class StrataLoader(Loader):
         kv = params.get('kv') or 'int8'
         if kv != 'int8':
             env_lines.append(f'      -e KV="{kv}" \\')
-        parallel = int(params.get('parallel') or 1)
-        env_lines.append(f'      -e PARALLEL="{parallel}" \\')
+        # Streams: the image's own choice is "fit to the card"; only pin a number
+        # when the user asked for one (forcing 1 was a silent single-stream cap).
+        parallel = _num(params.get('parallel')) or 'auto'
+        if parallel != 'auto':
+            env_lines.append(f'      -e PARALLEL="{parallel}" \\')
+        # Draft layer = speculative decoding ("about twice as fast" per the
+        # engine's own setup output); auto lets the image fetch/use the MTP pack.
+        drafting = params.get('drafting') or 'auto'
+        if drafting != 'auto':
+            env_lines.append(f'      -e DRAFTING="{drafting}" \\')
+        tune = params.get('tune') or TUNE_DEFAULT
+        if tune != 'auto':
+            env_lines.append(f'      -e TUNE="{tune}" \\')
+        # CPU/RAM offload budget — see STRATA_SET_FLAGS: the only way these reach
+        # the engine, since the entrypoint ignores the direct env names.
+        set_vals = {pname: _num(params.get(pname)) for _flag, pname in STRATA_SET_FLAGS}
+        set_items = [f'{flag}={set_vals[pname]}'
+                     for flag, pname in STRATA_SET_FLAGS if set_vals[pname]]
+        if set_items:
+            env_lines.append('      -e STRATA_SET="' + ' '.join(set_items) + '" \\')
         # Build the docker run lines as a list: every line except the last ends
         # with a continuation backslash (a blank line after a backslash would
         # terminate the command and drop the image argument).
@@ -181,8 +275,10 @@ RENDER_GID="$(getent group render | cut -d: -f3)"
 GROUP_ARGS=(--group-add video)
 [ -n "$RENDER_GID" ] && GROUP_ARGS+=(--group-add "$RENDER_GID")
 {run_block}
-pkill -f "docker logs -f {container}" 2>/dev/null || true
-nohup docker logs -f {container} >> "$LOG" 2>&1 &
+pkill -f "docker logs -f -t {container}" 2>/dev/null || true
+# -t matters: without Docker's timestamps there was no way to line a container
+# failure up with the engine's own (timestamped) setup log.
+nohup docker logs -f -t {container} >> "$LOG" 2>&1 &
 echo "strata {model} starting on port {port} (log: $LOG)"
 """
 
@@ -190,7 +286,7 @@ echo "strata {model} starting on port {port} (log: $LOG)"
 set -euo pipefail
 docker stop --time 120 {container} 2>/dev/null || true
 docker rm {container} 2>/dev/null || true
-pkill -f "docker logs -f {container}" 2>/dev/null || true
+pkill -f "docker logs -f -t {container}" 2>/dev/null || true
 echo "strata {model} stopped"
 """
 
@@ -208,9 +304,18 @@ echo "strata {model} stopped"
                 'gpus': gpus,
                 'port': port,
                 'context': context,
+                # Mirror the effective window into the key the card's Context
+                # slider reads back (max_model_len), so the slider doesn't show
+                # a stale number; the slider's own writes win from then on.
+                'max_model_len': (context if context != 'auto' else None),
                 'vision': vision,
                 'kv': kv,
                 'parallel': parallel,
+                'drafting': drafting,
+                'tune': tune,
+                # Echo the offload knobs back: the card reads them from GET /config,
+                # and the Start-time default_params merge must not drop them.
+                **set_vals,
             },
         }
         return {'service': service, 'start_script': start_path, 'stop_script': stop_path}

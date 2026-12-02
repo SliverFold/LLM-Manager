@@ -524,6 +524,22 @@ def set_service_max_model_len(service_key):
 
     return jsonify({'success': True, 'message': 'Max model length set', 'max_model_len': mml})
 
+def _strata_gpu_order(gpus):
+    """Order a Strata card list biggest-card-first.
+
+    The container's `-e GPU=` list is read in order and its first entry is the
+    main card. The engine measured the smaller/second card as several times more
+    expensive to page experts through, and one container run had picked the 16 GB
+    card as main, so the selection is sorted by VRAM instead of host index.
+    """
+    try:
+        sizes = {g.get('index'): (g.get('memory_total') or 0) for g in get_gpu_info()}
+    except Exception:
+        return gpus
+    if not any(sizes.values()):
+        return gpus
+    return sorted(gpus, key=lambda i: (-sizes.get(i, 0), i))
+
 @app.route('/api/service/<service_key>/gpus', methods=['POST'])
 def set_service_gpus(service_key):
     """Set a service's GPU card selection (persisted to default_params.gpus —
@@ -545,7 +561,12 @@ def set_service_gpus(service_key):
     if (not isinstance(gpus, list) or not gpus or len(gpus) > 8
             or not all(isinstance(g, int) and 0 <= g < 16 for g in gpus)):
         return jsonify({'success': False, 'message': 'gpus must be a list of 1-8 card indices (0-15)'}), 400
+    loader_key = SERVICES[service_key].get('loader')
     gpus = sorted(set(gpus))
+    if loader_key == 'strata':
+        # For Strata the order is meaningful (first card = main), so sort by
+        # VRAM rather than by host index.
+        gpus = _strata_gpu_order(gpus)
 
     tp = data.get('tp')
     if tp is None:
@@ -561,7 +582,6 @@ def set_service_gpus(service_key):
 
     default_params = SERVICES[service_key].get('default_params', {}) or {}
     default_params['gpus'] = gpus
-    loader_key = SERVICES[service_key].get('loader')
     if loader_key == 'radiance':
         default_params['tp'] = tp  # vLLM uses tensor_parallel_size, not tp
     elif loader_key == 'vllm':
@@ -618,8 +638,11 @@ KV_QUANT_MAP = {
     # default (full precision); the quantized types shrink the KV cache so a
     # bigger context fits the same card.
     'llama_cpp': {'f16': 'f16', 'q8_0': 'q8_0', 'q5_0': 'q5_0', 'q4_0': 'q4_0'},
+    # Strata: the engine's own --kv vocabulary (int8 is its default; fp16 costs
+    # about twice the memory of int8, k8v4 splits K 8-bit / V 4-bit).
+    'strata': {'int8': 'int8', 'q4_0': 'q4_0', 'k8v4': 'k8v4', 'fp16': 'fp16'},
 }
-KV_QUANT_PARAM = {'vllm': 'kv_cache', 'paiton': 'kv_cache', 'lmstudio': 'kv_cache_quant', 'llama_cpp': 'kv_cache_type'}
+KV_QUANT_PARAM = {'vllm': 'kv_cache', 'paiton': 'kv_cache', 'lmstudio': 'kv_cache_quant', 'llama_cpp': 'kv_cache_type', 'strata': 'kv'}
 
 @app.route('/api/service/<service_key>/kv-cache', methods=['POST'])
 def set_service_kv_cache(service_key):
@@ -649,6 +672,96 @@ def set_service_kv_cache(service_key):
     save_services_config()
 
     return jsonify({'success': True, 'message': 'KV cache quantization set', 'kv_cache': quant, 'loader_value': KV_QUANT_MAP[loader_key][quant]})
+
+# Strata's card settings beyond context + KV: how much of the model lives in RAM
+# instead of on the cards, and the engine's own mode switches. The keys below are
+# exactly what loaders/strata.py::build_service reads; each numeric one is turned
+# into a `--set name=value` pair in the container's STRATA_SET, because the image's
+# entrypoint ignores the direct env spellings (it warns and drops
+# RESIDENT_BUDGET_GIB / LAYER_SPLIT / KV_STREAMING / LOW_RAM). 0 or 'auto' means
+# "let Strata decide", which is what the engine's own sizing rules want on a host
+# where the free RAM changes between launches.
+STRATA_NUMBER_PARAMS = {
+    # name -> (min, max, engine flag)
+    'ram_budget_gib': (1, 512, 'resident-budget-gib'),  # GiB of experts pinned in RAM
+    'ram_keep_gib': (1, 128, 'ram-keep-gib'),           # GiB left free before the arena is used
+    'kv_resident_cells': (1024, 1048576, 'kv-resident'),  # KV cells kept in VRAM
+    'pool_workers': (1, 64, 'pool-workers'),            # CPU worker threads
+    'vram_reserve_mib': (1, 16384, 'vram-reserve-mib'),  # VRAM held back for the desktop/driver
+}
+STRATA_SELECT_PARAMS = {
+    'vision': ('on', 'off', 'gpu', 'cpu'),
+    'drafting': ('auto', 'mtp', 'dflash2', 'off'),
+    'tune': ('auto', 'quick', 'thorough', 'skip'),
+}
+
+@app.route('/api/service/<service_key>/strata-params', methods=['POST'])
+def set_service_strata_params(service_key):
+    """Merge a Strata service's card settings into its default_params.
+
+    Nothing is applied to a running container — the container's config is baked
+    as `-e` lines, and Start regenerates that script from default_params, so the
+    next start picks these up. Only strata services; other loaders have their own
+    endpoints. Numbers outside the range (or a non-number) are rejected with 400
+    rather than clamped, so a typo can't silently shrink the RAM budget.
+    """
+    if service_key not in SERVICES:
+        return jsonify({'success': False, 'message': 'Service not found'}), 404
+    service = SERVICES[service_key]
+    if service.get('loader') != 'strata':
+        return jsonify({'success': False, 'message': 'Not a Strata service'}), 400
+
+    data = request.get_json(silent=True) or {}
+    default_params = service.get('default_params', {}) or {}
+    changed = False
+
+    for name, (lo, hi, _flag) in STRATA_NUMBER_PARAMS.items():
+        if name not in data:
+            continue
+        raw = data[name]
+        if raw in (None, '', 0, '0', 'auto'):
+            default_params[name] = None  # 0 = let Strata size it
+            changed = True
+            continue
+        try:
+            val = int(raw)
+        except (TypeError, ValueError):
+            return jsonify({'success': False, 'message': f'{name} must be a number (0 = auto)'}), 400
+        if not (lo <= val <= hi):
+            return jsonify({'success': False, 'message': f'{name} out of range ({lo}-{hi}, or 0 for auto)'}), 400
+        default_params[name] = val
+        changed = True
+
+    for name, allowed in STRATA_SELECT_PARAMS.items():
+        if name not in data:
+            continue
+        val = str(data[name]).strip().lower()
+        if val not in allowed:
+            return jsonify({'success': False, 'message': f"{name} must be one of: {', '.join(allowed)}"}), 400
+        default_params[name] = val
+        changed = True
+
+    if 'parallel' in data:
+        raw = data['parallel']
+        if raw in (None, '', 0, '0', 'auto'):
+            default_params['parallel'] = 'auto'
+        else:
+            try:
+                val = int(raw)
+            except (TypeError, ValueError):
+                return jsonify({'success': False, 'message': "parallel must be 'auto' or a number"}), 400
+            if not (1 <= val <= 8):
+                return jsonify({'success': False, 'message': 'parallel out of range (1-8)'}), 400
+            default_params['parallel'] = val
+        changed = True
+
+    if changed:
+        SERVICES[service_key]['default_params'] = default_params
+        save_services_config()
+
+    return jsonify({'success': True, 'message': 'Strata settings saved (they apply on the next start)',
+                    'params': {k: default_params.get(k) for k in
+                               list(STRATA_NUMBER_PARAMS) + list(STRATA_SELECT_PARAMS) + ['parallel']}})
 
 def _radiance_model_entry(model):
     """Map a Radiance model display name to its catalog entry (installer.RADIANCE_MODELS).
