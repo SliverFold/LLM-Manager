@@ -713,7 +713,7 @@ def update_paiton_repo():
 
 def detect_strata():
     """Strata: Docker image present? terminal CLI installed? containers?"""
-    out = {'installed': False, 'image': None, 'version': None, 'cli': False, 'detail': '', 'containers': [], 'installed_at': None}
+    out = {'installed': False, 'image': None, 'version': None, 'cli': False, 'detail': '', 'containers': [], 'installed_at': None, 'family_note': ''}
     if not shutil.which('docker'):
         out['detail'] = 'docker not found'
         return out
@@ -727,9 +727,17 @@ def detect_strata():
     imgs.sort(key=lambda i: i['created'] or '', reverse=True)
     if imgs:
         out['installed'] = True
+        # Several card families can be pulled side by side; the one built for
+        # this computer is what the services would actually run.
+        from loaders.strata import family_of_tag, host_family
+        want = host_family()
+        mine = [i for i in imgs if family_of_tag(i['tag']) == want] if want else []
+        chosen = (mine or imgs)[0]
         out['image'] = 'ghcr.io/niko1221/strata'
-        out['version'] = imgs[0]['tag']
-        out['installed_at'] = imgs[0]['created']
+        out['version'] = chosen['tag']
+        out['installed_at'] = chosen['created']
+        out['family_note'] = (f"built for {family_of_tag(chosen['tag'])}, this card wants {want}"
+                              if want and family_of_tag(chosen['tag']) not in ('', want) else '')
     # terminal CLI (strata launch/monitor/connect)
     cli = shutil.which('strata')
     if not cli:
@@ -755,7 +763,9 @@ def detect_strata():
         name, status = (line.split('\t') + [''])[:2]
         out['containers'].append({'name': name, 'running': 'Up' in status, 'status': status.strip()})
     if out['installed']:
-        out['detail'] = f"image {out['version']}" + (' + CLI' if out['cli'] else ' (no terminal CLI)')
+        out['detail'] = (f"image {out['version']}"
+                         + (f" — {out['family_note']}" if out.get('family_note') else '')
+                         + (' + CLI' if out['cli'] else ' (no terminal CLI)'))
     elif out['cli']:
         out['detail'] = 'terminal CLI only, no Docker image'
     else:
@@ -1592,9 +1602,9 @@ def _strata_version_num(tag):
 
 def check_strata_update():
     """Check for a newer Strata release: the latest GitHub release (with its
-    notes) plus the newest published ROCm gfx120x Docker image tag, compared
-    against what is installed. Returns a dict (no HTTP status — the endpoint
-    wraps it)."""
+    notes) plus the newest published Docker image tag for this card's family
+    (cuda13/cuda12, rocm-gfx*, sycl), compared against what is installed.
+    Returns a dict (no HTTP status — the endpoint wraps it)."""
     cur = detect_strata()
     out = {
         'success': True,
@@ -1626,7 +1636,10 @@ def check_strata_update():
         'notes': rel.get('body') or '',
         'image': None,
     }
-    # 2) Newest published ROCm gfx120x image tag (paginated tag list)
+    # 2) Newest published image tag for this computer's card family (paginated
+    #    tag list). GHCR publishes cuda13/cuda12 (NVIDIA), rocm-gfx120x (RDNA4),
+    #    rocm-gfx110x (RDNA3), rocm-gfx1151 (Ryzen AI APUs) and sycl (Intel) at
+    #    the same version; the family decides whether the container can run.
     try:
         tok_req = urllib.request.Request(
             'https://ghcr.io/token?scope=repository:niko1221/strata:pull',
@@ -1647,8 +1660,14 @@ def check_strata_update():
             if len(page) < 100:
                 break
             last = page[-1]
-        rocm = [t for t in tags if t.endswith('-rocm-gfx120x') and not t.startswith('latest')]
-        nums = [(t, _strata_version_num(t)) for t in rocm]
+        from loaders.strata import IMAGE_FAMILIES, family_of_tag, host_family
+        # Prefer this computer's family; when it cannot be told, stay on the
+        # family of the image that already runs here.
+        want = host_family() or family_of_tag(cur.get('version') or '')
+        exact = re.compile(r'^\d+\.\d+\.\d+-(?:%s)$' % '|'.join(IMAGE_FAMILIES))
+        published = [t for t in tags if exact.match(t)]
+        mine = [t for t in published if want and family_of_tag(t) == want]
+        nums = [(t, _strata_version_num(t)) for t in (mine or published)]
         nums = [(t, n) for t, n in nums if n]
         if nums:
             best_tag, _ = max(nums, key=lambda x: x[1])
@@ -1661,19 +1680,24 @@ def check_strata_update():
         out['up_to_date'] = True
     elif cur_num and out['latest'] and out['latest'].get('image'):
         lat_num = _strata_version_num(out['latest']['image'].rsplit(':', 1)[-1])
-        if lat_num:
+        # The same version built for another card family is not up to date: a
+        # CUDA image cannot start on ROCm (or the other way round) at all, so the
+        # Update button has to offer the tag that actually runs here.
+        if lat_num and not cur.get('family_note'):
             out['up_to_date'] = cur_num >= lat_num
     elif cur_num and rel_num:
         out['up_to_date'] = cur_num >= rel_num
-    # A newer GitHub release exists but its ROCm image is not published yet
+    # A newer GitHub release exists but no image for this family is published yet
     if cur_num and rel_num and cur_num < rel_num:
         out['release_pending'] = True
     return out
 
 
 def start_strata_job(params):
-    """Start a Strata install job (pull the AMD Docker image + install the
-    terminal CLI). params: {tag?: image tag to pull (update flow)}. Returns (job_id, error)."""
+    """Start a Strata install job (pull the Docker image built for this
+    computer's card family + install the terminal CLI). params: {tag?: image tag
+    to pull (update flow)}; without one, image_tag() picks the family. Returns
+    (job_id, error)."""
     with JOBS_LOCK:
         active = _ACTIVE.get('strata')
         if active and JOBS.get(active, {}).get('status') == 'running':
@@ -1689,7 +1713,15 @@ def start_strata_job(params):
         }
         _ACTIVE['strata'] = job_id
     LOG_DIR.mkdir(exist_ok=True)
-    cmd = ['bash', str(SCRIPTS_DIR / 'install_strata.sh'), (params or {}).get('tag') or '']
+    # The install card does not ask which image: resolve the family here (it is
+    # the same check the loader uses when it builds a service), so installing on
+    # an NVIDIA or RDNA3 box pulls the image that can run on it. The script keeps
+    # its own fallback for people running it by hand.
+    tag = (params or {}).get('tag') or ''
+    if not tag:
+        from loaders.strata import image_tag
+        tag = image_tag() or ''
+    cmd = ['bash', str(SCRIPTS_DIR / 'install_strata.sh'), tag]
     t = threading.Thread(target=_job_worker, args=(job_id, log_file, cmd), daemon=True)
     t.start()
     return job_id, None

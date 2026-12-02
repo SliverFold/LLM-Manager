@@ -6660,8 +6660,10 @@ def update_tool():
 
 @app.route('/api/installer/strata', methods=['POST'])
 def install_strata():
-    """Install Strata: pull the AMD Docker image + install the terminal CLI.
-    Body: {tag?: image tag to pull (update flow)}. AMD ROCm only (R9700 + RX 9070, both gfx1201)."""
+    """Install Strata: pull the Docker image built for this computer's card
+    family + install the terminal CLI. Body: {tag?: image tag to pull (update
+    flow)}; without one the family comes from the card (cuda13/cuda12, a
+    rocm-gfx* build, or sycl)."""
     body = request.get_json(silent=True) or {}
     job_id, err = installer.start_strata_job(body)
     if err:
@@ -6672,8 +6674,9 @@ def install_strata():
 @app.route('/api/installer/strata/check', methods=['GET'])
 def check_strata_update():
     """Check for a newer Strata release: latest GitHub release (with notes) +
-    the newest published ROCm gfx120x Docker image tag, compared to what is
-    installed. Used by the Strata card's "Check for updates" button."""
+    the newest published Docker image tag for this card's family, compared to
+    what is installed (a same-version image for another family is not up to
+    date). Used by the Strata card's "Check for updates" button."""
     try:
         return jsonify(installer.check_strata_update())
     except Exception as e:

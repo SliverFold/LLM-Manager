@@ -13,8 +13,13 @@ for c in $(docker ps -a --filter "name=strata-" --format '{{.Names}}'); do
     docker rm "$c" 2>/dev/null || true
 done
 
-# 2) Remove the Docker image
-docker rmi "ghcr.io/niko1221/strata:0.2.20-rocm-gfx120x" 2>/dev/null || true
+# 2) Remove the Docker image — whatever tag family this machine pulled (the CUDA
+#    build on NVIDIA, a rocm-gfx* build on AMD). A pinned tag here left the real
+#    image behind on every machine.
+for t in $(docker images "ghcr.io/niko1221/strata" --format '{{.Tag}}' 2>/dev/null); do
+    echo "removing image ghcr.io/niko1221/strata:$t"
+    docker rmi "ghcr.io/niko1221/strata:$t" 2>/dev/null || true
+done
 
 # 3) Note about the CLI (left in place)
 if command -v strata >/dev/null 2>&1; then

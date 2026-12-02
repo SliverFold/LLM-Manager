@@ -245,6 +245,11 @@ new Memory & CPU block.**
 - Kill the tag drift: single `IMAGE_TAG` shared by `loaders/strata.py`, `install_strata.sh`,
   `uninstall_strata.sh`; pin the download script's tag instead of `| head -1`; fix the stale
   `SCRIPTS_DIR`; give the download container an explicit GPU.
+  Manager side done: one version pin (`IMAGE_VERSION`) plus a family resolved per card
+  (`host_family()` → cuda13 with driver 580+/cuda12 on NVIDIA, rocm-gfx120x/110x/1151 on AMD,
+  sycl), shared by the loader, the start script's device flags, the install job and the uninstall
+  script. The download script still chooses its own tag — the model download flow is deliberately
+  untouched.
 - The strict delete guard ("any strata service exists") should key off *running/using* services,
   not mere existence.
 

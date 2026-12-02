@@ -2,19 +2,35 @@
 
 Strata is a local AI engine (chat, code, images) with an OpenAI- and
 Anthropic-compatible API. The Docker image bundles a prebuilt engine for the
-card; `rocm-gfx120x` covers both local cards (R9700 + RX 9070, both gfx1201).
-The container listens on 8080 inside, is bound to 127.0.0.1:<port> on the host,
-and every request needs a bearer API key (GET /health is keyless).
+card, and GHCR publishes one per family (cuda13/cuda12 for NVIDIA, rocm-gfx120x
+for RDNA4 — the R9700 + RX 9070 here, both gfx1201 — rocm-gfx110x for RDNA3,
+rocm-gfx1151 for Ryzen AI APUs, sycl for Intel); image_tag() picks the one that
+matches the host. The container listens on 8080 inside, is bound to
+127.0.0.1:<port> on the host, and every request needs a bearer API key
+(GET /health is keyless).
 
 The generated service is a Docker container; its status is checked via
 `docker ps --filter name=<container>` (see app.py check_service_status).
 """
 import os
+import re
 import secrets
 from .base import Loader, _run, _scripts_dir, expand, load_platform_config, write_scripts, which
 
 IMAGE = 'ghcr.io/niko1221/strata'
-IMAGE_TAG = '0.2.24-rocm-gfx120x'  # AMD RDNA4 (gfx1200/gfx1201): R9700 + RX 9070
+# GHCR publishes one image per card family, all at the same release version:
+#   cuda13 / cuda12     NVIDIA (driver 580+ for cuda13, 575+ for cuda12)
+#   rocm-gfx120x        AMD RDNA4 (R9700 + RX 9070, both gfx1201)
+#   rocm-gfx110x        AMD RDNA3 (RX 7000 desktop/laptop, gfx1100-110x)
+#   rocm-gfx1151        AMD Ryzen AI APUs (gfx1151)
+#   sycl                Intel Arc
+# Pulling the wrong family starts the container and then fails Strata's own
+# engine check ("the engine in this image does not match this computer's
+# graphics card"), so the tag is resolved per host — see image_tag().
+# 0.2.24 is the newest release published for every family (checked against the
+# GHCR tag list); a 'latest-<family>' tag also exists for each.
+IMAGE_VERSION = '0.2.24'
+IMAGE_FAMILIES = ('cuda13', 'cuda12', 'rocm-gfx120x', 'rocm-gfx110x', 'rocm-gfx1151', 'sycl')
 
 # Deliberate container defaults (see docs/strata-plan.md for the log evidence).
 # CONTEXT: the engine's "auto" takes the model's whole window (128k on the big
@@ -117,6 +133,114 @@ def _has_nvidia():
     return which('nvidia-smi') is not None
 
 
+def _driver_major():
+    """NVIDIA driver major version (580+ = the cuda13 image), or 0 if unknown."""
+    r = _run(['nvidia-smi', '--query-gpu=driver_version', '--format=csv,noheader'], timeout=10)
+    m = re.match(r'\s*(\d+)', (r.stdout or '') if r else '')
+    return int(m.group(1)) if m else 0
+
+
+def _gfx_target():
+    """This host's AMD gfx target ('1201'), or None.
+
+    rocminfo is the only portable source: the gfx version is what picks the ROCm
+    image family, and it is not in any sysfs file the container-less host keeps.
+    """
+    for exe in ('rocminfo', '/opt/rocm/bin/rocminfo'):
+        if not which(exe):
+            continue
+        r = _run([exe], timeout=30)
+        m = re.search(r'gfx([0-9a-f]{3,4})', ((r.stdout or '') + (r.stderr or '')) if r else '')
+        if m:
+            return m.group(1)
+    return None
+
+
+def family_of_tag(tag):
+    """'0.2.24-cuda12' -> 'cuda12', '0.2.24-rocm-gfx110x' -> 'rocm-gfx110x'.
+
+    Searched by suffix rather than split on '-': the ROCm families carry a dash
+    of their own, so a split would return 'gfx110x'.
+    """
+    t = tag or ''
+    for fam in IMAGE_FAMILIES:
+        if t == fam or t.endswith('-' + fam):
+            return fam
+    return ''
+
+
+def family_backend(fam):
+    """Which vendor's stack a family runs on: cuda13 -> nvidia, rocm-* -> amd,
+    sycl -> intel. Used to keep the fallback below from offering a CUDA image to
+    an AMD box that simply has no rocminfo."""
+    if (fam or '').startswith('cuda'):
+        return 'nvidia'
+    if (fam or '').startswith('rocm'):
+        return 'amd'
+    if fam == 'sycl':
+        return 'intel'
+    return ''
+
+
+def host_backend():
+    """'amd' | 'nvidia' | None for this computer.
+
+    AMD first, same order as installer.detect_system(): a box with both cards
+    runs the ROCm build here, and /dev/kfd is what decides the container flags.
+    """
+    if which('rocm-smi') or which('rocminfo') or os.path.exists('/dev/kfd'):
+        return 'amd'
+    if which('nvidia-smi'):
+        return 'nvidia'
+    return None
+
+
+def host_family():
+    """The image family for this computer, or None when it cannot be told.
+
+    STRATA_IMAGE_FAMILY overrides it (a card rocminfo cannot read, or an
+    experiment with another build).
+    """
+    over = (os.environ.get('STRATA_IMAGE_FAMILY') or '').strip()
+    if over:
+        return over
+    backend = host_backend()
+    if backend == 'amd':
+        gfx = _gfx_target()
+        # Family names follow upstream's tags: 120x = RDNA4, 110x = RDNA3,
+        # 1151 = the Ryzen AI APUs. Anything else has no published image.
+        return {'120': 'rocm-gfx120x', '115': 'rocm-gfx1151', '110': 'rocm-gfx110x'}.get((gfx or '')[:3])
+    if backend == 'nvidia':
+        # An unreadable driver version falls back to cuda12 (the older, wider
+        # build: driver 575+), never to an image the driver might reject.
+        return 'cuda13' if _driver_major() >= 580 else 'cuda12'
+    return None
+
+
+def image_tag():
+    """Image tag to run here: the pinned version + this computer's family.
+
+    When the family cannot be told (no rocminfo, no nvidia-smi), fall back to the
+    newest Strata image already pulled for this vendor: it demonstrably runs on
+    this machine, which beats guessing a family that fails the engine check.
+    """
+    fam = host_family()
+    if fam:
+        return f'{IMAGE_VERSION}-{fam}'
+    backend = host_backend()
+    r = _run(['docker', 'images', IMAGE, '--format', '{{.Tag}}'], timeout=10)
+    tags = [t.strip() for t in ((r.stdout or '').splitlines() if r else []) if t.strip()]
+
+    def _key(tag):
+        m = re.match(r'^(\d+)\.(\d+)\.(\d+)', tag)
+        return tuple(int(x) for x in m.groups()) if m else (0, 0, 0)
+
+    cands = [t for t in tags
+             if family_of_tag(t) and (not backend or family_backend(family_of_tag(t)) == backend)]
+    cands.sort(key=_key, reverse=True)
+    return cands[0] if cands else None
+
+
 def _num(value):
     """Parse a numeric Strata param. None (or 'auto'/garbage) means 'let Strata decide'."""
     if value in (None, '', 'auto'):
@@ -153,11 +277,19 @@ class StrataLoader(Loader):
             out['detail'] = 'docker not found'
             return out
         r = _run(['docker', 'images', IMAGE, '--format', '{{.Tag}}'], timeout=10)
-        tags = [l for l in (r.stdout or '').splitlines() if l.strip()] if r else []
+        tags = [l.strip() for l in ((r.stdout or '').splitlines() if r else []) if l.strip()]
         if tags:
+            # Prefer the image built for this computer's card: with several
+            # families pulled, running the wrong one only fails deep inside the
+            # container.
+            fam = host_family()
+            mine = [t for t in tags if family_of_tag(t) == fam] if fam else []
+            cur = (mine or tags)[0]
             out['installed'] = True
-            out['version'] = tags[0]
-            out['detail'] = f'image {IMAGE}:{tags[0]}'
+            out['version'] = cur
+            out['detail'] = f'image {IMAGE}:{cur}'
+            if fam and family_of_tag(cur) and family_of_tag(cur) != fam:
+                out['detail'] += f' (built for {family_of_tag(cur)}; this card wants {fam})'
         else:
             out['detail'] = 'docker present, no Strata image (Install pulls it)'
         return out
@@ -187,6 +319,24 @@ class StrataLoader(Loader):
         port = int(params.get('port') or 8080)
         gpus = params.get('gpus') or [0]
         gpu_spec = ','.join(str(g) for g in gpus)
+        # The image has to match the card family: a CUDA build cannot run on
+        # ROCm and the other way round, and the container only says so after it
+        # starts (Strata's own engine check). Fail here, where the message shows
+        # up in the Add-service / Create-service toast instead of in the log.
+        fam = host_family()
+        nvidia = bool(fam and fam.startswith('cuda'))
+        tag = image_tag()
+        if not tag:
+            raise ValueError(
+                'Strata: this card could not be identified, so the matching image '
+                f'cannot be picked. Run the manager where rocm-smi/rocminfo or nvidia-smi '
+                'is reachable, or set STRATA_IMAGE_FAMILY to one of: '
+                + ', '.join(IMAGE_FAMILIES) + '.')
+        # NVIDIA: --gpus device=… renumbers the cards inside the container, so the
+        # engine's GPU= has to use container numbers (0,1,…) in the picked order
+        # (Strata treats the first one as its main card). AMD passes /dev/dri,
+        # where the container keeps the host's numbering.
+        gpu_env = ','.join(str(i) for i in range(len(gpus))) if nvidia else gpu_spec
         container = key
         volume = f'strata-data-{key}'
         log_file = f'/home/{os.getlogin()}/logs/strata_{key}.log'
@@ -252,7 +402,7 @@ class StrataLoader(Loader):
         # terminate the command and drop the image argument).
         run_lines = [
             f'docker run -d --name {container} \\',
-            f'  --device /dev/kfd --device /dev/dri \\',
+            f'  "${{DEVICE_ARGS[@]}}" \\',
             f'  "${{GROUP_ARGS[@]}}" \\',
             f'  -p 127.0.0.1:{port}:8080 \\',
             f'  --ulimit memlock=-1:-1 --shm-size 2g --stop-timeout 120 \\',
@@ -260,9 +410,9 @@ class StrataLoader(Loader):
             f'  -e FAMILY={cfg["family"]} \\',
             f'  -e MODEL={cfg["model"]} \\',
             f'  -e API_KEY="$API_KEY" \\',
-            f'  -e GPU="{gpu_spec}" \\',
+            f'  -e GPU="{gpu_env}" \\',
         ] + env_lines
-        run_lines.append(f'  {IMAGE}:{IMAGE_TAG}')
+        run_lines.append(f'  {IMAGE}:{tag}')
         run_block = '\n'.join(run_lines)
 
         start = f"""#!/usr/bin/env bash
@@ -271,6 +421,27 @@ LOG="{log_file}"
 mkdir -p "$(dirname "$LOG")"
 docker rm -f {container} 2>/dev/null || true
 API_KEY="$(cat "{key_file}")"
+# Cards reach the container differently per vendor, and the image tag is
+# family-specific too, so the check runs at start (the script is regenerated on
+# every Start, but a card change then needs nothing else):
+#   AMD     /dev/kfd + /dev/dri, with the video/render groups
+#   NVIDIA  --gpus, which needs the NVIDIA Container Toolkit on the host
+#           (docker info lists the nvidia runtime); driver 580+ for cuda13.
+#   other   /dev/dri only (Intel/sycl)
+# The GPU= numbering above follows the family chosen when this script was
+# written: a box with both vendors keeps the ROCm build (and the host's own card
+# numbers) unless STRATA_IMAGE_FAMILY says otherwise.
+if [ -c /dev/kfd ]; then
+  DEVICE_ARGS=(--device /dev/kfd --device /dev/dri)
+elif command -v nvidia-smi >/dev/null 2>&1; then
+  if ! docker info 2>/dev/null | grep -qi nvidia; then
+    echo "NVIDIA cards need the NVIDIA Container Toolkit (package nvidia-container-toolkit): docker cannot see the card." >&2
+    exit 1
+  fi
+  DEVICE_ARGS=(--gpus "device={gpu_spec}")
+else
+  DEVICE_ARGS=(--device /dev/dri)
+fi
 RENDER_GID="$(getent group render | cut -d: -f3)"
 GROUP_ARGS=(--group-add video)
 [ -n "$RENDER_GID" ] && GROUP_ARGS+=(--group-add "$RENDER_GID")
