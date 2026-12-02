@@ -25,7 +25,7 @@ from .base import Loader, _run, expand, load_platform_config, write_scripts, whi
 # The Paiton plugin repo (where the launchers live). Overridable via platform.json.
 def _repo():
     cfg = load_platform_config()
-    return expand(cfg.get('paiton_repo', '~/Desktop/AI/paiton-vllm-plugin'))
+    return expand(cfg.get('paiton_repo', '~/paiton-vllm-plugin'))
 
 
 # Catalog of Paiton chat/LLM models that have Docker launchers in the repo.

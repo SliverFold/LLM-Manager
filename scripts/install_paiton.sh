@@ -130,7 +130,7 @@ download_weights() {
   # Qwen3.8: download the pinned weights.
   # Two weight choices: 3-bit W3A4 (NVFP4 target + W3 int3 rotation + DFlash2
   # FP8 draft, the fastest) and MXFP4 (the most accurate, base download alone).
-  PAITON_BASE="${PAITON_BASE:-$HOME/Desktop/AI/paiton-vllm-plugin}"
+  PAITON_BASE="${PAITON_BASE:-$HOME/paiton-vllm-plugin}"
   DRAFT_DIR="$PAITON_BASE/model-cache/qwen38-dflash2"
   if [ "$KIND" = "qwen38" ]; then
     TARGET_DIR="$PAITON_BASE/model-cache/qwen38-nvfp4"

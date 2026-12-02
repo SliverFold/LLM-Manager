@@ -1,5 +1,6 @@
 {
     "hf_cache": "~/.cache/huggingface",
+    "paiton_repo": "~/paiton-vllm-plugin",
     "gguf_dirs": [
         "~/models/gguf"
     ],
@@ -15,7 +16,7 @@
     "generated_scripts_dir": "scripts/generated",
     "model_map_dirs": [
         "~/Documents/Strata",
-        "~/Desktop/AI/paiton-vllm-plugin/model-cache",
+        "~/paiton-vllm-plugin/model-cache",
         "~/radiance/models",
         "~/ComfyUI-Shared/models",
         "~/vllm-models",

@@ -7,6 +7,9 @@ import {
 import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
 import { getSettings, saveSettings } from '@/lib/dashboard-settings';
+import {
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+} from '@/components/ui/dialog';
 
 interface MapModel {
   name: string;
@@ -123,10 +126,37 @@ export function ModelMapCard() {
     }
   }, []);
 
-  // "Trashcan": untrack a model from the manager. The file itself is
-  // NEVER deleted — it just disappears from the map and the rogue list.
-  const ignoreModel = (path: string, name: string) => {
-    if (!window.confirm(t('map.ignoreConfirm', { name }))) return;
+  // Trashcan: untrack (hide from the map) or delete from the drive.
+  const [trash, setTrash] = useState<{
+    path: string;
+    name: string;
+    sizeGb: number;
+    inUse: boolean;
+    files?: number;
+    freedGb?: number;
+    busy?: boolean;
+    error?: string;
+  } | null>(null);
+
+  const openTrash = (path: string, name: string, sizeGb: number, inUse = false) => {
+    setTrash({ path, name, sizeGb, inUse });
+    if (!inUse) {
+      // Dry run: how many files does this model actually span (shards/layers)?
+      fetch(getApiUrl('/api/models/map/delete'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path, dry_run: true }),
+      })
+        .then((r) => r.json())
+        .then((d) => {
+          if (d.success) setTrash((t) => (t && t.path === path ? { ...t, files: d.files.length, freedGb: d.freed_gb } : t));
+        })
+        .catch(() => {});
+    }
+  };
+
+  // Untrack: hide from the map + rogue list. The file stays on disk.
+  const untrack = (path: string) => {
     fetch(getApiUrl('/api/models/map/ignore'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -135,11 +165,36 @@ export function ModelMapCard() {
       .then((r) => r.json())
       .then((d) => {
         if (d.success) {
+          setTrash(null);
           load();
           loadScan();
         }
       })
       .catch(() => {});
+  };
+
+  // Delete from the drive — the backend re-checks the in-use guard and
+  // removes the whole shard/layer group.
+  const deleteFromDrive = () => {
+    if (!trash) return;
+    const { path } = trash;
+    setTrash((t) => (t ? { ...t, busy: true, error: undefined } : t));
+    fetch(getApiUrl('/api/models/map/delete'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path }),
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d.success) {
+          setTrash(null);
+          load();
+          loadScan();
+        } else {
+          setTrash((t) => (t && t.path === path ? { ...t, busy: false, error: d.error } : t));
+        }
+      })
+      .catch(() => setTrash((t) => (t && t.path === path ? { ...t, busy: false, error: 'request failed' } : t)));
   };
 
   useEffect(() => {
@@ -312,7 +367,7 @@ export function ModelMapCard() {
                               type="button"
                               title={t('map.ignoreTitle')}
                               onClick={() => {
-                                if (m.path) ignoreModel(m.path, m.name);
+                                if (m.path) openTrash(m.path, m.name, m.size_gb || 0, !!m.from_service);
                               }}
                               className="p-0.5 -m-0.5 rounded text-muted-foreground/30 hover:text-red-400 transition-colors shrink-0"
                             >
@@ -387,7 +442,7 @@ export function ModelMapCard() {
                     <button
                       type="button"
                       title={t('map.ignoreTitle')}
-                      onClick={() => ignoreModel(f.path, f.path.split('/').pop() || f.path)}
+                      onClick={() => openTrash(f.path, f.path.split('/').pop() || f.path, f.size_gb || 0)}
                       className="p-0.5 -m-0.5 rounded text-muted-foreground/40 hover:text-red-400 transition-colors shrink-0"
                     >
                       <Trash2 size={12} />
@@ -406,6 +461,59 @@ export function ModelMapCard() {
           </span>
         </div>
       ) : null}
+
+      {/* Trashcan dialog: untrack only, or delete from the drive */}
+      <Dialog open={!!trash} onOpenChange={(o) => { if (!o) setTrash(null); }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base">{t('map.trashTitle')}</DialogTitle>
+            <DialogDescription className="whitespace-pre-line pt-1">
+              {trash?.name}
+              {'\n'}
+              {t('map.trashBody')}
+            </DialogDescription>
+          </DialogHeader>
+          {trash && !trash.inUse && (
+            <div className="text-xs text-muted-foreground rounded-md bg-muted/60 px-2.5 py-1.5">
+              {trash.files != null
+                ? t('map.delTarget', { n: trash.files, gb: trash.freedGb?.toFixed(1) ?? '—' })
+                : trash.sizeGb.toFixed(1) + ' GB'}
+            </div>
+          )}
+          {trash?.inUse && (
+            <div className="text-xs text-amber-600 dark:text-amber-400 rounded-md bg-amber-500/10 px-2.5 py-1.5">
+              {t('map.delInUse')}
+            </div>
+          )}
+          {trash?.error && (
+            <div className="text-xs text-red-500 rounded-md bg-red-500/10 px-2.5 py-1.5">{trash.error}</div>
+          )}
+          <DialogFooter>
+            <button
+              type="button"
+              onClick={() => setTrash(null)}
+              className="px-3 py-1.5 rounded-md text-xs font-medium border border-border hover:bg-muted transition-colors"
+            >
+              {t('map.btnCancel')}
+            </button>
+            <button
+              type="button"
+              onClick={() => trash && untrack(trash.path)}
+              className="px-3 py-1.5 rounded-md text-xs font-medium bg-muted hover:bg-muted/70 transition-colors"
+            >
+              {t('map.btnUntrack')}
+            </button>
+            <button
+              type="button"
+              onClick={deleteFromDrive}
+              disabled={!!trash?.inUse || !!trash?.busy}
+              className="px-3 py-1.5 rounded-md text-xs font-medium bg-red-600 text-white hover:bg-red-500 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            >
+              {trash?.busy ? t('map.delBusy') : t('map.btnDelete')}
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

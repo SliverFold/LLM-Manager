@@ -616,7 +616,7 @@ def _paiton_repo():
     """The Paiton plugin repo (where the launchers live). Overridable via
     platform.json 'paiton_repo'."""
     from loaders.base import expand, load_platform_config
-    return Path(expand(load_platform_config().get('paiton_repo', '~/Desktop/AI/paiton-vllm-plugin')))
+    return Path(expand(load_platform_config().get('paiton_repo', '~/paiton-vllm-plugin')))
 
 
 def _git_in(repo, args, timeout=30):
@@ -1788,7 +1788,7 @@ def check_model_download_status(models, kind='vllm'):
     import glob
     hf_hub = os.path.expanduser('~/.cache/huggingface/hub')
     lms_models_dir = os.path.expanduser('~/.lmstudio/models')
-    paiton_cache = os.path.expanduser('~/Desktop/AI/paiton-vllm-plugin/model-cache')
+    paiton_cache = os.path.expanduser('~/paiton-vllm-plugin/model-cache')
     
     for m in models:
         repo = m.get('repo', '')
@@ -1852,7 +1852,7 @@ def check_model_download_status(models, kind='vllm'):
                 m['downloaded'] = found
                 m['download_pct'] = 100 if found else 0
         elif kind == 'paiton':
-            # Paiton models are stored in ~/Desktop/AI/paiton-vllm-plugin/model-cache/
+            # Paiton models are stored in ~/paiton-vllm-plugin/model-cache/
             # with subdirectories named after the model (e.g., qwen38-nvfp4, qwen38-mxfp4)
             slug = m.get('slug', '')
             found = False

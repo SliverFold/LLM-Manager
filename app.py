@@ -3885,6 +3885,136 @@ def model_map_ignore():
     return jsonify({'success': True, 'ignored': sorted(cur)})
 
 
+def _model_in_use_by_service(p):
+    """Cheap guard for model_map_delete: is this file a service's model?
+
+    Services store model NAMES, not paths, so: (1) a service whose model
+    field is a bare filename matches by basename (LM Studio style); (2) any
+    RUNNING container that mounts a directory containing the file counts.
+    The UI already disables delete on rows carrying a 'Used by' chip —
+    this is the backstop for anything that bypasses the UI.
+    """
+    try:
+        name = os.path.basename(p)
+        d = load_services_config()
+        svcs = d.values() if isinstance(d, dict) else d
+        for svc in svcs:
+            if not isinstance(svc, dict):
+                continue
+            m = svc.get('model') or ''
+            if (m.endswith(('.gguf', '.rad', '.safetensors')) and
+                    len(name) >= 12 and os.path.basename(m) == name):
+                return True
+        import subprocess
+        try:
+            out = subprocess.run(['docker', 'ps', '--format', '{{.ID}}'],
+                                 capture_output=True, text=True, timeout=10)
+            for cid in out.stdout.split():
+                mounts = subprocess.run(
+                    ['docker', 'inspect', cid, '--format',
+                     '{{range .Mounts}}{{.Source}} {{end}}'],
+                    capture_output=True, text=True, timeout=10)
+                for src in mounts.stdout.split():
+                    if not src:
+                        continue
+                    rsrc = os.path.realpath(src.rstrip('/')) + '/'
+                    rp = os.path.realpath(p)
+                    if rp.startswith(rsrc):
+                        return True
+        except (subprocess.SubprocessError, OSError):
+            pass
+    except Exception:
+        pass
+    return False
+
+
+def _model_group_files(p):
+    """All physical files making up one model: the sibling shard set
+    (…-00001-of-00002) or per-layer family (w3rot-L00…L63) — deleting a
+    grouped model must remove the whole group, not one member."""
+    d, name = os.path.split(p)
+    stem = os.path.splitext(name)[0]
+    files = [p]
+    try:
+        siblings = os.listdir(d)
+    except OSError:
+        return files
+    sm = re.match(r'^(.*?)-(\d{4,5})-of-(\d{4,5})$', stem)
+    if sm:
+        prefix, total = sm.group(1), sm.group(3)
+        pat = re.compile(r'^' + re.escape(prefix) + r'-\d{4,5}-of-' + re.escape(total) + r'\..+$')
+        for s2 in siblings:
+            if s2 != name and pat.match(s2):
+                files.append(os.path.join(d, s2))
+        return files
+    lm = re.match(r'^(.*?)[-_]L?(\d{2,5})$', stem)
+    if lm:
+        prefix = lm.group(1)
+        # Siblings must share the L/no-L style: w3rot-L05 and w3rot-05
+        # would be different families.
+        suffix = r'[-_]L\d{2,5}\..+$' if 'L' in stem[len(prefix):] else r'[-_]\d{2,5}\..+$'
+        pat = re.compile(r'^' + re.escape(prefix) + suffix)
+        for s2 in siblings:
+            if s2 != name and pat.match(s2):
+                files.append(os.path.join(d, s2))
+    return files
+
+
+@app.route('/api/models/map/delete', methods=['POST'])
+def model_map_delete():
+    """Delete a model from the drive. dry_run:true only reports what would go
+    (the whole shard/layer group). Files referenced by a service's model_path
+    are never deleted."""
+    data = request.get_json(silent=True) or {}
+    p = (data.get('path') or '').strip()
+    if not p or not p.startswith('/'):
+        return jsonify({'success': False, 'error': 'absolute path required'}), 400
+    if not os.path.isfile(p):
+        return jsonify({'success': False, 'error': 'file not found'}), 404
+    files = sorted(set(_model_group_files(p)))
+    if any(_model_in_use_by_service(f) for f in files):
+        return jsonify({'success': False, 'error': 'in_use'}), 400
+    freed = 0
+    for f in files:
+        try:
+            freed += os.path.getsize(f)
+        except OSError:
+            pass
+    if data.get('dry_run'):
+        return jsonify({'success': True, 'files': files,
+                        'freed_gb': round(freed / 1024 ** 3, 2)})
+    deleted = []
+    for f in files:
+        try:
+            os.unlink(f)  # unlinks the link itself if it is a symlink
+            deleted.append(f)
+        except OSError as e:
+            return jsonify({'success': False,
+                            'error': f'{os.path.basename(f)}: {e}',
+                            'deleted': deleted}), 500
+    # Drop the dead entries from the cached rogue scan so the map updates
+    # immediately instead of on the next full scan.
+    try:
+        with MODEL_SCAN_LOCK:
+            if MODEL_SCAN_STATE.get('rogue'):
+                gone = set(deleted)
+                MODEL_SCAN_STATE['rogue'] = [
+                    r for r in MODEL_SCAN_STATE['rogue'] if r['path'] not in gone]
+                payload = {
+                    'finished_at': MODEL_SCAN_STATE.get('finished_at'),
+                    'checked': MODEL_SCAN_STATE.get('checked', 0),
+                    'rogue': MODEL_SCAN_STATE['rogue'],
+                }
+        tmp = MODEL_SCAN_RESULTS_FILE.with_name('model-scan.json.tmp')
+        with open(tmp, 'w') as f:
+            json.dump(payload, f, indent=2)
+        os.replace(tmp, MODEL_SCAN_RESULTS_FILE)
+    except OSError:
+        pass
+    return jsonify({'success': True, 'deleted': deleted,
+                    'freed_gb': round(freed / 1024 ** 3, 2)})
+
+
 @app.route('/api/models/map')
 def models_map():
     """Model Map: detected models grouped by top-level drive location.

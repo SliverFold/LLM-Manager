@@ -285,7 +285,7 @@ if [ "$PAITON" = "true" ]; then
     log "Paiton plugin is AMD-only — skipping (vendor: $VENDOR)"
   else
     log "Installing Paiton plugin (MXFP4/NVFP4 kernels)…"
-    PAITON_REPO="${PAITON_REPO:-$HOME/Desktop/AI/paiton-vllm-plugin}"
+    PAITON_REPO="${PAITON_REPO:-$HOME/paiton-vllm-plugin}"
     if [ ! -d "$PAITON_REPO" ]; then
       log "Cloning paiton-vllm-plugin from GitHub…"
       git clone https://github.com/Eliovp-BV/paiton-vllm-plugin "$PAITON_REPO" || {
