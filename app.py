@@ -4621,7 +4621,24 @@ def _du_gb(p, timeout=30):
     return 0.0
 
 
-MAP_SYSTEM_CACHE = {'at': 0.0, 'data': None}
+MAP_SYSTEM_RESULTS_FILE = Path(__file__).parent / 'config' / 'model-map-system.json'
+
+
+def _map_system_load_persisted():
+    """Load the last completed system scan from disk so a restart (or the
+    first request after boot) serves remembered data instantly instead of
+    blocking on a full du/docker scan."""
+    try:
+        with open(MAP_SYSTEM_RESULTS_FILE) as f:
+            data = json.load(f)
+        if isinstance(data, dict) and data.get('docker') is not None and data.get('venvs') is not None:
+            return data
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+MAP_SYSTEM_CACHE = {'at': 0.0, 'data': _map_system_load_persisted()}
 MAP_SYSTEM_RESCAN = threading.Lock()
 MAP_SYSTEM_TTL = 60  # seconds — the card only polls this when the section is open
 
@@ -4783,11 +4800,12 @@ def _map_system_chats():
 def _map_system_data(force=False):
     """Docker + venvs + agent memory + chat files for the Model Map's
     System data section. du + docker spawns are slow, so the result is
-    cached for MAP_SYSTEM_TTL seconds. Stale-while-revalidate: after the
-    first scan the endpoint NEVER blocks on a rescan — it returns the
+    cached for MAP_SYSTEM_TTL seconds. Stale-while-revalidate: the cache is
+    seeded from the persisted scan (config/model-map-system.json) at boot,
+    so the endpoint almost never blocks on a rescan — it returns the
     (possibly stale) data immediately and refreshes in a background
-    thread. Only a forced refresh with no background scan running, or the
-    very first scan, blocks (a few seconds)."""
+    thread. Only a forced refresh with no background scan running, or a
+    first scan with nothing persisted yet, blocks."""
     now = time.time()
     fresh = MAP_SYSTEM_CACHE['data'] is not None and now - MAP_SYSTEM_CACHE['at'] < MAP_SYSTEM_TTL
     if not force and fresh:
@@ -4809,21 +4827,42 @@ def _map_system_data(force=False):
 
 def _map_system_scan():
     """Run the du + docker scan and replace the cache. Caller holds
-    MAP_SYSTEM_RESCAN (foreground or background)."""
+    MAP_SYSTEM_RESCAN (foreground or background).
+
+    Each scan updates the remembered data: new items are added, gone items
+    are dropped, and sizes are refreshed. But an item whose du timed out
+    (size 0.0) keeps its previously remembered size, so a slow scan never
+    empties the section. The result is persisted to disk so it survives
+    restarts and the next scan's merge has something to remember."""
+    prev = MAP_SYSTEM_CACHE['data'] or {}
+    prev_venvs = {v['path']: v.get('size_gb', 0) for v in prev.get('venvs', [])}
+    prev_ov = prev.get('memory', {}).get('openviking', {})
+    ov_dir = Path.home() / '.openviking'
     data = {
         'docker': _map_system_docker(),
         'venvs': _map_system_venvs(),
         'chats': _map_system_chats(),
         'memory': {
             'openviking': {
-                'path': str(Path.home() / '.openviking'),
-                'size_gb': _du_gb(Path.home() / '.openviking'),
-                'workspace_gb': _du_gb(Path.home() / '.openviking' / 'workspace'),
-                'models_gb': _du_gb(Path.home() / '.openviking' / 'models'),
+                'path': str(ov_dir),
+                'size_gb': _du_gb(ov_dir) or prev_ov.get('size_gb', 0),
+                'workspace_gb': _du_gb(ov_dir / 'workspace') or prev_ov.get('workspace_gb', 0),
+                'models_gb': _du_gb(ov_dir / 'models') or prev_ov.get('models_gb', 0),
             }
         },
         'computed_at': datetime.now().isoformat(timespec='seconds'),
     }
+    # A 0.0 size means du timed out / failed — keep the remembered size.
+    for v in data['venvs']:
+        if not v['size_gb'] and prev_venvs.get(v['path']):
+            v['size_gb'] = prev_venvs[v['path']]
+    try:
+        tmp = MAP_SYSTEM_RESULTS_FILE.with_name('model-map-system.json.tmp')
+        with open(tmp, 'w') as f:
+            json.dump(data, f, indent=2)
+        os.replace(tmp, MAP_SYSTEM_RESULTS_FILE)
+    except OSError:
+        pass
     MAP_SYSTEM_CACHE['at'] = time.time()
     MAP_SYSTEM_CACHE['data'] = data
 
