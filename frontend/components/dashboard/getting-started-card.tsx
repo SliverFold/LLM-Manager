@@ -6,6 +6,9 @@
 // Rendered inside the "Getting Started" pop-out box in the sidebar (next to
 // the LLM Manager title) — it used to be a collapsible card in the right
 // column. No card chrome here: the pop-out provides the frame.
+//
+// Flow (user-directed order): 1) Hermes  2) OpenViking  3) Hermes VCC
+// 4) a model backend  →  then: add a service card  →  then: feature tour.
 
 const MODEL_ROUTES: { file: string; backend: string; note: string }[] = [
   {
@@ -38,69 +41,67 @@ const MODEL_ROUTES: { file: string; backend: string; note: string }[] = [
 export function GettingStartedContent() {
   return (
     <div className="space-y-4 text-sm">
+      {/* ---------- the four installs ---------- */}
       <div className="space-y-2">
-        <p className="font-medium text-foreground">Get a model chatting — then make it stick</p>
+        <p className="font-medium text-foreground">Set up the brain around your model</p>
         <p className="text-xs text-muted-foreground">
-          Two clicks take you from model file to chat; three optional installs make the chat
-          remember and stay fast.
+          Four one-click installs from the installer cards further down the page — in this
+          order. They turn a bare model into a chat that remembers and stays fast.
         </p>
         <div className="space-y-2">
           <div>
             <p className="text-xs">
-              <span className="font-semibold text-foreground">1. Add a service card</span>
-              <span className="text-muted-foreground"> — the “+ Add service” button next to the
-              Model Services heading. Pick the model and its backend (the format table below
-              says which fits), tune GPUs, %VRAM and context on the card, then
-              <span className="font-medium text-foreground"> Start</span> launches the model.</span>
+              <span className="font-semibold text-foreground">1. Hermes</span>
+              <span className="text-muted-foreground"> — the chat + agent layer. It powers
+              the web chat in the sidebar: each service card you add gets its own Hermes
+              profile, and the chat bubble on its row opens it. Install it first — the
+              other two builds on it.</span>
             </p>
           </div>
           <div>
             <p className="text-xs">
-              <span className="font-semibold text-foreground">2. Open the chat</span>
-              <span className="text-muted-foreground"> — in the left sidebar under
-              <span className="font-medium text-foreground"> Model chats</span>, click the chat
-              bubble on the service's row. That loads the model into a Hermes web chat — each
-              service card gets its own Hermes profile.</span>
+              <span className="font-semibold text-foreground">2. OpenViking</span>
+              <span className="text-muted-foreground"> — memory. Automatically captures
+              what the chat learns and recalls it in later sessions with semantic search,
+              so the model doesn't start from zero every time.</span>
+            </p>
+          </div>
+          <div>
+            <p className="text-xs">
+              <span className="font-semibold text-foreground">3. Hermes VCC</span>
+              <span className="text-muted-foreground"> — makes long-chat summaries instant.
+              When the context fills up, it compacts the conversation deterministically
+              instead of spending an LLM call on the summary: no model call, ~0.05 s, and
+              every compressed line stays recallable by reference. Pick a profile in its
+              card (it shows which profiles already have it), install, then restart the
+              gateway when the card tells you to.</span>
+            </p>
+          </div>
+          <div>
+            <p className="text-xs">
+              <span className="font-semibold text-foreground">4. A model backend</span>
+              <span className="text-muted-foreground"> — the runner for your model files.
+              Pick the one matching your files (the format table below); the Model Map's
+              system data also shows which backends are already ready on this machine.
+              The installer cards further down handle everything else.</span>
             </p>
           </div>
         </div>
-        <p className="font-medium text-foreground">The three installs that make it better</p>
-        <div className="space-y-2">
-          <div>
-            <p className="text-xs">
-              <span className="font-semibold text-foreground">Hermes</span>
-              <span className="text-muted-foreground"> — the chat + agent layer behind the web
-              chat in step 2. Install from the Hermes installer card further down.</span>
-            </p>
-          </div>
-          <div>
-            <p className="text-xs">
-              <span className="font-semibold text-foreground">OpenViking</span>
-              <span className="text-muted-foreground"> — memory management. Automatically captures what the chat
-              learns and recalls it in later sessions with semantic search, so the model doesn't
-              start from zero every time.</span>
-            </p>
-          </div>
-          <div>
-            <p className="text-xs">
-              <span className="font-semibold text-foreground">Hermes VCC</span>
-              <span className="text-muted-foreground"> — makes chat summaries instant. When the context fills up,
-              it compacts the conversation deterministically instead of spending an LLM call on the
-              summary: no model call, ~0.05s, and every compressed line stays recallable by reference.
-              Pick a profile, install, then restart the gateway.</span>
-            </p>
-          </div>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          All three have installer cards further down the page — Hermes, OpenViking and Hermes VCC.
-        </p>
       </div>
 
+      {/* ---------- add a service card ---------- */}
       <div className="space-y-2">
-        <p className="font-medium text-foreground">Where does a HuggingFace download go?</p>
+        <p className="font-medium text-foreground">Then add it as a service card</p>
         <p className="text-xs text-muted-foreground">
-          The file format decides the backend. Browse models with the HuggingFace button
-          above the service list, then pick the matching backend in “Add service”.
+          The <span className="font-medium text-foreground">“+ Add service”</span> button
+          next to the Model Services heading. Pick the model and its backend, tune GPUs,
+          %VRAM and context on the card, then <span className="font-medium text-foreground">Start</span>{' '}
+          launches the model. When it's up, click the chat bubble on its row in the left
+          sidebar under <span className="font-medium text-foreground">Model chats</span> —
+          that opens the model in its own Hermes chat.
+        </p>
+        <p className="text-xs text-muted-foreground">
+          The file format decides the backend:
         </p>
         {/* Stacked rows, not a 2-column table: the monospace format strings
             are long and a nowrap first column overflows the card on normal
@@ -118,30 +119,55 @@ export function GettingStartedContent() {
           ))}
         </div>
         <p className="text-xs text-muted-foreground">
-          Format picks the loader, VRAM decides which card the model fits on. Once added,
-          the service card is the single source of truth — cards, TP, %VRAM and context are
-          all tuned there, and <span className="font-medium text-foreground">Start</span> launches
-          exactly what the card saved. The installer cards further down the page show which
-          backends are ready on this machine.
+          Browse models with the <span className="font-medium text-foreground">HuggingFace</span>{' '}
+          button above the service list first if you don't have files yet. Once added,
+          the service card is the single source of truth — cards, TP, %VRAM and context
+          are all tuned there, and <span className="font-medium text-foreground">Start</span>{' '}
+          launches exactly what the card saved.
         </p>
       </div>
 
+      {/* ---------- feature tour ---------- */}
       <div className="space-y-2">
-        <p className="font-medium text-foreground">ComfyUI + your LLMs</p>
+        <p className="font-medium text-foreground">What else is in here</p>
         <ul className="list-disc space-y-1 pl-4 text-xs text-muted-foreground">
           <li>
-            Chat with any model here to write or fix a ComfyUI workflow — paste the
-            workflow JSON (or a screenshot) into the chat and ask for changes.
-            Or, ask your LLM agent to find the install and search through your current
-            setup. It can figure it all out for you.
+            <span className="font-medium text-foreground">Benchmarks</span> — the
+            Benchmark button on every service card runs a load test and reads the results
+            in plain language: per-user speed, combined throughput, first-word and
+            inter-token latency (avg + p95), token totals, and where the GPU saturates.
+            Quick (~1–2 min) or a full 1→8 user sweep (~5–10 min); past runs stay listed
+            under Recent runs.
           </li>
           <li>
-            Start/stop ComfyUI from its card (next to the service detail) and watch its
-            live stats and logs there.
+            <span className="font-medium text-foreground">Model Map</span> — every model
+            file on disk grouped by home directory with sizes, models that live outside
+            the usual folders, and a system-data section (Docker images, venvs, Hermes
+            memory, chat files).
           </li>
           <li>
-            Script it: queue workflows from a script through the ComfyUI API, then
-            stitch several video outputs into one with ffmpeg or a post-process script.
+            <span className="font-medium text-foreground">Throughput & power</span> — the
+            Generation Throughput card meters live tokens/s and the wattage of the
+            service's GPUs; the Total Generation card keeps the lifetime token ledger
+            with per-day/per-week averages and cost-per-hour, in your currency.
+          </li>
+          <li>
+            <span className="font-medium text-foreground">Model tools (experimental)</span>{' '}
+            — aim Codex, Aider or the Qwen CLI tools at a manager service from their
+            installer cards so the chat can use them as specialized agents.
+          </li>
+          <li>
+            <span className="font-medium text-foreground">ComfyUI</span> — start/stop
+            image & video generation from its card and watch its live stats and logs;
+            chat with any model here to write or fix a ComfyUI workflow (paste the JSON
+            or a screenshot and ask for changes), or queue workflows from a script
+            through the ComfyUI API and stitch outputs with ffmpeg.
+          </li>
+          <li>
+            <span className="font-medium text-foreground">Make it yours</span> — nine
+            languages, light/dark, and two visual themes (Manager / Hermes style) from
+            the header; the Manager Update button installs new manager versions from
+            GitHub.
           </li>
         </ul>
       </div>
