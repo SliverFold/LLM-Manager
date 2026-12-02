@@ -19,7 +19,7 @@ from PIL import Image
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASE = os.path.join(ROOT, 'docs', 'screenshots')
 WIDTH = 1200
-FRAME_MS = 4000  # 4s per shot
+FRAME_MS = 5000  # 5s per shot
 
 
 def main():
