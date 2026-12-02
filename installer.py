@@ -975,6 +975,37 @@ def detect_lmstudio():
     return out
 
 
+def detect_guidellm(venv='~/guidellm-venv'):
+    """GuideLLM benchmark engine: own venv + pip package. Filesystem-only
+    (the status poll runs every 5 s — a `pip show` spawn would be fine but a
+    metadata import is cheaper)."""
+    home = Path(os.path.expanduser(venv))
+    out = {
+        'installed': False,
+        'venv': str(home),
+        'version': None,
+        'detail': '',
+    }
+    py = home / 'bin' / 'python'
+    if not py.exists():
+        out['detail'] = f'no venv at {home}'
+        return out
+    try:
+        r = subprocess.run(
+            [str(py), '-c', 'import importlib.metadata as m; print(m.version("guidellm"))'],
+            capture_output=True, text=True, timeout=20,
+        )
+        ver = (r.stdout or '').strip()
+        if r.returncode == 0 and ver and 'not found' not in ver.lower():
+            out['installed'] = True
+            out['version'] = ver
+            return out
+    except Exception:
+        pass
+    out['detail'] = 'venv present but guidellm missing — re-run the install'
+    return out
+
+
 def _hermes_memory_provider(profile=''):
     """Value of `memory: provider:` in a profile's config.yaml (line-based, no YAML dep)."""
     home, _ = _hermes_profile_home(profile)
@@ -1315,6 +1346,23 @@ def _build_install_cmd(kind, params):
         return ['bash', str(SCRIPTS_DIR / 'install_comfyui.sh'), dir]
     elif kind == 'lmstudio':
         return ['bash', str(SCRIPTS_DIR / 'install_lmstudio.sh')]
+    elif kind == 'guidellm':
+        venv = os.path.expanduser(params.get('venv') or '~/guidellm-venv')
+        return ['bash', str(SCRIPTS_DIR / 'install_guidellm.sh'), venv]
+    elif kind == 'benchmark':
+        # run_benchmark.sh <venv> <base_url> <key_file_or_empty> <model> <suite> <out_file> <tokenizer_dir_or_empty>
+        # The API key travels in a 0600 file (path in argv, key never in argv —
+        # the job log prints the full command line).
+        return [
+            str(SCRIPTS_DIR / 'run_benchmark.sh'),
+            os.path.expanduser(params.get('venv') or '~/guidellm-venv'),
+            params['base_url'],
+            params.get('key_file') or '',
+            params['model'],
+            params.get('suite') or 'quick',
+            params['out_file'],
+            params.get('tokenizer') or '',
+        ]
     elif kind == 'openviking':
         profile = (params.get('profile') or '').strip()
         return ['bash', str(SCRIPTS_DIR / 'install_openviking.sh'), profile]
@@ -1751,6 +1799,9 @@ def start_uninstall_job(kind, params):
         cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_comfyui.sh'), dir, remove_checkout]
     elif kind == 'lmstudio':
         cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_lmstudio.sh')]
+    elif kind == 'guidellm':
+        venv = os.path.expanduser(params.get('venv') or '~/guidellm-venv')
+        cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_guidellm.sh'), venv]
     elif kind == 'openviking':
         profile = (params.get('profile') or '').strip()
         remove_workspace = 'true' if params.get('remove_workspace') else 'false'

@@ -5079,6 +5079,7 @@ def get_installer_status():
         'hermes': installer.detect_hermes(),
         'comfyui': installer.detect_comfyui(comfy_dir),
         'lmstudio': installer.detect_lmstudio(),
+        'guidellm': installer.detect_guidellm(request.args.get('guidellm_venv') or '~/guidellm-venv'),
         'openviking': {**installer.detect_openviking(ov_profile),
                         'profiles': installer.detect_openviking_profiles()},
         'vcc': {**installer.detect_vcc(vcc_profile), 'profiles': installer.detect_vcc_profiles(),
@@ -5119,6 +5120,232 @@ def install_lmstudio():
     if err:
         return jsonify({'success': False, 'message': err}), 400
     return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
+
+@app.route('/api/installer/guidellm', methods=['POST'])
+def install_guidellm():
+    """Start a GuideLLM (benchmark engine) install job. Body: {venv?}."""
+    body = request.get_json(silent=True) or {}
+    job_id, err = installer.start_job('guidellm', body)
+    if err:
+        return jsonify({'success': False, 'message': err}), 400
+    return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
+
+
+def _bench_dir():
+    return Path.home() / 'logs' / 'benchmarks'
+
+
+def _find_tokenizer_dir(wanted):
+    """Local dir holding a tokenizer that best matches the model name.
+    GuideLLM's synthetic data needs a real tokenizer to hit exact token
+    counts, and the local model IDs don't exist on HuggingFace — so point
+    it at a local model directory (paiton cache / HF hub snapshots)."""
+    roots = [
+        (Path.home() / 'paiton-vllm-plugin' / 'model-cache', False),
+        (Path.home() / '.cache' / 'huggingface' / 'hub', True),
+    ]
+    cands = []
+    for root, is_hub in roots:
+        if not root.is_dir():
+            continue
+        if is_hub:
+            for repo in root.glob('models--*'):
+                for tok in repo.glob('snapshots/*/tokenizer_config.json'):
+                    cands.append((repo.name, tok.parent))
+        else:
+            for tok in root.glob('*/tokenizer_config.json'):
+                cands.append((tok.parent.name, tok.parent))
+    if not cands:
+        return None
+    tokens = [t for t in re.split(r'[-_. /]+', (wanted or '').lower()) if t]
+
+    def score(name):
+        n = name.lower()
+        return sum(1 for t in tokens if len(t) > 1 and t in n)
+
+    cands.sort(key=lambda c: score(c[0]), reverse=True)
+    best = cands[0]
+    return str(best[1]) if score(best[0]) > 0 else None
+
+
+def _resolve_bench_model(base_url, api_key, wanted):
+    """Model ID the server expects: ask /v1/models and match by id, then by
+    substring. None when the endpoint is unreachable (service not running)."""
+    try:
+        req = urllib.request.Request(f'{base_url}/models')
+        if api_key:
+            req.add_header('Authorization', f'Bearer {api_key}')
+        with urllib.request.urlopen(req, timeout=5) as r:
+            data = json.load(r)
+        ids = [m.get('id') for m in data.get('data', []) if m.get('id')]
+    except Exception:
+        return None
+    if not ids:
+        return None
+    if wanted in ids:
+        return wanted
+    wl = (wanted or '').lower()
+    for i in ids:
+        if i.lower() == wl:
+            return i
+    wq = wl.replace(' ', '').replace('/', '')
+    for i in ids:
+        if wq and wq in i.lower().replace(' ', '').replace('/', ''):
+            return i
+    return ids[0]
+
+
+@app.route('/api/benchmarks/run', methods=['POST'])
+def benchmarks_run():
+    """Run a GuideLLM benchmark against a RUNNING service.
+    Body: {service_key, suite: 'quick'|'full'}. Saves the report to
+    ~/logs/benchmarks/<service_key>_<ts>.json."""
+    body = request.get_json(silent=True) or {}
+    key = (body.get('service_key') or '').strip()
+    suite = (body.get('suite') or 'quick').strip()
+    if suite not in ('quick', 'full'):
+        return jsonify({'success': False, 'message': 'suite must be quick or full'}), 400
+    service = SERVICES.get(key)
+    if not service:
+        return jsonify({'success': False, 'message': f'unknown service {key!r}'}), 404
+    port = (service.get('default_params') or {}).get('port') or service.get('port')
+    if not port:
+        return jsonify({'success': False, 'message': 'service has no port configured'}), 400
+    base_url = f'http://127.0.0.1:{port}/v1'
+    api_key = service.get('api_key') or ''
+    if not installer.detect_guidellm()['installed']:
+        return jsonify({'success': False,
+                        'message': 'GuideLLM is not installed — install it from the Installers section first'}), 400
+    model_id = _resolve_bench_model(base_url, api_key, service.get('model') or service.get('name'))
+    if not model_id:
+        return jsonify({'success': False, 'message': 'service is not reachable — start it first'}), 503
+    tokenizer_dir = _find_tokenizer_dir(service.get('model') or service.get('name'))
+    if not tokenizer_dir:
+        return jsonify({'success': False,
+                        'message': 'no local tokenizer found for this model — GuideLLM needs one to size the synthetic prompts'}), 400
+    ts = datetime.now().strftime('%Y%m%d_%H%M%S')
+    out_file = str(_bench_dir() / f'{key}_{ts}.json')
+    # Service key in a 0600 file: the job log prints the full command line, so
+    # the key itself must never sit in argv. Stale keys from killed jobs are
+    # cleaned up each run.
+    _bench_dir().mkdir(parents=True, exist_ok=True)
+    key_file = ''
+    if api_key:
+        key_file = str(_bench_dir() / f'.key_{ts}')
+        with open(key_file, 'w') as kf:
+            kf.write(api_key)
+        os.chmod(key_file, 0o600)
+    for stale in _bench_dir().glob('.key_*'):
+        if stale.name != f'.key_{ts}':
+            try:
+                stale.unlink()
+            except OSError:
+                pass
+    job_id, err = installer.start_job('benchmark', {
+        'base_url': base_url, 'key_file': key_file, 'model': model_id,
+        'suite': suite, 'out_file': out_file, 'tokenizer': tokenizer_dir,
+    })
+    if err:
+        return jsonify({'success': False, 'message': err}), 400
+    return jsonify({'success': True, 'job': job_id,
+                    'log_file': installer.JOBS[job_id]['log_file'],
+                    'model': model_id, 'out_file': out_file})
+
+
+@app.route('/api/benchmarks/results')
+def benchmarks_results():
+    """Saved benchmark runs for a service (newest first). Each run carries
+    the key numbers parsed from GuideLLM's report, plus the raw path."""
+    key = (request.args.get('service') or '').strip()
+    if not key:
+        return jsonify({'success': False, 'message': 'service required'}), 400
+    limit = min(int(request.args.get('limit') or 20), 100)
+    runs = []
+    d = _bench_dir()
+    if d.is_dir():
+        for f in sorted(d.glob(f'{key}_*.json'), reverse=True)[:limit]:
+            try:
+                runs.append(_bench_summary(f))
+            except Exception:
+                continue
+    return jsonify({'success': True, 'runs': runs})
+
+
+def _bench_summary(f):
+    """Parse one saved GuideLLM report into the numbers the UI shows.
+    Report v2 shape: config.spec.backend.model; benchmarks[] per concurrency
+    level with metrics.* = {successful: {mean, percentiles.p50/p95, ...}}."""
+    import time as _time
+    raw = json.loads(f.read_text())
+    out = {
+        'file': str(f),
+        'ts': _time.strftime('%Y-%m-%d %H:%M', _time.localtime(f.stat().st_mtime)),
+        'suite': None,
+        'model': None,
+        'levels': [],   # [{concurrency, reqs, ok, err, output_tps, ttft_ms, itl_ms, ...}]
+        'total_seconds': None,
+    }
+    cfg = (raw.get('config') or {}).get('spec') or {}
+    out['model'] = (cfg.get('backend') or {}).get('model')
+    # Suite marker: run_benchmark.sh writes it next to the report as
+    # <report>.suite (appended), not a suffix replacement.
+    side = f.with_name(f.name + '.suite')
+    if side.exists():
+        out['suite'] = side.read_text().strip() or None
+
+    def _num(x):
+        try:
+            return float(x)
+        except (TypeError, ValueError):
+            return None
+
+    def _stat(m):
+        """mean/p50/p95 from a metric's per-outcome stats block, or None."""
+        if not isinstance(m, dict):
+            return None
+        s = m.get('successful')
+        if not isinstance(s, dict):
+            return None
+        p = s.get('percentiles') or {}
+        return {'mean': _num(s.get('mean')), 'p50': _num(p.get('p50')), 'p95': _num(p.get('p95'))}
+
+    for b in raw.get('benchmarks') or []:
+        m = b.get('metrics') or {}
+        strat = (b.get('config') or {}).get('strategy') or {}
+        streams = strat.get('streams') or strat.get('max_concurrency') or 1
+        rt = m.get('request_totals') or {}
+        tps = _stat(m.get('output_tokens_per_second'))
+        ttft = _stat(m.get('time_to_first_token_ms'))
+        itl = _stat(m.get('inter_token_latency_ms'))
+        lvl = {
+            'concurrency': int(streams or 1),
+            'reqs': _num(rt.get('total')),
+            'ok': _num(rt.get('successful')),
+            'err': _num(rt.get('errored')),
+            'output_tps': tps['mean'] if tps else None,
+            'output_tps_p50': tps['p50'] if tps else None,
+            'ttft_ms': ttft['mean'] if ttft else None,
+            'ttft_ms_p95': ttft['p95'] if ttft else None,
+            'itl_ms': itl['mean'] if itl else None,
+            'itl_ms_p95': itl['p95'] if itl else None,
+        }
+        if any(lvl.get(k) is not None for k in ('output_tps', 'ttft_ms')):
+            out['levels'].append(lvl)
+    out['levels'].sort(key=lambda l: l.get('concurrency') or 0)
+    # A run where nothing succeeded carries no real numbers — suppress the
+    # headline so the UI can show a failure row instead of "0 words/s".
+    if not out['levels'] or all((l.get('ok') or 0) == 0 for l in out['levels']):
+        out['headlines'] = {'output_tps': None, 'ttft_ms': None}
+        return out
+    # Best single-user decode speed = the c=1 row (what the card headline shows)
+    c1 = next((l for l in out['levels'] if l.get('concurrency') == 1), None)
+    if c1 is None and out['levels']:
+        c1 = out['levels'][0]
+    out['headlines'] = {
+        'output_tps': c1['output_tps'] if c1 else None,
+        'ttft_ms': c1['ttft_ms'] if c1 else None,
+    }
+    return out
 
 @app.route('/api/installer/openviking', methods=['POST'])
 def install_openviking():

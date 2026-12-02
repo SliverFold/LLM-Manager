@@ -3,13 +3,42 @@
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Play, Square, FileText, HardDrive, Trash2 } from 'lucide-react';
+import { Play, Square, FileText, HardDrive, Trash2, Gauge } from 'lucide-react';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import type { ServiceInfo, GPUInfo } from '@/lib/types';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useLoaders } from '@/hooks/use-dashboard-data';
 import { toast } from 'sonner';
 import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
+
+interface BenchLevel {
+  concurrency: number;
+  reqs: number | null;
+  ok: number | null;
+  err: number | null;
+  output_tps: number | null;
+  output_tps_p50: number | null;
+  ttft_ms: number | null;
+  ttft_ms_p95: number | null;
+  itl_ms: number | null;
+  itl_ms_p95: number | null;
+}
+
+interface BenchRun {
+  file: string;
+  ts: string;
+  suite: string | null;
+  model: string | null;
+  levels: BenchLevel[];
+  headlines: { output_tps: number | null; ttft_ms: number | null };
+}
 
 interface ServiceDetailProps {
   serviceKey: string;
@@ -39,6 +68,77 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   const [maxModelLen, setMaxModelLen] = useState<number | null>(null);
   const [maxModelLenLoading, setMaxModelLenLoading] = useState(false);
   const [estimatedMaxCtx, setEstimatedMaxCtx] = useState<number | null>(null);
+  // Benchmark (GuideLLM): dialog + live job log + saved results.
+  const [benchOpen, setBenchOpen] = useState(false);
+  const [benchSuite, setBenchSuite] = useState<'quick' | 'full'>('quick');
+  const [benchStarting, setBenchStarting] = useState(false);
+  const [benchJob, setBenchJob] = useState<string | null>(null);
+  const [benchLog, setBenchLog] = useState('');
+  const [benchStatus, setBenchStatus] = useState<'running' | 'done' | 'failed'>('running');
+  const [benchRuns, setBenchRuns] = useState<BenchRun[]>([]);
+
+  const refreshBenchRuns = useCallback(async () => {
+    try {
+      const res = await fetch(getApiUrl(`/api/benchmarks/results?service=${encodeURIComponent(serviceKey)}`));
+      const data = await res.json();
+      if (data.success) setBenchRuns(data.runs || []);
+    } catch {
+      // non-fatal: results panel just stays empty
+    }
+  }, [serviceKey]);
+
+  useEffect(() => {
+    if (benchOpen) refreshBenchRuns();
+  }, [benchOpen, refreshBenchRuns]);
+
+  // Poll the benchmark job: one endpoint gives both the tail log and status.
+  useEffect(() => {
+    if (!benchJob) return;
+    let stop = false;
+    const tick = async () => {
+      try {
+        const res = await fetch(getApiUrl(`/api/installer/logs?job=${benchJob}`));
+        const data = await res.json();
+        if (stop || !data.success) return;
+        setBenchLog((data.logs || '').slice(-20000));
+        if (data.status === 'done' || data.status === 'failed') {
+          setBenchStatus(data.status);
+          if (data.status === 'done') refreshBenchRuns();
+        }
+      } catch {
+        // transient poll error — next tick retries
+      }
+    };
+    tick();
+    const iv = setInterval(tick, 2500);
+    return () => {
+      stop = true;
+      clearInterval(iv);
+    };
+  }, [benchJob, refreshBenchRuns]);
+
+  const startBench = useCallback(async () => {
+    setBenchStarting(true);
+    setBenchStatus('running');
+    setBenchLog('');
+    try {
+      const res = await fetch(getApiUrl('/api/benchmarks/run'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ service_key: serviceKey, suite: benchSuite }),
+      });
+      const data = await res.json();
+      if (data.success && data.job) {
+        setBenchJob(data.job);
+      } else {
+        toast.error(data.message || t('sd.benchStartFailed'));
+      }
+    } catch (e: any) {
+      toast.error(t('sd.benchStartFailed', { msg: e?.message || String(e) }));
+    } finally {
+      setBenchStarting(false);
+    }
+  }, [serviceKey, benchSuite, t]);
   // KV cache quantization (8-bit fp8 / 4-bit fp4) — a per-service setting,
   // shown for every backend that supports it (vLLM, Paiton, LM Studio).
   // It's persisted per loader vocabulary (fp4 -> kv4 for Paiton, q4_0 for
@@ -687,6 +787,17 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             <FileText className="h-3 w-3 mr-1" />
             {t('sd.logs')}
           </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className="flex-1"
+            onClick={() => setBenchOpen(true)}
+            disabled={isLoading || !isRunning}
+            title={!isRunning ? t('sd.benchNeedRunning') : undefined}
+          >
+            <Gauge className="h-3 w-3 mr-1" />
+            {t('sd.benchmark')}
+          </Button>
         </div>
         <div className="pt-2 border-t border-border/50">
           {/* KV cache quantization — every backend that supports it */}
@@ -1096,6 +1207,132 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
         </div>
       </CardContent>
 
+      {/* Benchmark dialog (GuideLLM) */}
+      <Dialog
+        open={benchOpen}
+        onOpenChange={(o) => {
+          // Keep the dialog open while a benchmark is in flight.
+          if (o || benchStatus !== 'running') setBenchOpen(o);
+        }}
+      >
+        <DialogContent className="sm:max-w-2xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>{t('sd.benchTitle', { model: service.model || service.name })}</DialogTitle>
+            <DialogDescription>{t('sd.benchDesc')}</DialogDescription>
+          </DialogHeader>
+
+          <div className="grid grid-cols-2 gap-2">
+            {(['quick', 'full'] as const).map((su) => (
+              <button
+                key={su}
+                type="button"
+                onClick={() => setBenchSuite(su)}
+                className={`rounded-md border p-2 text-left transition-colors ${
+                  benchSuite === su
+                    ? 'border-primary bg-primary/5'
+                    : 'border-border hover:bg-accent/50'
+                } ${benchJob ? 'opacity-50' : ''}`}
+              >
+                <div className="text-sm font-medium">
+                  {t(su === 'quick' ? 'sd.benchQuick' : 'sd.benchFull')}
+                </div>
+                <div className="text-xs text-muted-foreground">
+                  {t(su === 'quick' ? 'sd.benchQuickDesc' : 'sd.benchFullDesc')}
+                </div>
+              </button>
+            ))}
+          </div>
+
+          <Button onClick={startBench} disabled={!!benchJob || benchStarting || !isRunning} className="w-full">
+            <Gauge className="h-3 w-3 mr-1" />
+            {benchStarting ? t('sd.benchStarting') : t('sd.benchStart')}
+          </Button>
+
+          {benchJob && (
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-xs">
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    benchStatus === 'running'
+                      ? 'bg-amber-500 animate-pulse'
+                      : benchStatus === 'done'
+                        ? 'bg-emerald-500'
+                        : 'bg-red-500'
+                  }`}
+                />
+                <span className="font-mono">{benchJob}</span>
+                <span className="text-muted-foreground">
+                  {t(benchStatus === 'done' ? 'sd.benchDone' : benchStatus === 'failed' ? 'sd.benchFailed' : 'sd.benchRunning')}
+                </span>
+              </div>
+              <pre className="max-h-56 overflow-auto rounded-md bg-muted p-2 text-[10px] font-mono whitespace-pre-wrap">
+                {benchLog || '…'}
+              </pre>
+            </div>
+          )}
+
+          {benchRuns.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-xs font-semibold uppercase text-muted-foreground">{t('sd.benchResults')}</div>
+              {benchRuns.slice(0, 5).map((r) => {
+                const wps = r.headlines.output_tps != null ? r.headlines.output_tps / 1.3 : null;
+                return (
+                  <div key={r.file} className="space-y-1.5 rounded-md border p-2 text-xs">
+                    <div className="flex justify-between gap-2">
+                      <span className="font-mono text-muted-foreground">{r.ts}</span>
+                      <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase">{r.suite || '—'}</span>
+                    </div>
+                    {wps != null ? (
+                      <div className="text-[13px] leading-snug">
+                        {t('sd.benchHeadline', {
+                          wps: Math.round(wps),
+                          x: Math.max(1, Math.round(wps / 3)),
+                          ttft: r.headlines.ttft_ms != null ? Math.round(r.headlines.ttft_ms / 10) / 100 : '—',
+                        })}
+                      </div>
+                    ) : r.levels.length > 0 ? (
+                      <div className="text-[11px] text-red-400">{t('sd.benchFailedRun')}</div>
+                    ) : null}
+                    {r.levels.length > 0 && (
+                      <table className="w-full text-[10px]">
+                        <thead>
+                          <tr className="text-muted-foreground">
+                            <th className="text-left font-medium">{t('sd.benchUsers')}</th>
+                            <th className="text-right font-medium">{t('sd.benchSpeed')}</th>
+                            <th className="text-right font-medium">{t('sd.benchFirstWord')}</th>
+                            <th className="text-right font-medium">{t('sd.benchGap')}</th>
+                            <th className="text-right font-medium">{t('sd.benchOk')}</th>
+                          </tr>
+                        </thead>
+                        <tbody className="font-mono">
+                          {r.levels.map((l) => (
+                            <tr key={l.concurrency}>
+                              <td className="py-0.5">{l.concurrency}</td>
+                              <td className="text-right">{l.output_tps != null ? l.output_tps.toFixed(1) : '—'}</td>
+                              <td className="text-right">{l.ttft_ms != null ? `${Math.round(l.ttft_ms)} ms` : '—'}</td>
+                              <td className="text-right">{l.itl_ms != null ? `${l.itl_ms.toFixed(1)} ms` : '—'}</td>
+                              <td className="text-right">{l.ok != null ? `${Math.round(l.ok)}/${Math.round(l.reqs || l.ok)}` : '—'}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+                );
+              })}
+              <div className="space-y-0.5 rounded-md bg-muted/50 p-2 text-[11px] text-muted-foreground">
+                <div className="font-medium">{t('sd.benchRead')}</div>
+                <div>{t('sd.benchReadTps')}</div>
+                <div>{t('sd.benchReadTtft')}</div>
+                <div>{t('sd.benchReadItl')}</div>
+              </div>
+            </div>
+          )}
+          {benchRuns.length === 0 && !benchJob && (
+            <div className="text-xs text-muted-foreground">{t('sd.benchNone')}</div>
+          )}
+        </DialogContent>
+      </Dialog>
     </Card>
   );
 }

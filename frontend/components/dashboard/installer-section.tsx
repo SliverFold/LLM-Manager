@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { toast } from 'sonner';
 import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
-import { Cpu, Bot, Download, RefreshCw, ExternalLink, CheckCircle2, AlertCircle, Trash2, XCircle, Image as ImageIcon, Sparkles, Brain, ChevronDown, Search, Zap } from 'lucide-react';
+import { Cpu, Bot, Download, RefreshCw, ExternalLink, CheckCircle2, AlertCircle, Trash2, XCircle, Image as ImageIcon, Sparkles, Brain, ChevronDown, Search, Zap, Gauge } from 'lucide-react';
 
 interface InstallerStatus {
   system: {
@@ -68,6 +68,12 @@ interface InstallerStatus {
     lms: string | null;
     version: string | null;
     installed_at?: string | null;
+    detail: string;
+  };
+  guidellm: {
+    installed: boolean;
+    venv: string;
+    version: string | null;
     detail: string;
   };
   openviking: {
@@ -186,7 +192,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   const [channel, setChannel] = useState<'nightly' | 'stable'>('nightly');
   const [comfyDir, setComfyDir] = useState('~/ComfyUI-plain');
   const [qwenVenv, setQwenVenv] = useState('~/qwen-tools-venv');
-  const [installing, setInstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc'>(null);
+  const [installing, setInstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc'>(null);
   const [paitonInstalling, setPaitonInstalling] = useState(false);
   const [paitonDownloading, setPaitonDownloading] = useState(false);
   const [paitonModel, setPaitonModel] = useState('qwen38');
@@ -256,8 +262,8 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   const [lmstudioModel, setLmstudioModel] = useState('');
   const [vllmModelDownloading, setVllmModelDownloading] = useState(false);
   const [lmstudioModelDownloading, setLmstudioModelDownloading] = useState(false);
-  const [uninstalling, setUninstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider'>(null);
-  const [updating, setUpdating] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'strata' | 'qwen' | 'codex' | 'aider'>(null);
+  const [uninstalling, setUninstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider'>(null);
+  const [updating, setUpdating] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'openviking' | 'strata' | 'qwen' | 'codex' | 'aider'>(null);
   const [radianceInstalling, setRadianceInstalling] = useState(false);
   const [radianceUpdating, setRadianceUpdating] = useState(false);
   const [radianceDownloading, setRadianceDownloading] = useState(false);
@@ -461,7 +467,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   }, [logText]);
 
   const startInstall = useCallback(
-    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc') => {
+    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc') => {
       const body = kind === 'vllm' ? { venv, channel } : kind === 'comfyui' ? { dir: comfyDir } : kind === 'qwen' ? { venv: qwenVenv } : kind === 'vcc' ? { profile: vccProfile } : kind === 'openviking' ? { profile: ovProfile } : {};
       setInstalling(kind);
       try {
@@ -568,9 +574,11 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   }, [hpConfirm, hpData, removeHermesProfile]);
 
   const startUninstall = useCallback(
-    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider') => {
+    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider') => {
       if (kind === 'vllm') {
         if (!window.confirm(t('inst.uninstallConfirm', { venv: venv }))) return;
+      } else if (kind === 'guidellm') {
+        if (!window.confirm(t('inst.glUninstallConfirm'))) return;
       } else if (kind === 'hermes') {
         if (!window.confirm(t('inst.disableWebappConfirm'))) return;
       } else if (kind === 'comfyui') {
@@ -624,7 +632,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   // re-resolves the latest vendor-correct PyTorch wheels (ROCm from AMD,
   // CUDA from NVIDIA) + the latest vLLM; the others do a quick refresh.
   const startUpdate = useCallback(
-    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking' | 'strata' | 'qwen' | 'codex' | 'aider') => {
+    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'openviking' | 'strata' | 'qwen' | 'codex' | 'aider') => {
       if (kind === 'vllm') {
         if (!window.confirm(t('inst.vllmUpdateConfirm', { venv: venv }))) return;
       }
@@ -1098,6 +1106,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   const hermes = status?.hermes;
   const comfyui = status?.comfyui;
   const lms = status?.lmstudio;
+  const gl = status?.guidellm;
   const ov = status?.openviking;
   const vcc = status?.vcc;
 
@@ -1666,6 +1675,43 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
               </Button>
             </div>
           </div>
+        </CollapsibleCard>
+
+        {/* GuideLLM — benchmark engine (powers the Benchmark buttons on service cards) */}
+        <CollapsibleCard
+          icon={<Gauge className="h-4 w-4 text-primary" />}
+          title={t('inst.glTitle')}
+          headerRight={siteLink('https://github.com/vllm-project/guidellm')}
+          statusBadges={
+            gl?.installed ? (
+              <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                <CheckCircle2 className="mr-1 h-3 w-3" />
+                {t('inst.installed')} {gl.version}
+              </Badge>
+            ) : (
+              <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+            )
+          }
+          expanded={expanded.has('guidellm')}
+          onToggle={() => toggleCard('guidellm')}
+        >
+          <CardDescription>{t('inst.glDesc')}</CardDescription>
+          <div className="flex items-center gap-2 flex-wrap">
+            <Button onClick={() => startInstall('guidellm')} disabled={installing !== null || uninstalling !== null || updating !== null}>
+              <Download className="h-3 w-3 mr-1" />
+              {installing === 'guidellm' ? t('inst.installing') : gl?.installed ? t('inst.update') : t('inst.install')}
+            </Button>
+            {gl?.installed && (
+              <Button variant="destructive" onClick={() => startUninstall('guidellm')} disabled={uninstalling !== null || installing !== null || updating !== null}>
+                <Trash2 className="h-3 w-3 mr-1" />
+                {uninstalling === 'guidellm' ? t('inst.uninstalling') : t('inst.uninstall')}
+              </Button>
+            )}
+            {gl?.installed && (
+              <span className="text-xs text-muted-foreground font-mono truncate">{gl.venv}</span>
+            )}
+          </div>
+          <p className="text-xs text-muted-foreground">{t('inst.glHint')}</p>
         </CollapsibleCard>
 
         {/* Strata — local AI engine (Docker image + terminal CLI) */}
