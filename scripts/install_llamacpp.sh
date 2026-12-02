@@ -107,7 +107,7 @@ fi
 
 # --- 3. configure + build ---
 mkdir -p "$DIR/build"
-FLAGS="-DCMAKE_BUILD_TYPE=Release -DLLAMA_BUILD_TESTS=OFF"
+FLAGS="-DCMAKE_BUILD_TYPE=Release -DLLAMA_BUILD_TESTS=OFF -DCMAKE_INSTALL_RPATH=\"$DIR/install/lib\""
 case "$VENDOR" in
   amd)    FLAGS="$FLAGS -DGGML_HIP=ON -DHIP_HIPXX_ARCHITECTURES=\"$AMD_ARCHS\"" ;;
   nvidia) FLAGS="$FLAGS -DGGML_CUDA=ON" ;;
@@ -135,6 +135,9 @@ git -C "$DIR" describe --tags --always 2>/dev/null > "$DIR/.llama_cpp_version" |
 log "version marker: $(cat "$DIR/.llama_cpp_version")"
 
 # --- 6. verify ---
+# The installed binary's runtime path may be cleared by the toolchain; make
+# sure the sibling lib dir is visible so --version/GPU checks actually run.
+export LD_LIBRARY_PATH="$DIR/install/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 VERLINE="$("$DIR/install/bin/llama-server" --version 2>/dev/null | head -1 || true)"
 if [ -n "$VERLINE" ]; then
   log "verify OK: $VERLINE"

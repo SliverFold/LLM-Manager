@@ -1084,13 +1084,14 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
               <p className="text-xs text-muted-foreground">
                 {t('sd.vramCapped97')}
               </p>
-              {/* Which card(s) the service runs on (Radiance / vLLM / Paiton).
-                  The context max below depends on the selection, so the
-                  switch lives here too — each card individually, plus 2 / 3 /
-                  4 cards (first N in index order), n cards = TPn for radiance
-                  and vLLM (applies on start). Paiton: single cards only —
-                  its launchers run one card per server. */}
-              {(loaderKey === 'radiance' || loaderKey === 'vllm' || loaderKey === 'paiton') && availableGpus.length > 0 && (
+              {/* Which card(s) the service runs on (Radiance / vLLM / Paiton /
+                  llama.cpp). The context max below depends on the selection,
+                  so the switch lives here too — each card individually, plus
+                  2 / 3 / 4 cards (first N in index order), n cards = TPn for
+                  radiance and vLLM (applies on start). Paiton: single cards
+                  only — its launchers run one card per server. llama.cpp:
+                  the default layer split pipelines across the selected cards. */}
+              {(loaderKey === 'radiance' || loaderKey === 'vllm' || loaderKey === 'paiton' || loaderKey === 'llama_cpp') && availableGpus.length > 0 && (
                 <div className="flex items-center gap-2 pt-1">
                   <label className="text-sm font-medium whitespace-nowrap">{t('sd.cardsLabel')}</label>
                   <select
@@ -1108,9 +1109,11 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                       <option key={comboKey(c)} value={`combo:${comboKey(c)}`} className="bg-background">
                         {c.length === 1
                           ? t('sd.cardOpt1', { index: c[0], name: pickerGpus.find((g) => g.index === c[0])?.name || c[0] })
-                          : (c.length === pickerIdx.length && pickerGpus.length === availableGpus.length)
-                            ? t('sd.cardOptAll', { combo: c.join('+'), tp: c.length })
-                            : t('sd.cardOptTP', { n: c.length, combo: c.join('+'), tp: c.length })}
+                          : loaderKey === 'llama_cpp'
+                            ? t('sd.cardOptPipeline', { n: c.length, combo: c.join('+') })
+                            : (c.length === pickerIdx.length && pickerGpus.length === availableGpus.length)
+                              ? t('sd.cardOptAll', { combo: c.join('+'), tp: c.length })
+                              : t('sd.cardOptTP', { n: c.length, combo: c.join('+'), tp: c.length })}
                       </option>
                     ))}
                   </select>

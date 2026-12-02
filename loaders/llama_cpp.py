@@ -31,12 +31,22 @@ class LlamaCppLoader(Loader):
     def build_service(self, key, model, params):
         gpus = params.get('gpus') or [0]
         port = params.get('port') or 8010
-        ctx = int(params.get('context_length') or 4096)
+        # Context window: the card's context slider persists max_model_len
+        # (start_service carries default_params through here) — prefer it,
+        # fall back to the legacy context_length field (older cards).
+        ctx = int(params.get('max_model_len') or params.get('context_length') or 4096)
         ngl = int(params.get('gpu_layers') if params.get('gpu_layers') is not None else -1)
         log_file = f'/home/{os.getlogin()}/logs/llamacpp_{key}.log'
         os.makedirs(os.path.dirname(log_file), exist_ok=True)
         # model may be a path or a bare name (resolve against gguf_dirs)
         model_path = model if os.path.isabs(model) or os.path.exists(model) else self._resolve(model)
+        # Fail loud, not silent: a bare name that resolves to nothing used to
+        # get baked into the start script and only failed at server boot.
+        if not os.path.exists(model_path):
+            raise FileNotFoundError(
+                f"model not found: {model_path} — it is not in the configured "
+                f"GGUF dirs (Settings → GGUF directories) and no file by that "
+                f"name exists; re-pick the model on this service card")
         model_base = os.path.basename(model_path)
         hip = ','.join(map(str, gpus))
         # Vendor-aware GPU env: HIP on AMD, CUDA on NVIDIA (llama.cpp honors
@@ -44,10 +54,23 @@ class LlamaCppLoader(Loader):
         amd = bool(which('rocm-smi')) or os.path.isdir('/opt/rocm')
         gpu_env = 'HIP_VISIBLE_DEVICES' if amd else 'CUDA_VISIBLE_DEVICES'
 
+        # Native install ships a ~/.local/bin symlink into ~/llama.cpp/install/bin,
+        # but CMake installs with a CLEARED runtime path — the binary dies with
+        # "error while loading shared libraries: libllama-server-impl.so" unless
+        # the sibling lib dir is on LD_LIBRARY_PATH. (Fresh installs also get a
+        # proper RPATH from the installer's CMAKE_INSTALL_RPATH; this covers
+        # installs made before that fix. `${...:-}` keeps `set -u` happy.)
+        lib_export = ''
+        _bin = which('llama-server')
+        if _bin:
+            _libdir = os.path.normpath(os.path.join(os.path.dirname(os.path.realpath(_bin)), '..', 'lib'))
+            if os.path.isdir(_libdir):
+                lib_export = f'export LD_LIBRARY_PATH="{_libdir}:${{LD_LIBRARY_PATH:-}}"\n'
+
         if which('llama-server'):
             start = f"""#!/usr/bin/env bash
 set -euo pipefail
-mkdir -p "$(dirname {log_file})"
+{lib_export}mkdir -p "$(dirname {log_file})"
 {gpu_env}={hip} nohup llama-server \\
     -m "{model_path}" \\
     --port {port} \\
