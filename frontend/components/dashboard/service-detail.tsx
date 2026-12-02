@@ -1,7 +1,6 @@
 'use client';
 
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Play, Square, FileText, HardDrive, Trash2, Gauge } from 'lucide-react';
 import {
@@ -17,6 +16,8 @@ import { useLoaders } from '@/hooks/use-dashboard-data';
 import { toast } from 'sonner';
 import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
+import { ServiceNamePicker } from '@/components/dashboard/service-picker';
+import { HoverNote } from '@/components/dashboard/hover-note';
 
 interface BenchLevel {
   concurrency: number;
@@ -56,6 +57,11 @@ interface ServiceDetailProps {
   availableGpus: GPUInfo[];
   onViewLogs: (serviceKey: string, serviceName: string) => void;
   onRemoved?: (serviceKey: string) => void;
+  // All configured services + a switch callback. When both are given, the card
+  // title becomes a searchable picker (service-picker.tsx): click the name,
+  // see every service, type to narrow, click one and the card refills with it.
+  services?: Record<string, ServiceInfo>;
+  onServiceChange?: (key: string) => void;
 }
 
 const formatUptime = (secs: number) => {
@@ -67,7 +73,7 @@ const formatUptime = (secs: number) => {
   return `${m}m`;
 };
 
-export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewLogs, onRemoved }: ServiceDetailProps) {
+export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewLogs, onRemoved, services, onServiceChange }: ServiceDetailProps) {
   const { data: loaders } = useLoaders();
   const { t } = useLang();
   const [isLoading, setIsLoading] = useState(false);
@@ -725,33 +731,129 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     }
   };
 
-  return (
-    <Card className="bg-card border border-border/50">
-      <CardHeader>
-        <CardTitle className="flex items-center justify-between">
-          <span className="text-base font-bold font-display tracking-tight">{service.name}</span>
-          <Badge
-            variant={isRunning ? 'default' : 'secondary'}
-            className={isRunning ? 'bg-secondary text-secondary-foreground' : 'bg-muted text-muted-foreground'}
+  // KV cache quantization — every backend that supports it. Pulled out as a
+  // fragment because the card now renders it in the middle of the control
+  // stack (after %VRAM, before the Context Window slider), which both backend
+  // branches share; keeping one copy here means the two branches can't drift.
+  // The selector buttons are shrunk to the same 24px line as the action row
+  // above (h-8 -> h-6, px-3 -> px-2, text-sm -> text-[11px]) so the group reads
+  // as one compact strip instead of tall pills.
+  const kvStrip = kvQuantSupported ? (
+    <div className="flex items-center gap-2 py-2">
+      <label className="text-xs font-medium">{t('sd.kvCache')}</label>
+      <div
+        className="flex gap-1"
+        title={loaderKey === 'llama_cpp' ? t('sd.kvLlamaNote') : undefined}
+      >
+        {(loaderKey === 'lmstudio' ? (['auto', 'fp8', 'fp4'] as const) : loaderKey === 'llama_cpp' ? (['f16', 'q8_0', 'q5_0', 'q4_0'] as const) : (['fp8', 'fp4'] as const)).map((q) => (
+          <Button
+            key={q}
+            size="sm"
+            variant={kvQuant === q ? 'default' : 'outline'}
+            className="h-6 rounded px-1.5 text-[11px]"
+            onClick={() => handleKvQuant(q)}
           >
-            {isRunning ? t('sd.running') : t('sd.stopped')}
-          </Badge>
+            {q === 'auto' ? t('sd.kvAuto16') : q === 'fp8' ? t('sd.kv8') : q === 'fp4' ? t('sd.kv4') : q}
+          </Button>
+        ))}
+      </div>
+      {/* The paragraph that used to sit under the buttons is gone — replaced by
+          this short inline hint on the same line. The full per-format
+          explanation (f16 = full precision, q8_0/q5_0/q4_0 quantize the cache
+          at a tiny quality cost) now rides on the buttons' hover tooltip, so
+          nothing is lost, just folded away. */}
+      <span className="text-[10px] text-muted-foreground">{t('sd.kvShrinkNote')}</span>
+    </div>
+  ) : null;
+
+  return (
+    // Tighter vertical rhythm than the Card defaults (py-4 / gap-4): the card
+    // had slack above the title and below the last control, and the width was
+    // already right. The running state is now carried by the card itself —
+    // green border plus a faint green ring, matching the green status dot in
+    // the title — so the Running/Stopped badge could go.
+    <Card
+      className={`gap-2 py-2 ${
+        isRunning
+          ? 'border-emerald-500/60 ring-1 ring-emerald-500/25'
+          : 'border border-border/50'
+      }`}
+    >
+      <CardHeader className="gap-1.5">
+        <CardTitle className="flex items-center gap-2">
+          {/* The name is the switcher: one click lists every configured service
+              (searchable), picking one refills this card. Replaces the
+              standalone "Service:" select that used to sit above the card. */}
+          {services && onServiceChange ? (
+            <ServiceNamePicker
+              services={services}
+              activeKey={serviceKey}
+              onSelect={onServiceChange}
+            />
+          ) : (
+            <span className={`text-base font-bold font-display tracking-tight ${isRunning ? 'text-foreground' : 'text-muted-foreground/70'}`}>
+              {service.name}
+            </span>
+          )}
         </CardTitle>
-        {/* Remove sits under the name, away from Start/Stop — accidental
-            clicks while starting/stopping were the old layout's problem. */}
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-6 -ml-2 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
-          onClick={handleRemove}
-          disabled={isLoading}
-        >
-          <Trash2 className="h-3 w-3 mr-1" />
-          {t('sd.removeService')}
-        </Button>
+        {/* One action line under the name: Start/Stop on the left, Logs and
+            Benchmark centered in the space between them, Remove at the far
+            right so a stray click next to the control you use most can't
+            delete a running service (the reason it was separated in the first
+            place). One button covers Start and Stop — it reads "Start" while
+            stopped, "Stop" while running, since the two were never both
+            enabled anyway. The Running/Stopped badge is gone: the card's green
+            border, the title dot and the button label already state it.
+            flex-wrap is only the safety valve for a very narrow card column. */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            size="sm"
+            variant={isRunning ? 'destructive' : 'default'}
+            className="h-6 gap-1 px-2 text-[11px] font-semibold"
+            onClick={isRunning ? handleStop : handleStartClick}
+            disabled={isLoading}
+          >
+            {isRunning ? <Square className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+            {isRunning ? t('sd.stop') : t('sd.start')}
+          </Button>
+          {/* mx-auto on this group, ml-auto on Remove: the pair sits centered
+              in whatever room is left between Start/Stop and Remove. */}
+          <div className="mx-auto flex flex-wrap items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-6 gap-1 px-2 text-[11px]"
+              onClick={() => onViewLogs(serviceKey, service.name)}
+            >
+              <FileText className="h-3 w-3" />
+              {t('sd.logs')}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-6 gap-1 px-2 text-[11px]"
+              onClick={() => setBenchOpen(true)}
+              disabled={isLoading || !isRunning}
+              title={!isRunning ? t('sd.benchNeedRunning') : undefined}
+            >
+              <Gauge className="h-3 w-3" />
+              {t('sd.benchmark')}
+            </Button>
+          </div>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="ml-auto h-6 gap-1 px-2 text-[11px] text-destructive hover:bg-destructive/10 hover:text-destructive"
+            onClick={handleRemove}
+            disabled={isLoading}
+          >
+            <Trash2 className="h-3 w-3" />
+            {t('sd.removeService')}
+          </Button>
+        </div>
       </CardHeader>
 
-      <CardContent className="space-y-4">
+      <CardContent className="space-y-2.5">
         <div className="grid grid-cols-2 gap-2 text-xs">
           <div className="flex items-center gap-1 text-muted-foreground">
             <span>{t('sd.port')}</span>
@@ -793,160 +895,18 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
           )}
         </div>
 
-        <div className="flex gap-2 pt-2">
-          <Button
-            size="sm"
-            variant="default"
-            className="flex-1 font-semibold"
-            onClick={handleStartClick}
-            disabled={isRunning || isLoading}
-          >
-            <Play className="h-3 w-3 mr-1" />
-            {t('sd.start')}
-          </Button>
-          <Button
-            size="sm"
-            variant="destructive"
-            className="flex-1"
-            onClick={handleStop}
-            disabled={!isRunning || isLoading}
-          >
-            <Square className="h-3 w-3 mr-1" />
-            {t('sd.stop')}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            className="flex-1"
-            onClick={() => onViewLogs(serviceKey, service.name)}
-          >
-            <FileText className="h-3 w-3 mr-1" />
-            {t('sd.logs')}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            className="flex-1"
-            onClick={() => setBenchOpen(true)}
-            disabled={isLoading || !isRunning}
-            title={!isRunning ? t('sd.benchNeedRunning') : undefined}
-          >
-            <Gauge className="h-3 w-3 mr-1" />
-            {t('sd.benchmark')}
-          </Button>
-        </div>
-        <div className="pt-2 border-t border-border/50">
-          {/* KV cache quantization — every backend that supports it */}
-          {kvQuantSupported && (
-            <div className="flex items-center gap-2 pb-2">
-              <label className="text-sm font-medium">{t('sd.kvCache')}</label>
-              <div className="flex gap-1">
-                {(loaderKey === 'lmstudio' ? (['auto', 'fp8', 'fp4'] as const) : loaderKey === 'llama_cpp' ? (['f16', 'q8_0', 'q5_0', 'q4_0'] as const) : (['fp8', 'fp4'] as const)).map((q) => (
-                  <Button
-                    key={q}
-                    size="sm"
-                    variant={kvQuant === q ? 'default' : 'outline'}
-                    onClick={() => handleKvQuant(q)}
-                  >
-                    {q === 'auto' ? t('sd.kvAuto16') : q === 'fp8' ? t('sd.kv8') : q === 'fp4' ? t('sd.kv4') : q}
-                  </Button>
-                ))}
-              </div>
-            </div>
-          )}
-          {loaderKey === 'llama_cpp' && (
-            <p className="text-xs text-muted-foreground -mt-1 pb-2">
-              {t('sd.kvLlamaNote')}
-            </p>
-          )}
+        {/* Control stack, top to bottom: which card(s) the service runs on,
+            then the %VRAM budget, then KV cache quantization, then the Context
+            Window slider — the lower controls are computed from the upper ones,
+            so they read in cause-then-effect order. (Logs and Benchmark live on
+            the action line under the name, so there is no second header row.)
+            The KV strip is one shared fragment (kvStrip) rendered by both
+            backend branches instead of a copy per branch. */}
+        <div className="pt-1 border-t border-border/50">
           {loaderKey === 'lmstudio' ? (
-            // VRAM % budget + context length (LM Studio)
+            // LM Studio branch: card selection, then the %VRAM fit budget,
+            // the shared KV strip, then the context slider.
             <div className="space-y-2">
-              {/* %VRAM here is a FIT BUDGET, not an engine flag: llama.cpp
-                  has no VRAM clamp (it auto-fits and spills to RAM), so Set
-                  persists the budget + the linked context, and the estimate
-                  below reports what fits that budget. */}
-              <div className="flex items-center gap-2">
-                <label className="text-sm font-medium">{t('sd.vramPctLabel')}</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={97}
-                  value={hermesContext ?? 97}
-                  onChange={(e) => {
-                    const pct = Math.min(97, parseInt(e.target.value) || 0);
-                    setHermesContext(pct);
-                    // Link the context slider: the same equation the estimate
-                    // uses — (budget - model - overhead) / bytes-per-KV-token,
-                    // snapped to the slider's 5K step.
-                    if (estimateInfo) {
-                      const kvGb = (pct / 100) * estimateInfo.total_vram_gb - estimateInfo.model_size_gb - estimateInfo.overhead_gb;
-                      const ctx = Math.floor(kvGb * 1024**3 / estimateInfo.kv_per_token_bytes / 1024) * 1024;
-                      setContextLength(Math.max(30000, Math.min(260000, Math.round(ctx / 5000) * 5000)));
-                    }
-                  }}
-                  className="flex h-9 w-28 rounded-md border border-input bg-transparent px-3 py-1 text-sm font-mono"
-                />
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={handleSetLmContext}
-                  disabled={hermesCtxLoading || contextLength === null}
-                >
-                  {hermesCtxLoading ? t('sd.setting') : t('sd.set')}
-                </Button>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                {t('sd.lmFitNote', { scope: savedGpus.length > 1 ? t('sd.vramScopePooled') : t('sd.vramScopeCard'), tail: savedGpus.length > 1 ? t('sd.vramUnevenTail') : '' })}
-              </p>
-              <div className="flex items-center justify-between">
-                <label className="text-sm font-medium">{t('sd.ctxLenLabel')}</label>
-                <span className="text-sm font-mono text-muted-foreground">
-                  {(contextLength ?? 60000).toLocaleString()}
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  type="range"
-                  min={30000}
-                  max={260000}
-                  step={5000}
-                  value={contextLength ?? 60000}
-                  onChange={(e) => setContextLength(parseInt(e.target.value))}
-                  className="flex-1 h-2 bg-secondary rounded-lg cursor-pointer"
-                />
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={handleSetContextLength}
-                  disabled={contextLoading || contextLength === null}
-                >
-                  {contextLoading ? 'Setting…' : 'Set'}
-                </Button>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                {t('sd.lmCtxSetNote')}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {t('sd.hermesCtxMin')}
-              </p>
-              {estimatedMaxCtx && (
-                <p className="text-xs text-muted-foreground">
-                  {t('sd.maxCtxFit', { pct: hermesContext ?? 97, k: (estimatedMaxCtx / 1000).toFixed(1) })}
-                </p>
-              )}
-              {contextLength != null && estimatedMaxCtx != null && contextLength > estimatedMaxCtx && (
-                <p className="text-xs text-amber-500">
-                  {t('sd.ctxExceeds', { k: (contextLength / 1000).toFixed(1), max: (estimatedMaxCtx / 1000).toFixed(1) })}
-                </p>
-              )}
-              {estimateInfo && (
-                <p className="text-xs text-muted-foreground">
-                  {estimateInfo.rope_scaling?.effective_max_window
-                    ? t('sd.ropeSupport', { type: estimateInfo.rope_scaling.type, factor: estimateInfo.rope_scaling.factor, k: (estimateInfo.rope_scaling.effective_max_window / 1000).toFixed(1) })
-                    : t('sd.ropeNone')}
-                </p>
-              )}
               {/* GPU selector (LM Studio) — same card picker as the other
                   backends, but the multi-card options follow the app's own
                   hardware gating: NVIDIA (CUDA) offers even split / priority
@@ -954,7 +914,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   selection pins the model (disabledGpus in the app's
                   hardware-config.json) — applies on next start. */}
               {availableGpus.length > 0 && (
-                <div className="space-y-1.5 pt-1">
+                <div className="space-y-1.5 pb-1">
                   <div className="flex items-center gap-2">
                     <label className="text-sm font-medium whitespace-nowrap">{t('sd.cardsLabel')}</label>
                     <select
@@ -1040,12 +1000,162 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   )}
                 </div>
               )}
+              {/* %VRAM here is a FIT BUDGET, not an engine flag: llama.cpp
+                  has no VRAM clamp (it auto-fits and spills to RAM), so Set
+                  persists the budget + the linked context, and the estimate
+                  below reports what fits that budget. The full text rides on a
+                  hover pop-out from the label instead of a printed paragraph. */}
+              <div className="flex items-center gap-2">
+                <HoverNote
+                  label={t('sd.vramPctLabel')}
+                  text={t('sd.lmFitNote', { scope: savedGpus.length > 1 ? t('sd.vramScopePooled') : t('sd.vramScopeCard'), tail: savedGpus.length > 1 ? t('sd.vramUnevenTail') : '' })}
+                />
+                <input
+                  type="number"
+                  min={0}
+                  max={97}
+                  value={hermesContext ?? 97}
+                  onChange={(e) => {
+                    const pct = Math.min(97, parseInt(e.target.value) || 0);
+                    setHermesContext(pct);
+                    // Link the context slider: the same equation the estimate
+                    // uses — (budget - model - overhead) / bytes-per-KV-token,
+                    // snapped to the slider's 5K step.
+                    if (estimateInfo) {
+                      const kvGb = (pct / 100) * estimateInfo.total_vram_gb - estimateInfo.model_size_gb - estimateInfo.overhead_gb;
+                      const ctx = Math.floor(kvGb * 1024**3 / estimateInfo.kv_per_token_bytes / 1024) * 1024;
+                      setContextLength(Math.max(30000, Math.min(260000, Math.round(ctx / 5000) * 5000)));
+                    }
+                  }}
+                  className="flex h-9 w-28 rounded-md border border-input bg-transparent px-3 py-1 text-sm font-mono"
+                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={handleSetLmContext}
+                  disabled={hermesCtxLoading || contextLength === null}
+                >
+                  {hermesCtxLoading ? t('sd.setting') : t('sd.set')}
+                </Button>
+              </div>
+              {/* The cap note used to print here; it now rides on the %VRAM label's
+                  hover pop-out, and the KV strip takes this slot. */}
+              {kvStrip}
+              {/* Context Window: the four notes that used to print under the
+                  slider (range, Hermes 60K floor, the max that fits the current
+                  %VRAM budget, RoPE support) now live in a hover pop-out on the
+                  label. The amber over-budget warning stays inline on purpose —
+                  it's a warning, not documentation. */}
+              <div className="flex items-center justify-between">
+                <HoverNote
+                  label={
+                    <>
+                      {t('sd.ctxLenLabel')}
+                      <span className="ml-1.5 text-[10px] font-normal text-muted-foreground/80">{t('sd.ctxDynamic')}</span>
+                    </>
+                  }
+                  text={
+                    <>
+                      {t('sd.lmCtxSetNote')}{' '}
+                      {t('sd.hermesCtxMin')}
+                      {estimatedMaxCtx ? (
+                        <>
+                          <br />
+                          {t('sd.maxCtxFit', { pct: hermesContext ?? 97, k: (estimatedMaxCtx / 1000).toFixed(1) })}
+                        </>
+                      ) : null}
+                      {estimateInfo ? (
+                        <>
+                          <br />
+                          {estimateInfo.rope_scaling?.effective_max_window
+                            ? t('sd.ropeSupport', { type: estimateInfo.rope_scaling.type, factor: estimateInfo.rope_scaling.factor, k: (estimateInfo.rope_scaling.effective_max_window / 1000).toFixed(1) })
+                            : t('sd.ropeNone')}
+                        </>
+                      ) : null}
+                    </>
+                  }
+                />
+                <span className="text-sm font-mono text-muted-foreground">
+                  {(contextLength ?? 60000).toLocaleString()}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min={30000}
+                  max={260000}
+                  step={5000}
+                  value={contextLength ?? 60000}
+                  onChange={(e) => setContextLength(parseInt(e.target.value))}
+                  className="flex-1 h-2 bg-secondary rounded-lg cursor-pointer"
+                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={handleSetContextLength}
+                  disabled={contextLoading || contextLength === null}
+                >
+                  {contextLoading ? 'Setting…' : 'Set'}
+                </Button>
+              </div>
+              {contextLength != null && estimatedMaxCtx != null && contextLength > estimatedMaxCtx && (
+                <p className="text-xs text-amber-500">
+                  {t('sd.ctxExceeds', { k: (contextLength / 1000).toFixed(1), max: (estimatedMaxCtx / 1000).toFixed(1) })}
+                </p>
+              )}
             </div>
           ) : (
-            // VRAM % slider (vLLM / Paiton / Radiance)
+            // Everything else (vLLM / Paiton / Radiance / llama.cpp): card
+            // selection, then the %VRAM slider, the shared KV strip, then the
+            // context slider.
             <div className="space-y-2">
+              {/* Which card(s) the service runs on (Radiance / vLLM / Paiton /
+                  llama.cpp). The context max below depends on the selection,
+                  so the switch lives here too — each card individually, plus
+                  2 / 3 / 4 cards (first N in index order), n cards = TPn for
+                  radiance and vLLM (applies on start). Paiton: single cards
+                  only — its launchers run one card per server. llama.cpp:
+                  the default layer split pipelines across the selected cards. */}
+              {(loaderKey === 'radiance' || loaderKey === 'vllm' || loaderKey === 'paiton' || loaderKey === 'llama_cpp') && availableGpus.length > 0 && (
+                <div className="flex items-center gap-2 pb-1">
+                  <label className="text-sm font-medium whitespace-nowrap">{t('sd.cardsLabel')}</label>
+                  <select
+                    value={cardSelValue}
+                    disabled={gpusSaving}
+                    onChange={(e) => handleRadianceCards(e.target.value)}
+                    className="flex h-8 min-w-0 flex-1 rounded-md border border-input bg-transparent px-2 py-1 text-xs"
+                  >
+                    {cardSelValue === 'custom' && (
+                      <option value="custom" className="bg-background">
+                        {t('sd.cardOptCustom', { combo: savedGpus.slice().sort((a, b) => a - b).join('+') })}
+                      </option>
+                    )}
+                    {cardCombos.map((c) => (
+                      <option key={comboKey(c)} value={`combo:${comboKey(c)}`} className="bg-background">
+                        {c.length === 1
+                          ? t('sd.cardOpt1', { index: c[0], name: pickerGpus.find((g) => g.index === c[0])?.name || c[0] })
+                          : loaderKey === 'llama_cpp'
+                            ? t('sd.cardOptPipeline', { n: c.length, combo: c.join('+') })
+                            : (c.length === pickerIdx.length && pickerGpus.length === availableGpus.length)
+                              ? t('sd.cardOptAll', { combo: c.join('+'), tp: c.length })
+                              : t('sd.cardOptTP', { n: c.length, combo: c.join('+'), tp: c.length })}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="text-xs whitespace-nowrap text-muted-foreground">{t('sd.appliesNext')}</span>
+                </div>
+              )}
               <div className="flex items-center gap-2">
-                <label className="text-sm font-medium">{t('sd.vramPctLabel')}</label>
+                <HoverNote
+                  label={t('sd.vramPctLabel')}
+                  text={`${loaderKey === 'radiance'
+                    ? t('sd.vramNoteRadiance')
+                    : loaderKey === 'vllm'
+                      ? t('sd.vramNoteVllm')
+                      : loaderKey === 'paiton'
+                        ? t('sd.vramNotePaiton')
+                        : t('sd.vramNoteDefault')} ${t('sd.vramCapped97')}`}
+                />
                 <input
                   type="number"
                   min={0}
@@ -1100,58 +1210,70 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   {hermesCtxLoading ? t('sd.setting') : t('sd.set')}
                 </Button>
               </div>
-              <p className="text-xs text-muted-foreground">
-                {loaderKey === 'radiance'
-                  ? t('sd.vramNoteRadiance')
-                  : loaderKey === 'vllm'
-                    ? t('sd.vramNoteVllm')
-                    : loaderKey === 'paiton'
-                      ? t('sd.vramNotePaiton')
-                      : t('sd.vramNoteDefault')}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {t('sd.vramCapped97')}
-              </p>
-              {/* Which card(s) the service runs on (Radiance / vLLM / Paiton /
-                  llama.cpp). The context max below depends on the selection,
-                  so the switch lives here too — each card individually, plus
-                  2 / 3 / 4 cards (first N in index order), n cards = TPn for
-                  radiance and vLLM (applies on start). Paiton: single cards
-                  only — its launchers run one card per server. llama.cpp:
-                  the default layer split pipelines across the selected cards. */}
-              {(loaderKey === 'radiance' || loaderKey === 'vllm' || loaderKey === 'paiton' || loaderKey === 'llama_cpp') && availableGpus.length > 0 && (
-                <div className="flex items-center gap-2 pt-1">
-                  <label className="text-sm font-medium whitespace-nowrap">{t('sd.cardsLabel')}</label>
-                  <select
-                    value={cardSelValue}
-                    disabled={gpusSaving}
-                    onChange={(e) => handleRadianceCards(e.target.value)}
-                    className="flex h-8 min-w-0 flex-1 rounded-md border border-input bg-transparent px-2 py-1 text-xs"
-                  >
-                    {cardSelValue === 'custom' && (
-                      <option value="custom" className="bg-background">
-                        {t('sd.cardOptCustom', { combo: savedGpus.slice().sort((a, b) => a - b).join('+') })}
-                      </option>
-                    )}
-                    {cardCombos.map((c) => (
-                      <option key={comboKey(c)} value={`combo:${comboKey(c)}`} className="bg-background">
-                        {c.length === 1
-                          ? t('sd.cardOpt1', { index: c[0], name: pickerGpus.find((g) => g.index === c[0])?.name || c[0] })
-                          : loaderKey === 'llama_cpp'
-                            ? t('sd.cardOptPipeline', { n: c.length, combo: c.join('+') })
-                            : (c.length === pickerIdx.length && pickerGpus.length === availableGpus.length)
-                              ? t('sd.cardOptAll', { combo: c.join('+'), tp: c.length })
-                              : t('sd.cardOptTP', { n: c.length, combo: c.join('+'), tp: c.length })}
-                      </option>
-                    ))}
-                  </select>
-                  <span className="text-xs whitespace-nowrap text-muted-foreground">{t('sd.appliesNext')}</span>
-                </div>
-              )}
+              {/* The cap note used to print here; it now rides on the %VRAM label's
+                  hover pop-out, and the KV strip takes this slot. */}
+              {kvStrip}
               {/* Max model length slider (vLLM / Paiton) */}
               <div className="space-y-1 pt-2">
                 <div className="flex items-center justify-between">
-                  <label className="text-sm font-medium">{t('sd.ctxWinLabel')}</label>
+                  {/* Context Window — same treatment as %VRAM: the "max that
+                      fits right now" readout (plus the other tensor-parallel
+                      options), the minimum-context floor, and the RoPE / native
+                      window note all open from the label on hover instead of
+                      printing as three paragraphs under the slider. */}
+                  <HoverNote
+                    label={
+                    <>
+                      {t('sd.ctxWinLabel')}
+                      {/* Short static description of what the slider actually
+                          does, kept dimmer/smaller than the label itself; the
+                          long notes stay behind the hover pop-out. */}
+                      <span className="ml-1.5 text-[10px] font-normal text-muted-foreground/80">{t('sd.ctxDynamic')}</span>
+                    </>
+                  }
+                    text={
+                      <>
+                        {estimatedMaxCtx
+                          ? estimateInfo?.tp_options?.length
+                            ? <>
+                                {t('sd.maxCtxNow', { k: (estimatedMaxCtx / 1000).toFixed(1) })}
+                                {' '}{t('sd.maxCtxNowTp', { tp: estimateInfo.tp ?? 1, gpu: estimateInfo.bottleneck_gpu ?? 0 })}
+                                {estimateInfo.tp_options.length > 1 && (
+                                  <>
+                                    {' — '}
+                                    {estimateInfo.tp_options.filter((o) => o.tp !== estimateInfo.tp
+                                      || (estimateInfo.bottleneck_gpu != null && o.bottleneck_gpu !== estimateInfo.bottleneck_gpu)).map((o) =>
+                                        t('sd.maxCtxTpOpt', { tp: o.tp, k: (o.tokens / 1000).toFixed(1), gpu: o.bottleneck_gpu })
+                                      ).join(' · ')}
+                                  </>
+                                )}
+                              </>
+                            : t('sd.maxCtxNow', { k: (estimatedMaxCtx / 1000).toFixed(1) })
+                          : loaderKey === 'radiance'
+                            ? t('sd.ctxWinNoteRadiance')
+                            : t('sd.ctxWinNoteDefault')}
+                        <br />
+                        {t('sd.hermesCtxMin')}
+                        {estimateInfo ? (
+                          <>
+                            <br />
+                            {estimateInfo.rope_scaling?.effective_max_window
+                              ? t('sd.ropeSupport', { type: estimateInfo.rope_scaling.type, factor: estimateInfo.rope_scaling.factor, k: (estimateInfo.rope_scaling.effective_max_window / 1000).toFixed(1) })
+                              : loaderKey === 'radiance'
+                                ? (() => {
+                                    const native = estimateInfo.config?.max_position_embeddings;
+                                    if (!native) return t('sd.nativeUnknown');
+                                    if (ctxValue > native) {
+                                      return t('sd.nativeBeyond', { k: (native / 1000).toFixed(1), factor: (ctxValue / native).toFixed(2) });
+                                    }
+                                    return t('sd.nativeWithin', { k: (native / 1000).toFixed(1) });
+                                  })()
+                                : t('sd.ropeNone')}
+                          </>
+                        ) : null}
+                      </>
+                    }
+                  />
                   <span className="text-sm font-mono text-muted-foreground">
                     {ctxValue.toLocaleString()}
                   </span>
@@ -1205,46 +1327,6 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                     {maxModelLenLoading ? t('sd.setting') : t('sd.set')}
                   </Button>
                 </div>
-                <p className="text-xs text-muted-foreground">
-                  {estimatedMaxCtx
-                    ? estimateInfo?.tp_options?.length
-                      ? <>
-                          {t('sd.maxCtxNow', { k: (estimatedMaxCtx / 1000).toFixed(1) })}
-                          {' '}{t('sd.maxCtxNowTp', { tp: estimateInfo.tp ?? 1, gpu: estimateInfo.bottleneck_gpu ?? 0 })}
-                          {estimateInfo.tp_options.length > 1 && (
-                            <>
-                              {' — '}
-                          {estimateInfo.tp_options.filter((o) => o.tp !== estimateInfo.tp
-                            || (estimateInfo.bottleneck_gpu != null && o.bottleneck_gpu !== estimateInfo.bottleneck_gpu)).map((o) =>
-                                t('sd.maxCtxTpOpt', { tp: o.tp, k: (o.tokens / 1000).toFixed(1), gpu: o.bottleneck_gpu })
-                              ).join(' · ')}
-                            </>
-                          )}
-                        </>
-                      : t('sd.maxCtxNow', { k: (estimatedMaxCtx / 1000).toFixed(1) })
-                    : loaderKey === 'radiance'
-                      ? t('sd.ctxWinNoteRadiance')
-                      : t('sd.ctxWinNoteDefault')}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  {t('sd.hermesCtxMin')}
-                </p>
-                {estimateInfo && (
-                  <p className="text-xs text-muted-foreground">
-                    {estimateInfo.rope_scaling?.effective_max_window
-                      ? t('sd.ropeSupport', { type: estimateInfo.rope_scaling.type, factor: estimateInfo.rope_scaling.factor, k: (estimateInfo.rope_scaling.effective_max_window / 1000).toFixed(1) })
-                      : loaderKey === 'radiance'
-                        ? (() => {
-                            const native = estimateInfo.config?.max_position_embeddings;
-                            if (!native) return t('sd.nativeUnknown');
-                            if (ctxValue > native) {
-                              return t('sd.nativeBeyond', { k: (native / 1000).toFixed(1), factor: (ctxValue / native).toFixed(2) });
-                            }
-                            return t('sd.nativeWithin', { k: (native / 1000).toFixed(1) });
-                          })()
-                        : t('sd.ropeNone')}
-                  </p>
-                )}
               </div>
             </div>
           )}

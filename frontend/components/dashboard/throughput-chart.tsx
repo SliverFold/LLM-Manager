@@ -66,7 +66,7 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
     typeof window !== 'undefined' ? (localStorage.getItem('dashboard.costPerKwh') ?? '') : ''
   );
   const containerRef = useRef<HTMLDivElement>(null);
-  const [chartSize, setChartSize] = useState({ w: 560, h: 160 });
+  const [chartSize, setChartSize] = useState({ w: 560, h: 120 });
 
   // Measure the actual container size so the chart scales with zoom/resize
   useEffect(() => {
@@ -76,8 +76,10 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
       for (const entry of entries) {
         const { width } = entry.contentRect;
         if (width > 0) {
-          // Keep a fixed aspect ratio (width:height = 3.5:1) — flat so the card stays compact
-          setChartSize({ w: width, h: Math.max(120, width / 3.5) });
+          // Fixed aspect ratio, now 4.7:1 — the plot is 75% of its original
+          // height (width/3.5 -> width/4.67, floor 120 -> 90). Width stays
+          // full-bleed so the card doesn't grow dead space on the sides.
+          setChartSize({ w: width, h: Math.max(90, width / 4.7) });
         }
       }
     });
@@ -213,8 +215,8 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
   const isVllm = !metrics || VLLM_COMPATIBLE.has(metrics.loader);
 
   return (
-    <div className="bg-card border border-border/50 rounded-xl p-4 flex flex-col">
-      <div className="flex items-center gap-2 mb-3">
+    <div className="bg-card border border-border/50 rounded-xl px-4 py-2 flex flex-col">
+      <div className="flex items-center gap-2 mb-2">
         <Activity className="h-4 w-4 text-primary" />
         <h3 className="text-sm font-semibold text-foreground">{t('tc.title')}</h3>
         <span className="ml-auto text-xs font-mono text-muted-foreground">
@@ -227,7 +229,7 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
       </div>
 
       {!isRunning ? (
-        <div className="flex-1 flex items-center justify-center text-sm text-muted-foreground min-h-[160px]">
+        <div className="flex-1 flex items-center justify-center text-sm text-muted-foreground min-h-[120px]">
           {t('tc.stoppedMsg')}
         </div>
       ) : isVllm ? (
@@ -243,7 +245,7 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
 
           <div ref={containerRef} className="w-full">
             {history.length < 2 ? (
-              <Skeleton className="h-[160px] w-full" />
+              <Skeleton className="h-[120px] w-full" />
             ) : (
               <svg
                 viewBox={`0 0 ${width} ${height}`}
@@ -286,7 +288,7 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
 
           {/* Prefill + averages + extra metrics — shown below the chart because
               prefill runs ~100x faster than generation (different scale) */}
-          <div className="mt-3 pt-3 border-t border-border/40 text-xs space-y-1.5">
+          <div className="mt-2 pt-2 border-t border-border/40 text-xs space-y-1.5">
             <div className="flex items-center gap-2">
               <Zap className="h-3.5 w-3.5 text-amber-500" />
               <span className="text-muted-foreground">{t('tc.prefill')}</span>
@@ -338,9 +340,9 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
         </>
       ) : (
         // Non-vLLM backend: show what's loaded (models + VRAM) instead of a chart
-        <div className="flex-1 flex flex-col min-h-[160px]">
+        <div className="flex-1 flex flex-col min-h-[120px]">
           {metrics?.detail && (
-            <div className="text-xs text-muted-foreground mb-3">{metrics.detail}</div>
+            <div className="text-xs text-muted-foreground mb-2">{metrics.detail}</div>
           )}
           {metrics?.loaded_models && metrics.loaded_models.length > 0 ? (
             <div className="space-y-2">
@@ -370,7 +372,7 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
             </div>
           )}
           {metrics?.version && (
-            <div className="mt-3 pt-3 border-t border-border/40 text-[10px] font-mono text-muted-foreground">
+            <div className="mt-2 pt-2 border-t border-border/40 text-[10px] font-mono text-muted-foreground">
               {metrics.loader} {metrics.version}
             </div>
           )}
@@ -378,7 +380,7 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
       )}
 
       {/* Power & cost — always shown (last session's numbers persist when stopped) */}
-      <div className="mt-3 pt-3 border-t border-border/40 text-xs">
+      <div className="mt-2 pt-2 border-t border-border/40 text-xs">
         <div className="flex items-center gap-2">
           <Zap className="h-3.5 w-3.5 text-yellow-500 shrink-0" />
           <span className="text-muted-foreground">{t('tc.power')}</span>

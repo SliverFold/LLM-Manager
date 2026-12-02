@@ -14,10 +14,10 @@ export function SystemStats({ info, loading }: SystemStatsProps) {
   const { t } = useLang();
   if (loading || !info) {
     return (
-      <div className="space-y-3 flex flex-col items-center">
-        <Skeleton className="h-16 w-full" />
-        <Skeleton className="h-16 w-full" />
-        <Skeleton className="h-16 w-full" />
+      <div className="space-y-1 flex flex-col items-center">
+        <Skeleton className="h-9 w-full" />
+        <Skeleton className="h-9 w-full" />
+        <Skeleton className="h-9 w-full" />
       </div>
     );
   }
@@ -58,25 +58,29 @@ export function SystemStats({ info, loading }: SystemStatsProps) {
   ];
 
   return (
-    <div className="w-full space-y-1.5">
+    <div className="w-full space-y-1">
       {stats.map((stat) => (
-        <div key={stat.label} className="bg-sidebar-accent/50 p-2 rounded-lg border border-sidebar-border/50">
-          <div className="flex items-center justify-between mb-1">
-            <div className="flex items-center gap-2 text-muted-foreground">
-              <stat.icon className="h-4 w-4" />
-              <span className="text-xs font-medium">{stat.label}</span>
-            </div>
-            <span className={`font-mono font-bold ${stat.color}`}>{stat.value.toFixed(0)}%</span>
+        // Two lines per row now: the detail (clock / temp / model name) used to
+        // print under the bar, which made every card three lines tall. It rides
+        // on the label line instead, truncating to fit with the full text kept
+        // in the tooltip.
+        <div key={stat.label} className="bg-sidebar-accent/50 px-2 py-1 rounded-lg border border-sidebar-border/50">
+          <div className="flex items-center gap-1.5">
+            <stat.icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            <span className="shrink-0 text-xs font-medium text-muted-foreground">{stat.label}</span>
+            {stat.detail && (
+              <span className="min-w-0 flex-1 truncate text-[10px] font-mono text-muted-foreground" title={stat.detail}>
+                {stat.detail}
+              </span>
+            )}
+            <span className={`ml-auto shrink-0 font-mono text-xs font-bold ${stat.color}`}>{stat.value.toFixed(0)}%</span>
           </div>
-          <div className="h-1.5 w-full bg-sidebar-border rounded-full overflow-hidden">
+          <div className="mt-0.5 h-1 w-full bg-sidebar-border rounded-full overflow-hidden">
             <div
               className={`h-full ${stat.bgColor} transition-all duration-500`}
               style={{ width: `${stat.value}%` }}
             />
           </div>
-          {stat.detail && (
-            <p className="text-[10px] text-right text-muted-foreground mt-0.5 font-mono">{stat.detail}</p>
-          )}
         </div>
       ))}
     </div>

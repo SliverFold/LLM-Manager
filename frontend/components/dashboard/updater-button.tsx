@@ -9,9 +9,9 @@ import { useLang } from '@/lib/i18n';
 import { toast } from 'sonner';
 
 // LLM Manager updater (check GitHub for updates) — button + confirmation
-// dialog. Rendered in the main content header, below the Hugging Face /
-// Unload All buttons; it used to sit in the sidebar header next to the
-// language toggle.
+// dialog. Rendered in the single top header row, next to the style pickers,
+// the language picker and the Hugging Face / Unload All buttons; it used to
+// sit in the sidebar header next to the language toggle.
 export function UpdaterButton() {
   const { t } = useLang();
 
@@ -75,9 +75,14 @@ export function UpdaterButton() {
         onClick={checkForUpdates}
         disabled={checking || updating}
         title={t('sidebar.updaterTitle')}
+        className="h-7 gap-1 px-2 text-[11px]"
       >
-        <RefreshCw className={`h-3 w-3 mr-1 ${checking ? 'animate-spin' : ''}`} />
-        {checking ? t('sidebar.checking') : t('sidebar.updater')}
+        <RefreshCw className={`h-3 w-3 ${checking ? 'animate-spin' : ''}`} />
+        {/* Label collapses below xl (1280px) so the top bar keeps to one line;
+            the icon + title tooltip still identify it. */}
+        <span className="hidden xl:inline">
+          {checking ? t('sidebar.checking') : t('sidebar.updater')}
+        </span>
       </Button>
 
       {/* LLM Manager updater dialog */}

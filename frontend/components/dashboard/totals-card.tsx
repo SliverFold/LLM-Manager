@@ -172,7 +172,7 @@ export function TotalsCard() {
 
   if (!data) {
     return (
-      <div className="bg-card border border-border/50 rounded-xl p-4">
+      <div className="bg-card border border-border/50 rounded-xl px-4 py-2">
         <Skeleton className="h-4 w-40 mb-3" />
         <Skeleton className="h-8 w-32 mb-3" />
         <Skeleton className="h-16 w-full" />
@@ -232,12 +232,33 @@ export function TotalsCard() {
   };
 
   return (
-    <div className="bg-card border border-border/50 rounded-xl p-4 flex flex-col">
-      <div className="flex items-center gap-2 mb-3">
-        <Sigma className="h-4 w-4 text-primary" />
-        <h3 className="text-sm font-semibold text-foreground">{t('tot.title')}</h3>
+    <div className="bg-card border border-border/50 rounded-xl px-4 py-2 flex flex-col">
+      {/* Title and the right-hand date readout share one line: the title row
+          and the first date row are both a fixed 20px tall, so "Total
+          Generation" sits level with "Since <date>" instead of floating in the
+          middle of the stacked date / in-use / reset column. The Total Tokens
+          number then moved up into this left column — it used to begin below
+          that three-row column, which left a blank band under the title and
+          made the card taller than its content. Everything below it moved up
+          with it. */}
+      <div className="flex items-start gap-2">
+        <span className="flex flex-col">
+          <span className="flex h-5 items-center gap-2">
+            <Sigma className="h-4 w-4 text-primary" />
+            <h3 className="text-sm font-semibold text-foreground">{t('tot.title')}</h3>
+          </span>
+          <div className="text-[11px] uppercase tracking-wide text-muted-foreground mt-1">
+            {t('tot.total')}
+          </div>
+          <div
+            className="font-mono text-2xl font-semibold text-foreground mt-0.5"
+            title={(data.total_tokens ?? 0).toLocaleString()}
+          >
+            {fmtTokens(data.total_tokens ?? 0)}
+          </div>
+        </span>
         <span className="ml-auto flex flex-col items-end gap-1">
-          <span className="flex items-center gap-1 text-xs text-muted-foreground">
+          <span className="flex h-5 items-center gap-1 text-xs text-muted-foreground">
             <CalendarDays className="h-3 w-3" />
             {t('tot.since', { date: installDate })}
             {data.days ? (
@@ -270,21 +291,9 @@ export function TotalsCard() {
         </span>
       </div>
 
-      <div>
-        <div className="text-[11px] uppercase tracking-wide text-muted-foreground">
-          {t('tot.total')}
-        </div>
-        <div
-          className="font-mono text-2xl font-semibold text-foreground mt-0.5"
-          title={(data.total_tokens ?? 0).toLocaleString()}
-        >
-          {fmtTokens(data.total_tokens ?? 0)}
-        </div>
-      </div>
-
-      <div className="grid grid-cols-2 gap-x-4 gap-y-2 mt-3 text-xs">
-        <div className="flex flex-col gap-1">
-          <div className="relative group">
+      <div className="grid grid-cols-2 gap-x-4 gap-y-2 mt-2 text-xs">
+        <div className="group flex flex-col gap-1">
+          <div className="relative">
             <div className="flex items-baseline justify-between gap-2">
               <span className="text-muted-foreground group-hover:text-foreground transition-colors">
                 {t('tot.input')}
@@ -299,50 +308,49 @@ export function TotalsCard() {
               <div className="font-mono text-xs text-popover-foreground">
                 {(data.input_tokens ?? 0).toLocaleString()}
               </div>
+              {/* Exact averages live here now, so hovering anywhere in the
+                  column - the total or any day/week/month row - is enough to
+                  read them, and the rows dropped their own tooltips. */}
+              <div className="mt-1 space-y-0.5 font-mono text-[11px] text-popover-foreground/70">
+                <div>{t('tot.avgPerDay')} {(data.avg_input_per_active_day ?? 0).toLocaleString()}</div>
+                <div>{t('tot.avgPerWeek')} {(data.avg_input_per_active_week ?? 0).toLocaleString()}</div>
+                <div>{t('tot.avgPerMonth')} {(data.avg_input_per_active_month ?? 0).toLocaleString()}</div>
+              </div>
               <div className="mt-1 text-[11px] leading-snug text-popover-foreground/70">
                 {t('tot.inputHint')}
               </div>
             </div>
           </div>
           <div className="flex items-baseline justify-between gap-2 pl-3">
-            <span className="text-muted-foreground">
+            <span className="text-muted-foreground transition-colors group-hover:text-foreground">
               <span className="mr-1.5 text-muted-foreground/40">•</span>
               {t('tot.avgPerDay')}
             </span>
-            <span
-              className="font-mono text-foreground"
-              title={(data.avg_input_per_active_day ?? 0).toLocaleString()}
-            >
+            <span className="font-mono text-foreground">
               {fmtTokens(data.avg_input_per_active_day ?? 0)}
             </span>
           </div>
           <div className="flex items-baseline justify-between gap-2 pl-3">
-            <span className="text-muted-foreground">
+            <span className="text-muted-foreground transition-colors group-hover:text-foreground">
               <span className="mr-1.5 text-muted-foreground/40">•</span>
               {t('tot.avgPerWeek')}
             </span>
-            <span
-              className="font-mono text-foreground"
-              title={(data.avg_input_per_active_week ?? 0).toLocaleString()}
-            >
+            <span className="font-mono text-foreground">
               {fmtTokens(data.avg_input_per_active_week ?? 0)}
             </span>
           </div>
           <div className="flex items-baseline justify-between gap-2 pl-3">
-            <span className="text-muted-foreground">
+            <span className="text-muted-foreground transition-colors group-hover:text-foreground">
               <span className="mr-1.5 text-muted-foreground/40">•</span>
               {t('tot.avgPerMonth')}
             </span>
-            <span
-              className="font-mono text-foreground"
-              title={(data.avg_input_per_active_month ?? 0).toLocaleString()}
-            >
+            <span className="font-mono text-foreground">
               {fmtTokens(data.avg_input_per_active_month ?? 0)}
             </span>
           </div>
         </div>
-        <div className="flex flex-col gap-1">
-          <div className="relative group">
+        <div className="group flex flex-col gap-1">
+          <div className="relative">
             <div className="flex items-baseline justify-between gap-2">
               <span className="text-muted-foreground group-hover:text-foreground transition-colors">
                 {t('tot.output')}
@@ -357,44 +365,43 @@ export function TotalsCard() {
               <div className="font-mono text-xs text-popover-foreground">
                 {(data.output_tokens ?? 0).toLocaleString()}
               </div>
+              {/* Exact averages live here now, so hovering anywhere in the
+                  column - the total or any day/week/month row - is enough to
+                  read them, and the rows dropped their own tooltips. */}
+              <div className="mt-1 space-y-0.5 font-mono text-[11px] text-popover-foreground/70">
+                <div>{t('tot.avgPerDay')} {(data.avg_output_per_active_day ?? 0).toLocaleString()}</div>
+                <div>{t('tot.avgPerWeek')} {(data.avg_output_per_active_week ?? 0).toLocaleString()}</div>
+                <div>{t('tot.avgPerMonth')} {(data.avg_output_per_active_month ?? 0).toLocaleString()}</div>
+              </div>
               <div className="mt-1 text-[11px] leading-snug text-popover-foreground/70">
                 {t('tot.outputHint')}
               </div>
             </div>
           </div>
           <div className="flex items-baseline justify-between gap-2 pl-3">
-            <span className="text-muted-foreground">
+            <span className="text-muted-foreground transition-colors group-hover:text-foreground">
               <span className="mr-1.5 text-muted-foreground/40">•</span>
               {t('tot.avgPerDay')}
             </span>
-            <span
-              className="font-mono text-foreground"
-              title={(data.avg_output_per_active_day ?? 0).toLocaleString()}
-            >
+            <span className="font-mono text-foreground">
               {fmtTokens(data.avg_output_per_active_day ?? 0)}
             </span>
           </div>
           <div className="flex items-baseline justify-between gap-2 pl-3">
-            <span className="text-muted-foreground">
+            <span className="text-muted-foreground transition-colors group-hover:text-foreground">
               <span className="mr-1.5 text-muted-foreground/40">•</span>
               {t('tot.avgPerWeek')}
             </span>
-            <span
-              className="font-mono text-foreground"
-              title={(data.avg_output_per_active_week ?? 0).toLocaleString()}
-            >
+            <span className="font-mono text-foreground">
               {fmtTokens(data.avg_output_per_active_week ?? 0)}
             </span>
           </div>
           <div className="flex items-baseline justify-between gap-2 pl-3">
-            <span className="text-muted-foreground">
+            <span className="text-muted-foreground transition-colors group-hover:text-foreground">
               <span className="mr-1.5 text-muted-foreground/40">•</span>
               {t('tot.avgPerMonth')}
             </span>
-            <span
-              className="font-mono text-foreground"
-              title={(data.avg_output_per_active_month ?? 0).toLocaleString()}
-            >
+            <span className="font-mono text-foreground">
               {fmtTokens(data.avg_output_per_active_month ?? 0)}
             </span>
           </div>
@@ -403,7 +410,7 @@ export function TotalsCard() {
 
       {/* ComfyUI media totals (same counters as the ComfyUI card's
           "Generated" row): cumulative files saved by completed prompts. */}
-      <div className="mt-3 pt-3 border-t border-border/40 text-xs">
+      <div className="mt-2 pt-2 border-t border-border/40 text-xs">
         <div className="flex items-center gap-2">
           <Palette className="h-3.5 w-3.5 text-primary shrink-0" />
           <span className="text-muted-foreground shrink-0">{t('tot.comfyui')}</span>
@@ -413,7 +420,7 @@ export function TotalsCard() {
         </div>
       </div>
 
-      <div className="mt-3 pt-3 border-t border-border/40 text-xs">
+      <div className="mt-2 pt-2 border-t border-border/40 text-xs">
         <div className="flex items-center gap-2">
           {/* Three-part row: the avg cost/h group is pinned between two
               flex-1 side groups, so it sits in the exact center of the row. */}
@@ -449,7 +456,7 @@ export function TotalsCard() {
       {/* Cloud comparison: the period's actual token usage priced at the
           selected cloud provider's list prices (USD, Dec 2026). Collapsible
           like the Archives row; open by default while an offering is picked. */}
-      <div className="mt-3 pt-3 border-t border-border/40 text-xs">
+      <div className="mt-2 pt-2 border-t border-border/40 text-xs">
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -534,7 +541,7 @@ export function TotalsCard() {
         ) : null}
       </div>
       {(data.archives?.length ?? 0) > 0 && (
-        <div className="mt-3 pt-3 border-t border-border/40">
+        <div className="mt-2 pt-2 border-t border-border/40">
           <div className="flex items-center gap-2">
             <button
               type="button"

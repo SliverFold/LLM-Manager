@@ -2,11 +2,17 @@ import type { ReactNode } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ChevronDown } from 'lucide-react';
 
-// Shared collapsible card — the installer cards' look: a clickable title row
-// (icon + title + optional right-hand controls + chevron) over a badges row,
-// with the body rendered only while expanded. All cards collapse to the same
-// 106px title-card size; expanded they grow to their own content. Used by
-// the installer section and the Model Map card.
+// Shared collapsible card — the installer cards' look: one clickable title row
+// (icon + title + the Installed / Not-installed badge right beside the name +
+// optional right-hand controls + chevron), with the body rendered only while
+// expanded. The badge used to sit on its own second header row; folding it into
+// the title row is one line of height back per card, which is why the title
+// text drops to text-sm — the badge fits without the row wrapping on a normal
+// card width. Used by the installer section and the Model Map card. The frame
+// comes from the shared Card defaults (now py-2 / gap-2 / header gap-1.5),
+// which were tightened to match the service card, and the expanded body uses
+// space-y-2.5 instead of space-y-4 — the whole dashboard condenses vertically
+// so more fits on screen.
 export function CollapsibleCard({
   icon,
   title,
@@ -29,24 +35,24 @@ export function CollapsibleCard({
   children: ReactNode;
 }) {
   return (
-    <Card className={`min-w-0 ${bare ? 'gap-0 border-0 bg-transparent py-0 shadow-none' : expanded ? '' : 'min-h-[106px]'}`}>
+    <Card className={`min-w-0 ${bare ? 'gap-0 border-0 bg-transparent py-0 shadow-none' : expanded ? '' : 'min-h-[88px]'}`}>
       <CardHeader className="cursor-pointer select-none" onClick={onToggle}>
         <CardTitle className="flex items-center gap-2 justify-between">
-          <span className="flex min-w-0 items-center gap-2">
+          <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             {icon}
-            <span className="break-words">{title}</span>
+            <span className="break-words text-sm">{title}</span>
+            {statusBadges ? (
+              <span className="flex flex-wrap items-center gap-1.5">{statusBadges}</span>
+            ) : null}
           </span>
           <span className="flex shrink-0 items-center gap-2">
             {headerRight}
             <ChevronDown className={`h-4 w-4 text-muted-foreground transition-transform ${expanded ? 'rotate-180' : ''}`} />
           </span>
         </CardTitle>
-        <div className="flex flex-wrap items-center gap-2">
-          {statusBadges}
-        </div>
       </CardHeader>
       {expanded && (
-        <CardContent className="min-w-0 break-words space-y-4">
+        <CardContent className="min-w-0 break-words space-y-2.5">
           {children}
         </CardContent>
       )}

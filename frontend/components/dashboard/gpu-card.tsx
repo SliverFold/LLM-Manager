@@ -44,18 +44,22 @@ export function GPUCard({ gpu, index }: GPUCardProps) {
   return (
     <Card className="overflow-hidden border border-border/50 shadow-md hover:shadow-xl transition-all duration-300 bg-card">
       <CardContent className="p-5">
-        <div className="flex justify-between items-start mb-4">
-          <div className="flex items-center gap-3">
-            <div className="h-10 w-10 rounded-lg bg-primary/10 flex items-center justify-center border border-primary/20">
-              <Microchip className="h-5 w-5 text-primary" />
+        {/* Two lines instead of one squeezed row: the GPU name gets the full
+            card width on its own top line (smaller display text, so long names
+            read without truncating), and the Hotspot / VRAM temperature badges
+            plus the power draw share the line below. They used to be stacked in
+            a column beside the name, which is what forced the name into a
+            120px truncate. */}
+        <div className="mb-4 flex flex-col gap-2">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-primary/20 bg-primary/10">
+              <Microchip className="h-4 w-4 text-primary" />
             </div>
-            <div>
-              <p className="font-bold font-display text-sm tracking-wide truncate max-w-[120px]" title={gpu.name}>
-                {gpu.name.replace('NVIDIA ', '').replace('GeForce ', '')}
-              </p>
-            </div>
+            <p className="min-w-0 truncate font-display text-xs font-bold tracking-wide" title={gpu.name}>
+              {gpu.name.replace('NVIDIA ', '').replace('GeForce ', '')}
+            </p>
           </div>
-          <div className="flex flex-col items-end gap-1">
+          <div className="flex flex-wrap items-center gap-1.5">
             <Badge variant="outline" className={`font-mono text-xs ${getTempColor(gpu.temperature)} border-border/50`}>
               <Thermometer className="h-3 w-3 mr-1" />
               {tempLabel} {gpu.temperature}°C

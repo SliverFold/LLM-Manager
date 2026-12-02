@@ -763,17 +763,11 @@ def detect_strata():
     return out
 
 
-def detect_strata_local_models():
-    """Models the Strata app has already downloaded into its default data dir
-    (~/Documents/Strata/Models). The manager's download flow only ever inspects
-    Docker volumes, so without this the UI would offer to re-download a model
-    that is already on the box.
-
-    The file layout comes from the app's own gguf_fingerprints.json
-    (family/model -> files under models/ + expected sizes), so the check always
-    matches the installed Strata build. Returns a map keyed by 'family/model':
-    {'on_disk': True, 'bytes_gb': float, 'verified': bool (sha .done markers)}."""
-    out = {}
+def _strata_local_layout():
+    """(models_dir, fingerprint-map) of the Strata app's data dir, or (None, {})
+    when the layout can't be found. Shared by detect_strata_local_models and
+    model deletion so the file lists both come from exactly the installed
+    Strata build — deletion must never guess paths."""
     home = Path.home()
     # App data dir: app-settings.json points at it; default is ~/Documents/Strata.
     base = home / 'Documents' / 'Strata'
@@ -791,7 +785,7 @@ def detect_strata_local_models():
             models_dir = cand
             break
     if not models_dir:
-        return out
+        return None, {}
     # Fingerprint from the newest installed CLI build (versioned components).
     tdir = home / '.local' / 'share' / 'strata' / 'terminal'
     fp_path = None
@@ -800,10 +794,27 @@ def detect_strata_local_models():
         if cands:
             fp_path = cands[0]
     if not fp_path:
-        return out
+        return None, {}
     try:
         maps = json.loads(fp_path.read_text())
     except Exception:
+        return None, {}
+    return models_dir, maps or {}
+
+
+def detect_strata_local_models():
+    """Models the Strata app has already downloaded into its default data dir
+    (~/Documents/Strata/Models). The manager's download flow only ever inspects
+    Docker volumes, so without this the UI would offer to re-download a model
+    that is already on the box.
+
+    The file layout comes from the app's own gguf_fingerprints.json
+    (family/model -> files under models/ + expected sizes), so the check always
+    matches the installed Strata build. Returns a map keyed by 'family/model':
+    {'on_disk': True, 'bytes_gb': float, 'verified': bool (sha .done markers)}."""
+    out = {}
+    models_dir, maps = _strata_local_layout()
+    if not models_dir:
         return out
     for key, info in (maps or {}).items():
         files = (info or {}).get('files')
@@ -2568,6 +2579,21 @@ def start_lmstudio_model_job(params):
     return _start_model_job('lmstudio', params)
 
 
+# Paiton slug -> cache dir(s) under the plugin's model-cache, mirroring what
+# install_paiton.sh downloads (the qwen38 Qronos release spans three weight
+# dirs). This is the curated table model deletion resolves paths from: a slug
+# that isn't listed here never gets touched on disk.
+PAITON_MODEL_DIRS = {
+    'qwen38': {'name': 'Qwen3.8 27B (3-bit W3A4)', 'dirs': ['qwen38-nvfp4', 'qwen38-w3rot-int3', 'qwen38-dflash2']},
+    'qwen38-mxfp4': {'name': 'Qwen3.8 27B (MXFP4)', 'dirs': ['qwen38-mxfp4']},
+    'gpt-oss-20b': {'name': 'GPT-OSS 20B', 'dirs': ['gpt-oss-20b']},
+    'minicpm5-2b': {'name': 'MiniCPM5 2B', 'dirs': ['minicpm5-2b']},
+    'ornith-1.5': {'name': 'Ornith 1.5 35B', 'dirs': ['ornith-1.5']},
+    'qwen3-coder-30b': {'name': 'Qwen3-Coder 30B', 'dirs': ['qwen3-coder-30b']},
+    'qwen38-neo-coder': {'name': 'Qwen3.8 NEO CODER MAX', 'dirs': ['qwen38-neo-coder']},
+}
+
+
 def check_model_download_status(models, kind='vllm'):
     """Check download status for a list of models. Adds 'downloaded' (bool) and
     'download_pct' (0-100) to each model dict.
@@ -2645,34 +2671,165 @@ def check_model_download_status(models, kind='vllm'):
                 m['download_pct'] = 100 if found else 0
         elif kind == 'paiton':
             # Paiton models are stored in ~/paiton-vllm-plugin/model-cache/
-            # with subdirectories named after the model (e.g., qwen38-nvfp4, qwen38-mxfp4)
+            # in the dirs PAITON_MODEL_DIRS lists for the slug (unknown slugs
+            # fall back to a dir of the slug's own name, like the repo's
+            # launchers do).
             slug = m.get('slug', '')
             found = False
-            if os.path.exists(paiton_cache):
-                # Check common Paiton model directory patterns
-                # qwen38 -> qwen38-nvfp4, qwen38-w3rot-int3, qwen38-dflash2
-                # qwen38-mxfp4 -> qwen38-mxfp4
-                # gpt-oss-20b -> gpt-oss-20b (or similar)
-                if slug == 'qwen38':
-                    # Check if any of the qwen38 directories exist with files
-                    for dir_name in ['qwen38-nvfp4', 'qwen38-w3rot-int3', 'qwen38-dflash2']:
-                        dir_path = os.path.join(paiton_cache, dir_name)
-                        if os.path.exists(dir_path) and any(os.path.isfile(os.path.join(dir_path, f)) for f in os.listdir(dir_path)):
-                            found = True
-                            break
-                elif slug == 'qwen38-mxfp4':
-                    dir_path = os.path.join(paiton_cache, 'qwen38-mxfp4')
+            if os.path.exists(paiton_cache) and slug:
+                dir_names = PAITON_MODEL_DIRS.get(slug, {}).get('dirs') or [slug]
+                for dir_name in dir_names:
+                    dir_path = os.path.join(paiton_cache, dir_name)
                     if os.path.exists(dir_path) and any(os.path.isfile(os.path.join(dir_path, f)) for f in os.listdir(dir_path)):
                         found = True
-                else:
-                    # For other models, check if a directory with the slug name exists
-                    dir_path = os.path.join(paiton_cache, slug)
-                    if os.path.exists(dir_path) and any(os.path.isfile(os.path.join(dir_path, f)) for f in os.listdir(dir_path)):
-                        found = True
+                        break
             m['downloaded'] = found
             m['download_pct'] = 100 if found else 0
     
     return models
+
+
+def find_model_catalog_entry(kind, model):
+    """Look up one entry in the curated catalog for `kind` by the identifier
+    that card's picker sends (slug for vllm/lmstudio/paiton, display name for
+    radiance/strata). Returns a dict copy, or None for an unknown kind/model —
+    so callers can pre-validate before asking for a delete."""
+    if kind == 'vllm':
+        from model_catalog import VLLM_MODELS
+        for m in VLLM_MODELS:
+            if m.get('slug') == model:
+                return dict(m)
+    elif kind == 'lmstudio':
+        from model_catalog import LMSTUDIO_MODELS
+        for m in LMSTUDIO_MODELS:
+            if m.get('slug') == model:
+                return dict(m)
+    elif kind == 'paiton':
+        info = PAITON_MODEL_DIRS.get(model)
+        if info:
+            return {'slug': model, 'name': info['name'], 'dirs': list(info['dirs'])}
+    elif kind == 'radiance':
+        cfg = RADIANCE_MODELS.get(model)
+        if cfg:
+            return dict(cfg, name=model)
+    elif kind == 'strata':
+        from loaders.strata import STRATA_MODELS
+        cfg = STRATA_MODELS.get(model)
+        if cfg:
+            return dict(cfg, name=model)
+    return None
+
+
+def _path_size(path):
+    """Total size of a file or directory tree. Symlinks are counted at their
+    target's size (HF snapshot dirs link into the hub blobs), so freed_gb
+    reflects the bytes the entry actually stands for."""
+    try:
+        if os.path.isfile(path):
+            return os.path.getsize(path)
+    except OSError:
+        return 0
+    total = 0
+    for root, _dirs, files in os.walk(path):
+        for f in files:
+            try:
+                total += os.path.getsize(os.path.join(root, f))
+            except OSError:
+                pass
+    return total
+
+
+def delete_downloaded_model(kind, params):
+    """Delete one downloaded model's files (the installer cards turn Download
+    into Delete when the selected model is on disk). params: {kind, model},
+    where model is the identifier that card's catalog uses.
+
+    SAFETY: a path from the request is never deleted. The identifier is looked
+    up in the curated catalog for the kind (model_catalog.VLLM_MODELS /
+    LMSTUDIO_MODELS, RADIANCE_MODELS, loaders.strata.STRATA_MODELS,
+    PAITON_MODEL_DIRS) and only the locations that entry maps to are removed —
+    exactly the paths check_model_download_status inspects to set 'downloaded'.
+    Unknown kind or model => nothing is deleted. The caller (app.py) also
+    refuses while a running/existing service references the model; we never
+    touch container volumes. Returns {'success', 'message', 'freed_gb'}."""
+    model = params.get('model') or ''
+    entry = find_model_catalog_entry(kind, model)
+    if not entry:
+        return {'success': False, 'message': f'Unknown {kind or "model"} "{model}" — nothing deleted.'}
+
+    targets = []
+    base = ''
+    if kind == 'vllm':
+        # HF cache structure, same as check_model_download_status: the whole
+        # models--{org}--{repo} dir (snapshots + refs).
+        hf_hub = os.path.expanduser('~/.cache/huggingface/hub')
+        base = hf_hub
+        repo_dir = os.path.join(hf_hub, f"models--{entry['repo'].replace('/', '--')}")
+        if os.path.isdir(repo_dir):
+            targets = [repo_dir]
+    elif kind == 'lmstudio':
+        import glob
+        lms_models_dir = os.path.expanduser('~/.lmstudio/models')
+        base = lms_models_dir
+        file = entry.get('file', '')
+        if file:
+            targets = glob.glob(os.path.join(lms_models_dir, '*', '*', file))
+        else:
+            _org, _, repo_name = (entry.get('repo') or '').partition('/')
+            if not repo_name:
+                # An empty pattern would match every model the user owns, so a
+                # catalog entry without a repo is refused, never deleted.
+                return {'success': False, 'message': f'Catalog entry "{model}" has no repo — nothing deleted.'}
+            targets = glob.glob(os.path.join(lms_models_dir, '*', repo_name))
+    elif kind == 'paiton':
+        paiton_cache = os.path.expanduser('~/paiton-vllm-plugin/model-cache')
+        base = paiton_cache
+        targets = [os.path.join(paiton_cache, d) for d in entry['dirs'] if os.path.isdir(os.path.join(paiton_cache, d))]
+    elif kind == 'radiance':
+        rad_dir = os.path.expanduser('~/radiance/models')
+        base = rad_dir
+        rad = os.path.join(rad_dir, entry['file'])
+        if os.path.isfile(rad):
+            targets = [rad]
+    elif kind == 'strata':
+        # Only the fingerprint-listed files (plus the app's .done sha markers)
+        # in the app's default data dir — container volumes are never touched.
+        models_dir, maps = _strata_local_layout()
+        info = (maps or {}).get(f"{entry['family']}/{entry['model']}")
+        if models_dir and info and info.get('files'):
+            base = str(models_dir)
+            for rel in info['files']:
+                p = models_dir / rel
+                if p.is_file():
+                    targets.append(str(p))
+                done = Path(str(p) + '.done')
+                if done.is_file():
+                    targets.append(str(done))
+
+    # Defence in depth: whatever the catalog maps to, what we remove has to sit
+    # inside that kind's own model directory. A resolved path outside it (a
+    # stray '../' in a catalog field, a link pointing elsewhere) is refused —
+    # the catalog is curated, so a mismatch means something is wrong upstream.
+    if base and targets:
+        root = os.path.realpath(base) + os.sep
+        outside = [t for t in targets if not os.path.realpath(t).startswith(root)]
+        if outside:
+            return {'success': False,
+                    'message': f'Refused: {outside[0]} resolves outside {base} — nothing deleted.'}
+
+    name = entry.get('name') or model
+    if not targets:
+        return {'success': True, 'message': f'"{name}" was not found on disk — nothing to delete.', 'freed_gb': 0}
+
+    freed = sum(_path_size(t) for t in targets)
+    for t in targets:
+        # Guard again right before removing (something may have changed since
+        # the size pass); rmtree/remove only ever run on catalog-resolved paths.
+        if os.path.isdir(t):
+            shutil.rmtree(t)
+        elif os.path.isfile(t):
+            os.remove(t)
+    return {'success': True, 'message': f'Deleted "{name}" — {freed / 1e9:.1f} GB freed.', 'freed_gb': round(freed / 1e9, 2)}
 
 
 def tail_job_log(job_id, lines=200):

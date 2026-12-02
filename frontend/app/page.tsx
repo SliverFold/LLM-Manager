@@ -16,7 +16,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
 import { Toaster } from '@/components/ui/sonner';
 import { useState, useEffect } from 'react';
-import { Server, ChevronDown, PowerOff, Plus, Brain } from 'lucide-react';
+import { Server, PowerOff, Plus, Brain } from 'lucide-react';
 import { toast } from 'sonner';
 import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
@@ -93,7 +93,12 @@ export default function DashboardPage() {
   const handleServiceRemoved = (removedKey: string) => {
     if (services) {
       const remaining = Object.keys(services).filter(k => k !== removedKey);
-      setSelectedKey(remaining.length > 0 ? remaining[0] : '');
+      // Same default rule as a fresh load: land on a running service (longest
+      // uptime first) instead of whichever key happens to sort first.
+      const running = remaining
+        .filter(k => services[k].status === 'running')
+        .sort((a, b) => (services[b].uptime_seconds ?? 0) - (services[a].uptime_seconds ?? 0));
+      setSelectedKey(running[0] ?? remaining[0] ?? '');
     }
   };
 
@@ -174,42 +179,53 @@ export default function DashboardPage() {
       <main className="flex-1 ml-72 pt-2 px-6 pb-6 overflow-y-auto">
         <div className="max-w-7xl mx-auto space-y-3">
           <section>
-            <div className="flex items-center gap-2 mb-2">
+            {/* One top bar: the section title + Add service on the left, and
+                every page control on a single line to the right — the two
+                style pickers, language, the manager updater, Hugging Face and
+                Unload all. (The style/language/updater cluster used to wrap to
+                a second line below Hugging Face, costing a row of height.)
+                flex-wrap keeps the row usable on narrow screens, and Unload
+                all stays at the far right, away from the other controls. */}
+            <div className="flex flex-wrap items-center gap-2 mb-2">
               <Server className="h-5 w-5 text-primary" />
               <h2 className="text-xl font-display font-bold text-foreground">{t('page.modelServices')}</h2>
               <Button
                 size="sm"
                 variant="outline"
                 onClick={() => setShowAddService(true)}
+                className="h-7 gap-1 px-2 text-[11px]"
               >
-                <Plus className="h-3 w-3 mr-1" />
+                <Plus className="h-3 w-3" />
                 {t('page.addService')}
               </Button>
-              <div className="ml-auto flex flex-col items-end gap-2">
-                <div className="flex items-center gap-2">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => window.open('https://huggingface.co/models', '_blank', 'noopener')}
-                  >
-                    <Brain className="h-3 w-3 mr-1" />
-                    {t('page.huggingface')}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="destructive"
-                    onClick={handleStopAll}
-                    disabled={stopAllLoading}
-                  >
-                    <PowerOff className="h-3 w-3 mr-1" />
+              <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                <ThemeToggle />
+                <LanguageToggle />
+                <UpdaterButton />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => window.open('https://huggingface.co/models', '_blank', 'noopener')}
+                  title={t('page.huggingface')}
+                  className="h-7 gap-1 px-2 text-[11px]"
+                >
+                  <Brain className="h-3 w-3" />
+                  {/* Label collapses below xl (1280px) to keep the bar on one line. */}
+                  <span className="hidden xl:inline">{t('page.huggingface')}</span>
+                </Button>
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  onClick={handleStopAll}
+                  disabled={stopAllLoading}
+                  title={t('page.unloadAll')}
+                  className="h-7 gap-1 px-2 text-[11px]"
+                >
+                  <PowerOff className="h-3 w-3" />
+                  <span className="hidden xl:inline">
                     {stopAllLoading ? t('page.unloading') : t('page.unloadAll')}
-                  </Button>
-                </div>
-                <div className="flex items-center gap-2">
-                  <ThemeToggle />
-                  <LanguageToggle />
-                  <UpdaterButton />
-                </div>
+                  </span>
+                </Button>
               </div>
             </div>
 
@@ -220,43 +236,26 @@ export default function DashboardPage() {
               </div>
             ) : (
               <>
-                {/* Dropdown to select the service */}
-                {services && selectedService ? (
-                  <div className="flex items-center gap-3 mb-2">
-                    <label className="text-sm font-medium text-muted-foreground">{t('page.serviceLabel')}</label>
-                    <div className="relative">
-                      <select
-                        value={effectiveKey}
-                        onChange={(e) => setSelectedKey(e.target.value)}
-                        className="flex h-10 w-72 rounded-md border border-input bg-background px-3 py-2 pr-8 text-sm font-medium appearance-none cursor-pointer"
-                      >
-                        {serviceKeys.map((key) => (
-                          <option key={key} value={key}>
-                            {/* Running services get a ● + state word (native
-                                options can't be colored, so text carries it).
-                                Stopped ones stay plain — the marker IS the
-                                signal; no per-option suffix for the common case. */}
-                            {services[key].status === 'running'
-                              ? `● ${services[key].name} — ${t('sd.running')}`
-                              : services[key].name}
-                          </option>
-                        ))}
-                      </select>
-                      <ChevronDown className="h-4 w-4 absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
-                    </div>
-                  </div>
-                ) : null}
-
+                {/* The service switcher now lives in the card itself (its name is
+                    a searchable picker — see ServiceNamePicker), so there is no
+                    separate "Service:" row here any more; the card starts
+                    immediately under the top bar. */}
                 {/* Layout: (ServiceDetail + ComfyUI Start + installer pickers) left, (TotalsCard + ThroughputChart) right */}
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 items-start">
                   <div className="flex flex-col gap-3">
                     {services && selectedService ? (
                       <ServiceDetail
+                        // Remount per service so nothing from the previous
+                        // card (context readouts, VRAM estimate, open dialogs)
+                        // can bleed into the one you switched to.
+                        key={effectiveKey}
                         serviceKey={effectiveKey}
                         service={selectedService}
                         availableGpus={gpus || []}
                         onViewLogs={handleViewLogs}
                         onRemoved={handleServiceRemoved}
+                        services={services}
+                        onServiceChange={setSelectedKey}
                       />
                     ) : null}
                     <ComfyUIStats onViewLogs={handleViewComfyuiLogs} />

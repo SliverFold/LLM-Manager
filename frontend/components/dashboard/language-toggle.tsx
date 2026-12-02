@@ -4,9 +4,10 @@ import { useState } from 'react';
 import { Globe, Check } from 'lucide-react';
 import { LANGS, useLang } from '@/lib/i18n';
 
-// Language picker for the sidebar header. The chosen language is persisted
+// Language picker for the top header row. The chosen language is persisted
 // in localStorage (by the LanguageProvider) and applied to every UI string
-// via t().
+// via t(). Styled as a pill so it matches the two style pickers beside it
+// (theme-toggle.tsx) instead of looking like a sidebar control.
 export function LanguageToggle() {
   const { lang, setLang, t } = useLang();
   const [open, setOpen] = useState(false);
@@ -16,10 +17,10 @@ export function LanguageToggle() {
     <div className="relative">
       <button
         onClick={() => setOpen(!open)}
-        className="flex items-center gap-1.5 rounded-lg border border-sidebar-border bg-sidebar-accent/50 px-2.5 py-1.5 text-xs font-medium text-sidebar-foreground hover:bg-sidebar-accent transition-colors"
+        className="flex items-center gap-1 rounded-full border border-border bg-card px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
         title="Language"
       >
-        <Globe className="h-3.5 w-3.5 text-primary" />
+        <Globe className="h-3 w-3 text-primary" />
         {current.label}
       </button>
       {open && (

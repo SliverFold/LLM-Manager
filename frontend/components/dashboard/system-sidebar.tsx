@@ -221,8 +221,11 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
         </div>
       )}
 
-      <div className="space-y-6 flex-1 overflow-y-auto pr-2">
-        <div className="flex items-center gap-2 mb-4">
+      {/* System monitor: the group gap and the header margin were cut so the
+          device rows start higher and sit closer together — each row is
+          already as short as its data allows (see gpu-sidebar / system-stats). */}
+      <div className="space-y-3 flex-1 overflow-y-auto pr-2">
+        <div className="flex items-center gap-2 mb-1.5">
           <Activity className="h-4 w-4 text-primary" />
           <h2 className="text-sm font-semibold tracking-wide text-sidebar-foreground/80 uppercase">
             {t('sidebar.systemMonitor')}

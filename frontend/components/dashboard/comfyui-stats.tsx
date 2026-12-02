@@ -241,17 +241,18 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: () => void }) {
             )}
           </div>
         </CardTitle>
+        {/* The stopped hint moves up into the header, right under the title and
+            its buttons, where the eye already is — it used to sit in the card
+            body, below the padding, so the card looked empty above it. */}
+        {!status.running && (
+          <p className="text-xs text-muted-foreground">{t('cu.notRunning')}</p>
+        )}
       </CardHeader>
 
       <CardContent>
         {!status.running ? (
-          <div>
-            <div className="text-sm text-muted-foreground">
-              {t('cu.notRunning')}
-            </div>
-            <div className="mt-2 text-xs">
-              <MediaCounters s={status} dim />
-            </div>
+          <div className="text-xs">
+            <MediaCounters s={status} dim />
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-xs">

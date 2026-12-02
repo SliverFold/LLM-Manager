@@ -6825,6 +6825,93 @@ def lmstudio_model():
         return jsonify({'success': False, 'message': err}), 409
     return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
 
+
+# Which registry loaders may reference a card's downloaded model files. Scoped
+# per kind so a same-named service from another loader can't block a delete
+# (and llama.cpp counts for LM Studio GGUFs, which it also runs by filename).
+MODEL_DELETE_LOADERS = {
+    'vllm': ('vllm',),
+    'lmstudio': ('lmstudio', 'llama_cpp'),
+    'paiton': ('paiton',),
+    'radiance': ('radiance',),
+    'strata': ('strata',),
+}
+
+
+def _model_delete_in_use_message(kind, entry):
+    """Conservative in-use guard for model deletion: if a registered service
+    references the catalog entry — by service key, model or full_name, matched
+    on normalized strings — refuse while it is RUNNING. We never kill a service.
+    Paiton also checks running paiton_* containers, since install_paiton.sh
+    creates them outside the registry. Strata is stricter: any service for the
+    model blocks deletion (its volume may hold the download and we never touch
+    volumes — the user must remove the service first). Returns a message or None."""
+    def norm(s):
+        return re.sub(r'[^a-z0-9]+', '', (s or '').lower())
+
+    if kind == 'strata':
+        key = make_service_key('strata', entry.get('name') or '')
+        if key in SERVICES:
+            label = SERVICES[key].get('name') or key
+            return f'Remove the "{label}" service before deleting this model — its Strata volume may still hold the download.'
+        return None
+
+    cands = set()
+    for v in (entry.get('name'), entry.get('slug'), entry.get('repo'), entry.get('file')):
+        v = (v or '').strip().rstrip('*')
+        if v:
+            cands.add(norm(v))
+            if '/' in v:
+                # Services often store the bare repo name (no org prefix).
+                cands.add(norm(v.rsplit('/', 1)[-1]))
+    allowed = MODEL_DELETE_LOADERS.get(kind, ())
+    for key, svc in SERVICES.items():
+        if allowed and (svc.get('loader') or 'vllm') not in allowed:
+            continue
+        for tok in (key, svc.get('model'), svc.get('full_name')):
+            nt = norm(tok)
+            if nt and any(c and (c == nt or c in nt or nt in c) for c in cands):
+                if check_service_status(key).get('status') == 'running':
+                    label = svc.get('name') or key
+                    return f'Stop the {label} service before deleting this model.'
+                break
+    if kind == 'paiton':
+        slug_n = norm(entry.get('slug') or '')
+        try:
+            r = subprocess.run(
+                ['docker', 'ps', '--filter', 'name=paiton', '--format', '{{.Names}}'],
+                capture_output=True, text=True, timeout=10
+            )
+            for name in (r.stdout or '').split():
+                if slug_n and slug_n in norm(name):
+                    return f'Stop the {name} container before deleting this model.'
+        except Exception:
+            # Can't prove the container is stopped — refuse rather than risk it.
+            return 'Could not check running Paiton containers — stop them before deleting this model.'
+    return None
+
+
+@app.route('/api/installer/model-delete', methods=['POST'])
+def delete_model_files():
+    """Delete a downloaded model's files from disk (the installer cards show a
+    Delete button instead of Download when the selected model is downloaded).
+    Body: {kind: 'vllm'|'lmstudio'|'paiton'|'radiance'|'strata', model: slug or
+    display name — whatever that card's catalog uses}. Paths are resolved ONLY
+    from the curated catalog (installer.delete_downloaded_model); the body never
+    carries a path."""
+    body = request.get_json(silent=True) or {}
+    kind = (body.get('kind') or '').strip()
+    model = (body.get('model') or '').strip()
+    entry = installer.find_model_catalog_entry(kind, model)
+    if not entry:
+        return jsonify({'success': False, 'message': f'Unknown {kind or "model"} "{model}" — nothing deleted.'}), 400
+    busy = _model_delete_in_use_message(kind, entry)
+    if busy:
+        return jsonify({'success': False, 'message': busy}), 409
+    result = installer.delete_downloaded_model(kind, body)
+    return jsonify(result), (200 if result.get('success') else 400)
+
+
 @app.route('/api/installer/uninstall', methods=['POST'])
 def uninstall():
     """Start an uninstall job. Body: {kind: 'vllm'|'hermes'|'comfyui'|'lmstudio'|'openviking', venv?, remove_venv?, dir?, remove_checkout?, remove_workspace?}.

@@ -168,18 +168,18 @@ export function ThemeToggle() {
   const sectionCls = 'px-2.5 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground';
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex items-center gap-1.5">
       {/* Manager style */}
       <div ref={managerRef} className="relative">
         <button
           type="button"
           onClick={() => setManagerOpen(v => !v)}
           title={t('theme.managerStyle')}
-          className="flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+          className="flex items-center gap-1 rounded-full border border-border bg-card px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
         >
-          <Palette size={13} />
-          <span className="whitespace-nowrap">{t('theme.managerStyle')}</span>
-          <span className="max-w-[130px] truncate text-foreground">{managerValue}</span>
+          <Palette size={12} />
+          <span className="hidden xl:inline whitespace-nowrap">{t('theme.managerStyle')}</span>
+          <span className="max-w-[86px] truncate text-foreground">{managerValue}</span>
         </button>
         {managerOpen && (
           <div className={menuCls}>
@@ -210,11 +210,11 @@ export function ThemeToggle() {
           onClick={() => setHermesOpen(v => !v)}
           disabled={applying}
           title={t('theme.hermesStyle')}
-          className="flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-60"
+          className="flex items-center gap-1 rounded-full border border-border bg-card px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-60"
         >
-          {applying ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
-          <span className="whitespace-nowrap">{t('theme.hermesStyle')}</span>
-          <span className="max-w-[110px] truncate text-foreground">{hermesLabel}</span>
+          {applying ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
+          <span className="hidden xl:inline whitespace-nowrap">{t('theme.hermesStyle')}</span>
+          <span className="max-w-[80px] truncate text-foreground">{hermesLabel}</span>
         </button>
         {hermesOpen && (
           <div className={menuCls}>
