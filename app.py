@@ -4015,6 +4015,216 @@ def model_map_delete():
                     'freed_gb': round(freed / 1024 ** 3, 2)})
 
 
+def _human_size_to_gb(txt):
+    """'87.3MB' / '1.34GB' / '34B' / '0B' -> GB (float)."""
+    m = re.match(r'^([\d.]+)\s*([BKMGT]?)[Bb]?(?:\s|$)', txt or '')
+    if not m:
+        return 0.0
+    mult = {'': 1, 'B': 1, 'K': 1024, 'M': 1024 ** 2,
+            'G': 1024 ** 3, 'T': 1024 ** 4}[m.group(2).upper()]
+    return float(m.group(1)) * mult / 1024 ** 3
+
+
+def _du_gb(p, timeout=30):
+    try:
+        out = subprocess.run(['du', '-sb', str(p)],
+                             capture_output=True, text=True, timeout=timeout)
+        if out.returncode == 0:
+            return round(int(out.stdout.split()[0]) / 1024 ** 3, 3)
+    except (subprocess.SubprocessError, OSError, ValueError):
+        pass
+    return 0.0
+
+
+MAP_SYSTEM_CACHE = {'at': 0.0, 'data': None}
+MAP_SYSTEM_TTL = 60  # seconds — the card only polls this when the section is open
+
+
+def _map_system_docker():
+    out = {'images': [], 'images_total_gb': 0,
+           'containers': [], 'containers_total_gb': 0,
+           'volumes': [], 'volumes_total_gb': 0}
+    try:
+        r = subprocess.run(['docker', 'images', '--format', '{{json .}}'],
+                           capture_output=True, text=True, timeout=20)
+        imgs = []
+        for line in r.stdout.splitlines():
+            try:
+                d = json.loads(line)
+            except (ValueError, json.JSONDecodeError):
+                continue
+            repo = d.get('Repository') or '<none>'
+            tag = d.get('Tag') or ''
+            if repo == '<none>':
+                name = 'dangling ' + (d.get('ID') or '')[:12]
+            elif tag and tag != '<none>':
+                name = f"{repo}:{tag}"
+            else:
+                name = repo
+            sb = d.get('SizeBytes')
+            if sb is None:
+                sb = _human_size_to_gb(d.get('Size', '0B')) * 1024 ** 3
+            imgs.append({'name': name, 'size_gb': round(sb / 1024 ** 3, 2)})
+        imgs.sort(key=lambda x: -x['size_gb'])
+        out['images'] = imgs
+        out['images_total_gb'] = round(sum(i['size_gb'] for i in imgs), 1)
+    except (subprocess.SubprocessError, OSError):
+        pass
+    try:
+        r = subprocess.run(['docker', 'ps', '-as', '--format',
+                            '{{.Names}}|{{.Status}}|{{.Size}}'],
+                           capture_output=True, text=True, timeout=20)
+        conts = []
+        for line in r.stdout.splitlines():
+            parts = line.split('|')
+            if len(parts) < 3:
+                continue
+            m = re.match(r'^([\d.]+\s*[BKMGT]?B?)', parts[2])
+            conts.append({
+                'name': parts[0],
+                'status': parts[1],
+                'size_gb': round(_human_size_to_gb(m.group(1) if m else '0B'), 2),
+            })
+        conts.sort(key=lambda x: -x['size_gb'])
+        out['containers'] = conts
+        out['containers_total_gb'] = round(sum(c['size_gb'] for c in conts), 2)
+    except (subprocess.SubprocessError, OSError):
+        pass
+    # Per-volume sizes need root to du /var/lib/docker — docker's own
+    # accounting table (system df -v) is readable without it.
+    try:
+        r = subprocess.run(['docker', 'volume', 'ls', '--format', '{{.Name}}'],
+                           capture_output=True, text=True, timeout=20)
+        names = [l for l in r.stdout.splitlines() if l.strip()]
+        sizes = {}
+        r2 = subprocess.run(['docker', 'system', 'df', '-v'],
+                            capture_output=True, text=True, timeout=30)
+        in_vol = False
+        for line in r2.stdout.splitlines():
+            if line.startswith('Local Volumes'):
+                in_vol = True
+                continue
+            if in_vol:
+                if not line.strip():
+                    continue
+                if line.startswith('VOLUME NAME') or line.startswith('-'):
+                    continue
+                if line.startswith(('CONTAINER ID', 'REPOSITORY', 'Images', 'Container')):
+                    break
+                parts = line.split()
+                # [name..., links(int), size] — name may contain spaces
+                if len(parts) >= 3 and parts[-2].isdigit():
+                    sizes[' '.join(parts[:-2])] = parts[-1]
+                elif len(parts) == 2:
+                    sizes[parts[0]] = parts[1]
+        vols = []
+        for n in names:
+            sz = sizes.get(n, '')
+            vols.append({'name': n, 'size_gb': round(_human_size_to_gb(sz), 2)})
+        vols.sort(key=lambda x: -x['size_gb'])
+        out['volumes'] = vols
+        out['volumes_total_gb'] = round(sum(v['size_gb'] for v in vols), 1)
+    except (subprocess.SubprocessError, OSError):
+        pass
+    return out
+
+
+def _map_system_venvs():
+    """Python venvs (pyvenv.cfg) under $HOME, pruned walk + known deep spots."""
+    home = Path.home()
+    found = {}
+    PRUNE = {'node_modules', '.git', 'models', '.cache', '.lmstudio',
+             'ComfyUI-Shared', 'Documents', 'Desktop',
+             '.hermes', 'paiton-vllm-plugin', 'vllm-models'}
+    try:
+        for dirpath, dirnames, filenames in os.walk(home, topdown=True, onerror=lambda e: None):
+            rel = Path(dirpath).relative_to(home)
+            depth = 0 if str(rel) == '.' else len(rel.parts)
+            if depth >= 4:
+                dirnames[:] = []
+                continue
+            dirnames[:] = [d for d in dirnames if d not in PRUNE]
+            if 'pyvenv.cfg' in filenames:
+                found[dirpath] = None
+    except OSError:
+        pass
+    # Deep/runtime venvs the pruned walk skips (Hermes installs)
+    for cand in (home / '.hermes' / 'installs',):
+        if cand.is_dir():
+            found[str(cand)] = None
+    venvs = []
+    for v in sorted(found):
+        venvs.append({'path': v, 'size_gb': _du_gb(v, timeout=60)})
+    venvs.sort(key=lambda x: -x['size_gb'])
+    return venvs
+
+
+def _map_system_chats():
+    """Chat files: Hermes profile sessions (per profile + default) and LM Studio."""
+    chats = []
+    hermes = Path.home() / '.hermes'
+    prof_root = hermes / 'profiles'
+
+    def _count(p):
+        n, sz = 0, 0
+        if p.is_dir():
+            for f in p.rglob('*'):
+                if f.is_file():
+                    n += 1
+                    try:
+                        sz += f.stat().st_size
+                    except OSError:
+                        pass
+        return n, round(sz / 1024 ** 3, 3)
+
+    for p in sorted(prof_root.iterdir()) if prof_root.is_dir() else []:
+        if not p.is_dir() or p.name.startswith('.'):
+            continue
+        n, sz = _count(p / 'sessions')
+        chats.append({'name': 'Hermes · ' + p.name, 'files': n, 'size_gb': sz})
+    n, sz = _count(hermes / 'sessions')  # default profile lives at the root
+    if n or sz:
+        chats.append({'name': 'Hermes · default', 'files': n, 'size_gb': sz})
+    lc = Path.home() / '.lmstudio' / 'conversations'
+    if lc.is_dir():
+        n, sz = _count(lc)
+        if n:
+            chats.append({'name': 'LM Studio', 'files': n, 'size_gb': sz})
+    chats.sort(key=lambda x: -x['size_gb'])
+    return chats
+
+
+def _map_system_data(force=False):
+    """Docker + venvs + agent memory + chat files for the Model Map's
+    System data section. du + docker spawns, so the result is cached 60 s."""
+    now = time.time()
+    if not force and MAP_SYSTEM_CACHE['data'] and now - MAP_SYSTEM_CACHE['at'] < MAP_SYSTEM_TTL:
+        return MAP_SYSTEM_CACHE['data']
+    data = {
+        'docker': _map_system_docker(),
+        'venvs': _map_system_venvs(),
+        'chats': _map_system_chats(),
+        'memory': {
+            'openviking': {
+                'path': str(Path.home() / '.openviking'),
+                'size_gb': _du_gb(Path.home() / '.openviking'),
+                'workspace_gb': _du_gb(Path.home() / '.openviking' / 'workspace'),
+                'models_gb': _du_gb(Path.home() / '.openviking' / 'models'),
+            }
+        },
+        'computed_at': datetime.now().isoformat(timespec='seconds'),
+    }
+    MAP_SYSTEM_CACHE['at'] = now
+    MAP_SYSTEM_CACHE['data'] = data
+    return data
+
+
+@app.route('/api/models/map/system')
+def models_map_system():
+    force = request.args.get('refresh') == '1'
+    return jsonify(_map_system_data(force))
+
+
 @app.route('/api/models/map')
 def models_map():
     """Model Map: detected models grouped by top-level drive location.

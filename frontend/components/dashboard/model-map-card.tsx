@@ -57,10 +57,66 @@ interface Group {
   totalGb: number;
 }
 
+// System data section (docker / venvs / agent memory / chats)
+// — typed exactly as the backend returns it.
+interface SystemData {
+  docker: {
+    images: { name: string; size_gb: number }[];
+    images_total_gb: number;
+    containers: { name: string; status: string; size_gb: number }[];
+    containers_total_gb: number;
+    volumes: { name: string; size_gb: number }[];
+    volumes_total_gb: number;
+  };
+  venvs: { path: string; size_gb: number }[];
+  chats: { name: string; files: number; size_gb: number }[];
+  memory: { openviking: { path: string; size_gb: number; workspace_gb: number; models_gb: number } };
+  computed_at: string;
+}
+// Shaped display row for a System data sub-group.
+interface SysRow {
+  name: string;
+  size_gb: number;
+  sub?: string;
+}
+
+// One labelled sub-group inside the System data section.
+function SysGroup({ title, rows, totalGb }: { title: string; rows: SysRow[]; totalGb: number }) {
+  return (
+    <div className="pt-1">
+      <div className="flex items-center gap-2 text-xs">
+        <span className="flex-1 font-medium">{title}</span>
+        <span className="text-muted-foreground shrink-0 tabular-nums">
+          {rows.length} · {totalGb.toFixed(1)} GB
+        </span>
+      </div>
+      <div className="space-y-0.5">
+        {rows.map((r, i) => (
+          <div key={i} className="flex items-center gap-2 text-xs py-0.5">
+            <span className="flex-1 truncate" title={r.name}>
+              {r.name}
+            </span>
+            {r.sub && (
+              <span className="text-[10px] text-muted-foreground shrink-0 max-w-[45%] truncate">
+                {r.sub}
+              </span>
+            )}
+            <span className="w-20 shrink-0 text-right tabular-nums">
+              {r.size_gb.toFixed(2)} GB
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 // localStorage mirror of the expanded-sections state (fast initial value).
 const MAP_EXP_KEY = 'llm-manager.model-map.expanded';
 // Pseudo-location key so the rogue section remembers open/closed too.
 const ROGUE_KEY = '__rogue__';
+// System data (docker / venvs / memory / chats) — defaults CLOSED.
+const SYS_KEY = '__system__';
 
 export function ModelMapCard() {
   const { t } = useLang();
@@ -105,6 +161,9 @@ export function ModelMapCard() {
     // state, not the raw flag (raw !undefined would be a no-op for rogue).
     const open = key === ROGUE_KEY ? expanded[key] !== false : !!expanded[key];
     setExpanded((e) => ({ ...e, [key]: !open }));
+    // System data is fetched lazily the first time the section is opened
+    // (it spawns du + docker; the backend caches the result 60 s).
+    if (key === SYS_KEY && !open && !systemRef.current) loadSystem();
   };
 
   const load = useCallback(async () => {
@@ -124,6 +183,23 @@ export function ModelMapCard() {
     } catch {
       /* backend restarting */
     }
+  }, []);
+
+  // System data: docker images/containers/volumes, python venvs, OpenViking
+  // memory, chat files. Lazy-loaded on first open; refresh re-fetches.
+  const [system, setSystem] = useState<SystemData | null>(null);
+  const [sysLoading, setSysLoading] = useState(false);
+  const systemRef = useRef<SystemData | null>(null);
+  systemRef.current = system;
+  const loadSystem = useCallback(async (force = false) => {
+    setSysLoading(true);
+    try {
+      const res = await fetch(getApiUrl('/api/models/map/system' + (force ? '?refresh=1' : '')));
+      setSystem(await res.json());
+    } catch {
+      /* backend restarting */
+    }
+    setSysLoading(false);
   }, []);
 
   // Trashcan: untrack (hide from the map) or delete from the drive.
@@ -244,6 +320,17 @@ export function ModelMapCard() {
   const maxGb = Math.max(...groups.map((g) => g.totalGb), 1);
   const rogue = scan?.rogue || [];
   const rogueTotalGb = rogue.reduce((s, f) => s + (f.size_gb || 0), 0);
+  // System data section totals (docker + venvs + memory + chats).
+  const sysTotalGb = system
+    ? system.docker.images_total_gb + system.docker.containers_total_gb + system.docker.volumes_total_gb
+      + system.venvs.reduce((s, v) => s + v.size_gb, 0)
+      + system.chats.reduce((s, c) => s + c.size_gb, 0)
+      + system.memory.openviking.size_gb
+    : 0;
+  const sysCount = system
+    ? system.docker.images.length + system.docker.containers.length + system.docker.volumes.length
+      + system.venvs.length + system.chats.length + 1
+    : 0;
   // Path relative to the location root (full path as fallback).
   const relPath = (p: string, root: string) =>
     p.startsWith(root + '/') ? p.slice(root.length + 1) : p;
@@ -272,7 +359,10 @@ export function ModelMapCard() {
               : t('map.scan')}
           </button>
           <button
-            onClick={load}
+            onClick={() => {
+              load();
+              if (systemRef.current) loadSystem(true);
+            }}
             title={t('map.refresh')}
             className="p-1.5 rounded-md hover:bg-muted transition-colors"
           >
@@ -461,6 +551,85 @@ export function ModelMapCard() {
           </span>
         </div>
       ) : null}
+
+      {/* System data: Docker, venvs, agent memory, chat files */}
+      <div className="rounded-md border border-border/60">
+        <button
+          onClick={() => toggleSection(SYS_KEY)}
+          className="w-full flex items-center gap-2 px-2.5 py-1.5 text-xs hover:bg-muted/50 transition-colors"
+        >
+          <ChevronDown
+            size={12}
+            className={`text-muted-foreground transition-transform ${
+              expanded[SYS_KEY] ? '' : '-rotate-90'
+            }`}
+          />
+          <span className="truncate flex-1 text-left">
+            {t('map.sysTitle')}
+          </span>
+          {system && (
+            <span className="text-muted-foreground shrink-0 tabular-nums">
+              {t('map.sysSummary', { n: sysCount, gb: sysTotalGb.toFixed(1) })}
+            </span>
+          )}
+        </button>
+        {expanded[SYS_KEY] && (
+          <div className="px-2.5 pb-2 space-y-1">
+            {!system ? (
+              <div className="text-xs text-muted-foreground py-1.5">
+                {t('map.sysLoading')}
+              </div>
+            ) : (
+              <>
+                <SysGroup
+                  title={t('map.dockerImages')}
+                  rows={system.docker.images}
+                  totalGb={system.docker.images_total_gb}
+                />
+                <SysGroup
+                  title={t('map.dockerContainers')}
+                  rows={system.docker.containers.map((c) => ({ name: c.name, size_gb: c.size_gb, sub: c.status }))}
+                  totalGb={system.docker.containers_total_gb}
+                />
+                <SysGroup
+                  title={t('map.dockerVolumes')}
+                  rows={system.docker.volumes}
+                  totalGb={system.docker.volumes_total_gb}
+                />
+                <SysGroup
+                  title={t('map.venvs')}
+                  rows={system.venvs.map((v) => ({ name: v.path.replace(/^\/home\/[^/]+/, '~'), size_gb: v.size_gb }))}
+                  totalGb={system.venvs.reduce((s, v) => s + v.size_gb, 0)}
+                />
+                {/* Agent memory (OpenViking) — the "this does memory stuff" spot */}
+                <div className="pt-1">
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="flex-1 font-medium truncate">
+                      {t('map.openviking')}
+                    </span>
+                    <span className="shrink-0 tabular-nums">
+                      {system.memory.openviking.size_gb.toFixed(2)} GB
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-muted-foreground pl-1">
+                    {t('map.openvikingNote')}
+                    {' · '}
+                    {t('map.ovBreak', {
+                      d: (system.memory.openviking.workspace_gb + system.memory.openviking.models_gb).toFixed(2),
+                      v: Math.max(system.memory.openviking.size_gb - system.memory.openviking.workspace_gb - system.memory.openviking.models_gb, 0).toFixed(2),
+                    })}
+                  </div>
+                </div>
+                <SysGroup
+                  title={t('map.chats')}
+                  rows={system.chats.map((c) => ({ name: c.name, size_gb: c.size_gb, sub: t('map.filesN', { n: c.files }) }))}
+                  totalGb={system.chats.reduce((s, c) => s + c.size_gb, 0)}
+                />
+              </>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* Trashcan dialog: untrack only, or delete from the drive */}
       <Dialog open={!!trash} onOpenChange={(o) => { if (!o) setTrash(null); }}>
