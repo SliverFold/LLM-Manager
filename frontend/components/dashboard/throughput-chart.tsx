@@ -24,6 +24,7 @@ interface PowerData {
   watt_hours?: number;
   session_start_ts?: number | null;
   uptime_seconds?: number | null;
+  gen_secs?: number;
 }
 
 interface CurrentMetrics {
@@ -181,6 +182,14 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
     const m = Math.floor((secs % 3600) / 60);
     const s = Math.floor(secs % 60);
     return h > 0 ? `${h}h ${m}m` : m > 0 ? `${m}m ${s}s` : `${s}s`;
+  };
+  // Session generation time (work-gated, from the power ledger): s with one
+  // decimal below 1m, m below 1h, h beyond.
+  const fmtGen = (secs: number) => {
+    if (secs < 60) return `${secs.toFixed(1)}s`;
+    const h = secs / 3600;
+    if (h < 1) return `${(secs / 60).toFixed(1)}m`;
+    return `${h.toFixed(1)}h`;
   };
 
   const { w: width, h: height } = chartSize;
@@ -395,6 +404,11 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
           <span className="text-muted-foreground">·</span>
           <span className="font-mono text-muted-foreground">
             {power?.uptime_seconds != null && power.running ? fmtDuration(power.uptime_seconds) : '—'}
+          </span>
+          <span className="text-muted-foreground">·</span>
+          <span className="text-muted-foreground">{t('tc.genTime')}</span>
+          <span className="font-mono text-foreground">
+            {power?.running ? fmtGen(power?.gen_secs ?? 0) : '—'}
           </span>
           <span className="ml-auto flex items-center gap-1.5">
             <span className="text-muted-foreground">{t('tc.costPerKwh')}</span>

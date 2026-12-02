@@ -3,7 +3,15 @@
 import { useEffect, useState } from 'react';
 import { getApiUrl } from '@/lib/api-config';
 import { getSettings } from '@/lib/dashboard-settings';
-import { Sigma, CalendarDays, Zap, RotateCcw, ChevronDown, Trash2, Palette } from 'lucide-react';
+import { Sigma, CalendarDays, Zap, RotateCcw, ChevronDown, Trash2, Palette, Globe2 } from 'lucide-react';
+import {
+  CLOUD_TIERS,
+  CLOUD_PRICING_AS_OF,
+  type CloudTier,
+  tierById,
+  quoteCloud,
+  fmtUsd,
+} from '@/lib/cloud-pricing';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useLang } from '@/lib/i18n';
 import { currencySymbol } from '@/lib/currency';
@@ -22,6 +30,13 @@ interface TotalsData {
   avg_output_per_day?: number;
   avg_input_per_week?: number;
   avg_output_per_week?: number;
+  active_seconds?: number;
+  avg_input_per_active_day?: number;
+  avg_output_per_active_day?: number;
+  avg_input_per_active_week?: number;
+  avg_output_per_active_week?: number;
+  avg_input_per_active_month?: number;
+  avg_output_per_active_month?: number;
   comfyui_images?: number;
   comfyui_videos?: number;
   comfyui_audio?: number;
@@ -36,6 +51,7 @@ interface TotalsData {
     ci?: number;
     cv?: number;
     ca?: number;
+    aw?: number;
   }[];
 }
 
@@ -48,10 +64,11 @@ function fmtTokens(n: number): string {
 }
 
 // Cumulative generation since the manager's first run on this host: total /
-// input / output tokens, per-day and per-week averages, plus energy and total
-// cost (cost uses the same $/kWh setting as the power section of the
-// throughput card). The backend accumulates deltas each time the throughput
-// cards poll their metrics — see /api/totals in app.py.
+// input / output tokens, per-day and per-week averages (over TIME IN USE —
+// the time the services were actually running, so idle nights don't dilute
+// them), plus energy and total cost (cost uses the same $/kWh setting as the
+// power section of the throughput card). The backend accumulates deltas via
+// its 5 s background poller — see /api/totals in app.py.
 export function TotalsCard() {
   const { t } = useLang();
   const { currency } = useCurrency();
@@ -119,6 +136,40 @@ export function TotalsCard() {
     });
   }, []);
 
+  // Cloud comparison: which offering the user picked to price the period's
+  // actual token usage against. localStorage only — the backend settings
+  // schema is fixed (welcome_shown / cost_per_kwh).
+  const [cloudTierId, setCloudTierId] = useState<string>(() => {
+    try {
+      return localStorage.getItem('dashboard.cloudCompare') ?? '';
+    } catch {
+      return '';
+    }
+  });
+  useEffect(() => {
+    try {
+      if (cloudTierId) localStorage.setItem('dashboard.cloudCompare', cloudTierId);
+      else localStorage.removeItem('dashboard.cloudCompare');
+    } catch {}
+  }, [cloudTierId]);
+  // Collapsible like the Archives row. Open by default while an offering is
+  // selected; the user's toggle persists independently.
+  const [cloudOpen, setCloudOpen] = useState<boolean>(() => {
+    try {
+      const s = localStorage.getItem('dashboard.cloudCompareOpen');
+      if (s !== null) return s === '1';
+      const sel = localStorage.getItem('dashboard.cloudCompare');
+      return sel !== null && sel !== '';
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('dashboard.cloudCompareOpen', cloudOpen ? '1' : '0');
+    } catch {}
+  }, [cloudOpen]);
+
   if (!data) {
     return (
       <div className="bg-card border border-border/50 rounded-xl p-4">
@@ -138,6 +189,30 @@ export function TotalsCard() {
   // divide by ~0 (the readout vanished the moment the span hit 0.0).
   const hoursEff = Math.max((data.days ?? 0) * 24, 1);
   const avgCostPerHour = cost !== null ? cost / hoursEff : null;
+  // Cloud comparison: what this period's actual usage would cost at the
+  // selected cloud list prices (USD). The "x local" ratio only makes sense
+  // in USD — the local cost is expressed in the card's currency.
+  const cloudTier = tierById(cloudTierId);
+  const cloudQuote =
+    cloudTier && data
+      ? quoteCloud(
+          cloudTier,
+          data.input_tokens ?? 0,
+          data.output_tokens ?? 0,
+          data.days ?? 0,
+          currency === 'USD' ? cost : null,
+        )
+      : null;
+  // Collapse the flat price list into dropdown vendor groups (in order).
+  const cloudVendors = CLOUD_TIERS.reduce<{ vendor: string; tiers: CloudTier[] }[]>(
+    (acc, tier) => {
+      const last = acc[acc.length - 1];
+      if (last && last.vendor === tier.vendor) last.tiers.push(tier);
+      else acc.push({ vendor: tier.vendor, tiers: [tier] });
+      return acc;
+    },
+    [],
+  );
   const fmtDay = (s?: string | null) =>
     s
       ? new Date(s).toLocaleDateString(undefined, {
@@ -145,6 +220,16 @@ export function TotalsCard() {
         })
       : '—';
   const installDate = fmtDay(data.install_date);
+  // Generation time for the header readout: s (1 decimal) below 1m,
+  // m (1 decimal) below 1h, h below 48h, d beyond.
+  const fmtActive = (s?: number) => {
+    if (!s || s <= 0) return null;
+    if (s < 60) return `${s.toFixed(1)}s`;
+    const h = s / 3600;
+    if (h < 1) return `${(s / 60).toFixed(1)}m`;
+    if (h < 48) return `${h.toFixed(1)}h`;
+    return `${(h / 24).toFixed(1)}d`;
+  };
 
   return (
     <div className="bg-card border border-border/50 rounded-xl p-4 flex flex-col">
@@ -163,6 +248,16 @@ export function TotalsCard() {
               </span>
             ) : null}
           </span>
+          {/* Generation time: the denominator behind the active-day/week
+              averages — the time the services were actually generating
+              (work-gated timer, not uptime). */}
+          {data.active_seconds ? (
+            <span className="flex items-center gap-1 text-xs text-muted-foreground">
+              <span className="font-mono">
+                {fmtActive(data.active_seconds)} {t('tot.inUse')}
+              </span>
+            </span>
+          ) : null}
           <button
             onClick={onReset}
             disabled={resetting}
@@ -216,9 +311,9 @@ export function TotalsCard() {
             </span>
             <span
               className="font-mono text-foreground"
-              title={(data.avg_input_per_day ?? 0).toLocaleString()}
+              title={(data.avg_input_per_active_day ?? 0).toLocaleString()}
             >
-              {fmtTokens(data.avg_input_per_day ?? 0)}
+              {fmtTokens(data.avg_input_per_active_day ?? 0)}
             </span>
           </div>
           <div className="flex items-baseline justify-between gap-2 pl-3">
@@ -228,9 +323,21 @@ export function TotalsCard() {
             </span>
             <span
               className="font-mono text-foreground"
-              title={(data.avg_input_per_week ?? 0).toLocaleString()}
+              title={(data.avg_input_per_active_week ?? 0).toLocaleString()}
             >
-              {fmtTokens(data.avg_input_per_week ?? 0)}
+              {fmtTokens(data.avg_input_per_active_week ?? 0)}
+            </span>
+          </div>
+          <div className="flex items-baseline justify-between gap-2 pl-3">
+            <span className="text-muted-foreground">
+              <span className="mr-1.5 text-muted-foreground/40">•</span>
+              {t('tot.avgPerMonth')}
+            </span>
+            <span
+              className="font-mono text-foreground"
+              title={(data.avg_input_per_active_month ?? 0).toLocaleString()}
+            >
+              {fmtTokens(data.avg_input_per_active_month ?? 0)}
             </span>
           </div>
         </div>
@@ -262,9 +369,9 @@ export function TotalsCard() {
             </span>
             <span
               className="font-mono text-foreground"
-              title={(data.avg_output_per_day ?? 0).toLocaleString()}
+              title={(data.avg_output_per_active_day ?? 0).toLocaleString()}
             >
-              {fmtTokens(data.avg_output_per_day ?? 0)}
+              {fmtTokens(data.avg_output_per_active_day ?? 0)}
             </span>
           </div>
           <div className="flex items-baseline justify-between gap-2 pl-3">
@@ -274,9 +381,21 @@ export function TotalsCard() {
             </span>
             <span
               className="font-mono text-foreground"
-              title={(data.avg_output_per_week ?? 0).toLocaleString()}
+              title={(data.avg_output_per_active_week ?? 0).toLocaleString()}
             >
-              {fmtTokens(data.avg_output_per_week ?? 0)}
+              {fmtTokens(data.avg_output_per_active_week ?? 0)}
+            </span>
+          </div>
+          <div className="flex items-baseline justify-between gap-2 pl-3">
+            <span className="text-muted-foreground">
+              <span className="mr-1.5 text-muted-foreground/40">•</span>
+              {t('tot.avgPerMonth')}
+            </span>
+            <span
+              className="font-mono text-foreground"
+              title={(data.avg_output_per_active_month ?? 0).toLocaleString()}
+            >
+              {fmtTokens(data.avg_output_per_active_month ?? 0)}
             </span>
           </div>
         </div>
@@ -325,6 +444,94 @@ export function TotalsCard() {
             ) : null}
           </span>
         </div>
+      </div>
+
+      {/* Cloud comparison: the period's actual token usage priced at the
+          selected cloud provider's list prices (USD, Dec 2026). Collapsible
+          like the Archives row; open by default while an offering is picked. */}
+      <div className="mt-3 pt-3 border-t border-border/40 text-xs">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setCloudOpen((o) => !o)}
+            className="flex items-center gap-2 shrink-0"
+          >
+            <Globe2 className="h-3.5 w-3.5 text-primary" />
+            <span className="text-muted-foreground">{t('tot.cloudCompare')}</span>
+            <ChevronDown
+              className={`h-3 w-3 text-muted-foreground transition-transform ${cloudOpen ? 'rotate-180' : ''}`}
+            />
+          </button>
+          <select
+            value={cloudTierId}
+            onChange={(e) => setCloudTierId(e.target.value)}
+            title={t('tot.cloudNote', { asOf: CLOUD_PRICING_AS_OF })}
+            className="ml-auto max-w-[240px] rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground"
+          >
+            <option value="">{t('tot.cloudChoose')}</option>
+            {cloudVendors.map((v) => (
+              <optgroup key={v.vendor} label={v.vendor}>
+                {v.tiers.map((tier) => (
+                  <option key={tier.id} value={tier.id} title={tier.limitNote}>
+                    {tier.label}
+                    {tier.in != null
+                      ? ` ($${tier.in}/M in · $${tier.out}/M out)`
+                      : ` ($${tier.monthly}/mo)`}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+        </div>
+        {cloudOpen && cloudTier && cloudQuote ? (
+          <div className="mt-1.5 pl-[22px]">
+            <div className="flex items-center gap-2">
+              <span className="text-muted-foreground" title={cloudTier.limitNote}>
+                {cloudTier.label}
+              </span>
+              <span className="font-mono text-foreground">
+                {cloudTier.in != null
+                  ? `$${cloudTier.in}/M in · $${cloudTier.out}/M out`
+                  : `$${cloudTier.monthly}/mo · ${t('tot.cloudFlat')}${
+                      cloudTier.limitOutPerMonth
+                        ? ` · ≈${fmtTokens(cloudTier.limitOutPerMonth)} out/mo`
+                        : ''
+                    }`}
+              </span>
+            </div>
+            <div className="mt-0.5 flex items-center gap-3">
+              <span className="text-muted-foreground">{t('tot.cloudTotal')}</span>
+              <span className="font-mono text-foreground">${fmtUsd(cloudQuote.total)}</span>
+              <span className="text-muted-foreground">{t('tot.cloudPerHour')}</span>
+              <span className="font-mono text-foreground">
+                {cloudQuote.perHour !== null
+                  ? `$${cloudQuote.perHour < 0.01 ? cloudQuote.perHour.toFixed(5) : cloudQuote.perHour.toFixed(3)}/h`
+                  : '—'}
+              </span>
+              {cloudQuote.vsLocal !== null ? (
+                <span className="font-mono text-primary">
+                  {cloudQuote.vsLocal >= 100
+                    ? Math.round(cloudQuote.vsLocal).toLocaleString()
+                    : cloudQuote.vsLocal.toFixed(1)}
+                  × {t('tot.cloudVsLocal')}
+                </span>
+              ) : null}
+            </div>
+            {cloudQuote.capPct !== null ? (
+              <div className="mt-0.5 flex items-center gap-1.5">
+                <span
+                  className={`font-mono ${cloudQuote.capPct >= 100 ? 'text-destructive' : 'text-foreground'}`}
+                >
+                  {cloudQuote.capPct < 10
+                    ? cloudQuote.capPct.toFixed(1)
+                    : Math.round(cloudQuote.capPct).toLocaleString()}
+                  %
+                </span>
+                <span className="text-muted-foreground">{t('tot.cloudCap')}</span>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </div>
       {(data.archives?.length ?? 0) > 0 && (
         <div className="mt-3 pt-3 border-t border-border/40">
@@ -377,6 +584,11 @@ export function TotalsCard() {
                     <span className="font-mono text-muted-foreground">
                       {(a.wh ?? 0).toFixed(2)} kWh
                     </span>
+                    {a.aw ? (
+                      <span className="font-mono text-muted-foreground">
+                        {fmtActive(a.aw)} {t('tot.inUse')}
+                      </span>
+                    ) : null}
                     <button
                       type="button"
                       onClick={() => {

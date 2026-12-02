@@ -10,6 +10,8 @@ import { getSettings, saveSettings } from '@/lib/dashboard-settings';
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
+import { Badge } from '@/components/ui/badge';
+import { CollapsibleCard } from '@/components/dashboard/collapsible-card';
 
 interface MapModel {
   name: string;
@@ -364,42 +366,48 @@ export function ModelMapCard() {
   // Path relative to the location root (full path as fallback).
   const relPath = (p: string, root: string) =>
     p.startsWith(root + '/') ? p.slice(root.length + 1) : p;
+  // Collapsed by default, like the installer cards: the header row is the
+  // title card, the whole inventory lives in the body.
+  const [mapOpen, setMapOpen] = useState(false);
 
   return (
-    <div className="bg-card border border-border rounded-xl p-4 space-y-3">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <FolderSearch size={15} className="text-muted-foreground shrink-0" />
-          <span className="font-medium text-sm">{t('map.title')}</span>
-          {map && (
-            <span className="text-xs text-muted-foreground">
+    <>
+      <CollapsibleCard
+        icon={<FolderSearch className="h-4 w-4 text-primary" />}
+        title={t('map.title')}
+        headerRight={
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={(e) => { e.stopPropagation(); startScan(); }}
+              disabled={scan?.running}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed transition-opacity"
+            >
+              <ScanSearch size={13} className={scan?.running ? 'animate-pulse' : ''} />
+              {scan?.running
+                ? t('map.scanning', { n: scan.checked || 0 })
+                : t('map.scan')}
+            </button>
+            <button
+              onClick={(e) => { e.stopPropagation(); load(); if (systemRef.current) loadSystem(true); }}
+              title={t('map.refresh')}
+              className="p-1.5 rounded-md hover:bg-muted transition-colors"
+            >
+              <RefreshCw size={13} className="text-muted-foreground" />
+            </button>
+          </div>
+        }
+        statusBadges={
+          map ? (
+            <Badge variant="secondary">
               {t('map.summary', { n: totalModels, gb: totalGb.toFixed(1) })}
-            </span>
-          )}
-        </div>
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            onClick={startScan}
-            disabled={scan?.running}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed transition-opacity"
-          >
-            <ScanSearch size={13} className={scan?.running ? 'animate-pulse' : ''} />
-            {scan?.running
-              ? t('map.scanning', { n: scan.checked || 0 })
-              : t('map.scan')}
-          </button>
-          <button
-            onClick={() => {
-              load();
-              if (systemRef.current) loadSystem(true);
-            }}
-            title={t('map.refresh')}
-            className="p-1.5 rounded-md hover:bg-muted transition-colors"
-          >
-            <RefreshCw size={13} className="text-muted-foreground" />
-          </button>
-        </div>
-      </div>
+            </Badge>
+          ) : (
+            <span className="text-xs text-muted-foreground">…</span>
+          )
+        }
+        expanded={mapOpen}
+        onToggle={() => setMapOpen((o) => !o)}
+      >
 
       {map === null ? (
         <div className="text-xs text-muted-foreground py-2">…</div>
@@ -663,6 +671,7 @@ export function ModelMapCard() {
           )}
         </div>
       </div>
+      </CollapsibleCard>
 
       {/* Trashcan dialog: untrack only, or delete from the drive */}
       <Dialog open={!!trash} onOpenChange={(o) => { if (!o) setTrash(null); }}>
@@ -716,6 +725,6 @@ export function ModelMapCard() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </>
   );
 }

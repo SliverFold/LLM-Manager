@@ -1,7 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { CardDescription } from '@/components/ui/card';
+import { CollapsibleCard } from '@/components/dashboard/collapsible-card';
+import { ModelMapCard } from '@/components/dashboard/model-map-card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -158,7 +160,7 @@ interface ModelPickerEntry {
   downloaded?: boolean;
   pct?: number;
 }
-function ModelPicker({ entries, value, onChange, width = 'w-[420px] max-w-full', placeholder = 'Search models…', disabled, chips }: {
+function ModelPicker({ entries, value, onChange, width = 'w-[420px] max-w-full', placeholder = 'Search models…', disabled, chips, showFamilyHeader = true }: {
   entries: ModelPickerEntry[];
   value: string;
   onChange: (v: string) => void;
@@ -166,6 +168,7 @@ function ModelPicker({ entries, value, onChange, width = 'w-[420px] max-w-full',
   placeholder?: string;
   disabled?: boolean;
   chips?: { key: string; label: string; match: (e: ModelPickerEntry) => boolean }[];
+  showFamilyHeader?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -219,7 +222,7 @@ function ModelPicker({ entries, value, onChange, width = 'w-[420px] max-w-full',
             {groups.length === 0 && <div className="px-3 py-2 text-xs text-muted-foreground">No models match “{query}”</div>}
             {groups.map((g) => (
               <div key={g.family}>
-                <div className="bg-muted/40 px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{g.family}</div>
+                {showFamilyHeader && <div className="bg-muted/40 px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{g.family}</div>}
                 {g.models.map((m) => (
                   <button key={m.key} type="button"
                     title={m.note ? `${m.name} — ${m.note}` : undefined}
@@ -387,51 +390,6 @@ function InstallerLogsButton({ kind, label, t }: {
 // section back.
 const SHOW_MODEL_TOOLS = false;
 
-function CollapsibleCard({
-  icon,
-  title,
-  headerRight,
-  statusBadges,
-  expanded,
-  onToggle,
-  className,
-  children,
-}: {
-  icon: React.ReactNode;
-  title: React.ReactNode;
-  headerRight?: React.ReactNode;
-  statusBadges: React.ReactNode;
-  expanded: boolean;
-  onToggle: () => void;
-  className?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <Card className={`min-w-0 ${className || ''}`}>
-      <CardHeader className="cursor-pointer select-none" onClick={onToggle}>
-        <CardTitle className="flex items-center gap-2 justify-between">
-          <span className="flex min-w-0 items-center gap-2">
-            {icon}
-            <span className="break-words">{title}</span>
-          </span>
-          <span className="flex shrink-0 items-center gap-2">
-            {headerRight}
-            <ChevronDown className={`h-4 w-4 text-muted-foreground transition-transform ${expanded ? 'rotate-180' : ''}`} />
-          </span>
-        </CardTitle>
-        <div className="flex flex-wrap items-center gap-2">
-          {statusBadges}
-        </div>
-      </CardHeader>
-      {expanded && (
-        <CardContent className="min-w-0 break-words space-y-4">
-          {children}
-        </CardContent>
-      )}
-    </Card>
-  );
-}
-
 export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?: string }) {
   const { t } = useLang();
   const [status, setStatus] = useState<InstallerStatus | null>(null);
@@ -595,6 +553,9 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   const scrollRef = useRef<HTMLDivElement>(null);
   // Which installer cards are expanded (collapsed by default for a cleaner look).
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  // The installer card shown in the display area below the pickers.
+  const [instSelected, setInstSelected] = useState<string>('vllm');
+
   const toggleCard = (key: string) =>
     setExpanded((prev) => {
       const next = new Set(prev);
@@ -1448,873 +1409,1372 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
 
   return (
     <section>
-      <div className="flex items-center gap-2 mb-2">
-        <Download className="h-5 w-5 text-primary" />
-        <h2 className="text-xl font-display font-bold text-foreground">{t('inst.title')}</h2>
-      </div>
+      {/* ── Installer pickers (Backend / Frontend / System — model-picker-style
+          search dropdowns). Selecting an option loads that installer card below.
+          The ComfyUI Start card above this column is the width/alignment anchor. ── */}
+      <div className="flex flex-col gap-3">
+        {/* Backend installer picker */}
+        <div className="flex items-center gap-3 rounded-xl border bg-card px-4 py-3 shadow-sm">
+          <Download className="h-5 w-5 shrink-0 text-primary" />
+          <span className="shrink-0 font-display font-bold text-foreground">{t('inst.backendTitle')}</span>
+          <div className="min-w-0 flex-1">
+            <ModelPicker
+              entries={[
+                { key: 'vllm', name: 'vLLM' },
+                { key: 'paiton', name: 'Paiton (AMD GPU)' },
+                { key: 'radiance', name: 'Radiance (AMD multi-GPU)' },
+                { key: 'lmstudio', name: 'LM Studio' },
+                { key: 'llamacpp', name: 'llama.cpp (llama-serve)' },
+                { key: 'ollama', name: 'Ollama' },
+                { key: 'strata', name: 'Strata (local AI engine)' },
+                { key: 'comfyui', name: 'ComfyUI (image/video/audio)' },
+              ]}
+              value={instSelected}
+              onChange={(v) => setInstSelected(v)}
+              width="w-full"
+              placeholder={t('inst.pickInstaller')}
+              showFamilyHeader={false}
+            />
+          </div>
+        </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-        {/* left column: vLLM + LM Studio stacked */}
-        <div className="flex flex-col gap-3">
-        <CollapsibleCard
-          icon={<Cpu className="h-4 w-4 text-primary" />}
-          title="vLLM"
-          headerRight={
+        {/* Frontend installer picker */}
+        <div className="flex items-center gap-3 rounded-xl border bg-card px-4 py-3 shadow-sm">
+          <Bot className="h-5 w-5 shrink-0 text-primary" />
+          <span className="shrink-0 font-display font-bold text-foreground">{t('inst.frontendTitle')}</span>
+          <div className="min-w-0 flex-1">
+            <ModelPicker
+              entries={[
+                { key: 'hermes', name: 'Hermes Agent + Web UI' },
+                { key: 'openviking', name: 'OpenViking' },
+                { key: 'vcc', name: 'Hermes VCC' },
+              ]}
+              value={instSelected}
+              onChange={(v) => setInstSelected(v)}
+              width="w-full"
+              placeholder={t('inst.pickInstaller')}
+              showFamilyHeader={false}
+            />
+          </div>
+        </div>
+
+        {/* System installer picker */}
+        <div className="flex items-center gap-3 rounded-xl border bg-card px-4 py-3 shadow-sm">
+          <Boxes className="h-5 w-5 shrink-0 text-primary" />
+          <span className="shrink-0 font-display font-bold text-foreground">{t('inst.systemTitle')}</span>
+          <div className="min-w-0 flex-1">
+            <ModelPicker
+              entries={[
+                { key: 'hermesProfiles', name: 'Hermes Profiles' },
+                { key: 'modelmap', name: 'Model Map' },
+                { key: 'guidellm', name: 'Benchmarks (GuideLLM)' },
+                ...(SHOW_MODEL_TOOLS ? [{ key: 'qwen', name: 'Qwen tools' }, { key: 'codex', name: 'Codex' }, { key: 'aider', name: 'Aider' }] : [])
+              ]}
+              value={instSelected}
+              onChange={(v) => setInstSelected(v)}
+              width="w-full"
+              placeholder={t('inst.pickInstaller')}
+              showFamilyHeader={false}
+            />
+          </div>
+        </div>
+
+        {instSelected === 'vllm' && (
+          <CollapsibleCard
+            icon={<Cpu className="h-4 w-4 text-primary" />}
+            title="vLLM"
+            headerRight={
+              <div className="flex items-center gap-2">
+                <div className="flex flex-col items-end gap-1">
+                  <InstallerLogsButton kind="vllm" label="vLLM" t={t} />
+                  {lastLogTimes['vllm'] && (
+                    <span className="text-[10px] leading-none text-muted-foreground">
+                      {lastLogLabel(lastLogTimes['vllm']?.action)} {new Date(lastLogTimes['vllm'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                    </span>
+                  )}
+                </div>
+                {siteLink('https://github.com/vllm-project/vllm')}
+              </div>
+            }
+            statusBadges={
+              vllm?.installed ? (
+                <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                  <CheckCircle2 className="mr-1 h-3 w-3" />
+                  {t('inst.installed')} {vllm.version}
+                </Badge>
+              ) : (
+                <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+              )
+            }
+            expanded={expanded.has('vllm')}
+            onToggle={() => toggleCard('vllm')}
+          >
+            <CardDescription>{t('inst.vllmDesc')}</CardDescription>
+            <div className="flex flex-wrap items-center gap-2">
+              {sys && (
+                <Badge variant="secondary">
+                  {sys.vendor === 'amd'
+                    ? 'AMD GPU'
+                    : sys.vendor === 'nvidia'
+                      ? `NVIDIA ${sys.vendor_detail}`
+                      : t('inst.noGpuStack')}
+                </Badge>
+              )}
+              {vllm?.installed && vllm.rocm_version && (
+                <Badge className="bg-sky-500/15 text-sky-600 dark:text-sky-400">
+                  {t('inst.rocmVersion')} {vllm.rocm_version}
+                </Badge>
+              )}
+              {vllm?.installed && vllm.cuda_version && (
+                <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                  CUDA {vllm.cuda_version}
+                </Badge>
+              )}
+              {vllm?.installed_at && (
+                <Badge variant="outline">installed {new Date(vllm.installed_at).toLocaleDateString()}</Badge>
+              )}
+              {sys && <span className="text-xs text-muted-foreground">{sys.disk_free_gb} GB free</span>}
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <Button onClick={() => startInstall('vllm')} disabled={installing !== null || uninstalling !== null || updating !== null}>
+                  <Download className="h-3 w-3 mr-1" />
+                  {installing === 'vllm' ? t('inst.installing') : t('inst.install')}
+                </Button>
+                {vllm?.installed && (
+                  <Button variant="outline" onClick={() => startUpdate('vllm')} disabled={updating !== null || installing !== null || uninstalling !== null}>
+                    <RefreshCw className={`h-3 w-3 mr-1 ${updating === 'vllm' ? 'animate-spin' : ''}`} />
+                    {updating === 'vllm' ? t('inst.updating') : t('inst.update')}
+                  </Button>
+                )}
+                {vllm?.installed && (
+                  <Button variant="destructive" onClick={() => startUninstall('vllm')} disabled={uninstalling !== null || installing !== null || updating !== null}>
+                    <Trash2 className="h-3 w-3 mr-1" />
+                    {uninstalling === 'vllm' ? t('inst.uninstalling') : t('inst.uninstall')}
+                  </Button>
+                )}
+                {vllm?.installed && (
+                  <span className="text-xs text-muted-foreground font-mono truncate">{vllm.venv}</span>
+                )}
+              </div>
+              {vllm?.installed && (
+                <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={removeVenv}
+                    onChange={(e) => setRemoveVenv(e.target.checked)}
+                    className="h-3 w-3 rounded border-input"
+                  />
+                  {t('inst.removeVenv')}
+                </label>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-xs font-medium text-muted-foreground">{t('inst.venvLabel')}</label>
+              <input
+                value={venv}
+                onChange={(e) => setVenv(e.target.value)}
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-mono"
+                placeholder="~/vllm-venv"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-xs font-medium text-muted-foreground">{t('inst.channelLabel')}</label>
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  variant={channel === 'nightly' ? 'default' : 'outline'}
+                  onClick={() => setChannel('nightly')}
+                >
+                  {t('inst.nightly')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant={channel === 'stable' ? 'default' : 'outline'}
+                  onClick={() => setChannel('stable')}
+                >
+                  {t('inst.stable')}
+                </Button>
+              </div>
+              <p className="text-xs text-muted-foreground">{t('inst.channelNote')}</p>
+            </div>
+
+            {/* Model downloader (vLLM) */}
+            <div className="space-y-2">
+              <label className="text-xs font-medium text-muted-foreground">{t('inst.vllmModelLabel')}</label>
+              <div className="flex items-center gap-2 flex-wrap">
+                <ModelPicker
+                  entries={vllmModels.map((m) => ({ key: m.slug, name: m.name, family: m.family, meta: m.size, downloaded: m.downloaded, pct: m.download_pct }))}
+                  value={vllmModel}
+                  onChange={setVllmModel}
+                  width="w-[380px] max-w-full"
+                />
+                <Button onClick={startVllmModel} disabled={vllmModelDownloading || installing !== null || uninstalling !== null || updating !== null}>
+                  {vllmModelDownloading ? <RefreshCw className="h-3 w-3 mr-1 animate-spin" /> : <Download className="h-3 w-3 mr-1" />}
+                  {vllmModelDownloading ? t('inst.downloading') : t('inst.download')}
+                </Button>
+              </div>
+            </div>
+          </CollapsibleCard>
+        )}
+
+        {/* Paiton — Docker container install (any release model) */}
+        {instSelected === 'paiton' && (<>
+          <CollapsibleCard
+            icon={<Brain className="h-4 w-4 text-primary" />}
+            title={t('inst.paitonTitle')}
+            headerRight={
+              <div className="flex items-center gap-2">
+                <div className="flex flex-col items-end gap-1">
+                  <InstallerLogsButton kind="paiton" label="Paiton" t={t} />
+                  {lastLogTimes['paiton'] && (
+                    <span className="text-[10px] leading-none text-muted-foreground">
+                      {lastLogLabel(lastLogTimes['paiton']?.action)} {new Date(lastLogTimes['paiton'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                    </span>
+                  )}
+                </div>
+                {siteLink('https://github.com/Eliovp-BV/paiton-vllm-plugin')}
+              </div>
+            }
+            statusBadges={
+              <>
+                {paitonDocker?.installed ? (
+                  <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                    <CheckCircle2 className="mr-1 h-3 w-3" />
+                    {t('inst.installed')} {paitonDocker.version}
+                  </Badge>
+                ) : (
+                  <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+                )}
+                {docker && !docker.installed && (
+                  <Badge variant="destructive">
+                    <AlertCircle className="mr-1 h-3 w-3" />
+                    {t('inst.paitonNoDocker')}
+                  </Badge>
+                )}
+              </>
+            }
+            expanded={expanded.has('paiton')}
+            onToggle={() => toggleCard('paiton')}
+          >
+            <CardDescription>{t('inst.paitonDesc')}</CardDescription>
+            <div className="flex flex-wrap items-center gap-2">
+              {docker && (
+                docker.installed && docker.running ? (
+                  <Badge className="bg-sky-500/15 text-sky-600 dark:text-sky-400">
+                    <CheckCircle2 className="mr-1 h-3 w-3" />
+                    {t('inst.paitonDockerOk')}
+                  </Badge>
+                ) : (
+                  <Badge variant="destructive">
+                    <AlertCircle className="mr-1 h-3 w-3" />
+                    {t('inst.paitonNoDocker')}
+                  </Badge>
+                )
+              )}
+              {paitonDocker?.installed && (paitonDocker.images || []).map((img) => (
+                <Badge key={img.tag} variant="secondary">image {img.tag}</Badge>
+              ))}
+              {paitonDocker?.installed && (paitonDocker.weights || []).length > 0 && (
+                <span className="text-xs text-muted-foreground font-mono">weights: {(paitonDocker.weights || []).join(', ')}</span>
+              )}
+              {paitonDocker?.installed_at && (
+                <Badge variant="outline">installed {new Date(paitonDocker.installed_at).toLocaleDateString()}</Badge>
+              )}
+              <span className="text-xs text-muted-foreground">
+                {t('inst.paitonSize', { size: paitonModels.find((m) => m.slug === paitonModel)?.size || '~66 GB' })}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Button
+                onClick={startPaiton}
+                disabled={paitonInstalling || installing !== null || uninstalling !== null || updating !== null || !docker?.installed || !docker?.running || paitonModels.find((m) => m.slug === paitonModel)?.managed === false}
+              >
+                <Download className="h-3 w-3 mr-1" />
+                {paitonInstalling ? t('inst.paitonInstalling') : t('inst.paitonInstall')}
+              </Button>
+              {paitonDocker?.installed && (
+                <Button
+                  variant="outline"
+                  onClick={checkPaitonUpdate}
+                  disabled={paitonChecking || paitonUpdating || paitonInstalling || installing !== null || uninstalling !== null || updating !== null}
+                >
+                  <Search className={`h-3 w-3 mr-1 ${paitonChecking ? 'animate-pulse' : ''}`} />
+                  {paitonChecking ? t('inst.strataChecking') : t('inst.update')}
+                </Button>
+              )}
+              {paitonDocker?.installed && paitonDocker?.running && (
+                <Button
+                  onClick={async () => {
+                    try {
+                      const res = await fetch(getApiUrl('/api/installer/paiton/restart'), { method: 'POST' });
+                      const data = await res.json();
+                      if (data.success) toast.success(data.message || t('inst.paitonRestarted'));
+                      else toast.error(data.message || t('inst.startFailed'));
+                    } catch (e: any) {
+                      toast.error(t('inst.startFailed', { msg: e?.message || String(e) }));
+                    }
+                  }}
+                  disabled={installing !== null || uninstalling !== null || updating !== null}
+                >
+                  <RefreshCw className="h-3 w-3 mr-1" />
+                  {t('inst.paitonRestart')}
+                </Button>
+              )}
+              {paitonDocker?.installed && (
+                <Button
+                  variant="destructive"
+                  onClick={async () => {
+                    if (!window.confirm(t('inst.paitonUninstallConfirm'))) return;
+                    try {
+                      const res = await fetch(getApiUrl('/api/installer/paiton/uninstall'), { method: 'POST' });
+                      const data = await res.json();
+                      if (data.success) toast.success(data.message || t('inst.paitonUninstalled'));
+                      else toast.error(data.message || t('inst.startFailed'));
+                    } catch (e: any) {
+                      toast.error(t('inst.startFailed', { msg: e?.message || String(e) }));
+                    }
+                  }}
+                  disabled={installing !== null || uninstalling !== null || updating !== null}
+                >
+                  <Trash2 className="h-3 w-3 mr-1" />
+                  {t('inst.paitonUninstall')}
+                </Button>
+              )}
+              {paitonDocker?.installed && (
+                <span className="text-xs text-muted-foreground font-mono truncate">{paitonDocker.detail}</span>
+              )}
+            </div>
+
+            {/* Model downloader (Paiton) */}
+            <div className="space-y-2">
+              <label className="text-xs font-medium text-muted-foreground">{t('inst.paitonModelLabel')}</label>
+              <div className="flex items-center gap-2 flex-wrap">
+                <ModelPicker
+                  entries={paitonModels.map((m) => ({
+                    key: m.slug,
+                    name: m.name,
+                    family: m.family,
+                    tag: m.kind,
+                    note: m.note,
+                    meta: m.managed ? `${m.bits} · ${m.size}` : `repo launcher · ${m.size}`,
+                    downloaded: m.downloaded,
+                  }))}
+                  value={paitonModel}
+                  onChange={setPaitonModel}
+                  width="w-[380px] max-w-full"
+                  chips={[
+                    { key: 'all', label: 'All', match: () => true },
+                    { key: 'llm', label: 'LLM', match: (m) => m.tag === 'llm' },
+                    { key: 'image', label: 'Image', match: (m) => m.tag === 'image' },
+                    { key: 'video', label: 'Video', match: (m) => m.tag === 'video' },
+                    { key: 'other', label: 'Other', match: (m) => !['llm', 'image', 'video'].includes(m.tag ?? '') },
+                  ]}
+                />
+                <Button
+                  variant="outline"
+                  onClick={startPaitonDownload}
+                  disabled={paitonDownloading || paitonInstalling || installing !== null || uninstalling !== null || updating !== null || !docker?.installed || !docker?.running || paitonModels.find((m) => m.slug === paitonModel)?.managed === false}
+                >
+                  <Download className={`h-3 w-3 mr-1 ${paitonDownloading ? 'animate-pulse' : ''}`} />
+                  {t('inst.download')}
+                </Button>
+              </div>
+              {paitonModels.find((m) => m.slug === paitonModel)?.managed === false && (
+                <p className="text-xs text-amber-500/90">
+                  Not installable from this card — launch it from the paiton-vllm-plugin repo ({paitonModels.find((m) => m.slug === paitonModel)?.note})
+                </p>
+              )}
+            </div>
+          </CollapsibleCard>
+
+          {/* Paiton update check dialog: local repo vs upstream (new commits) + install/decline */}
+          <Dialog open={paitonCheck !== null} onOpenChange={(open) => { if (!open) setPaitonCheck(null); }}>
+            <DialogContent className="max-w-lg">
+              <DialogHeader>
+                <DialogTitle>
+                  {paitonCheck?.up_to_date ? t('inst.paitonUpToDate') : t('inst.paitonUpdateAvailable')}
+                </DialogTitle>
+              </DialogHeader>
+              {paitonCheck && (
+                <div className="space-y-3">
+                  <div className="flex items-center gap-2 text-sm">
+                    <span className="text-muted-foreground shrink-0">{t('inst.strataCurrent')}:</span>
+                    <span className="font-mono">{paitonCheck.current?.commit || '—'}</span>
+                    {paitonCheck.current?.date && (
+                      <span className="text-xs text-muted-foreground">{paitonCheck.current.date}</span>
+                    )}
+                  </div>
+                  {paitonCheck.behind > 0 && (
+                    <>
+                      <div className="flex items-center gap-2 text-sm">
+                        <span className="text-muted-foreground shrink-0">{t('inst.strataLatest')}:</span>
+                        <span className="font-mono">{paitonCheck.latest?.commit || '—'}</span>
+                        {paitonCheck.latest?.date && (
+                          <span className="text-xs text-muted-foreground">{paitonCheck.latest.date}</span>
+                        )}
+                      </div>
+                      <div className="max-h-48 overflow-y-auto rounded-md border bg-muted/30 p-3 text-xs font-mono whitespace-pre-wrap">
+                        {paitonCheck.commits.join('\n')}
+                      </div>
+                      {(paitonCheck.ahead ?? 0) > 0 && (
+                        <p className="text-xs text-amber-600 dark:text-amber-400">
+                          {t('inst.paitonLocalAhead', { count: paitonCheck.ahead })}
+                        </p>
+                      )}
+                    </>
+                  )}
+                  <div className="flex justify-end gap-2">
+                    {!paitonCheck.up_to_date && (paitonCheck.ahead ?? 0) === 0 && (
+                      <Button onClick={applyPaitonUpdate} disabled={paitonUpdating}>
+                        <RefreshCw className={`h-3 w-3 mr-1 ${paitonUpdating ? 'animate-spin' : ''}`} />
+                        {paitonUpdating ? t('inst.strataUpdating') : t('inst.strataInstallUpdate')}
+                      </Button>
+                    )}
+                    <Button variant="outline" onClick={() => setPaitonCheck(null)}>
+                      {paitonCheck.up_to_date ? t('inst.strataOk') : t('inst.strataDecline')}
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </DialogContent>
+          </Dialog>
+        </>)}
+
+        {/* Radiance — AMD multi-GPU inference engine (Docker) */}
+        {instSelected === 'radiance' && (
+          <CollapsibleCard
+            icon={<Zap className="h-4 w-4 text-primary" />}
+            title={t('inst.radianceTitle')}
+            headerRight={
+              <div className="flex items-center gap-2">
+                <div className="flex flex-col items-end gap-1">
+                  <InstallerLogsButton kind="radiance" label="Radiance" t={t} />
+                  {lastLogTimes['radiance'] && (
+                    <span className="text-[10px] leading-none text-muted-foreground">
+                      {lastLogLabel(lastLogTimes['radiance']?.action)} {new Date(lastLogTimes['radiance'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                    </span>
+                  )}
+                </div>
+                {siteLink('https://codeberg.org/StillDeadcode/radiance')}
+              </div>
+            }
+            statusBadges={
+              <>
+                {radiance?.installed ? (
+                  <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                    <CheckCircle2 className="mr-1 h-3 w-3" />
+                    {t('inst.installed')} {radiance.version}
+                  </Badge>
+                ) : (
+                  <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+                )}
+                {docker && !docker.installed && (
+                  <Badge variant="destructive">
+                    <AlertCircle className="mr-1 h-3 w-3" />
+                    {t('inst.paitonNoDocker')}
+                  </Badge>
+                )}
+              </>
+            }
+            expanded={expanded.has('radiance')}
+            onToggle={() => toggleCard('radiance')}
+          >
+            <CardDescription>
+              Modular inference engine for AMD GPUs (C++/HIP). Tensor parallelism across multiple cards,
+              OpenAI-compatible API, image/video/audio generation. Kernels for RDNA4 (gfx1201), RDNA3, and Strix Halo.
+            </CardDescription>
+            <div className="flex items-center gap-2 flex-wrap">
+              {radiance?.installed && (
+                <Badge variant="secondary">image {radiance.version}</Badge>
+              )}
+              {radiance?.installed_at && (
+                <Badge variant="outline">installed {new Date(radiance.installed_at).toLocaleDateString()}</Badge>
+              )}
+              {radiance?.detail && (
+                <span className="text-xs text-muted-foreground font-mono truncate">{radiance.detail}</span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Button
+                onClick={() => startRadiance(false)}
+                disabled={radianceInstalling || radianceUpdating || installing !== null || uninstalling !== null || !docker?.installed || !docker?.running}
+              >
+                <Download className={`h-3 w-3 mr-1 ${radianceInstalling ? 'animate-spin' : ''}`} />
+                {radianceInstalling ? 'Installing…' : 'Install'}
+              </Button>
+              {radiance?.installed && (
+                <Button
+                  variant="outline"
+                  onClick={() => startRadiance(true)}
+                  disabled={radianceInstalling || radianceUpdating || installing !== null || uninstalling !== null || !docker?.installed || !docker?.running}
+                >
+                  <RefreshCw className={`h-3 w-3 mr-1 ${radianceUpdating ? 'animate-spin' : ''}`} />
+                  {radianceUpdating ? 'Updating…' : 'Update'}
+                </Button>
+              )}
+              {radiance?.installed && (
+                <Button variant="destructive" onClick={startRadianceUninstall} disabled={uninstalling !== null || radianceInstalling || radianceUpdating || installing !== null}>
+                  <Trash2 className="h-3 w-3 mr-1" />
+                  {uninstalling === 'radiance' ? 'Uninstalling…' : 'Uninstall'}
+                </Button>
+              )}
+            </div>
+            {/* Model downloader (Radiance) */}
+            <div className="space-y-2">
+              <label className="text-xs font-medium text-muted-foreground">Model</label>
+              <div className="flex items-center gap-2 flex-wrap">
+                <ModelPicker
+                  entries={radianceModels.map((m) => ({
+                    key: m.name,
+                    name: m.name,
+                    family: m.family,
+                    tag: m.kind,
+                    meta: `${m.size} · tp${m.tp} (${m.kind})`,
+                    downloaded: m.downloaded,
+                  }))}
+                  value={radianceModel}
+                  onChange={setRadianceModel}
+                  disabled={radianceModels.length === 0}
+                  chips={[
+                    { key: 'all', label: 'All', match: () => true },
+                    { key: 'llm', label: 'LLM', match: (m) => m.tag === 'llm' },
+                    { key: 'image', label: 'Image', match: (m) => m.tag === 'image' },
+                    { key: 'video', label: 'Video', match: (m) => m.tag === 'video' },
+                    { key: 'other', label: 'Other', match: (m) => !['llm', 'image', 'video'].includes(m.tag ?? '') },
+                  ]}
+                />
+                <Button
+                  variant="outline"
+                  onClick={startRadianceDownload}
+                  disabled={radianceDownloading || radianceInstalling || installing !== null || uninstalling !== null || !docker?.installed || !docker?.running || !radianceModel}
+                >
+                  <Download className={`h-3 w-3 mr-1 ${radianceDownloading ? 'animate-pulse' : ''}`} />
+                  {radianceDownloading ? 'Downloading…' : 'Download'}
+                </Button>
+              </div>
+            </div>
+          </CollapsibleCard>
+        )}
+
+        {/* LM Studio card */}
+        {instSelected === 'lmstudio' && (
+          <CollapsibleCard
+              icon={<Sparkles className="h-4 w-4 text-primary" />}
+              title={t('inst.lmsTitle')}
+              headerRight={
+                <div className="flex items-center gap-2">
+                  <div className="flex flex-col items-end gap-1">
+                    <InstallerLogsButton kind="lmstudio" label="LM Studio" t={t} />
+                    {lastLogTimes['lmstudio'] && (
+                      <span className="text-[10px] leading-none text-muted-foreground">
+                        {lastLogLabel(lastLogTimes['lmstudio']?.action)} {new Date(lastLogTimes['lmstudio'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                      </span>
+                    )}
+                  </div>
+                  {siteLink('https://lmstudio.ai')}
+                </div>
+              }
+              statusBadges={
+                lms?.installed ? (
+                  <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                    <CheckCircle2 className="mr-1 h-3 w-3" />
+                    {t('inst.installed')} {lms.version}
+                  </Badge>
+                ) : (
+                  <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+                )
+              }
+              expanded={expanded.has('lmstudio')}
+              onToggle={() => toggleCard('lmstudio')}
+            >
+              <CardDescription>{t('inst.lmsDesc')}</CardDescription>
+              <div className="flex items-center gap-2 flex-wrap">
+                <Button onClick={() => startInstall('lmstudio')} disabled={installing !== null || uninstalling !== null || updating !== null}>
+                  <Download className="h-3 w-3 mr-1" />
+                  {installing === 'lmstudio' ? t('inst.installing') : t('inst.install')}
+                </Button>
+                {lms?.installed && (
+                  <Button variant="outline" onClick={() => startUpdate('lmstudio')} disabled={updating !== null || installing !== null || uninstalling !== null}>
+                    <RefreshCw className={`h-3 w-3 mr-1 ${updating === 'lmstudio' ? 'animate-spin' : ''}`} />
+                    {updating === 'lmstudio' ? t('inst.updating') : t('inst.update')}
+                  </Button>
+                )}
+                {lms?.installed && (
+                  <Button variant="destructive" onClick={() => startUninstall('lmstudio')} disabled={uninstalling !== null || installing !== null || updating !== null}>
+                    <Trash2 className="h-3 w-3 mr-1" />
+                    {uninstalling === 'lmstudio' ? t('inst.uninstalling') : t('inst.uninstall')}
+                  </Button>
+                )}
+                {lms?.installed && (
+                  <span className="text-xs text-muted-foreground font-mono truncate">{lms.lms}</span>
+                )}
+                {lms?.installed_at && (
+                  <Badge variant="outline">installed {new Date(lms.installed_at).toLocaleDateString()}</Badge>
+                )}
+              </div>
+
+              {/* Model downloader (LM Studio) */}
+              <div className="space-y-2">
+                <label className="text-xs font-medium text-muted-foreground">{t('inst.lmsModelLabel')}</label>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <ModelPicker
+                    entries={lmstudioModels.map((m) => ({ key: m.slug, name: m.name, family: m.family, meta: m.size, downloaded: m.downloaded, pct: m.download_pct }))}
+                    value={lmstudioModel}
+                    onChange={setLmstudioModel}
+                    width="w-[380px] max-w-full"
+                  />
+                  <Button onClick={startLmstudioModel} disabled={lmstudioModelDownloading || installing !== null || uninstalling !== null || updating !== null}>
+                    {lmstudioModelDownloading ? <RefreshCw className="h-3 w-3 mr-1 animate-spin" /> : <Download className="h-3 w-3 mr-1" />}
+                    {lmstudioModelDownloading ? t('inst.downloading') : t('inst.download')}
+                  </Button>
+                </div>
+              </div>
+            </CollapsibleCard>
+        )}
+
+        {/* llama.cpp card */}
+        {instSelected === 'llamacpp' && (
+          <CollapsibleCard
+            icon={<Terminal className="h-4 w-4 text-primary" />}
+            title={t('inst.llamacppTitle')}
+            headerRight={
+              <div className="flex items-center gap-2">
+                <div className="flex flex-col items-end gap-1">
+                  <InstallerLogsButton kind="llamacpp" label="llama.cpp" t={t} />
+                  {lastLogTimes['llamacpp'] && (
+                    <span className="text-[10px] leading-none text-muted-foreground">
+                      {lastLogLabel(lastLogTimes['llamacpp']?.action)} {new Date(lastLogTimes['llamacpp'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                    </span>
+                  )}
+                </div>
+                {siteLink('https://github.com/ggml-org/llama.cpp')}
+              </div>
+            }
+            statusBadges={
+              llamacpp?.installed ? (
+                <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                  <CheckCircle2 className="mr-1 h-3 w-3" />
+                  {t('inst.installed')} {llamacpp.version}
+                </Badge>
+              ) : (
+                <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+              )
+            }
+            expanded={expanded.has('llamacpp')}
+            onToggle={() => toggleCard('llamacpp')}
+          >
+            <CardDescription>{t('inst.llamacppDesc')}</CardDescription>
+            <div className="flex flex-wrap items-center gap-2">
+              {llamacpp?.installed_at && (
+                <Badge variant="outline">installed {new Date(llamacpp.installed_at).toLocaleDateString()}</Badge>
+              )}
+              {llamacpp?.detail && (
+                <span className="text-xs text-muted-foreground font-mono truncate">{llamacpp.detail}</span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Button onClick={() => startInstall('llamacpp')} disabled={installing !== null || uninstalling !== null || updating !== null}>
+                <Download className="h-3 w-3 mr-1" />
+                {installing === 'llamacpp' ? t('inst.installing') : t('inst.install')}
+              </Button>
+              {llamacpp?.installed && (
+                <Button variant="outline" onClick={() => startUpdate('llamacpp')} disabled={updating !== null || installing !== null || uninstalling !== null}>
+                  <RefreshCw className={`h-3 w-3 mr-1 ${updating === 'llamacpp' ? 'animate-spin' : ''}`} />
+                  {updating === 'llamacpp' ? t('inst.updating') : t('inst.update')}
+                </Button>
+              )}
+              {llamacpp?.installed && (
+                <Button variant="destructive" onClick={() => startUninstall('llamacpp')} disabled={uninstalling !== null || installing !== null || updating !== null}>
+                  <Trash2 className="h-3 w-3 mr-1" />
+                  {uninstalling === 'llamacpp' ? t('inst.uninstalling') : t('inst.uninstall')}
+                </Button>
+              )}
+              {llamacpp?.installed && (
+                <span className="text-xs text-muted-foreground font-mono truncate">~/llama.cpp</span>
+              )}
+            </div>
+          </CollapsibleCard>
+        )}
+
+        {/* Ollama card */}
+        {instSelected === 'ollama' && (
+          <CollapsibleCard
+            icon={<Boxes className="h-4 w-4 text-primary" />}
+            title={t('inst.ollamaTitle')}
+            headerRight={
+              <div className="flex items-center gap-2">
+                <div className="flex flex-col items-end gap-1">
+                  <InstallerLogsButton kind="ollama" label="Ollama" t={t} />
+                  {lastLogTimes['ollama'] && (
+                    <span className="text-[10px] leading-none text-muted-foreground">
+                      {lastLogLabel(lastLogTimes['ollama']?.action)} {new Date(lastLogTimes['ollama'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                    </span>
+                  )}
+                </div>
+                {siteLink('https://ollama.com')}
+              </div>
+            }
+            statusBadges={
+              ollama?.installed ? (
+                <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                  <CheckCircle2 className="mr-1 h-3 w-3" />
+                  {t('inst.installed')} {ollama.version}
+                </Badge>
+              ) : (
+                <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+              )
+            }
+            expanded={expanded.has('ollama')}
+            onToggle={() => toggleCard('ollama')}
+          >
+            <CardDescription>{t('inst.ollamaDesc')}</CardDescription>
+            <div className="flex flex-wrap items-center gap-2">
+              {ollama?.installed_at && (
+                <Badge variant="outline">installed {new Date(ollama.installed_at).toLocaleDateString()}</Badge>
+              )}
+              {ollama?.detail && (
+                <span className="text-xs text-muted-foreground font-mono truncate">{ollama.detail}</span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Button onClick={() => startInstall('ollama')} disabled={installing !== null || uninstalling !== null || updating !== null}>
+                <Download className="h-3 w-3 mr-1" />
+                {installing === 'ollama' ? t('inst.installing') : t('inst.install')}
+              </Button>
+              {ollama?.installed && (
+                <Button variant="outline" onClick={() => startUpdate('ollama')} disabled={updating !== null || installing !== null || uninstalling !== null}>
+                  <RefreshCw className={`h-3 w-3 mr-1 ${updating === 'ollama' ? 'animate-spin' : ''}`} />
+                  {updating === 'ollama' ? t('inst.updating') : t('inst.update')}
+                </Button>
+              )}
+              {ollama?.installed && (
+                <Button variant="destructive" onClick={() => startUninstall('ollama')} disabled={uninstalling !== null || installing !== null || updating !== null}>
+                  <Trash2 className="h-3 w-3 mr-1" />
+                  {uninstalling === 'ollama' ? t('inst.uninstalling') : t('inst.uninstall')}
+                </Button>
+              )}
+              {ollama?.installed && (
+                <span className="text-xs text-muted-foreground font-mono truncate">~/ollama</span>
+              )}
+            </div>
+          </CollapsibleCard>
+        )}
+
+        {/* Strata — local AI engine (Docker image + terminal CLI) */}
+        {instSelected === 'strata' && (<>
+          <CollapsibleCard
+            icon={<Sparkles className="h-4 w-4 text-primary" />}
+            title={t('inst.strataTitle')}
+            headerRight={
+              <div className="flex items-center gap-2">
+                <div className="flex flex-col items-end gap-1">
+                  <InstallerLogsButton kind="strata" label="Strata" t={t} />
+                  {lastLogTimes['strata'] && (
+                    <span className="text-[10px] leading-none text-muted-foreground">
+                      {lastLogLabel(lastLogTimes['strata']?.action)} {new Date(lastLogTimes['strata'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                    </span>
+                  )}
+                </div>
+                {siteLink('https://github.com/niko1221/strata')}
+              </div>
+            }
+            statusBadges={
+              <>
+                <Badge className="bg-amber-500/15 text-amber-600 dark:text-amber-400" title={t('experimental.strata')}>
+                  {t('experimental')}
+                </Badge>
+                {strata?.installed ? (
+                  <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                    <CheckCircle2 className="mr-1 h-3 w-3" />
+                    {t('inst.installed')} {strata.version}
+                  </Badge>
+                ) : (
+                  <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+                )}
+                {docker && !docker.installed && (
+                  <Badge variant="destructive">
+                    <AlertCircle className="mr-1 h-3 w-3" />
+                    {t('inst.paitonNoDocker')}
+                  </Badge>
+                )}
+              </>
+            }
+            expanded={expanded.has('strata')}
+            onToggle={() => toggleCard('strata')}
+          >
+            <CardDescription>{t('inst.strataDesc')}</CardDescription>
+            <div className="flex flex-wrap items-center gap-2">
+              {docker && (
+                docker.installed && docker.running ? (
+                  <Badge className="bg-sky-500/15 text-sky-600 dark:text-sky-400">
+                    <CheckCircle2 className="mr-1 h-3 w-3" />
+                    {t('inst.paitonDockerOk')}
+                  </Badge>
+                ) : (
+                  <Badge variant="destructive">
+                    <AlertCircle className="mr-1 h-3 w-3" />
+                    {t('inst.paitonNoDocker')}
+                  </Badge>
+                )
+              )}
+              {strata?.installed && (
+                <Badge variant="secondary">{t('inst.strataImageOk')} {strata.version}</Badge>
+              )}
+              {strata?.installed && (
+                strata.cli ? (
+                  <Badge variant="secondary">{t('inst.strataCli')}</Badge>
+                ) : (
+                  <Badge variant="outline">{t('inst.strataNoCli')}</Badge>
+                )
+              )}
+              {strata?.installed_at && (
+                <Badge variant="outline">installed {new Date(strata.installed_at).toLocaleDateString()}</Badge>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              <Button
+                onClick={startStrata}
+                disabled={strataInstalling || installing !== null || uninstalling !== null || updating !== null || !docker?.installed || !docker?.running}
+              >
+                <Download className="h-3 w-3 mr-1" />
+                {strataInstalling ? t('inst.strataInstalling') : t('inst.strataInstall')}
+              </Button>
+              {strata?.installed && (
+                <Button
+                  variant="outline"
+                  onClick={checkStrataUpdate}
+                  disabled={strataChecking || strataUpdating || strataInstalling || installing !== null || uninstalling !== null || updating !== null}
+                >
+                  <Search className={`h-3 w-3 mr-1 ${strataChecking ? 'animate-pulse' : ''}`} />
+                  {strataChecking ? t('inst.strataChecking') : t('inst.update')}
+                </Button>
+              )}
+              {strata?.installed && (
+                <Button variant="destructive" onClick={() => startUninstall('strata')} disabled={uninstalling !== null || installing !== null || updating !== null}>
+                  <Trash2 className="h-3 w-3 mr-1" />
+                  {uninstalling === 'strata' ? t('inst.uninstalling') : t('inst.uninstall')}
+                </Button>
+              )}
+              {strata?.detail && (
+                <span className="text-xs text-muted-foreground font-mono truncate">{strata.detail}</span>
+              )}
+            </div>
+
+            {/* Model downloader (Strata) */}
+            <div className="space-y-2">
+              <label className="text-xs font-medium text-muted-foreground">{t('inst.strataModelSelect')}</label>
+              <div className="flex items-center gap-2 flex-wrap">
+                <ModelPicker
+                  entries={strataModels.map((m) => ({
+                    key: m.name,
+                    name: m.name,
+                    family: STRATA_FAMILY_LABELS[m.family] || m.family,
+                    meta: `${m.bits} · ${m.size}${m.nvidia ? ' · NVIDIA only' : ''}${m.service ? ` · ${t('inst.strataHasService')}` : ''}${m.local?.on_disk ? ` · ${m.local.bytes_gb} GB on disk` : ''}`,
+                    downloaded: !!m.local?.on_disk,
+                  }))}
+                  value={strataModel}
+                  onChange={setStrataModel}
+                  width="w-[380px] max-w-full"
+                  placeholder={t('inst.strataModelSelect')}
+                  disabled={strataModels.length === 0}
+                />
+                <Button
+                  variant="outline"
+                  onClick={startStrataDownload}
+                  disabled={strataDownloading || strataInstalling || installing !== null || uninstalling !== null || updating !== null || !docker?.installed || !docker?.running || !strataModel}
+                >
+                  <Download className={`h-3 w-3 mr-1 ${strataDownloading ? 'animate-pulse' : ''}`} />
+                  {strataDownloading ? t('inst.strataDownloading') : t('inst.download')}
+                </Button>
+              </div>
+            </div>
+          </CollapsibleCard>
+
+          {/* Strata update check dialog: latest release + release notes + install/decline */}
+          <Dialog open={strataCheck !== null} onOpenChange={(open) => { if (!open) setStrataCheck(null); }}>
+            <DialogContent className="max-w-lg">
+              <DialogHeader>
+                <DialogTitle>
+                  {strataCheck?.up_to_date ? t('inst.strataUpToDate') : t('inst.strataUpdateAvailable')}
+                </DialogTitle>
+              </DialogHeader>
+              {strataCheck && (
+                <div className="space-y-3">
+                  <div className="flex items-center gap-2 text-sm">
+                    <span className="text-muted-foreground shrink-0">{t('inst.strataCurrent')}:</span>
+                    <span className="font-mono">{strataCheck.current?.image || '—'}</span>
+                    {strataCheck.current?.cli && (
+                      <span className="text-xs text-muted-foreground font-mono">CLI {strataCheck.current.cli}</span>
+                    )}
+                  </div>
+                  {strataCheck.latest && (
+                    <>
+                      <div className="flex items-center gap-2 text-sm">
+                        <span className="text-muted-foreground shrink-0">{t('inst.strataLatest')}:</span>
+                        <span className="font-mono">{strataCheck.latest.image || strataCheck.latest.version}</span>
+                        <span className="text-xs text-muted-foreground">
+                          {strataCheck.latest.name}{strataCheck.latest.date ? ` · ${strataCheck.latest.date}` : ''}
+                        </span>
+                      </div>
+                      {strataCheck.latest.notes && (
+                        <div className="max-h-48 overflow-y-auto rounded-md border bg-muted/30 p-3 text-xs whitespace-pre-wrap">
+                          {strataCheck.latest.notes}
+                        </div>
+                      )}
+                    </>
+                  )}
+                  {strataCheck.release_pending && (
+                    <p className="text-xs text-muted-foreground">{t('inst.strataReleasePending')}</p>
+                  )}
+                  <div className="flex justify-end gap-2">
+                    {!strataCheck.up_to_date && strataCheck.latest?.image && (
+                      <Button onClick={applyStrataUpdate} disabled={strataUpdating}>
+                        <RefreshCw className={`h-3 w-3 mr-1 ${strataUpdating ? 'animate-spin' : ''}`} />
+                        {strataUpdating ? t('inst.strataUpdating') : t('inst.strataInstallUpdate')}
+                      </Button>
+                    )}
+                    <Button variant="outline" onClick={() => setStrataCheck(null)}>
+                      {strataCheck.up_to_date ? t('inst.strataOk') : t('inst.strataDecline')}
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </DialogContent>
+          </Dialog>
+        </>)}
+
+        {/* ComfyUI card */}
+        {instSelected === 'comfyui' && (
+          <CollapsibleCard
+            icon={<ImageIcon className="h-4 w-4 text-primary" />}
+            title={t('inst.comfyuiTitle')}
+            headerRight={
             <div className="flex items-center gap-2">
               <div className="flex flex-col items-end gap-1">
-                <InstallerLogsButton kind="vllm" label="vLLM" t={t} />
-                {lastLogTimes['vllm'] && (
+                <InstallerLogsButton kind="comfyui" label="ComfyUI" t={t} />
+                {lastLogTimes['comfyui'] && (
                   <span className="text-[10px] leading-none text-muted-foreground">
-                    {lastLogLabel(lastLogTimes['vllm']?.action)} {new Date(lastLogTimes['vllm'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                    {lastLogLabel(lastLogTimes['comfyui']?.action)} {new Date(lastLogTimes['comfyui'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
                   </span>
                 )}
               </div>
-              {siteLink('https://github.com/vllm-project/vllm')}
+              {siteLink('https://github.com/comfyanonymous/ComfyUI')}
             </div>
           }
-          statusBadges={
-            vllm?.installed ? (
-              <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                <CheckCircle2 className="mr-1 h-3 w-3" />
-                {t('inst.installed')} {vllm.version}
-              </Badge>
-            ) : (
-              <Badge variant="outline">{t('inst.notInstalled')}</Badge>
-            )
-          }
-          expanded={expanded.has('vllm')}
-          onToggle={() => toggleCard('vllm')}
-        >
-          <CardDescription>{t('inst.vllmDesc')}</CardDescription>
-          <div className="flex flex-wrap items-center gap-2">
-            {sys && (
-              <Badge variant="secondary">
-                {sys.vendor === 'amd'
-                  ? 'AMD GPU'
-                  : sys.vendor === 'nvidia'
-                    ? `NVIDIA ${sys.vendor_detail}`
-                    : t('inst.noGpuStack')}
-              </Badge>
-            )}
-            {vllm?.installed && vllm.rocm_version && (
-              <Badge className="bg-sky-500/15 text-sky-600 dark:text-sky-400">
-                {t('inst.rocmVersion')} {vllm.rocm_version}
-              </Badge>
-            )}
-            {vllm?.installed && vllm.cuda_version && (
-              <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                CUDA {vllm.cuda_version}
-              </Badge>
-            )}
-            {vllm?.installed_at && (
-              <Badge variant="outline">installed {new Date(vllm.installed_at).toLocaleDateString()}</Badge>
-            )}
-            {sys && <span className="text-xs text-muted-foreground">{sys.disk_free_gb} GB free</span>}
-          </div>
+            statusBadges={
+              comfyui?.installed ? (
+                <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                  <CheckCircle2 className="mr-1 h-3 w-3" />
+                  {t('inst.installed')} {comfyui.version}
+                </Badge>
+              ) : (
+                <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+              )
+            }
+            expanded={expanded.has('comfyui')}
+            onToggle={() => toggleCard('comfyui')}
+          >
+            <CardDescription>{t('inst.comfyuiDesc')}</CardDescription>
+            <div className="flex flex-wrap items-center gap-2">
+              {comfyui?.installed_at && (
+                <Badge variant="outline">installed {new Date(comfyui.installed_at).toLocaleDateString()}</Badge>
+              )}
+              {comfyui?.detail && (
+                <span className="text-xs text-muted-foreground font-mono truncate">{comfyui.detail}</span>
+              )}
+            </div>
+            <div className="space-y-2">
+              <label className="text-xs font-medium text-muted-foreground">{t('inst.comfyuiDirLabel')}</label>
+              <input
+                value={comfyDir}
+                onChange={(e) => setComfyDir(e.target.value)}
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-mono"
+                placeholder="~/ComfyUI-plain"
+              />
+            </div>
 
-          <div className="space-y-2">
             <div className="flex items-center gap-2 flex-wrap">
-              <Button onClick={() => startInstall('vllm')} disabled={installing !== null || uninstalling !== null || updating !== null}>
+              <Button onClick={() => startInstall('comfyui')} disabled={installing !== null || uninstalling !== null || updating !== null}>
                 <Download className="h-3 w-3 mr-1" />
-                {installing === 'vllm' ? t('inst.installing') : t('inst.install')}
+                {installing === 'comfyui' ? t('inst.installing') : t('inst.install')}
               </Button>
-              {vllm?.installed && (
-                <Button variant="outline" onClick={() => startUpdate('vllm')} disabled={updating !== null || installing !== null || uninstalling !== null}>
-                  <RefreshCw className={`h-3 w-3 mr-1 ${updating === 'vllm' ? 'animate-spin' : ''}`} />
-                  {updating === 'vllm' ? t('inst.updating') : t('inst.update')}
+              {comfyui?.installed && (
+                <Button variant="outline" onClick={() => startUpdate('comfyui')} disabled={updating !== null || installing !== null || uninstalling !== null}>
+                  <RefreshCw className={`h-3 w-3 mr-1 ${updating === 'comfyui' ? 'animate-spin' : ''}`} />
+                  {updating === 'comfyui' ? t('inst.updating') : t('inst.update')}
                 </Button>
               )}
-              {vllm?.installed && (
-                <Button variant="destructive" onClick={() => startUninstall('vllm')} disabled={uninstalling !== null || installing !== null || updating !== null}>
+              {comfyui?.installed && (
+                <Button variant="destructive" onClick={() => startUninstall('comfyui')} disabled={uninstalling !== null || installing !== null || updating !== null}>
                   <Trash2 className="h-3 w-3 mr-1" />
-                  {uninstalling === 'vllm' ? t('inst.uninstalling') : t('inst.uninstall')}
+                  {uninstalling === 'comfyui' ? t('inst.uninstalling') : t('inst.uninstall')}
                 </Button>
               )}
-              {vllm?.installed && (
-                <span className="text-xs text-muted-foreground font-mono truncate">{vllm.venv}</span>
+              {comfyui?.installed && (
+                <span className="text-xs text-muted-foreground font-mono truncate">{comfyui.dir}</span>
               )}
             </div>
-            {vllm?.installed && (
+            {comfyui?.installed && (
               <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={removeVenv}
-                  onChange={(e) => setRemoveVenv(e.target.checked)}
+                  checked={removeCheckout}
+                  onChange={(e) => setRemoveCheckout(e.target.checked)}
                   className="h-3 w-3 rounded border-input"
                 />
-                {t('inst.removeVenv')}
+                {t('inst.comfyuiRemoveCheckout')}
               </label>
             )}
-          </div>
+          </CollapsibleCard>
+        )}
 
-          <div className="space-y-2">
-            <label className="text-xs font-medium text-muted-foreground">{t('inst.venvLabel')}</label>
-            <input
-              value={venv}
-              onChange={(e) => setVenv(e.target.value)}
-              className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-mono"
-              placeholder="~/vllm-venv"
-            />
-          </div>
-
-          <div className="space-y-2">
-            <label className="text-xs font-medium text-muted-foreground">{t('inst.channelLabel')}</label>
-            <div className="flex gap-2">
-              <Button
-                size="sm"
-                variant={channel === 'nightly' ? 'default' : 'outline'}
-                onClick={() => setChannel('nightly')}
-              >
-                {t('inst.nightly')}
-              </Button>
-              <Button
-                size="sm"
-                variant={channel === 'stable' ? 'default' : 'outline'}
-                onClick={() => setChannel('stable')}
-              >
-                {t('inst.stable')}
-              </Button>
-            </div>
-            <p className="text-xs text-muted-foreground">{t('inst.channelNote')}</p>
-          </div>
-
-          {/* Model downloader (vLLM) */}
-          <div className="space-y-2">
-            <label className="text-xs font-medium text-muted-foreground">{t('inst.vllmModelLabel')}</label>
-            <div className="flex items-center gap-2 flex-wrap">
-              <ModelPicker
-                entries={vllmModels.map((m) => ({ key: m.slug, name: m.name, family: m.family, meta: m.size, downloaded: m.downloaded, pct: m.download_pct }))}
-                value={vllmModel}
-                onChange={setVllmModel}
-                width="w-[380px] max-w-full"
-              />
-              <Button onClick={startVllmModel} disabled={vllmModelDownloading || installing !== null || uninstalling !== null || updating !== null}>
-                {vllmModelDownloading ? <RefreshCw className="h-3 w-3 mr-1 animate-spin" /> : <Download className="h-3 w-3 mr-1" />}
-                {vllmModelDownloading ? t('inst.downloading') : t('inst.download')}
-              </Button>
-            </div>
-          </div>
-        </CollapsibleCard>
-
-        {/* Paiton — Docker container install (any release model) */}
-        <CollapsibleCard
-          icon={<Brain className="h-4 w-4 text-primary" />}
-          title={t('inst.paitonTitle')}
-          headerRight={
-            <div className="flex items-center gap-2">
-              <div className="flex flex-col items-end gap-1">
-                <InstallerLogsButton kind="paiton" label="Paiton" t={t} />
-                {lastLogTimes['paiton'] && (
-                  <span className="text-[10px] leading-none text-muted-foreground">
-                    {lastLogLabel(lastLogTimes['paiton']?.action)} {new Date(lastLogTimes['paiton'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
-                  </span>
-                )}
-              </div>
-              {siteLink('https://github.com/Eliovp-BV/paiton-vllm-plugin')}
-            </div>
-          }
-          statusBadges={
-            <>
-              {paitonDocker?.installed ? (
-                <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                  <CheckCircle2 className="mr-1 h-3 w-3" />
-                  {t('inst.installed')} {paitonDocker.version}
-                </Badge>
+        {/* Hermes profiles — orphan cleanup. Each service card owns a
+        profile; a fresh install wipes the card list without touching
+        the profiles, so this finds + removes the ones left behind. */}
+        {instSelected === 'hermesProfiles' && (
+          <CollapsibleCard
+            icon={<Bot className="h-4 w-4 text-primary" />}
+            title={t('inst.hpTitle')}
+            headerRight={null}
+            statusBadges={
+              hpData ? (
+                <span className="flex items-center gap-1.5">
+                  <Badge variant="outline">{hpData.profiles.length} {t('inst.hpProfiles')}</Badge>
+                  {hpData.orphan_count > 0 ? (
+                    <Badge className="bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                      <AlertCircle className="mr-1 h-3 w-3" />
+                      {hpData.orphan_count} {t('inst.hpOrphaned')}
+                    </Badge>
+                  ) : (
+                    <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                      <CheckCircle2 className="mr-1 h-3 w-3" />
+                      {t('inst.hpClean')}
+                    </Badge>
+                  )}
+                </span>
               ) : (
-                <Badge variant="outline">{t('inst.notInstalled')}</Badge>
-              )}
-              {docker && !docker.installed && (
-                <Badge variant="destructive">
-                  <AlertCircle className="mr-1 h-3 w-3" />
-                  {t('inst.paitonNoDocker')}
-                </Badge>
-              )}
-            </>
-          }
-          expanded={expanded.has('paiton')}
-          onToggle={() => toggleCard('paiton')}
-        >
-          <CardDescription>{t('inst.paitonDesc')}</CardDescription>
-          <div className="flex flex-wrap items-center gap-2">
-            {docker && (
-              docker.installed && docker.running ? (
-                <Badge className="bg-sky-500/15 text-sky-600 dark:text-sky-400">
-                  <CheckCircle2 className="mr-1 h-3 w-3" />
-                  {t('inst.paitonDockerOk')}
-                </Badge>
-              ) : (
-                <Badge variant="destructive">
-                  <AlertCircle className="mr-1 h-3 w-3" />
-                  {t('inst.paitonNoDocker')}
-                </Badge>
+                <Badge variant="outline">{t('inst.hpUnscanned')}</Badge>
               )
-            )}
-            {paitonDocker?.installed && (paitonDocker.images || []).map((img) => (
-              <Badge key={img.tag} variant="secondary">image {img.tag}</Badge>
-            ))}
-            {paitonDocker?.installed && (paitonDocker.weights || []).length > 0 && (
-              <span className="text-xs text-muted-foreground font-mono">weights: {(paitonDocker.weights || []).join(', ')}</span>
-            )}
-            {paitonDocker?.installed_at && (
-              <Badge variant="outline">installed {new Date(paitonDocker.installed_at).toLocaleDateString()}</Badge>
-            )}
-            <span className="text-xs text-muted-foreground">
-              {t('inst.paitonSize', { size: paitonModels.find((m) => m.slug === paitonModel)?.size || '~66 GB' })}
-            </span>
-          </div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <Button
-              onClick={startPaiton}
-              disabled={paitonInstalling || installing !== null || uninstalling !== null || updating !== null || !docker?.installed || !docker?.running || paitonModels.find((m) => m.slug === paitonModel)?.managed === false}
-            >
-              <Download className="h-3 w-3 mr-1" />
-              {paitonInstalling ? t('inst.paitonInstalling') : t('inst.paitonInstall')}
-            </Button>
-            {paitonDocker?.installed && (
-              <Button
-                variant="outline"
-                onClick={checkPaitonUpdate}
-                disabled={paitonChecking || paitonUpdating || paitonInstalling || installing !== null || uninstalling !== null || updating !== null}
-              >
-                <Search className={`h-3 w-3 mr-1 ${paitonChecking ? 'animate-pulse' : ''}`} />
-                {paitonChecking ? t('inst.strataChecking') : t('inst.update')}
-              </Button>
-            )}
-            {paitonDocker?.installed && paitonDocker?.running && (
-              <Button
-                onClick={async () => {
-                  try {
-                    const res = await fetch(getApiUrl('/api/installer/paiton/restart'), { method: 'POST' });
-                    const data = await res.json();
-                    if (data.success) toast.success(data.message || t('inst.paitonRestarted'));
-                    else toast.error(data.message || t('inst.startFailed'));
-                  } catch (e: any) {
-                    toast.error(t('inst.startFailed', { msg: e?.message || String(e) }));
-                  }
-                }}
-                disabled={installing !== null || uninstalling !== null || updating !== null}
-              >
-                <RefreshCw className="h-3 w-3 mr-1" />
-                {t('inst.paitonRestart')}
-              </Button>
-            )}
-            {paitonDocker?.installed && (
-              <Button
-                variant="destructive"
-                onClick={async () => {
-                  if (!window.confirm(t('inst.paitonUninstallConfirm'))) return;
-                  try {
-                    const res = await fetch(getApiUrl('/api/installer/paiton/uninstall'), { method: 'POST' });
-                    const data = await res.json();
-                    if (data.success) toast.success(data.message || t('inst.paitonUninstalled'));
-                    else toast.error(data.message || t('inst.startFailed'));
-                  } catch (e: any) {
-                    toast.error(t('inst.startFailed', { msg: e?.message || String(e) }));
-                  }
-                }}
-                disabled={installing !== null || uninstalling !== null || updating !== null}
-              >
-                <Trash2 className="h-3 w-3 mr-1" />
-                {t('inst.paitonUninstall')}
-              </Button>
-            )}
-            {paitonDocker?.installed && (
-              <span className="text-xs text-muted-foreground font-mono truncate">{paitonDocker.detail}</span>
-            )}
-          </div>
+            }
+            expanded={expanded.has('hermesProfiles')}
+            onToggle={() => toggleCard('hermesProfiles')}
+          >
+            <CardDescription>{t('inst.hpDesc')}</CardDescription>
 
-          {/* Model downloader (Paiton) */}
-          <div className="space-y-2">
-            <label className="text-xs font-medium text-muted-foreground">{t('inst.paitonModelLabel')}</label>
-            <div className="flex items-center gap-2 flex-wrap">
-              <ModelPicker
-                entries={paitonModels.map((m) => ({
-                  key: m.slug,
-                  name: m.name,
-                  family: m.family,
-                  tag: m.kind,
-                  note: m.note,
-                  meta: m.managed ? `${m.bits} · ${m.size}` : `repo launcher · ${m.size}`,
-                  downloaded: m.downloaded,
-                }))}
-                value={paitonModel}
-                onChange={setPaitonModel}
-                width="w-[380px] max-w-full"
-                chips={[
-                  { key: 'all', label: 'All', match: () => true },
-                  { key: 'llm', label: 'LLM', match: (m) => m.tag === 'llm' },
-                  { key: 'image', label: 'Image', match: (m) => m.tag === 'image' },
-                  { key: 'video', label: 'Video', match: (m) => m.tag === 'video' },
-                  { key: 'other', label: 'Other', match: (m) => !['llm', 'image', 'video'].includes(m.tag ?? '') },
-                ]}
-              />
-              <Button
-                variant="outline"
-                onClick={startPaitonDownload}
-                disabled={paitonDownloading || paitonInstalling || installing !== null || uninstalling !== null || updating !== null || !docker?.installed || !docker?.running || paitonModels.find((m) => m.slug === paitonModel)?.managed === false}
-              >
-                <Download className={`h-3 w-3 mr-1 ${paitonDownloading ? 'animate-pulse' : ''}`} />
-                {t('inst.download')}
+            <div className="flex flex-wrap items-center gap-2 mt-3">
+              <Button onClick={checkProfiles} disabled={hpChecking || hpRemoving !== ''} className="h-7 text-xs">
+                <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${hpChecking ? 'animate-spin' : ''}`} />
+                {t('inst.hpCheck')}
               </Button>
+              {hpData && hpData.orphan_count > 0 && (
+                <Button
+                  onClick={removeAllOrphans}
+                  disabled={hpRemoving !== ''}
+                  variant="destructive"
+                  className={`h-7 text-xs ${hpConfirm ? 'ring-2 ring-red-500/60' : ''}`}
+                >
+                  <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                  {hpConfirm ? t('inst.hpConfirm') : `${t('inst.hpRemoveAll')} (${hpData.orphan_count})`}
+                </Button>
+              )}
             </div>
-            {paitonModels.find((m) => m.slug === paitonModel)?.managed === false && (
-              <p className="text-xs text-amber-500/90">
-                Not installable from this card — launch it from the paiton-vllm-plugin repo ({paitonModels.find((m) => m.slug === paitonModel)?.note})
+
+            {hpData && hpData.profiles.length > 0 && (
+              <p className="mt-3 text-xs text-muted-foreground">
+                {hpData.live_count} {t('inst.hpLive')} · {hpData.orphan_count} {t('inst.hpOrphaned')}
               </p>
             )}
-          </div>
-        </CollapsibleCard>
 
-        {/* Paiton update check dialog: local repo vs upstream (new commits) + install/decline */}
-        <Dialog open={paitonCheck !== null} onOpenChange={(open) => { if (!open) setPaitonCheck(null); }}>
-          <DialogContent className="max-w-lg">
-            <DialogHeader>
-              <DialogTitle>
-                {paitonCheck?.up_to_date ? t('inst.paitonUpToDate') : t('inst.paitonUpdateAvailable')}
-              </DialogTitle>
-            </DialogHeader>
-            {paitonCheck && (
-              <div className="space-y-3">
-                <div className="flex items-center gap-2 text-sm">
-                  <span className="text-muted-foreground shrink-0">{t('inst.strataCurrent')}:</span>
-                  <span className="font-mono">{paitonCheck.current?.commit || '—'}</span>
-                  {paitonCheck.current?.date && (
-                    <span className="text-xs text-muted-foreground">{paitonCheck.current.date}</span>
-                  )}
-                </div>
-                {paitonCheck.behind > 0 && (
-                  <>
-                    <div className="flex items-center gap-2 text-sm">
-                      <span className="text-muted-foreground shrink-0">{t('inst.strataLatest')}:</span>
-                      <span className="font-mono">{paitonCheck.latest?.commit || '—'}</span>
-                      {paitonCheck.latest?.date && (
-                        <span className="text-xs text-muted-foreground">{paitonCheck.latest.date}</span>
-                      )}
-                    </div>
-                    <div className="max-h-48 overflow-y-auto rounded-md border bg-muted/30 p-3 text-xs font-mono whitespace-pre-wrap">
-                      {paitonCheck.commits.join('\n')}
-                    </div>
-                    {(paitonCheck.ahead ?? 0) > 0 && (
-                      <p className="text-xs text-amber-600 dark:text-amber-400">
-                        {t('inst.paitonLocalAhead', { count: paitonCheck.ahead })}
-                      </p>
-                    )}
-                  </>
-                )}
-                <div className="flex justify-end gap-2">
-                  {!paitonCheck.up_to_date && (paitonCheck.ahead ?? 0) === 0 && (
-                    <Button onClick={applyPaitonUpdate} disabled={paitonUpdating}>
-                      <RefreshCw className={`h-3 w-3 mr-1 ${paitonUpdating ? 'animate-spin' : ''}`} />
-                      {paitonUpdating ? t('inst.strataUpdating') : t('inst.strataInstallUpdate')}
-                    </Button>
-                  )}
-                  <Button variant="outline" onClick={() => setPaitonCheck(null)}>
-                    {paitonCheck.up_to_date ? t('inst.strataOk') : t('inst.strataDecline')}
-                  </Button>
-                </div>
-              </div>
-            )}
-          </DialogContent>
-        </Dialog>
-
-        {/* Radiance — AMD multi-GPU inference engine (Docker) */}
-        <CollapsibleCard
-          icon={<Zap className="h-4 w-4 text-primary" />}
-          title={t('inst.radianceTitle')}
-          headerRight={
-            <div className="flex items-center gap-2">
-              <div className="flex flex-col items-end gap-1">
-                <InstallerLogsButton kind="radiance" label="Radiance" t={t} />
-                {lastLogTimes['radiance'] && (
-                  <span className="text-[10px] leading-none text-muted-foreground">
-                    {lastLogLabel(lastLogTimes['radiance']?.action)} {new Date(lastLogTimes['radiance'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
-                  </span>
-                )}
-              </div>
-              {siteLink('https://codeberg.org/StillDeadcode/radiance')}
-            </div>
-          }
-          statusBadges={
-            <>
-              {radiance?.installed ? (
-                <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                  <CheckCircle2 className="mr-1 h-3 w-3" />
-                  {t('inst.installed')} {radiance.version}
-                </Badge>
-              ) : (
-                <Badge variant="outline">{t('inst.notInstalled')}</Badge>
-              )}
-              {docker && !docker.installed && (
-                <Badge variant="destructive">
-                  <AlertCircle className="mr-1 h-3 w-3" />
-                  {t('inst.paitonNoDocker')}
-                </Badge>
-              )}
-            </>
-          }
-          expanded={expanded.has('radiance')}
-          onToggle={() => toggleCard('radiance')}
-        >
-          <CardDescription>
-            Modular inference engine for AMD GPUs (C++/HIP). Tensor parallelism across multiple cards,
-            OpenAI-compatible API, image/video/audio generation. Kernels for RDNA4 (gfx1201), RDNA3, and Strix Halo.
-          </CardDescription>
-          <div className="flex items-center gap-2 flex-wrap">
-            {radiance?.installed && (
-              <Badge variant="secondary">image {radiance.version}</Badge>
-            )}
-            {radiance?.installed_at && (
-              <Badge variant="outline">installed {new Date(radiance.installed_at).toLocaleDateString()}</Badge>
-            )}
-            {radiance?.detail && (
-              <span className="text-xs text-muted-foreground font-mono truncate">{radiance.detail}</span>
-            )}
-          </div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <Button
-              onClick={() => startRadiance(false)}
-              disabled={radianceInstalling || radianceUpdating || installing !== null || uninstalling !== null || !docker?.installed || !docker?.running}
-            >
-              <Download className={`h-3 w-3 mr-1 ${radianceInstalling ? 'animate-spin' : ''}`} />
-              {radianceInstalling ? 'Installing…' : 'Install'}
-            </Button>
-            {radiance?.installed && (
-              <Button
-                variant="outline"
-                onClick={() => startRadiance(true)}
-                disabled={radianceInstalling || radianceUpdating || installing !== null || uninstalling !== null || !docker?.installed || !docker?.running}
-              >
-                <RefreshCw className={`h-3 w-3 mr-1 ${radianceUpdating ? 'animate-spin' : ''}`} />
-                {radianceUpdating ? 'Updating…' : 'Update'}
-              </Button>
-            )}
-            {radiance?.installed && (
-              <Button variant="destructive" onClick={startRadianceUninstall} disabled={uninstalling !== null || radianceInstalling || radianceUpdating || installing !== null}>
-                <Trash2 className="h-3 w-3 mr-1" />
-                {uninstalling === 'radiance' ? 'Uninstalling…' : 'Uninstall'}
-              </Button>
-            )}
-          </div>
-          {/* Model downloader (Radiance) */}
-          <div className="space-y-2">
-            <label className="text-xs font-medium text-muted-foreground">Model</label>
-            <div className="flex items-center gap-2 flex-wrap">
-              <ModelPicker
-                entries={radianceModels.map((m) => ({
-                  key: m.name,
-                  name: m.name,
-                  family: m.family,
-                  tag: m.kind,
-                  meta: `${m.size} · tp${m.tp} (${m.kind})`,
-                  downloaded: m.downloaded,
-                }))}
-                value={radianceModel}
-                onChange={setRadianceModel}
-                disabled={radianceModels.length === 0}
-                chips={[
-                  { key: 'all', label: 'All', match: () => true },
-                  { key: 'llm', label: 'LLM', match: (m) => m.tag === 'llm' },
-                  { key: 'image', label: 'Image', match: (m) => m.tag === 'image' },
-                  { key: 'video', label: 'Video', match: (m) => m.tag === 'video' },
-                  { key: 'other', label: 'Other', match: (m) => !['llm', 'image', 'video'].includes(m.tag ?? '') },
-                ]}
-              />
-              <Button
-                variant="outline"
-                onClick={startRadianceDownload}
-                disabled={radianceDownloading || radianceInstalling || installing !== null || uninstalling !== null || !docker?.installed || !docker?.running || !radianceModel}
-              >
-                <Download className={`h-3 w-3 mr-1 ${radianceDownloading ? 'animate-pulse' : ''}`} />
-                {radianceDownloading ? 'Downloading…' : 'Download'}
-              </Button>
-            </div>
-          </div>
-        </CollapsibleCard>
-
-      {/* LM Studio card */}
-      <CollapsibleCard
-          icon={<Sparkles className="h-4 w-4 text-primary" />}
-          title={t('inst.lmsTitle')}
-          headerRight={
-            <div className="flex items-center gap-2">
-              <div className="flex flex-col items-end gap-1">
-                <InstallerLogsButton kind="lmstudio" label="LM Studio" t={t} />
-                {lastLogTimes['lmstudio'] && (
-                  <span className="text-[10px] leading-none text-muted-foreground">
-                    {lastLogLabel(lastLogTimes['lmstudio']?.action)} {new Date(lastLogTimes['lmstudio'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
-                  </span>
-                )}
-              </div>
-              {siteLink('https://lmstudio.ai')}
-            </div>
-          }
-          statusBadges={
-            lms?.installed ? (
-              <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                <CheckCircle2 className="mr-1 h-3 w-3" />
-                {t('inst.installed')} {lms.version}
-              </Badge>
-            ) : (
-              <Badge variant="outline">{t('inst.notInstalled')}</Badge>
-            )
-          }
-          expanded={expanded.has('lmstudio')}
-          onToggle={() => toggleCard('lmstudio')}
-        >
-          <CardDescription>{t('inst.lmsDesc')}</CardDescription>
-          <div className="flex items-center gap-2 flex-wrap">
-            <Button onClick={() => startInstall('lmstudio')} disabled={installing !== null || uninstalling !== null || updating !== null}>
-              <Download className="h-3 w-3 mr-1" />
-              {installing === 'lmstudio' ? t('inst.installing') : t('inst.install')}
-            </Button>
-            {lms?.installed && (
-              <Button variant="outline" onClick={() => startUpdate('lmstudio')} disabled={updating !== null || installing !== null || uninstalling !== null}>
-                <RefreshCw className={`h-3 w-3 mr-1 ${updating === 'lmstudio' ? 'animate-spin' : ''}`} />
-                {updating === 'lmstudio' ? t('inst.updating') : t('inst.update')}
-              </Button>
-            )}
-            {lms?.installed && (
-              <Button variant="destructive" onClick={() => startUninstall('lmstudio')} disabled={uninstalling !== null || installing !== null || updating !== null}>
-                <Trash2 className="h-3 w-3 mr-1" />
-                {uninstalling === 'lmstudio' ? t('inst.uninstalling') : t('inst.uninstall')}
-              </Button>
-            )}
-            {lms?.installed && (
-              <span className="text-xs text-muted-foreground font-mono truncate">{lms.lms}</span>
-            )}
-            {lms?.installed_at && (
-              <Badge variant="outline">installed {new Date(lms.installed_at).toLocaleDateString()}</Badge>
-            )}
-          </div>
-
-          {/* Model downloader (LM Studio) */}
-          <div className="space-y-2">
-            <label className="text-xs font-medium text-muted-foreground">{t('inst.lmsModelLabel')}</label>
-            <div className="flex items-center gap-2 flex-wrap">
-              <ModelPicker
-                entries={lmstudioModels.map((m) => ({ key: m.slug, name: m.name, family: m.family, meta: m.size, downloaded: m.downloaded, pct: m.download_pct }))}
-                value={lmstudioModel}
-                onChange={setLmstudioModel}
-                width="w-[380px] max-w-full"
-              />
-              <Button onClick={startLmstudioModel} disabled={lmstudioModelDownloading || installing !== null || uninstalling !== null || updating !== null}>
-                {lmstudioModelDownloading ? <RefreshCw className="h-3 w-3 mr-1 animate-spin" /> : <Download className="h-3 w-3 mr-1" />}
-                {lmstudioModelDownloading ? t('inst.downloading') : t('inst.download')}
-              </Button>
-            </div>
-          </div>
-        </CollapsibleCard>
-
-        {/* llama.cpp card */}
-        <CollapsibleCard
-          icon={<Terminal className="h-4 w-4 text-primary" />}
-          title={t('inst.llamacppTitle')}
-          headerRight={
-            <div className="flex items-center gap-2">
-              <div className="flex flex-col items-end gap-1">
-                <InstallerLogsButton kind="llamacpp" label="llama.cpp" t={t} />
-                {lastLogTimes['llamacpp'] && (
-                  <span className="text-[10px] leading-none text-muted-foreground">
-                    {lastLogLabel(lastLogTimes['llamacpp']?.action)} {new Date(lastLogTimes['llamacpp'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
-                  </span>
-                )}
-              </div>
-              {siteLink('https://github.com/ggml-org/llama.cpp')}
-            </div>
-          }
-          statusBadges={
-            llamacpp?.installed ? (
-              <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                <CheckCircle2 className="mr-1 h-3 w-3" />
-                {t('inst.installed')} {llamacpp.version}
-              </Badge>
-            ) : (
-              <Badge variant="outline">{t('inst.notInstalled')}</Badge>
-            )
-          }
-          expanded={expanded.has('llamacpp')}
-          onToggle={() => toggleCard('llamacpp')}
-        >
-          <CardDescription>{t('inst.llamacppDesc')}</CardDescription>
-          <div className="flex flex-wrap items-center gap-2">
-            {llamacpp?.installed_at && (
-              <Badge variant="outline">installed {new Date(llamacpp.installed_at).toLocaleDateString()}</Badge>
-            )}
-            {llamacpp?.detail && (
-              <span className="text-xs text-muted-foreground font-mono truncate">{llamacpp.detail}</span>
-            )}
-          </div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <Button onClick={() => startInstall('llamacpp')} disabled={installing !== null || uninstalling !== null || updating !== null}>
-              <Download className="h-3 w-3 mr-1" />
-              {installing === 'llamacpp' ? t('inst.installing') : t('inst.install')}
-            </Button>
-            {llamacpp?.installed && (
-              <Button variant="outline" onClick={() => startUpdate('llamacpp')} disabled={updating !== null || installing !== null || uninstalling !== null}>
-                <RefreshCw className={`h-3 w-3 mr-1 ${updating === 'llamacpp' ? 'animate-spin' : ''}`} />
-                {updating === 'llamacpp' ? t('inst.updating') : t('inst.update')}
-              </Button>
-            )}
-            {llamacpp?.installed && (
-              <Button variant="destructive" onClick={() => startUninstall('llamacpp')} disabled={uninstalling !== null || installing !== null || updating !== null}>
-                <Trash2 className="h-3 w-3 mr-1" />
-                {uninstalling === 'llamacpp' ? t('inst.uninstalling') : t('inst.uninstall')}
-              </Button>
-            )}
-            {llamacpp?.installed && (
-              <span className="text-xs text-muted-foreground font-mono truncate">~/llama.cpp</span>
-            )}
-          </div>
-        </CollapsibleCard>
-
-        {/* Ollama card */}
-        <CollapsibleCard
-          icon={<Boxes className="h-4 w-4 text-primary" />}
-          title={t('inst.ollamaTitle')}
-          headerRight={
-            <div className="flex items-center gap-2">
-              <div className="flex flex-col items-end gap-1">
-                <InstallerLogsButton kind="ollama" label="Ollama" t={t} />
-                {lastLogTimes['ollama'] && (
-                  <span className="text-[10px] leading-none text-muted-foreground">
-                    {lastLogLabel(lastLogTimes['ollama']?.action)} {new Date(lastLogTimes['ollama'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
-                  </span>
-                )}
-              </div>
-              {siteLink('https://ollama.com')}
-            </div>
-          }
-          statusBadges={
-            ollama?.installed ? (
-              <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                <CheckCircle2 className="mr-1 h-3 w-3" />
-                {t('inst.installed')} {ollama.version}
-              </Badge>
-            ) : (
-              <Badge variant="outline">{t('inst.notInstalled')}</Badge>
-            )
-          }
-          expanded={expanded.has('ollama')}
-          onToggle={() => toggleCard('ollama')}
-        >
-          <CardDescription>{t('inst.ollamaDesc')}</CardDescription>
-          <div className="flex flex-wrap items-center gap-2">
-            {ollama?.installed_at && (
-              <Badge variant="outline">installed {new Date(ollama.installed_at).toLocaleDateString()}</Badge>
-            )}
-            {ollama?.detail && (
-              <span className="text-xs text-muted-foreground font-mono truncate">{ollama.detail}</span>
-            )}
-          </div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <Button onClick={() => startInstall('ollama')} disabled={installing !== null || uninstalling !== null || updating !== null}>
-              <Download className="h-3 w-3 mr-1" />
-              {installing === 'ollama' ? t('inst.installing') : t('inst.install')}
-            </Button>
-            {ollama?.installed && (
-              <Button variant="outline" onClick={() => startUpdate('ollama')} disabled={updating !== null || installing !== null || uninstalling !== null}>
-                <RefreshCw className={`h-3 w-3 mr-1 ${updating === 'ollama' ? 'animate-spin' : ''}`} />
-                {updating === 'ollama' ? t('inst.updating') : t('inst.update')}
-              </Button>
-            )}
-            {ollama?.installed && (
-              <Button variant="destructive" onClick={() => startUninstall('ollama')} disabled={uninstalling !== null || installing !== null || updating !== null}>
-                <Trash2 className="h-3 w-3 mr-1" />
-                {uninstalling === 'ollama' ? t('inst.uninstalling') : t('inst.uninstall')}
-              </Button>
-            )}
-            {ollama?.installed && (
-              <span className="text-xs text-muted-foreground font-mono truncate">~/ollama</span>
-            )}
-          </div>
-        </CollapsibleCard>
-
-        {/* Strata — local AI engine (Docker image + terminal CLI) */}
-        <CollapsibleCard
-          icon={<Sparkles className="h-4 w-4 text-primary" />}
-          title={t('inst.strataTitle')}
-          headerRight={
-            <div className="flex items-center gap-2">
-              <div className="flex flex-col items-end gap-1">
-                <InstallerLogsButton kind="strata" label="Strata" t={t} />
-                {lastLogTimes['strata'] && (
-                  <span className="text-[10px] leading-none text-muted-foreground">
-                    {lastLogLabel(lastLogTimes['strata']?.action)} {new Date(lastLogTimes['strata'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
-                  </span>
-                )}
-              </div>
-              {siteLink('https://github.com/niko1221/strata')}
-            </div>
-          }
-          statusBadges={
-            <>
-              <Badge className="bg-amber-500/15 text-amber-600 dark:text-amber-400" title={t('experimental.strata')}>
-                {t('experimental')}
-              </Badge>
-              {strata?.installed ? (
-                <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                  <CheckCircle2 className="mr-1 h-3 w-3" />
-                  {t('inst.installed')} {strata.version}
-                </Badge>
-              ) : (
-                <Badge variant="outline">{t('inst.notInstalled')}</Badge>
-              )}
-              {docker && !docker.installed && (
-                <Badge variant="destructive">
-                  <AlertCircle className="mr-1 h-3 w-3" />
-                  {t('inst.paitonNoDocker')}
-                </Badge>
-              )}
-            </>
-          }
-          expanded={expanded.has('strata')}
-          onToggle={() => toggleCard('strata')}
-        >
-          <CardDescription>{t('inst.strataDesc')}</CardDescription>
-          <div className="flex flex-wrap items-center gap-2">
-            {docker && (
-              docker.installed && docker.running ? (
-                <Badge className="bg-sky-500/15 text-sky-600 dark:text-sky-400">
-                  <CheckCircle2 className="mr-1 h-3 w-3" />
-                  {t('inst.paitonDockerOk')}
-                </Badge>
-              ) : (
-                <Badge variant="destructive">
-                  <AlertCircle className="mr-1 h-3 w-3" />
-                  {t('inst.paitonNoDocker')}
-                </Badge>
-              )
-            )}
-            {strata?.installed && (
-              <Badge variant="secondary">{t('inst.strataImageOk')} {strata.version}</Badge>
-            )}
-            {strata?.installed && (
-              strata.cli ? (
-                <Badge variant="secondary">{t('inst.strataCli')}</Badge>
-              ) : (
-                <Badge variant="outline">{t('inst.strataNoCli')}</Badge>
-              )
-            )}
-            {strata?.installed_at && (
-              <Badge variant="outline">installed {new Date(strata.installed_at).toLocaleDateString()}</Badge>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
-            <Button
-              onClick={startStrata}
-              disabled={strataInstalling || installing !== null || uninstalling !== null || updating !== null || !docker?.installed || !docker?.running}
-            >
-              <Download className="h-3 w-3 mr-1" />
-              {strataInstalling ? t('inst.strataInstalling') : t('inst.strataInstall')}
-            </Button>
-            {strata?.installed && (
-              <Button
-                variant="outline"
-                onClick={checkStrataUpdate}
-                disabled={strataChecking || strataUpdating || strataInstalling || installing !== null || uninstalling !== null || updating !== null}
-              >
-                <Search className={`h-3 w-3 mr-1 ${strataChecking ? 'animate-pulse' : ''}`} />
-                {strataChecking ? t('inst.strataChecking') : t('inst.update')}
-              </Button>
-            )}
-            {strata?.installed && (
-              <Button variant="destructive" onClick={() => startUninstall('strata')} disabled={uninstalling !== null || installing !== null || updating !== null}>
-                <Trash2 className="h-3 w-3 mr-1" />
-                {uninstalling === 'strata' ? t('inst.uninstalling') : t('inst.uninstall')}
-              </Button>
-            )}
-            {strata?.detail && (
-              <span className="text-xs text-muted-foreground font-mono truncate">{strata.detail}</span>
-            )}
-          </div>
-
-          {/* Model downloader (Strata) */}
-          <div className="space-y-2">
-            <label className="text-xs font-medium text-muted-foreground">{t('inst.strataModelSelect')}</label>
-            <div className="flex items-center gap-2 flex-wrap">
-              <ModelPicker
-                entries={strataModels.map((m) => ({
-                  key: m.name,
-                  name: m.name,
-                  family: STRATA_FAMILY_LABELS[m.family] || m.family,
-                  meta: `${m.bits} · ${m.size}${m.nvidia ? ' · NVIDIA only' : ''}${m.service ? ` · ${t('inst.strataHasService')}` : ''}${m.local?.on_disk ? ` · ${m.local.bytes_gb} GB on disk` : ''}`,
-                  downloaded: !!m.local?.on_disk,
-                }))}
-                value={strataModel}
-                onChange={setStrataModel}
-                width="w-[380px] max-w-full"
-                placeholder={t('inst.strataModelSelect')}
-                disabled={strataModels.length === 0}
-              />
-              <Button
-                variant="outline"
-                onClick={startStrataDownload}
-                disabled={strataDownloading || strataInstalling || installing !== null || uninstalling !== null || updating !== null || !docker?.installed || !docker?.running || !strataModel}
-              >
-                <Download className={`h-3 w-3 mr-1 ${strataDownloading ? 'animate-pulse' : ''}`} />
-                {strataDownloading ? t('inst.strataDownloading') : t('inst.download')}
-              </Button>
-            </div>
-          </div>
-        </CollapsibleCard>
-
-        {/* Strata update check dialog: latest release + release notes + install/decline */}
-        <Dialog open={strataCheck !== null} onOpenChange={(open) => { if (!open) setStrataCheck(null); }}>
-          <DialogContent className="max-w-lg">
-            <DialogHeader>
-              <DialogTitle>
-                {strataCheck?.up_to_date ? t('inst.strataUpToDate') : t('inst.strataUpdateAvailable')}
-              </DialogTitle>
-            </DialogHeader>
-            {strataCheck && (
-              <div className="space-y-3">
-                <div className="flex items-center gap-2 text-sm">
-                  <span className="text-muted-foreground shrink-0">{t('inst.strataCurrent')}:</span>
-                  <span className="font-mono">{strataCheck.current?.image || '—'}</span>
-                  {strataCheck.current?.cli && (
-                    <span className="text-xs text-muted-foreground font-mono">CLI {strataCheck.current.cli}</span>
-                  )}
-                </div>
-                {strataCheck.latest && (
-                  <>
-                    <div className="flex items-center gap-2 text-sm">
-                      <span className="text-muted-foreground shrink-0">{t('inst.strataLatest')}:</span>
-                      <span className="font-mono">{strataCheck.latest.image || strataCheck.latest.version}</span>
-                      <span className="text-xs text-muted-foreground">
-                        {strataCheck.latest.name}{strataCheck.latest.date ? ` · ${strataCheck.latest.date}` : ''}
+            {hpData && hpData.orphan_count > 0 && (
+              <ul className="mt-2 space-y-1">
+                {hpData.profiles.filter((p) => !p.live).map((p) => (
+                  <li key={p.id} className="flex items-center justify-between gap-2 rounded-md border border-amber-500/20 bg-amber-500/5 px-2 py-1.5 text-xs">
+                    <div className="flex min-w-0 flex-1 items-baseline gap-2">
+                      <span className="min-w-0 truncate font-mono">{p.id}</span>
+                      <span className="shrink-0 whitespace-nowrap text-muted-foreground">
+                        {fmtHpSize(p.size)} · {p.sessions} {t('inst.hpSessions')}
                       </span>
                     </div>
-                    {strataCheck.latest.notes && (
-                      <div className="max-h-48 overflow-y-auto rounded-md border bg-muted/30 p-3 text-xs whitespace-pre-wrap">
-                        {strataCheck.latest.notes}
-                      </div>
-                    )}
-                  </>
-                )}
-                {strataCheck.release_pending && (
-                  <p className="text-xs text-muted-foreground">{t('inst.strataReleasePending')}</p>
-                )}
-                <div className="flex justify-end gap-2">
-                  {!strataCheck.up_to_date && strataCheck.latest?.image && (
-                    <Button onClick={applyStrataUpdate} disabled={strataUpdating}>
-                      <RefreshCw className={`h-3 w-3 mr-1 ${strataUpdating ? 'animate-spin' : ''}`} />
-                      {strataUpdating ? t('inst.strataUpdating') : t('inst.strataInstallUpdate')}
+                    <Button
+                      onClick={() => removeHermesProfile(p.id)}
+                      disabled={hpRemoving !== ''}
+                      variant="ghost"
+                      className="h-6 w-7 shrink-0 px-0 text-red-400 hover:bg-red-500/10 hover:text-red-500"
+                    >
+                      {hpRemoving === p.id ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
                     </Button>
-                  )}
-                  <Button variant="outline" onClick={() => setStrataCheck(null)}>
-                    {strataCheck.up_to_date ? t('inst.strataOk') : t('inst.strataDecline')}
-                  </Button>
-                </div>
-              </div>
+                  </li>
+                ))}
+              </ul>
             )}
-          </DialogContent>
-        </Dialog>
-        </div>
+          </CollapsibleCard>
+        )}
 
-        {/* right column: Hermes (compact) + ComfyUI stacked */}
-        <div className="flex flex-col gap-3">
-          {/* Hermes webapp card (compact) */}
+        {/* ── Model map: curated catalog of downloadable models (Hugging Face /
+        local dirs, resolved to files on the drive) — self-contained card, own persistence. */}
+        {instSelected === 'modelmap' && (
+          <ModelMapCard />
+        )}
+
+        {/* GuideLLM — benchmark engine (powers the Benchmark buttons on service cards) */}
+        {instSelected === 'guidellm' && (
+          <CollapsibleCard
+            icon={<Gauge className="h-4 w-4 text-primary" />}
+            title={t('inst.glTitle')}
+            headerRight={
+            <div className="flex items-center gap-2">
+              <div className="flex flex-col items-end gap-1">
+                <InstallerLogsButton kind="guidellm" label="GuidLLM" t={t} />
+                {lastLogTimes['guidellm'] && (
+                  <span className="text-[10px] leading-none text-muted-foreground">
+                    {lastLogLabel(lastLogTimes['guidellm']?.action)} {new Date(lastLogTimes['guidellm'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                  </span>
+                )}
+              </div>
+              {siteLink('https://github.com/vllm-project/guidellm')}
+            </div>
+          }
+            statusBadges={
+              gl?.installed ? (
+                <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                  <CheckCircle2 className="mr-1 h-3 w-3" />
+                  {t('inst.installed')} {gl.version}
+                </Badge>
+              ) : (
+                <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+              )
+            }
+            expanded={expanded.has('guidellm')}
+            onToggle={() => toggleCard('guidellm')}
+          >
+            <CardDescription>{t('inst.glDesc')}</CardDescription>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Button onClick={() => startInstall('guidellm')} disabled={installing !== null || uninstalling !== null || updating !== null}>
+                <Download className="h-3 w-3 mr-1" />
+                {installing === 'guidellm' ? t('inst.installing') : gl?.installed ? t('inst.update') : t('inst.install')}
+              </Button>
+              {gl?.installed && (
+                <Button variant="destructive" onClick={() => startUninstall('guidellm')} disabled={uninstalling !== null || installing !== null || updating !== null}>
+                  <Trash2 className="h-3 w-3 mr-1" />
+                  {uninstalling === 'guidellm' ? t('inst.uninstalling') : t('inst.uninstall')}
+                </Button>
+              )}
+              {gl?.installed && (
+                <span className="text-xs text-muted-foreground font-mono truncate">{gl.venv}</span>
+              )}
+            </div>
+            <p className="text-xs text-muted-foreground">{t('inst.glHint')}</p>
+          </CollapsibleCard>
+        )}
+
+        {/* Model tools: client-side tooling for the models (future model tools live under this header) — hidden for now, see SHOW_MODEL_TOOLS */}
+        {SHOW_MODEL_TOOLS && (instSelected === 'qwen' || instSelected === 'codex' || instSelected === 'aider') && (
+          <div className="pt-2">
+            <div className="mb-3 flex flex-wrap items-baseline gap-x-2">
+              <h3 className="text-xs font-display font-semibold text-muted-foreground uppercase tracking-wide">{t('inst.toolsHeader')}</h3>
+              <span className="text-[11px] text-muted-foreground/70">{t('inst.toolsHeaderNote')}</span>
+            </div>
+            {instSelected === 'qwen' && (
+            <CollapsibleCard
+              icon={<Bot className="h-4 w-4 text-primary" />}
+              title={t('inst.qwenToolsTitle')}
+              headerRight={
+            <div className="flex items-center gap-2">
+              <div className="flex flex-col items-end gap-1">
+                <InstallerLogsButton kind="qwen" label="Qwen tools" t={t} />
+                {lastLogTimes['qwen'] && (
+                  <span className="text-[10px] leading-none text-muted-foreground">
+                    {lastLogLabel(lastLogTimes['qwen']?.action)} {new Date(lastLogTimes['qwen'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                  </span>
+                )}
+              </div>
+              {siteLink('https://github.com/QwenLM/Qwen-Agent')}
+            </div>
+          }
+              statusBadges={
+                <span className="flex items-center gap-1.5">
+                  <Badge variant="outline" className="border-amber-500/30 bg-amber-500/15 text-amber-600 dark:text-amber-400">{t('inst.experimental')}</Badge>
+                  {qwenToolsStatus?.installed ? (
+                    <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                      <CheckCircle2 className="mr-1 h-3 w-3" />
+                      {t('inst.installed')}
+                    </Badge>
+                  ) : (
+                    <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+                  )}
+                </span>
+              }
+              expanded={expanded.has('qwen')}
+              onToggle={() => toggleCard('qwen')}
+            >
+              <CardDescription>{t('inst.qwenToolsDesc')}</CardDescription>
+              {connectBlock('qwen', !!qwenToolsStatus?.installed, qwenToolsStatus?.connected_to ?? null)}
+              <div className="flex flex-wrap items-center gap-2">
+                {qwenToolsStatus?.agent && (
+                  <Badge className="bg-sky-500/15 text-sky-600 dark:text-sky-400">
+                    <CheckCircle2 className="mr-1 h-3 w-3" />
+                    {t('inst.qwenAgentBadge')}{qwenToolsStatus.version ? ` ${qwenToolsStatus.version}` : ''}
+                  </Badge>
+                )}
+                {qwenToolsStatus?.code && (
+                  <Badge className="bg-sky-500/15 text-sky-600 dark:text-sky-400">
+                    <CheckCircle2 className="mr-1 h-3 w-3" />
+                    {t('inst.qwenCodeBadge')}
+                  </Badge>
+                )}
+                {qwenToolsStatus?.installed_at && (
+                  <Badge variant="outline">installed {new Date(qwenToolsStatus.installed_at).toLocaleDateString()}</Badge>
+                )}
+              </div>
+              <div className="space-y-2">
+                <label className="text-xs font-medium text-muted-foreground">{t('inst.venvLabel')}</label>
+                <input
+                  value={qwenVenv}
+                  onChange={(e) => setQwenVenv(e.target.value)}
+                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-mono"
+                  placeholder="~/qwen-tools-venv"
+                />
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <Button onClick={() => startInstall('qwen')} disabled={installing !== null || uninstalling !== null || updating !== null}>
+                  <Download className="h-3 w-3 mr-1" />
+                  {installing === 'qwen' ? t('inst.installing') : t('inst.install')}
+                </Button>
+                {qwenToolsStatus?.installed && (
+                  <Button variant="outline" onClick={() => startUpdate('qwen')} disabled={updating !== null || installing !== null || uninstalling !== null}>
+                    <RefreshCw className={`h-3 w-3 mr-1 ${updating === 'qwen' ? 'animate-spin' : ''}`} />
+                    {updating === 'qwen' ? t('inst.updating') : t('inst.update')}
+                  </Button>
+                )}
+                {qwenToolsStatus?.installed && (
+                  <Button variant="destructive" onClick={() => startUninstall('qwen')} disabled={uninstalling !== null || installing !== null || updating !== null}>
+                    <Trash2 className="h-3 w-3 mr-1" />
+                    {uninstalling === 'qwen' ? t('inst.uninstalling') : t('inst.uninstall')}
+                  </Button>
+                )}
+              </div>
+            </CollapsibleCard>
+            )}
+            {instSelected === 'codex' && (
+            <CollapsibleCard
+              icon={<Bot className="h-4 w-4 text-primary" />}
+              title={t('inst.codexTitle')}
+              headerRight={
+            <div className="flex items-center gap-2">
+              <div className="flex flex-col items-end gap-1">
+                <InstallerLogsButton kind="codex" label="Codex" t={t} />
+                {lastLogTimes['codex'] && (
+                  <span className="text-[10px] leading-none text-muted-foreground">
+                    {lastLogLabel(lastLogTimes['codex']?.action)} {new Date(lastLogTimes['codex'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                  </span>
+                )}
+              </div>
+              {siteLink('https://github.com/openai/codex')}
+            </div>
+          }
+              statusBadges={
+                <span className="flex items-center gap-1.5">
+                  <Badge variant="outline" className="border-amber-500/30 bg-amber-500/15 text-amber-600 dark:text-amber-400">{t('inst.experimental')}</Badge>
+                  {codexStatus?.installed ? (
+                    <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                      <CheckCircle2 className="mr-1 h-3 w-3" />
+                      {t('inst.installed')}{codexStatus.version ? ` ${codexStatus.version}` : ''}
+                    </Badge>
+                  ) : (
+                    <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+                  )}
+                </span>
+              }
+              expanded={expanded.has('codex')}
+              onToggle={() => toggleCard('codex')}
+            >
+              <CardDescription>{t('inst.codexDesc')}</CardDescription>
+              {connectBlock('codex', !!codexStatus?.installed, codexStatus?.connected_to ?? null)}
+              <div className="flex items-center gap-2 flex-wrap">
+                <Button onClick={() => startInstall('codex')} disabled={installing !== null || uninstalling !== null || updating !== null}>
+                  <Download className="h-3 w-3 mr-1" />
+                  {installing === 'codex' ? t('inst.installing') : t('inst.install')}
+                </Button>
+                {codexStatus?.installed && (
+                  <Button variant="outline" onClick={() => startUpdate('codex')} disabled={updating !== null || installing !== null || uninstalling !== null}>
+                    <RefreshCw className={`h-3 w-3 mr-1 ${updating === 'codex' ? 'animate-spin' : ''}`} />
+                    {updating === 'codex' ? t('inst.updating') : t('inst.update')}
+                  </Button>
+                )}
+                {codexStatus?.installed && (
+                  <Button variant="destructive" onClick={() => startUninstall('codex')} disabled={uninstalling !== null || installing !== null || updating !== null}>
+                    <Trash2 className="h-3 w-3 mr-1" />
+                    {uninstalling === 'codex' ? t('inst.uninstalling') : t('inst.uninstall')}
+                  </Button>
+                )}
+              </div>
+            </CollapsibleCard>
+            )}
+            {instSelected === 'aider' && (
+            <CollapsibleCard
+              icon={<Sparkles className="h-4 w-4 text-primary" />}
+              title={t('inst.aiderTitle')}
+              headerRight={
+            <div className="flex items-center gap-2">
+              <div className="flex flex-col items-end gap-1">
+                <InstallerLogsButton kind="aider" label="Aider" t={t} />
+                {lastLogTimes['aider'] && (
+                  <span className="text-[10px] leading-none text-muted-foreground">
+                    {lastLogLabel(lastLogTimes['aider']?.action)} {new Date(lastLogTimes['aider'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                  </span>
+                )}
+              </div>
+              {siteLink('https://github.com/Aider-AI/aider')}
+            </div>
+          }
+              statusBadges={
+                <span className="flex items-center gap-1.5">
+                  <Badge variant="outline" className="border-amber-500/30 bg-amber-500/15 text-amber-600 dark:text-amber-400">{t('inst.experimental')}</Badge>
+                  {aiderStatus?.installed ? (
+                    <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                      <CheckCircle2 className="mr-1 h-3 w-3" />
+                      {t('inst.installed')}{aiderStatus.version ? ` ${aiderStatus.version}` : ''}
+                    </Badge>
+                  ) : (
+                    <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+                  )}
+                </span>
+              }
+              expanded={expanded.has('aider')}
+              onToggle={() => toggleCard('aider')}
+            >
+              <CardDescription>{t('inst.aiderDesc')}</CardDescription>
+              {connectBlock('aider', !!aiderStatus?.installed, aiderStatus?.connected_to ?? null)}
+              <div className="flex items-center gap-2 flex-wrap">
+                <Button onClick={() => startInstall('aider')} disabled={installing !== null || uninstalling !== null || updating !== null}>
+                  <Download className="h-3 w-3 mr-1" />
+                  {installing === 'aider' ? t('inst.installing') : t('inst.install')}
+                </Button>
+                {aiderStatus?.installed && (
+                  <Button variant="outline" onClick={() => startUpdate('aider')} disabled={updating !== null || installing !== null || uninstalling !== null}>
+                    <RefreshCw className={`h-3 w-3 mr-1 ${updating === 'aider' ? 'animate-spin' : ''}`} />
+                    {updating === 'aider' ? t('inst.updating') : t('inst.update')}
+                  </Button>
+                )}
+                {aiderStatus?.installed && (
+                  <Button variant="destructive" onClick={() => startUninstall('aider')} disabled={uninstalling !== null || installing !== null || updating !== null}>
+                    <Trash2 className="h-3 w-3 mr-1" />
+                    {uninstalling === 'aider' ? t('inst.uninstalling') : t('inst.uninstall')}
+                  </Button>
+                )}
+              </div>
+            </CollapsibleCard>
+            )}
+          </div>
+        )}
+
+        {/* Hermes webapp card (compact) */}
+        {instSelected === 'hermes' && (
           <CollapsibleCard
             icon={<Bot className="h-4 w-4 text-primary" />}
             title={t('inst.hermesTitle')}
@@ -2391,8 +2851,10 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
               )}
             </div>
           </CollapsibleCard>
+        )}
 
-          {/* OpenViking — Hermes long-term memory (compact) */}
+        {/* OpenViking — Hermes long-term memory (compact) */}
+        {instSelected === 'openviking' && (
           <CollapsibleCard
             icon={<Brain className="h-4 w-4 text-primary" />}
             title={t('inst.ovTitle')}
@@ -2512,10 +2974,12 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
               </label>
             )}
           </CollapsibleCard>
+        )}
 
-          {/* Hermes VCC — instant context compaction (deterministic, zero extra
-              model calls). Sits under the OpenViking card: same family —
-              Hermes engine upgrades, not model services. */}
+        {/* Hermes VCC — instant context compaction (deterministic, zero extra
+        model calls). Sits under the OpenViking card: same family —
+        Hermes engine upgrades, not model services. */}
+        {instSelected === 'vcc' && (
           <CollapsibleCard
             icon={<Zap className="h-4 w-4 text-primary" />}
             title={t('inst.vccTitle')}
@@ -2627,415 +3091,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
               </div>
             )}
           </CollapsibleCard>
-
-          {/* Hermes profiles — orphan cleanup. Each service card owns a
-              profile; a fresh install wipes the card list without touching
-              the profiles, so this finds + removes the ones left behind. */}
-          <CollapsibleCard
-            icon={<Bot className="h-4 w-4 text-primary" />}
-            title={t('inst.hpTitle')}
-            headerRight={null}
-            className="min-h-[106px]"
-            statusBadges={
-              hpData ? (
-                <span className="flex items-center gap-1.5">
-                  <Badge variant="outline">{hpData.profiles.length} {t('inst.hpProfiles')}</Badge>
-                  {hpData.orphan_count > 0 ? (
-                    <Badge className="bg-amber-500/15 text-amber-600 dark:text-amber-400">
-                      <AlertCircle className="mr-1 h-3 w-3" />
-                      {hpData.orphan_count} {t('inst.hpOrphaned')}
-                    </Badge>
-                  ) : (
-                    <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                      <CheckCircle2 className="mr-1 h-3 w-3" />
-                      {t('inst.hpClean')}
-                    </Badge>
-                  )}
-                </span>
-              ) : (
-                <Badge variant="outline">{t('inst.hpUnscanned')}</Badge>
-              )
-            }
-            expanded={expanded.has('hermesProfiles')}
-            onToggle={() => toggleCard('hermesProfiles')}
-          >
-            <CardDescription>{t('inst.hpDesc')}</CardDescription>
-
-            <div className="flex flex-wrap items-center gap-2 mt-3">
-              <Button onClick={checkProfiles} disabled={hpChecking || hpRemoving !== ''} className="h-7 text-xs">
-                <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${hpChecking ? 'animate-spin' : ''}`} />
-                {t('inst.hpCheck')}
-              </Button>
-              {hpData && hpData.orphan_count > 0 && (
-                <Button
-                  onClick={removeAllOrphans}
-                  disabled={hpRemoving !== ''}
-                  variant="destructive"
-                  className={`h-7 text-xs ${hpConfirm ? 'ring-2 ring-red-500/60' : ''}`}
-                >
-                  <Trash2 className="mr-1.5 h-3.5 w-3.5" />
-                  {hpConfirm ? t('inst.hpConfirm') : `${t('inst.hpRemoveAll')} (${hpData.orphan_count})`}
-                </Button>
-              )}
-            </div>
-
-            {hpData && hpData.profiles.length > 0 && (
-              <p className="mt-3 text-xs text-muted-foreground">
-                {hpData.live_count} {t('inst.hpLive')} · {hpData.orphan_count} {t('inst.hpOrphaned')}
-              </p>
-            )}
-
-            {hpData && hpData.orphan_count > 0 && (
-              <ul className="mt-2 space-y-1">
-                {hpData.profiles.filter((p) => !p.live).map((p) => (
-                  <li key={p.id} className="flex items-center justify-between gap-2 rounded-md border border-amber-500/20 bg-amber-500/5 px-2 py-1.5 text-xs">
-                    <div className="flex min-w-0 flex-1 items-baseline gap-2">
-                      <span className="min-w-0 truncate font-mono">{p.id}</span>
-                      <span className="shrink-0 whitespace-nowrap text-muted-foreground">
-                        {fmtHpSize(p.size)} · {p.sessions} {t('inst.hpSessions')}
-                      </span>
-                    </div>
-                    <Button
-                      onClick={() => removeHermesProfile(p.id)}
-                      disabled={hpRemoving !== ''}
-                      variant="ghost"
-                      className="h-6 w-7 shrink-0 px-0 text-red-400 hover:bg-red-500/10 hover:text-red-500"
-                    >
-                      {hpRemoving === p.id ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </CollapsibleCard>
-
-          {/* ComfyUI card */}
-          <CollapsibleCard
-            icon={<ImageIcon className="h-4 w-4 text-primary" />}
-            title={t('inst.comfyuiTitle')}
-            headerRight={
-            <div className="flex items-center gap-2">
-              <div className="flex flex-col items-end gap-1">
-                <InstallerLogsButton kind="comfyui" label="ComfyUI" t={t} />
-                {lastLogTimes['comfyui'] && (
-                  <span className="text-[10px] leading-none text-muted-foreground">
-                    {lastLogLabel(lastLogTimes['comfyui']?.action)} {new Date(lastLogTimes['comfyui'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
-                  </span>
-                )}
-              </div>
-              {siteLink('https://github.com/comfyanonymous/ComfyUI')}
-            </div>
-          }
-            statusBadges={
-              comfyui?.installed ? (
-                <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                  <CheckCircle2 className="mr-1 h-3 w-3" />
-                  {t('inst.installed')} {comfyui.version}
-                </Badge>
-              ) : (
-                <Badge variant="outline">{t('inst.notInstalled')}</Badge>
-              )
-            }
-            expanded={expanded.has('comfyui')}
-            onToggle={() => toggleCard('comfyui')}
-          >
-            <CardDescription>{t('inst.comfyuiDesc')}</CardDescription>
-            <div className="flex flex-wrap items-center gap-2">
-              {comfyui?.installed_at && (
-                <Badge variant="outline">installed {new Date(comfyui.installed_at).toLocaleDateString()}</Badge>
-              )}
-              {comfyui?.detail && (
-                <span className="text-xs text-muted-foreground font-mono truncate">{comfyui.detail}</span>
-              )}
-            </div>
-            <div className="space-y-2">
-              <label className="text-xs font-medium text-muted-foreground">{t('inst.comfyuiDirLabel')}</label>
-              <input
-                value={comfyDir}
-                onChange={(e) => setComfyDir(e.target.value)}
-                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-mono"
-                placeholder="~/ComfyUI-plain"
-              />
-            </div>
-
-            <div className="flex items-center gap-2 flex-wrap">
-              <Button onClick={() => startInstall('comfyui')} disabled={installing !== null || uninstalling !== null || updating !== null}>
-                <Download className="h-3 w-3 mr-1" />
-                {installing === 'comfyui' ? t('inst.installing') : t('inst.install')}
-              </Button>
-              {comfyui?.installed && (
-                <Button variant="outline" onClick={() => startUpdate('comfyui')} disabled={updating !== null || installing !== null || uninstalling !== null}>
-                  <RefreshCw className={`h-3 w-3 mr-1 ${updating === 'comfyui' ? 'animate-spin' : ''}`} />
-                  {updating === 'comfyui' ? t('inst.updating') : t('inst.update')}
-                </Button>
-              )}
-              {comfyui?.installed && (
-                <Button variant="destructive" onClick={() => startUninstall('comfyui')} disabled={uninstalling !== null || installing !== null || updating !== null}>
-                  <Trash2 className="h-3 w-3 mr-1" />
-                  {uninstalling === 'comfyui' ? t('inst.uninstalling') : t('inst.uninstall')}
-                </Button>
-              )}
-              {comfyui?.installed && (
-                <span className="text-xs text-muted-foreground font-mono truncate">{comfyui.dir}</span>
-              )}
-            </div>
-            {comfyui?.installed && (
-              <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={removeCheckout}
-                  onChange={(e) => setRemoveCheckout(e.target.checked)}
-                  className="h-3 w-3 rounded border-input"
-                />
-                {t('inst.comfyuiRemoveCheckout')}
-              </label>
-            )}
-          </CollapsibleCard>
-
-          {/* GuideLLM — benchmark engine (powers the Benchmark buttons on service cards) */}
-          <CollapsibleCard
-            icon={<Gauge className="h-4 w-4 text-primary" />}
-            title={t('inst.glTitle')}
-            headerRight={
-            <div className="flex items-center gap-2">
-              <div className="flex flex-col items-end gap-1">
-                <InstallerLogsButton kind="guidellm" label="GuidLLM" t={t} />
-                {lastLogTimes['guidellm'] && (
-                  <span className="text-[10px] leading-none text-muted-foreground">
-                    {lastLogLabel(lastLogTimes['guidellm']?.action)} {new Date(lastLogTimes['guidellm'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
-                  </span>
-                )}
-              </div>
-              {siteLink('https://github.com/vllm-project/guidellm')}
-            </div>
-          }
-            statusBadges={
-              gl?.installed ? (
-                <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                  <CheckCircle2 className="mr-1 h-3 w-3" />
-                  {t('inst.installed')} {gl.version}
-                </Badge>
-              ) : (
-                <Badge variant="outline">{t('inst.notInstalled')}</Badge>
-              )
-            }
-            expanded={expanded.has('guidellm')}
-            onToggle={() => toggleCard('guidellm')}
-          >
-            <CardDescription>{t('inst.glDesc')}</CardDescription>
-            <div className="flex items-center gap-2 flex-wrap">
-              <Button onClick={() => startInstall('guidellm')} disabled={installing !== null || uninstalling !== null || updating !== null}>
-                <Download className="h-3 w-3 mr-1" />
-                {installing === 'guidellm' ? t('inst.installing') : gl?.installed ? t('inst.update') : t('inst.install')}
-              </Button>
-              {gl?.installed && (
-                <Button variant="destructive" onClick={() => startUninstall('guidellm')} disabled={uninstalling !== null || installing !== null || updating !== null}>
-                  <Trash2 className="h-3 w-3 mr-1" />
-                  {uninstalling === 'guidellm' ? t('inst.uninstalling') : t('inst.uninstall')}
-                </Button>
-              )}
-              {gl?.installed && (
-                <span className="text-xs text-muted-foreground font-mono truncate">{gl.venv}</span>
-              )}
-            </div>
-            <p className="text-xs text-muted-foreground">{t('inst.glHint')}</p>
-          </CollapsibleCard>
-
-          {/* Model tools: client-side tooling for the models (future model tools live under this header) — hidden for now, see SHOW_MODEL_TOOLS */}
-          {SHOW_MODEL_TOOLS && (
-          <div className="pt-2">
-            <div className="mb-3 flex flex-wrap items-baseline gap-x-2">
-              <h3 className="text-xs font-display font-semibold text-muted-foreground uppercase tracking-wide">{t('inst.toolsHeader')}</h3>
-              <span className="text-[11px] text-muted-foreground/70">{t('inst.toolsHeaderNote')}</span>
-            </div>
-            <CollapsibleCard
-              icon={<Bot className="h-4 w-4 text-primary" />}
-              title={t('inst.qwenToolsTitle')}
-              headerRight={
-            <div className="flex items-center gap-2">
-              <div className="flex flex-col items-end gap-1">
-                <InstallerLogsButton kind="qwen" label="Qwen tools" t={t} />
-                {lastLogTimes['qwen'] && (
-                  <span className="text-[10px] leading-none text-muted-foreground">
-                    {lastLogLabel(lastLogTimes['qwen']?.action)} {new Date(lastLogTimes['qwen'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
-                  </span>
-                )}
-              </div>
-              {siteLink('https://github.com/QwenLM/Qwen-Agent')}
-            </div>
-          }
-              statusBadges={
-                <span className="flex items-center gap-1.5">
-                  <Badge variant="outline" className="border-amber-500/30 bg-amber-500/15 text-amber-600 dark:text-amber-400">{t('inst.experimental')}</Badge>
-                  {qwenToolsStatus?.installed ? (
-                    <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                      <CheckCircle2 className="mr-1 h-3 w-3" />
-                      {t('inst.installed')}
-                    </Badge>
-                  ) : (
-                    <Badge variant="outline">{t('inst.notInstalled')}</Badge>
-                  )}
-                </span>
-              }
-              expanded={expanded.has('qwen')}
-              onToggle={() => toggleCard('qwen')}
-            >
-              <CardDescription>{t('inst.qwenToolsDesc')}</CardDescription>
-              {connectBlock('qwen', !!qwenToolsStatus?.installed, qwenToolsStatus?.connected_to ?? null)}
-              <div className="flex flex-wrap items-center gap-2">
-                {qwenToolsStatus?.agent && (
-                  <Badge className="bg-sky-500/15 text-sky-600 dark:text-sky-400">
-                    <CheckCircle2 className="mr-1 h-3 w-3" />
-                    {t('inst.qwenAgentBadge')}{qwenToolsStatus.version ? ` ${qwenToolsStatus.version}` : ''}
-                  </Badge>
-                )}
-                {qwenToolsStatus?.code && (
-                  <Badge className="bg-sky-500/15 text-sky-600 dark:text-sky-400">
-                    <CheckCircle2 className="mr-1 h-3 w-3" />
-                    {t('inst.qwenCodeBadge')}
-                  </Badge>
-                )}
-                {qwenToolsStatus?.installed_at && (
-                  <Badge variant="outline">installed {new Date(qwenToolsStatus.installed_at).toLocaleDateString()}</Badge>
-                )}
-              </div>
-              <div className="space-y-2">
-                <label className="text-xs font-medium text-muted-foreground">{t('inst.venvLabel')}</label>
-                <input
-                  value={qwenVenv}
-                  onChange={(e) => setQwenVenv(e.target.value)}
-                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-mono"
-                  placeholder="~/qwen-tools-venv"
-                />
-              </div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <Button onClick={() => startInstall('qwen')} disabled={installing !== null || uninstalling !== null || updating !== null}>
-                  <Download className="h-3 w-3 mr-1" />
-                  {installing === 'qwen' ? t('inst.installing') : t('inst.install')}
-                </Button>
-                {qwenToolsStatus?.installed && (
-                  <Button variant="outline" onClick={() => startUpdate('qwen')} disabled={updating !== null || installing !== null || uninstalling !== null}>
-                    <RefreshCw className={`h-3 w-3 mr-1 ${updating === 'qwen' ? 'animate-spin' : ''}`} />
-                    {updating === 'qwen' ? t('inst.updating') : t('inst.update')}
-                  </Button>
-                )}
-                {qwenToolsStatus?.installed && (
-                  <Button variant="destructive" onClick={() => startUninstall('qwen')} disabled={uninstalling !== null || installing !== null || updating !== null}>
-                    <Trash2 className="h-3 w-3 mr-1" />
-                    {uninstalling === 'qwen' ? t('inst.uninstalling') : t('inst.uninstall')}
-                  </Button>
-                )}
-              </div>
-            </CollapsibleCard>
-            <CollapsibleCard
-              icon={<Bot className="h-4 w-4 text-primary" />}
-              title={t('inst.codexTitle')}
-              headerRight={
-            <div className="flex items-center gap-2">
-              <div className="flex flex-col items-end gap-1">
-                <InstallerLogsButton kind="codex" label="Codex" t={t} />
-                {lastLogTimes['codex'] && (
-                  <span className="text-[10px] leading-none text-muted-foreground">
-                    {lastLogLabel(lastLogTimes['codex']?.action)} {new Date(lastLogTimes['codex'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
-                  </span>
-                )}
-              </div>
-              {siteLink('https://github.com/openai/codex')}
-            </div>
-          }
-              statusBadges={
-                <span className="flex items-center gap-1.5">
-                  <Badge variant="outline" className="border-amber-500/30 bg-amber-500/15 text-amber-600 dark:text-amber-400">{t('inst.experimental')}</Badge>
-                  {codexStatus?.installed ? (
-                    <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                      <CheckCircle2 className="mr-1 h-3 w-3" />
-                      {t('inst.installed')}{codexStatus.version ? ` ${codexStatus.version}` : ''}
-                    </Badge>
-                  ) : (
-                    <Badge variant="outline">{t('inst.notInstalled')}</Badge>
-                  )}
-                </span>
-              }
-              expanded={expanded.has('codex')}
-              onToggle={() => toggleCard('codex')}
-            >
-              <CardDescription>{t('inst.codexDesc')}</CardDescription>
-              {connectBlock('codex', !!codexStatus?.installed, codexStatus?.connected_to ?? null)}
-              <div className="flex items-center gap-2 flex-wrap">
-                <Button onClick={() => startInstall('codex')} disabled={installing !== null || uninstalling !== null || updating !== null}>
-                  <Download className="h-3 w-3 mr-1" />
-                  {installing === 'codex' ? t('inst.installing') : t('inst.install')}
-                </Button>
-                {codexStatus?.installed && (
-                  <Button variant="outline" onClick={() => startUpdate('codex')} disabled={updating !== null || installing !== null || uninstalling !== null}>
-                    <RefreshCw className={`h-3 w-3 mr-1 ${updating === 'codex' ? 'animate-spin' : ''}`} />
-                    {updating === 'codex' ? t('inst.updating') : t('inst.update')}
-                  </Button>
-                )}
-                {codexStatus?.installed && (
-                  <Button variant="destructive" onClick={() => startUninstall('codex')} disabled={uninstalling !== null || installing !== null || updating !== null}>
-                    <Trash2 className="h-3 w-3 mr-1" />
-                    {uninstalling === 'codex' ? t('inst.uninstalling') : t('inst.uninstall')}
-                  </Button>
-                )}
-              </div>
-            </CollapsibleCard>
-            <CollapsibleCard
-              icon={<Sparkles className="h-4 w-4 text-primary" />}
-              title={t('inst.aiderTitle')}
-              headerRight={
-            <div className="flex items-center gap-2">
-              <div className="flex flex-col items-end gap-1">
-                <InstallerLogsButton kind="aider" label="Aider" t={t} />
-                {lastLogTimes['aider'] && (
-                  <span className="text-[10px] leading-none text-muted-foreground">
-                    {lastLogLabel(lastLogTimes['aider']?.action)} {new Date(lastLogTimes['aider'].ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
-                  </span>
-                )}
-              </div>
-              {siteLink('https://github.com/Aider-AI/aider')}
-            </div>
-          }
-              statusBadges={
-                <span className="flex items-center gap-1.5">
-                  <Badge variant="outline" className="border-amber-500/30 bg-amber-500/15 text-amber-600 dark:text-amber-400">{t('inst.experimental')}</Badge>
-                  {aiderStatus?.installed ? (
-                    <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                      <CheckCircle2 className="mr-1 h-3 w-3" />
-                      {t('inst.installed')}{aiderStatus.version ? ` ${aiderStatus.version}` : ''}
-                    </Badge>
-                  ) : (
-                    <Badge variant="outline">{t('inst.notInstalled')}</Badge>
-                  )}
-                </span>
-              }
-              expanded={expanded.has('aider')}
-              onToggle={() => toggleCard('aider')}
-            >
-              <CardDescription>{t('inst.aiderDesc')}</CardDescription>
-              {connectBlock('aider', !!aiderStatus?.installed, aiderStatus?.connected_to ?? null)}
-              <div className="flex items-center gap-2 flex-wrap">
-                <Button onClick={() => startInstall('aider')} disabled={installing !== null || uninstalling !== null || updating !== null}>
-                  <Download className="h-3 w-3 mr-1" />
-                  {installing === 'aider' ? t('inst.installing') : t('inst.install')}
-                </Button>
-                {aiderStatus?.installed && (
-                  <Button variant="outline" onClick={() => startUpdate('aider')} disabled={updating !== null || installing !== null || uninstalling !== null}>
-                    <RefreshCw className={`h-3 w-3 mr-1 ${updating === 'aider' ? 'animate-spin' : ''}`} />
-                    {updating === 'aider' ? t('inst.updating') : t('inst.update')}
-                  </Button>
-                )}
-                {aiderStatus?.installed && (
-                  <Button variant="destructive" onClick={() => startUninstall('aider')} disabled={uninstalling !== null || installing !== null || updating !== null}>
-                    <Trash2 className="h-3 w-3 mr-1" />
-                    {uninstalling === 'aider' ? t('inst.uninstalling') : t('inst.uninstall')}
-                  </Button>
-                )}
-              </div>
-            </CollapsibleCard>
-          </div>
-          )}
-        </div>
+        )}
       </div>
 
       {/* Live install log */}

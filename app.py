@@ -3926,13 +3926,35 @@ def get_service_power(service_key):
         if running:
             uptime = status.get('uptime_seconds')
             # Service restarted since the last sample (uptime shorter than the
-            # recorded session) -> start a fresh session.
+            # recorded session) -> bank that session's active time, then start
+            # a fresh session.
             if state and uptime is not None and uptime < now - state.get('session_start_ts', now):
+                # Carry the cumulative total forward: banked_secs is the
+                # service's lifetime active time across all past sessions.
+                carried_banked = state.get('banked_secs', 0.0) + state.get('live_secs', 0.0)
                 state = None
-            if not state:
-                state = {'wh': 0.0, 'last_ts': now, 'session_start_ts': now}
             else:
-                state['wh'] += watts * max(0.0, now - state['last_ts']) / 3600.0
+                carried_banked = 0.0
+            if not state:
+                state = {'wh': 0.0, 'last_ts': now, 'session_start_ts': now,
+                         'live_secs': 0.0, 'banked_secs': carried_banked}
+            else:
+                gap = max(0.0, now - state['last_ts'])
+                state['wh'] += watts * gap / 3600.0
+                # WORK time for this session: the same gap integration as Wh,
+                # but charged only when the service was actually generating —
+                # requests in flight at this sample or the previous one, or
+                # tokens completed in between (_note_work, from the 5 s
+                # poller). Idle running time adds nothing, so the totals
+                # "in use" figure means working time, not uptime (the service
+                # card's Uptime counter still shows plain uptime).
+                worked = (state.get('last_running', 0) or state.get('last_delta', 0)
+                          or state.get('prev_running', 0))
+                if worked:
+                    state['live_secs'] = state.get('live_secs', 0.0) + gap
+                state['prev_running'] = state.get('last_running', 0)
+                state['last_running'] = 0
+                state['last_delta'] = 0
                 state['last_ts'] = now
             _save_power_state({**_load_power_state(), service_key: state})
         result_state = state
@@ -3946,6 +3968,10 @@ def get_service_power(service_key):
         'watt_hours': (result_state or {}).get('wh', 0.0),
         'session_start_ts': (result_state or {}).get('session_start_ts'),
         'uptime_seconds': status.get('uptime_seconds'),
+        # This session's work-gated generation time (the totals card's
+        # "Generation time", per-service): seconds the engine was actually
+        # generating since the session started, not plain uptime.
+        'gen_secs': (result_state or {}).get('live_secs', 0.0),
     }
 
 @app.route('/api/service/<service_key>/power')
@@ -4085,8 +4111,11 @@ def _accumulate_tokens(service_key, prompt_tokens, generation_tokens):
     """Fold the delta of a vLLM-style engine's cumulative token counters
     (prompt_tokens_total / generation_tokens_total) into the persistent
     totals. Counters reset to 0 when the engine (re)starts, so a negative
-    delta means a restart: re-baseline, count nothing, never subtract."""
+    delta means a restart: re-baseline, count nothing, never subtract.
+    Returns the delta that was folded in (0 on first sample / restart) —
+    the work timer uses it to know the engine actually finished work."""
     global TOTALS_DIRTY
+    delta = 0
     with TOTALS_LOCK:
         state = _load_totals()
         base = state['baselines'].get(service_key)
@@ -4100,11 +4129,13 @@ def _accumulate_tokens(service_key, prompt_tokens, generation_tokens):
             if d_in < 0 or d_out < 0:
                 state['baselines'][service_key] = new_base  # engine restarted
             else:
+                delta = d_in + d_out
                 state['totals']['input'] += d_in
                 state['totals']['output'] += d_out
                 state['baselines'][service_key] = new_base
         TOTALS_DIRTY = True
         _totals_maybe_flush()
+    return delta
 
 def _accumulate_energy(service_key, watts):
     """Integrate watts x time into the persistent energy total. Same
@@ -4123,6 +4154,26 @@ def _accumulate_energy(service_key, watts):
         state['baselines'][service_key] = {**base, 'watts_ts': now}
         TOTALS_DIRTY = True
         _totals_maybe_flush()
+
+def _active_work_seconds():
+    """Total WORK seconds across services from the power ledger — banked
+    (completed sessions) plus the live session for services that still exist
+    (orphaned states from deleted cards would otherwise count their last
+    live_secs forever — a small stale value). MUST NOT be called with
+    POWER_LOCK held."""
+    total = 0.0
+    try:
+        with POWER_LOCK:
+            power_all = _load_power_state()
+        for key, st in (power_all or {}).items():
+            if not isinstance(st, dict):
+                continue
+            total += float(st.get('banked_secs') or 0.0)
+            if key in SERVICES and (st.get('live_secs') or 0.0) > 0:
+                total += float(st['live_secs'])
+    except Exception:
+        pass
+    return total
 
 @app.route('/api/totals')
 def get_totals():
@@ -4146,6 +4197,17 @@ def get_totals():
     # we have so far", and the true averages take over after that.
     day_span = max(days, 1.0)
     week_span = max(days / 7.0, 1.0 / 7.0)
+    month_span = max(days / 30.0, 1.0 / 30.0)
+    # Work time: how long the services were actually generating (requests in
+    # flight or tokens completing), from the power ledger's work-gated
+    # session timer. The active-day/week averages divide by THIS, not
+    # wall-clock or plain uptime: idle nights and idle-running models must
+    # not dilute the per-day throughput. Fresh installs floor at one day,
+    # exactly like the wall-clock averages.
+    active_seconds = _active_work_seconds()
+    active_day_span = max(active_seconds / 86400.0, 1.0)
+    active_week_span = max(active_seconds / (7 * 86400.0), 1.0 / 7.0)
+    active_month_span = max(active_seconds / (30 * 86400.0), 1.0 / 30.0)
     tot = state.get('totals', {}) or {}
     cu = state.get('comfyui') or {}
     input_tokens = int(tot.get('input', 0))
@@ -4184,6 +4246,17 @@ def get_totals():
         'avg_output_per_day': round(output_tokens / day_span) if install_ts else 0,
         'avg_input_per_week': round(input_tokens / week_span) if install_ts else 0,
         'avg_output_per_week': round(output_tokens / week_span) if install_ts else 0,
+        'avg_input_per_month': round(input_tokens / month_span) if install_ts else 0,
+        'avg_output_per_month': round(output_tokens / month_span) if install_ts else 0,
+        # Time-in-use based averages: same totals, divided by the time the
+        # services were actually running instead of wall-clock since install.
+        'active_seconds': round(active_seconds),
+        'avg_input_per_active_day': round(input_tokens / active_day_span),
+        'avg_output_per_active_day': round(output_tokens / active_day_span),
+        'avg_input_per_active_week': round(input_tokens / active_week_span),
+        'avg_output_per_active_week': round(output_tokens / active_week_span),
+        'avg_input_per_active_month': round(input_tokens / active_month_span),
+        'avg_output_per_active_month': round(output_tokens / active_month_span),
         'days': round(days, 3),
         'services_tracked': sorted(state.get('baselines', {}).keys()),
         'last_updated': state.get('last_updated'),
@@ -4196,7 +4269,8 @@ def reset_totals():
     date from now, so the per-day/per-week averages count from a clean slate.
     The per-service baselines are deliberately kept — they are diffing
     plumbing, and keeping them means nothing generated between the reset and
-    the next poll is lost."""
+    the next poll is lost. Work time (the work-gated session timer in the
+    power ledger) IS a totals-card stat, so it is zeroed too."""
     global TOTALS_DIRTY
     with TOTALS_LOCK:
         state = _load_totals()
@@ -4206,7 +4280,8 @@ def reset_totals():
         old = state.get('totals', {}) or {}
         cu = state['comfyui']
         ci, cv, ca = int(cu.get('images', 0)), int(cu.get('videos', 0)), int(cu.get('audio', 0))
-        if int(old.get('input', 0)) or int(old.get('output', 0)) or float(old.get('wh', 0.0)) > 0 or ci or cv or ca:
+        aw = _active_work_seconds()
+        if int(old.get('input', 0)) or int(old.get('output', 0)) or float(old.get('wh', 0.0)) > 0 or ci or cv or ca or aw > 0:
             state.setdefault('archives', []).append({
                 'start': state.get('install_date'),
                 'end': datetime.now().isoformat(timespec='seconds'),
@@ -4214,6 +4289,7 @@ def reset_totals():
                 'output': int(old.get('output', 0)),
                 'wh': round(float(old.get('wh', 0.0)), 2),
                 'ci': ci, 'cv': cv, 'ca': ca,
+                'aw': round(aw),
             })
         state['totals'] = {'input': 0, 'output': 0, 'wh': 0.0}
         # ComfyUI media counters: zero them, but KEEP the seen set — the
@@ -4223,6 +4299,19 @@ def reset_totals():
         # and the next poll.
         cu['images'] = cu['videos'] = cu['audio'] = 0
         state['install_date'] = datetime.now().isoformat(timespec='seconds')
+        # Work time: zero the work-gated session timer in the power ledger
+        # (banked + live). Sessions keep counting fresh from now; the
+        # power card's per-service session Wh is untouched — that one is
+        # about the current session's power, not a cumulative stat.
+        with POWER_LOCK:
+            power_all = _load_power_state()
+            for st in power_all.values():
+                if isinstance(st, dict):
+                    st['banked_secs'] = 0.0
+                    st['live_secs'] = 0.0
+                    st['prev_running'] = 0
+            if power_all:
+                _save_power_state(power_all)
         # Mark dirty so the flush below actually writes (the accumulators
         # are the only other thing that sets it).
         TOTALS_DIRTY = True
@@ -4399,27 +4488,76 @@ def _comfyui_track_history():
             TOTALS_DIRTY = True
             _totals_maybe_flush()
 
+def _note_work(key, running, delta):
+    """Record this sample's WORK signal for a running service: whether
+    requests were in flight at sample time and/or tokens completed since the
+    previous sample. get_service_power charges the session's work time using
+    the current and previous signals — so the interval is billed as work if
+    the engine was busy at either end of it or finished something inside it.
+    Idle running time (model loaded, no requests) never counts. Creates the
+    session state if the first sample arrives before get_service_power did."""
+    now = time.time()
+    with POWER_LOCK:
+        all_state = _load_power_state()
+        st = all_state.get(key)
+        if not st:
+            st = {'wh': 0.0, 'last_ts': now, 'session_start_ts': now,
+                  'live_secs': 0.0, 'banked_secs': 0.0}
+            all_state[key] = st
+        st['last_running'] = 1 if running else 0
+        st['last_delta'] = 1 if delta else 0
+        _save_power_state(all_state)
+
+def _bank_stopped_session(key):
+    """Bank the live session's time-in-use for a service that is no longer
+    running. get_service_power only integrates while a service is up, so a
+    stopped service's final live_secs sits unbaked until the 5-s poller sees
+    it down and calls this; once banked, live_secs is 0 and the call is a
+    no-op until the service runs again. The caller already knows the status
+    (no extra process probe here)."""
+    with POWER_LOCK:
+        all_state = _load_power_state()
+        st = all_state.get(key)
+        if not st or st.get('live_secs', 0.0) <= 0.0:
+            return
+        st['banked_secs'] = st.get('banked_secs', 0.0) + st['live_secs']
+        st['live_secs'] = 0.0
+        _save_power_state(all_state)
+
 def _totals_poll_once():
-    """Sample every running vLLM-style service once: bank token deltas into
-    the ledger and integrate energy (same path the power card uses).
-    Also diffs ComfyUI's history for new image/video/audio generations.
+    """Sample every running service once: bank token deltas into the ledger,
+    note the work signal (requests in flight / tokens completed), integrate
+    energy and work time (same path the power card uses). Also diffs
+    ComfyUI's history for new image/video/audio generations.
     Returns the number of services sampled."""
     n = 0
     for key, service in list(SERVICES.items()):
         try:
             loader_key = service.get('loader') or 'vllm'
-            if loader_key not in ('vllm', 'paiton', 'radiance'):
-                continue
             status = check_service_status(key)
             if not status or status.get('status') != 'running':
+                _bank_stopped_session(key)
                 continue
-            payload, err = _vllm_metrics_payload(key, auth_key=service.get('api_key'))
-            if err or payload is None:
-                continue
-            _accumulate_tokens(key, int(payload.get('prompt_tokens') or 0),
-                               int(payload.get('generation_tokens') or 0))
-            get_service_power(key)  # integrates energy, calls _accumulate_energy
-            n += 1
+            if loader_key in ('vllm', 'paiton', 'radiance'):
+                payload, err = _vllm_metrics_payload(key, auth_key=service.get('api_key'))
+                if err or payload is None:
+                    continue
+                p_tokens = int(payload.get('prompt_tokens') or 0)
+                g_tokens = int(payload.get('generation_tokens') or 0)
+                t_delta = _accumulate_tokens(key, p_tokens, g_tokens)
+                get_service_power(key)  # integrates energy, calls _accumulate_energy
+                _note_work(key, int(payload.get('requests_running') or 0), t_delta > 0)
+                n += 1
+            elif loader_key == 'llama_cpp':
+                # No cumulative counters, but the log-tail parse knows which
+                # slots are busy right now — the work signal for the timer.
+                try:
+                    lm = _llama_cpp_metrics(service) or {}
+                    _note_work(key, int(lm.get('requests_running') or 0), False)
+                except Exception:
+                    _note_work(key, 0, False)
+                get_service_power(key)  # background energy + work integration
+                n += 1
         except Exception:
             continue
     try:

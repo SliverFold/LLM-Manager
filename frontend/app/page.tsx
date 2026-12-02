@@ -12,7 +12,6 @@ import { LanguageToggle } from '@/components/dashboard/language-toggle';
 import { ThemeToggle } from '@/components/dashboard/theme-toggle';
 import { UpdaterButton } from '@/components/dashboard/updater-button';
 import { InstallerSection } from '@/components/dashboard/installer-section';
-import { ModelMapCard } from '@/components/dashboard/model-map-card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
 import { Toaster } from '@/components/ui/sonner';
@@ -219,64 +218,69 @@ export default function DashboardPage() {
                 <Skeleton className="h-64 rounded-xl" />
                 <Skeleton className="h-64 rounded-xl" />
               </div>
-            ) : services && selectedService ? (
+            ) : (
               <>
                 {/* Dropdown to select the service */}
-                <div className="flex items-center gap-3 mb-2">
-                  <label className="text-sm font-medium text-muted-foreground">{t('page.serviceLabel')}</label>
-                  <div className="relative">
-                    <select
-                      value={effectiveKey}
-                      onChange={(e) => setSelectedKey(e.target.value)}
-                      className="flex h-10 w-72 rounded-md border border-input bg-background px-3 py-2 pr-8 text-sm font-medium appearance-none cursor-pointer"
-                    >
-                      {serviceKeys.map((key) => (
-                        <option key={key} value={key}>
-                          {/* Running services get a ● + state word (native
-                              options can't be colored, so text carries it).
-                              Stopped ones stay plain — the marker IS the
-                              signal; no per-option suffix for the common case. */}
-                          {services[key].status === 'running'
-                            ? `● ${services[key].name} — ${t('sd.running')}`
-                            : services[key].name}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="h-4 w-4 absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+                {services && selectedService ? (
+                  <div className="flex items-center gap-3 mb-2">
+                    <label className="text-sm font-medium text-muted-foreground">{t('page.serviceLabel')}</label>
+                    <div className="relative">
+                      <select
+                        value={effectiveKey}
+                        onChange={(e) => setSelectedKey(e.target.value)}
+                        className="flex h-10 w-72 rounded-md border border-input bg-background px-3 py-2 pr-8 text-sm font-medium appearance-none cursor-pointer"
+                      >
+                        {serviceKeys.map((key) => (
+                          <option key={key} value={key}>
+                            {/* Running services get a ● + state word (native
+                                options can't be colored, so text carries it).
+                                Stopped ones stay plain — the marker IS the
+                                signal; no per-option suffix for the common case. */}
+                            {services[key].status === 'running'
+                              ? `● ${services[key].name} — ${t('sd.running')}`
+                              : services[key].name}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="h-4 w-4 absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+                    </div>
                   </div>
-                </div>
+                ) : null}
 
-                {/* Layout: (ServiceDetail + ComfyUI) left, (TotalsCard + ThroughputChart + GettingStarted) right */}
+                {/* Layout: (ServiceDetail + ComfyUI Start + installer pickers) left, (TotalsCard + ThroughputChart) right */}
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 items-start">
                   <div className="flex flex-col gap-3">
-                    <ServiceDetail
-                      serviceKey={effectiveKey}
-                      service={selectedService}
-                      availableGpus={gpus || []}
-                      onViewLogs={handleViewLogs}
-                      onRemoved={handleServiceRemoved}
-                    />
+                    {services && selectedService ? (
+                      <ServiceDetail
+                        serviceKey={effectiveKey}
+                        service={selectedService}
+                        availableGpus={gpus || []}
+                        onViewLogs={handleViewLogs}
+                        onRemoved={handleServiceRemoved}
+                      />
+                    ) : null}
                     <ComfyUIStats onViewLogs={handleViewComfyuiLogs} />
+                    <InstallerSection activeServiceKey={effectiveKey} />
                   </div>
                   <div className="flex flex-col gap-3">
+                    {services && selectedService ? (
+                      <>
                     <TotalsCard />
-                    <ThroughputChart
-                      serviceKey={effectiveKey}
-                      isRunning={selectedService.status === 'running'}
-                    />
+                      <ThroughputChart
+                        serviceKey={effectiveKey}
+                        isRunning={selectedService.status === 'running'}
+                      />
+                      </>
+                    ) : (
+                      <div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">
+                        {t('page.noServices')}
+                      </div>
+                    )}
                   </div>
                 </div>
               </>
-            ) : services && serviceKeys.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">
-                {t('page.noServices')}
-              </div>
-            ) : null}
+            )}
           </section>
-
-          <InstallerSection activeServiceKey={effectiveKey} />
-
-          <ModelMapCard />
         </div>
       </main>
 
