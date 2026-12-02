@@ -6428,6 +6428,27 @@ def get_installer_logs():
         return jsonify({'success': False, 'message': 'Unknown job id'}), 404
     return jsonify({'success': True, 'logs': txt, 'status': job['status'], 'job': job['kind']})
 
+
+@app.route('/api/installer/logs/<kind>')
+def get_installer_logs_for_kind(kind):
+    """Persistent install/update/uninstall logs for one installer card.
+
+    Lists the most recent log files for the kind (newest first, running jobs
+    flagged) and — with ?file=<name> — returns that file's tail (last 200 KB)
+    for the dialog to display.
+    """
+    if not re.fullmatch(r'[a-z0-9]+', kind or ''):
+        return jsonify({'success': False, 'message': 'bad kind'}), 400
+    entries = installer.list_installer_logs(kind)
+    out = {'success': True, 'entries': entries}
+    fname = request.args.get('file') or ''
+    if fname:
+        log, ok = installer.read_installer_log(kind, fname)
+        if not ok:
+            return jsonify({'success': False, 'message': 'log not found'}), 404
+        out['log'] = log
+    return jsonify(out)
+
 @app.route('/api/installer/gateway/restart', methods=['POST'])
 def restart_hermes_gateway():
     """Restart the Hermes gateway (loads the webapp after install).

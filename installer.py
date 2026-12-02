@@ -2686,3 +2686,95 @@ def tail_job_log(job_id, lines=200):
         _, txt = _run(['tail', '-n', str(lines), str(lf)], timeout=5)
         return txt, job
     return '', job
+
+
+# Log-file name patterns per installer kind. Install/update/uninstall jobs are
+# written as {op}_{kind}_{ts}.log; Paiton/Strata/Radiance use their own names
+# (plus a model-download variant). The Logs button on each card lists the most
+# recent of these so users can review the last install/update/uninstall.
+_INSTALLER_LOG_PATTERNS = {
+    'paiton': r'^paiton(?:_(download))?_(\d+)\.log$',
+    'strata': r'^strata(?:_(download))?_(\d+)\.log$',
+    'radiance': r'^radiance(?:_(dl))?_(\d+)\.log$',
+}
+
+
+def _installer_log_pattern(kind):
+    return _INSTALLER_LOG_PATTERNS.get(kind, rf'^(install|update|uninstall)_{kind}_(\d+)\.log$')
+
+
+def list_installer_logs(kind, limit=10):
+    """Most recent install/update/uninstall logs for an installer kind.
+
+    Returns a list of {file, action, mtime, size, running} dicts, newest first.
+    A job currently running in memory (if any) is prepended with running=True
+    — its log file is being written live, so polling shows progress.
+    """
+    rx = re.compile(_installer_log_pattern(kind))
+    entries = []
+    if LOG_DIR.exists():
+        for f in LOG_DIR.iterdir():
+            if not f.is_file():
+                continue
+            m = rx.match(f.name)
+            if not m:
+                continue
+            try:
+                st = f.stat()
+            except OSError:
+                continue
+            op = m.group(1) or 'install'
+            entries.append({
+                'file': f.name,
+                'action': 'download' if op in ('download', 'dl') else op,
+                'mtime': st.st_mtime,
+                'size': st.st_size,
+                'running': False,
+            })
+    entries.sort(key=lambda e: e['mtime'], reverse=True)
+    entries = entries[:limit]
+    # Prepend a running in-memory job for this kind (same log file, live).
+    with JOBS_LOCK:
+        for job in JOBS.values():
+            if job.get('kind') != kind or job.get('status') != 'running':
+                continue
+            lf = Path(job.get('log_file') or '')
+            if not lf.exists():
+                continue
+            st = lf.stat()
+            entries.insert(0, {
+                'file': lf.name,
+                'action': 'download' if 'download' in job['kind'] or 'dl' in job['kind'] else job['kind'].split('-')[0],
+                'mtime': st.st_mtime,
+                'size': st.st_size,
+                'running': True,
+                'job_id': job.get('job_id') or '',
+            })
+            break
+    return entries
+
+
+def read_installer_log(kind, filename, max_bytes=200_000):
+    """Read the tail of one installer log file (bounded). Returns (text, ok).
+
+    filename must be a bare name matching the kind's log pattern — the file is
+    always resolved inside LOG_DIR (no path traversal).
+    """
+    if not re.fullmatch(r'[\w.-]+\.log', filename or ''):
+        return '', False
+    rx = re.compile(_installer_log_pattern(kind))
+    if not rx.match(filename):
+        return '', False
+    lf = LOG_DIR / filename
+    if not lf.is_file():
+        return '', False
+    try:
+        size = lf.stat().st_size
+        with open(lf, 'rb') as fh:
+            if size > max_bytes:
+                fh.seek(size - max_bytes)
+                fh.readline()  # drop the partial first line
+            data = fh.read()
+        return data.decode('utf-8', errors='replace'), True
+    except OSError:
+        return '', False

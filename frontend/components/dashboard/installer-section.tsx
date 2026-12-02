@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { toast } from 'sonner';
 import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
-import { Cpu, Bot, Download, RefreshCw, ExternalLink, CheckCircle2, AlertCircle, Trash2, XCircle, Image as ImageIcon, Sparkles, Brain, ChevronDown, Search, Zap, Gauge, Terminal, Boxes } from 'lucide-react';
+import { Cpu, Bot, Download, RefreshCw, ExternalLink, CheckCircle2, AlertCircle, Trash2, XCircle, Image as ImageIcon, Sparkles, Brain, ChevronDown, Search, Zap, Gauge, Terminal, Boxes, FileText, Copy } from 'lucide-react';
 
 interface InstallerStatus {
   system: {
@@ -236,6 +236,127 @@ function ModelPicker({ entries, value, onChange, width = 'w-[420px] max-w-full',
         </div>
       )}
     </div>
+  );
+}
+
+// Per-card "Logs" button: opens a dialog listing the last install/update/
+// uninstall log files for that installer (from the backend's persistent log
+// dir), with a live tail for a job still running. Refreshes every 3 s.
+function InstallerLogsButton({ kind, label, t }: {
+  kind: string; label: string;
+  t: (k: string, v?: Record<string, string | number>) => string
+}) {
+  const [open, setOpen] = useState(false);
+  const [entries, setEntries] = useState<{ file: string; action: string; mtime: number; size: number; running: boolean }[] | null>(null);
+  const [selFile, setSelFile] = useState('');
+  const [log, setLog] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch(getApiUrl(`/api/installer/logs/${kind}`));
+      const d: { success: boolean; entries?: { file: string; action: string; mtime: number; size: number; running: boolean }[] } = await res.json();
+      if (!d?.success) return;
+      setEntries(d.entries ?? null);
+      setSelFile((cur) => cur || d.entries?.find((e) => e.running)?.file || d.entries?.[0]?.file || '');
+    } catch { /* backend down */ }
+  }, [kind]);
+
+  const loadFile = useCallback(async (file: string) => {
+    if (!file) return;
+    try {
+      const res = await fetch(getApiUrl(`/api/installer/logs/${kind}?file=${encodeURIComponent(file)}`));
+      const d: { success: boolean; log?: string } = await res.json();
+      if (d?.success) setLog(d.log || '');
+    } catch { /* backend down */ }
+  }, [kind]);
+
+  useEffect(() => {
+    if (!open) return;
+    setLoading(true);
+    load().finally(() => setLoading(false));
+    const iv = setInterval(() => { load(); loadFile(selFile); }, 3000);
+    return () => clearInterval(iv);
+  }, [open, load, selFile]);
+
+  useEffect(() => { if (selFile) loadFile(selFile); }, [selFile, loadFile]);
+
+  // Keep the tail pinned to the bottom while the selected log grows.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [log]);
+
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(log); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* clipboard blocked */ }
+  };
+
+  const hasRunning = !!entries?.some((e) => e.running);
+  return (
+    <>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={(e) => { e.stopPropagation(); setOpen(true); }}
+        className="h-7 gap-1 text-xs"
+        title={`${label} — ${t('inst.logsTitle')}`}
+      >
+        <FileText className="h-3 w-3" />
+        {t('inst.logs')}
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-w-4xl max-h-[80vh] bg-background/95 backdrop-blur-xl border-border shadow-2xl">
+          <DialogHeader>
+            <DialogTitle className="font-display flex items-center gap-2">
+              <FileText className="h-4 w-4 text-primary" />
+              {label} — {t('inst.logsTitle')}
+            </DialogTitle>
+          </DialogHeader>
+          {!entries ? (
+            <p className="text-sm text-muted-foreground">{t('inst.logWaiting')}</p>
+          ) : entries.length === 0 ? (
+            <p className="text-sm text-muted-foreground">{t('inst.logsEmpty')}</p>
+          ) : (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {entries.map((e) => (
+                  <button key={e.file} type="button" onClick={() => setSelFile(e.file)}
+                    className={`rounded-full px-2.5 py-0.5 text-xs transition-colors ${selFile === e.file ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:bg-muted/70'}`}>
+                    {e.running && <span className="mr-1.5 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />}
+                    {e.action} · {new Date(e.mtime * 1000).toLocaleString()}
+                  </button>
+                ))}
+                <div className="ml-auto flex items-center gap-1">
+                  <Button variant="outline" size="sm" className="h-7 text-xs"
+                    onClick={() => { setLoading(true); Promise.all([load(), loadFile(selFile)]).finally(() => setLoading(false)); }}>
+                    <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
+                  </Button>
+                  <Button variant="outline" size="sm" className="h-7 gap-1 text-xs" onClick={copy} disabled={!log}>
+                    <Copy className="h-3 w-3" />
+                    {copied ? t('inst.copied') : t('inst.copy')}
+                  </Button>
+                </div>
+              </div>
+              {selFile ? (
+                <div ref={scrollRef} className="bg-black/50 rounded-lg p-4 max-h-[55vh] overflow-y-auto border border-border/50 custom-scrollbar">
+                  <pre className="text-xs font-mono text-foreground whitespace-pre-wrap">{log || t('inst.logWaiting')}</pre>
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">{t('inst.logsEmpty')}</p>
+              )}
+              {hasRunning && (
+                <p className="flex items-center gap-1.5 text-xs text-emerald-500/90">
+                  <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+                  {t('inst.running')} — {t('inst.logWaiting')}
+                </p>
+              )}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
 
@@ -1288,7 +1409,12 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
         <CollapsibleCard
           icon={<Cpu className="h-4 w-4 text-primary" />}
           title="vLLM"
-          headerRight={siteLink('https://github.com/vllm-project/vllm')}
+          headerRight={
+          <>
+            {siteLink('https://github.com/vllm-project/vllm')}
+            <InstallerLogsButton kind="vllm" label="vLLM" t={t} />
+          </>
+}
           statusBadges={
             vllm?.installed ? (
               <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
@@ -1417,7 +1543,12 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
         <CollapsibleCard
           icon={<Brain className="h-4 w-4 text-primary" />}
           title={t('inst.paitonTitle')}
-          headerRight={siteLink('https://github.com/Eliovp-BV/paiton-vllm-plugin')}
+          headerRight={
+          <>
+            {siteLink('https://github.com/Eliovp-BV/paiton-vllm-plugin')}
+            <InstallerLogsButton kind="paiton" label="Paiton" t={t} />
+          </>
+}
           statusBadges={
             <>
               {paitonDocker?.installed ? (
@@ -1639,7 +1770,12 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
         <CollapsibleCard
           icon={<Zap className="h-4 w-4 text-primary" />}
           title={t('inst.radianceTitle')}
-          headerRight={siteLink('https://codeberg.org/StillDeadcode/radiance')}
+          headerRight={
+          <>
+            {siteLink('https://codeberg.org/StillDeadcode/radiance')}
+            <InstallerLogsButton kind="radiance" label="Radiance" t={t} />
+          </>
+}
           statusBadges={
             <>
               {radiance?.installed ? (
@@ -1741,7 +1877,12 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
       <CollapsibleCard
           icon={<Sparkles className="h-4 w-4 text-primary" />}
           title={t('inst.lmsTitle')}
-          headerRight={siteLink('https://lmstudio.ai')}
+          headerRight={
+          <>
+            {siteLink('https://lmstudio.ai')}
+            <InstallerLogsButton kind="lmstudio" label="LM Studio" t={t} />
+          </>
+}
           statusBadges={
             lms?.installed ? (
               <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
@@ -1803,7 +1944,12 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
         <CollapsibleCard
           icon={<Terminal className="h-4 w-4 text-primary" />}
           title={t('inst.llamacppTitle')}
-          headerRight={siteLink('https://github.com/ggml-org/llama.cpp')}
+          headerRight={
+          <>
+            {siteLink('https://github.com/ggml-org/llama.cpp')}
+            <InstallerLogsButton kind="llamacpp" label="llama.cpp" t={t} />
+          </>
+}
           statusBadges={
             llamacpp?.installed ? (
               <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
@@ -1853,7 +1999,12 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
         <CollapsibleCard
           icon={<Boxes className="h-4 w-4 text-primary" />}
           title={t('inst.ollamaTitle')}
-          headerRight={siteLink('https://ollama.com')}
+          headerRight={
+          <>
+            {siteLink('https://ollama.com')}
+            <InstallerLogsButton kind="ollama" label="Ollama" t={t} />
+          </>
+}
           statusBadges={
             ollama?.installed ? (
               <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
@@ -1903,7 +2054,12 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
         <CollapsibleCard
           icon={<Sparkles className="h-4 w-4 text-primary" />}
           title={t('inst.strataTitle')}
-          headerRight={siteLink('https://github.com/niko1221/strata')}
+          headerRight={
+          <>
+            {siteLink('https://github.com/niko1221/strata')}
+            <InstallerLogsButton kind="strata" label="Strata" t={t} />
+          </>
+}
           statusBadges={
             <>
               <Badge className="bg-amber-500/15 text-amber-600 dark:text-amber-400" title={t('experimental.strata')}>
@@ -2076,7 +2232,12 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           <CollapsibleCard
             icon={<Bot className="h-4 w-4 text-primary" />}
             title={t('inst.hermesTitle')}
-            headerRight={siteLink('https://hermes-agent.nousresearch.com')}
+            headerRight={
+            <>
+              {siteLink('https://hermes-agent.nousresearch.com')}
+              <InstallerLogsButton kind="hermes" label="Hermes" t={t} />
+            </>
+}
             statusBadges={
               hermes?.installed ? (
                 <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
@@ -2142,7 +2303,12 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           <CollapsibleCard
             icon={<Brain className="h-4 w-4 text-primary" />}
             title={t('inst.ovTitle')}
-            headerRight={siteLink('https://github.com/volcengine/OpenViking')}
+            headerRight={
+            <>
+              {siteLink('https://github.com/volcengine/OpenViking')}
+              <InstallerLogsButton kind="openviking" label="OpenViking" t={t} />
+            </>
+}
             statusBadges={
               ov?.installed ? (
                 <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
@@ -2253,7 +2419,12 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           <CollapsibleCard
             icon={<Zap className="h-4 w-4 text-primary" />}
             title={t('inst.vccTitle')}
-            headerRight={siteLink('https://github.com/danbiocchi/hermes-vcc-engine')}
+            headerRight={
+            <>
+              {siteLink('https://github.com/danbiocchi/hermes-vcc-engine')}
+              <InstallerLogsButton kind="vcc" label="VCC" t={t} />
+            </>
+}
             statusBadges={
               vcc?.installed ? (
                 <span className="flex items-center gap-1.5">
@@ -2434,7 +2605,12 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           <CollapsibleCard
             icon={<ImageIcon className="h-4 w-4 text-primary" />}
             title={t('inst.comfyuiTitle')}
-            headerRight={siteLink('https://github.com/comfyanonymous/ComfyUI')}
+            headerRight={
+            <>
+              {siteLink('https://github.com/comfyanonymous/ComfyUI')}
+              <InstallerLogsButton kind="comfyui" label="ComfyUI" t={t} />
+            </>
+}
             statusBadges={
               comfyui?.installed ? (
                 <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
@@ -2505,7 +2681,12 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           <CollapsibleCard
             icon={<Gauge className="h-4 w-4 text-primary" />}
             title={t('inst.glTitle')}
-            headerRight={siteLink('https://github.com/vllm-project/guidellm')}
+            headerRight={
+            <>
+              {siteLink('https://github.com/vllm-project/guidellm')}
+              <InstallerLogsButton kind="guidellm" label="GuidLLM" t={t} />
+            </>
+}
             statusBadges={
               gl?.installed ? (
                 <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
@@ -2547,7 +2728,12 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             <CollapsibleCard
               icon={<Bot className="h-4 w-4 text-primary" />}
               title={t('inst.qwenToolsTitle')}
-              headerRight={siteLink('https://github.com/QwenLM/Qwen-Agent')}
+              headerRight={
+              <>
+                {siteLink('https://github.com/QwenLM/Qwen-Agent')}
+                <InstallerLogsButton kind="qwen" label="Qwen tools" t={t} />
+              </>
+}
               statusBadges={
                 <span className="flex items-center gap-1.5">
                   <Badge variant="outline" className="border-amber-500/30 bg-amber-500/15 text-amber-600 dark:text-amber-400">{t('inst.experimental')}</Badge>
@@ -2614,7 +2800,12 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             <CollapsibleCard
               icon={<Bot className="h-4 w-4 text-primary" />}
               title={t('inst.codexTitle')}
-              headerRight={siteLink('https://github.com/openai/codex')}
+              headerRight={
+              <>
+                {siteLink('https://github.com/openai/codex')}
+                <InstallerLogsButton kind="codex" label="Codex" t={t} />
+              </>
+}
               statusBadges={
                 <span className="flex items-center gap-1.5">
                   <Badge variant="outline" className="border-amber-500/30 bg-amber-500/15 text-amber-600 dark:text-amber-400">{t('inst.experimental')}</Badge>
@@ -2655,7 +2846,12 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             <CollapsibleCard
               icon={<Sparkles className="h-4 w-4 text-primary" />}
               title={t('inst.aiderTitle')}
-              headerRight={siteLink('https://github.com/Aider-AI/aider')}
+              headerRight={
+              <>
+                {siteLink('https://github.com/Aider-AI/aider')}
+                <InstallerLogsButton kind="aider" label="Aider" t={t} />
+              </>
+}
               statusBadges={
                 <span className="flex items-center gap-1.5">
                   <Badge variant="outline" className="border-amber-500/30 bg-amber-500/15 text-amber-600 dark:text-amber-400">{t('inst.experimental')}</Badge>
