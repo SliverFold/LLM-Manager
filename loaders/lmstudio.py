@@ -348,10 +348,11 @@ echo "LM Studio server starting on port {port}"
 set -euo pipefail
 # Stop the server (unloads any loaded models with it).
 lms server stop 2>/dev/null || true
-# Kill the llama-server backend process (serves the model on a random port).
-# This is separate from the LM Studio server and is NOT killed by `lms server stop`.
-# Match the model path to avoid killing other llama-server processes (e.g. small brain).
-LLAMA_PIDS=$(pgrep -f "llama-server.*\\.lmstudio/models" 2>/dev/null || true)
+# Kill this model's llama-server backend process (serves on a random port).
+# This is separate from the LM Studio server and is NOT killed by
+# `lms server stop`. Anchored to the model filename so stopping one card
+# can't kill another card's backend (they share one server on :45987).
+LLAMA_PIDS=$(pgrep -f "llama-server.*\\.lmstudio/models.*{(full_filename or model or '').replace('.', '\\\\.')}\"" 2>/dev/null || true)
 if [ -n "$LLAMA_PIDS" ]; then
     echo "$LLAMA_PIDS" | xargs kill 2>/dev/null || true
 fi
@@ -374,7 +375,15 @@ echo "LM Studio stopped (server + daemon + backend)"
             'name': f'LM Studio ({full_filename or identifier or model or ""}) (port {port})',
             'start_script': start_path,
             'stop_script': stop_path,
-            'process_pattern': f'llama-server.*{full_filename}' if full_filename else (f'llama-server.*{model}' if model else 'llama-server'),
+            # Anchored to LM Studio's own models tree: the backend llama-server
+            # runs from ~/.lmstudio/models, while a manager llama.cpp card may
+            # run a same-named file from the user's GGUF dir — basename-only
+            # patterns made the two card types cross-match in status checks.
+            'process_pattern': (
+                f'llama-server.*\\.lmstudio/models.*{full_filename.replace(".", r"\.")}'
+                if full_filename
+                else f'llama-server.*\\.lmstudio/models'
+            ),
             'log_file': log_file,
             'loader': self.key,
             'generated': True,

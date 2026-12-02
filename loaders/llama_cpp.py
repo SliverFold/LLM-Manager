@@ -55,6 +55,11 @@ class LlamaCppLoader(Loader):
                 f"GGUF dirs (Settings → GGUF directories) and no file by that "
                 f"name exists; re-pick the model on this service card")
         model_base = os.path.basename(model_path)
+        # Anchor status/pkill patterns to the FULL model path, not the basename:
+        # the LM Studio backend llama-server serves same-named files from
+        # ~/.lmstudio/models, so basename matching made the two card types
+        # cross-match (false "running" status, and cross-kills on stop).
+        model_path_re = model_path.replace('.', r'\.')
         hip = ','.join(map(str, gpus))
         # Vendor-aware GPU env: HIP on AMD, CUDA on NVIDIA (llama.cpp honors
         # whichever matches its build).
@@ -71,8 +76,18 @@ class LlamaCppLoader(Loader):
         _bin = which('llama-server')
         if _bin:
             _libdir = os.path.normpath(os.path.join(os.path.dirname(os.path.realpath(_bin)), '..', 'lib'))
-            if os.path.isdir(_libdir):
-                lib_export = f'export LD_LIBRARY_PATH="{_libdir}:${{LD_LIBRARY_PATH:-}}"\n'
+            _libdirs = [_libdir] if os.path.isdir(_libdir) else []
+            # The system hip-runtime (CachyOS v3/znver4 build 10.1-2.1) SIGSEGVs
+            # inside hipMemcpyAsync during weight upload on RDNA4 (upstream CLR
+            # alignment bug: ROCm/rocm-systems#11256, fix #16099; tracked as
+            # CachyOS/CachyOS-PKGBUILDS#2143). A generic x86-64 build of the same
+            # sources works; if one was extracted to ~/rocm-hip-generic/lib,
+            # prefer it over /opt/rocm's runtime.
+            _hipdir = os.path.expanduser('~/rocm-hip-generic/lib')
+            if os.path.isfile(os.path.join(_hipdir, 'libamdhip64.so.7')):
+                _libdirs.insert(0, _hipdir)
+            if _libdirs:
+                lib_export = f'export LD_LIBRARY_PATH="{":".join(_libdirs)}:$\u007bLD_LIBRARY_PATH:-}}"\n'
 
         if which('llama-server'):
             start = f"""#!/usr/bin/env bash
@@ -115,7 +130,7 @@ echo "llama-server {model_base} starting on port {port} (log: {log_file})"
 """
         stop = f"""#!/usr/bin/env bash
 set -euo pipefail
-pkill -f "^llama-server.*{model_base.replace('.', '\\\\.')}" 2>/dev/null || true
+pkill -f "^llama-server -m {model_path_re}" 2>/dev/null || true
 docker rm -f mgr_{key} 2>/dev/null || true
 echo "llama-server {key} stopped"
 """
@@ -124,7 +139,7 @@ echo "llama-server {key} stopped"
             'name': f'{model_base} (llama.cpp)',
             'start_script': start_path,
             'stop_script': stop_path,
-            'process_pattern': f'llama-server.*{model_base}',
+            'process_pattern': f'llama-server -m {model_path_re}',
             'log_file': log_file,
             'loader': self.key,
             'generated': True,

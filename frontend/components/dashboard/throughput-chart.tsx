@@ -19,7 +19,7 @@ interface PowerData {
   success?: boolean;
   running?: boolean;
   gpus?: number[];
-  per_gpu?: { index: number; name: string; watts: number }[];
+  per_gpu?: { index: number; name: string; watts: number; shared?: boolean; share?: number }[];
   watts?: number;
   watt_hours?: number;
   session_start_ts?: number | null;
@@ -49,8 +49,10 @@ const MAX_POINTS = 60; // ~2 minutes at 2s polling
 // Loaders that serve the vLLM-style metrics payload (live/avg tok/s, prefill,
 // TTFT, cache hits): vLLM directly, LM Studio (shaped like it), Paiton
 // (OpenAI-compatible API), and Radiance (vLLM-style /metrics behind bearer
-// auth) — all via _vllm_metrics_payload in app.py.
-const VLLM_COMPATIBLE = new Set(['vllm', 'lmstudio', 'paiton', 'radiance']);
+// auth) — all via _vllm_metrics_payload in app.py — plus llama.cpp, whose
+// per-request timing lines the backend parses from the service log (TTFT /
+// cache rows show — for it).
+const VLLM_COMPATIBLE = new Set(['vllm', 'lmstudio', 'paiton', 'radiance', 'llama_cpp']);
 
 export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps) {
   const { t } = useLang();
@@ -377,6 +379,7 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
                 <span key={g.index}>
                   {i > 0 && <span className="text-muted-foreground"> + </span>}
                   GPU{g.index} {g.watts.toFixed(0)}W
+                  {g.shared && <span className="text-muted-foreground"> (1/{g.share})</span>}
                 </span>
               ))}
               <span className="text-muted-foreground"> = </span>

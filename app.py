@@ -3253,14 +3253,126 @@ def _lmstudio_metrics(service):
     return out
 
 
+# llama-server's per-request timing lines (written to the service log by the
+# manager's start script). Live progress while a request is in flight, final
+# per-request rates when it completes:
+_LLAMA_RE_SLOT = re.compile(r': id\s*(\d+) \|')
+_LLAMA_RE_LAUNCH = re.compile(r'launch_slot_: id\s*(\d+)')
+_LLAMA_RE_RELEASE = re.compile(r'release: id\s*(\d+)')
+_LLAMA_RE_PROMPT_PROG = re.compile(
+    r'prompt processing, n_tokens =\s*\d+, progress =\s*[\d.]+, t =\s*[\d.]+ s / ([\d.]+) tokens per second')
+_LLAMA_RE_DECODE = re.compile(
+    r'n_gen =\s*\d+, tg =\s*[\d.]+ t/s, tg_3s =\s*([\d.]+) t/s')
+_LLAMA_RE_PROMPT_EVAL = re.compile(
+    r'prompt eval time =\s*[\d.]+ ms /\s+\d+ tokens \(.*?([\d.]+) tokens per second\)')
+_LLAMA_RE_EVAL = re.compile(
+    r'(?<!prompt )eval time =\s*[\d.]+ ms /\s+\d+ tokens \(.*?([\d.]+) tokens per second\)')
+
+
+def _llama_line_ts(ln):
+    """llama.cpp log-clock seconds — the prefix is M.SS.mmm.uuu, or None."""
+    m = re.match(r'(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?\s', ln)
+    return int(m.group(1)) * 60 + int(m.group(2)) if m else None
+
+
 def _llama_cpp_metrics(service):
-    """llama.cpp live stats: the service runs a single model; report its name (no token throughput)."""
+    """llama.cpp live stats — parsed from the service log's per-request timing
+    lines (llama-server logs live progress while a request is in flight and the
+    final rates when it completes):
+      prompt processing, … t = T s / R tokens per second   live prefill rate
+      n_gen = G, tg = R t/s, tg_3s = R t/s                 live decode rate
+      prompt eval time = … (… R tokens per second)         completed prefill
+      eval time = … (… R tokens per second)                completed decode
+      launch_slot_: id S | … processing task   /   release: id S
+    Same shape as the LM Studio collector: 'Live' is the in-flight rate while a
+    slot is busy (the last completed request's rate when no progress line has
+    arrived yet), 0 when idle; averages span the recent requests in the log
+    tail. Read-only — the log is the manager's own start-script redirect, so
+    this needs no extra flags and no restart to enable."""
     out = {'loader': 'llama_cpp', 'loaded_models': []}
     name = service.get('name', '')
     model = name.replace(' (llama.cpp)', '').strip()
     if model:
         out['loaded_models'].append({'name': model})
-    out['detail'] = 'llama.cpp exposes no token throughput; VRAM is shown in the card'
+
+    lines = []
+    log_file = service.get('log_file')
+    if log_file:
+        try:
+            with open(log_file, 'rb') as f:
+                f.seek(0, os.SEEK_END)
+                f.seek(max(0, f.tell() - 256 * 1024))
+                lines = f.read().decode('utf-8', 'replace').splitlines()
+        except OSError:
+            lines = []
+    lines = lines[-500:]
+
+    busy = set()        # slots with a launch and no release in the window
+    slot_last = {}      # slot id -> last seen log-clock seconds
+    slot_dec = {}       # slot id -> latest live decode rate (tg_3s)
+    slot_pref = {}      # slot id -> latest live prefill rate
+    gen_rates, prompt_rates = [], []
+    now = 0
+    for ln in lines:
+        ts = _llama_line_ts(ln)
+        if ts is not None:
+            now = ts
+        m = _LLAMA_RE_LAUNCH.search(ln)
+        if m:
+            busy.add(m.group(1))
+            if ts is not None:
+                slot_last[m.group(1)] = ts
+            continue
+        m = _LLAMA_RE_RELEASE.search(ln)
+        if m:
+            busy.discard(m.group(1))
+            slot_dec.pop(m.group(1), None)
+            slot_pref.pop(m.group(1), None)
+            continue
+        m = _LLAMA_RE_SLOT.search(ln)
+        sid = m.group(1) if m else None
+        if sid is not None and ts is not None:
+            slot_last[sid] = ts
+        m = _LLAMA_RE_PROMPT_PROG.search(ln)
+        if m:
+            if sid is not None:
+                slot_pref[sid] = float(m.group(1))
+            continue
+        m = _LLAMA_RE_DECODE.search(ln)
+        if m:
+            if sid is not None:
+                slot_dec[sid] = float(m.group(1))
+            continue
+        m = _LLAMA_RE_PROMPT_EVAL.search(ln)
+        if m:
+            prompt_rates.append(float(m.group(1)))
+            continue
+        m = _LLAMA_RE_EVAL.search(ln)
+        if m:
+            gen_rates.append(float(m.group(1)))
+
+    # A slot stuck in 'busy' (e.g. the server died mid-request) only counts as
+    # generating while its last log line is recent on the server clock.
+    if now:
+        busy = {s for s in busy if slot_last.get(s, now) >= now - 120}
+    generating = bool(busy)
+
+    out['requests_running'] = len(busy)
+    out['requests_waiting'] = 0
+    if generating:
+        dec = max((slot_dec.get(s, 0.0) for s in busy), default=0.0)
+        pref = max((slot_pref.get(s, 0.0) for s in busy), default=0.0)
+        fallback = gen_rates[-1] if gen_rates else 0.0
+        out['live_tokens_per_sec'] = round(dec if dec > 0 else fallback, 1)
+        out['live_prefill'] = round(pref, 1)
+    else:
+        out['live_tokens_per_sec'] = 0.0
+        out['live_prefill'] = 0.0
+    if gen_rates:
+        out['avg_tokens_per_sec'] = round(sum(gen_rates) / len(gen_rates), 1)
+        out['total_requests'] = len(gen_rates)
+    if prompt_rates:
+        out['prefill_avg'] = round(sum(prompt_rates) / len(prompt_rates), 1)
     return out
 
 
@@ -3528,7 +3640,7 @@ def get_service_metrics(service_key):
     """Unified live stats for any service — dispatches on the service's loader.
 
     vllm/paiton/radiance -> rich throughput; ollama/lmstudio -> loaded models +
-    VRAM; llama_cpp -> model name.
+    VRAM; llama_cpp -> throughput from its service log (per-request timing).
     """
     if service_key not in SERVICES:
         return jsonify({'success': False, 'message': 'Service not found'}), 404
@@ -3562,7 +3674,10 @@ def get_service_metrics(service_key):
 
 # ---------------------------------------------------------------------------
 # Per-service power / energy accounting (watt-hours for the current session)
-# Watts = sum of the live power draw of the service's GPUs (up to 4 cards).
+# Watts = sum of the live power draw of the service's GPUs (up to 4 cards),
+# split N ways on a card shared with N-1 other RUNNING manager services —
+# the whole card's draw belongs to them together, not to each one, so two
+# models on one card must not report the card's watts twice.
 # Watt-hours are integrated on every poll: the gap since the last sample is
 # counted at the current draw (an estimate, so a closed dashboard or a backend
 # restart doesn't lose time). The session resets when the service restarts
@@ -3571,6 +3686,46 @@ def get_service_metrics(service_key):
 import threading
 POWER_STATE_FILE = Path(__file__).parent / 'config' / 'power_usage.json'
 POWER_LOCK = threading.Lock()
+
+# Running manager services per card, for splitting shared-card power.
+# Recomputed at most every 30s: start/stop is rare compared to the 2s poll,
+# so the lag is invisible (a just-started service counts its card whole for
+# up to 30s, then the split kicks in — bounded and self-correcting).
+_CARD_SHARES = {'ts': 0.0, 'shares': {}}
+
+def _card_share_counts(max_age=30.0):
+    """{card: number of distinct running manager services using it}.
+
+    Deduped by PID: two service cards can share one process_pattern (e.g. the
+    llama.cpp and LM Studio IQ3 cards both match 'llama-server ... IQ3_XXS'),
+    and one physical process must count once, not once per card claiming it.
+    """
+    now = time.time()
+    if now - _CARD_SHARES['ts'] > max_age:
+        shares = {}
+        seen_pids = set()
+        for key, service in SERVICES.items():
+            if not service:
+                continue
+            try:
+                sgpus = {int(g) for g in (service.get('default_params') or {}).get('gpus') or []}
+            except (TypeError, ValueError):
+                continue
+            if not sgpus:
+                continue
+            st = check_service_status(key) or {}
+            if st.get('status') != 'running':
+                continue
+            pid = st.get('pid')
+            if pid:
+                if pid in seen_pids:
+                    continue
+                seen_pids.add(pid)
+            for g in sgpus:
+                shares[g] = shares.get(g, 0) + 1
+        _CARD_SHARES['ts'] = now
+        _CARD_SHARES['shares'] = shares
+    return _CARD_SHARES['shares']
 
 def _load_power_state():
     if POWER_STATE_FILE.exists():
@@ -3600,13 +3755,21 @@ def get_service_power(service_key):
     running = status.get('status') == 'running'
     now = time.time()
     gpu_info = get_gpu_info()
+    shares = _card_share_counts()
     per_gpu = []
     for g in gpu_info:
         if g['index'] in gpus:
+            # A card shared with N running manager services counts its draw
+            # N ways, not once per service (that double-counted power,
+            # session Wh and the persistent energy total).
+            n = max(1, shares.get(g['index'], 1))
+            draw = 0.0 if not running else g.get('power_draw', 0)
             per_gpu.append({
                 'index': g['index'],
                 'name': g['name'],
-                'watts': 0.0 if not running else g.get('power_draw', 0),
+                'watts': draw / n,
+                'shared': n > 1,
+                'share': n,
             })
     watts = sum(p['watts'] for p in per_gpu)
     with POWER_LOCK:
