@@ -1533,6 +1533,63 @@ def _port_in_use(port):
         s.close()
 
 
+def _port_holder_pids(port):
+    """PIDs currently LISTENing on the port (psutil; empty on error)."""
+    pids = set()
+    try:
+        for c in psutil.net_connections(kind='tcp'):
+            if c.laddr and c.laddr.port == port and c.status == psutil.CONN_LISTEN:
+                if c.pid:
+                    pids.add(c.pid)
+    except Exception:
+        pass
+    return pids
+
+
+def _clear_stale_native_process(service, port):
+    """Clear this service's own orphaned native process if it holds the port.
+
+    A native (non-docker) service's stop script sends SIGTERM and returns as
+    soon as the signal is delivered — a heavy model (e.g. a 21GB llama.cpp load
+    killed mid-stream) can take tens of seconds to actually release its port.
+    A Stop->Start in that window hits the _port_in_use 409 even though the
+    holder is this service's own dying process. Only SIGKILLs THIS service's
+    pattern-matching holder; a foreign holder still 409s. Returns True when the
+    port is (now) free, False when something else still holds it.
+    """
+    pattern = service.get('process_pattern')
+    if not pattern:
+        return False
+    pids = _port_holder_pids(port)
+    if not pids:
+        return True  # port is free after all (TOCTOU)
+    own = []
+    for pid in pids:
+        try:
+            proc = psutil.Process(pid)
+            cmdline = ' '.join(proc.cmdline()) or proc.name()
+        except Exception:
+            continue
+        try:
+            if re.search(pattern, cmdline):
+                own.append(proc)
+        except re.error:
+            if pattern in cmdline:
+                own.append(proc)
+    if not own:
+        return False  # held by something else — keep the 409
+    for proc in own:
+        try:
+            proc.kill()  # it outlived the stop's SIGTERM — force it
+        except Exception:
+            pass
+    for _ in range(20):  # wait up to ~20s for the port to release
+        if not _port_in_use(port):
+            return True
+        time.sleep(1)
+    return not _port_in_use(port)
+
+
 def _clear_stale_container(service, port):
     """Clear this service's own stale/exiting docker container if it exists,
     and wait for the port to be released.
@@ -1557,12 +1614,15 @@ def _clear_stale_container(service, port):
     if r.returncode != 0 or not (r.stdout or '').strip():
         return False  # no such container — the port is held by something else
     # Our own container exists (running/exiting/created) — force-clear it.
+    # Budgets are generous on purpose: tearing down a 20GB+ container can keep
+    # the docker daemon busy well past 30s, and a tight wait is exactly what
+    # turned this path into a spurious 409 during a Stop->Start.
     try:
         subprocess.run(['docker', 'rm', '-f', container],
-                       capture_output=True, timeout=30)
+                       capture_output=True, timeout=60)
     except Exception:
         pass
-    for _ in range(20):  # wait up to ~20s for the port to release
+    for _ in range(45):  # wait up to ~45s for the port to release
         if not _port_in_use(port):
             return True
         time.sleep(1)
@@ -1598,11 +1658,17 @@ def start_service(service_key):
         return jsonify({'success': False, 'message': 'Port out of range (1024-65535)'}), 400
     # The Start button sends no overrides — the service starts exactly as the
     # card saved it. A still-exiting instance of this same service may hold the
-    # saved port (docker stop takes up to 60s) — clear the stale container and
-    # wait for the port. Fail loudly only when something ELSE occupies it:
-    # then the fix is a free port, i.e. recreate the card.
-    if _port_in_use(port) and not _clear_stale_container(service, port):
-        return jsonify({'success': False, 'message': f'Port {port} is already in use — stop whatever holds it or recreate this service on a free port'}), 409
+    # saved port (docker stop takes up to 60s; a SIGTERM'd native model can take
+    # just as long to release its allocations) — clear the service's OWN stale
+    # process/container and wait for the port. Fail loudly only when something
+    # ELSE occupies it: then the fix is a free port, i.e. recreate the card.
+    if _port_in_use(port):
+        if service.get('container_name'):
+            cleared = _clear_stale_container(service, port)
+        else:
+            cleared = _clear_stale_native_process(service, port)
+        if not cleared:
+            return jsonify({'success': False, 'message': f'Port {port} is already in use — stop whatever holds it or recreate this service on a free port'}), 409
 
     tensor_parallel_size = int(data.get('tensorParallelSize', data.get('tensor_parallel_size', default_params.get('tensor_parallel_size', 1))))
     if not (1 <= tensor_parallel_size <= 16):
@@ -1804,12 +1870,15 @@ def stop_service(service_key):
         return jsonify({'success': False, 'message': 'Service is not running'})
 
     try:
-        # Run the stop script
+        # Run the stop script. 90s budget on purpose: docker stop scripts run
+        # `docker stop --time 60` and block until the container actually
+        # exits — the old 30s timeout aborted legitimate long stops and
+        # reported "Stop timed out" while the container was still alive.
         result = subprocess.run(
             ['bash', service['stop_script']],
             capture_output=True,
             text=True,
-            timeout=30
+            timeout=90
         )
 
         if result.returncode == 0:
@@ -1818,6 +1887,27 @@ def stop_service(service_key):
             # power-off can't eat the unflushed part of the 5-minute window
             # (the SIGTERM handler only helps on graceful shutdowns).
             _totals_flush_now(f'service stop: {service_key}')
+            if not service.get('container_name'):
+                # Docker stop scripts block until the container exits — nothing
+                # left to wait for. Native stop scripts just send SIGTERM and
+                # return: a heavy model killed mid-load can keep its process
+                # (and its port) alive for tens of seconds, and an immediate
+                # Stop->Start 409s on it. Wait for the process to actually go,
+                # escalating to SIGKILL if it outlives a short grace period.
+                pattern = service.get('process_pattern')
+                if pattern:
+                    for _ in range(20):
+                        alive = subprocess.run(
+                            ['pgrep', '-f', pattern],
+                            capture_output=True, text=True
+                        ).stdout.strip()
+                        if not alive:
+                            break
+                        subprocess.run(
+                            ['pkill', '-9', '-f', pattern],
+                            capture_output=True, text=True
+                        )
+                        time.sleep(1)
             return jsonify({'success': True, 'message': 'Service stopped', 'output': result.stdout})
         else:
             return jsonify({'success': False, 'message': 'Failed to stop service', 'error': result.stderr})
