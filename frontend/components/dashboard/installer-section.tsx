@@ -1614,23 +1614,10 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           statusBadges={
             <>
               {paitonDocker?.installed ? (
-                paitonDocker.running ? (
-                  <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                    <CheckCircle2 className="mr-1 h-3 w-3" />
-                    {t('inst.installed')} {paitonDocker.version}
-                  </Badge>
-                ) : (
-                  <>
-                    <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                      <CheckCircle2 className="mr-1 h-3 w-3" />
-                      {t('inst.installed')} {paitonDocker.version}
-                    </Badge>
-                    <Badge className="bg-amber-500/15 text-amber-600 dark:text-amber-400">
-                      <AlertCircle className="mr-1 h-3 w-3" />
-                      {t('inst.paitonStopped')}
-                    </Badge>
-                  </>
-                )
+                <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                  <CheckCircle2 className="mr-1 h-3 w-3" />
+                  {t('inst.installed')} {paitonDocker.version}
+                </Badge>
               ) : (
                 <Badge variant="outline">{t('inst.notInstalled')}</Badge>
               )}
