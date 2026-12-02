@@ -202,6 +202,12 @@ function ModelPicker({ entries, value, onChange, width = 'w-[420px] max-w-full',
     else groups.push({ family: f, models: [m] });
   }
   const selected = entries.find((m) => m.key === value);
+  // The marker the closed field carries: "Installed" for the installer group
+  // pickers, a green check for the model pickers whose selected download is
+  // already on disk. Both answer "is it already here?" without opening the
+  // list — previously a model card only showed the check while the list was
+  // open, so a collapsed card looked like nothing had been downloaded.
+  const closedMark = !open && !!(selected?.installed || selected?.downloaded);
   return (
     <div className={`relative ${width} ${disabled ? 'pointer-events-none opacity-50' : ''}`} ref={ref}>
       <Search className="pointer-events-none absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
@@ -210,12 +216,12 @@ function ModelPicker({ entries, value, onChange, width = 'w-[420px] max-w-full',
         onChange={(e) => setQuery(e.target.value)}
         onFocus={() => { setQuery(''); setOpen(true); }}
         placeholder={placeholder}
-        className={`w-full rounded-md border border-border bg-background py-1 pl-8 text-xs focus:outline-none focus:ring-1 focus:ring-primary ${selected?.installed && !open ? 'pr-12' : 'pr-8'}`}
+        className={`w-full rounded-md border border-border bg-background py-1 pl-8 text-xs focus:outline-none focus:ring-1 focus:ring-primary ${closedMark ? 'pr-12' : 'pr-8'}`}
       />
       {/* The closed field carries the marker too (a green check by the
           chevron), so a collapsed group still says the tool is on the machine
           without opening it. The version — if any — is in the list row. */}
-      {selected?.installed && !open && (
+      {closedMark && (
         <CheckCircle2 className="pointer-events-none absolute right-8 top-2.5 h-4 w-4 text-emerald-500" />
       )}
       <ChevronDown className={`pointer-events-none absolute right-2 top-2.5 h-4 w-4 text-muted-foreground transition-transform ${open ? 'rotate-180' : ''}`} />

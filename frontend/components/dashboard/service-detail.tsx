@@ -915,13 +915,15 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   hardware-config.json) — applies on next start. */}
               {availableGpus.length > 0 && (
                 <div className="space-y-1.5 pb-1">
-                  <div className="flex items-center gap-2">
-                    <label className="text-sm font-medium whitespace-nowrap">{t('sd.cardsLabel')}</label>
+                  <div className="space-y-1">
+                    <label className="text-sm font-medium">{t('sd.cardsLabel')}</label>
+                    {/* Full card width at the model selector's size (h-9,
+                        text-sm) — same tier of control as the picker above. */}
                     <select
                       value={cardSelValue}
                       disabled={gpusSaving}
                       onChange={(e) => handleLmCards(e.target.value)}
-                      className="flex h-8 min-w-0 flex-1 rounded-md border border-input bg-transparent px-2 py-1 text-xs"
+                      className="flex h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-2 py-1 text-sm"
                     >
                       {cardSelValue === 'custom' && (
                         <option value="custom" className="bg-background">
@@ -936,17 +938,17 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                         </option>
                       ))}
                     </select>
-                    <span className="text-xs whitespace-nowrap text-muted-foreground">{t('sd.appliesNext')}</span>
+                    <p className="text-xs text-muted-foreground">{t('sd.appliesNext')}</p>
                   </div>
                   {savedGpus.length > 1 && lmVendor === 'nvidia' && (
                     <>
-                      <div className="flex items-center gap-2">
-                        <label className="text-sm font-medium whitespace-nowrap">{t('sd.lmStratLabel')}</label>
+                      <div className="space-y-1">
+                        <label className="text-sm font-medium">{t('sd.lmStratLabel')}</label>
                         <select
                           value={lmStrategy}
                           disabled={gpusSaving}
                           onChange={(e) => handleLmStrategy(e.target.value as LmStrategy)}
-                          className="flex h-8 min-w-0 flex-1 rounded-md border border-input bg-transparent px-2 py-1 text-xs"
+                          className="flex h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-2 py-1 text-sm"
                         >
                           <option value="evenly" className="bg-background">{t('sd.lmStratEven')}</option>
                           <option value="priorityOrder" className="bg-background">{t('sd.lmStratPriority')}</option>
@@ -1117,13 +1119,17 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   only — its launchers run one card per server. llama.cpp:
                   the default layer split pipelines across the selected cards. */}
               {(loaderKey === 'radiance' || loaderKey === 'vllm' || loaderKey === 'paiton' || loaderKey === 'llama_cpp') && availableGpus.length > 0 && (
-                <div className="flex items-center gap-2 pb-1">
-                  <label className="text-sm font-medium whitespace-nowrap">{t('sd.cardsLabel')}</label>
+                <div className="space-y-1 pb-1">
+                  <label className="text-sm font-medium">{t('sd.cardsLabel')}</label>
+                  {/* Full card width at the model selector's size (h-9, text-sm):
+                      the picker above is the widest control on the card, so a
+                      narrower/shorter select here read as a different tier of
+                      control. Label on its own line, note below the field. */}
                   <select
                     value={cardSelValue}
                     disabled={gpusSaving}
                     onChange={(e) => handleRadianceCards(e.target.value)}
-                    className="flex h-8 min-w-0 flex-1 rounded-md border border-input bg-transparent px-2 py-1 text-xs"
+                    className="flex h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-2 py-1 text-sm"
                   >
                     {cardSelValue === 'custom' && (
                       <option value="custom" className="bg-background">
@@ -1142,7 +1148,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                       </option>
                     ))}
                   </select>
-                  <span className="text-xs whitespace-nowrap text-muted-foreground">{t('sd.appliesNext')}</span>
+                  <p className="text-xs text-muted-foreground">{t('sd.appliesNext')}</p>
                 </div>
               )}
               <div className="flex items-center gap-2">

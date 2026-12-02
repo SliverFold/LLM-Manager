@@ -54,7 +54,7 @@
     "containers": [
       {
         "name": "qwen35-9b-bot-brain",
-        "status": "Exited (0) 6 days ago",
+        "status": "Exited (0) 7 days ago",
         "size_gb": 0.36
       },
       {
@@ -74,7 +74,7 @@
       },
       {
         "name": "mgr_vllm_unsloth_qwen3_8_27b_gguf",
-        "status": "Exited (1) 37 hours ago",
+        "status": "Exited (1) 39 hours ago",
         "size_gb": 0.09
       },
       {
@@ -89,12 +89,12 @@
       },
       {
         "name": "radiance_qwen3_8_27b_iq4r_l_iqr_v4",
-        "status": "Up About an hour",
+        "status": "Exited (139) About an hour ago",
         "size_gb": 0.0
       },
       {
         "name": "radiance_qwen3_8_27b_mxfp4",
-        "status": "Exited (1) 9 hours ago",
+        "status": "Exited (1) 11 hours ago",
         "size_gb": 0.0
       }
     ],
@@ -217,10 +217,10 @@
   "memory": {
     "openviking": {
       "path": "/home/j/.openviking",
-      "size_gb": 1.293,
-      "workspace_gb": 0.049,
+      "size_gb": 1.289,
+      "workspace_gb": 0.045,
       "models_gb": 0.063
     }
   },
-  "computed_at": "2026-12-02T10:58:45"
+  "computed_at": "2026-12-02T13:03:39"
 }

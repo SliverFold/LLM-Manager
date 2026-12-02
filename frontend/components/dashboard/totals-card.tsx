@@ -250,8 +250,10 @@ export function TotalsCard() {
           <div className="text-[11px] uppercase tracking-wide text-muted-foreground mt-1">
             {t('tot.total')}
           </div>
+          {/* text-xl, not text-2xl: the number is a readout next to the card
+              title, and at 2xl it dominated the card's first row. */}
           <div
-            className="font-mono text-2xl font-semibold text-foreground mt-0.5"
+            className="font-mono text-xl font-semibold text-foreground mt-0.5"
             title={(data.total_tokens ?? 0).toLocaleString()}
           >
             {fmtTokens(data.total_tokens ?? 0)}
