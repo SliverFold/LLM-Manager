@@ -389,6 +389,11 @@ function InstallerLogsButton({ kind, label, t }: {
 // to return to the model tools later; flip this back to true to bring the
 // section back.
 const SHOW_MODEL_TOOLS = false;
+// Installer groups — a loaded card renders directly under its group's picker
+// row, pushing the other rows below it.
+const BACKEND_KEYS = new Set(['vllm', 'paiton', 'radiance', 'lmstudio', 'llamacpp', 'ollama', 'strata', 'comfyui']);
+const FRONTEND_KEYS = new Set(['hermes', 'openviking', 'vcc']);
+const SYSTEM_KEYS = new Set(['hermesProfiles', 'modelmap', 'guidellm', 'qwen', 'codex', 'aider']);
 
 export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?: string }) {
   const { t } = useLang();
@@ -551,18 +556,16 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   const [logStatus, setLogStatus] = useState('running');
   const [restartingGateway, setRestartingGateway] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
-  // Which installer cards are expanded (collapsed by default for a cleaner look).
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  // The installer card shown in the display area below the pickers.
+  // The installer card shown under the pickers. Cards render FULL — there is
+  // no collapsed state: clicking a card's title row closes it, and picking a
+  // different installer from any picker swaps in that card (open), removing
+  // the one that was there.
   const [instSelected, setInstSelected] = useState<string>('vllm');
-
-  const toggleCard = (key: string) =>
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+  const [cardOpen, setCardOpen] = useState(true);
+  const pickInstaller = (key: string) => {
+    setInstSelected(key);
+    setCardOpen(true);
+  };
 
   // Poll the detection status (venv changes what we check for vLLM).
   useEffect(() => {
@@ -1407,78 +1410,10 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
     </a>
   );
 
-  return (
-    <section>
-      {/* ── Installer pickers (Backend / Frontend / System — model-picker-style
-          search dropdowns). Selecting an option loads that installer card below.
-          The ComfyUI Start card above this column is the width/alignment anchor. ── */}
-      <div className="flex flex-col gap-3">
-        {/* Backend installer picker */}
-        <div className="flex items-center gap-3 rounded-xl border bg-card px-4 py-3 shadow-sm">
-          <Download className="h-5 w-5 shrink-0 text-primary" />
-          <span className="shrink-0 font-display font-bold text-foreground">{t('inst.backendTitle')}</span>
-          <div className="min-w-0 flex-1">
-            <ModelPicker
-              entries={[
-                { key: 'vllm', name: 'vLLM' },
-                { key: 'paiton', name: 'Paiton (AMD GPU)' },
-                { key: 'radiance', name: 'Radiance (AMD multi-GPU)' },
-                { key: 'lmstudio', name: 'LM Studio' },
-                { key: 'llamacpp', name: 'llama.cpp (llama-serve)' },
-                { key: 'ollama', name: 'Ollama' },
-                { key: 'strata', name: 'Strata (local AI engine)' },
-                { key: 'comfyui', name: 'ComfyUI (image/video/audio)' },
-              ]}
-              value={instSelected}
-              onChange={(v) => setInstSelected(v)}
-              width="w-full"
-              placeholder={t('inst.pickInstaller')}
-              showFamilyHeader={false}
-            />
-          </div>
-        </div>
-
-        {/* Frontend installer picker */}
-        <div className="flex items-center gap-3 rounded-xl border bg-card px-4 py-3 shadow-sm">
-          <Bot className="h-5 w-5 shrink-0 text-primary" />
-          <span className="shrink-0 font-display font-bold text-foreground">{t('inst.frontendTitle')}</span>
-          <div className="min-w-0 flex-1">
-            <ModelPicker
-              entries={[
-                { key: 'hermes', name: 'Hermes Agent + Web UI' },
-                { key: 'openviking', name: 'OpenViking' },
-                { key: 'vcc', name: 'Hermes VCC' },
-              ]}
-              value={instSelected}
-              onChange={(v) => setInstSelected(v)}
-              width="w-full"
-              placeholder={t('inst.pickInstaller')}
-              showFamilyHeader={false}
-            />
-          </div>
-        </div>
-
-        {/* System installer picker */}
-        <div className="flex items-center gap-3 rounded-xl border bg-card px-4 py-3 shadow-sm">
-          <Boxes className="h-5 w-5 shrink-0 text-primary" />
-          <span className="shrink-0 font-display font-bold text-foreground">{t('inst.systemTitle')}</span>
-          <div className="min-w-0 flex-1">
-            <ModelPicker
-              entries={[
-                { key: 'hermesProfiles', name: 'Hermes Profiles' },
-                { key: 'modelmap', name: 'Model Map' },
-                { key: 'guidellm', name: 'Benchmarks (GuideLLM)' },
-                ...(SHOW_MODEL_TOOLS ? [{ key: 'qwen', name: 'Qwen tools' }, { key: 'codex', name: 'Codex' }, { key: 'aider', name: 'Aider' }] : [])
-              ]}
-              value={instSelected}
-              onChange={(v) => setInstSelected(v)}
-              width="w-full"
-              placeholder={t('inst.pickInstaller')}
-              showFamilyHeader={false}
-            />
-          </div>
-        </div>
-
+  // The loaded installer card — every gated variant in one fragment; exactly one
+  // gate is non-null at a time. Rendered under its group's picker row.
+  const loadedCard = (
+    <>
         {instSelected === 'vllm' && (
           <CollapsibleCard
             icon={<Cpu className="h-4 w-4 text-primary" />}
@@ -1506,8 +1441,9 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                 <Badge variant="outline">{t('inst.notInstalled')}</Badge>
               )
             }
-            expanded={expanded.has('vllm')}
-            onToggle={() => toggleCard('vllm')}
+            expanded
+            bare
+            onToggle={() => setCardOpen(false)}
           >
             <CardDescription>{t('inst.vllmDesc')}</CardDescription>
             <div className="flex flex-wrap items-center gap-2">
@@ -1657,8 +1593,9 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                 )}
               </>
             }
-            expanded={expanded.has('paiton')}
-            onToggle={() => toggleCard('paiton')}
+            expanded
+            bare
+            onToggle={() => setCardOpen(false)}
           >
             <CardDescription>{t('inst.paitonDesc')}</CardDescription>
             <div className="flex flex-wrap items-center gap-2">
@@ -1880,8 +1817,9 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                 )}
               </>
             }
-            expanded={expanded.has('radiance')}
-            onToggle={() => toggleCard('radiance')}
+            expanded
+            bare
+            onToggle={() => setCardOpen(false)}
           >
             <CardDescription>
               Modular inference engine for AMD GPUs (C++/HIP). Tensor parallelism across multiple cards,
@@ -1988,8 +1926,9 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                   <Badge variant="outline">{t('inst.notInstalled')}</Badge>
                 )
               }
-              expanded={expanded.has('lmstudio')}
-              onToggle={() => toggleCard('lmstudio')}
+              expanded
+              bare
+              onToggle={() => setCardOpen(false)}
             >
               <CardDescription>{t('inst.lmsDesc')}</CardDescription>
               <div className="flex items-center gap-2 flex-wrap">
@@ -2064,8 +2003,9 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                 <Badge variant="outline">{t('inst.notInstalled')}</Badge>
               )
             }
-            expanded={expanded.has('llamacpp')}
-            onToggle={() => toggleCard('llamacpp')}
+            expanded
+            bare
+            onToggle={() => setCardOpen(false)}
           >
             <CardDescription>{t('inst.llamacppDesc')}</CardDescription>
             <div className="flex flex-wrap items-center gap-2">
@@ -2128,8 +2068,9 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                 <Badge variant="outline">{t('inst.notInstalled')}</Badge>
               )
             }
-            expanded={expanded.has('ollama')}
-            onToggle={() => toggleCard('ollama')}
+            expanded
+            bare
+            onToggle={() => setCardOpen(false)}
           >
             <CardDescription>{t('inst.ollamaDesc')}</CardDescription>
             <div className="flex flex-wrap items-center gap-2">
@@ -2203,8 +2144,9 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                 )}
               </>
             }
-            expanded={expanded.has('strata')}
-            onToggle={() => toggleCard('strata')}
+            expanded
+            bare
+            onToggle={() => setCardOpen(false)}
           >
             <CardDescription>{t('inst.strataDesc')}</CardDescription>
             <div className="flex flex-wrap items-center gap-2">
@@ -2376,8 +2318,9 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                 <Badge variant="outline">{t('inst.notInstalled')}</Badge>
               )
             }
-            expanded={expanded.has('comfyui')}
-            onToggle={() => toggleCard('comfyui')}
+            expanded
+            bare
+            onToggle={() => setCardOpen(false)}
           >
             <CardDescription>{t('inst.comfyuiDesc')}</CardDescription>
             <div className="flex flex-wrap items-center gap-2">
@@ -2461,8 +2404,9 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                 <Badge variant="outline">{t('inst.hpUnscanned')}</Badge>
               )
             }
-            expanded={expanded.has('hermesProfiles')}
-            onToggle={() => toggleCard('hermesProfiles')}
+            expanded
+            bare
+            onToggle={() => setCardOpen(false)}
           >
             <CardDescription>{t('inst.hpDesc')}</CardDescription>
 
@@ -2549,8 +2493,9 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                 <Badge variant="outline">{t('inst.notInstalled')}</Badge>
               )
             }
-            expanded={expanded.has('guidellm')}
-            onToggle={() => toggleCard('guidellm')}
+            expanded
+            bare
+            onToggle={() => setCardOpen(false)}
           >
             <CardDescription>{t('inst.glDesc')}</CardDescription>
             <div className="flex items-center gap-2 flex-wrap">
@@ -2609,8 +2554,9 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                   )}
                 </span>
               }
-              expanded={expanded.has('qwen')}
-              onToggle={() => toggleCard('qwen')}
+              expanded
+              bare
+              onToggle={() => setCardOpen(false)}
             >
               <CardDescription>{t('inst.qwenToolsDesc')}</CardDescription>
               {connectBlock('qwen', !!qwenToolsStatus?.installed, qwenToolsStatus?.connected_to ?? null)}
@@ -2690,8 +2636,9 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                   )}
                 </span>
               }
-              expanded={expanded.has('codex')}
-              onToggle={() => toggleCard('codex')}
+              expanded
+              bare
+              onToggle={() => setCardOpen(false)}
             >
               <CardDescription>{t('inst.codexDesc')}</CardDescription>
               {connectBlock('codex', !!codexStatus?.installed, codexStatus?.connected_to ?? null)}
@@ -2745,8 +2692,9 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                   )}
                 </span>
               }
-              expanded={expanded.has('aider')}
-              onToggle={() => toggleCard('aider')}
+              expanded
+              bare
+              onToggle={() => setCardOpen(false)}
             >
               <CardDescription>{t('inst.aiderDesc')}</CardDescription>
               {connectBlock('aider', !!aiderStatus?.installed, aiderStatus?.connected_to ?? null)}
@@ -2801,8 +2749,9 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                 <Badge variant="outline">{t('inst.notInstalled')}</Badge>
               )
             }
-            expanded={expanded.has('hermes')}
-            onToggle={() => toggleCard('hermes')}
+            expanded
+            bare
+            onToggle={() => setCardOpen(false)}
           >
             <div className="flex flex-wrap items-center gap-2">
               {hermes && (
@@ -2881,8 +2830,9 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                 <Badge variant="outline">{t('inst.notInstalled')}</Badge>
               )
             }
-            expanded={expanded.has('openviking')}
-            onToggle={() => toggleCard('openviking')}
+            expanded
+            bare
+            onToggle={() => setCardOpen(false)}
           >
             <CardDescription>{t('inst.ovDesc')}</CardDescription>
             <div className="flex flex-wrap items-center gap-2">
@@ -3016,8 +2966,9 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                 <Badge variant="outline">{t('inst.notInstalled')}</Badge>
               )
             }
-            expanded={expanded.has('vcc')}
-            onToggle={() => toggleCard('vcc')}
+            expanded
+            bare
+            onToggle={() => setCardOpen(false)}
           >
             <CardDescription>{t('inst.vccDesc')}</CardDescription>
 
@@ -3092,6 +3043,98 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             )}
           </CollapsibleCard>
         )}
+    </>
+  );
+
+  return (
+    <section>
+      {/* ── Installer groups (Backend / Frontend / System — model-picker-style
+          search dropdowns). Selecting an option expands THAT group's header with
+          the installer card attached below it (full card, one unit, no gap); a
+          card's title row closes it. The ComfyUI Start card above is the
+          width/alignment anchor. ── */}
+      <div className="flex flex-col gap-3">
+        {/* Backend installer picker */}
+        <div className="rounded-xl border bg-card shadow-sm">
+          <div className="flex items-center gap-3 px-4 py-3">
+          <Download className="h-5 w-5 shrink-0 text-primary" />
+          <span className="shrink-0 font-display font-bold text-foreground">{t('inst.backendTitle')}</span>
+          <div className="min-w-0 flex-1">
+            <ModelPicker
+              entries={[
+                { key: 'vllm', name: 'vLLM' },
+                { key: 'paiton', name: 'Paiton (AMD GPU)' },
+                { key: 'radiance', name: 'Radiance (AMD multi-GPU)' },
+                { key: 'lmstudio', name: 'LM Studio' },
+                { key: 'llamacpp', name: 'llama.cpp (llama-serve)' },
+                { key: 'ollama', name: 'Ollama' },
+                { key: 'strata', name: 'Strata (local AI engine)' },
+                { key: 'comfyui', name: 'ComfyUI (image/video/audio)' },
+              ]}
+              value={instSelected}
+              onChange={pickInstaller}
+              width="w-full"
+              placeholder={t('inst.pickInstaller')}
+              showFamilyHeader={false}
+            />
+          </div>
+          </div>
+          {cardOpen && BACKEND_KEYS.has(instSelected) && (
+            <div className="pb-4">{loadedCard}</div>
+          )}
+        </div>
+
+        {/* Frontend installer picker */}
+        <div className="rounded-xl border bg-card shadow-sm">
+          <div className="flex items-center gap-3 px-4 py-3">
+          <Bot className="h-5 w-5 shrink-0 text-primary" />
+          <span className="shrink-0 font-display font-bold text-foreground">{t('inst.frontendTitle')}</span>
+          <div className="min-w-0 flex-1">
+            <ModelPicker
+              entries={[
+                { key: 'hermes', name: 'Hermes Agent + Web UI' },
+                { key: 'openviking', name: 'OpenViking' },
+                { key: 'vcc', name: 'Hermes VCC' },
+              ]}
+              value={instSelected}
+              onChange={pickInstaller}
+              width="w-full"
+              placeholder={t('inst.pickInstaller')}
+              showFamilyHeader={false}
+            />
+          </div>
+          </div>
+          {cardOpen && FRONTEND_KEYS.has(instSelected) && (
+            <div className="pb-4">{loadedCard}</div>
+          )}
+        </div>
+
+        {/* System installer picker */}
+        <div className="rounded-xl border bg-card shadow-sm">
+          <div className="flex items-center gap-3 px-4 py-3">
+          <Boxes className="h-5 w-5 shrink-0 text-primary" />
+          <span className="shrink-0 font-display font-bold text-foreground">{t('inst.systemTitle')}</span>
+          <div className="min-w-0 flex-1">
+            <ModelPicker
+              entries={[
+                { key: 'hermesProfiles', name: 'Hermes Profiles' },
+                { key: 'modelmap', name: 'Model Map' },
+                { key: 'guidellm', name: 'Benchmarks (GuideLLM)' },
+                ...(SHOW_MODEL_TOOLS ? [{ key: 'qwen', name: 'Qwen tools' }, { key: 'codex', name: 'Codex' }, { key: 'aider', name: 'Aider' }] : [])
+              ]}
+              value={instSelected}
+              onChange={pickInstaller}
+              width="w-full"
+              placeholder={t('inst.pickInstaller')}
+              showFamilyHeader={false}
+            />
+          </div>
+          </div>
+          {cardOpen && SYSTEM_KEYS.has(instSelected) && (
+            <div className="pb-4">{loadedCard}</div>
+          )}
+        </div>
+
       </div>
 
       {/* Live install log */}

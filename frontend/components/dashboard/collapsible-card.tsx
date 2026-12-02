@@ -14,6 +14,7 @@ export function CollapsibleCard({
   statusBadges,
   expanded,
   onToggle,
+  bare,
   children,
 }: {
   icon: ReactNode;
@@ -22,10 +23,13 @@ export function CollapsibleCard({
   statusBadges: ReactNode;
   expanded: boolean;
   onToggle: () => void;
+  // Render without card chrome (border/background/shadow) — for cards that
+  // attach inside a group header that carries the card background itself.
+  bare?: boolean;
   children: ReactNode;
 }) {
   return (
-    <Card className={`min-w-0 ${expanded ? '' : 'min-h-[106px]'}`}>
+    <Card className={`min-w-0 ${bare ? 'gap-0 border-0 bg-transparent py-0 shadow-none' : expanded ? '' : 'min-h-[106px]'}`}>
       <CardHeader className="cursor-pointer select-none" onClick={onToggle}>
         <CardTitle className="flex items-center gap-2 justify-between">
           <span className="flex min-w-0 items-center gap-2">

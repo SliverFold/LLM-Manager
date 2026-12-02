@@ -368,7 +368,7 @@ export function ModelMapCard() {
     p.startsWith(root + '/') ? p.slice(root.length + 1) : p;
   // Collapsed by default, like the installer cards: the header row is the
   // title card, the whole inventory lives in the body.
-  const [mapOpen, setMapOpen] = useState(false);
+  const [mapOpen, setMapOpen] = useState(true);
 
   return (
     <>
@@ -406,6 +406,7 @@ export function ModelMapCard() {
           )
         }
         expanded={mapOpen}
+        bare
         onToggle={() => setMapOpen((o) => !o)}
       >
 
