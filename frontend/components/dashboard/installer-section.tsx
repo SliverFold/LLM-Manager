@@ -394,6 +394,7 @@ function CollapsibleCard({
   statusBadges,
   expanded,
   onToggle,
+  className,
   children,
 }: {
   icon: React.ReactNode;
@@ -402,10 +403,11 @@ function CollapsibleCard({
   statusBadges: React.ReactNode;
   expanded: boolean;
   onToggle: () => void;
+  className?: string;
   children: React.ReactNode;
 }) {
   return (
-    <Card className="min-w-0">
+    <Card className={`min-w-0 ${className || ''}`}>
       <CardHeader className="cursor-pointer select-none" onClick={onToggle}>
         <CardTitle className="flex items-center gap-2 justify-between">
           <span className="flex min-w-0 items-center gap-2">
@@ -2633,6 +2635,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             icon={<Bot className="h-4 w-4 text-primary" />}
             title={t('inst.hpTitle')}
             headerRight={null}
+            className="min-h-[106px]"
             statusBadges={
               hpData ? (
                 <span className="flex items-center gap-1.5">
