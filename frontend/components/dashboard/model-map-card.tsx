@@ -80,33 +80,53 @@ interface SysRow {
   sub?: string;
 }
 
-// One labelled sub-group inside the System data section.
-function SysGroup({ title, rows, totalGb }: { title: string; rows: SysRow[]; totalGb: number }) {
+// One labelled sub-group inside the System data section — indented under
+// the section header, collapsible (defaults CLOSED, like the map locations).
+function SysGroup({ title, rows, totalGb, open, onToggle, note }: {
+  title: string; rows: SysRow[]; totalGb: number; open: boolean;
+  onToggle: () => void; note?: string;
+}) {
   return (
-    <div className="pt-1">
-      <div className="flex items-center gap-2 text-xs">
-        <span className="flex-1 font-medium">{title}</span>
+    <div className="pl-2.5">
+      <button
+        onClick={onToggle}
+        className="w-full flex items-center gap-1.5 text-xs py-1 rounded hover:bg-muted/40 transition-colors"
+      >
+        <ChevronDown
+          size={11}
+          className={`text-muted-foreground shrink-0 transition-transform ${open ? '' : '-rotate-90'}`}
+        />
+        <span className="flex-1 text-left font-medium">
+          {title}
+        </span>
         <span className="text-muted-foreground shrink-0 tabular-nums">
           {rows.length} · {totalGb.toFixed(1)} GB
         </span>
-      </div>
-      <div className="space-y-0.5">
-        {rows.map((r, i) => (
-          <div key={i} className="flex items-center gap-2 text-xs py-0.5">
-            <span className="flex-1 truncate" title={r.name}>
-              {r.name}
-            </span>
-            {r.sub && (
-              <span className="text-[10px] text-muted-foreground shrink-0 max-w-[45%] truncate">
-                {r.sub}
+      </button>
+      {open && (
+        <div className="pl-4 pb-1 space-y-0.5">
+          {note && (
+            <div className="text-[10px] text-muted-foreground">
+              {note}
+            </div>
+          )}
+          {rows.map((r, i) => (
+            <div key={i} className="flex items-center gap-2 text-xs py-0.5">
+              <span className="flex-1 truncate" title={r.name}>
+                {r.name}
               </span>
-            )}
-            <span className="w-20 shrink-0 text-right tabular-nums">
-              {r.size_gb.toFixed(2)} GB
-            </span>
-          </div>
-        ))}
-      </div>
+              {r.sub && (
+                <span className="text-[10px] text-muted-foreground shrink-0 max-w-[45%] truncate">
+                  {r.sub}
+                </span>
+              )}
+              <span className="w-20 shrink-0 text-right tabular-nums">
+                {r.size_gb.toFixed(2)} GB
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -201,6 +221,10 @@ export function ModelMapCard() {
     }
     setSysLoading(false);
   }, []);
+  // Open/closed state of the System data sub-groups (default: all closed).
+  const [sysGroups, setSysGroups] = useState<Record<string, boolean>>({});
+  const toggleSysGroup = (k: string) =>
+    setSysGroups((s) => ({ ...s, [k]: !s[k] }));
 
   // Trashcan: untrack (hide from the map) or delete from the drive.
   const [trash, setTrash] = useState<{
@@ -585,45 +609,54 @@ export function ModelMapCard() {
                   title={t('map.dockerImages')}
                   rows={system.docker.images}
                   totalGb={system.docker.images_total_gb}
+                  open={!!sysGroups.images}
+                  onToggle={() => toggleSysGroup('images')}
                 />
                 <SysGroup
                   title={t('map.dockerContainers')}
                   rows={system.docker.containers.map((c) => ({ name: c.name, size_gb: c.size_gb, sub: c.status }))}
                   totalGb={system.docker.containers_total_gb}
+                  open={!!sysGroups.containers}
+                  onToggle={() => toggleSysGroup('containers')}
                 />
                 <SysGroup
                   title={t('map.dockerVolumes')}
                   rows={system.docker.volumes}
                   totalGb={system.docker.volumes_total_gb}
+                  open={!!sysGroups.volumes}
+                  onToggle={() => toggleSysGroup('volumes')}
                 />
                 <SysGroup
                   title={t('map.venvs')}
                   rows={system.venvs.map((v) => ({ name: v.path.replace(/^\/home\/[^/]+/, '~'), size_gb: v.size_gb }))}
                   totalGb={system.venvs.reduce((s, v) => s + v.size_gb, 0)}
+                  open={!!sysGroups.venvs}
+                  onToggle={() => toggleSysGroup('venvs')}
                 />
                 {/* Agent memory (OpenViking) — the "this does memory stuff" spot */}
-                <div className="pt-1">
-                  <div className="flex items-center gap-2 text-xs">
-                    <span className="flex-1 font-medium truncate">
-                      {t('map.openviking')}
-                    </span>
-                    <span className="shrink-0 tabular-nums">
-                      {system.memory.openviking.size_gb.toFixed(2)} GB
-                    </span>
-                  </div>
-                  <div className="text-[10px] text-muted-foreground pl-1">
-                    {t('map.openvikingNote')}
-                    {' · '}
-                    {t('map.ovBreak', {
-                      d: (system.memory.openviking.workspace_gb + system.memory.openviking.models_gb).toFixed(2),
-                      v: Math.max(system.memory.openviking.size_gb - system.memory.openviking.workspace_gb - system.memory.openviking.models_gb, 0).toFixed(2),
-                    })}
-                  </div>
-                </div>
+                {(() => {
+                  const ov = system.memory.openviking;
+                  const dataGb = ov.workspace_gb + ov.models_gb;
+                  return (
+                    <SysGroup
+                      title={t('map.openviking')}
+                      rows={[
+                        { name: t('map.ovData'), size_gb: dataGb },
+                        { name: t('map.ovVenv'), size_gb: Math.max(ov.size_gb - dataGb, 0) },
+                      ]}
+                      totalGb={ov.size_gb}
+                      open={!!sysGroups.memory}
+                      onToggle={() => toggleSysGroup('memory')}
+                      note={t('map.openvikingNote')}
+                    />
+                  );
+                })()}
                 <SysGroup
                   title={t('map.chats')}
                   rows={system.chats.map((c) => ({ name: c.name, size_gb: c.size_gb, sub: t('map.filesN', { n: c.files }) }))}
                   totalGb={system.chats.reduce((s, c) => s + c.size_gb, 0)}
+                  open={!!sysGroups.chats}
+                  onToggle={() => toggleSysGroup('chats')}
                 />
               </>
             )}
