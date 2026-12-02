@@ -46,6 +46,9 @@ config/dashboard-settings.json
 config/dashboard-settings.json.tmp
 config/model-scan.json
 config/model-ignore.json
+# Rewritten by the backend on every dashboard refresh (scanned container
+# statuses/ages), so tracking it only dirties the tree on each page load.
+config/model-map-system.json
 
 # Environment variables
 .env
