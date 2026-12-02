@@ -14,50 +14,64 @@ import secrets
 from .base import Loader, _run, _scripts_dir, expand, load_platform_config, write_scripts, which
 
 IMAGE = 'ghcr.io/niko1221/strata'
-IMAGE_TAG = '0.2.20-rocm-gfx120x'  # AMD RDNA4 (gfx1200/gfx1201): R9700 + RX 9070
+IMAGE_TAG = '0.2.24-rocm-gfx120x'  # AMD RDNA4 (gfx1200/gfx1201): R9700 + RX 9070
 
-# Catalog of models servable from the container. Keyed by display name (shown
-# in the Add Service dropdown); build_service maps the name to (family, model).
-# Sizes are the download estimate (MODELS.md).
+# Catalog of models servable from the container — the FULL setup catalog
+# (docs/MODELS.md, v0.2.24). Keyed by display name (shown in the Add Service
+# dropdown and the card picker); build_service maps the name to (family, model).
+# Sizes are download estimates. 'nvidia' marks NVIDIA-only builds (NVFP4):
+# listed for NVIDIA hosts, flagged in the picker, not runnable on AMD cards.
 STRATA_MODELS = {
     # Qwen3.8-Flash-Next (ISTA-DASLab original packs)
-    'Qwen3.8-Flash-Next Q2_0': {'family': 'qwen', 'model': 'Q2_0', 'size': '~66 GB', 'bits': '2-bit', 'repo': 'Qwen/Qwen3.8-Flash-Next'},
-    'Qwen3.8-Flash-Next IQ2_XS': {'family': 'qwen', 'model': 'IQ2_XS', 'size': '~70 GB', 'bits': '2-bit', 'repo': 'Qwen/Qwen3.8-Flash-Next'},
-    'Qwen3.8-Flash-Next IQ3_XXS': {'family': 'qwen', 'model': 'IQ3_XXS', 'size': '~76 GB', 'bits': '3-bit', 'repo': 'Qwen/Qwen3.8-Flash-Next'},
-    'Qwen3.8-Flash-Next IQ3_S': {'family': 'qwen', 'model': 'IQ3_S', 'size': '~80 GB', 'bits': '3-bit', 'repo': 'Qwen/Qwen3.8-Flash-Next'},
-    'Qwen3.8-Flash-Next Coder': {'family': 'coder', 'model': 'IQ1_M', 'size': '~60 GB', 'bits': '1-bit (code)', 'repo': 'Qwen/Qwen3.8-Flash-Next'},
-    # Qwen3.8-Flash-Next (Unsloth 4-8 bit)
-    'Qwen3.8-Flash-Next UD-IQ4_XS (Unsloth)': {'family': 'unsloth', 'model': 'UD-IQ4_XS', 'size': '~94 GB', 'bits': '4-bit', 'repo': 'Qwen/Qwen3.8-Flash-Next'},
-    'Qwen3.8-Flash-Next UD-Q4_K_XL (Unsloth)': {'family': 'unsloth', 'model': 'UD-Q4_K_XL', 'size': '~111 GB', 'bits': '4-bit', 'repo': 'Qwen/Qwen3.8-Flash-Next'},
-    'Qwen3.8-Flash-Next UD-Q5_K_XL (Unsloth)': {'family': 'unsloth', 'model': 'UD-Q5_K_XL', 'size': '~158 GB', 'bits': '5-bit', 'repo': 'Qwen/Qwen3.8-Flash-Next'},
-    'Qwen3.8-Flash-Next UD-Q6_K_XL (Unsloth)': {'family': 'unsloth', 'model': 'UD-Q6_K_XL', 'size': '~169 GB', 'bits': '6-bit', 'repo': 'Qwen/Qwen3.8-Flash-Next'},
-    'Qwen3.8-Flash-Next Q8_0 (Unsloth)': {'family': 'unsloth', 'model': 'Q8_0', 'size': '~188 GB', 'bits': '8-bit', 'repo': 'Qwen/Qwen3.8-Flash-Next'},
-    # Qwen3.8-Flash-Next (Gyro)
-    'Qwen3.8-Flash-Next Gyro-S': {'family': 'gyro', 'model': 'Gyro-S', 'size': '~59 GB', 'bits': 'Gyro-S', 'repo': 'Qwen/Qwen3.8-Flash-Next'},
-    'Qwen3.8-Flash-Next Gyro-M': {'family': 'gyro', 'model': 'Gyro-M', 'size': '~92 GB', 'bits': 'Gyro-M', 'repo': 'Qwen/Qwen3.8-Flash-Next'},
-    # Qwen3.6-35B-A3B (Unsloth)
-    'Qwen3.6-35B-A3B UD-Q4_K_XL': {'family': 'qwen36', 'model': 'UD-Q4_K_XL', 'size': '~23 GB', 'bits': '4-bit', 'repo': 'Qwen/Qwen3.6-35B-A3B'},
-    'Qwen3.6-35B-A3B UD-Q6_K_XL': {'family': 'qwen36', 'model': 'UD-Q6_K_XL', 'size': '~33 GB', 'bits': '6-bit', 'repo': 'Qwen/Qwen3.6-35B-A3B'},
-    'Qwen3.6-35B-A3B Q8_0': {'family': 'qwen36', 'model': 'Q8_0', 'size': '~38 GB', 'bits': '8-bit', 'repo': 'Qwen/Qwen3.6-35B-A3B'},
+    'Qwen3.8-Flash-Next Q2_0': {'family': 'qwen', 'model': 'Q2_0', 'size': '~66 GB', 'bits': '2-bit', 'repo': 'ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF'},
+    'Qwen3.8-Flash-Next IQ2_XS': {'family': 'qwen', 'model': 'IQ2_XS', 'size': '~70 GB', 'bits': '2-bit', 'repo': 'ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF'},
+    'Qwen3.8-Flash-Next IQ3_XXS': {'family': 'qwen', 'model': 'IQ3_XXS', 'size': '~76 GB', 'bits': '3-bit', 'repo': 'ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF'},
+    'Qwen3.8-Flash-Next IQ3_S': {'family': 'qwen', 'model': 'IQ3_S', 'size': '~80 GB', 'bits': '3-bit', 'repo': 'ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF'},
+    # Swift 1.5-35B-A3B (UkisAI fine-tune, ISTA-DASLab GGUFs)
+    'Swift 1.5 IQ2_XS': {'family': 'swift', 'model': 'IQ2_XS', 'size': '~10.7 GB', 'bits': '2-bit', 'repo': 'ukisai/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-GGUF'},
+    'Swift 1.5 IQ3_XXS': {'family': 'swift', 'model': 'IQ3_XXS', 'size': '~13.4 GB', 'bits': '3-bit', 'repo': 'ukisai/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-GGUF'},
+    'Swift 1.5 IQ3_S': {'family': 'swift', 'model': 'IQ3_S', 'size': '~15.6 GB', 'bits': '3-bit', 'repo': 'ukisai/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-GGUF'},
+    # Qwen3.8-Flash-Next Coder (ISTA-DASLab)
+    'Qwen3.8-Flash-Next Coder': {'family': 'coder', 'model': 'IQ1_M', 'size': '~60 GB', 'bits': '1-bit (code)', 'repo': 'ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-Coder-GGUF'},
+    # Qwen3.8-Flash-Next (Unsloth dynamic quants, v3.1 set)
+    'Qwen3.8-Flash-Next UD-IQ1_M (Unsloth)': {'family': 'unsloth', 'model': 'UD-IQ1_M', 'size': '~55 GB', 'bits': '1-bit', 'repo': 'unsloth/Qwen3.8-Flash-Next-GGUF'},
+    'Qwen3.8-Flash-Next UD-Q2_0 (Unsloth)': {'family': 'unsloth', 'model': 'UD-Q2_0', 'size': '~68 GB', 'bits': '2-bit', 'repo': 'unsloth/Qwen3.8-Flash-Next-GGUF'},
+    'Qwen3.8-Flash-Next UD-IQ2_XS (Unsloth)': {'family': 'unsloth', 'model': 'UD-IQ2_XS', 'size': '~72 GB', 'bits': '2-bit', 'repo': 'unsloth/Qwen3.8-Flash-Next-GGUF'},
+    'Qwen3.8-Flash-Next UD-Q2_K_XL (Unsloth)': {'family': 'unsloth', 'model': 'UD-Q2_K_XL', 'size': '~75 GB', 'bits': '2-bit', 'repo': 'unsloth/Qwen3.8-Flash-Next-GGUF'},
+    'Qwen3.8-Flash-Next UD-IQ3_XXS (Unsloth)': {'family': 'unsloth', 'model': 'UD-IQ3_XXS', 'size': '~80 GB', 'bits': '3-bit', 'repo': 'unsloth/Qwen3.8-Flash-Next-GGUF'},
+    'Qwen3.8-Flash-Next UD-Q3_K_XL (Unsloth)': {'family': 'unsloth', 'model': 'UD-Q3_K_XL', 'size': '~85 GB', 'bits': '3-bit', 'repo': 'unsloth/Qwen3.8-Flash-Next-GGUF'},
+    'Qwen3.8-Flash-Next UD-IQ4_XS (Unsloth)': {'family': 'unsloth', 'model': 'UD-IQ4_XS', 'size': '~94 GB', 'bits': '4-bit', 'repo': 'unsloth/Qwen3.8-Flash-Next-GGUF'},
+    'Qwen3.8-Flash-Next UD-IQ4_XS-v31 (Unsloth)': {'family': 'unsloth', 'model': 'UD-IQ4_XS-v31', 'size': '~94 GB', 'bits': '4-bit (v3.1)', 'repo': 'unsloth/Qwen3.8-Flash-Next-GGUF'},
+    'Qwen3.8-Flash-Next UD-Q4_K_XL (Unsloth)': {'family': 'unsloth', 'model': 'UD-Q4_K_XL', 'size': '~111 GB', 'bits': '4-bit', 'repo': 'unsloth/Qwen3.8-Flash-Next-GGUF'},
+    'Qwen3.8-Flash-Next UD-Q5_K_XL (Unsloth)': {'family': 'unsloth', 'model': 'UD-Q5_K_XL', 'size': '~158 GB', 'bits': '5-bit', 'repo': 'unsloth/Qwen3.8-Flash-Next-GGUF'},
+    'Qwen3.8-Flash-Next UD-Q6_K_XL (Unsloth)': {'family': 'unsloth', 'model': 'UD-Q6_K_XL', 'size': '~169 GB', 'bits': '6-bit', 'repo': 'unsloth/Qwen3.8-Flash-Next-GGUF'},
+    'Qwen3.8-Flash-Next Q8_0 (Unsloth)': {'family': 'unsloth', 'model': 'Q8_0', 'size': '~188 GB', 'bits': '8-bit', 'repo': 'unsloth/Qwen3.8-Flash-Next-GGUF'},
+    # Qwen3.8-Flash-Next (Gyro, agentionai)
+    'Qwen3.8-Flash-Next Gyro-S': {'family': 'gyro', 'model': 'Gyro-S', 'size': '~58.5 GB', 'bits': 'Gyro-S', 'repo': 'agentionai/Qwen3.8-Flash-Next-Gyro-GGUF'},
+    'Qwen3.8-Flash-Next Gyro-M': {'family': 'gyro', 'model': 'Gyro-M', 'size': '~92 GB', 'bits': 'Gyro-M', 'repo': 'agentionai/Qwen3.8-Flash-Next-Gyro-GGUF'},
+    # Qwen3.8-Flash-Next NVFP4 — NVIDIA cards only (flagged in the picker)
+    'Qwen3.8-Flash-Next NVFP4 (Strata)': {'family': 'nvfp4', 'model': 'NVFP4', 'size': '~128 GB', 'bits': 'NVFP4 (4-bit)', 'repo': 'sergqwer/strata-nvfp4', 'nvidia': True},
+    'Qwen3.8-Flash-Next NVFP4 (NVIDIA)': {'family': 'nvfp4', 'model': 'NVFP4-NVIDIA', 'size': '~128 GB', 'bits': 'NVFP4 (4-bit)', 'repo': 'nvidia/Qwen3.8-Flash-Next-FP4-Local', 'nvidia': True},
+    'Qwen3.8-Flash-Next NVFP4-QAD (NVIDIA)': {'family': 'nvfp4', 'model': 'NVFP4-QAD', 'size': '~102 GB', 'bits': 'NVFP4-QAD (4-bit)', 'repo': 'nvidia/Qwen3.8-Flash-Next-FP4-Local', 'nvidia': True},
+    # Qwen3.6-35B-A3B (Unsloth MTP GGUFs)
+    'Qwen3.6-35B-A3B UD-Q4_K_XL': {'family': 'qwen36', 'model': 'UD-Q4_K_XL', 'size': '~23 GB', 'bits': '4-bit', 'repo': 'unsloth/Qwen3.6-35B-A3B-MTP-GGUF'},
+    'Qwen3.6-35B-A3B UD-Q6_K_XL': {'family': 'qwen36', 'model': 'UD-Q6_K_XL', 'size': '~33 GB', 'bits': '6-bit', 'repo': 'unsloth/Qwen3.6-35B-A3B-MTP-GGUF'},
+    'Qwen3.6-35B-A3B Q8_0': {'family': 'qwen36', 'model': 'Q8_0', 'size': '~38 GB', 'bits': '8-bit', 'repo': 'unsloth/Qwen3.6-35B-A3B-MTP-GGUF'},
+    # Ornith-1.5-35B-A3B (Ornith AI GGUFs, new in 0.2.23+)
+    'Ornith-1.5 Q4_K_M': {'family': 'ornith', 'model': 'Q4_K_M', 'size': '~20 GB', 'bits': '4-bit', 'repo': 'ornith-ai/Ornith-1.5-35B-A3B-GGUF'},
+    'Ornith-1.5 Q5_K_M': {'family': 'ornith', 'model': 'Q5_K_M', 'size': '~24 GB', 'bits': '5-bit', 'repo': 'ornith-ai/Ornith-1.5-35B-A3B-GGUF'},
+    'Ornith-1.5 Q6_K': {'family': 'ornith', 'model': 'Q6_K', 'size': '~28 GB', 'bits': '6-bit', 'repo': 'ornith-ai/Ornith-1.5-35B-A3B-GGUF'},
+    'Ornith-1.5 Q8_0': {'family': 'ornith', 'model': 'Q8_0', 'size': '~35 GB', 'bits': '8-bit', 'repo': 'ornith-ai/Ornith-1.5-35B-A3B-GGUF'},
     # Tencent Hy4-Flash (Strata native .strata)
-    'Hy4-Flash SQ-64': {'family': 'hy4-flash', 'model': 'SQ-64', 'size': '~130 GB', 'bits': 'SQ-64', 'repo': 'Tencent/Hy4-Flash'},
-    'Hy4-Flash SQ-96': {'family': 'hy4-flash', 'model': 'SQ-96', 'size': '~157 GB', 'bits': 'SQ-96', 'repo': 'Tencent/Hy4-Flash'},
-    'Hy4-Flash SQ-128': {'family': 'hy4-flash', 'model': 'SQ-128', 'size': '~181 GB', 'bits': 'SQ-128', 'repo': 'Tencent/Hy4-Flash'},
-    # Inkling-2-Mini (Strata native .strata)
-    'Inkling-2-Mini SQ-10': {'family': 'inkling-2-mini', 'model': 'SQ-10', 'size': '~10.5 GB', 'bits': 'SQ-10', 'repo': 'Inkling/Inkling-2-Mini'},
-    'Inkling-2-Mini SQ-15': {'family': 'inkling-2-mini', 'model': 'SQ-15', 'size': '~14.3 GB', 'bits': 'SQ-15', 'repo': 'Inkling/Inkling-2-Mini'},
-    'Inkling-2-Mini SQ-20': {'family': 'inkling-2-mini', 'model': 'SQ-20', 'size': '~19.3 GB', 'bits': 'SQ-20', 'repo': 'Inkling/Inkling-2-Mini'},
-    # Inkling-2-Mini (Unsloth GGUF)
-    'Inkling-2-Mini UD-IQ1_S': {'family': 'inkling-2-mini', 'model': 'UD-IQ1_S', 'size': '~7.8 GB', 'bits': '1-bit', 'repo': 'Inkling/Inkling-2-Mini'},
-    'Inkling-2-Mini UD-IQ1_M': {'family': 'inkling-2-mini', 'model': 'UD-IQ1_M', 'size': '~8 GB', 'bits': '1-bit', 'repo': 'Inkling/Inkling-2-Mini'},
-    'Inkling-2-Mini UD-IQ2_XXS': {'family': 'inkling-2-mini', 'model': 'UD-IQ2_XXS', 'size': '~8.5 GB', 'bits': '2-bit', 'repo': 'Inkling/Inkling-2-Mini'},
-    'Inkling-2-Mini UD-Q2_K_XL': {'family': 'inkling-2-mini', 'model': 'UD-Q2_K_XL', 'size': '~9.1 GB', 'bits': '2-bit', 'repo': 'Inkling/Inkling-2-Mini'},
-    'Inkling-2-Mini UD-IQ3_XXS': {'family': 'inkling-2-mini', 'model': 'UD-IQ3_XXS', 'size': '~11.7 GB', 'bits': '3-bit', 'repo': 'Inkling/Inkling-2-Mini'},
-    'Inkling-2-Mini UD-Q3_K_XL': {'family': 'inkling-2-mini', 'model': 'UD-Q3_K_XL', 'size': '~14 GB', 'bits': '3-bit', 'repo': 'Inkling/Inkling-2-Mini'},
-    'Inkling-2-Mini UD-IQ4_XS': {'family': 'inkling-2-mini', 'model': 'UD-IQ4_XS', 'size': '~15.7 GB', 'bits': '4-bit', 'repo': 'Inkling/Inkling-2-Mini'},
-    'Inkling-2-Mini UD-Q4_K_M': {'family': 'inkling-2-mini', 'model': 'UD-Q4_K_M', 'size': '~16.6 GB', 'bits': '4-bit', 'repo': 'Inkling/Inkling-2-Mini'},
-    'Inkling-2-Mini UD-Q4_K_XL': {'family': 'inkling-2-mini', 'model': 'UD-Q4_K_XL', 'size': '~17.6 GB', 'bits': '4-bit', 'repo': 'Inkling/Inkling-2-Mini'},
-    'Inkling-2-Mini UD-Q8_K_XL': {'family': 'inkling-2-mini', 'model': 'UD-Q8_K_XL', 'size': '~22.9 GB', 'bits': '8-bit', 'repo': 'Inkling/Inkling-2-Mini'},
+    'Hy4-Flash SQ-64': {'family': 'hy4-flash', 'model': 'SQ-64', 'size': '~130 GB', 'bits': 'SQ-64', 'repo': 'strata-engine/Hy4-Flash-Strata'},
+    'Hy4-Flash SQ-96': {'family': 'hy4-flash', 'model': 'SQ-96', 'size': '~157 GB', 'bits': 'SQ-96', 'repo': 'strata-engine/Hy4-Flash-Strata'},
+    'Hy4-Flash SQ-128': {'family': 'hy4-flash', 'model': 'SQ-128', 'size': '~181 GB', 'bits': 'SQ-128', 'repo': 'strata-engine/Hy4-Flash-Strata'},
+    # Inkling-2-Mini (Thinking Machines)
+    'Inkling-2-Mini SQ-10': {'family': 'inkling-2-mini', 'model': 'SQ-10', 'size': '~10.5 GB', 'bits': 'SQ-10', 'repo': 'strata-engine/Inkling-2-Mini-Strata'},
+    'Inkling-2-Mini SQ-15': {'family': 'inkling-2-mini', 'model': 'SQ-15', 'size': '~14.3 GB', 'bits': 'SQ-15', 'repo': 'strata-engine/Inkling-2-Mini-Strata'},
+    'Inkling-2-Mini SQ-20': {'family': 'inkling-2-mini', 'model': 'SQ-20', 'size': '~19.4 GB', 'bits': 'SQ-20', 'repo': 'strata-engine/Inkling-2-Mini-Strata'},
+    'Inkling-2-Mini GSQ-RCO IQ3_S': {'family': 'inkling-2-mini', 'model': 'GSQ-RCO-IQ3_S', 'size': '~11.4 GB', 'bits': '3.5-bit', 'repo': 'ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF'},
+    'Inkling-2-Mini UD-Q4_K_XL': {'family': 'inkling-2-mini', 'model': 'UD-Q4_K_XL', 'size': '~17.6 GB', 'bits': '4-bit', 'repo': 'unsloth/Inkling-2-Mini-GGUF'},
 }
 
 

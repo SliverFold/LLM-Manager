@@ -6163,6 +6163,7 @@ def strata_models():
             'size': cfg.get('size', ''),
             'bits': cfg.get('bits', ''),
             'repo': cfg.get('repo', ''),
+            'nvidia': bool(cfg.get('nvidia', False)),
             'service': key in SERVICES,
             'local': local.get(f"{cfg['family']}/{cfg['model']}", {'on_disk': False}),
         })
@@ -6299,22 +6300,69 @@ def update_paiton_endpoint():
 
 @app.route('/api/installer/paiton-models')
 def paiton_models():
-    """List the Paiton release models with download status."""
+    """List the Paiton release models with download status.
+
+    'managed' = installable from this card (install_paiton.sh knows the slug).
+    The rest are repo launchers from the paiton-vllm-plugin repo — listed and
+    labelled (kind + note) but not downloadable from the card.
+    """
     PAITON_MODELS = [
-        {'slug': 'qwen38', 'name': 'Qwen3.8 27B', 'bits': '3-bit W3A4 + FP8 draft', 'size': '~45 GB',
-         'repo': 'amd/Qwen3.8-27B-Quark-Qronos-INT4-W4A16', 'kind': 'llm'},
+        # ── Managed: installed/served by install_paiton.sh ──
+        {'slug': 'qwen38', 'name': 'Qwen3.8 27B (3-bit W3A4)', 'bits': '3-bit W3A4 + FP8 draft', 'size': '~45 GB',
+         'repo': 'amd/Qwen3.8-27B-Quark-Qronos-INT4-W4A16', 'kind': 'llm', 'family': 'Qwen3.8 27B',
+         'managed': True, 'note': 'Qronos release — superseded by MXFP4-DFlash2'},
         {'slug': 'qwen38-mxfp4', 'name': 'Qwen3.8 27B (MXFP4)', 'bits': 'MXFP4 (4-bit)', 'size': '~19 GB',
-         'repo': 'amd/Qwen3.8-27B-Quark-AWQ-MXFP4', 'kind': 'llm'},
+         'repo': 'amd/Qwen3.8-27B-Quark-AWQ-MXFP4', 'kind': 'llm', 'family': 'Qwen3.8 27B',
+         'managed': True, 'note': 'current 27B release (DFlash2)'},
         {'slug': 'gpt-oss-20b', 'name': 'GPT-OSS 20B', 'bits': 'MXFP4 (4-bit)', 'size': '~44 GB',
-         'repo': 'EliovpAI/GPT-OSS-20B-MXFP4-Paiton-RDNA4', 'kind': 'llm'},
+         'repo': 'EliovpAI/GPT-OSS-20B-MXFP4-Paiton-RDNA4', 'kind': 'llm', 'family': 'GPT-OSS',
+         'managed': True, 'note': 'OpenAI 20B MoE'},
         {'slug': 'minicpm5-2b', 'name': 'MiniCPM5 2B', 'bits': 'W4A16 (4-bit)', 'size': '~12 GB',
-         'repo': 'EliovpAI/MiniCPM5-2B-W4A16-Paiton-RDNA4', 'kind': 'llm'},
+         'repo': 'EliovpAI/MiniCPM5-2B-W4A16-Paiton-RDNA4', 'kind': 'llm', 'family': 'MiniCPM5',
+         'managed': True, 'note': 'small fast 2B'},
         {'slug': 'ornith-1.5', 'name': 'Ornith 1.5 35B', 'bits': 'MXFP4 (4-bit)', 'size': '~28 GB',
-         'repo': 'Capicua25x/Ornith-1.5-35B-A3B-MXFP4-Quark-RDNA4', 'kind': 'llm'},
+         'repo': 'Capicua25x/Ornith-1.5-35B-A3B-MXFP4-Quark-RDNA4', 'kind': 'llm', 'family': 'Ornith',
+         'managed': True, 'note': '35B MoE (3B active)'},
         {'slug': 'qwen3-coder-30b', 'name': 'Qwen3-Coder 30B', 'bits': 'INT4 (4-bit)', 'size': '~30 GB',
-         'repo': 'cyankiwi/Qwen3-Coder-30B-A3B-Instruct-AWQ-4bit', 'kind': 'llm'},
+         'repo': 'cyankiwi/Qwen3-Coder-30B-A3B-Instruct-AWQ-4bit', 'kind': 'llm', 'family': 'Qwen3-Coder',
+         'managed': True, 'note': '30B coder (3B active)'},
         {'slug': 'qwen38-neo-coder', 'name': 'Qwen3.8 NEO CODER MAX', 'bits': 'Q4_K_M (4-bit)', 'size': '~25 GB',
-         'repo': 'DavidAU/Qwen3.8-27B-TURBO-Fable-Cold-Fusion-735-882-Heretic-Uncensored-NEO-CODER-MAX-MTP-GGUF', 'kind': 'llm'},
+         'repo': 'DavidAU/Qwen3.8-27B-TURBO-Fable-Cold-Fusion-735-882-Heretic-Uncensored-NEO-CODER-MAX-MTP-GGUF', 'kind': 'llm', 'family': 'Qwen3.8 NEO',
+         'managed': True, 'note': '27B coder + MTP, uncensored'},
+        # ── Repo launchers: from the paiton-vllm-plugin repo (labelled) ──
+        {'slug': 'qwen38-flash-next', 'name': 'Qwen3.8 Flash Next', 'bits': '3-bit W3A8 / 4-bit W4A8', 'size': '116 GB',
+         'repo': 'EliovpAI/Qwen3.8-Flash-Next-W3A8-Paiton-RDNA4', 'kind': 'llm', 'family': 'Qwen3.8 Flash Next',
+         'managed': False, 'note': '180B MoE · 2x R9700 (tp2) · 258 tok/s · repo launcher'},
+        {'slug': 'kimi-k31', 'name': 'Kimi K3.1 Pro', 'bits': '1.56 TB', 'size': '1.56 TB',
+         'repo': 'moonshotai/Kimi-K3.1-Pro', 'kind': 'llm', 'family': 'Kimi',
+         'managed': False, 'note': 'needs 4x MI355X (CDNA4) · community build'},
+        {'slug': 'qwen-image-21', 'name': 'Qwen-Image 2.1', 'bits': 'MXFP4 (4-bit)', 'size': '9.3 GB',
+         'repo': 'EliovpAI/Qwen_Image-2.1-MXFP4-Paiton-RDNA4', 'kind': 'image', 'family': 'Qwen-Image',
+         'managed': False, 'note': 'text→image + RGBA · Turbo FP8 18.5 GB · repo launcher'},
+        {'slug': 'flux2-klein', 'name': 'FLUX.2-klein 4B', 'bits': 'SDNQ 4-bit', 'size': '5.5 GB',
+         'repo': 'black-forest-labs/FLUX.2-klein-4B', 'kind': 'image', 'family': 'FLUX',
+         'managed': False, 'note': 'text→image 4B · repo launcher'},
+        {'slug': 'minimax-h3-image', 'name': 'MiniMax H3-Image 33B', 'bits': 'FP8', 'size': '48 GB',
+         'repo': 'EliovpAI/MiniMax-H3-Image-FP8-Paiton-RDNA4', 'kind': 'image', 'family': 'MiniMax',
+         'managed': False, 'note': 'text→image 33B · repo launcher'},
+        {'slug': 'minimax-h3', 'name': 'MiniMax H3', 'bits': 'FP8 / W4A8', 'size': '—',
+         'repo': 'EliovpAI/MiniMax-H3-FP8-Paiton-RDNA4', 'kind': 'video', 'family': 'MiniMax',
+         'managed': False, 'note': 'video + stereo audio · ComfyUI · repo launcher'},
+        {'slug': 'ltx25', 'name': 'LTX-2.5 22B', 'bits': 'FP8', 'size': '~22 GB',
+         'repo': 'EliovpAI/LTX-2.5-FP8-Paiton-RDNA4', 'kind': 'video', 'family': 'LTX',
+         'managed': False, 'note': 'text/image→video 22B · gated (accept + token)'},
+        {'slug': 'fastwan', 'name': 'FastWan FullAttn 5B', 'bits': '5B (3-step distill.)', 'size': '~11 GB',
+         'repo': 'FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers', 'kind': 'video', 'family': 'Wan2.2',
+         'managed': False, 'note': 'text→video 8.8 s / 2 s clip · ComfyUI · repo launcher'},
+        {'slug': 'wan22', 'name': 'Wan2.2 TI2V 5B', 'bits': '5B', 'size': '~11 GB',
+         'repo': 'Wan-AI/Wan2.2-TI2V-5B', 'kind': 'video', 'family': 'Wan2.2',
+         'managed': False, 'note': 'text/image→video · ComfyUI · repo launcher'},
+        {'slug': 'idol', 'name': 'Idol (3D Splat)', 'bits': '~9 GB', 'size': '~9 GB',
+         'repo': 'speridlabs/idol', 'kind': '3d', 'family': '3D',
+         'managed': False, 'note': 'photo→3D Gaussian splat · HF token + DINOv3 license'},
+        {'slug': 'meeting', 'name': 'Meeting Notes (preview)', 'bits': 'multi-model', 'size': '~6 GB',
+         'repo': '', 'kind': 'audio', 'family': 'Audio',
+         'managed': False, 'note': 'recordings→transcript + notes · preview · pyannote approval'},
     ]
     models = installer.check_model_download_status([dict(m) for m in PAITON_MODELS], kind='paiton')
     return jsonify({'success': True, 'models': models})

@@ -144,6 +144,101 @@ function fmtHpSize(bytes: number): string {
   return bytes + ' B';
 }
 
+// Shared searchable, grouped model picker (the Radiance-style dropdown), now
+// used by all installer model downloaders (Paiton / vLLM / LM Studio / Strata
+// / Radiance): a search input, an optional row of category chips, models
+// grouped by family with a per-model readout, and a ✓ on downloaded models.
+interface ModelPickerEntry {
+  key: string;
+  name: string;
+  family?: string;
+  meta?: string;
+  tag?: string;
+  note?: string;
+  downloaded?: boolean;
+  pct?: number;
+}
+function ModelPicker({ entries, value, onChange, width = 'w-[420px] max-w-full', placeholder = 'Search models…', disabled, chips }: {
+  entries: ModelPickerEntry[];
+  value: string;
+  onChange: (v: string) => void;
+  width?: string;
+  placeholder?: string;
+  disabled?: boolean;
+  chips?: { key: string; label: string; match: (e: ModelPickerEntry) => boolean }[];
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [chip, setChip] = useState('all');
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [open]);
+  const filtered = entries.filter((m) => {
+    const q = query.trim().toLowerCase();
+    const chipOk = !chips || chip === 'all' || (chips.find((c) => c.key === chip)?.match(m) ?? true);
+    return chipOk && (!q || m.name.toLowerCase().includes(q) || (m.family || '').toLowerCase().includes(q));
+  });
+  const groups: { family: string; models: ModelPickerEntry[] }[] = [];
+  for (const m of filtered) {
+    const f = m.family || 'Other';
+    const g = groups.find((x) => x.family === f);
+    if (g) g.models.push(m);
+    else groups.push({ family: f, models: [m] });
+  }
+  const selected = entries.find((m) => m.key === value);
+  return (
+    <div className={`relative ${width} ${disabled ? 'pointer-events-none opacity-50' : ''}`} ref={ref}>
+      <Search className="pointer-events-none absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
+      <input
+        value={open ? query : (selected?.name ?? '')}
+        onChange={(e) => setQuery(e.target.value)}
+        onFocus={() => { setQuery(''); setOpen(true); }}
+        placeholder={placeholder}
+        className="w-full rounded-md border border-border bg-background py-1.5 pl-8 pr-8 text-sm focus:outline-none focus:ring-1 focus:ring-primary"
+      />
+      <ChevronDown className={`pointer-events-none absolute right-2 top-2.5 h-4 w-4 text-muted-foreground transition-transform ${open ? 'rotate-180' : ''}`} />
+      {open && (
+        <div className="absolute z-50 mt-1 w-full overflow-hidden rounded-md border border-border bg-popover text-popover-foreground shadow-lg">
+          {chips && (
+            <div className="flex flex-wrap gap-1 border-b border-border/60 p-1.5">
+              {chips.map((c) => (
+                <button key={c.key} type="button" onClick={() => setChip(c.key)}
+                  className={`rounded-full px-2.5 py-0.5 text-xs ${chip === c.key ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:bg-muted/70'}`}>
+                  {c.label}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="max-h-72 overflow-y-auto">
+            {groups.length === 0 && <div className="px-3 py-2 text-xs text-muted-foreground">No models match “{query}”</div>}
+            {groups.map((g) => (
+              <div key={g.family}>
+                <div className="bg-muted/40 px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{g.family}</div>
+                {g.models.map((m) => (
+                  <button key={m.key} type="button"
+                    title={m.note ? `${m.name} — ${m.note}` : undefined}
+                    onClick={() => { onChange(m.key); setOpen(false); }}
+                    className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent ${value === m.key ? 'bg-accent/70' : ''}`}>
+                    <span className="flex-1 truncate">{m.name}</span>
+                    {m.meta && <span className="shrink-0 text-[11px] text-muted-foreground">{m.meta}{m.pct ? ` (${m.pct}%)` : ''}</span>}
+                    {m.downloaded && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />}
+                  </button>
+                ))}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function CollapsibleCard({
   icon,
   title,
@@ -232,10 +327,16 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   const [paitonUpdating, setPaitonUpdating] = useState(false);
   // Strata model download (the card's model selector + Install button):
   // catalog from /api/installer/strata/models, selected model, download state.
-  interface StrataModel { name: string; family: string; model: string; size: string; bits: string; service: boolean; local?: { on_disk: boolean; bytes_gb: number; verified: boolean } }
+  interface StrataModel { name: string; family: string; model: string; size: string; bits: string; nvidia?: boolean; service: boolean; local?: { on_disk: boolean; bytes_gb: number; verified: boolean } }
   const [strataModels, setStrataModels] = useState<StrataModel[]>([]);
   const [strataModel, setStrataModel] = useState('');
   const [strataDownloading, setStrataDownloading] = useState(false);
+  // Display labels for the Strata family keys (shown as group headers in the picker).
+  const STRATA_FAMILY_LABELS: Record<string, string> = {
+    qwen: 'Qwen3.8-Flash-Next', swift: 'Swift 1.5', coder: 'Qwen3.8 Coder',
+    unsloth: 'Qwen3.8 (Unsloth)', gyro: 'Qwen3.8 (Gyro)', nvfp4: 'Qwen3.8 NVFP4 (NVIDIA)',
+    qwen36: 'Qwen3.6-35B', ornith: 'Ornith-1.5', 'hy4-flash': 'Hy4-Flash', 'inkling-2-mini': 'Inkling-2-Mini',
+  };
   useEffect(() => {
     fetch(getApiUrl('/api/installer/strata/models'))
       .then((r) => r.json())
@@ -257,9 +358,9 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
       .catch(() => {});
   }, []);
   // Model downloaders (vLLM + LM Studio)
-  const [vllmModels, setVllmModels] = useState<{ slug: string; name: string; size: string; vram?: number | null; downloaded?: boolean; download_pct?: number }[]>([]);
-  const [lmstudioModels, setLmstudioModels] = useState<{ slug: string; name: string; size: string; vram?: number | null; downloaded?: boolean; download_pct?: number }[]>([]);
-  const [paitonModels, setPaitonModels] = useState<{ slug: string; name: string; bits: string; size: string; downloaded?: boolean; download_pct?: number }[]>([]);
+  const [vllmModels, setVllmModels] = useState<{ slug: string; name: string; size: string; vram?: number | null; family?: string; downloaded?: boolean; download_pct?: number }[]>([]);
+  const [lmstudioModels, setLmstudioModels] = useState<{ slug: string; name: string; size: string; vram?: number | null; family?: string; downloaded?: boolean; download_pct?: number }[]>([]);
+  const [paitonModels, setPaitonModels] = useState<{ slug: string; name: string; bits: string; size: string; family?: string; kind?: string; note?: string; managed?: boolean; downloaded?: boolean; download_pct?: number }[]>([]);
   const [vllmModel, setVllmModel] = useState('');
   const [lmstudioModel, setLmstudioModel] = useState('');
   const [vllmModelDownloading, setVllmModelDownloading] = useState(false);
@@ -271,35 +372,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   const [radianceDownloading, setRadianceDownloading] = useState(false);
   const [radianceModels, setRadianceModels] = useState<{ name: string; repo: string; file: string; size: string; tp: number; kind: string; family?: string; downloaded?: boolean }[]>([]);
   const [radianceModel, setRadianceModel] = useState('');
-  const [radianceQuery, setRadianceQuery] = useState('');
-  const [radiancePickerOpen, setRadiancePickerOpen] = useState(false);
-  const [radianceKind, setRadianceKind] = useState<'all' | 'llm' | 'image' | 'video' | 'other'>('all');
-  const radiancePickerRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!radiancePickerOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (radiancePickerRef.current && !radiancePickerRef.current.contains(e.target as Node)) {
-        setRadiancePickerOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
-  }, [radiancePickerOpen]);
-
-  const radianceFiltered = radianceModels.filter((m) => {
-    const q = radianceQuery.trim().toLowerCase();
-    const kindOk = radianceKind === 'all'
-      || (radianceKind === 'other' ? !['llm', 'image', 'video'].includes(m.kind) : m.kind === radianceKind);
-    return kindOk && (!q || m.name.toLowerCase().includes(q) || (m.family || '').toLowerCase().includes(q));
-  });
-  const radianceGroups: { family: string; models: typeof radianceFiltered }[] = [];
-  for (const m of radianceFiltered) {
-    const f = m.family || 'Other';
-    const g = radianceGroups.find((x) => x.family === f);
-    if (g) g.models.push(m);
-    else radianceGroups.push({ family: f, models: [m] });
-  }
   const [removeVenv, setRemoveVenv] = useState(false);
   const [removeCheckout, setRemoveCheckout] = useState(false);
   const [removeWorkspace, setRemoveWorkspace] = useState(false);
@@ -1326,17 +1399,12 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           <div className="space-y-2">
             <label className="text-xs font-medium text-muted-foreground">{t('inst.vllmModelLabel')}</label>
             <div className="flex items-center gap-2 flex-wrap">
-              <select
+              <ModelPicker
+                entries={vllmModels.map((m) => ({ key: m.slug, name: m.name, family: m.family, meta: m.size, downloaded: m.downloaded, pct: m.download_pct }))}
                 value={vllmModel}
-                onChange={(e) => setVllmModel(e.target.value)}
-                className="w-[220px] rounded-md border border-input bg-transparent px-3 py-1.5 text-sm shadow-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
-              >
-                {vllmModels.map((m) => (
-                  <option key={m.slug} value={m.slug}>
-                    {m.name} ({m.size}){m.downloaded ? ' ✓' : m.download_pct ? ` (${m.download_pct}%)` : ''}
-                  </option>
-                ))}
-              </select>
+                onChange={setVllmModel}
+                width="w-[380px] max-w-full"
+              />
               <Button onClick={startVllmModel} disabled={vllmModelDownloading || installing !== null || uninstalling !== null || updating !== null}>
                 {vllmModelDownloading ? <RefreshCw className="h-3 w-3 mr-1 animate-spin" /> : <Download className="h-3 w-3 mr-1" />}
                 {vllmModelDownloading ? t('inst.downloading') : t('inst.download')}
@@ -1415,7 +1483,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           <div className="flex items-center gap-2 flex-wrap">
             <Button
               onClick={startPaiton}
-              disabled={paitonInstalling || installing !== null || uninstalling !== null || updating !== null || !docker?.installed || !docker?.running}
+              disabled={paitonInstalling || installing !== null || uninstalling !== null || updating !== null || !docker?.installed || !docker?.running || paitonModels.find((m) => m.slug === paitonModel)?.managed === false}
             >
               <Download className="h-3 w-3 mr-1" />
               {paitonInstalling ? t('inst.paitonInstalling') : t('inst.paitonInstall')}
@@ -1477,26 +1545,41 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           <div className="space-y-2">
             <label className="text-xs font-medium text-muted-foreground">{t('inst.paitonModelLabel')}</label>
             <div className="flex items-center gap-2 flex-wrap">
-              <select
+              <ModelPicker
+                entries={paitonModels.map((m) => ({
+                  key: m.slug,
+                  name: m.name,
+                  family: m.family,
+                  tag: m.kind,
+                  note: m.note,
+                  meta: m.managed ? `${m.bits} · ${m.size}` : `repo launcher · ${m.size}`,
+                  downloaded: m.downloaded,
+                }))}
                 value={paitonModel}
-                onChange={(e) => setPaitonModel(e.target.value)}
-                className="w-[380px] rounded-md border border-input bg-transparent px-3 py-1.5 text-sm shadow-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
-              >
-                {paitonModels.map((m) => (
-                  <option key={m.slug} value={m.slug}>
-                    {m.name} — {m.bits} · {m.size}{m.downloaded ? ' ✓' : ''}
-                  </option>
-                ))}
-              </select>
+                onChange={setPaitonModel}
+                width="w-[380px] max-w-full"
+                chips={[
+                  { key: 'all', label: 'All', match: () => true },
+                  { key: 'llm', label: 'LLM', match: (m) => m.tag === 'llm' },
+                  { key: 'image', label: 'Image', match: (m) => m.tag === 'image' },
+                  { key: 'video', label: 'Video', match: (m) => m.tag === 'video' },
+                  { key: 'other', label: 'Other', match: (m) => !['llm', 'image', 'video'].includes(m.tag ?? '') },
+                ]}
+              />
               <Button
                 variant="outline"
                 onClick={startPaitonDownload}
-                disabled={paitonDownloading || paitonInstalling || installing !== null || uninstalling !== null || updating !== null || !docker?.installed || !docker?.running}
+                disabled={paitonDownloading || paitonInstalling || installing !== null || uninstalling !== null || updating !== null || !docker?.installed || !docker?.running || paitonModels.find((m) => m.slug === paitonModel)?.managed === false}
               >
                 <Download className={`h-3 w-3 mr-1 ${paitonDownloading ? 'animate-pulse' : ''}`} />
                 {t('inst.download')}
               </Button>
             </div>
+            {paitonModels.find((m) => m.slug === paitonModel)?.managed === false && (
+              <p className="text-xs text-amber-500/90">
+                Not installable from this card — launch it from the paiton-vllm-plugin repo ({paitonModels.find((m) => m.slug === paitonModel)?.note})
+              </p>
+            )}
           </div>
         </CollapsibleCard>
 
@@ -1622,64 +1705,26 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           <div className="space-y-2">
             <label className="text-xs font-medium text-muted-foreground">Model</label>
             <div className="flex items-center gap-2 flex-wrap">
-              {radianceModels.length > 0 && (
-                <div className="relative w-[420px] max-w-full" ref={radiancePickerRef}>
-                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-                  <input
-                    value={radiancePickerOpen ? radianceQuery : radianceModel}
-                    placeholder="Search models…"
-                    onFocus={() => { setRadianceQuery(''); setRadiancePickerOpen(true); }}
-                    onChange={(e) => { setRadianceQuery(e.target.value); setRadiancePickerOpen(true); }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Escape') setRadiancePickerOpen(false);
-                      if (e.key === 'Enter' && radianceFiltered.length > 0) {
-                        setRadianceModel(radianceFiltered[0].name);
-                        setRadiancePickerOpen(false);
-                      }
-                    }}
-                    className="w-full rounded-md border border-input bg-transparent py-1.5 pl-8 pr-8 text-sm shadow-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                  />
-                  <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-                  {radiancePickerOpen && (
-                    <div className="absolute z-50 mt-1 w-full overflow-hidden rounded-md border border-border bg-popover shadow-lg">
-                      <div className="flex gap-1 border-b border-border/60 p-1.5">
-                        {([['all', 'All'], ['llm', 'LLM'], ['image', 'Image'], ['video', 'Video'], ['other', 'Other']] as const).map(([k, label]) => (
-                          <button
-                            key={k}
-                            type="button"
-                            onClick={() => setRadianceKind(k)}
-                            className={`rounded px-2 py-0.5 text-xs transition-colors ${radianceKind === k ? 'bg-primary/15 text-primary' : 'text-muted-foreground hover:bg-accent'}`}
-                          >
-                            {label}
-                          </button>
-                        ))}
-                      </div>
-                      <div className="max-h-72 overflow-y-auto">
-                        {radianceGroups.length === 0 && (
-                          <div className="px-3 py-2 text-xs text-muted-foreground">No models match</div>
-                        )}
-                        {radianceGroups.map((g) => (
-                          <div key={g.family}>
-                            <div className="bg-muted/40 px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{g.family}</div>
-                            {g.models.map((m) => (
-                              <button
-                                key={m.name}
-                                type="button"
-                                onClick={() => { setRadianceModel(m.name); setRadiancePickerOpen(false); }}
-                                className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent ${radianceModel === m.name ? 'bg-accent/70' : ''}`}
-                              >
-                                <span className="flex-1 truncate">{m.name}</span>
-                                <span className="shrink-0 text-[11px] text-muted-foreground">{m.size} · tp{m.tp} ({m.kind})</span>
-                                {m.downloaded && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />}
-                              </button>
-                            ))}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
+              <ModelPicker
+                entries={radianceModels.map((m) => ({
+                  key: m.name,
+                  name: m.name,
+                  family: m.family,
+                  tag: m.kind,
+                  meta: `${m.size} · tp${m.tp} (${m.kind})`,
+                  downloaded: m.downloaded,
+                }))}
+                value={radianceModel}
+                onChange={setRadianceModel}
+                disabled={radianceModels.length === 0}
+                chips={[
+                  { key: 'all', label: 'All', match: () => true },
+                  { key: 'llm', label: 'LLM', match: (m) => m.tag === 'llm' },
+                  { key: 'image', label: 'Image', match: (m) => m.tag === 'image' },
+                  { key: 'video', label: 'Video', match: (m) => m.tag === 'video' },
+                  { key: 'other', label: 'Other', match: (m) => !['llm', 'image', 'video'].includes(m.tag ?? '') },
+                ]}
+              />
               <Button
                 variant="outline"
                 onClick={startRadianceDownload}
@@ -1740,17 +1785,12 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           <div className="space-y-2">
             <label className="text-xs font-medium text-muted-foreground">{t('inst.lmsModelLabel')}</label>
             <div className="flex items-center gap-2 flex-wrap">
-              <select
+              <ModelPicker
+                entries={lmstudioModels.map((m) => ({ key: m.slug, name: m.name, family: m.family, meta: m.size, downloaded: m.downloaded, pct: m.download_pct }))}
                 value={lmstudioModel}
-                onChange={(e) => setLmstudioModel(e.target.value)}
-                className="w-[220px] rounded-md border border-input bg-transparent px-3 py-1.5 text-sm shadow-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
-              >
-                {lmstudioModels.map((m) => (
-                  <option key={m.slug} value={m.slug}>
-                    {m.name} ({m.size}){m.downloaded ? ' ✓' : m.download_pct ? ` (${m.download_pct}%)` : ''}
-                  </option>
-                ))}
-              </select>
+                onChange={setLmstudioModel}
+                width="w-[380px] max-w-full"
+              />
               <Button onClick={startLmstudioModel} disabled={lmstudioModelDownloading || installing !== null || uninstalling !== null || updating !== null}>
                 {lmstudioModelDownloading ? <RefreshCw className="h-3 w-3 mr-1 animate-spin" /> : <Download className="h-3 w-3 mr-1" />}
                 {lmstudioModelDownloading ? t('inst.downloading') : t('inst.download')}
@@ -1951,19 +1991,20 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           <div className="space-y-2">
             <label className="text-xs font-medium text-muted-foreground">{t('inst.strataModelSelect')}</label>
             <div className="flex items-center gap-2 flex-wrap">
-              {strataModels.length > 0 && (
-                <select
-                  value={strataModel}
-                  onChange={(e) => setStrataModel(e.target.value)}
-                  className="w-[380px] rounded-md border border-input bg-transparent px-3 py-1.5 text-sm shadow-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                >
-                  {strataModels.map((m) => (
-                    <option key={m.name} value={m.name}>
-                      {m.name} — {m.bits} · {m.size}{m.service ? ` (${t('inst.strataHasService')})` : ''}{m.local?.on_disk ? ` ✓ ${t('inst.strataOnDisk')} ${m.local.bytes_gb} GB` : ''}
-                    </option>
-                  ))}
-                </select>
-              )}
+              <ModelPicker
+                entries={strataModels.map((m) => ({
+                  key: m.name,
+                  name: m.name,
+                  family: STRATA_FAMILY_LABELS[m.family] || m.family,
+                  meta: `${m.bits} · ${m.size}${m.nvidia ? ' · NVIDIA only' : ''}${m.service ? ` · ${t('inst.strataHasService')}` : ''}${m.local?.on_disk ? ` · ${m.local.bytes_gb} GB on disk` : ''}`,
+                  downloaded: !!m.local?.on_disk,
+                }))}
+                value={strataModel}
+                onChange={setStrataModel}
+                width="w-[380px] max-w-full"
+                placeholder={t('inst.strataModelSelect')}
+                disabled={strataModels.length === 0}
+              />
               <Button
                 variant="outline"
                 onClick={startStrataDownload}
