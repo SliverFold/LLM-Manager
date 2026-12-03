@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -72,13 +72,20 @@ export function BenchmarkScoresCard() {
   }, [expanded]);
 
   // Reports change only when a suite finishes, so a slow poll is plenty.
+  const jsonRef = useRef<string>('');
   useEffect(() => {
     let cancelled = false;
     const poll = async () => {
       try {
         const res = await fetch(getApiUrl('/api/benchmarks/scores'));
         const d: ScoresData = await res.json();
-        if (!cancelled && d.success) setData(d);
+        // Only commit when the payload actually changed — a fresh object every
+        // 30 s would otherwise re-render the chart and re-trigger its
+        // enter-animation (visible as label flicker).
+        if (!cancelled && d.success && JSON.stringify(d) !== jsonRef.current) {
+          jsonRef.current = JSON.stringify(d);
+          setData(d);
+        }
       } catch {
         // Backend may be mid-restart; the next poll recovers.
       }
@@ -208,7 +215,7 @@ export function BenchmarkScoresCard() {
                 ]) as any}
                 labelFormatter={() => (isTools ? t('bc.toolsMetric') : metric)}
               />
-              <Bar dataKey="value" radius={[3, 3, 0, 0]} maxBarSize={64}>
+              <Bar dataKey="value" radius={[3, 3, 0, 0]} maxBarSize={64} isAnimationActive={false}>
                 <LabelList dataKey="value" position="top" formatter={((v: any) => Number(v).toFixed(1)) as any} style={{ fontSize: 10, fill: 'var(--foreground)' }} />
                 {rows.map((r, i) => (
                   <Cell key={i} fill={r.kind === 'cloud' ? 'var(--muted-foreground)' : 'var(--primary)'} fillOpacity={r.kind === 'cloud' ? 0.55 : 0.85} />
