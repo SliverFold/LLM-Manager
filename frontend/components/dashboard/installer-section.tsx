@@ -1600,9 +1600,9 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
 
   // The loaded installer card — every gated variant in one fragment; exactly one
   // gate is non-null at a time. Rendered under its group's picker row.
-  const loadedCard = (
+  const loadedCard = (group: Set<string>) => (
     <>
-        {openCards.has('vllm') && (
+        {group.has('vllm') && openCards.has('vllm') && (
           <CollapsibleCard
             icon={<Cpu className="h-4 w-4 text-primary" />}
             title="vLLM"
@@ -1749,7 +1749,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
         )}
 
         {/* Paiton — Docker container install (any release model) */}
-        {openCards.has('paiton') && (<>
+        {group.has('paiton') && openCards.has('paiton') && (<>
           <CollapsibleCard
             icon={<Brain className="h-4 w-4 text-primary" />}
             title={t('inst.paitonTitle')}
@@ -1991,7 +1991,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
         </>)}
 
         {/* Radiance — AMD multi-GPU inference engine (Docker) */}
-        {openCards.has('radiance') && (
+        {group.has('radiance') && openCards.has('radiance') && (
           <CollapsibleCard
             icon={<Zap className="h-4 w-4 text-primary" />}
             title={t('inst.radianceTitle')}
@@ -2122,7 +2122,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
         )}
 
         {/* LM Studio card */}
-        {openCards.has('lmstudio') && (
+        {group.has('lmstudio') && openCards.has('lmstudio') && (
           <CollapsibleCard
               icon={<Sparkles className="h-4 w-4 text-primary" />}
               title={t('inst.lmsTitle')}
@@ -2201,7 +2201,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
         )}
 
         {/* llama.cpp card */}
-        {openCards.has('llamacpp') && (
+        {group.has('llamacpp') && openCards.has('llamacpp') && (
           <CollapsibleCard
             icon={<Terminal className="h-4 w-4 text-primary" />}
             title={t('inst.llamacppTitle')}
@@ -2261,7 +2261,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
         )}
 
         {/* Ollama card */}
-        {openCards.has('ollama') && (
+        {group.has('ollama') && openCards.has('ollama') && (
           <CollapsibleCard
             icon={<Boxes className="h-4 w-4 text-primary" />}
             title={t('inst.ollamaTitle')}
@@ -2321,7 +2321,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
         )}
 
         {/* Strata — local AI engine (Docker image + terminal CLI) */}
-        {openCards.has('strata') && (<>
+        {group.has('strata') && openCards.has('strata') && (<>
           <CollapsibleCard
             icon={<Sparkles className="h-4 w-4 text-primary" />}
             title={t('inst.strataTitle')}
@@ -2563,7 +2563,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
         </>)}
 
         {/* ComfyUI card */}
-        {openCards.has('comfyui') && (
+        {group.has('comfyui') && openCards.has('comfyui') && (
           <CollapsibleCard
             icon={<ImageIcon className="h-4 w-4 text-primary" />}
             title={t('inst.comfyuiTitle')}
@@ -2646,7 +2646,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
         {/* Hermes profiles — orphan cleanup. Each service card owns a
         profile; a fresh install wipes the card list without touching
         the profiles, so this finds + removes the ones left behind. */}
-        {openCards.has('hermesProfiles') && (
+        {group.has('hermesProfiles') && openCards.has('hermesProfiles') && (
           <CollapsibleCard
             icon={<Bot className="h-4 w-4 text-primary" />}
             title={t('inst.hpTitle')}
@@ -2730,12 +2730,12 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
 
         {/* ── Model map: curated catalog of downloadable models (Hugging Face /
         local dirs, resolved to files on the drive) — self-contained card, own persistence. */}
-        {openCards.has('modelmap') && (
+        {group.has('modelmap') && openCards.has('modelmap') && (
           <ModelMapCard />
         )}
 
         {/* GuideLLM — benchmark engine (powers the Benchmark buttons on service cards) */}
-        {openCards.has('guidellm') && (
+        {group.has('guidellm') && openCards.has('guidellm') && (
           <CollapsibleCard
             icon={<Gauge className="h-4 w-4 text-primary" />}
             title={t('inst.glTitle')}
@@ -2782,7 +2782,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
 
         {/* Intelligence benchmarks (lm-eval-harness + deterministic tool-call
             suite) — powers the Brains/Tools benchmark suites on service cards. */}
-        {openCards.has('intel') && (
+        {group.has('intel') && openCards.has('intel') && (
           <CollapsibleCard
             icon={<Brain className="h-4 w-4 text-primary" />}
             title={t('inst.intelTitle')}
@@ -2828,13 +2828,13 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
         )}
 
         {/* Model tools: client-side tooling for the models (future model tools live under this header) — hidden for now, see SHOW_MODEL_TOOLS */}
-        {SHOW_MODEL_TOOLS && (openCards.has('qwen') || openCards.has('codex') || openCards.has('aider')) && (
+        {SHOW_MODEL_TOOLS && (group.has('qwen') && openCards.has('qwen') || group.has('codex') && openCards.has('codex') || group.has('aider') && openCards.has('aider')) && (
           <div className="pt-2">
             <div className="mb-3 flex flex-wrap items-baseline gap-x-2">
               <h3 className="text-xs font-display font-semibold text-muted-foreground uppercase tracking-wide">{t('inst.toolsHeader')}</h3>
               <span className="text-[11px] text-muted-foreground/70">{t('inst.toolsHeaderNote')}</span>
             </div>
-            {openCards.has('qwen') && (
+            {group.has('qwen') && openCards.has('qwen') && (
             <CollapsibleCard
               icon={<Bot className="h-4 w-4 text-primary" />}
               title={t('inst.qwenToolsTitle')}
@@ -2911,7 +2911,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
               </div>
             </CollapsibleCard>
             )}
-            {openCards.has('codex') && (
+            {group.has('codex') && openCards.has('codex') && (
             <CollapsibleCard
               icon={<Bot className="h-4 w-4 text-primary" />}
               title={t('inst.codexTitle')}
@@ -2962,7 +2962,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
               </div>
             </CollapsibleCard>
             )}
-            {openCards.has('aider') && (
+            {group.has('aider') && openCards.has('aider') && (
             <CollapsibleCard
               icon={<Sparkles className="h-4 w-4 text-primary" />}
               title={t('inst.aiderTitle')}
@@ -3017,7 +3017,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
         )}
 
         {/* Hermes webapp card (compact) */}
-        {openCards.has('hermes') && (
+        {group.has('hermes') && openCards.has('hermes') && (
           <CollapsibleCard
             icon={<Bot className="h-4 w-4 text-primary" />}
             title={t('inst.hermesTitle')}
@@ -3096,7 +3096,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
         )}
 
         {/* OpenViking — Hermes long-term memory (compact) */}
-        {openCards.has('openviking') && (
+        {group.has('openviking') && openCards.has('openviking') && (
           <CollapsibleCard
             icon={<Brain className="h-4 w-4 text-primary" />}
             title={t('inst.ovTitle')}
@@ -3217,7 +3217,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
         {/* Hermes VCC — instant context compaction (deterministic, zero extra
         model calls). Sits under the OpenViking card: same family —
         Hermes engine upgrades, not model services. */}
-        {openCards.has('vcc') && (
+        {group.has('vcc') && openCards.has('vcc') && (
           <CollapsibleCard
             icon={<Zap className="h-4 w-4 text-primary" />}
             title={t('inst.vccTitle')}
@@ -3377,7 +3377,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           </div>
           </div>
           {openKeyFor(BACKEND_KEYS) && (
-            <div className="pb-4">{loadedCard}</div>
+            <div className="pb-4">{loadedCard(BACKEND_KEYS)}</div>
           )}
         </div>
 
@@ -3410,7 +3410,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           </div>
           </div>
           {openKeyFor(FRONTEND_KEYS) && (
-            <div className="pb-4">{loadedCard}</div>
+            <div className="pb-4">{loadedCard(FRONTEND_KEYS)}</div>
           )}
         </div>
 
@@ -3443,7 +3443,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           </div>
           </div>
           {openKeyFor(SYSTEM_KEYS) && (
-            <div className="pb-4">{loadedCard}</div>
+            <div className="pb-4">{loadedCard(SYSTEM_KEYS)}</div>
           )}
         </div>
 
