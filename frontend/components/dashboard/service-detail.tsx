@@ -324,6 +324,9 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     // itself is static — the full card). Keyed by card index as a string.
     free_vram_gb_by_card?: Record<string, number> | null;
     rope_scaling?: { type: string; factor: number; max_position_embeddings: number | null; effective_max_window: number | null } | null;
+    // True when a start above the native window gets a YaRN flag baked in
+    // automatically (radiance/vLLM/llama.cpp). lmstudio & strata: false.
+    yarn_extendable?: boolean;
     config?: { num_hidden_layers: number | null; num_key_value_heads: number | null; head_dim: number | null; max_position_embeddings: number | null };
     tp?: number | null; bottleneck_gpu?: number | null;
     overhead_floor_gb?: number | null; overhead_frac?: number | null;
@@ -461,6 +464,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             overhead_gb: data.overhead_gb ?? 2.0,
             free_vram_gb_by_card: data.free_vram_gb_by_card ?? null,
             rope_scaling: data.rope_scaling ?? null,
+            yarn_extendable: data.yarn_extendable ?? false,
             config: data.config ?? null,
             tp: data.tp ?? null,
             bottleneck_gpu: data.bottleneck_gpu ?? null,
@@ -1573,12 +1577,12 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                             <br />
                             {estimateInfo.rope_scaling?.effective_max_window
                               ? t('sd.ropeSupport', { type: estimateInfo.rope_scaling.type, factor: estimateInfo.rope_scaling.factor, k: (estimateInfo.rope_scaling.effective_max_window / 1000).toFixed(1) })
-                              : loaderKey === 'radiance'
+                              : loaderKey === 'radiance' || estimateInfo.yarn_extendable
                                 ? (() => {
                                     const native = estimateInfo.config?.max_position_embeddings;
                                     if (!native) return t('sd.nativeUnknown');
                                     if (ctxValue > native) {
-                                      return t('sd.nativeBeyond', { k: (native / 1000).toFixed(1), factor: (ctxValue / native).toFixed(2) });
+                                      return t('sd.nativeBeyond', { engine: loaderKey === 'vllm' ? 'vLLM' : loaderKey === 'llama_cpp' ? 'llama.cpp' : 'radiance', k: (native / 1000).toFixed(1), factor: (ctxValue / native).toFixed(2) });
                                     }
                                     return t('sd.nativeWithin', { k: (native / 1000).toFixed(1) });
                                   })()

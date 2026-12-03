@@ -243,13 +243,29 @@ class VllmLoader(Loader):
         tool_parser = _detect_tool_call_parser(model)
         tool_args = f' \\\n    --enable-auto-tool-choice \\\n    --tool-call-parser {tool_parser}'
 
+        # Context beyond the model's native window: bake a static YaRN
+        # override into the serve line so vLLM serves the longer window
+        # (the estimator caps the slider at 4x native; the manager passes
+        # the model's native window into params at build time).
+        rope_args = ''
+        try:
+            native_win = int(params.get('native_window') or 0)
+        except (TypeError, ValueError):
+            native_win = 0
+        if native_win and mml > native_win:
+            import json as _json
+            _yarn = _json.dumps({'rope_type': 'yarn',
+                                 'factor': round(mml / native_win, 4),
+                                 'original_max_position_embeddings': native_win})
+            rope_args = f" --rope-scaling '{_yarn}'"
+
         serve_flags = (
             f'--tensor-parallel-size {tp} \\\n'
             f'    --port {port} \\\n'
             f'    --host 0.0.0.0 \\\n'
             f'    --gpu-memory-utilization {gmu} \\\n'
             f'    --max-model-len {mml} \\\n'
-            f'    --dtype {dtype}{kv_args}{mns_args}{tool_args}'
+            f'    --dtype {dtype}{kv_args}{mns_args}{tool_args}{rope_args}'
         )
 
         if which('vllm'):

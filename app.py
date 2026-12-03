@@ -816,6 +816,29 @@ def _radiance_rad_size_gb(entry):
         pass
     return 0.0
 
+def _model_native_window(model, service):
+    """The model's native context window (position embeddings), or None.
+
+    build_service() call sites pass this into loader params so vLLM/llama.cpp
+    can bake the right YaRN factor into the start script when the card's
+    context sits above the native window. Same config lookups the estimate
+    endpoint already uses (GGUF metadata for GGUF-served backends, HF config
+    otherwise)."""
+    try:
+        cfg = None
+        loader = (service or {}).get('loader')
+        if (loader in ('lmstudio', 'llama_cpp')) or (model and str(model).endswith('.gguf')):
+            cfg = _get_gguf_config(model, service)
+        if not cfg:
+            cfg = _get_model_config(model) if model else None
+        if not cfg:
+            return None
+        mp = cfg.get('max_position_embeddings') or (cfg.get('text_config') or {}).get('max_position_embeddings')
+        return int(mp) if mp else None
+    except Exception:
+        return None
+
+
 @app.route('/api/vllm/estimate-max-context', methods=['POST'])
 def estimate_max_context():
     """Estimate the max context length for a vLLM model based on its architecture
@@ -823,7 +846,10 @@ def estimate_max_context():
     data = request.get_json(silent=True) or {}
     model = data.get('model')  # e.g., "cyankiwi/Qwen3.5-9B-AWQ-4bit"
     gpu_index = data.get('gpu_index', 0)
-    gpu_mem_util = data.get('gpu_memory_utilization', 0.97)
+    # 'or', not a default arg: the frontend can send an explicit null when the
+    # service has no %VRAM saved, and None slipped straight into the math
+    # (float * None) as a 500.
+    gpu_mem_util = data.get('gpu_memory_utilization') or 0.97
     kv_cache_dtype = data.get('kv_cache_dtype', 'fp8')
 
     if not model:
@@ -1315,6 +1341,12 @@ def estimate_max_context():
     max_pos = (config or {}).get('max_position_embeddings') or (config or {}).get('text_config', {}).get('max_position_embeddings')
     effective_window = (rope['effective_max_window'] if rope and rope.get('effective_max_window') else max_pos)
     caps = []
+    # Which loaders can stretch past the native window at serve time by
+    # applying YaRN automatically when the chosen context exceeds it:
+    # radiance (rope-scaling yaml line), vLLM/Paiton-family (--rope-scaling
+    # JSON), llama.cpp (--rope-scaling yarn). LM Studio and Strata expose no
+    # rope knob, so their cards stay capped at the native window.
+    yarn_extendable = is_radiance or is_vllm or is_llama_cpp
     if is_radiance:
         # Radiance can stretch past the native window at serve time (static
         # YaRN, rope-scaling), and its stored max-model-len is a serving
@@ -1322,6 +1354,14 @@ def estimate_max_context():
         # VRAM can actually hold, up to the engine's 1M ceiling. The card
         # shows the native window and the YaRN factor needed to reach further.
         caps.append(1048576)
+    elif yarn_extendable:
+        # vLLM / llama.cpp bake the YaRN flag in at start (the manager passes
+        # the model's native window into build_service), so the slider may go
+        # past the native window whenever VRAM holds. Guarded at 4x native —
+        # past that the long-range degradation of static YaRN gets real — and
+        # at the 1M engine ceiling.
+        base_window = int(effective_window or max_pos or 0)
+        caps.append(min(4 * base_window, 1048576) if base_window else 262144)
     elif effective_window:
         caps.append(int(effective_window))
     else:
@@ -1371,6 +1411,11 @@ def estimate_max_context():
         # model can be pushed past its native window (and to what effective
         # window), so it can show the "push to 300-400K" capability.
         'rope_scaling': rope,
+        # True when a context above the native window is servable: the loader
+        # applies YaRN at start by itself (radiance/vLLM/llama.cpp). The card
+        # pairs this with config.max_position_embeddings to label how far the
+        # slider reaches and which factor a given position means.
+        'yarn_extendable': yarn_extendable,
         'config': {
             'num_hidden_layers': (config or {}).get('num_hidden_layers') or (config or {}).get('text_config', {}).get('num_hidden_layers'),
             'num_key_value_heads': (config or {}).get('num_key_value_heads') or (config or {}).get('text_config', {}).get('num_key_value_heads'),
@@ -2380,6 +2425,9 @@ echo "Starting service, log: {log_file}"
                     **service.get('default_params', {}),
                     'port': port,
                     'gpus': gpus,
+                    # vLLM/llama_cpp bake the YaRN factor into the script when
+                    # the chosen context is above the model's native window.
+                    'native_window': _model_native_window(service['model'], service),
                     **{k: v for k, v in data.items() if k in schema_names},
                     # Last on purpose: when the live cards can't honor the
                     # requested claim the guard trims it, and the script must
@@ -6152,6 +6200,7 @@ def generate_service():
         result = loader.build_service(key, model, {
             'gpus': gpus,
             'port': port,
+            'native_window': _model_native_window(model, {'loader': loader.key}),
             **(data.get('params') or {}),
         })
     except (FileNotFoundError, ValueError) as e:

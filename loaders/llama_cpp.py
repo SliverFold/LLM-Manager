@@ -42,6 +42,18 @@ class LlamaCppLoader(Loader):
         kv = str(params.get('kv_cache_type') or 'f16')
         if kv not in ('f16', 'bf16', 'q8_0', 'q5_0', 'q4_0', 'q5_1', 'q4_1'):
             kv = 'f16'
+
+        # Context above the model's native window: apply YaRN at serve time.
+        # llama.cpp derives the scaling factor from -c vs the original
+        # training ctx; we pin the original from the model metadata the
+        # manager passes into build_service params.
+        rope_flags = ''
+        try:
+            native_win = int(params.get('native_window') or 0)
+        except (TypeError, ValueError):
+            native_win = 0
+        if native_win and ctx > native_win:
+            rope_flags = f' --rope-scaling yarn --yarn-orig-ctx {native_win}'
         kv_flags = '' if kv == 'f16' else f'    --cache-type-k {kv} \\\n    --cache-type-v {kv} \\\n'
         log_file = f'/home/{os.getlogin()}/logs/llamacpp_{key}.log'
         os.makedirs(os.path.dirname(log_file), exist_ok=True)
@@ -98,7 +110,7 @@ set -euo pipefail
     --port {port} \
     --host 0.0.0.0 \
     -c {ctx} \
-    --gpu-layers {ngl} \
+    --gpu-layers {ngl}{rope_flags} \
 {kv_flags}    > {log_file} 2>&1 &
 echo "llama-server {model_base} starting on port {port} (log: {log_file})"
 """
@@ -124,7 +136,7 @@ docker run -d --name mgr_{key} \\
         --port {port} \
         --host 0.0.0.0 \
         -c {ctx} \
-        --gpu-layers {ngl} \
+        --gpu-layers {ngl}{rope_flags} \
 {kv_flags}    > {log_file} 2>&1
 echo "llama-server {model_base} starting on port {port} (log: {log_file})"
 """
