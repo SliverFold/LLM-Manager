@@ -1367,9 +1367,9 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                 </Button>
               </div>
               )}
-              {/* The cap note used to print here; it now rides on the %VRAM label's
-                  hover pop-out, and the KV strip takes this slot. */}
-              {kvStrip}
+              {/* The cap note used to print here; it now rides on the %VRAM
+                  label's hover pop-out. The KV strip moved down to sit directly
+                  above the Context slider, which is the decision it feeds. */}
               {/* Strata only: where the model actually lives. A big mixture of
                   experts never fits on the cards, so Strata pins part of it in
                   RAM and only reads the rest from the file when that RAM budget
@@ -1387,9 +1387,9 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   loaders have no block here yet; each one needs its own flags
                   reasoned through before the numbers mean anything. */}
               {loaderKey === 'strata' && fitHw && (
-                <div className="space-y-1 pt-2">
-                  <label className="text-sm font-medium">{t('sd.hwFitLabel')}</label>
-                  <p className="text-xs text-muted-foreground">
+                <div className="space-y-0.5 pt-1.5">
+                  <label className="text-xs font-medium">{t('sd.hwFitLabel')}</label>
+                  <p className="text-[11px] leading-snug text-muted-foreground">
                     {fitHw.checked
                       ? t('sd.hwFitMachine', {
                           ram: fitHw.ram_gb,
@@ -1399,15 +1399,16 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                         })
                       : t('sd.hwFitUnknown')}
                   </p>
-                  <p className="text-xs text-muted-foreground">{t('sd.hwFitCards', { list: fitCards })}</p>
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-[11px] leading-snug text-muted-foreground">
+                    {t('sd.hwFitCards', { list: fitCards })}
+                    {' · '}
                     {fitHw.cpu.model ? `${fitHw.cpu.model} · ${fitHw.cpu.threads}` : `${fitHw.cpu.threads} threads`}
                     {fitHw.cpu.avx2 === false ? ` — ${t('sd.hwFitNoAvx2')}` : ''}
                   </p>
                 </div>
               )}
               {loaderKey === 'strata' && (
-                <div className="space-y-1.5 pt-2">
+                <div className="space-y-1.5 pt-1.5">
                   <HoverNote label={t('sd.strataMemoryLabel')} text={t('sd.strataMemoryNote')} />
                   <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
                     {STRATA_NUMBERS.map((f) => (
@@ -1460,6 +1461,10 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   </div>
                 </div>
               )}
+              {/* KV cache strip — sits directly above the Context slider here
+                  because the quantization chosen here sets how much context
+                  actually fits (the same coupling the two sliders share). */}
+              {kvStrip}
               {/* Max model length slider (vLLM / Paiton) */}
               <div className="space-y-1 pt-2">
                 <div className="flex items-center justify-between">
