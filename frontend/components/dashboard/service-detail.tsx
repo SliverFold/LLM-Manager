@@ -1437,18 +1437,18 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                       {/* Invisible label of the same line-height keeps the
                           button exactly level with the inputs in the grid. */}
                       <span className="invisible text-[10px]">.</span>
-                      <Button
-                        size="sm"
-                        className="h-6 w-fit gap-1 px-2 text-[11px]"
-                        onClick={applyStrataNumbers}
-                        disabled={strataSaving}
-                      >
-                        {strataSaving ? t('sd.setting') : t('sd.set')}
-                      </Button>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          size="sm"
+                          className="h-6 shrink-0 gap-1 px-2 text-[11px]"
+                          onClick={applyStrataNumbers}
+                          disabled={strataSaving}
+                        >
+                          {strataSaving ? t('sd.setting') : t('sd.set')}
+                        </Button>
+                        <span className="text-[10px] leading-tight text-muted-foreground">{t('sd.strataEmptyAuto')}</span>
+                      </div>
                     </div>
-                  </div>
-                  <div className="flex items-center gap-2 pb-1">
-                    <span className="text-[10px] text-muted-foreground">{t('sd.strataEmptyAuto')}</span>
                   </div>
                   <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
                     {([
