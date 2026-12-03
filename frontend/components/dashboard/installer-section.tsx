@@ -11,7 +11,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { toast } from 'sonner';
 import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
-import { Cpu, Bot, Download, RefreshCw, ExternalLink, CheckCircle2, AlertCircle, Trash2, XCircle, Image as ImageIcon, Sparkles, Brain, ChevronDown, Search, Zap, Gauge, Terminal, Boxes, FileText, Copy } from 'lucide-react';
+import { Cpu, Bot, Download, RefreshCw, ExternalLink, CheckCircle2, AlertCircle, Trash2, XCircle, Image as ImageIcon, Sparkles, Brain, ChevronDown, Search, Zap, Gauge, Terminal, Boxes, FileText, Copy, Palette } from 'lucide-react';
 
 interface InstallerStatus {
   system: {
@@ -485,7 +485,11 @@ function InstallerLogsButton({ kind, label, t }: {
 const SHOW_MODEL_TOOLS = false;
 // Installer groups — a loaded card renders directly under its group's picker
 // row, pushing the other rows below it.
-const BACKEND_KEYS = new Set(['vllm', 'paiton', 'radiance', 'lmstudio', 'llamacpp', 'ollama', 'strata', 'comfyui']);
+const BACKEND_KEYS = new Set(['vllm', 'paiton', 'radiance', 'lmstudio', 'llamacpp', 'ollama', 'strata', 'comfyui', 'invokeai', 'wangp', 'fugue', 'localai', 'acestep', 'diffrhythm', 'musicgpt']);
+// Media generation backends (backend installer cards + media service engines).
+// Their catalog lives in installer.MEDIA_BACKENDS; the FE renders ONE generic
+// card per open slug, formatted exactly like the ComfyUI card.
+const MEDIA_SLUGS = ['invokeai', 'wangp', 'fugue', 'localai', 'acestep', 'diffrhythm', 'musicgpt'];
 const FRONTEND_KEYS = new Set(['hermes', 'openviking', 'vcc', 'guidellm', 'intel']);
 const SYSTEM_KEYS = new Set(['hermesProfiles', 'modelmap', 'qwen', 'codex', 'aider']);
 
@@ -629,6 +633,18 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   const [comfyuiModel, setComfyuiModel] = useState('');
   const [comfyuiDownloading, setComfyuiDownloading] = useState(false);
   const [comfyuiDeleting, setComfyuiDeleting] = useState(false);
+  // Media backends: rows from /api/installer/media/backends + per-slug model
+  // catalogs + busy flags (one slug at a time per flag, like the comfy group).
+  interface MediaBackendRow { slug: string; name: string; kind: string; url: string; dir: string; port: number | null; ui: boolean; note: string; installed: boolean; version: string | null; running: boolean }
+  interface MediaModelRow { slug: string; name: string; family?: string; kind: string; size: string; url?: string; note?: string; downloaded?: boolean; managed?: boolean }
+  const [mediaBackends, setMediaBackends] = useState<MediaBackendRow[]>([]);
+  const [mediaModels, setMediaModels] = useState<Record<string, MediaModelRow[]>>({});
+  const [mediaModelSel, setMediaModelSel] = useState<Record<string, string>>({});
+  const [mediaInstalling, setMediaInstalling] = useState<string | null>(null);
+  const [mediaUninstalling, setMediaUninstalling] = useState<string | null>(null);
+  const [mediaUpdating, setMediaUpdating] = useState<string | null>(null);
+  const [mediaDownloading, setMediaDownloading] = useState<string | null>(null);
+  const [mediaDeleting, setMediaDeleting] = useState<string | null>(null);
 
   const [removeVenv, setRemoveVenv] = useState(false);
   const [removeCheckout, setRemoveCheckout] = useState(false);
@@ -859,6 +875,10 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             setComfyuiDownloading(false);
             setVllmModelDownloading(false);
             setLmstudioModelDownloading(false);
+            setMediaInstalling(null);
+            setMediaUninstalling(null);
+            setMediaUpdating(null);
+            setMediaDownloading(null);
             if (data.status === 'done' && logJob) {
               if (logJob.startsWith('paiton')) refreshModelCatalog('paiton');
               else if (logJob.startsWith('radiance')) refreshModelCatalog('radiance');
@@ -866,6 +886,8 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
               else if (logJob.startsWith('comfyui_dl')) refreshModelCatalog('comfyui');
               else if (logJob.startsWith('vllm-model')) refreshModelCatalog('vllm');
               else if (logJob.startsWith('lmstudio-model')) refreshModelCatalog('lmstudio');
+              else if (logJob.startsWith('media_dl')) refreshMediaModels(logJob.replace('media_dl-', '').split('-')[0]);
+              else if (/-(invokeai|wangp|fugue|localai|acestep|diffrhythm|musicgpt)/.test(logJob)) refreshMedia();
             }
             setLogJob(null);
             const done = data.status === 'done';
@@ -889,6 +911,10 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           setComfyuiDownloading(false);
           setVllmModelDownloading(false);
           setLmstudioModelDownloading(false);
+          setMediaInstalling(null);
+          setMediaUninstalling(null);
+          setMediaUpdating(null);
+          setMediaDownloading(null);
           setLogJob(null);
         }
       } catch {
@@ -1421,6 +1447,38 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
     }
   }, [radianceModel, t]);
 
+  // Media backends: picker rows + per-card model catalog (fetched lazily when
+  // a card opens; refreshed when its download job finishes).
+  const refreshMedia = useCallback(() => {
+    fetch(getApiUrl('/api/installer/media/backends'))
+      .then((r) => r.json())
+      .then((d) => { if (d?.success && Array.isArray(d.backends)) setMediaBackends(d.backends); })
+      .catch(() => {});
+  }, []);
+  const refreshMediaModels = useCallback((slug: string) => {
+    fetch(getApiUrl(`/api/installer/media/models?slug=${encodeURIComponent(slug)}`))
+      .then((r) => r.json())
+      .then((d) => {
+        if (!d?.success || !Array.isArray(d.models)) return;
+        setMediaModels((cur) => ({ ...cur, [slug]: d.models }));
+        setMediaModelSel((cur) => cur[slug] ? cur : {
+          ...cur,
+          [slug]: (d.models.find((m: MediaModelRow & { managed?: boolean }) => m.downloaded && m.managed !== false)
+            || d.models.find((m: MediaModelRow & { managed?: boolean }) => m.managed !== false)
+            || d.models[0])?.slug || '',
+        });
+      })
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    refreshMedia();
+    const iv = setInterval(refreshMedia, 15_000);
+    return () => { clearInterval(iv); };
+  }, [refreshMedia]);
+  useEffect(() => {
+    for (const s of MEDIA_SLUGS) if (openCards.has(s) && !mediaModels[s]) refreshMediaModels(s);
+  }, [openCards, mediaModels, refreshMediaModels]);
+
   // ComfyUI: download one catalog model into <checkout>/models (backend job,
   // log panel opens exactly like the other downloaders; the polling effect
   // refreshes the picker's downloaded badges when the job ends).
@@ -1448,6 +1506,78 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
       setComfyuiDownloading(false);
     }
   }, [t, comfyuiModel, comfyDir]);
+
+  // Media backend install/update/uninstall/download/delete — same job/log
+  // plumbing as every other installer card.
+  const mediaJob = useCallback(async (url: string, body: Record<string, string>, type: 'install' | 'uninstall' | 'update', clear: (v: string | null) => void, slug: string) => {
+    clear(slug);
+    try {
+      const res = await fetch(getApiUrl(url), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      });
+      const data: { success: boolean; job?: string; message?: string } = await res.json();
+      if (data.success && data.job) {
+        setLogJobType(type);
+        setLogJob(data.job);
+        setLogText('');
+        setLogStatus('running');
+      } else {
+        toast.error(data.message || t('inst.startFailed'));
+        clear(null);
+      }
+    } catch (e: any) {
+      toast.error(t('inst.startFailed', { msg: e?.message || String(e) }));
+      clear(null);
+    }
+  }, [t]);
+  const mediaInstall = useCallback((slug: string) => { setMediaInstalling(slug); void mediaJob('/api/installer/media/install', { slug }, 'install', setMediaInstalling, slug); }, [mediaJob]);
+  const mediaUninstall = useCallback((slug: string) => {
+    if (!window.confirm(t('inst.mediaUninstallConfirm', { name: mediaBackends.find((x) => x.slug === slug)?.name || slug }))) return;
+    setMediaUninstalling(slug);
+    void mediaJob('/api/installer/uninstall', { kind: slug }, 'uninstall', setMediaUninstalling, slug);
+  }, [t, mediaJob]);
+  const mediaUpdate = useCallback((slug: string) => { setMediaUpdating(slug); void mediaJob('/api/installer/update', { kind: slug }, 'update', setMediaUpdating, slug); }, [mediaJob]);
+  const mediaDownload = useCallback(async (slug: string) => {
+    const model = mediaModelSel[slug];
+    if (!model) return;
+    setMediaDownloading(slug);
+    try {
+      const res = await fetch(getApiUrl('/api/installer/media/download'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ slug, model }),
+      });
+      const data: { success: boolean; job?: string; message?: string } = await res.json();
+      if (data.success && data.job) {
+        setLogJobType('install');
+        setLogJob(data.job);
+        setLogText('');
+        setLogStatus('running');
+      } else {
+        toast.error(data.message || t('inst.startFailed'));
+        setMediaDownloading(null);
+      }
+    } catch (e: any) {
+      toast.error(t('inst.startFailed', { msg: e?.message || String(e) }));
+      setMediaDownloading(null);
+    }
+  }, [t, mediaModelSel]);
+  const mediaDelete = useCallback(async (slug: string, name: string) => {
+    const model = mediaModelSel[slug];
+    if (!model) return;
+    if (!window.confirm(t('inst.modelDeleteConfirm', { name }))) return;
+    setMediaDeleting(slug);
+    try {
+      const res = await fetch(getApiUrl('/api/installer/model-delete'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: slug, model }),
+      });
+      const data: { success: boolean; message?: string } = await res.json();
+      if (data.success) { toast.success(data.message || t('inst.delete')); refreshMediaModels(slug); }
+      else toast.error(data.message || 'Delete failed');
+    } catch (e: any) {
+      toast.error(t('inst.startFailed', { msg: e?.message || String(e) }));
+    } finally {
+      setMediaDeleting(null);
+    }
+  }, [t, mediaModelSel, refreshMediaModels]);
 
   const startRadianceUninstall = useCallback(async () => {
     setUninstalling('radiance');
@@ -2817,7 +2947,126 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           </CollapsibleCard>
         )}
 
-        {/* Hermes profiles — orphan cleanup. Each service card owns a
+        {/* Media backends (InvokeAI / WanGP / Fugue / LocalAI / ACE-Step /
+            DiffRhythm / MusicGPT) — one generic card per open slug, formatted
+            exactly like the ComfyUI card: install/update/uninstall, logs,
+            and the model downloader at the bottom. */}
+        {MEDIA_SLUGS.filter((s) => group.has(s) && openCards.has(s)).map((s) => {
+          const b = mediaBackends.find((x) => x.slug === s);
+          if (!b) return null;
+          const models = mediaModels[s] || [];
+          const sel = models.find((m) => m.slug === mediaModelSel[s]);
+          return (
+            <CollapsibleCard
+              key={s}
+              icon={<Palette className="h-4 w-4 text-primary" />}
+              title={b.name}
+              headerRight={<div className="flex items-center gap-2">{siteLink(b.url)}</div>}
+              statusBadges={
+                b.installed ? (
+                  <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                    <CheckCircle2 className="mr-1 h-3 w-3" />
+                    {t('inst.installed')} {b.version}
+                  </Badge>
+                ) : (
+                  <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+                )
+              }
+              expanded
+              bare
+              onToggle={() => closeCard(s)}
+            >
+              <CardDescription>{b.note}</CardDescription>
+
+              <div className="flex items-center gap-2 flex-wrap">
+                {b.installed ? (
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    className="h-6 gap-1 px-2 text-[11px]"
+                    onClick={() => mediaUninstall(s)}
+                    disabled={mediaUninstalling !== null || installing !== null || updating !== null || mediaInstalling !== null}
+                  >
+                    <Trash2 className={`h-3 w-3 ${mediaUninstalling === s ? 'animate-pulse' : ''}`} />
+                    {mediaUninstalling === s ? t('inst.uninstalling') : t('inst.uninstall')}
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    className="h-6 gap-1 px-2 text-[11px]"
+                    onClick={() => mediaInstall(s)}
+                    disabled={mediaInstalling !== null || installing !== null || uninstalling !== null || updating !== null}
+                  >
+                    <Download className={`h-3 w-3 ${mediaInstalling === s ? 'animate-pulse' : ''}`} />
+                    {mediaInstalling === s ? t('inst.installing') : t('inst.install')}
+                  </Button>
+                )}
+                <InstallerLogsButton kind={s} label={b.name} t={t} />
+                {b.installed && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-6 gap-1 px-2 text-[11px]"
+                    onClick={() => mediaUpdate(s)}
+                    disabled={mediaUpdating !== null || mediaUninstalling !== null || mediaInstalling !== null || updating !== null || uninstalling !== null}
+                  >
+                    <RefreshCw className={`h-3 w-3 ${mediaUpdating === s ? 'animate-pulse' : ''}`} />
+                    {mediaUpdating === s ? t('inst.update') : t('inst.update')}
+                  </Button>
+                )}
+                {updatedLine(s)}
+                {b.installed && (
+                  <span className="text-xs text-muted-foreground font-mono truncate">{b.dir}</span>
+                )}
+              </div>
+
+              {models.length > 0 && (
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-muted-foreground">Model</label>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <ModelPicker
+                      entries={models.map((m) => ({ key: m.slug, name: m.name, family: m.family, tag: m.kind, meta: m.size, note: m.note, downloaded: m.downloaded }))}
+                      value={mediaModelSel[s] || ''}
+                      onChange={(v) => setMediaModelSel((cur) => ({ ...cur, [s]: v }))}
+                      chips={useChips(t, ['photo', 'video', 'audio'])}
+                    />
+                    {sel?.downloaded ? (
+                      <Button
+                        variant="destructive"
+                        size="sm"
+                        className="h-6 gap-1 px-2 text-[11px]"
+                        onClick={() => mediaDelete(s, sel.name)}
+                        disabled={mediaDeleting === s || mediaDownloading !== null}
+                      >
+                        <Trash2 className={`h-3 w-3 ${mediaDeleting === s ? 'animate-pulse' : ''}`} />
+                        {t('inst.delete')}
+                      </Button>
+                    ) : sel && sel.managed !== false ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-6 gap-1 px-2 text-[11px]"
+                        onClick={() => mediaDownload(s)}
+                        disabled={mediaDownloading !== null || installing !== null || uninstalling !== null || !sel}
+                      >
+                        <Download className={`h-3 w-3 mr-1 ${mediaDownloading === s ? 'animate-pulse' : ''}`} />
+                        {mediaDownloading === s ? 'Downloading…' : 'Download'}
+                      </Button>
+                    ) : null}
+                  </div>
+                  {/* Catalog entries the installer only lists (their own install
+                      flow downloads them) — the note explains why no button. */}
+                  {sel?.managed === false && (
+                    <p className="text-[11px] text-muted-foreground">{sel.note}</p>
+                  )}
+                </div>
+              )}
+              <ModelSourceLink url={sel?.url} name={sel?.name} />
+            </CollapsibleCard>
+          );
+        })}
+
+        {/* Hermes profiles Each service card owns a
         profile; a fresh install wipes the card list without touching
         the profiles, so this finds + removes the ones left behind. */}
         {group.has('hermesProfiles') && openCards.has('hermesProfiles') && (
@@ -3541,6 +3790,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                 { key: 'ollama', name: 'Ollama', ...inst(status?.ollama?.installed, status?.ollama?.version) },
                 { key: 'strata', name: 'Strata (local AI engine)', ...inst(status?.strata?.installed, status?.strata?.version) },
                 { key: 'comfyui', name: 'ComfyUI (image/video/audio)', ...inst(status?.comfyui?.installed, status?.comfyui?.version) },
+                ...mediaBackends.map((b) => ({ key: b.slug, name: `${b.name} (${b.kind})`, ...inst(b.installed, b.version) })),
               ]}
               value={openKeyFor(BACKEND_KEYS)}
               onChange={pickInstaller}

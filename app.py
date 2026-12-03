@@ -6802,6 +6802,7 @@ def media_status():
             ],
         },
         'paiton': paiton,
+        'backends': installer.media_backends_status(),
     })
 
 
@@ -6896,12 +6897,177 @@ def media_logs():
         name = MEDIA_RADIANCE_CONTAINER
     elif engine == 'paiton' and slug in PAITON_MEDIA:
         name = PAITON_MEDIA[slug]['container']
+    elif engine in installer.MEDIA_BACKENDS:
+        # Media-backend engines log to ~/logs/<slug>.log (same file the
+        # Start/Stop path writes to) — no docker involved.
+        log_file = Path.home() / 'logs' / f'{engine}.log'
+        lines = request.args.get('lines', 300, type=int)
+        try:
+            r = subprocess.run(['tail', '-n', str(lines), str(log_file)],
+                               capture_output=True, text=True, timeout=10)
+            return jsonify({'success': True, 'logs': r.stdout})
+        except Exception as e:
+            return jsonify({'success': False, 'message': str(e), 'logs': ''})
     else:
         return jsonify({'success': False, 'message': 'engine required'}), 400
     lines = request.args.get('lines', 300, type=int)
     r = subprocess.run(['docker', 'logs', '--tail', str(lines), name],
                        capture_output=True, text=True, timeout=15)
     return jsonify({'success': True, 'logs': (r.stdout or '') + (r.stderr or '')})
+
+
+# --- Media backends (InvokeAI, WanGP, Fugue, LocalAI, ACE-Step, DiffRhythm,
+# MusicGPT): launch/stop/logs for the media card's Start dropdown. Each has
+# its own command + process tell; all launch detached into ~/logs/<slug>.log
+# with the chosen GPU pinned (HIP for AMD, CUDA for NVIDIA). ---
+
+def _media_backend_cmd(slug, d, port):
+    """(argv, cwd, extra-env) for one media backend, or None if not installed."""
+    if slug == 'invokeai':
+        return ([str(d / '.venv/bin/invokeai-web'), '--root', str(d),
+                 '--host', '127.0.0.1', '--port', str(port)], str(d), {})
+    if slug == 'wangp':
+        return ([str(d / '.venv/bin/python'), str(d / 'wgp.py'),
+                 '--server_port', str(port)], str(d),
+                {'GRADIO_SERVER_NAME': '127.0.0.1'})
+    if slug == 'acestep':
+        return ([str(d / '.venv/bin/acestep'), '--server_port', str(port)],
+                str(d), {'GRADIO_SERVER_NAME': '127.0.0.1'})
+    if slug == 'localai':
+        return ([str(d / 'local-ai'), '--address', f'127.0.0.1:{port}'],
+                str(d), {'LOCALAI_MODULES': 'all'})
+    if slug == 'musicgpt':
+        return ([str(d / 'musicgpt'), '-p', str(port)], str(d), {})
+    if slug == 'fugue':
+        appimg = d / 'fugue'
+        if not appimg.exists():
+            cands = sorted(d.glob('Fugue*.AppImage'))
+            if not cands:
+                return None
+            appimg = cands[-1]
+        return ([str(appimg)], str(d), {})
+    if slug == 'diffrhythm':
+        return (None, None, None)  # no server — scripts only, nothing to start
+    return None
+
+
+def _find_media_backend_pids(slug):
+    """PIDs of a running media backend — listeners on its port whose cmdline
+    matches, plus any process with a matching cmdline (covers no-port apps)."""
+    port = installer.MEDIA_BACKENDS.get(slug, {}).get('port')
+    tells = installer.MEDIA_PROCESS_TELL.get(slug, ())
+    pids = set()
+    try:
+        for conn in psutil.net_connections(kind='tcp'):
+            if conn.laddr and conn.pid and conn.status == 'LISTEN':
+                try:
+                    cmd = ' '.join(psutil.Process(conn.pid).cmdline() or [])
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    continue
+                if any(t in cmd for t in tells):
+                    pids.add(conn.pid)
+        for p in psutil.process_iter(['pid', 'cmdline']):
+            try:
+                cmd = ' '.join(p.info['cmdline'] or [])
+            except Exception:
+                continue
+            if any(t in cmd for t in tells) and p.pid != os.getpid():
+                pids.add(p.pid)
+    except Exception:
+        pass
+    if port and not pids and installer._port_listening(port):
+        pids |= _port_holder_pids(port)
+    return pids
+
+
+@app.route('/api/media/backend/start', methods=['POST'])
+def media_backend_start():
+    """Start one installed media backend on the chosen GPU. Body: {slug, gpu?}.
+    Web-UI backends get their catalog port; Fugue launches its desktop app;
+    DiffRhythm has no server (scripts only)."""
+    body = request.get_json(silent=True) or {}
+    slug = body.get('slug') or ''
+    spec = installer.MEDIA_BACKENDS.get(slug)
+    if not spec:
+        return jsonify({'success': False, 'message': f'unknown media backend: {slug}'}), 400
+    det = installer.detect_media_backend(slug)
+    if not det['installed']:
+        return jsonify({'success': False,
+                        'message': f'{spec["name"]} is not installed — use its Backend Installers card first'}), 400
+    if slug == 'diffrhythm':
+        return jsonify({'success': False,
+                        'message': 'DiffRhythm has no server — run its inference scripts'}), 400
+    gpu = body.get('gpu')
+    if not isinstance(gpu, int) or isinstance(gpu, bool) or gpu < 0:
+        gpu = 0
+    port = spec['port']
+    d = Path(det['dir'])
+    built = _media_backend_cmd(slug, d, port)
+    if not built or built[0] is None:
+        return jsonify({'success': False, 'message': f'{spec["name"]} launch command not found'}), 400
+    cmd, cwd, extra_env = built
+    if port and installer._port_listening(port):
+        return jsonify({'success': False,
+                        'message': f'Port {port} is already in use — stop the holder first'}), 400
+    env = dict(os.environ)
+    env['HIP_VISIBLE_DEVICES'] = str(gpu)
+    env['CUDA_VISIBLE_DEVICES'] = str(gpu)
+    for var in ('PYTHONPATH', 'VIRTUAL_ENV', 'PYTHONUNBUFFERED'):
+        env.pop(var, None)
+    env.update(extra_env)
+    log_dir = Path.home() / 'logs'
+    log_dir.mkdir(exist_ok=True)
+    log_file = log_dir / f'{slug}.log'
+    try:
+        with open(log_file, 'ab') as lf:
+            proc = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT,
+                                    env=env, cwd=cwd, start_new_session=True)
+    except Exception as e:
+        return jsonify({'success': False, 'message': f'Failed to launch {spec["name"]}: {e}'}), 500
+    return jsonify({'success': True, 'pid': proc.pid, 'gpu': gpu,
+                    'url': f"http://127.0.0.1:{port}/" if port else None,
+                    'message': f'{spec["name"]} starting on GPU {gpu} (pid {proc.pid}) — '
+                               'give it a few seconds'})
+
+
+@app.route('/api/media/backend/stop', methods=['POST'])
+def media_backend_stop():
+    body = request.get_json(silent=True) or {}
+    slug = body.get('slug') or ''
+    spec = installer.MEDIA_BACKENDS.get(slug)
+    if not spec:
+        return jsonify({'success': False, 'message': f'unknown media backend: {slug}'}), 400
+    pids = _find_media_backend_pids(slug)
+    if not pids:
+        return jsonify({'success': False, 'message': f'{spec["name"]} is not running'}), 400
+    import signal
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    if spec['port']:
+        deadline = time.time() + 8
+        while time.time() < deadline and installer._port_listening(spec['port']):
+            time.sleep(0.5)
+    return jsonify({'success': True, 'message': f'{spec["name"]} stopped (pids {sorted(pids)})'})
+
+
+@app.route('/api/media/backend/logs')
+def media_backend_logs():
+    slug = request.args.get('slug')
+    if slug not in installer.MEDIA_BACKENDS:
+        return jsonify({'success': False, 'message': 'unknown media backend'}), 400
+    log_file = Path.home() / 'logs' / f'{slug}.log'
+    lines = request.args.get('lines', 300, type=int)
+    try:
+        if log_file.exists():
+            r = subprocess.run(['tail', '-n', str(lines), str(log_file)],
+                               capture_output=True, text=True, timeout=10)
+            return jsonify({'success': True, 'logs': r.stdout})
+        return jsonify({'success': True, 'logs': ''})
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e), 'logs': ''})
 
 
 # --- Installer (vLLM + Hermes webapp) ---
@@ -7547,7 +7713,7 @@ def update_tool():
     """
     body = request.get_json(silent=True) or {}
     kind = body.get('kind')
-    if kind not in ('vllm', 'hermes', 'comfyui', 'lmstudio', 'openviking', 'strata', 'qwen', 'codex', 'aider', 'llamacpp', 'ollama', 'intel'):
+    if kind not in ('vllm', 'hermes', 'comfyui', 'lmstudio', 'openviking', 'strata', 'qwen', 'codex', 'aider', 'llamacpp', 'ollama', 'intel') and kind not in installer.MEDIA_BACKENDS:
         return jsonify({'success': False, 'message': 'kind must be vllm, hermes, comfyui, lmstudio, openviking, strata, qwen, codex, aider, llamacpp, ollama, or intel'}), 400
     job_id, err = installer.start_update_job(kind, body)
     if err:
@@ -7698,6 +7864,56 @@ def download_comfyui_model():
     {model: slug, dir?: checkout path}. Returns a job_id + log file."""
     body = request.get_json(silent=True) or {}
     job_id, err = installer.start_comfy_download_job(body)
+    if err:
+        return jsonify({'success': False, 'message': err}), 409
+    return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
+
+
+@app.route('/api/installer/media/backends', methods=['GET'])
+def media_backend_list():
+    """The media-backend catalog (InvokeAI, WanGP, Fugue, LocalAI, ACE-Step,
+    DiffRhythm, MusicGPT) with installed/version/running state — feeds the
+    installer cards, the media card's Start dropdown and the sidebar."""
+    rows = []
+    for slug, spec in installer.MEDIA_BACKENDS.items():
+        det = installer.detect_media_backend(slug)
+        rows.append({'slug': slug, 'name': spec['name'], 'kind': spec['kind'],
+                     'url': spec['url'], 'dir': det['dir'], 'port': spec['port'],
+                     'ui': spec['ui'], 'note': spec['note'],
+                     'installed': det['installed'], 'version': det['version'],
+                     'running': installer._port_listening(spec['port'])
+                               if spec['port'] else False})
+    return jsonify({'success': True, 'backends': rows})
+
+
+@app.route('/api/installer/media/install', methods=['POST'])
+def install_media_backend():
+    """Start an install job for one media backend. Body: {slug, dir?}."""
+    body = request.get_json(silent=True) or {}
+    slug = body.get('slug')
+    if slug not in installer.MEDIA_BACKENDS:
+        return jsonify({'success': False, 'message': f'unknown media backend: {slug}'}), 400
+    job_id, err = installer.start_job(slug, body)
+    if err:
+        return jsonify({'success': False, 'message': err}), 409
+    return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
+
+
+@app.route('/api/installer/media/models', methods=['GET'])
+def media_models():
+    """The download-model catalog for one media backend (same entry format
+    as the ComfyUI picker), with a 'downloaded' flag per entry."""
+    slug = request.args.get('slug')
+    if slug not in installer.MEDIA_MODELS:
+        return jsonify({'success': False, 'message': f'no model catalog for {slug}'}), 400
+    return jsonify(installer.list_media_models(slug))
+
+
+@app.route('/api/installer/media/download', methods=['POST'])
+def download_media_model():
+    """Download one catalog model for a media backend. Body: {slug, model}."""
+    body = request.get_json(silent=True) or {}
+    job_id, err = installer.start_media_download_job(body)
     if err:
         return jsonify({'success': False, 'message': err}), 409
     return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
@@ -7977,7 +8193,7 @@ def uninstall():
     """
     body = request.get_json(silent=True) or {}
     kind = body.get('kind')
-    if kind not in ('vllm', 'hermes', 'comfyui', 'lmstudio', 'openviking', 'strata', 'qwen', 'codex', 'aider', 'llamacpp', 'ollama', 'intel'):
+    if kind not in ('vllm', 'hermes', 'comfyui', 'lmstudio', 'openviking', 'strata', 'qwen', 'codex', 'aider', 'llamacpp', 'ollama', 'intel') and kind not in installer.MEDIA_BACKENDS:
         return jsonify({'success': False, 'message': 'kind must be vllm, hermes, comfyui, lmstudio, openviking, strata, qwen, codex, aider, llamacpp, ollama, or intel'}), 400
     job_id, err = installer.start_uninstall_job(kind, body)
     if err:

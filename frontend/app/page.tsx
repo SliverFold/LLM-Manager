@@ -84,7 +84,8 @@ export default function DashboardPage() {
         : `/api/media/logs?engine=${engine}${slug ? `&slug=${slug}` : ''}&lines=300`,
       serviceName: engine === 'comfyui' ? 'ComfyUI'
         : engine === 'radiance' ? 'Radiance (media)'
-        : `Paiton · ${slug || ''}`,
+        : engine === 'paiton' ? `Paiton · ${slug || ''}`
+        : `${engine.charAt(0).toUpperCase() + engine.slice(1)} (media)`,
       isOpen: true,
     });
   };

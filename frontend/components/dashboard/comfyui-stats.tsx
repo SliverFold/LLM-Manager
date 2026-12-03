@@ -52,17 +52,44 @@ interface PaitonModel {
   note: string;
   url: string;
 }
+// Media backend engines (InvokeAI/WanGP/Fugue/LocalAI/ACE-Step/DiffRhythm/
+// MusicGPT): installed via the Backend Installers cards, started from here,
+// each with its own interface port.
+interface MediaBackendModel {
+  slug: string;
+  name: string;
+  kind: string;
+  size: string;
+  downloaded: boolean;
+}
+interface MediaBackendRow {
+  slug: string;
+  name: string;
+  kind: string;
+  port: number | null;
+  ui: boolean;
+  url: string;
+  installed: boolean;
+  note: string;
+  running: boolean;
+  startable?: boolean;
+  models?: MediaBackendModel[];
+}
 interface MediaStatus {
   radiance: { running: boolean; model: string | null; port: number; url: string; models: RadianceModel[] };
   paiton: PaitonModel[];
+  backends?: MediaBackendRow[];
 }
 
-type Engine = 'comfyui' | 'radiance' | 'paiton';
+// Engine id: 'comfyui' | 'radiance' | 'paiton' | any installed backend slug.
+type Engine = string;
 
 const KIND_TAG: Record<string, string> = {
   image: 'cu.kindImage',
   video: 'cu.kindVideo',
   audio: 'cu.kindAudio',
+  music: 'cu.kindMusic',
+  media: 'cu.kindMedia',
 };
 
 function cleanGpuName(name: string): string {
@@ -112,7 +139,7 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
   const [engine, setEngine] = useState<Engine>(() => {
     if (typeof window === 'undefined') return 'comfyui';
     const e = localStorage.getItem('lm_media_engine');
-    return e === 'radiance' || e === 'paiton' ? e : 'comfyui';
+    return e || 'comfyui';
   });
   const [status, setStatus] = useState<ComfyUIStatus | null>(null);
   const [media, setMedia] = useState<MediaStatus | null>(null);
@@ -196,11 +223,21 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
     try { localStorage.setItem('lm_media_engine', e); } catch {}
   };
 
+  // Media backend row for the current engine id (undefined for the three
+  // classic engines) — drives body, Start/Stop, Open UI and labels.
+  const backendFor = (e: string) => media?.backends?.find((b) => b.slug === e);
+  const engineLabel = (e: string) =>
+    e === 'comfyui' ? t('cu.engine_comfyui')
+    : e === 'radiance' ? t('cu.engine_radiance')
+    : e === 'paiton' ? t('cu.engine_paiton')
+    : backendFor(e)?.name || e;
+
   // The header badge / green border follow whichever engine is showing.
   const running =
     engine === 'comfyui' ? !!status?.running
     : engine === 'radiance' ? !!media?.radiance.running
-    : !!media?.paiton.some((m) => m.running);
+    : engine === 'paiton' ? !!media?.paiton.some((m) => m.running)
+    : !!backendFor(engine)?.running;
 
   const stop = async () => {
     setStopping(true);
@@ -210,6 +247,15 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
         const data: { ok: boolean; error?: string } = await res.json();
         if (data.ok) toast.success(t('cu.stoppedToast'));
         else toast.error(data.error || t('cu.stopFailed'));
+      } else if (backendFor(engine)) {
+        const res = await fetch(getApiUrl('/api/media/backend/stop'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ slug: engine }),
+        });
+        const data: { success: boolean; message?: string } = await res.json();
+        if (data.success) toast.success(t('cu.stoppedToast'));
+        else toast.error(data.message || t('cu.stopFailed'));
       } else {
         const res = await fetch(getApiUrl('/api/media/stop'), {
           method: 'POST',
@@ -273,6 +319,13 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ model: radModel, gpus: selectedGpus }),
         });
+      } else if (backendFor(engine)) {
+        if (selectedGpu === null) { setStarting(false); return; }
+        res = await fetch(getApiUrl('/api/media/backend/start'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ slug: engine, gpu: selectedGpu }),
+        });
       } else {
         if (selectedGpu === null) { setStarting(false); return; }
         res = await fetch(getApiUrl('/api/media/paiton/start'), {
@@ -284,7 +337,7 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
       const data: { success: boolean; message?: string } = await res.json();
       if (data.success) {
         setGpuDialog(false);
-        toast.success(t('cu.startedEngine', { engine: t(`cu.engine_${engine}`) }));
+        toast.success(t('cu.startedEngine', { engine: engineLabel(engine) }));
       } else {
         toast.error(data.message || t('cu.startFailed'));
       }
@@ -296,6 +349,11 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
   };
 
   const openUi = () => {
+    const b = backendFor(engine);
+    if (b) {
+      if (b.url) window.open(b.url, '_blank', 'noopener');
+      return;
+    }
     if (engine === 'comfyui') {
       window.open(`http://127.0.0.1:${status?.port || 8188}`, '_blank', 'noopener');
     } else if (engine === 'radiance') {
@@ -344,6 +402,11 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
               <option value="comfyui">{t('cu.engine_comfyui')}</option>
               <option value="radiance">{t('cu.engine_radiance')}</option>
               <option value="paiton">{t('cu.engine_paiton')}</option>
+              {/* Media backends appear here once their installer card has
+                  installed them — one engine per backend, own port + UI. */}
+              {media?.backends?.filter((b) => b.installed).map((b) => (
+                <option key={b.slug} value={b.slug}>{b.name}</option>
+              ))}
             </select>
           </span>
           <Badge
@@ -353,7 +416,7 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
             {running ? t('cu.running') : t('cu.stopped')}
           </Badge>
           <div className="flex items-center gap-1">
-            {running && (
+            {running && (!backendFor(engine) || backendFor(engine)!.ui) && (
               <Button
                 variant="outline"
                 size="sm"
@@ -364,7 +427,7 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
                 {t('cu.openUi')}
               </Button>
             )}
-            {!running && (
+            {!running && backendFor(engine)?.startable !== false && (
               <Button
                 size="sm"
                 className="h-7 px-2 text-xs"
@@ -402,7 +465,8 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
           <p className="text-xs text-muted-foreground">
             {engine === 'comfyui' ? t('cu.notRunning')
               : engine === 'radiance' ? t('cu.notRunningRadiance')
-              : t('cu.notRunningPaiton')}
+              : engine === 'paiton' ? t('cu.notRunningPaiton')
+              : t('cu.notRunningBackend', { name: engineLabel(engine) })}
           </p>
         )}
       </CardHeader>
@@ -499,6 +563,36 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
             </div>
           </div>
         )}
+
+        {(() => {
+          const b = backendFor(engine);
+          if (!b) return null;
+          return (
+            <div className="text-xs space-y-2">
+              <div className="flex items-center gap-2">
+                <KindTag kind={b.kind} />
+                <span className="text-muted-foreground line-clamp-2">{b.note}</span>
+              </div>
+              <div className="grid grid-cols-2 gap-x-6 gap-y-1.5">
+                <Metric label={t('cu.port')} value={b.port ? `:${b.port}` : '—'} accent={!!b.port} />
+              </div>
+              {!b.ui && (
+                <p className="text-muted-foreground">{t('cu.backendNoUi')}</p>
+              )}
+              {b.models && b.models.length > 0 && (
+                <div className="space-y-1 pt-1 border-t border-border/40">
+                  {b.models.map((m) => (
+                    <div key={m.slug} className="flex items-center gap-2">
+                      <span className={`h-1.5 w-1.5 rounded-full ${m.downloaded ? 'bg-emerald-500' : 'bg-muted-foreground/40'}`} />
+                      <span className="truncate">{m.name}</span>
+                      <span className="font-mono text-muted-foreground ml-auto shrink-0">{m.size}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })()}
       </CardContent>
 
       {/* GPU picker for starting the engine */}
@@ -507,7 +601,7 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
           <DialogHeader>
             <DialogTitle className="font-display flex items-center gap-2">
               <Palette className="h-4 w-4 text-primary" />
-              {engine === 'comfyui' ? t('cu.gpuSelectTitle') : t('cu.gpuSelectTitleEngine', { engine: t(`cu.engine_${engine}`) })}
+              {engine === 'comfyui' ? t('cu.gpuSelectTitle') : t('cu.gpuSelectTitleEngine', { engine: engineLabel(engine) })}
             </DialogTitle>
           </DialogHeader>
           <p className="mt-2 text-xs text-muted-foreground">
@@ -575,7 +669,7 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
               <Play className="h-3 w-3 mr-1" />
               {starting ? t('cu.starting')
                 : engine === 'comfyui' ? t('cu.gpuStart')
-                : t('cu.gpuStartEngine', { engine: t(`cu.engine_${engine}`) })}
+                : t('cu.gpuStartEngine', { engine: engineLabel(engine) })}
             </Button>
             <Button variant="outline" onClick={() => setGpuDialog(false)}>
               {t('asd.cancel')}

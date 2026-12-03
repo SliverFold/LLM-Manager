@@ -60,18 +60,25 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
     const id = setInterval(poll, 5000);
     return () => { cancelled = true; clearInterval(id); };
   }, []);
-  const mediaRows: { key: string; label: string; url: string; port: number; running: boolean }[] = (() => {
+  const mediaRows: { key: string; label: string; url: string; port: number | null; running: boolean; ui: boolean }[] = (() => {
     if (!mediaStatus) return [];
-    const rows: { key: string; label: string; url: string; port: number; running: boolean }[] = [];
+    const rows: { key: string; label: string; url: string; port: number | null; running: boolean; ui: boolean }[] = [];
     const c = mediaStatus.comfyui;
-    if (c) rows.push({ key: 'comfyui', label: 'ComfyUI', url: c.url, port: c.port, running: !!c.running });
+    if (c) rows.push({ key: 'comfyui', label: 'ComfyUI', url: c.url, port: c.port, running: !!c.running, ui: true });
     const r = mediaStatus.radiance;
-    if (r) rows.push({ key: 'radiance', label: r.model ? `Radiance · ${r.model}` : 'Radiance', url: r.url, port: r.port, running: !!r.running });
+    if (r) rows.push({ key: 'radiance', label: r.model ? `Radiance · ${r.model}` : 'Radiance', url: r.url, port: r.port, running: !!r.running, ui: true });
     const prun: any[] = (mediaStatus.paiton || []).filter((p: any) => p.running);
-    for (const p of prun) rows.push({ key: `paiton-${p.slug}`, label: `Paiton · ${p.name}`, url: `http://127.0.0.1:${p.port}/`, port: p.port, running: true });
+    for (const p of prun) rows.push({ key: `paiton-${p.slug}`, label: `Paiton · ${p.name}`, url: `http://127.0.0.1:${p.port}/`, port: p.port, running: true, ui: true });
     if (!prun.length && mediaStatus.paiton?.[0]) {
       const p = mediaStatus.paiton[0];
-      rows.push({ key: `paiton-${p.slug}`, label: `Paiton · ${p.name}`, url: '', port: p.port, running: false });
+      rows.push({ key: `paiton-${p.slug}`, label: `Paiton · ${p.name}`, url: '', port: p.port, running: false, ui: true });
+    }
+    // Media backends (InvokeAI/WanGP/Fugue/LocalAI/ACE-Step/DiffRhythm/
+    // MusicGPT): one row per INSTALLED backend — the button exists as soon
+    // as the installer card has installed it, and points at its UI port.
+    for (const b of mediaStatus.backends || []) {
+      if (!b.installed) continue;
+      rows.push({ key: `backend-${b.slug}`, label: b.name, url: b.url || '', port: b.port, running: !!b.running, ui: !!b.ui });
     }
     return rows;
   })();
@@ -287,27 +294,32 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
               );
             })}
 
-            {/* Media engine launchers — ComfyUI / Radiance / Paiton. They go
-                green while the engine runs (same border+dot as a running
-                chat card) and open the engine's web UI. Stopped rows are
-                dim; the tooltip points at the ComfyUI card to start them. */}
+            {/* Media engine launchers — ComfyUI / Radiance / Paiton plus the
+                installed media backends (InvokeAI, WanGP, Fugue, LocalAI,
+                ACE-Step, DiffRhythm, MusicGPT). Amber, never green: the
+                green border means "LLM chat", these create media, and every
+                row carries a Media tag. Running rows open the UI port. */}
             {mediaRows.map((r) => (
               <button
                 key={r.key}
-                onClick={() => { if (r.running) window.open(r.url, '_blank', 'noopener'); }}
+                onClick={() => { if (r.running && r.url) window.open(r.url, '_blank', 'noopener'); }}
                 className={`w-full flex items-center justify-between gap-2 rounded-lg border px-2 py-1.5 text-xs font-medium transition-colors ${
                   r.running
-                    ? 'border-emerald-500/60 ring-1 ring-emerald-500/25 bg-sidebar-accent/50 text-sidebar-foreground hover:bg-sidebar-accent'
+                    ? 'border-amber-500/60 ring-1 ring-amber-500/25 bg-sidebar-accent/50 text-sidebar-foreground hover:bg-sidebar-accent'
                     : 'border-sidebar-border bg-sidebar-accent/30 text-muted-foreground'
                 }`}
-                title={r.running ? `${r.label} — open in a new tab` : t('sidebar.mediaStoppedHint', { card: r.label })}
+                title={r.running
+                  ? (r.url ? `${r.label} — open in a new tab` : `${r.label} — desktop app, no web UI`)
+                  : t('sidebar.mediaStoppedHint', { card: r.label })}
               >
-                <span className="shrink-0 w-[18px]" aria-hidden />
+                <span className="rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 px-1.5 py-0.5 text-[10px] font-medium shrink-0">
+                  {t('sidebar.mediaTag')}
+                </span>
                 <span className="flex-1 min-w-0 truncate text-left">{r.label}</span>
                 <span className="flex items-center gap-1.5 font-mono shrink-0">
-                  <span className={`h-1.5 w-1.5 rounded-full ${r.running ? 'bg-emerald-500' : 'bg-muted-foreground/40'}`} />
-                  <span className="text-muted-foreground">:{r.port}</span>
-                  <ExternalLink className="h-3 w-3 opacity-60" />
+                  <span className={`h-1.5 w-1.5 rounded-full ${r.running ? 'bg-amber-500' : 'bg-muted-foreground/40'}`} />
+                  <span className="text-muted-foreground">{r.port != null ? `:${r.port}` : '—'}</span>
+                  {r.ui && r.running && <ExternalLink className="h-3 w-3 opacity-60" />}
                 </span>
               </button>
             ))}

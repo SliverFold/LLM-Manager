@@ -1375,7 +1375,7 @@ def set_vcc_engine(engine, profile=''):
     return engine, None
 
 
-def _job_worker(job_id, log_file, cmd):
+def _job_worker(job_id, log_file, cmd, cwd=None):
 
     """Run the install command, streaming its output to the job log file."""
     try:
@@ -1383,7 +1383,8 @@ def _job_worker(job_id, log_file, cmd):
             lf.write(f'=== install started {datetime.now():%Y-%m-%d %H:%M:%S} ===\n')
             lf.write('$ ' + ' '.join(cmd) + '\n\n')
             lf.flush()
-            proc = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT, start_new_session=True)
+            proc = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT,
+                                    start_new_session=True, cwd=cwd)
             proc.wait()
             rc = proc.returncode
         with JOBS_LOCK:
@@ -1496,6 +1497,9 @@ def _build_install_cmd(kind, params):
     elif kind == 'ollama':
         d = os.path.expanduser(params.get('dir') or '~/ollama')
         return ['bash', str(SCRIPTS_DIR / 'install_ollama.sh'), d]
+    elif kind in MEDIA_BACKENDS:
+        d = os.path.expanduser(params.get('dir') or MEDIA_BACKENDS[kind]['dir'])
+        return ['bash', str(SCRIPTS_DIR / f'install_{kind}.sh'), d]
     return None
 
 
@@ -2606,6 +2610,9 @@ def start_uninstall_job(kind, params):
     elif kind == 'ollama':
         d = os.path.expanduser(params.get('dir') or '~/ollama')
         cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_ollama.sh'), d]
+    elif kind in MEDIA_BACKENDS:
+        d = os.path.expanduser(params.get('dir') or MEDIA_BACKENDS[kind]['dir'])
+        cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_media.sh'), kind, d]
     else:
         return None, f'unknown kind: {kind}'
     t = threading.Thread(target=_job_worker, args=(job_id, log_file, cmd), daemon=True)
@@ -3056,6 +3063,438 @@ COMFY_MODELS = {
     },
 }
 
+# ---------------------------------------------------------------------------
+# Media backends (the media card's dropdown + Backend Installers).
+#
+# These are the image/video/music generation suites that live alongside
+# ComfyUI: each installs with its own script, exposes a web UI on a fixed
+# port (or none at all — Fugue is a desktop Qt app, DiffRhythm CLI scripts),
+# and keeps its models under a per-backend directory. The media card's
+# dropdown lists the installed ones, the sidebar shows an amber "Media"
+# chat button per installed backend that opens the UI port, and the
+# installer cards download models in the exact same catalog format as the
+# ComfyUI card ({'files': [[repo, path-in-repo, dest]]}).
+# ---------------------------------------------------------------------------
+
+MEDIA_BACKENDS = {
+    'invokeai': {
+        'name': 'InvokeAI', 'kind': 'image',
+        'url': 'https://github.com/invoke-ai/InvokeAI',
+        'dir': '~/invokeai', 'port': 9090, 'ui': True,
+        'note': 'Node-graph image suite (SDXL, FLUX, LoRAs). Web UI on :9090.',
+    },
+    'wangp': {
+        'name': 'WanGP', 'kind': 'video',
+        'url': 'https://github.com/deepbeepmeep/WanGP',
+        'dir': '~/WanGP', 'port': 7860, 'ui': True,
+        'note': 'Wan 2.2 video/image/audio in one Gradio app, quantized for '
+                'low-VRAM GPUs. Web UI on :7860.',
+    },
+    'fugue': {
+        'name': 'Fugue', 'kind': 'media',
+        'url': 'https://github.com/bmaltais/fugue',
+        'dir': '~/fugue', 'port': None, 'ui': False,
+        'note': 'Node-based image/video/song workflows — desktop Qt app, '
+                'no web UI port (launch it from its card).',
+    },
+    'localai': {
+        'name': 'LocalAI', 'kind': 'media',
+        'url': 'https://localai.io',
+        'dir': '~/localai', 'port': 8081, 'ui': True,
+        'note': 'OpenAI-compatible all-rounder — LLMs, whisper, TTS and '
+                'diffusion from its model gallery. Web UI on :8081.',
+    },
+    'acestep': {
+        'name': 'ACE-Step', 'kind': 'music',
+        'url': 'https://github.com/ACE-Music/ACE-Step-1.5',
+        'dir': '~/ACE-Step-1.5', 'port': 7865, 'ui': True,
+        'note': 'Full songs with vocals and lyrics (Suno-class, Apache-2.0). '
+                'Gradio UI on :7865.',
+    },
+    'diffrhythm': {
+        'name': 'DiffRhythm', 'kind': 'music',
+        'url': 'https://github.com/ASLP-lab/DiffRhythm',
+        'dir': '~/DiffRhythm', 'port': None, 'ui': False,
+        'note': 'Full-length song generation — inference scripts only, no '
+                'web UI yet (needs system espeak-ng for lyrics).',
+    },
+    'musicgpt': {
+        'name': 'MusicGPT', 'kind': 'music',
+        'url': 'https://github.com/gabotechs/MusicGPT',
+        'dir': '~/musicgpt', 'port': 8642, 'ui': True,
+        'note': 'Rust MusicGen chat UI — no Python. CPU inference on AMD '
+                '(works, slow). Web UI on :8642.',
+    },
+}
+
+# Model catalog per media backend — same entry format as COMFY_MODELS. A
+# 'files' entry is [[repo, path-in-repo, dest-relative-to-models-dir]];
+# when path-in-repo is a directory (no file extension) the whole repo
+# subfolder is fetched. A 'gallery' entry installs through the backend's
+# own installer CLI (LocalAI model gallery). 'managed': False entries are
+# listed for information — the app fetches them itself on first run.
+MEDIA_MODELS = {
+    'invokeai': {
+        'sdxl-base': {
+            'name': 'SDXL Base 1.0', 'family': 'Stable Diffusion', 'kind': 'image',
+            'size': '6.9 GB',
+            'note': 'the classic photo model — InvokeAI fills text encoder/VAE itself',
+            'files': [
+                ['stabilityai/stable-diffusion-xl-base-1.0', 'sd_xl_base_1.0.safetensors', 'default/sd_xl_base_1.0.safetensors'],
+            ],
+        },
+        'juggernaut-xl-v9': {
+            'name': 'Juggernaut XL v9 (photo)', 'family': 'Stable Diffusion', 'kind': 'image',
+            'size': '6.9 GB',
+            'note': 'photoreal SDXL checkpoint, RunDiffusion v9 SuperFast',
+            'files': [
+                ['RunDiffusion/Juggernaut-XL-v9', 'RunDiffusion-XL_v9_SuperFast_32000.safetensors', 'default/RunDiffusion-XL_v9_SuperFast_32000.safetensors'],
+            ],
+        },
+        'flux-schnell': {
+            'name': 'FLUX.1 schnell', 'family': 'FLUX', 'kind': 'image',
+            'size': '24.1 GB',
+            'note': 'Apache FLUX with VAE — InvokeAI imports both',
+            'files': [
+                ['black-forest-labs/FLUX.1-schnell', 'flux1-schnell.safetensors', 'default/flux1-schnell.safetensors'],
+                ['black-forest-labs/FLUX.1-schnell', 'ae.safetensors', 'vae/ae.safetensors'],
+            ],
+        },
+        'hyper-sdxl-lora': {
+            'name': 'Hyper-SDXL 8-step (turbo LoRA)', 'family': 'Stable Diffusion', 'kind': 'image',
+            'size': '0.7 GB',
+            'note': '8-step fast sampling for any SDXL model',
+            'files': [
+                ['ByteDance/Hyper-SD', 'Hyper-SDXL-8steps-lora.safetensors', 'loras/Hyper-SDXL-8steps-lora.safetensors'],
+            ],
+        },
+    },
+    'wangp': {
+        'wan22-ti2v-5b-q4': {
+            'name': 'Wan 2.2 TI2V 5B GGUF Q4 (video)', 'family': 'Wan', 'kind': 'video',
+            'size': '4.4 GB',
+            'note': 'pre-fetched MultiGPU quant — WanGP still auto-fetches '
+                    'support files it needs on first run',
+            'files': [
+                ['QuantStack/Wan2.2-TI2V-5B-GGUF', 'wan2.2_ti2v_5B-Q4_K_S.gguf', 'Wan2.2-TI2V-5B-GGUF/wan2.2_ti2v_5B-Q4_K_S.gguf'],
+            ],
+        },
+        'wan22-t2v-14b-q4': {
+            'name': 'Wan 2.2 T2V A14B GGUF Q4 (video)', 'family': 'Wan', 'kind': 'video',
+            'size': '10.9 GB',
+            'note': 'high+low noise expert pair, Q4 quants',
+            'files': [
+                ['QuantStack/Wan2.2-T2V-A14B-GGUF', 'wan2.2_t2v_high_noise_14B-Q4_K_S.gguf', 'Wan2.2-T2V-A14B-GGUF/wan2.2_t2v_high_noise_14B-Q4_K_S.gguf'],
+                ['QuantStack/Wan2.2-T2V-A14B-GGUF', 'wan2.2_t2v_low_noise_14B-Q4_K_S.gguf', 'Wan2.2-T2V-A14B-GGUF/wan2.2_t2v_low_noise_14B-Q4_K_S.gguf'],
+            ],
+        },
+        'wan22-i2v-14b-q4': {
+            'name': 'Wan 2.2 I2V A14B GGUF Q4 (video)', 'family': 'Wan', 'kind': 'video',
+            'size': '10.9 GB',
+            'note': 'image-to-video expert pair',
+            'files': [
+                ['QuantStack/Wan2.2-I2V-A14B-GGUF', 'wan2.2_i2v_high_noise_14B-Q4_K_S.gguf', 'Wan2.2-I2V-A14B-GGUF/wan2.2_i2v_high_noise_14B-Q4_K_S.gguf'],
+                ['QuantStack/Wan2.2-I2V-A14B-GGUF', 'wan2.2_i2v_low_noise_14B-Q4_K_S.gguf', 'Wan2.2-I2V-A14B-GGUF/wan2.2_i2v_low_noise_14B-Q4_K_S.gguf'],
+            ],
+        },
+    },
+    'acestep': {
+        'acestep-core': {
+            'name': 'ACE-Step core (turbo + LM 1.7B)', 'family': 'ACE-Step', 'kind': 'audio',
+            'size': '11 GB',
+            'note': 'main set: DiT turbo + 5Hz LM 1.7B + VAE + Qwen3 embedding',
+            'files': [
+                ['ACE-Music/Ace-Step1.5', 'acestep-v15-turbo', 'acestep-v15-turbo'],
+                ['ACE-Music/Ace-Step1.5', 'acestep-5Hz-lm-1.7B', 'acestep-5Hz-lm-1.7B'],
+                ['ACE-Music/Ace-Step1.5', 'vae', 'vae'],
+                ['ACE-Music/Ace-Step1.5', 'Qwen3-Embedding-0.6B', 'Qwen3-Embedding-0.6B'],
+            ],
+        },
+        'acestep-v15-sft': {
+            'name': 'ACE-Step v15 SFT (DiT)', 'family': 'ACE-Step', 'kind': 'audio',
+            'size': '5.3 GB',
+            'note': 'instruction-following variant of the DiT',
+            'files': [
+                ['ACE-Music/acestep-v15-sft', '', 'acestep-v15-sft'],
+            ],
+        },
+        'acestep-lm-4b': {
+            'name': 'ACE-Step 5Hz LM 4B', 'family': 'ACE-Step', 'kind': 'audio',
+            'size': '8 GB',
+            'note': 'bigger language model for lyrics/cover workflows',
+            'files': [
+                ['ACE-Music/acestep-5Hz-lm-4B', '', 'acestep-5Hz-lm-4B'],
+            ],
+        },
+        'acestep-xl-turbo': {
+            'name': 'ACE-Step XL turbo (4B DiT)', 'family': 'ACE-Step', 'kind': 'audio',
+            'size': '9 GB',
+            'note': 'XL DiT — best quality, needs the extra VRAM headroom',
+            'files': [
+                ['ACE-Music/acestep-v15-xl-turbo', '', 'acestep-v15-xl-turbo'],
+            ],
+        },
+    },
+    'localai': {
+        'whisper-large': {
+            'name': 'Whisper large v3 (speech-to-text)', 'family': 'LocalAI gallery', 'kind': 'audio',
+            'size': '1.6 GB',
+            'note': 'installed through LocalAI\'s own gallery installer',
+            'gallery': 'whisper-large-q5_0',
+        },
+        'kokoro': {
+            'name': 'Kokoro (text-to-speech)', 'family': 'LocalAI gallery', 'kind': 'audio',
+            'size': '0.4 GB',
+            'note': 'installed through LocalAI\'s own gallery installer',
+            'gallery': 'kokoro',
+        },
+        'sd-1-5-ggml': {
+            'name': 'Stable Diffusion 1.5 GGML (image)', 'family': 'LocalAI gallery', 'kind': 'image',
+            'size': '4 GB',
+            'note': 'GGML diffusion backend, installed through the gallery',
+            'gallery': 'sd-1.5-ggml',
+        },
+    },
+    'musicgpt': {
+        'musicgen-small': {
+            'name': 'MusicGen small', 'family': 'MusicGen', 'kind': 'audio',
+            'size': '0.7 GB',
+            'note': 'MusicGPT downloads this itself on first use',
+            'managed': False,
+        },
+        'musicgen-medium': {
+            'name': 'MusicGen medium', 'family': 'MusicGen', 'kind': 'audio',
+            'size': '1.8 GB',
+            'note': 'MusicGPT downloads this itself on first use',
+            'managed': False,
+        },
+    },
+    'fugue': {},
+    'diffrhythm': {
+        'diffrhythm-12': {
+            'name': 'DiffRhythm v1.2 (1m35s songs)', 'family': 'DiffRhythm', 'kind': 'audio',
+            'size': '2.2 GB',
+            'note': 'DiT weights — pre-fetched; scripts also auto-download '
+                    'them on first run',
+            'files': [
+                ['ASLP-lab/DiffRhythm-1_2', 'cfm_model.pt', 'DiffRhythm-1_2/cfm_model.pt'],
+                ['ASLP-lab/DiffRhythm-1_2', 'config.json', 'DiffRhythm-1_2/config.json'],
+            ],
+        },
+        'diffrhythm-12-full': {
+            'name': 'DiffRhythm v1.2 full (4m45s songs)', 'family': 'DiffRhythm', 'kind': 'audio',
+            'size': '2.2 GB',
+            'note': 'the full-length variant',
+            'files': [
+                ['ASLP-lab/DiffRhythm-1_2-full', 'cfm_model.pt', 'DiffRhythm-1_2-full/cfm_model.pt'],
+                ['ASLP-lab/DiffRhythm-1_2-full', 'config.json', 'DiffRhythm-1_2-full/config.json'],
+            ],
+        },
+        'diffrhythm-vae': {
+            'name': 'DiffRhythm VAE', 'family': 'DiffRhythm', 'kind': 'audio',
+            'size': '0.6 GB',
+            'note': 'shared audio decoder — required by every DiffRhythm model',
+            'files': [
+                ['ASLP-lab/DiffRhythm-vae', 'vae_model.safetensors', 'DiffRhythm-vae/vae_model.safetensors'],
+                ['ASLP-lab/DiffRhythm-vae', 'vae_config.json', 'DiffRhythm-vae/vae_config.json'],
+            ],
+        },
+    },
+}
+
+
+def media_models_dir(slug, params=None):
+    """Where a media backend keeps its models (created on demand)."""
+    d = os.path.expanduser((params or {}).get('dir') or MEDIA_BACKENDS[slug]['dir'])
+    sub = {'invokeai': 'models', 'wangp': 'ckpt', 'acestep': 'checkpoints',
+           'diffrhythm': 'checkpoints', 'localai': '', 'musicgpt': '',
+           'fugue': ''}.get(slug, '')
+    return os.path.join(d, sub) if sub else d
+
+
+def detect_media_backend(slug):
+    """Installed? per backend — each has its own tell."""
+    d = Path(os.path.expanduser(MEDIA_BACKENDS[slug]['dir']))
+    out = {'installed': False, 'dir': str(d), 'version': None, 'detail': ''}
+    tell = {
+        'invokeai': d / '.venv' / 'bin' / 'invokeai-web',
+        'wangp': d / 'wgp.py',
+        'acestep': d / '.venv' / 'bin' / 'acestep',
+        'diffrhythm': d / 'infer' / 'infer.py',
+        'localai': d / 'local-ai',
+        'musicgpt': d / 'musicgpt',
+    }.get(slug)
+    if slug == 'fugue':
+        cand = d / 'fugue'
+        if not cand.exists():
+            imgs = sorted(d.glob('Fugue*.AppImage'))
+            cand = imgs[-1] if imgs else None
+        tell = cand
+    if tell and tell.exists():
+        out['installed'] = True
+        out['detail'] = str(tell)
+        if (d / '.git').exists():
+            try:
+                _, vtxt = _run(['git', '-C', str(d), 'describe', '--tags', '--always'], timeout=10)
+                out['version'] = (vtxt or '').strip() or None
+            except Exception:
+                pass
+    return out
+
+
+def list_media_models(slug):
+    """Catalog + downloaded flag for one media backend's models."""
+    models_dir = Path(media_models_dir(slug))
+    on_disk = set()
+    if models_dir.is_dir():
+        try:
+            for f in models_dir.rglob('*'):
+                if f.is_file() and not f.name.startswith('.'):
+                    on_disk.add(f.name.lower())
+        except Exception:
+            pass
+    out = []
+    for ms, cfg in MEDIA_MODELS.get(slug, {}).items():
+        if cfg.get('gallery'):
+            # LocalAI gallery entries: its installer writes a <name>*.yaml
+            # model config next to its models dir (cwd-based) and under
+            # ~/.local/share/local-ai/models when run by the daemon.
+            gdirs = [Path(media_models_dir(slug)) / 'models',
+                     Path(os.path.expanduser('~/.local/share/local-ai/models'))]
+            downloaded = any(gdir.is_dir() and any(
+                p.name.lower().startswith(cfg['gallery'].lower()) for p in gdir.glob('*.yaml'))
+                for gdir in gdirs)
+        elif cfg.get('managed') is False:
+            downloaded = False
+        else:
+            downloaded = bool(models_dir.is_dir()) and all(
+                dest.rsplit('/', 1)[-1].lower() in on_disk
+                for _repo, _src, dest in cfg['files'])
+        out.append({'slug': ms, 'name': cfg['name'], 'family': cfg.get('family', ''),
+                    'kind': cfg['kind'], 'size': cfg['size'], 'note': cfg.get('note', ''),
+                    'managed': cfg.get('managed', True),
+                    'url': cfg.get('url') or (f"https://huggingface.co/{cfg['files'][0][0]}"
+                                             if cfg.get('files') else ''),
+                    'downloaded': downloaded})
+    return {'success': True, 'models': out, 'dir': str(models_dir)}
+
+
+def media_backends_status():
+    """All media backends for the media card dropdown + sidebar buttons."""
+    rows = []
+    for slug, spec in MEDIA_BACKENDS.items():
+        det = detect_media_backend(slug)
+        rows.append({
+            'slug': slug, 'name': spec['name'], 'kind': spec['kind'],
+            'port': spec['port'], 'ui': spec['ui'], 'url': spec['url'],
+            'installed': det['installed'], 'note': spec['note'],
+            'running': _media_backend_running(slug),
+            'startable': slug != 'diffrhythm',
+            # Downloaded-model list for the card body — only probed when the
+            # backend is actually installed (keeps the 4s status poll cheap).
+            'models': list_media_models(slug) if det['installed'] else [],
+        })
+    return rows
+
+
+# Process cmdline tells per media backend slug. No-port backends (Fugue's
+# desktop app) have nothing to probe, so "running" = a live process matches;
+# the app's stop path uses the same tells to find the PIDs.
+MEDIA_PROCESS_TELL = {
+    'invokeai': ('invokeai-web', 'invokeai'),
+    'wangp': ('wgp.py',),
+    'acestep': ('acestep',),
+    'localai': ('local-ai',),
+    'musicgpt': ('musicgpt',),
+    'fugue': ('fugue', 'Fugue'),
+}
+
+
+def _media_backend_running(slug):
+    port = MEDIA_BACKENDS.get(slug, {}).get('port')
+    if port is not None:
+        return _port_listening(port)
+    tells = MEDIA_PROCESS_TELL.get(slug, ())
+    if not tells:
+        return False
+    try:
+        import psutil
+        for p in psutil.process_iter(['pid', 'cmdline']):
+            try:
+                cmd = ' '.join(p.info['cmdline'] or [])
+            except Exception:
+                continue
+            if any(t in cmd for t in tells):
+                return True
+    except Exception:
+        pass
+    return False
+
+
+_PORT_CACHE = {}
+
+
+def _port_listening(port, ttl=3.0):
+    """Cheap TCP probe on localhost, cached a few seconds (media status polls)."""
+    now = time.time()
+    hit = _PORT_CACHE.get(port)
+    if hit and now - hit[0] < ttl:
+        return hit[1]
+    import socket
+    ok = False
+    try:
+        with socket.create_connection(('127.0.0.1', port), timeout=0.35):
+            ok = True
+    except OSError:
+        ok = False
+    _PORT_CACHE[port] = (now, ok)
+    return ok
+
+
+def start_media_download_job(params):
+    """Download one catalog model for a media backend. params: {slug, model}.
+    File entries go through download_comfyui_model.py (dir-aware), LocalAI
+    gallery entries through the LocalAI binary's own gallery installer."""
+    slug = params.get('slug') or ''
+    model = params.get('model') or ''
+    cfg = MEDIA_MODELS.get(slug, {}).get(model)
+    if not cfg:
+        return None, f'Unknown {slug or "media"} model: {model}'
+    if cfg.get('managed') is False:
+        return None, f'{cfg["name"]} is downloaded by the app itself on first run — nothing to fetch here.'
+    if cfg.get('gallery'):
+        binary = Path(os.path.expanduser(MEDIA_BACKENDS[slug]['dir'])) / 'local-ai'
+        if not binary.exists():
+            return None, 'LocalAI is not installed yet — install it first.'
+        # LocalAI's CLI resolves backends/ and models/ relative to cwd —
+        # make sure both exist in the checkout before the job runs.
+        bdir = binary.parent
+        (bdir / 'backends').mkdir(exist_ok=True)
+        (bdir / 'models').mkdir(exist_ok=True)
+        cmd = [str(binary), 'models', 'install', cfg['gallery']]
+        job_cwd = os.path.expanduser(MEDIA_BACKENDS[slug]['dir'])
+    else:
+        models_dir = media_models_dir(slug)
+        os.makedirs(models_dir, exist_ok=True)
+        cmd = ['/usr/bin/python3.14', str(SCRIPTS_DIR / 'download_media_model.py'),
+               models_dir, json.dumps(cfg['files'])]
+        job_cwd = None
+    with JOBS_LOCK:
+        key = f'media_dl_{slug}'
+        active = _ACTIVE.get(key)
+        if active and JOBS.get(active, {}).get('status') == 'running':
+            return None, f'{slug} download already running (job {active})'
+        ts = int(time.time())
+        job_id = f'media_dl-{slug}-{ts}'
+        log_file = LOG_DIR / f'media_dl_{slug}_{ts}.log'
+        JOBS[job_id] = {'kind': key, 'status': 'running', 'log_file': str(log_file),
+                        'started_at': datetime.now().isoformat()}
+        _ACTIVE[key] = job_id
+    LOG_DIR.mkdir(exist_ok=True)
+    t = threading.Thread(target=_job_worker, args=(job_id, log_file, cmd, job_cwd), daemon=True)
+    t.start()
+    return job_id, None
+
 
 def _comfy_models_dir(params):
     """Resolve the models dir of the user's ComfyUI checkout. params['dir']
@@ -3195,6 +3634,9 @@ def find_model_catalog_entry(kind, model):
         cfg = COMFY_MODELS.get(model)
         if cfg:
             return dict(cfg, slug=model, name=cfg['name'])
+    elif kind in MEDIA_MODELS and model in MEDIA_MODELS[kind]:
+        cfg = MEDIA_MODELS[kind][model]
+        return dict(cfg, slug=model, name=cfg['name'])
     return None
 
 
@@ -3297,6 +3739,24 @@ def delete_downloaded_model(kind, params):
                 done = Path(str(p) + '.done')
                 if done.is_file():
                     targets.append(str(done))
+    elif kind in MEDIA_MODELS:
+        # Media backend models: exactly the files the catalog maps under the
+        # backend's own models dir; LocalAI gallery entries map to the yaml
+        # config the gallery installer wrote (weights blob kept — it is
+        # shared, re-installable on demand).
+        if entry.get('gallery'):
+            gdir = Path(os.path.expanduser('~/.local/share/local-ai/models'))
+            if gdir.is_dir():
+                base = str(gdir)
+                for p in gdir.glob(f"{entry['gallery']}*.yaml"):
+                    targets.append(str(p))
+        elif entry.get('files'):
+            models_dir = Path(media_models_dir(kind))
+            base = str(models_dir)
+            for _repo, _src, dest in entry['files']:
+                p = models_dir / dest
+                if p.exists():
+                    targets.append(str(p))
 
     # Defence in depth: whatever the catalog maps to, what we remove has to sit
     # inside that kind's own model directory. A resolved path outside it (a

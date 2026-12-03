@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# vllm-model-manager: install InvokeAI (git clone + uv venv + deps)
+#
+# Idempotent: on a machine that already has it, updates the checkout and
+# refreshes deps. AMD GPUs get the ROCm torch build (uv --torch-backend).
+#
+# Usage: install_invokeai.sh <dir>
+set -euo pipefail
+log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"; }
+
+DIR="${1:?usage: install_invokeai.sh <dir>}"
+DIR="$(eval echo "$DIR")"
+
+if [ -d "$DIR" ] && [ -d "$DIR/.git" ]; then
+  log "InvokeAI checkout exists — updating (git pull)…"
+  git -C "$DIR" pull || log "WARNING: git pull failed (continuing)"
+elif [ -d "$DIR" ] && [ -x "$DIR/.venv/bin/invokeai-web" ]; then
+  log "InvokeAI already installed at $DIR — refreshing deps only"
+else
+  log "Cloning InvokeAI…"
+  git clone --depth 1 https://github.com/invoke-ai/InvokeAI "$DIR"
+fi
+
+UV="$(command -v uv || true)"
+if [ -z "$UV" ]; then
+  log "Installing uv (astral.sh)…"
+  curl -LsSf https://astral.sh/uv/install.sh | sh
+  UV="$HOME/.local/bin/uv"
+fi
+[ -x "$DIR/.venv/bin/python" ] || { log "Creating venv (python 3.12)…"; "$UV" venv "$DIR/.venv" --python 3.12; }
+
+AMD=false
+( lspci 2>/dev/null | grep -qi 'amd' && lspci 2>/dev/null | grep -qi 'vga\|display' ) && AMD=true
+BACKEND=()
+if $AMD; then
+  log "AMD GPU detected — using ROCm torch (uv --torch-backend=rocm)."
+  BACKEND=(--torch-backend=rocm)
+fi
+
+log "Installing InvokeAI into the venv (this pulls torch + diffusers, a few GB)…"
+"$UV" pip install --python "$DIR/.venv/bin/python" \
+  "invokeai @ git+https://github.com/invoke-ai/InvokeAI.git" "${BACKEND[@]}"
+
+log "Verifying…"
+[ -x "$DIR/.venv/bin/invokeai-web" ] || { log "ERROR: invokeai-web missing after install"; exit 1; }
+"$DIR/.venv/bin/python" -c "import torch; print('torch', torch.__version__, 'cuda/rocm available:', torch.cuda.is_available())" || true
+log "Done — web UI starts with: $DIR/.venv/bin/invokeai-web --root $DIR --host 127.0.0.1 --port 9090"
