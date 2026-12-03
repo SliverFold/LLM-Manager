@@ -169,9 +169,18 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
     };
     poll();
     const id = setInterval(poll, 2000);
+    // Background tabs throttle setInterval to ~1/min, so a dashboard sitting
+    // in another tab shows stale (usually idle-low) wattage until you look at
+    // it. Poll again the moment the tab becomes visible so the numbers are
+    // fresh without needing a page refresh.
+    const onVis = () => {
+      if (document.visibilityState === 'visible') poll();
+    };
+    document.addEventListener('visibilitychange', onVis);
     return () => {
       cancelled = true;
       clearInterval(id);
+      document.removeEventListener('visibilitychange', onVis);
     };
   }, [serviceKey]);
 
@@ -406,9 +415,12 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
                 </span>
               ))}
               {power.cpu_watts != null && (
-                <span>
+                <span title={power.cpu_pkg_watts != null ? `This service's slice of the CPU's draw. The whole package is using ${power.cpu_pkg_watts.toFixed(0)} W right now; the service's own CPU work (preprocessing, token plumbing) is only part of it — the GPU does most of the inference.` : undefined}>
                   <span className="text-muted-foreground"> + </span>
                   CPU {power.cpu_watts.toFixed(0)}W
+                  {power.cpu_pkg_watts != null ? (
+                    <span className="text-muted-foreground/70"> of {power.cpu_pkg_watts.toFixed(0)}W</span>
+                  ) : null}
                 </span>
               )}
               <span className="text-muted-foreground"> = </span>
