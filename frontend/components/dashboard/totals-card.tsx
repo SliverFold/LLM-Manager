@@ -251,7 +251,10 @@ export function TotalsCard() {
           that three-row column, which left a blank band under the title and
           made the card taller than its content. Everything below it moved up
           with it. */}
-      <div className="flex items-start gap-2">
+      <div
+        className="flex cursor-pointer select-none items-start gap-2"
+        onClick={() => setExpanded((v) => !v)}
+      >
         <span className="flex flex-col">
           <span className="flex h-5 items-center gap-2">
             <Sigma className="h-4 w-4 text-primary" />
@@ -292,7 +295,7 @@ export function TotalsCard() {
             </span>
           ) : null}
           <button
-            onClick={onReset}
+            onClick={(e) => { e.stopPropagation(); onReset(); }}
             disabled={resetting}
             title={t('tot.resetConfirm')}
             className="flex items-center gap-1 px-1.5 py-0.5 text-[10px] rounded-md border border-border/50 text-muted-foreground hover:text-foreground hover:bg-accent transition-colors disabled:opacity-50"
@@ -301,14 +304,12 @@ export function TotalsCard() {
             {t('tot.reset')}
           </button>
         </span>
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
+        <span
           title={expanded ? t('ui.collapseCard') : t('ui.expandCard')}
-          className="self-center shrink-0 p-1 text-muted-foreground hover:text-foreground transition-colors"
+          className="self-center shrink-0 p-1 text-muted-foreground"
         >
           <ChevronDown className={`h-4 w-4 transition-transform ${expanded ? 'rotate-180' : ''}`} />
-        </button>
+        </span>
       </div>
 
       {expanded && (

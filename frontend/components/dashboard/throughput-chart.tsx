@@ -246,7 +246,10 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
 
   return (
     <div className="bg-card border border-border/50 rounded-xl px-4 py-2 flex flex-col">
-      <div className="flex items-center gap-2 mb-2">
+      <div
+        className="flex cursor-pointer select-none items-center gap-2 mb-2"
+        onClick={() => setExpanded((v) => !v)}
+      >
         <Activity className="h-4 w-4 text-primary" />
         <h3 className="text-sm font-semibold text-foreground">{t('tc.title')}</h3>
         <span className="ml-auto text-xs font-mono text-muted-foreground">
@@ -256,14 +259,12 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
               ? t('tc.modelsLoaded', { n: metrics.loaded_models.length })
               : '—'}
         </span>
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
+        <span
           title={expanded ? t('ui.collapseCard') : t('ui.expandCard')}
-          className="shrink-0 p-1 text-muted-foreground hover:text-foreground transition-colors"
+          className="shrink-0 p-1 text-muted-foreground"
         >
           <ChevronDown className={`h-4 w-4 transition-transform ${expanded ? 'rotate-180' : ''}`} />
-        </button>
+        </span>
       </div>
 
       {expanded && (
