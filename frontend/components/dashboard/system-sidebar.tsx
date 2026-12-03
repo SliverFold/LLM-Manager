@@ -7,7 +7,7 @@ import { getApiUrl } from '@/lib/api-config';
 import { SystemStats } from './system-stats';
 import { GPUSidebar } from './gpu-sidebar';
 import { Separator } from '@/components/ui/separator';
-import { Activity, Server, ExternalLink, RefreshCw, MessageSquare, Lightbulb } from 'lucide-react';
+import { Activity, Server, ExternalLink, RefreshCw, MessageSquare, Lightbulb, ArrowUp } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useLang } from '@/lib/i18n';
 import { GettingStartedContent } from './getting-started-card';
@@ -37,6 +37,25 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
   const { t } = useLang();
   // Getting started: full-area pop-out (Dialog), not locked to the sidebar.
   const [gsOpen, setGsOpen] = useState(false);
+
+  // Chat-list order is the user's, kept in localStorage: saved keys first
+  // (minus any deleted services), then any new services appended.
+  const [chatOrder, setChatOrder] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem('lm_chat_order') || '[]'); } catch { return []; }
+  });
+  const chatKeys = (() => {
+    const keys = Object.keys(services || {});
+    const known = chatOrder.filter((k) => keys.includes(k));
+    return [...known, ...keys.filter((k) => !known.includes(k))];
+  })();
+  const moveChatUp = (key: string) => {
+    const cur = [...chatKeys];
+    const i = cur.indexOf(key);
+    if (i <= 0) return;
+    [cur[i - 1], cur[i]] = [cur[i], cur[i - 1]];
+    setChatOrder(cur);
+    try { localStorage.setItem('lm_chat_order', JSON.stringify(cur)); } catch {}
+  };
 
   // Open a model's chat in a Hermes Webapp tab (one-use launch ticket).
   // The backend resolves the service key to the right Hermes profile
@@ -195,13 +214,30 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
             </h2>
           </div>
           <div className="space-y-1.5 max-h-[12rem] overflow-y-auto pr-1">
-            {Object.entries(services).map(([key, svc]) => (
+            {chatKeys.map((key, idx) => {
+              const svc = services[key];
+              return (
               <button
                 key={key}
                 onClick={() => openModelChat(key)}
-                className="w-full flex items-center justify-between gap-2 rounded-lg border border-sidebar-border bg-sidebar-accent/50 px-3 py-1.5 text-xs font-medium text-sidebar-foreground hover:bg-sidebar-accent transition-colors"
+                className={`w-full flex items-center justify-between gap-2 rounded-lg border bg-sidebar-accent/50 px-2 py-1.5 text-xs font-medium text-sidebar-foreground hover:bg-sidebar-accent transition-colors ${
+                  svc.status === 'running' ? 'border-emerald-500/60 ring-1 ring-emerald-500/25' : 'border-sidebar-border'
+                }`}
                 title={svc.model ? `${svc.model} — open a chat in a new tab` : `Open a chat with ${svc.name} in a new tab`}
               >
+                {idx > 0 ? (
+                  <span
+                    role="button"
+                    aria-label={t('sidebar.chatUp')}
+                    title={t('sidebar.chatUp')}
+                    onClick={(e) => { e.stopPropagation(); moveChatUp(key); }}
+                    className="shrink-0 rounded p-0.5 text-muted-foreground/70 hover:text-foreground hover:bg-accent/70"
+                  >
+                    <ArrowUp className="h-3 w-3" />
+                  </span>
+                ) : (
+                  <span className="shrink-0 w-[18px]" aria-hidden />
+                )}
                 <span className="flex-1 min-w-0">
                   <span className="block truncate">{LOADER_LABELS[svc.loader || ''] || svc.loader || svc.name}</span>
                   {svc.model && (
@@ -216,7 +252,8 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
                   <ExternalLink className="h-3 w-3 opacity-60" />
                 </span>
               </button>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
