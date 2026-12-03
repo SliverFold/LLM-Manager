@@ -6872,6 +6872,59 @@ def benchmarks_results():
     return jsonify({'success': True, 'runs': runs})
 
 
+@app.route('/api/benchmarks/scores')
+def benchmarks_scores():
+    """Per-model intelligence-benchmark summary for the dashboard card.
+
+    For every service: the NEWEST brains report and the NEWEST tools report
+    (kind='intel' reports in the benchmark archive), as {label, value} scores
+    on a 0-100 scale. Plus the published cloud reference scores from
+    config/bench_reference.json (user-editable; served live so edits apply
+    without a restart)."""
+    import time as _time
+    import re as _re
+    out = {'success': True, 'models': [], 'reference': None}
+    ref = Path(__file__).parent / 'config' / 'bench_reference.json'
+    if ref.is_file():
+        try:
+            out['reference'] = json.loads(ref.read_text())
+        except ValueError:
+            pass
+    latest = {}  # (service_key, suite) -> (mtime, report)
+    d = _bench_dir()
+    if d.is_dir():
+        for f in d.glob('*.json'):
+            if f.name.startswith('.'):
+                continue
+            m = _re.match(r'^(.+)_(\d{8}_\d{6})\.json$', f.name)
+            if not m:
+                continue
+            key = m.group(1)
+            try:
+                raw = json.loads(f.read_text())
+            except ValueError:
+                continue
+            if raw.get('kind') != 'intel':
+                continue
+            suite = raw.get('suite')
+            if suite not in ('brains', 'tools'):
+                continue
+            mt = f.stat().st_mtime
+            if (key, suite) not in latest or mt > latest[(key, suite)][0]:
+                latest[(key, suite)] = (mt, raw)
+    for key in sorted({k for k, _ in latest}):
+        ent = {'key': key}
+        for suite in ('brains', 'tools'):
+            hit = latest.get((key, suite))
+            if hit:
+                ent[suite] = {
+                    'ts': _time.strftime('%Y-%m-%d %H:%M', _time.localtime(hit[0])),
+                    'scores': hit[1].get('scores') or [],
+                }
+        out['models'].append(ent)
+    return jsonify(out)
+
+
 def _bench_summary(f):
     """Parse one saved GuideLLM report into the numbers the UI shows.
     Report v2 shape: config.spec.backend.model; benchmarks[] per concurrency

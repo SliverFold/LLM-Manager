@@ -5,6 +5,7 @@ import { SystemSidebar } from '@/components/dashboard/system-sidebar';
 import { ServiceDetail } from '@/components/dashboard/service-detail';
 import { ThroughputChart } from '@/components/dashboard/throughput-chart';
 import { TotalsCard } from '@/components/dashboard/totals-card';
+import { BenchmarkScoresCard } from '@/components/dashboard/benchmark-scores-card';
 import { ComfyUIStats } from '@/components/dashboard/comfyui-stats';
 import { LogsViewer } from '@/components/dashboard/logs-viewer';
 import { AddServiceDialog } from '@/components/dashboard/add-service-dialog';
@@ -269,6 +270,7 @@ export default function DashboardPage() {
                         serviceKey={effectiveKey}
                         isRunning={selectedService.status === 'running'}
                       />
+                      <BenchmarkScoresCard />
                       </>
                     ) : (
                       <div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">

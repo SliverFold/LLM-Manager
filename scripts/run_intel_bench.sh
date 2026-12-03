@@ -103,7 +103,7 @@ results, scores = [], []
 for d in sorted(Path(tmp).iterdir()):
     if not d.is_dir():
         continue
-    files = sorted(d.glob("results_*.json"))
+    files = sorted(d.glob("results_*.json")) + sorted(d.glob("*/results_*.json"))
     if not files:
         print(f"WARNING: no results json in {d}")
         continue
@@ -139,7 +139,7 @@ for d in sorted(Path(tmp).iterdir()):
                            "value": round(float(head) * 100, 1)})
 
 lm_ver = None
-for f in Path(tmp).glob("*/results_*.json"):
+for f in Path(tmp).glob("**/results_*.json"):
     try:
         lm_ver = (json.loads(f.read_text()).get("config") or {}).get("version") or lm_ver
     except Exception:
