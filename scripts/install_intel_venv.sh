@@ -25,12 +25,17 @@ uv pip install -p "$VENV/bin/python" \
   --extra-index-url https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match torch \
   || { log "ERROR: CPU torch install failed"; exit 1; }
 uv pip install -p "$VENV/bin/python" "lm-eval[ifeval,api]==$LM_EVAL_VERSION" \
-  "transformers<5" \
+  "transformers<5" "datasets>=4,<5" "huggingface-hub>=0.34,<1" \
   || { log "ERROR: lm-eval install failed"; exit 1; }
-# extras/pins, both learned the hard way: 'api' (tenacity + openai client) is
-# what local-chat-completions actually needs ('openai' is not a real extra);
-# transformers<5 because lm-eval 0.4.9 imports AutoModelForVision2Seq at
-# module import time and transformers v5 removed it.
+# extras/pins, all learned the hard way:
+#  - 'api' (tenacity + openai client) is what local-chat-completions needs
+#    ('openai' is not a real extra);
+#  - transformers<5: lm-eval 0.4.9 imports AutoModelForVision2Seq at module
+#    import time and transformers v5 removed it;
+#  - datasets>=4: google/IFEval's hub revision uses the 'Json' feature type,
+#    which datasets 3.x cannot build (prefetch AND the task both die);
+#  - datasets<5 + hub<1: datasets 5 drags in huggingface-hub 2.x, which
+#    transformers 4.57 rejects at import (hub>=0.34,<1).
 
 log "=== Pre-fetching benchmark datasets ==="
 "$VENV/bin/python" - <<'PYEOF' || log "WARNING: dataset prefetch failed (the run will fetch lazily instead)"
