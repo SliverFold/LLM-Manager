@@ -1078,10 +1078,12 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
           )}
           {isRunning && (
             <>
-              {/* PID and Started share one cell (they're short and read as
-                  one line of process facts) — this used to cost two grid
-                  rows, one of them mostly empty. */}
-              <div className="flex flex-wrap items-center gap-1 text-muted-foreground">
+              {/* One full-width row for the process facts — PID, then the
+                  start date+time and elapsed uptime right next to it.
+                  Full-width because the value carries a date (10px keeps it
+                  to a single line), and it left-aligns like the Port/GPU and
+                  Backend/Model rows above it. */}
+              <div className="flex flex-wrap items-center gap-1 text-muted-foreground col-span-2 text-[10px]">
                 <span>{t('sd.pid')}</span>
                 <span className="font-mono text-foreground">{service.pid}</span>
                 <span className="ml-2">{t('sd.started')}</span>
