@@ -2164,6 +2164,9 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                   {paitonChecking ? t('inst.strataChecking') : t('inst.update')}
                 </Button>
               )}
+              {paitonDocker?.installed && (
+                <span className="text-xs text-muted-foreground font-mono truncate">{paitonDocker.detail}</span>
+              )}
               {updatedLine('paiton')}
               {paitonDocker?.installed && paitonDocker?.running && (
                 <Button
@@ -2184,9 +2187,6 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                   <RefreshCw className="h-3 w-3 mr-1" />
                   {t('inst.paitonRestart')}
                 </Button>
-              )}
-              {paitonDocker?.installed && (
-                <span className="text-xs text-muted-foreground font-mono truncate">{paitonDocker.detail}</span>
               )}
             </div>
 
@@ -2339,9 +2339,6 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
               {radiance?.installed_at && (
                 <Badge variant="outline">installed {new Date(radiance.installed_at).toLocaleDateString()}</Badge>
               )}
-              {radiance?.detail && (
-                <span className="text-xs text-muted-foreground font-mono truncate">{radiance.detail}</span>
-              )}
             </div>
             <div className="flex items-center gap-2 flex-wrap">
               {radiance?.installed ? (
@@ -2372,6 +2369,9 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                   <RefreshCw className={`h-3 w-3 mr-1 ${radianceUpdating ? 'animate-spin' : ''}`} />
                   {radianceUpdating ? 'Updating…' : 'Update'}
                 </Button>
+              )}
+              {radiance?.detail && (
+                <span className="text-xs text-muted-foreground font-mono truncate">{radiance.detail}</span>
               )}
               {updatedLine('radiance')}
             </div>
@@ -2661,35 +2661,6 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             <CardDescription>{t('inst.strataDesc')}</CardDescription>
             <VendorChips gpus={strata?.gpus} active={strata?.active} />
             <div className="flex flex-wrap items-center gap-2">
-              {/* The image family comes from the card, so this chip says which
-                  vendor's build this machine runs — and which one Install pulls.
-                  A family with no published image falls back to a plain note. */}
-              {strata && (strata.family ? (
-                <Badge
-                  className={
-                    strata.family_backend === 'amd'
-                      ? 'bg-red-500/15 text-red-600 dark:text-red-400'
-                      : strata.family_backend === 'nvidia'
-                        ? 'bg-green-500/15 text-green-600 dark:text-green-400'
-                        : 'bg-sky-500/15 text-sky-600 dark:text-sky-400'}
-                  title={t('inst.strataFamilyNote', { family: strata.family })}
-                >
-                  <Cpu className="mr-1 h-3 w-3" />
-                  {strata.family_backend === 'amd' ? 'AMD'
-                    : strata.family_backend === 'nvidia' ? 'NVIDIA'
-                    : strata.family_backend === 'intel' ? 'Intel'
-                    : strata.family_backend}
-                </Badge>
-              ) : (
-                <Badge
-                  variant="outline"
-                  className="border-amber-500/40 text-amber-600 dark:text-amber-400"
-                  title={strata.family_unsupported ? t('inst.strataFamilyUnsupportedNote') : t('inst.strataFamilyUnknownNote')}
-                >
-                  <Cpu className="mr-1 h-3 w-3" />
-                  {t('inst.strataFamilyUnknown')}
-                </Badge>
-              ))}
               {docker && (
                 docker.installed && docker.running ? (
                   <Badge className="bg-sky-500/15 text-sky-600 dark:text-sky-400">
@@ -2719,15 +2690,22 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
-              <Button
-                size="sm"
-                className="h-6 gap-1 px-2 text-[11px]"
-                onClick={startStrata}
-                disabled={strataInstalling || installing !== null || uninstalling !== null || updating !== null || !docker?.installed || !docker?.running}
-              >
-                <Download className="h-3 w-3 mr-1" />
-                {strataInstalling ? t('inst.strataInstalling') : t('inst.strataInstall')}
-              </Button>
+              {strata?.installed ? (
+                <Button variant="destructive" size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startUninstall('strata')} disabled={uninstalling !== null || installing !== null || updating !== null}>
+                  <Trash2 className="h-3 w-3 mr-1" />
+                  {uninstalling === 'strata' ? t('inst.uninstalling') : t('inst.uninstall')}
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  className="h-6 gap-1 px-2 text-[11px]"
+                  onClick={startStrata}
+                  disabled={strataInstalling || installing !== null || uninstalling !== null || updating !== null || !docker?.installed || !docker?.running}
+                >
+                  <Download className="h-3 w-3 mr-1" />
+                  {strataInstalling ? t('inst.strataInstalling') : t('inst.strataInstall')}
+                </Button>
+              )}
               <InstallerLogsButton kind="strata" label="Strata" t={t} />
               {strata?.installed && (
                 <Button
@@ -2742,12 +2720,6 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                 </Button>
               )}
               {updatedLine('strata')}
-              {strata?.installed && (
-                <Button variant="destructive" size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startUninstall('strata')} disabled={uninstalling !== null || installing !== null || updating !== null}>
-                  <Trash2 className="h-3 w-3 mr-1" />
-                  {uninstalling === 'strata' ? t('inst.uninstalling') : t('inst.uninstall')}
-                </Button>
-              )}
               {strata?.detail && (
                 <span className="text-xs text-muted-foreground font-mono truncate">{strata.detail}</span>
               )}
