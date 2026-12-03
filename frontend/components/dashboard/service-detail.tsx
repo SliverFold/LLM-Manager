@@ -897,27 +897,27 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   // %VRAM / Memory / KV / Context controls below are read against. Loader-agnostic
   // by design (RAM, card memory, capacity, CPU are machine facts, and every
   // branch's card selection means 'this service runs on these cards'), so it
-  // renders in both backend branches from one copy.
+  // renders in both backend branches from one copy. One flowing paragraph with
+  // an inline label (not a heading + bullets) to keep the cards tight, and no
+  // top padding of its own — the parent's small rhythm is enough.
   const hwFitBlock = fitHw ? (
-    <div className="space-y-0.5 pt-0.5">
-      <label className="text-xs font-medium">{t('sd.hwFitLabel')}</label>
-      <p className="text-[11px] leading-snug text-muted-foreground">
-        {fitHw.checked
-          ? t('sd.hwFitMachine', {
-              ram: fitHw.ram_gb,
-              vram: fitHw.vram_gb,
-              cards: fitHw.cards.length,
-              cap: fitHw.capacity_gb,
-            })
-          : t('sd.hwFitUnknown')}
-      </p>
-      <p className="text-[11px] leading-snug text-muted-foreground">
-        {t('sd.hwFitCards', { list: fitCards })}
-        {' · '}
-        {fitHw.cpu.model ? `${fitHw.cpu.model} · ${fitHw.cpu.threads}` : `${fitHw.cpu.threads} threads`}
-        {fitHw.cpu.avx2 === false ? ` — ${t('sd.hwFitNoAvx2')}` : ''}
-      </p>
-    </div>
+    <p className="text-[10px] leading-snug text-muted-foreground">
+      <span className="font-medium text-foreground/75">{t('sd.hwFitLabel')}</span>
+      {' — '}
+      {fitHw.checked
+        ? t('sd.hwFitMachine', {
+            ram: fitHw.ram_gb,
+            vram: fitHw.vram_gb,
+            cards: fitHw.cards.length,
+            cap: fitHw.capacity_gb,
+          })
+        : t('sd.hwFitUnknown')}
+      {' '}
+      {t('sd.hwFitCards', { list: fitCards })}
+      {' · '}
+      {fitHw.cpu.model ? `${fitHw.cpu.model} · ${fitHw.cpu.threads}` : `${fitHw.cpu.threads} threads`}
+      {fitHw.cpu.avx2 === false ? ` — ${t('sd.hwFitNoAvx2')}` : ''}
+    </p>
   ) : null;
 
   return (
@@ -1071,8 +1071,9 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
         <div className="pt-1 border-t border-border/50">
           {loaderKey === 'lmstudio' ? (
             // LM Studio branch: card selection, then the %VRAM fit budget,
-            // the shared KV strip, then the context slider.
-            <div className="space-y-2">
+            // 'This machine', the shared KV strip, then the context slider.
+            // space-y-1 matches the other branch's tightened rhythm.
+            <div className="space-y-1">
               {/* GPU selector (LM Studio) — same card picker as the other
                   backends, but the multi-card options follow the app's own
                   hardware gating: NVIDIA (CUDA) offers even split / priority
