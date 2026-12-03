@@ -996,10 +996,11 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             </span>
           )}
         </CardTitle>
-        {/* One action line under the name: Start/Stop on the left, Logs and
-            Benchmark centered in the space between them, Remove at the far
-            right so a stray click next to the control you use most can't
-            delete a running service (the reason it was separated in the first
+        {/* One action line under the name: Start/Stop on the left with Logs
+            and Benchmark right beside it (the three are used together —
+            start, watch logs, benchmark), Remove pinned to the far right so
+            a stray click next to the control you use most can't delete a
+            running service (the reason it was separated in the first
             place). One button covers Start and Stop — it reads "Start" while
             stopped, "Stop" while running, since the two were never both
             enabled anyway. The Running/Stopped badge is gone: the card's green
@@ -1016,30 +1017,26 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             {isRunning ? <Square className="h-3 w-3" /> : <Play className="h-3 w-3" />}
             {isRunning ? t('sd.stop') : t('sd.start')}
           </Button>
-          {/* mx-auto on this group, ml-auto on Remove: the pair sits centered
-              in whatever room is left between Start/Stop and Remove. */}
-          <div className="mx-auto flex flex-wrap items-center gap-1.5">
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-6 gap-1 px-2 text-[11px]"
-              onClick={() => onViewLogs(serviceKey, service.name)}
-            >
-              <FileText className="h-3 w-3" />
-              {t('sd.logs')}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-6 gap-1 px-2 text-[11px]"
-              onClick={() => setBenchOpen(true)}
-              disabled={isLoading || !isRunning}
-              title={!isRunning ? t('sd.benchNeedRunning') : undefined}
-            >
-              <Gauge className="h-3 w-3" />
-              {t('sd.benchmark')}
-            </Button>
-          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-6 gap-1 px-2 text-[11px]"
+            onClick={() => onViewLogs(serviceKey, service.name)}
+          >
+            <FileText className="h-3 w-3" />
+            {t('sd.logs')}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-6 gap-1 px-2 text-[11px]"
+            onClick={() => setBenchOpen(true)}
+            disabled={isLoading || !isRunning}
+            title={!isRunning ? t('sd.benchNeedRunning') : undefined}
+          >
+            <Gauge className="h-3 w-3" />
+            {t('sd.benchmark')}
+          </Button>
           <Button
             size="sm"
             variant="ghost"
@@ -1078,14 +1075,16 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
           )}
           {isRunning && (
             <>
-              {/* One full-width row for the process facts — PID on the left,
-                  the start date+time and elapsed uptime pinned to the right
-                  edge (ml-auto), so the time block sits in the same spot on
-                  every running card. Full-width at 10px keeps it one line. */}
-              <div className="flex flex-wrap items-center gap-1 text-muted-foreground col-span-2 text-[10px]">
+              {/* Two plain grid cells: PID under Port (col 1), the
+                  start date+time+uptime under Backend/Model (col 2) — so the
+                  Started block begins at the same x as the Model value above
+                  it, instead of floating off the right edge. */}
+              <div className="flex items-center gap-1 text-muted-foreground text-[10px]">
                 <span>{t('sd.pid')}</span>
                 <span className="font-mono text-foreground">{service.pid}</span>
-                <span className="ml-auto pl-2">{t('sd.started')}</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1 text-muted-foreground text-[10px]">
+                <span>{t('sd.started')}</span>
                 <span className="font-mono">{service.uptime}</span>
                 {service.uptime_seconds !== undefined && (
                   <span className="font-mono text-foreground">
