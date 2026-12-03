@@ -441,24 +441,38 @@ _PHASE_PATTERNS = (
     ('extra', re.compile(r'Downloading the (?:picture reader|draft layer)[^:]*?: '
                          r'(\d+(?:\.\d+)?) of (\d+(?:\.\d+)?) GB')),
     ('net', re.compile(r'Waiting for \S+ to answer \((\d+) s so far\)')),
+    # Strata measures and re-tunes the preset for these cards before it ever
+    # starts the engine: it loads the model, drops it, tries new settings, and
+    # only then serves. The pass is once per preset (TUNE=quick says up to 20
+    # minutes), and without it here the card shows a bare "running" while VRAM
+    # climbs and falls — which reads exactly like a hang, and cost two Stops on
+    # this machine before the engine had a chance to come up.
+    ('tuning', re.compile(r'(?:Tuning for the best speed|Measuring your current settings'
+                          r'|Trying settings that need no restart|Trying: )')),
+    ('preparing', re.compile(r'Preparing (?:the draft layer|the model data)[^(]*'
+                             r'\(still working, (\d+) min so far\)')),
 )
 
 # A phase line this old says nothing about the present (the container may be
-# loading weights, tuning, or stuck) — better to show no phase than a stale one.
+# loading weights or be stuck) — better to show no phase than a stale one.
 _PHASE_FRESH_S = 300
+# A tuning round is silent while it measures: the log here sat empty for nearly
+# two minutes between lines, and a round can run longer. The caller only asks
+# about containers docker reports as running, so the wider window cannot dress
+# up a dead one as still working.
+_PHASE_TUNE_FRESH_S = 1800
 
 
 def prepare_phase(log_file, port):
     """The phase a running Strata container is in before it can serve, read from
-    its own log tail: {'kind': 'verifying' | 'files' | 'extra' | 'net',
-    'have_gb', 'total_gb', 'seconds'} — or None when there is nothing honest to
-    say: the port already answers, the log went quiet, or nothing matches.
-    Read-only; never starts or stops anything."""
+    its own log tail: {'kind': 'verifying' | 'files' | 'extra' | 'net' |
+    'tuning' | 'preparing', 'have_gb', 'total_gb', 'seconds', 'minutes'} — or
+    None when there is nothing honest to say: the port already answers, the log
+    went quiet, or nothing matches. Read-only; never starts or stops anything."""
     try:
         path = Path(log_file)
         size = path.stat().st_size
-        if size == 0 or time.time() - path.stat().st_mtime > _PHASE_FRESH_S:
-            return None
+        age = time.time() - path.stat().st_mtime
         with path.open('rb') as fh:
             fh.seek(max(0, size - 8192))
             tail = fh.read().decode('utf-8', 'replace')
@@ -478,10 +492,14 @@ def prepare_phase(log_file, port):
             m = rx.search(line)
             if not m:
                 continue
+            if age > (_PHASE_TUNE_FRESH_S if kind == 'tuning' else _PHASE_FRESH_S):
+                return None
             out = {'kind': kind}
             if kind == 'net':
                 out['seconds'] = int(m.group(1))
-            else:
+            elif kind == 'preparing':
+                out['minutes'] = int(m.group(1))
+            elif kind != 'tuning':
                 out['have_gb'] = float(m.group(1))
                 out['total_gb'] = float(m.group(2))
             return out

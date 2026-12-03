@@ -19,6 +19,31 @@ import { useLang } from '@/lib/i18n';
 import { ServiceNamePicker } from '@/components/dashboard/service-picker';
 import { HoverNote } from '@/components/dashboard/hover-note';
 
+// What a Strata container is doing before its API answers, in one line, from
+// the phase the backend read out of the container's own log. The switch is
+// here rather than inline because the list of honest answers keeps growing to
+// match what the image prints.
+function phaseText(
+  t: (key: string, vars?: Record<string, string | number>) => string,
+  phase: NonNullable<ServiceInfo['phase']>,
+) {
+  const gb = { have: phase.have_gb ?? 0, total: phase.total_gb ?? 0 };
+  switch (phase.kind) {
+    case 'verifying':
+      return t('sd.phaseVerifying', gb);
+    case 'files':
+      return t('sd.phaseFiles', gb);
+    case 'extra':
+      return t('sd.phaseExtra', gb);
+    case 'net':
+      return t('sd.phaseNet', { seconds: phase.seconds ?? 0 });
+    case 'preparing':
+      return t('sd.phasePreparing', { minutes: phase.minutes ?? 0 });
+    default:
+      return t('sd.phaseTuning');
+  }
+}
+
 interface BenchLevel {
   concurrency: number;
   reqs: number | null;
@@ -986,20 +1011,13 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
               {service.phase && (
                 // Up but not answering yet: the container says in its own log
                 // whether it is pulling tens of GB, checking files it already
-                // has, or waiting on the network. Without this the card just
-                // glows green while a 84 GB download crawls along, which reads
-                // as a hang — and stopping it throws the progress away.
+                // has, tuning itself for these cards, or waiting on the
+                // network. Without this the card just glows green while an
+                // 84 GB download or a 20 minute tuning pass crawls along,
+                // which reads as a hang — and stopping it throws the work away.
                 <div className="flex items-center gap-1 col-span-2 items-start text-[10px] text-muted-foreground">
                   <Loader2 className="h-3 w-3 mt-[1px] animate-spin" />
-                  <span>
-                    {service.phase.kind === 'verifying'
-                      ? t('sd.phaseVerifying', { have: service.phase.have_gb ?? 0, total: service.phase.total_gb ?? 0 })
-                      : service.phase.kind === 'files'
-                        ? t('sd.phaseFiles', { have: service.phase.have_gb ?? 0, total: service.phase.total_gb ?? 0 })
-                        : service.phase.kind === 'extra'
-                          ? t('sd.phaseExtra', { have: service.phase.have_gb ?? 0, total: service.phase.total_gb ?? 0 })
-                          : t('sd.phaseNet', { seconds: service.phase.seconds ?? 0 })}
-                  </span>
+                  <span>{phaseText(t, service.phase)}</span>
                 </div>
               )}
               <div className="flex items-center gap-1 text-muted-foreground col-span-2 text-[10px]">

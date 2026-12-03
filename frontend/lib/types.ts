@@ -59,12 +59,15 @@ export interface ServiceInfo {
   full_name?: string;
   // Strata only: what its container is doing before the API answers (the
   // backend reads it from the container's own log). Absent once it serves, so
-  // the card never shows a stale phase.
+  // the card never shows a stale phase. 'tuning' is the once-per-preset pass
+  // that loads the model onto the cards, measures it and tries settings again:
+  // minutes in which VRAM moves up and down with nothing to chat with yet.
   phase?: {
-    kind: 'verifying' | 'files' | 'extra' | 'net';
+    kind: 'verifying' | 'files' | 'extra' | 'net' | 'tuning' | 'preparing';
     have_gb?: number;
     total_gb?: number;
     seconds?: number;
+    minutes?: number;
   } | null;
 }
 
