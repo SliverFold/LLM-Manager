@@ -20,8 +20,18 @@ import { CollapsibleCard } from './collapsible-card';
 import { HoverNote } from './hover-note';
 
 interface IntelScore { label: string; value: number }
-interface IntelRun { ts: string; scores: IntelScore[] }
-interface PerfRun { ts: string; output_tps: number | null; ttft_ms: number | null; model?: string }
+interface IntelRun {
+  ts: string; scores: IntelScore[];
+  // Settings the run used ('fa-on + mmq-kernels'; '' = default; older
+  // reports carry no stamp). runs[] = that suite's history, newest first —
+  // it powers the same-model run-vs-run comparison.
+  preset?: string | null;
+  runs?: IntelRun[];
+}
+interface PerfRun {
+  ts: string; output_tps: number | null; ttft_ms: number | null;
+  model?: string; preset?: string | null; runs?: PerfRun[];
+}
 interface IntelModel { key: string; model?: string; brains?: IntelRun; tools?: IntelRun; livebench?: IntelRun; perf?: PerfRun }
 interface RefModel {
   id: string; vendor: string; label: string;
@@ -45,8 +55,8 @@ function shortLabel(key: string): string {
   return s.length > 22 ? s.slice(0, 21).trimEnd() + '…' : s;
 }
 
-// Brand palette: every bar and x-axis label takes the color of the model's
-// parent company, so the chart reads as families of models at a glance.
+// Brand palette: every bar and label takes the color of the model's parent
+// company, so the chart reads as families of models at a glance.
 const COMPANY_COLORS: Array<[RegExp, string]> = [
   [/openai|gpt/i, '#10a37f'],
   [/claude|anthropic/i, '#d97757'],
@@ -65,11 +75,13 @@ function companyColor(name: string): string {
   return 'var(--primary)';
 }
 
-// Per-model benchmark scores: the newest Brains / Tools / LiveBench /
-// GuideLLM runs for every service plus every published cloud reference that
-// has a score for the selected test, charted side by side. A comparison
-// selector under the chart (local models AND cloud references) highlights one
-// bar and shows that model's full score breakdown.
+// Per-model benchmark scores: every Brains / Tools / LiveBench / GuideLLM run
+// for every service plus every published cloud reference with a score for the
+// selected test, charted side by side. Under the chart TWO pickers (one per
+// column) select the left and right model — they may be the SAME model, which
+// compares its newest run against the previous one (different perf presets,
+// CUDA/ROCm versions, ...). Bench rows are shared: the same benchmark sits on
+// the same row in both columns so scores read straight across.
 export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: string }) {
   const { t } = useLang();
   const [data, setData] = useState<ScoresData | null>(null);
@@ -77,6 +89,10 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
     try { return localStorage.getItem('dashboard.benchMetric') || 'IFEval'; } catch { return 'IFEval'; }
   });
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  // Left side ('' = the currently loaded model) and right side ('' = none).
+  const [cmpAId, setCmpAId] = useState<string>(() => {
+    try { return localStorage.getItem('dashboard.benchCmpA') ?? ''; } catch { return ''; }
+  });
   const [cmpId, setCmpId] = useState<string>(() => {
     try { return localStorage.getItem('dashboard.benchCmp') ?? ''; } catch { return ''; }
   });
@@ -86,6 +102,12 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
   useEffect(() => {
     try { localStorage.setItem('dashboard.benchMetric', metric); } catch {}
   }, [metric]);
+  useEffect(() => {
+    try {
+      if (cmpAId) localStorage.setItem('dashboard.benchCmpA', cmpAId);
+      else localStorage.removeItem('dashboard.benchCmpA');
+    } catch {}
+  }, [cmpAId]);
   useEffect(() => {
     try {
       if (cmpId) localStorage.setItem('dashboard.benchCmp', cmpId);
@@ -133,14 +155,14 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
   // local-only (published cloud leaderboards don't carry speed numbers).
   const rows = useMemo(() => {
     const out: { id: string; name: string; value: number; kind: 'local' | 'cloud';
-                 ts?: string; source?: string; ttft?: number | null;
+                 ts?: string; preset?: string | null; source?: string; ttft?: number | null;
                  active?: boolean; color: string }[] = [];
     for (const m of models) {
       if (isPerf) {
         if (!m.perf || typeof m.perf.output_tps !== 'number') continue;
         const name = localName(m);
         out.push({ id: `loc:${m.key}`, name, value: m.perf.output_tps, kind: 'local',
-                   ts: m.perf.ts, ttft: m.perf.ttft_ms,
+                   ts: m.perf.ts, preset: m.perf.preset, ttft: m.perf.ttft_ms,
                    active: m.key === activeServiceKey, color: companyColor(name) });
         continue;
       }
@@ -150,11 +172,12 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
       if (!hit || typeof hit.value !== 'number') continue;
       const name = localName(m);
       out.push({ id: `loc:${m.key}`, name, value: hit.value, kind: 'local', ts: run.ts,
+                 preset: run.preset,
                  active: m.key === activeServiceKey, color: companyColor(name) });
     }
     if (isIntel && ref?.models) {
       // Every published reference with a score for this metric rides in the
-      // chart; the comparison selector only highlights one of them.
+      // chart; the comparison pickers only highlight the chosen ones.
       for (const c of ref.models) {
         const v = c.scores[metric];
         if (typeof v === 'number') {
@@ -171,28 +194,118 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
 
   const fmt = (v: number) => v.toFixed(1);
 
-  // One column template for every score row (names flush left, scores one
-  // fixed column over) so the whole comparison area reads as a table and
-  // numbers line up top-to-bottom for easy comparison.
-  const SCORE_GRID = 'grid w-full grid-cols-[140px_56px_auto] items-baseline gap-x-2';
+  // Two comparison columns + a shared bench-name column: every row is ONE
+  // benchmark, and the same bench sits on the SAME row in both columns, so
+  // the numbers line up straight across.
+  const CMP_GRID = 'grid w-full grid-cols-[minmax(90px,140px)_minmax(0,1fr)_minmax(0,1fr)] items-baseline gap-x-2';
 
-  // Score breakdown of a model: its runs grouped by suite type (Brains,
-  // LiveBench, Tools — alphabetical), newest run per suite.
+  // Score breakdown of a model: runs grouped by suite type; runIdx 1 = that
+  // suite's previous run (run-vs-run mode).
   type RunKind = 'brains' | 'livebench' | 'tools';
   const KIND_ORDER: RunKind[] = ['brains', 'livebench', 'tools'];
   const KIND_LABEL: Record<RunKind, string> = {
     brains: 'bc.kindBrains', livebench: 'bc.kindLiveBench', tools: 'bc.kindTools',
   };
-  const groupsFor = (m: IntelModel) =>
-    KIND_ORDER.filter((k) => m[k]).map((k) => ({
-      kind: k, label: t(KIND_LABEL[k]), ts: m[k]!.ts, scores: m[k]!.scores,
-    }));
-  const modelGroups = useMemo(
-    () => models.map((m) => ({ key: m.key, name: localName(m), groups: groupsFor(m) }))
-                 .filter((g) => g.groups.length),
+  const runOf = (m: IntelModel, k: RunKind, idx: number): IntelRun | null => {
+    const r = m[k];
+    if (!r) return null;
+    if (idx <= 0) return r;
+    return r.runs && r.runs[idx] ? r.runs[idx] : null;
+  };
+  const perfOf = (m: IntelModel, idx: number): PerfRun | null => {
+    const p = m.perf;
+    if (!p) return null;
+    if (idx <= 0) return p;
+    return p.runs && p.runs[idx] ? p.runs[idx] : null;
+  };
+  // 'run stamp · preset' — '' preset renders as an explicit "Default settings"
+  // so run-vs-run shows WHICH config each column used.
+  const metaOf = (r: { ts?: string; preset?: string | null }) =>
+    `${r.ts ?? ''}${r.preset ? ` · ${r.preset}` : r.preset === '' ? ` · ${t('bc.defaultCfg')}` : ''}`;
+
+  // The two sides of the comparison table.
+  type Side = { kind: 'local'; model: IntelModel; id: string } | { kind: 'cloud'; refm: RefModel; id: string };
+  const selfOptId = activeServiceKey ? `loc:${activeServiceKey}` : '';
+  const sideFor = (id: string): Side | null => {
+    if (!id) return null;
+    if (id.startsWith('loc:')) {
+      const m = models.find((x) => x.key === id.slice(4));
+      return m ? { kind: 'local', model: m, id } : null;
+    }
+    const c = (ref?.models ?? []).find((x) => `ref:${x.id}` === id);
+    return c ? { kind: 'cloud', refm: c, id } : null;
+  };
+  const activeModel = activeServiceKey ? models.find((m) => m.key === activeServiceKey) : undefined;
+  const A: Side | null = sideFor(cmpAId)
+    ?? (activeModel ? { kind: 'local', model: activeModel, id: selfOptId } : null);
+  const B: Side | null = sideFor(cmpId);
+  // Same model in both pickers = compare that model against its OWN previous
+  // run (different perf presets, CUDA/ROCm versions, quant builds, ...).
+  const runVsRun = !!(A && B && A.kind === 'local' && B.kind === 'local' && A.model.key === B.model.key);
+  const bRunIdx = runVsRun ? 1 : 0;
+  const hasPrevRun = !runVsRun || (A && A.kind === 'local' && (
+    KIND_ORDER.some((k) => !!A.model[k] && ((A.model[k]!.runs?.length ?? 1) > 1))
+    || !!A.model.perf && (A.model.perf.runs?.length ?? 1) > 1
+  ));
+  const sideColor = (s: Side | null) =>
+    !s ? 'var(--muted-foreground)'
+      : s.kind === 'local' ? companyColor(localName(s.model))
+      : companyColor(`${s.refm.label} ${s.refm.vendor}`);
+
+  // Build the merged score table: kind groups, shared bench rows.
+  type TRow = { label: string; a: number | null; b: number | null };
+  type TGrp = { key: string; label: string; aMeta?: string; bMeta?: string; rows: TRow[] };
+  const groups = useMemo(() => {
+    const out: TGrp[] = [];
+    if (!A) return out;
+    const aCloud = A.kind === 'cloud' ? A.refm.scores[metric] : undefined;
+    const bCloud = B?.kind === 'cloud' ? B.refm.scores[metric] : undefined;
+    if (isPerf) {
+      const pa = A.kind === 'local' ? perfOf(A.model, 0) : null;
+      const pb = B && B.kind === 'local' ? perfOf(B.model, bRunIdx) : null;
+      if (pa || pb) {
+        out.push({
+          key: 'perf', label: 'GuideLLM',
+          aMeta: pa ? metaOf(pa) : undefined, bMeta: pb ? metaOf(pb) : undefined,
+          rows: [
+            { label: t('bc.perfOut'), a: pa?.output_tps ?? null, b: pb?.output_tps ?? null },
+            { label: t('bc.perfTtft'), a: pa?.ttft_ms ?? null, b: pb?.ttft_ms ?? null },
+          ],
+        });
+      }
+      return out;
+    }
+    for (const k of KIND_ORDER) {
+      const ra = A.kind === 'local' ? runOf(A.model, k, 0) : null;
+      const rb = B && B.kind === 'local' ? runOf(B.model, k, bRunIdx) : null;
+      if (!ra && !rb && aCloud == null && bCloud == null) continue;
+      const labels: string[] = [];
+      for (const s of ra?.scores ?? []) labels.push(s.label);
+      for (const s of rb?.scores ?? []) if (!labels.includes(s.label)) labels.push(s.label);
+      // A cloud reference only ever has the selected test — it fills that
+      // row's cell instead of getting its own block.
+      if ((aCloud != null || bCloud != null) && !labels.includes(metric)) labels.push(metric);
+      if (!labels.length) continue;
+      out.push({
+        key: k, label: t(KIND_LABEL[k]),
+        aMeta: ra ? metaOf(ra) : aCloud != null ? t('bc.cloudRef') : undefined,
+        bMeta: rb ? metaOf(rb) : bCloud != null ? t('bc.cloudRef') : undefined,
+        rows: labels.map((lb) => ({
+          label: lb,
+          a: ra?.scores.find((s) => s.label === lb)?.value ?? (lb === metric ? aCloud ?? null : null),
+          b: rb?.scores.find((s) => s.label === lb)?.value ?? (lb === metric ? bCloud ?? null : null),
+        })),
+      });
+    }
+    if (!out.length && (aCloud != null || bCloud != null)) {
+      out.push({ key: 'cloud', label: t('bc.cloudRef'),
+                 aMeta: aCloud != null ? t('bc.cloudRef') : undefined,
+                 bMeta: bCloud != null ? t('bc.cloudRef') : undefined,
+                 rows: [{ label: metric, a: aCloud ?? null, b: bCloud ?? null }] });
+    }
+    return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [models],
-  );
+  }, [A?.id, B?.id, metric, isPerf, ref]);
 
   const tipFor = (label: string) =>
     ({
@@ -205,19 +318,7 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
       'Language': 'bc.tipLbLang',
     }[label] ?? 'bc.tipSimple');
 
-  const scoreChip = (s: IntelScore, keyPrefix: string) => (
-    <HoverNote
-      key={`${keyPrefix}-${s.label}`}
-      className={`${SCORE_GRID} rounded px-1 py-0.5 font-mono text-[10px] hover:bg-muted/40`}
-      label={<>
-        <span className="truncate" title={s.label}>{s.label}</span>
-        <span>{typeof s.value === 'number' ? s.value.toFixed(1) : s.value}</span>
-      </>}
-      text={t(tipFor(s.label))}
-    />
-  );
-
-  // Comparison options: every local model (per current metric) + every cloud
+  // Comparison pickers: every local model (per current metric) + every cloud
   // reference (intelligence metrics only — cloud leaderboards have no speed).
   const localOpts = useMemo(() => {
     const out: { id: string; label: string; score: number | null }[] = [];
@@ -246,16 +347,26 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
     return [...byVendor.entries()];
   }, [ref, metric]);
 
-  const activeRow = rows.find((r) => r.active && r.kind === 'local') ?? null;
-  const selfOptId = activeRow ? activeRow.id : '';
-  // Selecting the current model in the picker (or a stale stored id equal to it)
-  // means 'no comparison' — never compare a model against itself.
-  const cmpRow = rows.find((r) => r.id === cmpId && r.id !== selfOptId) ?? null;
-  // Full breakdown for a local comparison: every suite it has run, grouped
-  // by type exactly like the current-results section below.
-  const cmpModel = cmpRow && cmpRow.kind === 'local'
-    ? models.find((x) => x.key === cmpRow.id.slice(4)) ?? null
-    : null;
+  const sharedOptions = (
+    <>
+      <optgroup label={t('bc.localGroup')}>
+        {localOpts.map((o) => (
+          <option key={o.id} value={o.id} disabled={o.score == null}>
+            {o.label}{o.score != null ? ` (${fmt(o.score)}${isPerf ? ' tok/s' : ''})` : ''}
+          </option>
+        ))}
+      </optgroup>
+      {isIntel && cloudVendors.map(([vendor, tiers]) => (
+        <optgroup key={vendor} label={vendor}>
+          {tiers.map((tier) => (
+            <option key={`ref:${tier.id}`} value={`ref:${tier.id}`} title={tier.source}>
+              {tier.label} ({fmt(tier.scores[metric])})
+            </option>
+          ))}
+        </optgroup>
+      ))}
+    </>
+  );
 
   // Model/file names ride INSIDE the bars — rotated 90° so the first letter
   // sits at the bottom and the last at the top — instead of hanging diagonally
@@ -295,6 +406,58 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
     const keep = max - 1;
     const head = Math.ceil(keep * 0.6);
     return name.slice(0, head) + '…' + name.slice(name.length - (keep - head));
+  };
+  // Above each bar: normally its score. While a bar is hovered, every OTHER
+  // bar shows its % difference from the hovered one (+green / -red).
+  const topLabel = (p: any) => {
+    const i = Number(p.index);
+    const row = rows[i];
+    if (!row || p.y == null || p.width == null) return null;
+    const hovered = hoverIdx === i;
+    const base = hoverIdx != null ? rows[hoverIdx]?.value : null;
+    let txt = fmt(row.value);
+    let fill = 'var(--foreground)';
+    if (base != null && base !== 0 && !hovered) {
+      const pct = ((row.value - base) / Math.abs(base)) * 100;
+      txt = `${pct > 0 ? '+' : ''}${Math.abs(pct) >= 10 ? pct.toFixed(0) : pct.toFixed(1)}%`;
+      fill = pct > 0 ? '#22c55e' : pct < 0 ? '#ef4444' : 'var(--muted-foreground)';
+    }
+    return (
+      <text x={p.x + p.width / 2} y={p.y - 4} textAnchor="middle" fontSize={9}
+            fontWeight={hovered ? 700 : 400} fill={fill}>
+        {txt}
+      </text>
+    );
+  };
+
+  // Hover pop-out for a bar: score + run stamp + the SETTINGS that run used,
+  // so preset/CUDA/ROCm differences are visible right on the chart.
+  const ChartTip = ({ active, payload }: any) => {
+    if (!active || !payload?.length) return null;
+    const r = payload[0].payload as (typeof rows)[number];
+    const lines: string[] = [];
+    lines.push(r.kind === 'cloud'
+      ? `${fmt(r.value)} / 100 · ${t('bc.cloudRef')}`
+      : isPerf
+        ? `${fmt(r.value)} tok/s${r.ttft != null ? ` · TTFT ${Number(r.ttft).toFixed(0)} ms` : ''}`
+        : `${fmt(r.value)} / 100`);
+    if (r.kind === 'local') {
+      if (r.ts) lines.push(`run ${r.ts}`);
+      if (r.preset !== undefined && r.preset !== null) lines.push(`⚙ ${r.preset || t('bc.defaultCfg')}`);
+    } else if (r.source) {
+      lines.push(r.source);
+    }
+    return (
+      <div style={{ background: 'var(--popover)', border: '1px solid var(--border)', borderRadius: 8,
+                    padding: '6px 8px', fontSize: 11 }}>
+        <div style={{ color: 'var(--muted-foreground)', marginBottom: 2 }}>{r.name}</div>
+        {lines.map((l, i) => (
+          <div key={i} style={{ color: i === 0 ? 'var(--foreground)' : 'var(--muted-foreground)' }}>
+            {l}
+          </div>
+        ))}
+      </div>
+    );
   };
 
   const descKey = isPerf ? 'bc.descPerf'
@@ -345,140 +508,85 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
               <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
               {hoverIdx != null && rows[hoverIdx] ? (
                 // Highlighting a bar throws a red guide across the whole plot at
-                // its score, so it can be read against every other bar.
+                // its score, and every other bar shows its % difference from it.
                 <ReferenceLine y={rows[hoverIdx].value} stroke="#ef4444" strokeWidth={1.5} ifOverflow="extendDomain" />
               ) : null}
               <XAxis dataKey="name" tick={false} interval={0} height={14} tickMargin={0} />
               <YAxis domain={isPerf ? [0, 'auto'] : [0, 100]} tick={{ fontSize: 10, fill: 'var(--muted-foreground)' }} />
-              <Tooltip
-                cursor={{ fill: 'var(--muted)', opacity: 0.3 }}
-                contentStyle={{ background: 'var(--popover)', border: '1px solid var(--border)', borderRadius: 8, fontSize: 11 }}
-                labelStyle={{ color: 'var(--muted-foreground)' }}
-                itemStyle={{ color: 'var(--foreground)' }}
-                formatter={((v: any, _n: any, item: any) => {
-                  const r = item?.payload;
-                  const val = isPerf
-                    ? `${fmt(Number(r?.value))} tok/s${r?.ttft != null ? ` · TTFT ${Number(r.ttft).toFixed(0)} ms` : ''}`
-                    : `${fmt(Number(r?.value))} / 100`;
-                  const who = r?.kind === 'cloud' ? `${r?.name} — ${t('bc.cloudRef')}` : r?.name;
-                  return [val, who];
-                }) as any}
-                labelFormatter={() => metricLabel}
-              />
+              <Tooltip cursor={{ fill: 'var(--muted)', opacity: 0.3 }} content={<ChartTip />} />
               <Bar dataKey="value" radius={[2, 2, 0, 0]} maxBarSize={14} isAnimationActive={false}
                    onMouseOver={((_: any, i: number) => setHoverIdx(i)) as any}>
-                <LabelList dataKey="value" position="top"
-                           formatter={((v: any) => fmt(Number(v))) as any}
-                           style={{ fontSize: 9, fill: 'var(--foreground)' }} />
+                <LabelList content={topLabel as any} />
                 <LabelList content={barNameLabel as any} />
-                {rows.map((r) => (
-                  <Cell key={r.id} fill={r.color}
-                        fillOpacity={cmpId ? (r.id === cmpId || r.active ? 1 : 0.5) : (r.active ? 1 : 0.85)} />
-                ))}
+                {rows.map((r) => {
+                  const sel = new Set([A?.id, B?.id].filter(Boolean) as string[]);
+                  return (
+                    <Cell key={r.id} fill={r.color}
+                          fillOpacity={sel.size ? (sel.has(r.id) ? 1 : 0.5) : (r.active ? 1 : 0.85)} />
+                  );
+                })}
               </Bar>
             </BarChart>
           </ResponsiveContainer>
         </div>
       )}
 
-      {/* Comparison picker + the selected model's own stats, right under the
-          chart where the current runs are listed. */}
-      <div className="mt-1 flex items-center gap-2 text-[11px]">
-        {/* The loaded/selected model leads the row; the comparison picker sits
-            directly across from it, defaulting to that same model — picking it
-            again means 'no comparison'. */}
-        {activeRow ? (
-          <div className="min-w-0 flex-1 truncate font-semibold" style={{ color: activeRow.color }}
-               title={activeRow.id.slice(4)}>
-            {activeRow.name}
+      {/* Two pickers laid out over the two score columns: left defaults to the
+          loaded model, right defaults to none. Both may hold the SAME model —
+          that compares its newest run against its previous run. */}
+      {A ? (
+        <>
+          <div className="mt-1.5 grid w-full grid-cols-[minmax(90px,140px)_minmax(0,1fr)_minmax(0,1fr)] items-center gap-x-2 text-[11px]">
+            <span className="text-muted-foreground" title={isIntel ? (ref?.note ?? undefined) : undefined}>{t('bc.cmp')}</span>
+            <select
+              value={cmpAId || selfOptId}
+              onChange={(e) => setCmpAId(e.target.value === selfOptId ? '' : e.target.value)}
+              title={ref?.as_of ? t('bc.refNote', { asOf: ref.as_of }) : undefined}
+              className="min-w-0 w-full rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground"
+            >
+              {sharedOptions}
+            </select>
+            <select
+              value={cmpId}
+              onChange={(e) => setCmpId(e.target.value)}
+              title={ref?.as_of ? t('bc.refNote', { asOf: ref.as_of }) : undefined}
+              className="min-w-0 w-full rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground"
+            >
+              <option value="">{t('bc.cmpOff')}</option>
+              {sharedOptions}
+            </select>
           </div>
-        ) : <span className="flex-1" />}
-        <select
-          value={cmpId || selfOptId}
-          onChange={(e) => setCmpId(e.target.value === selfOptId ? '' : e.target.value)}
-          title={ref?.as_of ? t('bc.refNote', { asOf: ref.as_of }) : undefined}
-          className="max-w-[280px] shrink-0 rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground"
-        >
-          {selfOptId ? (
-            <option value={selfOptId}>{activeRow!.name}</option>
-          ) : (
-            <option value="">{t('bc.cmpOff')}</option>
-          )}
-          <optgroup label={t('bc.localGroup')}>
-            {localOpts.filter((o) => o.id !== selfOptId).map((o) => (
-              <option key={o.id} value={o.id} disabled={o.score == null}>
-                {o.label}{o.score != null ? ` (${fmt(o.score)}${isPerf ? ' tok/s' : ''})` : ''}
-              </option>
-            ))}
-          </optgroup>
-          {isIntel && cloudVendors.map(([vendor, tiers]) => (
-            <optgroup key={vendor} label={vendor}>
-              {tiers.map((tier) => (
-                <option key={`ref:${tier.id}`} value={`ref:${tier.id}`} title={tier.source}>
-                  {tier.label} ({fmt(tier.scores[metric])})
-                </option>
-              ))}
-            </optgroup>
-          ))}
-        </select>
-        <span className="text-muted-foreground" title={isIntel ? (ref?.note ?? undefined) : undefined}>{t('bc.cmp')}</span>
-      </div>
-      {cmpRow ? (
-        <div className="mt-1">
-          {cmpRow.kind === 'cloud' ? (
-            <div className={`${SCORE_GRID} mt-0.5 px-1 text-[10px]`}>
-              <span className="text-muted-foreground truncate">{metricLabel}</span>
-              <span className="font-mono">{fmt(cmpRow.value)}</span>
-              <span className="font-mono text-muted-foreground">{isPerf ? 'tok/s' : '/ 100'} · {t('bc.cloudRef')}</span>
+          {runVsRun ? (
+            <div className="mt-0.5 text-[10px] italic text-muted-foreground">
+              {hasPrevRun ? t('bc.runVsRun') : t('bc.onlyOneRun')}
             </div>
           ) : null}
-          {isPerf && cmpModel?.perf ? (
-            <div className={`${SCORE_GRID} mt-0.5 px-1 text-[10px] font-mono`}>
-              <span className="text-muted-foreground font-sans">GuideLLM</span>
-              <span>{fmt(cmpModel.perf.output_tps ?? 0)}</span>
-              <span className="text-muted-foreground">tok/s{cmpModel.perf.ttft_ms != null ? ` · TTFT ${Number(cmpModel.perf.ttft_ms).toFixed(0)} ms` : ''} · {cmpModel.perf.ts}</span>
-            </div>
-          ) : null}
-          {cmpModel ? groupsFor(cmpModel).map((g) => (
-            <div key={g.kind} className="mt-0.5">
-              <div className="flex items-baseline gap-2 px-1 text-[10px]">
+          {groups.map((g) => (
+            <div key={g.key} className="mt-1">
+              <div className={`${CMP_GRID} px-1 text-[10px]`}>
                 <span className="text-muted-foreground">{g.label}</span>
-                <span className="font-mono text-[9px] text-muted-foreground/70">{g.ts}</span>
+                <span className="truncate font-mono text-[9px] opacity-70"
+                      style={{ color: sideColor(A) }}>{g.aMeta}</span>
+                <span className="truncate font-mono text-[9px] opacity-70"
+                      style={{ color: sideColor(B) }}>{g.bMeta}</span>
               </div>
               <div className="flex flex-col">
-                {g.scores.map((s) => scoreChip(s, `cmp-${g.kind}`))}
+                {g.rows.map((r) => (
+                  <HoverNote
+                    key={`${g.key}-${r.label}`}
+                    className={`${CMP_GRID} rounded px-1 py-0.5 font-mono text-[10px] hover:bg-muted/40`}
+                    label={<>
+                      <span className="truncate" title={r.label}>{r.label}</span>
+                      <span>{typeof r.a === 'number' ? fmt(r.a) : '—'}</span>
+                      <span>{typeof r.b === 'number' ? fmt(r.b) : '—'}</span>
+                    </>}
+                    text={t(tipFor(r.label))}
+                  />
+                ))}
               </div>
             </div>
-          )) : null}
-          {cmpRow.kind === 'cloud' && cmpRow.source ? (
-            <div className="mt-0.5 text-[10px] text-muted-foreground">{cmpRow.source}</div>
-          ) : null}
-        </div>
-      ) : null}
-
-      {modelGroups.length ? (
-        <div className="mt-2 space-y-1.5">
-          {modelGroups.map((g) => (
-            <div key={g.key}>
-              {g.key !== activeServiceKey ? (
-                <div className="font-semibold text-[11px]" style={{ color: companyColor(g.name) }} title={g.key}>
-                  {g.name}
-                </div>
-              ) : null}
-              {g.groups.map((gr) => (
-                <div key={gr.kind} className="mt-0.5">
-                  <div className="flex items-baseline gap-2 px-1 text-[10px]">
-                    <span className="text-muted-foreground">{gr.label}</span>
-                    <span className="font-mono text-[9px] text-muted-foreground/70">{gr.ts}</span>
-                  </div>
-                  <div className="flex flex-col">
-                    {gr.scores.map((s) => scoreChip(s, `${g.key}-${gr.kind}`))}
-                  </div>
-                </div>
-              ))}
-            </div>
           ))}
-        </div>
+        </>
       ) : null}
     </CollapsibleCard>
   );

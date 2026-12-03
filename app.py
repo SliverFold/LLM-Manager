@@ -6892,6 +6892,24 @@ def benchmarks_scores():
             pass
     latest = {}  # (service_key, suite) -> (mtime, report)
     latest_perf = {}  # service_key -> (mtime, {ts, output_tps, ttft_ms})
+    # Every run per (service, suite), newest first — the dashboard's
+    # same-model comparison (run vs run: preset/CUDA/ROCm changes) needs the
+    # history, not just the headline. Each run carries its perf-preset label.
+    allruns = {}   # (service_key, suite) -> [(mtime, scores, preset_label)]
+    all_perf = {}  # service_key -> [(mtime, entry)]
+
+    def _preset_label(pside):
+        # 'fa-on + mmq-kernels'; '' = run used the default settings;
+        # None = no sidecar (older report).
+        if not pside.is_file():
+            return None
+        try:
+            stamp = json.loads(pside.read_text())
+        except ValueError:
+            return ''
+        ids = stamp.get('ids') or []
+        return ' + '.join(ids) if ids else ''
+
     d = _bench_dir()
     if d.is_dir():
         for f in d.glob('*.json'):
@@ -6912,13 +6930,16 @@ def benchmarks_scores():
                     hl = summ.get('headlines') or {}
                     if hl.get('output_tps') is not None:
                         mt = f.stat().st_mtime
+                        ent_p = {
+                            'ts': summ['ts'],
+                            'output_tps': hl.get('output_tps'),
+                            'ttft_ms': hl.get('ttft_ms'),
+                            'preset': summ.get('perf_preset') or '',
+                            'model': (raw.get('config') or {}).get('spec', {}).get('backend', {}).get('model') or raw.get('model'),
+                        }
+                        all_perf.setdefault(key, []).append((mt, ent_p))
                         if key not in latest_perf or mt > latest_perf[key][0]:
-                            latest_perf[key] = (mt, {
-                                'ts': summ['ts'],
-                                'output_tps': hl.get('output_tps'),
-                                'ttft_ms': hl.get('ttft_ms'),
-                                'model': (raw.get('config') or {}).get('spec', {}).get('backend', {}).get('model') or raw.get('model'),
-                            })
+                            latest_perf[key] = (mt, ent_p)
                 continue
             suite = raw.get('suite')
             if suite not in ('brains', 'tools', 'livebench'):
@@ -6926,17 +6947,29 @@ def benchmarks_scores():
             mt = f.stat().st_mtime
             if (key, suite) not in latest or mt > latest[(key, suite)][0]:
                 latest[(key, suite)] = (mt, raw)
+            allruns.setdefault((key, suite), []).append(
+                (mt, raw.get('scores') or [], _preset_label(f.with_name(f.name + '.preset'))))
     for key in sorted({k for k, _ in latest} | set(latest_perf)):
         ent = {'key': key}
         for suite in ('brains', 'tools', 'livebench'):
             hit = latest.get((key, suite))
             if hit:
+                runs = sorted(allruns.get((key, suite), []), key=lambda r: -r[0])
                 ent[suite] = {
                     'ts': _time.strftime('%Y-%m-%d %H:%M', _time.localtime(hit[0])),
                     'scores': hit[1].get('scores') or [],
+                    'preset': runs[0][2] if runs else None,
+                    'runs': [{'ts': _time.strftime('%Y-%m-%d %H:%M', _time.localtime(mt)),
+                              'scores': sc, 'preset': p}
+                             for mt, sc, p in runs[:12]],
                 }
         if key in latest_perf:
-            ent['perf'] = latest_perf[key][1]
+            perf = dict(latest_perf[key][1])
+            runs = sorted(all_perf.get(key, []), key=lambda r: -r[0])
+            if len(runs) > 1:
+                perf['runs'] = [{k: v for k, v in e.items() if k != 'model'}
+                                for _mt, e in runs[:12]]
+            ent['perf'] = perf
         # Serving model name (the report's own field) so the UI can label
         # bars with the full model/file name instead of the service key.
         for suite in ('livebench', 'tools', 'brains'):
