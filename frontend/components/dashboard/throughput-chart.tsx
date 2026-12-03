@@ -275,11 +275,12 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
           {isVllm ? (
             <>
               <span>{t('tc.prefill')} <span className="font-mono text-foreground">{current.prefill !== undefined ? `${current.prefill.toFixed(0)} tok/s` : '—'}</span></span>
-              <span>{t('tc.prefillAvg')} <span className="font-mono text-foreground">{current.prefillAvg !== undefined ? `${current.prefillAvg.toFixed(0)} tok/s` : '—'}</span></span>
+              <span>{t('tc.avgPrefill')} <span className="font-mono text-foreground">{current.prefillAvg !== undefined ? `${current.prefillAvg.toFixed(0)} tok/s` : '—'}</span></span>
               <span>{t('tc.avgGen')} <span className="font-mono text-foreground">{current.avg !== undefined ? `${current.avg.toFixed(1)} tok/s` : '—'}</span></span>
             </>
           ) : null}
-          <span>{t('tc.power')} <span className="font-mono text-foreground">{power?.watts != null ? `${power.watts.toFixed(0)} W` : '—'}</span></span>
+          <span>{t('tc.sessionEnergy')} <span className="font-mono text-foreground">{(power?.watt_hours ?? 0).toFixed(2)} Wh</span></span>
+          <span>{t('tc.uptime')} <span className="font-mono text-foreground">{power?.uptime_seconds != null && power.running ? fmtDuration(power.uptime_seconds) : '—'}</span></span>
         </div>
       )}
 

@@ -251,18 +251,44 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
     ? models.find((x) => x.key === cmpRow.id.slice(4)) ?? null
     : null;
 
-  // Full model/file names on the x-axis — rotated, colored by company.
-  const renderTick = (p: any) => {
-    const { x, y, payload, index } = p;
-    const row = rows[Number(index)];
+  // Model/file names ride INSIDE the bars — rotated 90° so the first letter
+  // sits at the bottom and the last at the top — instead of hanging diagonally
+  // under the axis (that label band was mostly dead space). Names truncate to
+  // whatever the bar height fits; the hover tooltip carries the full name.
+  const textOn = (hex: string) => {
+    // Relative luminance of the bar fill, so the label picks black or white
+    // for readable contrast against any company color.
+    const m = /^#?([0-9a-f]{6})$/i.exec(hex);
+    if (!m) return '#ffffff';
+    const [r, g, b] = [0, 2, 4].map((i) => {
+      const c = parseInt(m[1].slice(i, i + 2), 16) / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.45 ? '#111111' : '#ffffff';
+  };
+  const barNameLabel = (p: any) => {
+    const row = rows[Number(p.index)];
+    if (!row || p.height == null || p.width == null) return null;
+    const fs = 8;
+    // vertical text advance ~0.6em per character; keep a small vertical pad
+    const max = Math.floor((p.height - 6) / (fs * 0.6));
+    if (max < 3) return null;
+    const name = row.name.length > max ? ellide(row.name, max) : row.name;
+    const cx = p.x + p.width / 2;
+    const cy = p.y + p.height / 2;
     return (
-      <g transform={`translate(${x},${y})`}>
-        <text dy={8} textAnchor="end" transform="rotate(-50)"
-              fontSize={8} fill={row ? row.color : 'var(--muted-foreground)'}>
-          {payload.value}
-        </text>
-      </g>
+      <text transform={`translate(${cx},${cy}) rotate(-90)`} textAnchor="middle"
+            dominantBaseline="central" fontSize={fs} fontWeight={600}
+            fill={textOn(row.color)}>
+        {name}
+      </text>
     );
+  };
+  const ellide = (name: string, max: number) => {
+    // keep the head and tail of the file name, ellipsis in the middle
+    const keep = max - 1;
+    const head = Math.ceil(keep * 0.6);
+    return name.slice(0, head) + '…' + name.slice(name.length - (keep - head));
   };
 
   const descKey = isPerf ? 'bc.descPerf'
@@ -310,7 +336,7 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={rows} margin={{ top: 18, right: 8, left: -18, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-              <XAxis dataKey="name" tick={renderTick as any} interval={0} height={92} />
+              <XAxis dataKey="name" tick={false} interval={0} height={14} tickMargin={0} />
               <YAxis domain={isPerf ? [0, 'auto'] : [0, 100]} tick={{ fontSize: 10, fill: 'var(--muted-foreground)' }} />
               <Tooltip
                 cursor={{ fill: 'var(--muted)', opacity: 0.3 }}
@@ -331,6 +357,7 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
                 <LabelList dataKey="value" position="top"
                            formatter={((v: any) => fmt(Number(v))) as any}
                            style={{ fontSize: 9, fill: 'var(--foreground)' }} />
+                <LabelList content={barNameLabel as any} />
                 {rows.map((r) => (
                   <Cell key={r.id} fill={r.color}
                         fillOpacity={cmpId ? (r.id === cmpId || r.active ? 1 : 0.5) : (r.active ? 1 : 0.85)} />
