@@ -892,6 +892,34 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     </div>
   ) : null;
 
+  // 'This machine' readout — the backend's measured hardware profile plus the
+  // card(s) THIS service sits on. It sets nothing; it is the measurement the
+  // %VRAM / Memory / KV / Context controls below are read against. Loader-agnostic
+  // by design (RAM, card memory, capacity, CPU are machine facts, and every
+  // branch's card selection means 'this service runs on these cards'), so it
+  // renders in both backend branches from one copy.
+  const hwFitBlock = fitHw ? (
+    <div className="space-y-0.5 pt-0.5">
+      <label className="text-xs font-medium">{t('sd.hwFitLabel')}</label>
+      <p className="text-[11px] leading-snug text-muted-foreground">
+        {fitHw.checked
+          ? t('sd.hwFitMachine', {
+              ram: fitHw.ram_gb,
+              vram: fitHw.vram_gb,
+              cards: fitHw.cards.length,
+              cap: fitHw.capacity_gb,
+            })
+          : t('sd.hwFitUnknown')}
+      </p>
+      <p className="text-[11px] leading-snug text-muted-foreground">
+        {t('sd.hwFitCards', { list: fitCards })}
+        {' · '}
+        {fitHw.cpu.model ? `${fitHw.cpu.model} · ${fitHw.cpu.threads}` : `${fitHw.cpu.threads} threads`}
+        {fitHw.cpu.avx2 === false ? ` — ${t('sd.hwFitNoAvx2')}` : ''}
+      </p>
+    </div>
+  ) : null;
+
   return (
     // Tighter vertical rhythm than the Card defaults (py-4 / gap-4): the card
     // had slack above the title and below the last control, and the width was
@@ -1179,7 +1207,8 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                 </Button>
               </div>
               {/* The cap note used to print here; it now rides on the %VRAM label's
-                  hover pop-out, and the KV strip takes this slot. */}
+                  hover pop-out. 'This machine' facts, then the KV strip. */}
+              {hwFitBlock}
               {kvStrip}
               {/* Context Window: the four notes that used to print under the
                   slider (range, Hermes 60K floor, the max that fits the current
@@ -1372,8 +1401,12 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
               </div>
               )}
               {/* The cap note used to print here; it now rides on the %VRAM
-                  label's hover pop-out. The KV strip moved down to sit directly
-                  above the Context slider, which is the decision it feeds. */}
+                  label's hover pop-out. 'This machine' facts for every loader:
+                  what the box can hold and which cards this service was put on,
+                  so the knobs below are read against measured numbers instead
+                  of guesses. It decides nothing — and when card memory could
+                  not be read it says so instead of inventing a capacity. */}
+              {hwFitBlock}
               {/* Strata only: where the model actually lives. A big mixture of
                   experts never fits on the cards, so Strata pins part of it in
                   RAM and only reads the rest from the file when that RAM budget
@@ -1382,35 +1415,6 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   for memory. Empty / 0 hands the decision to Strata's own sizing
                   rules. Nothing here moves a running container: the settings are
                   baked as `-e` lines when the start script is regenerated. */}
-              {/* Strata only, read-only: what this machine can hold and which
-                  cards this service was put on, so the memory knobs below are
-                  read against measured numbers instead of guesses. It decides
-                  nothing — and when the card memory could not be read it says
-                  that instead of inventing a capacity, the same rule that keeps
-                  oversized packs unmarked in the Add-service list. Other
-                  loaders have no block here yet; each one needs its own flags
-                  reasoned through before the numbers mean anything. */}
-              {loaderKey === 'strata' && fitHw && (
-                <div className="space-y-0.5 pt-0.5">
-                  <label className="text-xs font-medium">{t('sd.hwFitLabel')}</label>
-                  <p className="text-[11px] leading-snug text-muted-foreground">
-                    {fitHw.checked
-                      ? t('sd.hwFitMachine', {
-                          ram: fitHw.ram_gb,
-                          vram: fitHw.vram_gb,
-                          cards: fitHw.cards.length,
-                          cap: fitHw.capacity_gb,
-                        })
-                      : t('sd.hwFitUnknown')}
-                  </p>
-                  <p className="text-[11px] leading-snug text-muted-foreground">
-                    {t('sd.hwFitCards', { list: fitCards })}
-                    {' · '}
-                    {fitHw.cpu.model ? `${fitHw.cpu.model} · ${fitHw.cpu.threads}` : `${fitHw.cpu.threads} threads`}
-                    {fitHw.cpu.avx2 === false ? ` — ${t('sd.hwFitNoAvx2')}` : ''}
-                  </p>
-                </div>
-              )}
               {loaderKey === 'strata' && (
                 <div className="space-y-1.5 pt-0.5">
                   <HoverNote label={t('sd.strataMemoryLabel')} text={t('sd.strataMemoryNote')} />
