@@ -1435,6 +1435,19 @@ def _build_install_cmd(kind, params):
         # Intelligence-benchmark engine (lm-eval-harness + CPU torch).
         venv = os.path.expanduser(params.get('venv') or '~/.eval-venv')
         return ['bash', str(SCRIPTS_DIR / 'install_intel_venv.sh'), venv]
+    elif kind == 'intel_bench' and params.get('suite') == 'livebench':
+        # run_livebench.sh <venv> <base_url> <key_file_or_empty> <model> <suite> <out_file>
+        # Official LiveBench harness (cloned to ~/.livebench by the Brains &
+        # Tools installer) pointed at the service via --api-base.
+        return [
+            str(SCRIPTS_DIR / 'run_livebench.sh'),
+            os.path.expanduser(params.get('venv') or '~/.livebench/.venv'),
+            params['base_url'],
+            params.get('key_file') or '',
+            params['model'],
+            params.get('suite') or 'livebench',
+            params['out_file'],
+        ]
     elif kind == 'intel_bench':
         # run_intel_bench.sh <venv> <base_url> <key_file_or_empty> <model> <suite: brains|tools> <out_file>
         # Same 0600 key-file convention as the GuideLLM benchmark job.

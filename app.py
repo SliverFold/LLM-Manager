@@ -6778,10 +6778,10 @@ def benchmarks_run():
     body = request.get_json(silent=True) or {}
     key = (body.get('service_key') or '').strip()
     suite = (body.get('suite') or 'quick').strip()
-    intel = suite in ('brains', 'tools')
-    if suite not in ('quick', 'full', 'brains', 'tools'):
+    intel = suite in ('brains', 'tools', 'livebench')
+    if suite not in ('quick', 'full', 'brains', 'tools', 'livebench'):
         return jsonify({'success': False,
-                        'message': 'suite must be quick, full, brains or tools'}), 400
+                        'message': 'suite must be quick, full, brains, tools or livebench'}), 400
     service = SERVICES.get(key)
     if not service:
         return jsonify({'success': False, 'message': f'unknown service {key!r}'}), 404
@@ -6920,14 +6920,14 @@ def benchmarks_scores():
                             })
                 continue
             suite = raw.get('suite')
-            if suite not in ('brains', 'tools'):
+            if suite not in ('brains', 'tools', 'livebench'):
                 continue
             mt = f.stat().st_mtime
             if (key, suite) not in latest or mt > latest[(key, suite)][0]:
                 latest[(key, suite)] = (mt, raw)
     for key in sorted({k for k, _ in latest} | set(latest_perf)):
         ent = {'key': key}
-        for suite in ('brains', 'tools'):
+        for suite in ('brains', 'tools', 'livebench'):
             hit = latest.get((key, suite))
             if hit:
                 ent[suite] = {

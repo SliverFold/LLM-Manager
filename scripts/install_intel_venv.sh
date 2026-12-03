@@ -57,3 +57,26 @@ PYEOF
 
 log "=== eval venv ready ==="
 "$VENV/bin/lm_eval" --version 2>/dev/null || "$VENV/bin/python" -c "import lm_eval; print('lm_eval', lm_eval.__version__)"
+
+# ---- LiveBench (separate venv: its deps conflict with the lm-eval pins) ----
+# v1/ harness = the runnable public pipeline for v1 releases; the repo root
+# is LiveBench 2.0, whose scored tasks are not public, so local 2.0 runs are
+# not possible. Questions for release 2026-06-25 are pre-fetched so a run
+# does not hit HuggingFace mid-benchmark.
+log "=== LiveBench: clone + venv ==="
+mkdir -p "$HOME/.livebench"
+if [ -d "$HOME/.livebench/LiveBench/.git" ]; then
+  git -C "$HOME/.livebench/LiveBench" pull -q --ff-only || log "WARNING: LiveBench pull failed (using existing checkout)"
+else
+  git clone -q https://github.com/LiveBench/LiveBench "$HOME/.livebench/LiveBench" || { log "ERROR: LiveBench clone failed"; exit 1; }
+fi
+[ -x "$HOME/.livebench/.venv/bin/python" ] || python3 -m venv "$HOME/.livebench/.venv"
+"$HOME/.livebench/.venv/bin/pip" install -q -e "$HOME/.livebench/LiveBench/v1" || { log "ERROR: LiveBench v1 pip install failed"; exit 1; }
+# openai 2.x+ wants httpx2.Timeout; the v1 harness passes httpx 0.29 objects -> pin 1.x
+"$HOME/.livebench/.venv/bin/pip" install -q "openai<2" || log "WARNING: openai pin failed"
+"$HOME/.livebench/.venv/bin/pip" install -q -r "$HOME/.livebench/LiveBench/v1/livebench/code_runner/requirements_eval.txt" || log "WARNING: coding eval deps failed (coding tasks may error)"
+
+log "=== LiveBench: pre-fetching questions (release 2026-06-25) ==="
+cd "$HOME/.livebench/LiveBench/v1" && "$HOME/.livebench/.venv/bin/python" livebench/download_questions.py --livebench-release-option 2026-06-25 2>&1 | tail -5 || log "WARNING: question prefetch failed (the run will fetch lazily instead)"
+log "=== LiveBench ready ==="
+

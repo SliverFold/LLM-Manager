@@ -118,7 +118,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   const [estimatedMaxCtx, setEstimatedMaxCtx] = useState<number | null>(null);
   // Benchmark (GuideLLM): dialog + live job log + saved results.
   const [benchOpen, setBenchOpen] = useState(false);
-  const [benchSuite, setBenchSuite] = useState<'quick' | 'full' | 'brains' | 'tools'>('quick');
+  const [benchSuite, setBenchSuite] = useState<'quick' | 'full' | 'brains' | 'tools' | 'livebench'>('quick');
   const [benchStarting, setBenchStarting] = useState(false);
   const [benchJob, setBenchJob] = useState<string | null>(null);
   const [benchLog, setBenchLog] = useState('');
@@ -1790,7 +1790,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
           </DialogHeader>
 
           <div className="grid grid-cols-2 gap-2">
-            {(['quick', 'full', 'brains', 'tools'] as const).map((su) => (
+            {(['quick', 'full', 'brains', 'tools', 'livebench'] as const).map((su) => (
               <button
                 key={su}
                 type="button"
@@ -1802,10 +1802,10 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                 } ${benchBusy ? 'opacity-50' : ''}`}
               >
                 <div className="text-sm font-medium">
-                  {t(su === 'quick' ? 'sd.benchQuick' : su === 'full' ? 'sd.benchFull' : su === 'brains' ? 'sd.benchBrains' : 'sd.benchTools')}
+                  {t(su === 'quick' ? 'sd.benchQuick' : su === 'full' ? 'sd.benchFull' : su === 'brains' ? 'sd.benchBrains' : su === 'tools' ? 'sd.benchTools' : 'sd.benchLivebench')}
                 </div>
                 <div className="text-xs text-muted-foreground">
-                  {t(su === 'quick' ? 'sd.benchQuickDesc' : su === 'full' ? 'sd.benchFullDesc' : su === 'brains' ? 'sd.benchBrainsDesc' : 'sd.benchToolsDesc')}
+                  {t(su === 'quick' ? 'sd.benchQuickDesc' : su === 'full' ? 'sd.benchFullDesc' : su === 'brains' ? 'sd.benchBrainsDesc' : su === 'tools' ? 'sd.benchToolsDesc' : 'sd.benchLivebenchDesc')}
                 </div>
               </button>
             ))}

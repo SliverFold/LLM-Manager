@@ -21,7 +21,7 @@ import { HoverNote } from './hover-note';
 interface IntelScore { label: string; value: number }
 interface IntelRun { ts: string; scores: IntelScore[] }
 interface PerfRun { ts: string; output_tps: number | null; ttft_ms: number | null }
-interface IntelModel { key: string; brains?: IntelRun; tools?: IntelRun; perf?: PerfRun }
+interface IntelModel { key: string; brains?: IntelRun; tools?: IntelRun; livebench?: IntelRun; perf?: PerfRun }
 interface RefModel {
   id: string; vendor: string; label: string;
   scores: Record<string, number>;
@@ -106,7 +106,7 @@ export function BenchmarkScoresCard() {
   const rows = useMemo(() => {
     const out: { name: string; value: number; kind: 'local' | 'cloud'; ts?: string; source?: string }[] = [];
     for (const m of models) {
-      const run = isTools ? m.tools : m.brains;
+      const run = isTools ? m.tools : metric === 'LiveBench' ? m.livebench : m.brains;
       if (!run) continue;
       const hit = run.scores.find((s) => s.label === (isTools ? 'Overall' : metric));
       if (!hit || typeof hit.value !== 'number') continue;
@@ -125,10 +125,11 @@ export function BenchmarkScoresCard() {
   // Detail chips: every score of the newest runs, so the sub-scores of the
   // Tools suite (and the per-task Brains numbers) stay visible.
   const chips = useMemo(() => {
-    const out: { key: string; ts: string; kind: 'brains' | 'tools'; scores: IntelScore[] }[] = [];
+    const out: { key: string; ts: string; kind: 'brains' | 'tools' | 'livebench'; scores: IntelScore[] }[] = [];
     for (const m of models) {
       if (m.brains) out.push({ key: m.key, ts: m.brains.ts, kind: 'brains', scores: m.brains.scores });
       if (m.tools) out.push({ key: m.key, ts: m.tools.ts, kind: 'tools', scores: m.tools.scores });
+      if (m.livebench) out.push({ key: m.key, ts: m.livebench.ts, kind: 'livebench', scores: m.livebench.scores });
     }
     return out;
   }, [models]);
@@ -270,7 +271,10 @@ export function BenchmarkScoresCard() {
                       'Choice': 'bc.tipChoice', 'None': 'bc.tipNone',
                       'Parallel': 'bc.tipParallel', 'Simple': 'bc.tipSimple',
                       'IFEval': 'bc.tipIfeval', 'GSM8K': 'bc.tipGsm8k',
-                      'MMLU-Pro': 'bc.tipMmupro',
+                      'MMLU-Pro': 'bc.tipMmupro', 'LiveBench': 'bc.tipLivebench',
+                      'Reasoning': 'bc.tipLbReasoning', 'Math': 'bc.tipLbMath',
+                      'Data_analysis': 'bc.tipLbData', 'Instruction_following': 'bc.tipLbIf',
+                      'Language': 'bc.tipLbLang',
                     }[s.label] ?? 'bc.tipSimple'
                   )}
                 />
