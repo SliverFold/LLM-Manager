@@ -184,11 +184,6 @@ export function GettingStartedContent() {
               with per-day/week averages and cost-per-hour, in your currency.
             </li>
             <li>
-              <span className="font-medium text-foreground">Model tools (experimental)</span>{' '}
-              — aim Codex, Aider or the Qwen CLI tools at a manager service from their
-              installer cards so the chat can use them as specialized agents.
-            </li>
-            <li>
               <span className="font-medium text-foreground">ComfyUI</span> — start/stop
               image & video generation from its card and watch live stats and logs;
               chat with any model here to write or fix a workflow, or queue one from a
