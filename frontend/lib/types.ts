@@ -57,6 +57,10 @@ export interface ServiceInfo {
   loader?: string;
   model?: string;
   full_name?: string;
+  // Total context window in tokens. While the service runs the backend asks
+  // the engine itself (llama.cpp /props n_ctx, /v1/models max_model_len);
+  // stopped, it reports the configured launch value.
+  context?: number | null;
   // Strata only: what its container is doing before the API answers (the
   // backend reads it from the container's own log). Absent once it serves, so
   // the card never shows a stale phase. 'tuning' is the once-per-preset pass

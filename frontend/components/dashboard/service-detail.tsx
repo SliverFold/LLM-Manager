@@ -1171,6 +1171,12 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             <Gauge className="h-3 w-3" />
             {t('sd.benchmark')}
           </Button>
+          {/* Live context window — the number the engine actually serves
+              with, so a wrong slider or a silently-clamped KV cache is
+              visible at a glance. Between Benchmark and Remove (far right). */}
+          <span className="text-[11px] text-muted-foreground whitespace-nowrap" title={t('sd.contextHint')}>
+            {t('sd.context')}: <span className="font-mono text-foreground">{typeof service.context === 'number' ? service.context.toLocaleString('en-US') : '—'}</span>
+          </span>
           <Button
             size="sm"
             variant="ghost"

@@ -210,6 +210,27 @@ function useChips(t: (k: string) => string, uses: string[]) {
   ];
 }
 
+// The selected model's page (Hugging Face) at the bottom of every installer
+// card, outside the picker menu — click opens it in a new tab so the user can
+// verify the weights/quant/README before downloading.
+function ModelSourceLink({ url, name }: { url?: string; name?: string }) {
+  if (!url) return null;
+  return (
+    <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground min-w-0">
+      <ExternalLink className="h-3 w-3 shrink-0" />
+      <a
+        href={url}
+        target="_blank"
+        rel="noreferrer"
+        title={`${name || ''} — ${url}`}
+        className="font-mono truncate hover:text-foreground hover:underline underline-offset-2"
+      >
+        {url.replace(/^https?:\/\//, '')}
+      </a>
+    </div>
+  );
+}
+
 function ModelPicker({ entries, value, onChange, width = 'w-[420px] max-w-full', placeholder = 'Search models…', disabled, chips, showFamilyHeader = true }: {
   entries: ModelPickerEntry[];
   value: string;
@@ -535,7 +556,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   const [paitonUpdating, setPaitonUpdating] = useState(false);
   // Strata model download (the card's model selector + Install button):
   // catalog from /api/installer/strata/models, selected model, download state.
-  interface StrataModel { name: string; family: string; model: string; kind?: string; size: string; bits: string; nvidia?: boolean; service: boolean; local?: { on_disk: boolean; bytes_gb: number; verified: boolean } }
+  interface StrataModel { name: string; family: string; model: string; kind?: string; size: string; bits: string; url?: string; nvidia?: boolean; service: boolean; local?: { on_disk: boolean; bytes_gb: number; verified: boolean } }
   const [strataModels, setStrataModels] = useState<StrataModel[]>([]);
   const [strataModel, setStrataModel] = useState('');
   const [strataDownloading, setStrataDownloading] = useState(false);
@@ -582,9 +603,9 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
       .catch(() => {});
   }, [comfyDir]);
   // Model downloaders (vLLM + LM Studio)
-  const [vllmModels, setVllmModels] = useState<{ slug: string; name: string; size: string; vram?: number | null; family?: string; kind?: string; downloaded?: boolean; download_pct?: number }[]>([]);
-  const [lmstudioModels, setLmstudioModels] = useState<{ slug: string; name: string; size: string; vram?: number | null; family?: string; kind?: string; downloaded?: boolean; download_pct?: number }[]>([]);
-  const [paitonModels, setPaitonModels] = useState<{ slug: string; name: string; bits: string; size: string; family?: string; kind?: string; note?: string; managed?: boolean; downloaded?: boolean; download_pct?: number }[]>([]);
+  const [vllmModels, setVllmModels] = useState<{ slug: string; name: string; size: string; vram?: number | null; family?: string; kind?: string; url?: string; downloaded?: boolean; download_pct?: number }[]>([]);
+  const [lmstudioModels, setLmstudioModels] = useState<{ slug: string; name: string; size: string; vram?: number | null; family?: string; kind?: string; url?: string; downloaded?: boolean; download_pct?: number }[]>([]);
+  const [paitonModels, setPaitonModels] = useState<{ slug: string; name: string; bits: string; size: string; family?: string; kind?: string; url?: string; note?: string; managed?: boolean; downloaded?: boolean; download_pct?: number }[]>([]);
   const [vllmModel, setVllmModel] = useState('');
   const [lmstudioModel, setLmstudioModel] = useState('');
   const [vllmModelDownloading, setVllmModelDownloading] = useState(false);
@@ -599,12 +620,12 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   const [radianceUpdating, setRadianceUpdating] = useState(false);
   const [radianceDownloading, setRadianceDownloading] = useState(false);
   const [radianceDeleting, setRadianceDeleting] = useState(false);
-  const [radianceModels, setRadianceModels] = useState<{ name: string; repo: string; file: string; size: string; tp: number; kind: string; family?: string; downloaded?: boolean }[]>([]);
+  const [radianceModels, setRadianceModels] = useState<{ name: string; repo: string; url?: string; file: string; size: string; tp: number; kind: string; family?: string; downloaded?: boolean }[]>([]);
   const [radianceModel, setRadianceModel] = useState('');
   // ComfyUI model downloader (curated photo/video/audio catalog — quants and
   // turbo/fast variants included); same picker + badge + delete flow as the
   // other backend downloaders.
-  const [comfyuiModels, setComfyuiModels] = useState<{ slug: string; name: string; family?: string; kind: string; size: string; note?: string; downloaded?: boolean }[]>([]);
+  const [comfyuiModels, setComfyuiModels] = useState<{ slug: string; name: string; family?: string; kind: string; size: string; url?: string; note?: string; downloaded?: boolean }[]>([]);
   const [comfyuiModel, setComfyuiModel] = useState('');
   const [comfyuiDownloading, setComfyuiDownloading] = useState(false);
   const [comfyuiDeleting, setComfyuiDeleting] = useState(false);
@@ -1841,6 +1862,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                   value={vllmModel}
                   onChange={setVllmModel}
                   width="w-[380px] max-w-full"
+                chips={useChips(t, ['llm'])}
                 />
                 {vllmModels.find((m) => m.slug === vllmModel)?.downloaded ? (
                   <Button variant="destructive" size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => deleteDownloadedModel('vllm', vllmModel, vllmModels.find((m) => m.slug === vllmModel)?.name || vllmModel, setVllmModelDeleting)} disabled={vllmModelDeleting || installing !== null || uninstalling !== null || updating !== null}>
@@ -1855,6 +1877,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                 )}
               </div>
             </div>
+            <ModelSourceLink url={vllmModels.find((m) => m.slug === vllmModel)?.url} name={vllmModels.find((m) => m.slug === vllmModel)?.name} />
           </CollapsibleCard>
         )}
 
@@ -2039,6 +2062,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                 </p>
               )}
             </div>
+            <ModelSourceLink url={paitonModels.find((m) => m.slug === paitonModel)?.url} name={paitonModels.find((m) => m.slug === paitonModel)?.name} />
           </CollapsibleCard>
 
           {/* Paiton update check dialog: local repo vs upstream (new commits) + install/decline */}
@@ -2216,6 +2240,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                 )}
               </div>
             </div>
+            <ModelSourceLink url={radianceModels.find((m) => m.name === radianceModel)?.url} name={radianceModels.find((m) => m.name === radianceModel)?.name} />
           </CollapsibleCard>
         )}
 
@@ -2281,6 +2306,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                     value={lmstudioModel}
                     onChange={setLmstudioModel}
                     width="w-[380px] max-w-full"
+                  chips={useChips(t, ['llm'])}
                   />
                   {lmstudioModels.find((m) => m.slug === lmstudioModel)?.downloaded ? (
                     <Button variant="destructive" size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => deleteDownloadedModel('lmstudio', lmstudioModel, lmstudioModels.find((m) => m.slug === lmstudioModel)?.name || lmstudioModel, setLmstudioModelDeleting)} disabled={lmstudioModelDeleting || installing !== null || uninstalling !== null || updating !== null}>
@@ -2295,6 +2321,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                   )}
                 </div>
               </div>
+            <ModelSourceLink url={lmstudioModels.find((m) => m.slug === lmstudioModel)?.url} name={lmstudioModels.find((m) => m.slug === lmstudioModel)?.name} />
             </CollapsibleCard>
         )}
 
@@ -2562,6 +2589,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                   width="w-[380px] max-w-full"
                   placeholder={t('inst.strataModelSelect')}
                   disabled={strataModels.length === 0}
+                chips={useChips(t, ['llm'])}
                 />
                 {strataModels.find((m) => m.name === strataModel)?.local?.on_disk ? (
                   <>
@@ -2606,6 +2634,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                 )}
               </div>
             </div>
+            <ModelSourceLink url={strataModels.find((m) => m.name === strataModel)?.url} name={strataModels.find((m) => m.name === strataModel)?.name} />
           </CollapsibleCard>
 
           {/* Strata update check dialog: latest release + release notes + install/decline */}
@@ -2703,6 +2732,42 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                 placeholder="~/ComfyUI-plain"
               />
             </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              {comfyui?.installed ? (
+                <Button variant="destructive" size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startUninstall('comfyui')} disabled={uninstalling !== null || installing !== null || updating !== null}>
+                  <Trash2 className="h-3 w-3 mr-1" />
+                  {uninstalling === 'comfyui' ? t('inst.uninstalling') : t('inst.uninstall')}
+                </Button>
+              ) : (
+                <Button size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startInstall('comfyui')} disabled={installing !== null || uninstalling !== null || updating !== null}>
+                  <Download className="h-3 w-3 mr-1" />
+                  {installing === 'comfyui' ? t('inst.installing') : t('inst.install')}
+                </Button>
+              )}
+              <InstallerLogsButton kind="comfyui" label="ComfyUI" t={t} />
+              {comfyui?.installed && (
+                <Button variant="outline" size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startUpdate('comfyui')} disabled={updating !== null || installing !== null || uninstalling !== null}>
+                  <RefreshCw className={`h-3 w-3 mr-1 ${updating === 'comfyui' ? 'animate-spin' : ''}`} />
+                  {updating === 'comfyui' ? t('inst.updating') : t('inst.update')}
+                </Button>
+              )}
+              {updatedLine('comfyui')}
+              {comfyui?.installed && (
+                <span className="text-xs text-muted-foreground font-mono truncate">{comfyui.dir}</span>
+              )}
+            </div>
+            {comfyui?.installed && (
+              <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={removeCheckout}
+                  onChange={(e) => setRemoveCheckout(e.target.checked)}
+                  className="h-3 w-3 rounded border-input"
+                />
+                {t('inst.comfyuiRemoveCheckout')}
+              </label>
+            )}
+
             {/* Model downloader (ComfyUI) — same picker/badges/delete flow as
                 the Radiance + Strata cards. */}
             <div className="space-y-1.5">
@@ -2748,42 +2813,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                 )}
               </div>
             </div>
-
-            <div className="flex items-center gap-2 flex-wrap">
-              {comfyui?.installed ? (
-                <Button variant="destructive" size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startUninstall('comfyui')} disabled={uninstalling !== null || installing !== null || updating !== null}>
-                  <Trash2 className="h-3 w-3 mr-1" />
-                  {uninstalling === 'comfyui' ? t('inst.uninstalling') : t('inst.uninstall')}
-                </Button>
-              ) : (
-                <Button size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startInstall('comfyui')} disabled={installing !== null || uninstalling !== null || updating !== null}>
-                  <Download className="h-3 w-3 mr-1" />
-                  {installing === 'comfyui' ? t('inst.installing') : t('inst.install')}
-                </Button>
-              )}
-              <InstallerLogsButton kind="comfyui" label="ComfyUI" t={t} />
-              {comfyui?.installed && (
-                <Button variant="outline" size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startUpdate('comfyui')} disabled={updating !== null || installing !== null || uninstalling !== null}>
-                  <RefreshCw className={`h-3 w-3 mr-1 ${updating === 'comfyui' ? 'animate-spin' : ''}`} />
-                  {updating === 'comfyui' ? t('inst.updating') : t('inst.update')}
-                </Button>
-              )}
-              {updatedLine('comfyui')}
-              {comfyui?.installed && (
-                <span className="text-xs text-muted-foreground font-mono truncate">{comfyui.dir}</span>
-              )}
-            </div>
-            {comfyui?.installed && (
-              <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={removeCheckout}
-                  onChange={(e) => setRemoveCheckout(e.target.checked)}
-                  className="h-3 w-3 rounded border-input"
-                />
-                {t('inst.comfyuiRemoveCheckout')}
-              </label>
-            )}
+            <ModelSourceLink url={comfyuiModels.find((m) => m.slug === comfyuiModel)?.url} name={comfyuiModels.find((m) => m.slug === comfyuiModel)?.name} />
           </CollapsibleCard>
         )}
 

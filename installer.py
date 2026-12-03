@@ -2719,7 +2719,12 @@ def check_model_download_status(models, kind='vllm'):
                         break
             m['downloaded'] = found
             m['download_pct'] = 100 if found else 0
-    
+
+    # Every catalog entry carries an HF 'repo' — expose the model page so the
+    # card can link out (users verify weights/quant before downloading).
+    for m in models:
+        if not m.get('url') and m.get('repo'):
+            m['url'] = f"https://huggingface.co/{m['repo']}"
     return models
 
 
@@ -2884,6 +2889,77 @@ COMFY_MODELS = {
             ['Comfy-Org/LTX-2', 'split_files/text_encoders/gemma_3_12B_it_fp8_scaled.safetensors', 'text_encoders/gemma_3_12B_it_fp8_scaled.safetensors'],
         ],
     },
+    # ---- Video — MiniMax H3 (native ComfyUI support, official Comfy-Org repo)
+    # The official t2v/i2v/r2v templates need FL2VA or REF2VA + the Qwen3-VL
+    # text encoder + the video+audio VAEs; the shared parts are separate
+    # entries so the quants/turbo LoRAs can swap in without re-fetching them.
+    'minimax-h3-fl2va': {
+        'name': 'MiniMax H3 FL2VA INT8 (T2V/I2V)', 'family': 'MiniMax H3', 'kind': 'video',
+        'size': '21.0 GB',
+        'note': 'official template default · needs TE + VAE entries below',
+        'files': [
+            ['Comfy-Org/MiniMax-H3', 'diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors', 'diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors'],
+        ],
+    },
+    'minimax-h3-fl2va-w6a8': {
+        'name': 'MiniMax H3 FL2VA W6A8 (T2V/I2V, quant)', 'family': 'MiniMax H3', 'kind': 'video',
+        'size': '16.0 GB',
+        'note': 'smallest INT8 path for the 32 GB cards',
+        'files': [
+            ['Comfy-Org/MiniMax-H3', 'diffusion_models/minimax_h3_fl2va_pruned_w6a8.safetensors', 'diffusion_models/minimax_h3_fl2va_pruned_w6a8.safetensors'],
+        ],
+    },
+    'minimax-h3-fl2va-fp8': {
+        'name': 'MiniMax H3 FL2VA FP8 (T2V/I2V, quant)', 'family': 'MiniMax H3', 'kind': 'video',
+        'size': '21.0 GB',
+        'note': 'fp8_scaled variant',
+        'files': [
+            ['Comfy-Org/MiniMax-H3', 'diffusion_models/minimax_h3_fl2va_pruned_fp8_scaled.safetensors', 'diffusion_models/minimax_h3_fl2va_pruned_fp8_scaled.safetensors'],
+        ],
+    },
+    'minimax-h3-ref2va': {
+        'name': 'MiniMax H3 REF2VA INT8 (R2V)', 'family': 'MiniMax H3', 'kind': 'video',
+        'size': '21.0 GB',
+        'note': 'reference-to-video · needs TE + VAE entries below',
+        'files': [
+            ['Comfy-Org/MiniMax-H3', 'diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors', 'diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors'],
+        ],
+    },
+    'minimax-h3-ref2va-w6a8': {
+        'name': 'MiniMax H3 REF2VA W6A8 (R2V, quant)', 'family': 'MiniMax H3', 'kind': 'video',
+        'size': '16.0 GB',
+        'note': 'smallest INT8 path for the 32 GB cards',
+        'files': [
+            ['Comfy-Org/MiniMax-H3', 'diffusion_models/minimax_h3_ref2va_pruned_w6a8.safetensors', 'diffusion_models/minimax_h3_ref2va_pruned_w6a8.safetensors'],
+        ],
+    },
+    'minimax-h3-te': {
+        'name': 'MiniMax H3 Text Encoder (Qwen3-VL 32B NVFP4)', 'family': 'MiniMax H3', 'kind': 'video',
+        'size': '15.7 GB',
+        'note': 'required by every H3 workflow (int8/bf16 variants in repo)',
+        'files': [
+            ['Comfy-Org/MiniMax-H3', 'text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors', 'text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors'],
+        ],
+    },
+    'minimax-h3-vae': {
+        'name': 'MiniMax H3 VAEs (video + audio)', 'family': 'MiniMax H3', 'kind': 'video',
+        'size': '3.4 GB',
+        'note': 'required by every H3 workflow',
+        'files': [
+            ['Comfy-Org/MiniMax-H3', 'vae/minimax_h3_video_vae_int8_convrot.safetensors', 'vae/minimax_h3_video_vae_int8_convrot.safetensors'],
+            ['Comfy-Org/MiniMax-H3', 'vae/minimax_h3_audio_vae_fp32.safetensors', 'vae/minimax_h3_audio_vae_fp32.safetensors'],
+        ],
+    },
+    'minimax-h3-turbo': {
+        'name': 'MiniMax H3 Turbo LoRAs (4/8-step)', 'family': 'MiniMax H3', 'kind': 'video',
+        'size': '6.0 GB',
+        'note': 'fast/turbo sampling LoRAs for FL2V + REF2V',
+        'files': [
+            ['Comfy-Org/MiniMax-H3', 'loras/minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors', 'loras/minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors'],
+            ['Comfy-Org/MiniMax-H3', 'loras/minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors', 'loras/minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors'],
+            ['Comfy-Org/MiniMax-H3', 'loras/minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors', 'loras/minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors'],
+        ],
+    },
     # ---- Audio -------------------------------------------------------------
     'ace-step-v135': {
         'name': 'ACE-Step v1.3.5b (music)', 'family': 'ACE-Step', 'kind': 'audio',
@@ -3006,6 +3082,7 @@ def list_comfy_models(params):
                          for _repo, _src, dest in cfg['files'])
         out.append({'slug': slug, 'name': cfg['name'], 'family': cfg['family'],
                     'kind': cfg['kind'], 'size': cfg['size'], 'note': cfg['note'],
+                    'url': cfg.get('url') or f"https://huggingface.co/{cfg['files'][0][0]}",
                     'downloaded': downloaded})
     return {'success': True, 'models': out, 'dir': str(models_dir)}
 

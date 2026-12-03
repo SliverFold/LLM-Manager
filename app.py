@@ -355,6 +355,54 @@ def save_services_config():
     with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
         json.dump(SERVICES, f, indent=4, ensure_ascii=False)
 
+_LIVE_CTX_CACHE = {}  # key -> (context, ts): the engine probe is a bit costly
+
+
+def live_context(key, port, default_params):
+    """Total context window of a service, as the engine actually runs it.
+    Running services are asked directly (llama.cpp /props n_ctx, OpenAI-compatible
+    /v1/models max_model_len — covers vLLM/Paiton/Radiance/LM Studio); when the
+    port does not answer, the configured launch value is reported instead.
+    Cached 10 s since /api/services is polled often."""
+    now = time.time()
+    ent = _LIVE_CTX_CACHE.get(key)
+    if ent and now - ent[1] < 10:
+        return ent[0]
+    ctx = None
+    try:
+        import requests as _rq
+        try:
+            r = _rq.get(f'http://127.0.0.1:{port}/props', timeout=1.2)
+            if r.ok:
+                ctx = int(r.json().get('n_ctx') or 0) or None
+        except Exception:
+            pass
+        if ctx is None:
+            try:
+                r = _rq.get(f'http://127.0.0.1:{port}/v1/models', timeout=1.2)
+                if r.ok:
+                    for mdl in (r.json().get('data') or []):
+                        v = mdl.get('max_model_len') or mdl.get('max_context_length')
+                        if v:
+                            ctx = int(v)
+                            break
+            except Exception:
+                pass
+    except Exception:
+        pass
+    if ctx is None:
+        for pk in ('max_model_len', 'context_length', 'max_context_length'):
+            v = default_params.get(pk)
+            if v:
+                try:
+                    ctx = int(v)
+                except (TypeError, ValueError):
+                    ctx = None
+                break
+    _LIVE_CTX_CACHE[key] = (ctx, now)
+    return ctx
+
+
 @app.route('/api/services')
 def get_services():
     """Get status of all services"""
@@ -363,14 +411,16 @@ def get_services():
     for key, service in SERVICES.items():
         status = check_service_status(key)
         default_params = service.get('default_params', {})
+        port = default_params.get('port', service.get('port', 8000))
         services_status[key] = {
             'name': service['name'],
-            'port': default_params.get('port', service.get('port', 8000)),
+            'port': port,
             'gpus': default_params.get('gpus', service.get('gpus', [])),
             'default_params': default_params,
             'loader': service.get('loader'),
             'model': service.get('model'),
             'full_name': service.get('full_name') or service.get('model'),
+            'context': live_context(key, port, default_params),
             **status
         }
         if status.get('status') == 'running' and (service.get('loader') or '') == 'strata':
@@ -7313,6 +7363,7 @@ def strata_models():
             'size': cfg.get('size', ''),
             'bits': cfg.get('bits', ''),
             'repo': cfg.get('repo', ''),
+            'url': (f"https://huggingface.co/{cfg['repo']}" if cfg.get('repo') else ''),
             'nvidia': bool(cfg.get('nvidia', False)),
             'service': key in SERVICES,
             'local': local.get(f"{cfg['family']}/{cfg['model']}", {'on_disk': False}),
@@ -7370,6 +7421,7 @@ def radiance_models():
         models.append({
             'name': name,
             'repo': cfg['repo'],
+            'url': f"https://huggingface.co/{cfg['repo']}",
             'file': cfg['file'],
             'size': cfg['size'],
             'tp': cfg['tp'],
