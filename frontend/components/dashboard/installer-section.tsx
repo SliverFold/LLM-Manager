@@ -400,8 +400,8 @@ function InstallerLogsButton({ kind, label, t }: {
                 </Button>
               </div>
               {selFile ? (
-                <div ref={scrollRef} className="bg-black/50 rounded-lg p-4 max-h-[55vh] overflow-y-auto border border-border/50 custom-scrollbar">
-                  <pre className="text-xs font-mono text-foreground whitespace-pre-wrap break-words">{log || t('inst.logWaiting')}</pre>
+                <div ref={scrollRef} className="min-w-0 overflow-x-auto bg-black/50 rounded-lg p-4 max-h-[55vh] overflow-y-auto border border-border/50 custom-scrollbar">
+                  <pre className="min-w-0 text-xs font-mono text-foreground whitespace-pre-wrap [overflow-wrap:anywhere]">{log || t('inst.logWaiting')}</pre>
                 </div>
               ) : (
                 <p className="text-xs text-muted-foreground">{t('inst.logsEmpty')}</p>
@@ -2332,9 +2332,6 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             }
             statusBadges={
               <>
-                <Badge className="bg-amber-500/15 text-amber-600 dark:text-amber-400" title={t('experimental.strata')}>
-                  {t('experimental')}
-                </Badge>
                 {strata?.installed ? (
                   <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
                     <CheckCircle2 className="mr-1 h-3 w-3" />
@@ -3467,8 +3464,8 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
               {t('inst.logTitle')}
             </DialogTitle>
           </DialogHeader>
-          <div ref={scrollRef} className="mt-4 bg-black/50 rounded-lg p-4 max-h-[60vh] overflow-y-auto border border-border/50 custom-scrollbar">
-            <pre className="text-xs font-mono text-foreground whitespace-pre-wrap break-words">{logText || t('inst.logWaiting')}</pre>
+          <div ref={scrollRef} className="mt-4 min-w-0 overflow-x-auto bg-black/50 rounded-lg p-4 max-h-[60vh] overflow-y-auto border border-border/50 custom-scrollbar">
+            <pre className="min-w-0 text-xs font-mono text-foreground whitespace-pre-wrap [overflow-wrap:anywhere]">{logText || t('inst.logWaiting')}</pre>
           </div>
         </DialogContent>
       </Dialog>

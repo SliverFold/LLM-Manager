@@ -33,7 +33,7 @@ interface ScoresData {
   reference?: { as_of?: string; note?: string; tasks?: string[]; models?: RefModel[] } | null;
 }
 
-const BRAIN_TASKS = ['IFEval', 'GSM8K', 'MMLU-Pro'];
+const BRAIN_TASKS = ['IFEval', 'GSM8K', 'MMLU-Pro', 'LiveBench'];
 const TOOLS_METRIC = 'TOOLS';
 
 function shortLabel(key: string): string {
@@ -157,6 +157,7 @@ export function BenchmarkScoresCard() {
   const descKey = isTools ? 'bc.descTools'
     : metric === 'GSM8K' ? 'bc.descGsm8k'
     : metric === 'MMLU-Pro' ? 'bc.descMmupro'
+    : metric === 'LiveBench' ? 'bc.descLiveBench'
     : 'bc.descIfeval';
 
   return (
@@ -188,6 +189,9 @@ export function BenchmarkScoresCard() {
         </select>
         {!isTools ? (
           <>
+            {metric === 'LiveBench' ? (
+              <span className="text-muted-foreground italic">{t('bc.livebenchNote')}</span>
+            ) : null}
             <span className="text-muted-foreground ml-2" title={ref?.note ?? undefined}>{t('bc.cloud')}</span>
             <select
               value={cloudId}

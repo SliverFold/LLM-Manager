@@ -69,7 +69,7 @@ export function LogsViewer({ logUrl, serviceName, isOpen, onClose }: LogsViewerP
         <DialogHeader>
           <DialogTitle className="font-display">{t('lv.logsTitle', { name: serviceName })}</DialogTitle>
         </DialogHeader>
-        <div ref={scrollRef} onScroll={onScroll} className="mt-4 bg-black/50 rounded-lg p-4 max-h-[60vh] overflow-y-auto border border-border/50 custom-scrollbar">
+        <div ref={scrollRef} onScroll={onScroll} className="mt-4 min-w-0 overflow-x-auto bg-black/50 rounded-lg p-4 max-h-[60vh] overflow-y-auto border border-border/50 custom-scrollbar">
           {isLoading ? (
             <div className="space-y-2">
               {[...Array(10)].map((_, i) => (
@@ -77,7 +77,7 @@ export function LogsViewer({ logUrl, serviceName, isOpen, onClose }: LogsViewerP
               ))}
             </div>
           ) : (
-            <pre className="text-xs font-mono text-foreground whitespace-pre-wrap break-words">
+            <pre className="min-w-0 text-xs font-mono text-foreground whitespace-pre-wrap [overflow-wrap:anywhere]">
               {logs}
             </pre>
           )}
