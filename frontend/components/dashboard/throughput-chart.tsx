@@ -267,6 +267,22 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
         </span>
       </div>
 
+      {/* Collapsed readout: the numbers you actually watch stay visible with
+          the card closed — prefill, prefill average, average generation speed
+          and the session power draw. */}
+      {!expanded && (
+        <div className="-mt-1 mb-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-muted-foreground">
+          {isVllm ? (
+            <>
+              <span>{t('tc.prefill')} <span className="font-mono text-foreground">{current.prefill !== undefined ? `${current.prefill.toFixed(0)} tok/s` : '—'}</span></span>
+              <span>{t('tc.prefillAvg')} <span className="font-mono text-foreground">{current.prefillAvg !== undefined ? `${current.prefillAvg.toFixed(0)} tok/s` : '—'}</span></span>
+              <span>{t('tc.avgGen')} <span className="font-mono text-foreground">{current.avg !== undefined ? `${current.avg.toFixed(1)} tok/s` : '—'}</span></span>
+            </>
+          ) : null}
+          <span>{t('tc.power')} <span className="font-mono text-foreground">{power?.watts != null ? `${power.watts.toFixed(0)} W` : '—'}</span></span>
+        </div>
+      )}
+
       {expanded && (
       <>
       {!isRunning ? (

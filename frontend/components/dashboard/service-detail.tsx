@@ -1127,15 +1127,9 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             <ChevronDown className={`h-4 w-4 transition-transform ${collapsed ? '' : 'rotate-180'}`} />
           </button>
         </CardTitle>
-        {/* Collapsed readout: the loaded model in one line — the card's whole
-            point at that size. The name above stays clickable (model/service
-            picker), and choosing there expands the card. */}
-        {collapsed && (service.full_name || service.model) ? (
-          <div className="flex items-baseline gap-1 text-xs">
-            <span className="shrink-0 text-muted-foreground">{t('sd.model')}</span>
-            <span className="truncate font-mono text-foreground">{service.full_name || service.model}</span>
-          </div>
-        ) : null}
+        {/* No separate "Model:" line while collapsed: the picker row above
+            already prints the selected service's backend + model file, so a
+            second copy of the name was just noise. */}
         {/* One action line under the name: Start/Stop on the left with Logs
             and Benchmark right beside it (the three are used together —
             start, watch logs, benchmark), Remove pinned to the far right so

@@ -169,6 +169,11 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
 
   const fmt = (v: number) => v.toFixed(1);
 
+  // One column template for every score row (names flush left, scores one
+  // fixed column over) so the whole comparison area reads as a table and
+  // numbers line up top-to-bottom for easy comparison.
+  const SCORE_GRID = 'grid w-full grid-cols-[140px_56px_auto] items-baseline gap-x-2';
+
   // Score breakdown of a model: its runs grouped by suite type (Brains,
   // LiveBench, Tools — alphabetical), newest run per suite.
   type RunKind = 'brains' | 'livebench' | 'tools';
@@ -201,8 +206,11 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
   const scoreChip = (s: IntelScore, keyPrefix: string) => (
     <HoverNote
       key={`${keyPrefix}-${s.label}`}
-      className="rounded bg-muted px-1 py-0.5 font-mono text-[10px]"
-      label={<>{s.label} {typeof s.value === 'number' ? s.value.toFixed(1) : s.value}</>}
+      className={`${SCORE_GRID} rounded px-1 py-0.5 font-mono text-[10px] hover:bg-muted/40`}
+      label={<>
+        <span className="truncate" title={s.label}>{s.label}</span>
+        <span>{typeof s.value === 'number' ? s.value.toFixed(1) : s.value}</span>
+      </>}
       text={t(tipFor(s.label))}
     />
   );
@@ -336,7 +344,6 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
       {/* Comparison picker + the selected model's own stats, right under the
           chart where the current runs are listed. */}
       <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px]">
-        <span className="text-muted-foreground" title={isIntel ? (ref?.note ?? undefined) : undefined}>{t('bc.cmp')}</span>
         <select
           value={cmpId}
           onChange={(e) => setCmpId(e.target.value)}
@@ -361,33 +368,37 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
             </optgroup>
           ))}
         </select>
+        <span className="text-muted-foreground" title={isIntel ? (ref?.note ?? undefined) : undefined}>{t('bc.cmp')}</span>
       </div>
       {cmpRow ? (
-        <div className="mt-1 rounded-md border border-border/60 bg-card/40 px-2 py-1.5">
+        <div className="mt-1">
           <div className="font-semibold text-[11px]" style={{ color: cmpRow.color }}
                title={cmpModel ? cmpRow.id.slice(4) : cmpRow.name}>
             {cmpRow.name}
           </div>
           {cmpRow.kind === 'cloud' ? (
-            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px]">
-              <span className="text-muted-foreground">{metricLabel}</span>
-              <span className="font-mono">{fmt(cmpRow.value)}{isPerf ? ' tok/s' : ' / 100'}</span>
-              <span className="text-muted-foreground">· {t('bc.cloudRef')}</span>
+            <div className={`${SCORE_GRID} mt-0.5 px-1 text-[10px]`}>
+              <span className="text-muted-foreground truncate">{metricLabel}</span>
+              <span className="font-mono">{fmt(cmpRow.value)}</span>
+              <span className="font-mono text-muted-foreground">{isPerf ? 'tok/s' : '/ 100'} · {t('bc.cloudRef')}</span>
             </div>
           ) : null}
           {isPerf && cmpModel?.perf ? (
-            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+            <div className={`${SCORE_GRID} mt-0.5 px-1 text-[10px] font-mono`}>
               <span className="text-muted-foreground font-sans">GuideLLM</span>
-              <span>{fmt(cmpModel.perf.output_tps ?? 0)} tok/s</span>
-              {cmpModel.perf.ttft_ms != null ? <span className="text-muted-foreground">TTFT {Number(cmpModel.perf.ttft_ms).toFixed(0)} ms</span> : null}
-              <span className="text-muted-foreground/70">{cmpModel.perf.ts}</span>
+              <span>{fmt(cmpModel.perf.output_tps ?? 0)}</span>
+              <span className="text-muted-foreground">tok/s{cmpModel.perf.ttft_ms != null ? ` · TTFT ${Number(cmpModel.perf.ttft_ms).toFixed(0)} ms` : ''} · {cmpModel.perf.ts}</span>
             </div>
           ) : null}
           {cmpModel ? groupsFor(cmpModel).map((g) => (
-            <div key={g.kind} className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px]">
-              <span className="text-muted-foreground">{g.label}</span>
-              {g.scores.map((s) => scoreChip(s, `cmp-${g.kind}`))}
-              <span className="text-muted-foreground/70">{g.ts}</span>
+            <div key={g.kind} className="mt-0.5">
+              <div className="flex items-baseline gap-2 px-1 text-[10px]">
+                <span className="text-muted-foreground">{g.label}</span>
+                <span className="font-mono text-[9px] text-muted-foreground/70">{g.ts}</span>
+              </div>
+              <div className="flex flex-col">
+                {g.scores.map((s) => scoreChip(s, `cmp-${g.kind}`))}
+              </div>
             </div>
           )) : null}
           {cmpRow.kind === 'cloud' && cmpRow.source ? (
@@ -404,10 +415,14 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
                 {g.name}
               </div>
               {g.groups.map((gr) => (
-                <div key={gr.kind} className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px]">
-                  <span className="text-muted-foreground">{gr.label}</span>
-                  {gr.scores.map((s) => scoreChip(s, `${g.key}-${gr.kind}`))}
-                  <span className="text-muted-foreground/70">{gr.ts}</span>
+                <div key={gr.kind} className="mt-0.5">
+                  <div className="flex items-baseline gap-2 px-1 text-[10px]">
+                    <span className="text-muted-foreground">{gr.label}</span>
+                    <span className="font-mono text-[9px] text-muted-foreground/70">{gr.ts}</span>
+                  </div>
+                  <div className="flex flex-col">
+                    {gr.scores.map((s) => scoreChip(s, `${g.key}-${gr.kind}`))}
+                  </div>
                 </div>
               ))}
             </div>
