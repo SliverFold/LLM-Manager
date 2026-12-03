@@ -81,6 +81,23 @@ export interface SystemInfo {
   disk_percent: number;
   disk_used_gb: number;
   disk_total_gb: number;
+  hardware?: HardwareProfile;
+}
+
+// One measured look at the machine the manager is installed on, from the
+// backend's loaders/hardware.py (cached there). 'checked' is false when RAM or
+// a card's memory could not be read, which means "measured nothing" — anything
+// that labels a model or a setting against capacity has to require it.
+export interface HardwareProfile {
+  checked: boolean;
+  ram_gb: number;
+  vram_gb: number;
+  capacity_gb: number;
+  cards: { index: number; vendor: string; name: string; vram_gb: number }[];
+  method: string;
+  cpu: { threads: number; model: string; avx2: boolean | null };
+  render_gid: number | null;
+  errors: string[];
 }
 
 export interface VllmMetrics {

@@ -12,7 +12,7 @@ import {
 } from '@/components/ui/dialog';
 import type { ServiceInfo, GPUInfo } from '@/lib/types';
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { useLoaders } from '@/hooks/use-dashboard-data';
+import { useLoaders, useSystemInfo } from '@/hooks/use-dashboard-data';
 import { toast } from 'sonner';
 import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
@@ -75,6 +75,9 @@ const formatUptime = (secs: number) => {
 
 export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewLogs, onRemoved, services, onServiceChange }: ServiceDetailProps) {
   const { data: loaders } = useLoaders();
+  // Measured hardware (RAM, per-card memory, CPU) — read-only, see
+  // loaders/hardware.py. Used by the Strata fit block below.
+  const { data: system } = useSystemInfo();
   const { t } = useLang();
   const [isLoading, setIsLoading] = useState(false);
   const [hermesContext, setHermesContext] = useState<number | null>(null);
@@ -431,6 +434,17 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   // max for the new cards. The Start dialog preselects the same cards + tp.
   const [gpusSaving, setGpusSaving] = useState(false);
   const savedGpus = ((service.default_params?.gpus as number[]) || []);
+  // The fit block's card names come from the measured profile (decimal GB, the
+  // unit the catalog uses), with the live /api/gpu name as a fallback and a bare
+  // index when neither has a name — an Intel card with no vendor tool has one.
+  const fitHw = system?.hardware;
+  const fitCards = (savedGpus.length > 0 ? savedGpus : [0]).map((i) => {
+    const c = fitHw?.cards.find((x) => x.index === i);
+    const live = availableGpus.find((g) => g.index === i);
+    const name = c?.name || live?.name || (c && c.vendor !== 'other' ? c.vendor.toUpperCase() : `GPU ${i}`);
+    const gb = c?.vram_gb || (live ? Math.round((live.memory_total * 1024 ** 2) / 1e9 * 10) / 10 : 0);
+    return gb > 0 ? `${name} ${gb} GB` : name;
+  }).join(', ');
   const pickerGpus = availableGpus.slice(0, 4);
   const pickerIdx = pickerGpus.map((g) => g.index);
   // Configs: each card individually, then the multi-card prefixes —
@@ -1327,6 +1341,34 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   for memory. Empty / 0 hands the decision to Strata's own sizing
                   rules. Nothing here moves a running container: the settings are
                   baked as `-e` lines when the start script is regenerated. */}
+              {/* Strata only, read-only: what this machine can hold and which
+                  cards this service was put on, so the memory knobs below are
+                  read against measured numbers instead of guesses. It decides
+                  nothing — and when the card memory could not be read it says
+                  that instead of inventing a capacity, the same rule that keeps
+                  oversized packs unmarked in the Add-service list. Other
+                  loaders have no block here yet; each one needs its own flags
+                  reasoned through before the numbers mean anything. */}
+              {loaderKey === 'strata' && fitHw && (
+                <div className="space-y-1 pt-2">
+                  <label className="text-sm font-medium">{t('sd.hwFitLabel')}</label>
+                  <p className="text-xs text-muted-foreground">
+                    {fitHw.checked
+                      ? t('sd.hwFitMachine', {
+                          ram: fitHw.ram_gb,
+                          vram: fitHw.vram_gb,
+                          cards: fitHw.cards.length,
+                          cap: fitHw.capacity_gb,
+                        })
+                      : t('sd.hwFitUnknown')}
+                  </p>
+                  <p className="text-xs text-muted-foreground">{t('sd.hwFitCards', { list: fitCards })}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {fitHw.cpu.model ? `${fitHw.cpu.model} · ${fitHw.cpu.threads}` : `${fitHw.cpu.threads} threads`}
+                    {fitHw.cpu.avx2 === false ? ` — ${t('sd.hwFitNoAvx2')}` : ''}
+                  </p>
+                </div>
+              )}
               {loaderKey === 'strata' && (
                 <div className="space-y-1.5 pt-2">
                   <HoverNote label={t('sd.strataMemoryLabel')} text={t('sd.strataMemoryNote')} />

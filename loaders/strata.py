@@ -16,9 +16,9 @@ import json
 import os
 import re
 import secrets
-import time
 from pathlib import Path
 from .base import Loader, _run, _scripts_dir, expand, load_platform_config, write_scripts, which
+from .hardware import host_profile
 
 IMAGE = 'ghcr.io/niko1221/strata'
 # GHCR publishes one image per card family, all at the same release version:
@@ -261,75 +261,18 @@ def _num(value):
 # check refuses ("the expert arena needs 54.84 GiB, 47.26 GiB is available").
 # Nothing is decided from it — it only warns before a 180 GB download.
 #
-# This runs on whoever's machine the manager is installed on, so it probes and
-# it fails closed: when the card memory cannot be read, `checked` stays False
-# and NO pack gets labelled too big. Falling back to RAM alone would tell
-# someone with four cards in their box that their models are impossible. Cached
-# for a few minutes — hardware does not change under a running backend, but a
-# backend that lives for weeks should still notice a card being added.
-
-_CAPACITY = None
-_CAPACITY_TTL_S = 300
+# The measuring lives in loaders/hardware.py, which every hardware claim in the
+# manager reads from. This only reshapes it into the four numbers the model list
+# labels against, and keeps the fail-closed rule: when a card's memory could not
+# be read, `checked` is False and NO pack gets labelled too big.
 
 
 def host_capacity():
-    """Probe this machine: {'checked', 'ram_gb', 'vram_gb', 'capacity_gb',
-    'cards', 'method'}. checked is False when RAM or the card memory could not
-    be read, which means 'measure nothing, mark nothing'."""
-    global _CAPACITY
-    now = time.monotonic()
-    if _CAPACITY and now - _CAPACITY[0] < _CAPACITY_TTL_S:
-        return _CAPACITY[1]
-    out = {'checked': False, 'ram_gb': 0.0, 'vram_gb': 0.0,
-           'capacity_gb': 0.0, 'cards': 0, 'method': ''}
-    try:
-        with open('/proc/meminfo') as fh:
-            for line in fh:
-                if line.startswith('MemTotal:'):
-                    out['ram_gb'] = round(int(line.split()[1]) / 1e6, 1)  # kB -> GB
-                    break
-    except Exception:
-        pass
-    vram, cards = 0.0, 0
-    # 1) The kernel already publishes each card's total in bytes, so no extra
-    #    tool is needed on amdgpu (and other DRM drivers). The connector dirs
-    #    under /sys/class/drm have no such file, so they drop out of the glob.
-    for p in sorted(Path('/sys/class/drm').glob('card*/device/mem_info_vram_total')):
-        try:
-            total = int(p.read_text().strip())
-        except Exception:
-            continue
-        if total > 0:
-            vram += total / 1e9
-            cards += 1
-    method = 'sysfs' if cards else ''
-    if not cards and which('rocm-smi'):
-        # 2) Older or restricted AMD stacks: rocm-smi prints the totals in
-        #    bytes (same parse loaders/radiance.py uses).
-        r = _run(['rocm-smi', '--showmeminfo', 'vram'], timeout=15)
-        for line in ((r.stdout or '').splitlines() if r else []):
-            m = re.search(r'GPU\[\d+\]\s*:\s*VRAM Total Memory \(B\):\s*(\d+)', line)
-            if m and int(m.group(1)) > 0:
-                vram += int(m.group(1)) / 1e9
-                cards += 1
-        method = 'rocm-smi' if cards else ''
-    if not cards and which('nvidia-smi'):
-        # 3) NVIDIA: one figure per card in MiB, header and unit suppressed.
-        r = _run(['nvidia-smi', '--query-gpu=memory.total', '--format=csv,noheader,nounits'], timeout=15)
-        for line in ((r.stdout or '').splitlines() if r else []):
-            m = re.search(r'\d+', line or '')
-            if m and int(m.group(0)) > 0:
-                vram += int(m.group(0)) / 1e3
-                cards += 1
-        method = 'nvidia-smi' if cards else ''
-    out['vram_gb'] = round(vram, 1)
-    out['cards'] = cards
-    out['method'] = method
-    out['checked'] = out['ram_gb'] > 0 and cards > 0
-    if out['checked']:
-        out['capacity_gb'] = round(out['ram_gb'] + vram, 1)
-    _CAPACITY = (now, out)
-    return out
+    """{'checked', 'ram_gb', 'vram_gb', 'capacity_gb', 'cards', 'method'} for
+    this machine, from the shared profile in loaders/hardware.py."""
+    p = host_profile()
+    return {'checked': p['checked'], 'ram_gb': p['ram_gb'], 'vram_gb': p['vram_gb'],
+            'capacity_gb': p['capacity_gb'], 'cards': len(p['cards']), 'method': p['method']}
 
 
 # --- What the Strata app already has on disk ---------------------------------

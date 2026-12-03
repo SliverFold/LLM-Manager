@@ -23,6 +23,7 @@ from pathlib import Path
 
 from loaders import all_loaders, get_loader
 from loaders.base import next_free_port, make_service_key
+from loaders.hardware import host_profile
 
 app = Flask(__name__, static_folder='static', template_folder='templates')
 CORS(app)
@@ -4810,7 +4811,16 @@ def get_system_info():
             'memory_total_gb': memory.total / 1024 / 1024 / 1024,
             'disk_percent': disk.percent,
             'disk_used_gb': disk.used / 1024 / 1024 / 1024,
-            'disk_total_gb': disk.total / 1024 / 1024 / 1024
+            'disk_total_gb': disk.total / 1024 / 1024 / 1024,
+            # What this machine is, not how busy it is: RAM, one entry per card
+            # (vendor, product name, its memory), CPU, and the total RAM+VRAM
+            # that can hold weights at once. Measured by
+            # loaders/hardware.py — the same probe the Strata model labels and
+            # the service-card fit block use — and cached there, so polling
+            # /api/system does not re-probe. 'checked' is False when a card's
+            # memory could not be read; anything that labels against capacity
+            # has to require it.
+            'hardware': host_profile()
         })
     except Exception as e:
         return jsonify({'error': str(e)})
