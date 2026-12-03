@@ -2,7 +2,7 @@
 
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Play, Square, FileText, HardDrive, Trash2, Gauge, Loader2 } from 'lucide-react';
+import { Play, Square, FileText, HardDrive, Trash2, Gauge, Loader2, ChevronDown } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -124,6 +124,22 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   const [benchLog, setBenchLog] = useState('');
   const [benchStatus, setBenchStatus] = useState<'running' | 'done' | 'failed'>('running');
   const [benchRuns, setBenchRuns] = useState<BenchRun[]>([]);
+  // Collapsed service card: just the name (still the model/service picker),
+  // the loaded model on one line, and the action row. The choice is stored
+  // per service; picking a service through the name picker clears its entry
+  // before the per-service remount, so the selected card always pops open.
+  const collapseKey = `dashboard.svcCollapsed.${serviceKey}`;
+  const [collapsed, setCollapsed] = useState<boolean>(() => {
+    try { return localStorage.getItem(`dashboard.svcCollapsed.${serviceKey}`) === '1'; } catch { return false; }
+  });
+  const toggleCollapsed = () =>
+    setCollapsed((c) => {
+      try {
+        if (c) localStorage.removeItem(collapseKey);
+        else localStorage.setItem(collapseKey, '1');
+      } catch {}
+      return !c;
+    });
 
   const refreshBenchRuns = useCallback(async () => {
     try {
@@ -1092,14 +1108,34 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             <ServiceNamePicker
               services={services}
               activeKey={serviceKey}
-              onSelect={onServiceChange}
+              onSelect={(k) => {
+                try { localStorage.removeItem(`dashboard.svcCollapsed.${k}`); } catch {}
+                onServiceChange?.(k);
+              }}
             />
           ) : (
             <span className={`text-base font-bold font-display tracking-tight ${isRunning ? 'text-foreground' : 'text-muted-foreground/70'}`}>
               {service.name}
             </span>
           )}
+          <button
+            type="button"
+            onClick={toggleCollapsed}
+            title={collapsed ? t('ui.expandCard') : t('ui.collapseCard')}
+            className="ml-auto shrink-0 p-1 text-muted-foreground hover:text-foreground transition-colors"
+          >
+            <ChevronDown className={`h-4 w-4 transition-transform ${collapsed ? '' : 'rotate-180'}`} />
+          </button>
         </CardTitle>
+        {/* Collapsed readout: the loaded model in one line — the card's whole
+            point at that size. The name above stays clickable (model/service
+            picker), and choosing there expands the card. */}
+        {collapsed && (service.full_name || service.model) ? (
+          <div className="flex items-baseline gap-1 text-xs">
+            <span className="shrink-0 text-muted-foreground">{t('sd.model')}</span>
+            <span className="truncate font-mono text-foreground">{service.full_name || service.model}</span>
+          </div>
+        ) : null}
         {/* One action line under the name: Start/Stop on the left with Logs
             and Benchmark right beside it (the three are used together —
             start, watch logs, benchmark), Remove pinned to the far right so
@@ -1154,6 +1190,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
         </div>
       </CardHeader>
 
+      {!collapsed && (
       <CardContent className="space-y-2.5">
         <div className="grid grid-cols-2 gap-2 text-xs">
           <div className="flex items-center gap-1 text-muted-foreground">
@@ -1736,6 +1773,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
           )}
         </div>
       </CardContent>
+      )}
 
       {/* Benchmark dialog (GuideLLM) */}
       <Dialog open={benchOpen} onOpenChange={setBenchOpen}>

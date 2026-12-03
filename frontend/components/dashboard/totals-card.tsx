@@ -77,6 +77,13 @@ export function TotalsCard() {
     typeof window !== 'undefined' ? (localStorage.getItem('dashboard.costPerKwh') ?? '') : ''
   );
   const [resetting, setResetting] = useState(false);
+  // Collapse: title row + total readout stay, everything below hides.
+  const [expanded, setExpanded] = useState<boolean>(() => {
+    try { return (localStorage.getItem('dashboard.totalsOpen') ?? '1') === '1'; } catch { return true; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('dashboard.totalsOpen', expanded ? '1' : '0'); } catch {}
+  }, [expanded]);
   const [archivesOpen, setArchivesOpen] = useState(false);
 
   // Wipe the ledger (backend) and re-pull the fresh state immediately —
@@ -294,8 +301,18 @@ export function TotalsCard() {
             {t('tot.reset')}
           </button>
         </span>
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          title={expanded ? t('ui.collapseCard') : t('ui.expandCard')}
+          className="self-center shrink-0 p-1 text-muted-foreground hover:text-foreground transition-colors"
+        >
+          <ChevronDown className={`h-4 w-4 transition-transform ${expanded ? 'rotate-180' : ''}`} />
+        </button>
       </div>
 
+      {expanded && (
+      <>
       <div className="grid grid-cols-2 gap-x-4 gap-y-2 mt-2 text-xs">
         <div className="group flex flex-col gap-1">
           <div className="relative">
@@ -651,6 +668,8 @@ export function TotalsCard() {
             </div>
           )}
         </div>
+      )}
+      </>
       )}
     </div>
   );

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { getApiUrl } from '@/lib/api-config';
 import { getSettings, saveSettings } from '@/lib/dashboard-settings';
-import { Activity, Zap, Clock, Layers, List, Cpu, HardDrive } from 'lucide-react';
+import { Activity, Zap, Clock, Layers, List, Cpu, HardDrive, ChevronDown } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { ServiceMetrics } from '@/lib/types';
 import { useLang } from '@/lib/i18n';
@@ -77,6 +77,15 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
   const [costPerKwh, setCostPerKwh] = useState<string>(() =>
     typeof window !== 'undefined' ? (localStorage.getItem('dashboard.costPerKwh') ?? '') : ''
   );
+  // Collapse: the header row (title + live tok/s readout + chevron) stays;
+  // chart, metric legend and power rows hide. Persisted per dashboard.
+  const [expanded, setExpanded] = useState<boolean>(() => {
+    try { return (localStorage.getItem('dashboard.throughputOpen') ?? '1') === '1'; } catch { return true; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('dashboard.throughputOpen', expanded ? '1' : '0'); } catch {}
+  }, [expanded]);
+
   const containerRef = useRef<HTMLDivElement>(null);
   const [chartSize, setChartSize] = useState({ w: 560, h: 120 });
 
@@ -247,8 +256,18 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
               ? t('tc.modelsLoaded', { n: metrics.loaded_models.length })
               : '—'}
         </span>
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          title={expanded ? t('ui.collapseCard') : t('ui.expandCard')}
+          className="shrink-0 p-1 text-muted-foreground hover:text-foreground transition-colors"
+        >
+          <ChevronDown className={`h-4 w-4 transition-transform ${expanded ? 'rotate-180' : ''}`} />
+        </button>
       </div>
 
+      {expanded && (
+      <>
       {!isRunning ? (
         <div className="flex-1 flex items-center justify-center text-sm text-muted-foreground min-h-[120px]">
           {t('tc.stoppedMsg')}
@@ -514,6 +533,8 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
           </div>
         )}
       </div>
+      </>
+      )}
     </div>
   );
 }
