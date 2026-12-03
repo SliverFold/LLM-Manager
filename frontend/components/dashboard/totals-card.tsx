@@ -584,6 +584,8 @@ export function TotalsCard() {
                 const aWorkH = (a.aw ?? 0) / 3600;
                 const spanH = aWorkH > 0 ? Math.max(aWorkH, 1) : Math.max(wallH, 1);
                 const aAvg = aCost !== null && spanH > 0 ? aCost / spanH : null;
+                // ComfyUI media made in this period (archived at reset).
+                const hasComfy = (a.ci ?? 0) + (a.cv ?? 0) + (a.ca ?? 0) > 0;
                 return (
                 <div
                   key={i}
@@ -619,17 +621,27 @@ export function TotalsCard() {
                       <Trash2 className="h-3 w-3" />
                     </button>
                   </div>
-                  {aCost !== null ? (
+                  {(aCost !== null || hasComfy) ? (
                     <div className="flex items-center gap-3 pl-3 text-[10px] text-muted-foreground">
-                      <span>
-                        <span className="mr-1.5 text-muted-foreground/40">•</span>
-                        {t('tot.cost')} {currencySymbol(currency)}{aCost.toFixed(aCost < 1 ? 4 : 2)}
-                      </span>
-                      {aAvg !== null ? (
-                        <span>
+                      {hasComfy ? (
+                        <span title={t('tot.comfyui')}>
                           <span className="mr-1.5 text-muted-foreground/40">•</span>
-                          {t('tot.avgCostPerHour')} {currencySymbol(currency)}{aAvg.toFixed(aAvg < 0.01 ? 5 : 4)}/h
+                          {a.ci ?? 0} {t('cu.images')} · {a.cv ?? 0} {t('cu.videos')} · {a.ca ?? 0} {t('cu.audio')}
                         </span>
+                      ) : null}
+                      {aCost !== null ? (
+                        <>
+                          <span>
+                            <span className="mr-1.5 text-muted-foreground/40">•</span>
+                            {t('tot.cost')} {currencySymbol(currency)}{aCost.toFixed(aCost < 1 ? 4 : 2)}
+                          </span>
+                          {aAvg !== null ? (
+                            <span>
+                              <span className="mr-1.5 text-muted-foreground/40">•</span>
+                              {t('tot.avgCostPerHour')} {currencySymbol(currency)}{aAvg.toFixed(aAvg < 0.01 ? 5 : 4)}/h
+                            </span>
+                          ) : null}
+                        </>
                       ) : null}
                     </div>
                   ) : null}
