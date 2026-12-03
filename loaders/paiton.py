@@ -110,6 +110,29 @@ PAITON_MODELS = {
         'name_var': 'PAITON_CONTAINER_NAME',
         'gpus': 1,
     },
+    # Inkling 2 Mini: serve-docker.sh is fully self-contained (it pulls its own
+    # pinned image and downloads the weights — 3-bit experts included — into
+    # ~/.cache/paiton-inkling-2-mini at first start). The W3 entry just sets
+    # PAITON_W3=1, which switches the launcher to the 3-bit image.
+    'Inkling 2 Mini (MXFP4)': {
+        'slug': 'inkling-2-mini',
+        'dir': 'Inkling-2-Mini',
+        'launcher': 'serve-docker.sh',
+        'type': 'env',
+        'port_var': 'PAITON_PORT',
+        'name_var': 'PAITON_CONTAINER',
+        'gpus': 1,
+    },
+    'Inkling 2 Mini (3-bit W3)': {
+        'slug': 'inkling-2-mini-w3',
+        'dir': 'Inkling-2-Mini',
+        'launcher': 'serve-docker.sh',
+        'type': 'env',
+        'port_var': 'PAITON_PORT',
+        'name_var': 'PAITON_CONTAINER',
+        'gpus': 1,
+        'env': {'PAITON_W3': '1'},
+    },
     'Qwen3.8 NEO CODER MAX': {
         'slug': 'qwen38-neo-coder',
         'dir': 'Qwen3.8-NEO-CODER-MAX',
@@ -242,6 +265,10 @@ echo "paiton {model} starting on port {port} (log: $LOG)"
             env_prefix = cfg['port_var'] + '=' + str(port)
             if cfg.get('name_var'):
                 env_prefix += ' ' + cfg['name_var'] + '=' + container
+            # Extra per-entry env vars (e.g. PAITON_W3=1 to pick the 3-bit
+            # image in the Inkling launcher).
+            for var, val in (cfg.get('env') or {}).items():
+                env_prefix += f' {var}={val}'
             start = f"""#!/usr/bin/env bash
 set -euo pipefail
 ROOT="{repo}"

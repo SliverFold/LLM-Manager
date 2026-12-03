@@ -180,6 +180,36 @@ interface ModelPickerEntry {
   // of making you open each card to check.
   installed?: string;
 }
+// What a model in a picker is FOR — drives the small per-row label chip
+// (LLM / Video / Photo / Audio / 3D) and the category chips above the list.
+// Backend 'kind' values normalize here: embedding counts as LLM, tts/music/
+// audio as Audio, image as Photo.
+function useOf(kind?: string): string {
+  switch (kind) {
+    case 'image': return 'photo';
+    case 'video': return 'video';
+    case 'tts': case 'music': case 'audio': return 'audio';
+    case '3d': return '3d';
+    default: return 'llm';
+  }
+}
+
+const USE_STYLES: Record<string, string> = {
+  llm: 'border-sky-500/30 bg-sky-500/10 text-sky-600 dark:text-sky-400',
+  photo: 'border-violet-500/30 bg-violet-500/10 text-violet-600 dark:text-violet-400',
+  video: 'border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400',
+  audio: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
+  '3d': 'border-orange-500/30 bg-orange-500/10 text-orange-600 dark:text-orange-400',
+};
+
+// Category chip row for the multimodal pickers (Paiton, Radiance).
+function useChips(t: (k: string) => string, uses: string[]) {
+  return [
+    { key: 'all', label: t('use.all'), match: () => true },
+    ...uses.map((u) => ({ key: u, label: t('use.' + u), match: (e: ModelPickerEntry) => useOf(e.tag) === u })),
+  ];
+}
+
 function ModelPicker({ entries, value, onChange, width = 'w-[420px] max-w-full', placeholder = 'Search models…', disabled, chips, showFamilyHeader = true }: {
   entries: ModelPickerEntry[];
   value: string;
@@ -190,6 +220,7 @@ function ModelPicker({ entries, value, onChange, width = 'w-[420px] max-w-full',
   chips?: { key: string; label: string; match: (e: ModelPickerEntry) => boolean }[];
   showFamilyHeader?: boolean;
 }) {
+  const { t } = useLang();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [chip, setChip] = useState('all');
@@ -261,6 +292,11 @@ function ModelPicker({ entries, value, onChange, width = 'w-[420px] max-w-full',
                     onClick={() => { onChange(m.key); setOpen(false); }}
                     className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent ${value === m.key ? 'bg-accent/70' : ''}`}>
                     <span className="flex-1 truncate">{m.name}</span>
+                    {m.tag && (
+                      <span className={`shrink-0 rounded border px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide ${USE_STYLES[useOf(m.tag)] || USE_STYLES.llm}`}>
+                        {t('use.' + useOf(m.tag))}
+                      </span>
+                    )}
                     {m.meta && <span className="shrink-0 text-[11px] text-muted-foreground">{m.meta}{m.pct ? ` (${m.pct}%)` : ''}</span>}
                     {m.installed && (
                       <span className="shrink-0 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
@@ -499,7 +535,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   const [paitonUpdating, setPaitonUpdating] = useState(false);
   // Strata model download (the card's model selector + Install button):
   // catalog from /api/installer/strata/models, selected model, download state.
-  interface StrataModel { name: string; family: string; model: string; size: string; bits: string; nvidia?: boolean; service: boolean; local?: { on_disk: boolean; bytes_gb: number; verified: boolean } }
+  interface StrataModel { name: string; family: string; model: string; kind?: string; size: string; bits: string; nvidia?: boolean; service: boolean; local?: { on_disk: boolean; bytes_gb: number; verified: boolean } }
   const [strataModels, setStrataModels] = useState<StrataModel[]>([]);
   const [strataModel, setStrataModel] = useState('');
   const [strataDownloading, setStrataDownloading] = useState(false);
@@ -533,8 +569,8 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
       .catch(() => {});
   }, []);
   // Model downloaders (vLLM + LM Studio)
-  const [vllmModels, setVllmModels] = useState<{ slug: string; name: string; size: string; vram?: number | null; family?: string; downloaded?: boolean; download_pct?: number }[]>([]);
-  const [lmstudioModels, setLmstudioModels] = useState<{ slug: string; name: string; size: string; vram?: number | null; family?: string; downloaded?: boolean; download_pct?: number }[]>([]);
+  const [vllmModels, setVllmModels] = useState<{ slug: string; name: string; size: string; vram?: number | null; family?: string; kind?: string; downloaded?: boolean; download_pct?: number }[]>([]);
+  const [lmstudioModels, setLmstudioModels] = useState<{ slug: string; name: string; size: string; vram?: number | null; family?: string; kind?: string; downloaded?: boolean; download_pct?: number }[]>([]);
   const [paitonModels, setPaitonModels] = useState<{ slug: string; name: string; bits: string; size: string; family?: string; kind?: string; note?: string; managed?: boolean; downloaded?: boolean; download_pct?: number }[]>([]);
   const [vllmModel, setVllmModel] = useState('');
   const [lmstudioModel, setLmstudioModel] = useState('');
@@ -1727,7 +1763,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
               <label className="text-xs font-medium text-muted-foreground">{t('inst.vllmModelLabel')}</label>
               <div className="flex items-center gap-2 flex-wrap">
                 <ModelPicker
-                  entries={vllmModels.map((m) => ({ key: m.slug, name: m.name, family: m.family, meta: m.size, downloaded: m.downloaded, pct: m.download_pct }))}
+                  entries={vllmModels.map((m) => ({ key: m.slug, name: m.name, family: m.family, tag: m.kind, meta: m.size, downloaded: m.downloaded, pct: m.download_pct }))}
                   value={vllmModel}
                   onChange={setVllmModel}
                   width="w-[380px] max-w-full"
@@ -1897,13 +1933,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                   value={paitonModel}
                   onChange={setPaitonModel}
                   width="w-[380px] max-w-full"
-                  chips={[
-                    { key: 'all', label: 'All', match: () => true },
-                    { key: 'llm', label: 'LLM', match: (m) => m.tag === 'llm' },
-                    { key: 'image', label: 'Image', match: (m) => m.tag === 'image' },
-                    { key: 'video', label: 'Video', match: (m) => m.tag === 'video' },
-                    { key: 'other', label: 'Other', match: (m) => !['llm', 'image', 'video'].includes(m.tag ?? '') },
-                  ]}
+                  chips={useChips(t, ['llm', 'video', 'photo', 'audio', '3d'])}
                 />
                 {paitonModels.find((m) => m.slug === paitonModel)?.downloaded ? (
                   <Button
@@ -2085,13 +2115,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                   value={radianceModel}
                   onChange={setRadianceModel}
                   disabled={radianceModels.length === 0}
-                  chips={[
-                    { key: 'all', label: 'All', match: () => true },
-                    { key: 'llm', label: 'LLM', match: (m) => m.tag === 'llm' },
-                    { key: 'image', label: 'Image', match: (m) => m.tag === 'image' },
-                    { key: 'video', label: 'Video', match: (m) => m.tag === 'video' },
-                    { key: 'other', label: 'Other', match: (m) => !['llm', 'image', 'video'].includes(m.tag ?? '') },
-                  ]}
+                  chips={useChips(t, ['llm', 'video', 'photo', 'audio'])}
                 />
                 {radianceModels.find((m) => m.name === radianceModel)?.downloaded ? (
                   <Button
@@ -2179,7 +2203,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                 <label className="text-xs font-medium text-muted-foreground">{t('inst.lmsModelLabel')}</label>
                 <div className="flex items-center gap-2 flex-wrap">
                   <ModelPicker
-                    entries={lmstudioModels.map((m) => ({ key: m.slug, name: m.name, family: m.family, meta: m.size, downloaded: m.downloaded, pct: m.download_pct }))}
+                    entries={lmstudioModels.map((m) => ({ key: m.slug, name: m.name, family: m.family, tag: m.kind, meta: m.size, downloaded: m.downloaded, pct: m.download_pct }))}
                     value={lmstudioModel}
                     onChange={setLmstudioModel}
                     width="w-[380px] max-w-full"
@@ -2454,6 +2478,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                   entries={strataModels.map((m) => ({
                     key: m.name,
                     name: m.name,
+                    tag: m.kind,
                     family: STRATA_FAMILY_LABELS[m.family] || m.family,
                     meta: `${m.bits} · ${m.size}${m.nvidia ? ' · NVIDIA only' : ''}${m.service ? ` · ${t('inst.strataHasService')}` : ''}${m.local?.on_disk ? ` · ${m.local.bytes_gb} GB on disk` : ''}`,
                     downloaded: !!m.local?.on_disk,

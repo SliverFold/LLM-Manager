@@ -1839,14 +1839,6 @@ RADIANCE_MODELS = {
         'kind': 'video',
         'family': 'LTX-2.5',
     },
-    'Inkling 2 Mini': {
-        'repo': 'StillDeadcode/inkling2-mini',
-        'file': 'inkling2-mini.rad',
-        'size': '17.6 GiB',
-        'tp': 1,
-        'kind': 'llm',
-        'family': 'Inkling 2',
-    },
     'Qwen3.8-27B IQ2R (IQR-V4)': {
         'repo': 'StillDeadcode/qwen3.8-27b-iqr-v4',
         'file': 'qwen3.8-27b-iq2r-v4.rad',

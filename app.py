@@ -7300,6 +7300,7 @@ def strata_models():
         key = make_service_key('strata', name)
         models.append({
             'name': name,
+            'kind': 'llm',
             'family': cfg['family'],
             'model': cfg['model'],
             'size': cfg.get('size', ''),
@@ -7456,6 +7457,12 @@ def paiton_models():
         {'slug': 'qwen38-mxfp4', 'name': 'Qwen3.8 27B (MXFP4)', 'bits': 'MXFP4 (4-bit)', 'size': '~19 GB',
          'repo': 'amd/Qwen3.8-27B-Quark-AWQ-MXFP4', 'kind': 'llm', 'family': 'Qwen3.8 27B',
          'managed': True, 'note': 'current 27B release (DFlash2)'},
+        {'slug': 'qwen38-mxfp4-dflash2', 'name': 'Qwen3.8 27B (MXFP4 + DFlash2)', 'bits': 'MXFP4 + DFlash2 draft (accel.)', 'size': '~25 GB',
+         'repo': 'EliovpAI/Qwen3.8-27B-Quark-AWQ-MXFP4-DFlash2-Paiton-RDNA4', 'kind': 'llm', 'family': 'Qwen3.8 27B',
+         'managed': False, 'note': 'DFlash2 spec-decode package (run-mxfp4.sh) · ~75 GB disk w/ container'},
+        {'slug': 'qwen38-w3rot', 'name': 'Qwen3.8 27B (3-bit W3Rot)', 'bits': '3-bit INT3 (quantized)', 'size': '~33 GB',
+         'repo': 'EliovpAI/Qwen3.8-27B-W3Rot-INT3-Paiton-RDNA4', 'kind': 'llm', 'family': 'Qwen3.8 27B',
+         'managed': False, 'note': 'fastest DFlash2 path (run-3bit.sh) · up to 262K ctx'},
         {'slug': 'gpt-oss-20b', 'name': 'GPT-OSS 20B', 'bits': 'MXFP4 (4-bit)', 'size': '~44 GB',
          'repo': 'EliovpAI/GPT-OSS-20B-MXFP4-Paiton-RDNA4', 'kind': 'llm', 'family': 'GPT-OSS',
          'managed': True, 'note': 'OpenAI 20B MoE'},
@@ -7471,25 +7478,40 @@ def paiton_models():
         {'slug': 'qwen38-neo-coder', 'name': 'Qwen3.8 NEO CODER MAX', 'bits': 'Q4_K_M (4-bit)', 'size': '~25 GB',
          'repo': 'DavidAU/Qwen3.8-27B-TURBO-Fable-Cold-Fusion-735-882-Heretic-Uncensored-NEO-CODER-MAX-MTP-GGUF', 'kind': 'llm', 'family': 'Qwen3.8 NEO',
          'managed': True, 'note': '27B coder + MTP, uncensored'},
+        {'slug': 'inkling-2-mini', 'name': 'Inkling 2 Mini (MXFP4)', 'bits': 'MXFP4 (4-bit)', 'size': '~13 GB',
+         'repo': 'thinkingmachines/Inkling-2-Mini', 'kind': 'llm', 'family': 'Inkling 2',
+         'managed': True, 'note': 'small MoE · self-contained launcher'},
+        {'slug': 'inkling-2-mini-w3', 'name': 'Inkling 2 Mini (3-bit W3)', 'bits': '3-bit W3 (quantized)', 'size': '~10 GB',
+         'repo': 'thinkingmachines/Inkling-2-Mini', 'kind': 'llm', 'family': 'Inkling 2',
+         'managed': True, 'note': '3-bit experts — smaller/faster variant'},
         # ── Repo launchers: from the paiton-vllm-plugin repo (labelled) ──
-        {'slug': 'qwen38-flash-next', 'name': 'Qwen3.8 Flash Next', 'bits': '3-bit W3A8 / 4-bit W4A8', 'size': '116 GB',
+        {'slug': 'qwen38-flash-next', 'name': 'Qwen3.8 Flash Next', 'bits': '3-bit W3A8', 'size': '116 GB',
          'repo': 'EliovpAI/Qwen3.8-Flash-Next-W3A8-Paiton-RDNA4', 'kind': 'llm', 'family': 'Qwen3.8 Flash Next',
          'managed': False, 'note': '180B MoE · 2x R9700 (tp2) · 258 tok/s · repo launcher'},
+        {'slug': 'qwen38-flash-next-w4a8', 'name': 'Qwen3.8 Flash Next (W4A8)', 'bits': '4-bit W4A8 (quantized)', 'size': '~133 GB',
+         'repo': 'EliovpAI/Qwen3.8-Flash-Next-W4A8-Paiton-RDNA4', 'kind': 'llm', 'family': 'Qwen3.8 Flash Next',
+         'managed': False, 'note': '180B MoE · 2x R9700 (tp2) · 4-bit path'},
         {'slug': 'kimi-k31', 'name': 'Kimi K3.1 Pro', 'bits': '1.56 TB', 'size': '1.56 TB',
          'repo': 'moonshotai/Kimi-K3.1-Pro', 'kind': 'llm', 'family': 'Kimi',
          'managed': False, 'note': 'needs 4x MI355X (CDNA4) · community build'},
         {'slug': 'qwen-image-21', 'name': 'Qwen-Image 2.1', 'bits': 'MXFP4 (4-bit)', 'size': '9.3 GB',
          'repo': 'EliovpAI/Qwen_Image-2.1-MXFP4-Paiton-RDNA4', 'kind': 'image', 'family': 'Qwen-Image',
-         'managed': False, 'note': 'text→image + RGBA · Turbo FP8 18.5 GB · repo launcher'},
+         'managed': False, 'note': 'text→image + RGBA · repo launcher'},
+        {'slug': 'qwen-image-21-turbo', 'name': 'Qwen-Image 2.1 (8-Step Turbo)', 'bits': 'Turbo FP8', 'size': '18.5 GB',
+         'repo': 'EliovpAI/Qwen-Image-2.1-Turbo-FP8-NearBF16', 'kind': 'image', 'family': 'Qwen-Image',
+         'managed': False, 'note': '8-step Turbo · 1024px in ~4 s · serve-docker.sh --model turbo'},
         {'slug': 'flux2-klein', 'name': 'FLUX.2-klein 4B', 'bits': 'SDNQ 4-bit', 'size': '5.5 GB',
          'repo': 'black-forest-labs/FLUX.2-klein-4B', 'kind': 'image', 'family': 'FLUX',
          'managed': False, 'note': 'text→image 4B · repo launcher'},
         {'slug': 'minimax-h3-image', 'name': 'MiniMax H3-Image 33B', 'bits': 'FP8', 'size': '48 GB',
          'repo': 'EliovpAI/MiniMax-H3-Image-FP8-Paiton-RDNA4', 'kind': 'image', 'family': 'MiniMax',
          'managed': False, 'note': 'text→image 33B · repo launcher'},
-        {'slug': 'minimax-h3', 'name': 'MiniMax H3', 'bits': 'FP8 / W4A8', 'size': '—',
+        {'slug': 'minimax-h3', 'name': 'MiniMax H3', 'bits': 'FP8 · Turbo4/8', 'size': '—',
          'repo': 'EliovpAI/MiniMax-H3-FP8-Paiton-RDNA4', 'kind': 'video', 'family': 'MiniMax',
-         'managed': False, 'note': 'video + stereo audio · ComfyUI · repo launcher'},
+         'managed': False, 'note': 'video + stereo audio · Turbo4/Turbo8 presets (PAITON_H3_PRESET) · ComfyUI · repo launcher'},
+        {'slug': 'minimax-h3-w4a8', 'name': 'MiniMax H3 (W4A8 native)', 'bits': 'W4A8 (quantized)', 'size': '~51 GB',
+         'repo': 'EliovpAI/MiniMax-H3-W4A8-Paiton-RDNA4', 'kind': 'video', 'family': 'MiniMax',
+         'managed': False, 'note': 'native launch.sh presets · Turbo4 51 GB, +20 GB for Turbo8'},
         {'slug': 'ltx25', 'name': 'LTX-2.5 22B', 'bits': 'FP8', 'size': '~22 GB',
          'repo': 'EliovpAI/LTX-2.5-FP8-Paiton-RDNA4', 'kind': 'video', 'family': 'LTX',
          'managed': False, 'note': 'text/image→video 22B · gated (accept + token)'},
@@ -7514,7 +7536,7 @@ def paiton_models():
 def vllm_models():
     """List the curated vLLM models (safetensors) the user can download."""
     from model_catalog import VLLM_MODELS
-    models = installer.check_model_download_status([dict(m) for m in VLLM_MODELS], kind='vllm')
+    models = installer.check_model_download_status([{'kind': 'llm', **dict(m)} for m in VLLM_MODELS], kind='vllm')
     return jsonify({'success': True, 'models': models})
 
 
@@ -7532,7 +7554,7 @@ def vllm_model():
 def lmstudio_models():
     """List the curated LM Studio models (GGUF) the user can download."""
     from model_catalog import LMSTUDIO_MODELS
-    models = installer.check_model_download_status([dict(m) for m in LMSTUDIO_MODELS], kind='lmstudio')
+    models = installer.check_model_download_status([{'kind': 'llm', **dict(m)} for m in LMSTUDIO_MODELS], kind='lmstudio')
     return jsonify({'success': True, 'models': models})
 
 

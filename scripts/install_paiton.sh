@@ -87,8 +87,20 @@ case "$MODEL" in
     PORT="${PORT:-8000}"
     KIND="serve"
     ;;
+  inkling-2-mini)
+    CONTAINER_NAME="paiton-inkling-2-mini"
+    IMAGE="ghcr.io/eliovp/paiton-vllm-plugin:inkling-2-mini-rdna4-v1.3.0"
+    PORT="${PORT:-8042}"
+    KIND="launcher"
+    ;;
+  inkling-2-mini-w3)
+    CONTAINER_NAME="paiton-inkling-2-mini-w3"
+    IMAGE="ghcr.io/eliovp/paiton-vllm-plugin:inkling-2-mini-w3-rdna4-v1.3.0"
+    PORT="${PORT:-8043}"
+    KIND="launcher"
+    ;;
   *)
-    log "ERROR: unknown model slug '$MODEL' (expected qwen38, qwen38-mxfp4, gpt-oss-20b, minicpm5-2b, ornith-1.5, qwen3-coder-30b, or qwen38-neo-coder)"
+    log "ERROR: unknown model slug '$MODEL' (expected qwen38, qwen38-mxfp4, gpt-oss-20b, minicpm5-2b, ornith-1.5, qwen3-coder-30b, qwen38-neo-coder, inkling-2-mini, or inkling-2-mini-w3)"
     exit 1
     ;;
 esac
@@ -247,6 +259,15 @@ if [ "$KIND" = "qwen38" ] || [ "$KIND" = "qwen38-mxfp4" ]; then
     [ -n "$CONTEXT" ]  && LAUNCH_ARGS+=(--context "$CONTEXT")
     bash "$PAITON_BASE/models/Qwen3.8-MXFP4-DFlash2/run-mxfp4.sh" "${LAUNCH_ARGS[@]}"
   fi
+elif [ "$KIND" = "launcher" ]; then
+  # Inkling 2 Mini: delegate to the repo's own serve-docker.sh — it pins the
+  # right image (PAITON_W3=1 switches to the 3-bit build), mounts its cache,
+  # and downloads the weights (3-bit experts included) on first start.
+  CACHE_DIR="${HOME}/.cache/paiton-$MODEL"
+  mkdir -p "$CACHE_DIR"
+  export PAITON_PORT="$PORT" PAITON_CONTAINER="$CONTAINER_NAME" PAITON_CACHE="$CACHE_DIR"
+  [ "$MODEL" = "inkling-2-mini-w3" ] && export PAITON_W3=1
+  nohup bash "$PAITON_BASE/models/Inkling-2-Mini/serve-docker.sh" >> "/tmp/paiton-$MODEL-start.log" 2>&1 &
 else
   # The other models: a pinned Paiton image that pulls/downloads its own weights
   # on first run. Container port is 8000 (or 8020/8036 for GPT-OSS/MiniCPM5).
