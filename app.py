@@ -684,6 +684,67 @@ def set_service_kv_cache(service_key):
 
     return jsonify({'success': True, 'message': 'KV cache quantization set', 'kv_cache': quant, 'loader_value': KV_QUANT_MAP[loader_key][quant]})
 
+
+def _service_gpu_vendor(service_key):
+    """GPU vendor of a service's card(s): the vendor of its first selected
+    card, else the machine's first card. Gates which perf presets apply."""
+    info = get_gpu_info()
+    wanted = set()
+    for g in (SERVICES.get(service_key, {}).get('default_params') or {}).get('gpus') or []:
+        try:
+            wanted.add(int(g))
+        except (TypeError, ValueError):
+            pass
+    for g in info:
+        if g.get('index') in wanted:
+            return g.get('vendor')
+    return info[0].get('vendor') if info else None
+
+
+@app.route('/api/service/<service_key>/perf-presets')
+def service_perf_presets(service_key):
+    """The perf-preset dropdown list for a service: impact-ordered, with
+    entries tagged for another vendor filtered out (an AMD card never offers
+    FlashInfer). [] means the loader has no perf controls — hide the control.
+    The selection is inert until the next Start (build_service bakes it)."""
+    if service_key not in SERVICES:
+        return jsonify({'success': False, 'message': 'Service not found'}), 404
+    loader = get_loader(SERVICES[service_key].get('loader') or 'vllm')
+    presets = getattr(loader, 'perf_presets', []) if loader else []
+    vendor = _service_gpu_vendor(service_key)
+    visible = [
+        {'id': p['id'], 'label': p.get('label', p['id']), 'note': p.get('note', '')}
+        for p in presets
+        if not p.get('vendors') or vendor in p.get('vendors')
+    ]
+    return jsonify({'success': True, 'vendor': vendor, 'presets': visible,
+                    'current': str((SERVICES[service_key].get('default_params') or {}).get('perf_preset') or 'default')})
+
+
+@app.route('/api/service/<service_key>/perf-preset', methods=['POST'])
+def set_service_perf_preset(service_key):
+    """Pick a service's perf preset (benchmark arm). The id must be in the
+    vendor-applicable catalog; it merges into default_params and the next
+    start's generated script bakes the flags/exports/config-fields in."""
+    if service_key not in SERVICES:
+        return jsonify({'success': False, 'message': 'Service not found'}), 404
+    service = SERVICES[service_key]
+    loader = get_loader(service.get('loader') or 'vllm')
+    presets = getattr(loader, 'perf_presets', []) if loader else []
+    if not presets:
+        return jsonify({'success': False, 'message': 'This loader has no perf presets'}), 400
+    data = request.get_json(silent=True) or {}
+    pid = str(data.get('preset') or '')
+    vendor = _service_gpu_vendor(service_key)
+    allowed = [p['id'] for p in presets if not p.get('vendors') or vendor in p.get('vendors')]
+    if pid not in allowed:
+        return jsonify({'success': False, 'message': f"preset must be one of: {', '.join(allowed)}"}), 400
+    default_params = service.get('default_params', {}) or {}
+    default_params['perf_preset'] = pid
+    SERVICES[service_key]['default_params'] = default_params
+    save_services_config()
+    return jsonify({'success': True, 'message': 'Perf preset set (applied at next start)', 'perf_preset': pid})
+
 # Strata's card settings beyond context + KV: how much of the model lives in RAM
 # instead of on the cards, and the engine's own mode switches. The keys below are
 # exactly what loaders/strata.py::build_service reads; each numeric one is turned
@@ -6709,6 +6770,13 @@ def benchmarks_run():
                         'message': 'no local tokenizer found for this model — GuideLLM needs one to size the synthetic prompts'}), 400
     ts = datetime.now().strftime('%Y%m%d_%H%M%S')
     out_file = str(_bench_dir() / f'{key}_{ts}.json')
+    # Stamp the active perf preset into a sidecar next to the report (attached
+    # by _bench_summary) so A/B benchmark arms stay identifiable across restarts.
+    try:
+        (Path(out_file + '.preset')).write_text(
+            str((service.get('default_params') or {}).get('perf_preset') or 'default'))
+    except OSError:
+        pass
     # Service key in a 0600 file: the job log prints the full command line, so
     # the key itself must never sit in argv. Stale keys from killed jobs are
     # cleaned up each run.
@@ -6776,6 +6844,9 @@ def _bench_summary(f):
     side = f.with_name(f.name + '.suite')
     if side.exists():
         out['suite'] = side.read_text().strip() or None
+    pside = f.with_name(f.name + '.preset')
+    if pside.exists():
+        out['perf_preset'] = pside.read_text().strip() or None
 
     def _num(x):
         try:

@@ -13,6 +13,38 @@ class LlamaCppLoader(Loader):
         {'name': 'gpu_layers', 'label': 'GPU layers (-1 = all)', 'type': 'int', 'default': -1, 'min': -1, 'max': 512},
     ]
 
+    # Perf-preset dropdown catalog, ordered by expected impact (see base.Loader).
+    # Flag vocabulary verified against the installed llama-server --help
+    # (-fa takes on|off|auto; --load-mode replaces the old --mlock/--no-mmap).
+    perf_presets = [
+        {'id': 'default', 'label': 'Engine default',
+         'note': 'No extra flags — llama.cpp auto-picks load mode and attention paths.'},
+        {'id': 'fa-on', 'label': 'Flash Attention on',
+         'args': ['--flash-attn on'],
+         'note': 'Force Flash Attention — the single biggest tok/s toggle on GPU builds.'},
+        {'id': 'fa-off', 'label': 'Flash Attention off',
+         'args': ['--flash-attn off'],
+         'note': 'Force standard attention — the baseline arm when A/B-testing FA.'},
+        {'id': 'fa-ub1024', 'label': 'FA + ubatch 1024', 'vendors': ['amd', 'nvidia'],
+         'args': ['--flash-attn on', '-ub 1024'],
+         'note': 'Flash Attention with a bigger physical batch window (long-context prefill).'},
+        {'id': 'mmq-kernels', 'label': 'Integer GEMM kernels', 'vendors': ['amd', 'nvidia'],
+         'env': {'GGML_CUDA_FORCE_MMQ': '1'},
+         'note': 'Force MMQ (quant-aware integer matmul) instead of cuBLAS/HIP BLAS — often faster on consumer cards.'},
+        {'id': 'blas-kernels', 'label': 'BLAS GEMM kernels', 'vendors': ['amd', 'nvidia'],
+         'env': {'GGML_CUDA_FORCE_CUBLAS': '1'},
+         'note': 'Force cuBLAS/rocBLAS matmul — the other half of the MMQ A/B pair.'},
+        {'id': 'load-mlock', 'label': 'mlock weights',
+         'args': ['--load-mode mlock'],
+         'note': 'Pin weights in RAM (no swap/eviction under memory pressure; slower load).'},
+        {'id': 'cpu-moe', 'label': 'MoE experts → CPU',
+         'args': ['--cpu-moe'],
+         'note': 'All MoE expert weights to CPU RAM — frees big VRAM for KV (MoE models only).'},
+        {'id': 'sycl-icl', 'label': 'SYCL cmd-lists', 'vendors': ['intel'],
+         'env': {'SYCL_PI_LEVEL_ZERO_USE_IMMEDIATE_COMMANDLISTS': '1'},
+         'note': 'oneAPI immediate command lists — lower launch overhead on Intel GPUs.'},
+    ]
+
     def detect(self):
         binary = which('llama-server') or which('llama-server-macos')
         if binary:
@@ -77,6 +109,18 @@ class LlamaCppLoader(Loader):
         # whichever matches its build).
         amd = bool(which('rocm-smi')) or os.path.isdir('/opt/rocm')
         gpu_env = 'HIP_VISIBLE_DEVICES' if amd else 'CUDA_VISIBLE_DEVICES'
+        # Perf preset (card dropdown) — vendor-applicable flags/exports baked
+        # into the llama-server line (native) or -e lines (docker).
+        perf = self.perf_entry(params, 'amd' if amd else 'nvidia')
+        p_env = perf.get('env') or {}
+        p_args = perf.get('args') or []
+        if not isinstance(p_env, dict):
+            p_env = {}
+        if not isinstance(p_args, list):
+            p_args = []
+        perf_exports = ''.join(f'export {k}={v}\n' for k, v in p_env.items())
+        perf_dk = ''.join(f'    -e {k}={v} \\\n' for k, v in p_env.items())
+        perf_flags = ''.join(f' {a}' for a in p_args)
 
         # Native install ships a ~/.local/bin symlink into ~/llama.cpp/install/bin,
         # but CMake installs with a CLEARED runtime path — the binary dies with
@@ -104,13 +148,13 @@ class LlamaCppLoader(Loader):
         if which('llama-server'):
             start = f"""#!/usr/bin/env bash
 set -euo pipefail
-{lib_export}mkdir -p "$(dirname {log_file})"
+{lib_export}{perf_exports}mkdir -p "$(dirname {log_file})"
 {gpu_env}={hip} nohup llama-server \
     -m "{model_path}" \
     --port {port} \
     --host 0.0.0.0 \
     -c {ctx} \
-    --gpu-layers {ngl}{rope_flags} \
+    --gpu-layers {ngl}{rope_flags}{perf_flags} \
 {kv_flags}    > {log_file} 2>&1 &
 echo "llama-server {model_base} starting on port {port} (log: {log_file})"
 """
@@ -130,13 +174,13 @@ mkdir -p "$(dirname {log_file})"
 docker rm -f mgr_{key} 2>/dev/null || true
 docker run -d --name mgr_{key} \\
     --network=host --ipc=host \\
-    {docker_gpu}    -v "{model_path}":/models/model.gguf:ro \\
+    {docker_gpu}    {perf_dk}    -v "{model_path}":/models/model.gguf:ro \\
     {image} llama-server \\
         -m /models/model.gguf \
         --port {port} \
         --host 0.0.0.0 \
         -c {ctx} \
-        --gpu-layers {ngl}{rope_flags} \
+        --gpu-layers {ngl}{rope_flags}{perf_flags} \
 {kv_flags}    > {log_file} 2>&1
 echo "llama-server {model_base} starting on port {port} (log: {log_file})"
 """
@@ -155,7 +199,8 @@ echo "llama-server {key} stopped"
             'log_file': log_file,
             'loader': self.key,
             'generated': True,
-            'default_params': {'gpus': gpus, 'port': port, 'context_length': ctx, 'gpu_layers': ngl, 'kv_cache_type': kv},
+            'default_params': {'gpus': gpus, 'port': port, 'context_length': ctx, 'gpu_layers': ngl, 'kv_cache_type': kv,
+                               'perf_preset': str(params.get('perf_preset') or 'default')},
         }
         return {'service': service, 'start_script': start_path, 'stop_script': stop_path}
 

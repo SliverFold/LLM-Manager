@@ -403,6 +403,32 @@ class Loader:
     requires_model = True
     fixed_port = None   # loader runs on a fixed port (e.g. ollama 11434)
 
+    # Performance presets: ordered, vendor-gated bundles of engine flags that
+    # build_service bakes in at start (card dropdown 'Perf preset'). Ordered by
+    # expected impact for that loader — entry 0 MUST be id 'default' (no extra
+    # flags, the engine's own auto choices). Entry shape:
+    #   {'id', 'label', 'note'?, 'vendors'?: [amd|nvidia|intel],
+    #    'env'?: {K: V} (exports), 'args'?: ['--flag value'...] (CLI args),
+    #    'fields'?: [(config_key, value)] (config-file loaders, e.g. LM Studio)}
+    # The whole list stays visible in the UI (so users can benchmark every
+    # arm on any machine); a selected entry whose 'vendors' excludes the
+    # service's card silently falls back to 'default' at bake time.
+    perf_presets = []
+
+    def perf_entry(self, params, vendor):
+        """The perf preset to bake: matching id (vendor-applicable) or default."""
+        pid = str((params or {}).get('perf_preset') or 'default')
+        for p in self.perf_presets:
+            if p.get('id') == pid:
+                vs = p.get('vendors')
+                if not vs or vendor in vs:
+                    return p
+                break  # known arm, wrong vendor → engine default
+        for p in self.perf_presets:
+            if p.get('id') == 'default':
+                return p
+        return {'id': 'default', 'label': 'Engine default'}
+
     def detect(self):
         """-> {'installed': bool, 'version': str|None, 'detail': str|None}"""
         raise NotImplementedError

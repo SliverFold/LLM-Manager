@@ -23,6 +23,20 @@ class LMStudioLoader(Loader):
     # (POST /api/service/<key>/kv-cache), not at service creation.
     param_schema = []
 
+    # Perf-preset dropdown catalog (see base.Loader). LM Studio's engine reads
+    # load fields from the per-model user-concrete-model-default-config file —
+    # the same mechanism the KV cache control uses — so presets write fields.
+    perf_presets = [
+        {'id': 'default', 'label': 'Engine default',
+         'note': "LM Studio's own defaults per model (ROCm builds load with Flash Attention off — try fa-on)."},
+        {'id': 'fa-on', 'label': 'Flash Attention on',
+         'fields': [('llm.load.llama.flashAttention', True)],
+         'note': 'Flash Attention forced on — on ROCm the engine default is OFF (open bug), so often free tok/s.'},
+        {'id': 'fa-off', 'label': 'Flash Attention off',
+         'fields': [('llm.load.llama.flashAttention', False)],
+         'note': 'Flash Attention forced off — the baseline arm for A/B benchmarking.'},
+    ]
+
     def detect(self):
         binary = which('lms')
         if binary:
@@ -233,6 +247,53 @@ class LMStudioLoader(Loader):
             # Don't block service creation if the config write fails
             pass
 
+    # Load-config keys the perf presets manage. They are stripped when a
+    # preset sets no field (back to 'default') so the engine default returns.
+    PERF_MANAGED_KEYS = ('llm.load.llama.flashAttention',)
+
+    def _write_perf_fields(self, model, preset):
+        """Write the perf preset's load fields into the same per-model config
+        file the KV cache control uses (path rules: _write_kv_cache_config).
+        Runs AFTER the KV writer, so an explicit FA benchmark arm wins over
+        the KV writer's auto-enable of flash attention for quantized KV."""
+        if not model:
+            return
+        try:
+            fields_to_set = preset.get('fields') or []
+            if not isinstance(fields_to_set, list):
+                fields_to_set = []
+            config_dir = os.path.expanduser('~/.lmstudio/.internal/user-concrete-model-default-config')
+            parts = model.strip().split('/')
+            if len(parts) < 2:
+                return  # bare model key, no repo — can't derive the config path
+            config_path = os.path.join(config_dir, *parts[:-1], parts[-1] + '.json')
+            if not os.path.exists(config_path):
+                if not fields_to_set:
+                    return  # nothing to reset and nothing to write
+                os.makedirs(os.path.dirname(config_path), exist_ok=True)
+                config = {}
+            else:
+                try:
+                    with open(config_path) as f:
+                        config = json.load(f)
+                except (ValueError, OSError):
+                    config = {}
+            config.setdefault('preset', '')
+            config.setdefault('operation', {'fields': []})
+            load_cfg = config.setdefault('load', {'fields': []})
+            fields = load_cfg.setdefault('fields', [])
+            managed = set(self.PERF_MANAGED_KEYS) | {k for k, _ in fields_to_set if isinstance(k, str)}
+            fields[:] = [f for f in fields if not (
+                isinstance(f, dict) and f.get('key') in managed
+            )]
+            for key, val in fields_to_set:
+                fields.append({'key': key, 'value': val})
+            with open(config_path, 'w') as f:
+                json.dump(config, f, indent=2)
+        except Exception:
+            # Don't block service creation if the config write fails
+            pass
+
     def build_service(self, key, model, params):
         port = self.fixed_port
         log_file = expand(f'~/logs/lmstudio.log')
@@ -245,6 +306,10 @@ class LMStudioLoader(Loader):
         ident_flag = f' --identifier "{identifier}"' if identifier else ''
         # Write the KV cache quantization config (if not auto)
         self._write_kv_cache_config(model, kv_cache_quant)
+        # Perf preset → engine load fields (FA arms; applied after the KV
+        # writer so the explicit arm wins — see _write_perf_fields).
+        perf = self.perf_entry(params, 'amd' if which('rocm-smi') else 'nvidia')
+        self._write_perf_fields(model, perf)
         # If a model is specified, load it after the server starts.
         # -y: non-interactive (auto-approve; avoids a prompt when the key
         # matches multiple variants).
@@ -366,7 +431,8 @@ fi
 echo "LM Studio stopped (server + daemon + backend)"
 """
         start_path, stop_path = write_scripts(start, stop, key)
-        load_params = {'gpus': params.get('gpus') or [], 'port': port, 'context_length': ctx, 'kv_cache_quant': kv_cache_quant}
+        load_params = {'gpus': params.get('gpus') or [], 'port': port, 'context_length': ctx, 'kv_cache_quant': kv_cache_quant,
+                       'perf_preset': str(params.get('perf_preset') or 'default')}
         if params.get('lmstudio_gpu_strategy'):
             load_params['lmstudio_gpu_strategy'] = params.get('lmstudio_gpu_strategy')
         if params.get('lmstudio_gpu_priority'):

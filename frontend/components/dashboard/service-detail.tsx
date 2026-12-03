@@ -71,6 +71,7 @@ interface BenchRun {
   file: string;
   ts: string;
   suite: string | null;
+  perf_preset?: string | null;
   model: string | null;
   levels: BenchLevel[];
   headlines: { output_tps: number | null; ttft_ms: number | null };
@@ -258,6 +259,38 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [serviceKey]);
+
+  // Perf preset (benchmark arms): the dropdown lists the loader's catalog —
+  // impact-ordered, vendor-filtered server-side. Selection is inert until
+  // the next Start (the generated launch script bakes flags/exports/config
+  // fields in), so the note under the control says 'applied on next start'.
+  const [perfPresets, setPerfPresets] = useState<{ id: string; label: string; note: string }[]>([]);
+  const [perfValue, setPerfValue] = useState('default');
+  const [perfSaving, setPerfSaving] = useState(false);
+  const [perfLoaded, setPerfLoaded] = useState(false);
+  useEffect(() => {
+    if (service.loader === 'radiance' || service.loader === 'strata') { setPerfLoaded(true); return; }
+    let live = true;
+    fetch(getApiUrl(`/api/service/${serviceKey}/perf-presets`))
+      .then((r) => r.json())
+      .then((d) => { if (live && d?.success) { setPerfPresets(d.presets || []); setPerfValue(d.current || 'default'); setPerfLoaded(true); } })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [serviceKey, service.loader]);
+  async function handlePerfPreset(id: string) {
+    setPerfSaving(true);
+    try {
+      const res = await fetch(getApiUrl(`/api/service/${serviceKey}/perf-preset`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ preset: id }),
+      });
+      const d = await res.json();
+      if (d?.success) setPerfValue(id);
+      else toast.error(d?.message || t('sd.perfSetFailed'));
+    } catch { toast.error(t('sd.perfSetFailed')); }
+    finally { setPerfSaving(false); }
+  }
   // Strata's Memory & CPU settings. These decide where the model lives: experts
   // pinned in RAM (fast) or read from the file when the RAM budget is too small
   // (slower, same answers), how much of the KV cache stays in VRAM, how much
@@ -941,6 +974,28 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     </div>
   ) : null;
 
+  const perfSupported = perfLoaded && perfPresets.length > 1;
+  const perfStrip = perfSupported ? (
+    <div className="space-y-1 pb-1">
+      <label className="text-sm font-medium">{t('sd.perfPreset')}</label>
+      <select
+        value={perfValue}
+        disabled={perfSaving}
+        onChange={(e) => handlePerfPreset(e.target.value)}
+        className="flex h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-2 py-1 text-sm"
+      >
+        {perfPresets.map((p) => (
+          <option key={p.id} value={p.id} className="bg-background">{p.label}</option>
+        ))}
+      </select>
+      <p className="text-xs text-muted-foreground">
+        {perfPresets.find((p) => p.id === perfValue)?.note
+          ? `${perfPresets.find((p) => p.id === perfValue)!.note} — ` : ''}
+        {t('sd.perfNote')}
+      </p>
+    </div>
+  ) : null;
+
   // 'This machine' readout — the backend's measured hardware profile plus the
   // card(s) THIS service sits on. It sets nothing; it is the measurement the
   // %VRAM / Memory / KV / Context controls above it are read against. Rendered
@@ -1262,6 +1317,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   hover pop-out. KV strip, context slider — 'This machine' is the
                   footer at the bottom of the card. */}
               {kvStrip}
+              {perfStrip}
               {/* Context Window: the four notes that used to print under the
                   slider (range, Hermes 60K floor, the max that fits the current
                   %VRAM budget, RoPE support) now live in a hover pop-out on the
@@ -1531,6 +1587,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   because the quantization chosen here sets how much context
                   actually fits (the same coupling the two sliders share). */}
               {kvStrip}
+              {perfStrip}
               {/* Max model length slider (vLLM / Paiton) */}
               <div className="space-y-1 pt-0.5">
                 <div className="flex items-center justify-between">
@@ -1739,7 +1796,12 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   <div key={r.file} className="space-y-1.5 rounded-md border p-2 text-xs">
                     <div className="flex justify-between gap-2">
                       <span className="font-mono text-muted-foreground">{r.ts}</span>
-                      <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase">{r.suite || '—'}</span>
+                      <span className="flex items-center gap-1">
+                        {r.perf_preset && r.perf_preset !== 'default' && (
+                          <span className="rounded bg-muted px-1.5 py-0.5 text-[10px]">{r.perf_preset}</span>
+                        )}
+                        <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase">{r.suite || '—'}</span>
+                      </span>
                     </div>
                     {wps != null ? (
                       <div className="text-[13px] leading-snug">

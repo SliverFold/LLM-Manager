@@ -183,6 +183,45 @@ class VllmLoader(Loader):
         {'name': 'image', 'label': 'Docker image (if no vllm binary)', 'type': 'select', 'default': '', 'options': []},
     ]
 
+    # Perf-preset dropdown catalog, ordered by expected impact (see base.Loader).
+    perf_presets = [
+        {'id': 'default', 'label': 'Engine default',
+         'note': 'No extra flags — vLLM auto-picks the attention backend and graph mode.'},
+        {'id': 'triton-attn', 'label': 'Triton attention', 'vendors': ['amd', 'nvidia', 'intel'],
+         'args': ['--attention-backend TRITON_ATTN'],
+         'note': 'Triton paged attention; autotuned, often faster decode than ROCM_ATTN on RDNA4.'},
+        {'id': 'rocm-attn', 'label': 'ROCm custom attn', 'vendors': ['amd'],
+         'args': ['--attention-backend ROCM_ATTN'],
+         'note': "vLLM's custom HIP paged attention (the Radeon default; A/B arm against Triton)."},
+        {'id': 'aiter', 'label': 'AITER kernels (exp)', 'vendors': ['amd'],
+         'env': {'VLLM_ROCM_USE_AITER': '1'},
+         'note': "AMD's kernel library switch — tuned for MI300/MI350, experimental on Radeon: benchmark before keeping."},
+        {'id': 'flashinfer', 'label': 'FlashInfer + autotune', 'vendors': ['nvidia'],
+         'args': ['--attention-backend FLASHINFER', '--enable-flashinfer-autotune'],
+         'note': 'FlashInfer kernels with runtime autotuning — usually the fastest attention on modern CUDA.'},
+        {'id': 'flash-attn', 'label': 'FlashAttention', 'vendors': ['nvidia'],
+         'args': ['--attention-backend FLASH_ATTN'],
+         'note': "vLLM's built-in FlashAttention backend (FA2/FA3 auto-selected)."},
+        {'id': 'graphs-full', 'label': 'Graphs: FULL',
+         'args': ["--compilation-config '{\"cudagraph_mode\": \"FULL\"}'"],
+         'note': 'Full CUDA/HIP graphs for decode — lower per-token overhead, more startup time + VRAM.'},
+        {'id': 'graphs-none', 'label': 'Graphs: NONE',
+         'args': ["--compilation-config '{\"cudagraph_mode\": \"NONE\"}'"],
+         'note': 'No graphs — fastest startup, more free VRAM, slower decode; clean baseline arm.'},
+        {'id': 'prefill-fast', 'label': 'Prefill-fast batching',
+         'args': ['--max-num-batched-tokens 16384'],
+         'note': 'Big prefill chunks — much faster TTFT on long prompts, can stutter concurrent decode.'},
+        {'id': 'decode-smooth', 'label': 'Decode-smooth batching',
+         'args': ['--max-num-batched-tokens 2048'],
+         'note': 'Small prefill chunks — decode stays smooth while long prompts are ingested.'},
+        {'id': 'prefix-off', 'label': 'Prefix cache off',
+         'args': ['--no-enable-prefix-caching'],
+         'note': 'Disable prefix caching — measures its overhead vs your reuse hit rate.'},
+        {'id': 'async-sched', 'label': 'Async scheduling',
+         'args': ['--async-scheduling'],
+         'note': 'Overlap scheduler work with the GPU step — small steady decode gain on busy services.'},
+    ]
+
     def detect(self):
         binary = which('vllm')
         images = self._docker_images()
@@ -222,6 +261,18 @@ class VllmLoader(Loader):
             vendor = 'amd' if _is_amd_system() else 'nvidia'
         amd = vendor == 'amd'
         multi_gpu = len(gpus) > 1
+        # Perf preset (card dropdown) — vendor-applicable bundle of engine
+        # flags/exports baked into the serve line + environment prefix.
+        perf = self.perf_entry(params, vendor)
+        p_env = perf.get('env') or {}
+        p_args = perf.get('args') or []
+        if not isinstance(p_env, dict):
+            p_env = {}
+        if not isinstance(p_args, list):
+            p_args = []
+        perf_env = ''.join(f'{k}={v} ' for k, v in p_env.items())
+        perf_dk = ''.join(f'    -e {k}={v} \\\n' for k, v in p_env.items())
+        perf_args = ''.join(f' \\\n    {a}' for a in p_args)
 
         log_file = expand(f'~/logs/vllm_{key}.log')
         os.makedirs(os.path.dirname(log_file), exist_ok=True)
@@ -265,7 +316,7 @@ class VllmLoader(Loader):
             f'    --host 0.0.0.0 \\\n'
             f'    --gpu-memory-utilization {gmu} \\\n'
             f'    --max-model-len {mml} \\\n'
-            f'    --dtype {dtype}{kv_args}{mns_args}{tool_args}{rope_args}'
+            f'    --dtype {dtype}{kv_args}{mns_args}{tool_args}{rope_args}{perf_args}'
         )
 
         if which('vllm'):
@@ -276,7 +327,7 @@ class VllmLoader(Loader):
             start = f"""#!/usr/bin/env bash
 set -euo pipefail
 mkdir -p "$(dirname {log_file})"
-{amd_multi_env}{env_prefix}={devices} nohup vllm serve "{model}" \\
+{amd_multi_env}{perf_env}{env_prefix}={devices} nohup vllm serve "{model}" \\
     {serve_flags} \\
     > {log_file} 2>&1 &
 echo "vllm {model} starting on port {port} (log: {log_file})"
@@ -311,7 +362,7 @@ mkdir -p "$(dirname {log_file})"
 docker rm -f mgr_{key} 2>/dev/null || true
 docker run -d --name mgr_{key} \\
     --network=host --ipc=host \\
-    {gpu_flags}    {env_lines}    -e VLLM_NO_USAGE_STATS=1 \\
+    {gpu_flags}    {env_lines}    {perf_dk}    -e VLLM_NO_USAGE_STATS=1 \\
     -v {expand('~/.cache/huggingface')}/:/root/.cache/huggingface \\
 {model_mount}    {image} vllm serve "{model}" \\
         {serve_flags} \\
@@ -338,6 +389,7 @@ echo "vllm {key} stopped"
                 'gpu_memory_utilization': gmu, 'max_model_len': mml, 'dtype': dtype,
                 'kv_cache': kv_cache, 'vendor': vendor,
                 **({'max_num_seqs': max_num_seqs} if max_num_seqs > 0 else {}),
+                'perf_preset': str(params.get('perf_preset') or 'default'),
             },
         }
         return {'service': service, 'start_script': start_path, 'stop_script': stop_path}
