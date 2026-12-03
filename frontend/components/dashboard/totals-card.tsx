@@ -183,11 +183,14 @@ export function TotalsCard() {
   const rate = parseFloat(costPerKwh);
   const hasRate = !isNaN(rate) && rate > 0;
   const cost = hasRate ? ((data.watt_hours ?? 0) / 1000) * rate : null;
-  // Total cost spread over the whole install span (days x 24h) — the
-  // "avg per hour" next to the energy line. One-day floor, same as the
-  // backend averages: the first hours after a fresh install/reset must not
-  // divide by ~0 (the readout vanished the moment the span hit 0.0).
-  const hoursEff = Math.max((data.days ?? 0) * 24, 1);
+  // Avg cost per HOUR IN USE (work-gated: requests in flight or tokens
+  // completing), not the whole install span — idle nights and idle-running
+  // models must not dilute the $/h figure. Falls back to the install span
+  // (days x 24) if the backend predates active_seconds. One-hour floor:
+  // fresh installs must not divide by ~0.
+  const hoursEff = data.active_seconds != null
+    ? Math.max(data.active_seconds / 3600, 1)
+    : Math.max((data.days ?? 0) * 24, 1);
   const avgCostPerHour = cost !== null ? cost / hoursEff : null;
   // Cloud comparison: what this period's actual usage would cost at the
   // selected cloud list prices (USD). The "x local" ratio only makes sense
@@ -573,9 +576,13 @@ export function TotalsCard() {
                 // the same one-hour floor as the live ledger — a 20-minute
                 // period must not divide by 0.33 h and read 3x the rate.
                 const aCost = hasRate ? ((a.wh ?? 0) / 1000) * rate : null;
-                const spanH = a.start && a.end
-                  ? Math.max((new Date(a.end).getTime() - new Date(a.start).getTime()) / 3.6e6, 1)
+                // Avg cost per hour IN USE when the archive recorded one
+                // (a.aw = work-gated seconds), else the period's wall span.
+                const wallH = a.start && a.end
+                  ? (new Date(a.end).getTime() - new Date(a.start).getTime()) / 3.6e6
                   : 0;
+                const aWorkH = (a.aw ?? 0) / 3600;
+                const spanH = aWorkH > 0 ? Math.max(aWorkH, 1) : Math.max(wallH, 1);
                 const aAvg = aCost !== null && spanH > 0 ? aCost / spanH : null;
                 return (
                 <div
