@@ -169,17 +169,23 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
 
   const fmt = (v: number) => v.toFixed(1);
 
-  // Detail chips: every score of the newest runs, so the sub-scores of the
-  // Tools/LiveBench suites stay visible.
-  const chips = useMemo(() => {
-    const out: { key: string; ts: string; kind: 'brains' | 'tools' | 'livebench'; scores: IntelScore[] }[] = [];
-    for (const m of models) {
-      if (m.brains) out.push({ key: m.key, ts: m.brains.ts, kind: 'brains', scores: m.brains.scores });
-      if (m.tools) out.push({ key: m.key, ts: m.tools.ts, kind: 'tools', scores: m.tools.scores });
-      if (m.livebench) out.push({ key: m.key, ts: m.livebench.ts, kind: 'livebench', scores: m.livebench.scores });
-    }
-    return out;
-  }, [models]);
+  // Score breakdown of a model: its runs grouped by suite type (Brains,
+  // LiveBench, Tools — alphabetical), newest run per suite.
+  type RunKind = 'brains' | 'livebench' | 'tools';
+  const KIND_ORDER: RunKind[] = ['brains', 'livebench', 'tools'];
+  const KIND_LABEL: Record<RunKind, string> = {
+    brains: 'bc.kindBrains', livebench: 'bc.kindLiveBench', tools: 'bc.kindTools',
+  };
+  const groupsFor = (m: IntelModel) =>
+    KIND_ORDER.filter((k) => m[k]).map((k) => ({
+      kind: k, label: t(KIND_LABEL[k]), ts: m[k]!.ts, scores: m[k]!.scores,
+    }));
+  const modelGroups = useMemo(
+    () => models.map((m) => ({ key: m.key, name: localName(m), groups: groupsFor(m) }))
+                 .filter((g) => g.groups.length),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [models],
+  );
 
   const tipFor = (label: string) =>
     ({
@@ -231,16 +237,11 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
   }, [ref, metric]);
 
   const cmpRow = rows.find((r) => r.id === cmpId) ?? null;
-  // Score breakdown of the compared model (local runs carry full sub-scores).
-  const cmpDetail = useMemo(() => {
-    if (!cmpRow || cmpRow.kind !== 'local') return null;
-    const key = cmpRow.id.slice(4);
-    const m = models.find((x) => x.key === key);
-    if (!m) return null;
-    if (isPerf) return m.perf ? { ts: m.perf.ts, scores: [] as IntelScore[] } : null;
-    const run = isTools ? m.tools : metric === 'LiveBench' ? m.livebench : m.brains;
-    return run ? { ts: run.ts, scores: run.scores } : null;
-  }, [cmpRow, models, metric, isTools, isPerf]);
+  // Full breakdown for a local comparison: every suite it has run, grouped
+  // by type exactly like the current-results section below.
+  const cmpModel = cmpRow && cmpRow.kind === 'local'
+    ? models.find((x) => x.key === cmpRow.id.slice(4)) ?? null
+    : null;
 
   // Full model/file names on the x-axis — rotated, colored by company.
   const renderTick = (p: any) => {
@@ -360,32 +361,55 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
             </optgroup>
           ))}
         </select>
-        {cmpRow ? (
-          <span style={{ color: cmpRow.color }} className="font-semibold">
-            {cmpRow.name} · {fmt(cmpRow.value)}{isPerf ? ' tok/s' : ' / 100'}
-            {cmpRow.kind === 'cloud' ? ` · ${t('bc.cloudRef')}` : ''}
-          </span>
-        ) : null}
       </div>
-      {cmpRow?.kind === 'cloud' && cmpRow.source ? (
-        <div className="text-[10px] text-muted-foreground">{cmpRow.source}</div>
-      ) : null}
-      {cmpDetail ? (
-        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px]">
-          <span className="text-muted-foreground" style={{ color: cmpRow?.color }}>{t('bc.cmpScores')}</span>
-          {cmpDetail.scores.map((s) => scoreChip(s, 'cmp'))}
-          {!cmpDetail.scores.length && cmpRow ? <span className="font-mono">{fmt(cmpRow.value)}{isPerf ? ' tok/s' : ''}</span> : null}
-          <span className="text-muted-foreground/70">{cmpDetail.ts}</span>
+      {cmpRow ? (
+        <div className="mt-1 rounded-md border border-border/60 bg-card/40 px-2 py-1.5">
+          <div className="font-semibold text-[11px]" style={{ color: cmpRow.color }}
+               title={cmpModel ? cmpRow.id.slice(4) : cmpRow.name}>
+            {cmpRow.name}
+          </div>
+          {cmpRow.kind === 'cloud' ? (
+            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px]">
+              <span className="text-muted-foreground">{metricLabel}</span>
+              <span className="font-mono">{fmt(cmpRow.value)}{isPerf ? ' tok/s' : ' / 100'}</span>
+              <span className="text-muted-foreground">· {t('bc.cloudRef')}</span>
+            </div>
+          ) : null}
+          {isPerf && cmpModel?.perf ? (
+            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+              <span className="text-muted-foreground font-sans">GuideLLM</span>
+              <span>{fmt(cmpModel.perf.output_tps ?? 0)} tok/s</span>
+              {cmpModel.perf.ttft_ms != null ? <span className="text-muted-foreground">TTFT {Number(cmpModel.perf.ttft_ms).toFixed(0)} ms</span> : null}
+              <span className="text-muted-foreground/70">{cmpModel.perf.ts}</span>
+            </div>
+          ) : null}
+          {cmpModel ? groupsFor(cmpModel).map((g) => (
+            <div key={g.kind} className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px]">
+              <span className="text-muted-foreground">{g.label}</span>
+              {g.scores.map((s) => scoreChip(s, `cmp-${g.kind}`))}
+              <span className="text-muted-foreground/70">{g.ts}</span>
+            </div>
+          )) : null}
+          {cmpRow.kind === 'cloud' && cmpRow.source ? (
+            <div className="mt-0.5 text-[10px] text-muted-foreground">{cmpRow.source}</div>
+          ) : null}
         </div>
       ) : null}
 
-      {chips.length ? (
-        <div className="mt-1 space-y-0.5">
-          {chips.map((c) => (
-            <div key={`${c.key}-${c.kind}`} className="flex flex-wrap items-center gap-1 text-[10px]">
-              <span className="text-muted-foreground" title={c.key}>{shortLabel(c.key)} · {c.kind}</span>
-              {c.scores.map((s) => scoreChip(s, c.kind))}
-              <span className="text-muted-foreground/70">{c.ts}</span>
+      {modelGroups.length ? (
+        <div className="mt-2 space-y-1.5">
+          {modelGroups.map((g) => (
+            <div key={g.key}>
+              <div className="font-semibold text-[11px]" style={{ color: companyColor(g.name) }} title={g.key}>
+                {g.name}
+              </div>
+              {g.groups.map((gr) => (
+                <div key={gr.kind} className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px]">
+                  <span className="text-muted-foreground">{gr.label}</span>
+                  {gr.scores.map((s) => scoreChip(s, `${g.key}-${gr.kind}`))}
+                  <span className="text-muted-foreground/70">{gr.ts}</span>
+                </div>
+              ))}
             </div>
           ))}
         </div>
