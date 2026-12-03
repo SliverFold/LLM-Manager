@@ -865,7 +865,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     : loaderKey === 'strata' && q === 'q4_0' ? t('sd.kv4')
     : q;
   const kvStrip = kvQuantSupported ? (
-    <div className="flex items-center gap-2 py-2">
+    <div className="flex items-center gap-2 py-0.5">
       <label className="text-xs font-medium">{t('sd.kvCache')}</label>
       <div
         className="flex gap-1"
@@ -1387,7 +1387,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   loaders have no block here yet; each one needs its own flags
                   reasoned through before the numbers mean anything. */}
               {loaderKey === 'strata' && fitHw && (
-                <div className="space-y-0.5 pt-1.5">
+                <div className="space-y-0.5 pt-0.5">
                   <label className="text-xs font-medium">{t('sd.hwFitLabel')}</label>
                   <p className="text-[11px] leading-snug text-muted-foreground">
                     {fitHw.checked
@@ -1408,7 +1408,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                 </div>
               )}
               {loaderKey === 'strata' && (
-                <div className="space-y-1.5 pt-1.5">
+                <div className="space-y-1.5 pt-0.5">
                   <HoverNote label={t('sd.strataMemoryLabel')} text={t('sd.strataMemoryNote')} />
                   <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
                     {STRATA_NUMBERS.map((f) => (
@@ -1466,7 +1466,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   actually fits (the same coupling the two sliders share). */}
               {kvStrip}
               {/* Max model length slider (vLLM / Paiton) */}
-              <div className="space-y-1 pt-2">
+              <div className="space-y-1 pt-0.5">
                 <div className="flex items-center justify-between">
                   {/* Context Window — same treatment as %VRAM: the "max that
                       fits right now" readout (plus the other tensor-parallel
