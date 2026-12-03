@@ -29,13 +29,28 @@ if [ -z "$UV" ]; then
 fi
 [ -x "$DIR/.venv/bin/python" ] || { log "Creating venv (python 3.12)…"; "$UV" venv "$DIR/.venv" --python 3.12; }
 
-AMD=false
-( lspci 2>/dev/null | grep -qi 'amd' && lspci 2>/dev/null | grep -qi 'vga\|display' ) && AMD=true
+source "$(dirname "${BASH_SOURCE[0]}")/media_vendor.sh"
 BACKEND=()
-if $AMD; then
-  log "AMD GPU detected — using ROCm torch (uv --torch-backend=rocm)."
-  BACKEND=(--torch-backend=rocm)
-fi
+VENDOR="$(detect_gpu_vendor)"
+case "$VENDOR" in
+  amd)
+    log "AMD GPU detected — using ROCm torch (uv --torch-backend=rocm)."
+    BACKEND=(--torch-backend=rocm)
+    ;;
+  nvidia)
+    log "NVIDIA GPU detected — uv picks the CUDA torch build (auto)."
+    ;;
+  intel)
+    log "Intel GPU detected — installing the CPU torch build. InvokeAI's Arc path"
+    log "needs the separate IPEX/oneAPI stack (see InvokeAI docs); Arc GPU"
+    log "acceleration is not configured by this installer yet."
+    BACKEND=(--torch-backend=cpu)
+    ;;
+  *)
+    log "No discrete GPU detected — installing CPU torch."
+    BACKEND=(--torch-backend=cpu)
+    ;;
+esac
 
 log "Installing InvokeAI into the venv (this pulls torch + diffusers, a few GB)…"
 "$UV" pip install --python "$DIR/.venv/bin/python" \

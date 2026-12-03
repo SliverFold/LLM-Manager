@@ -3078,12 +3078,14 @@ COMFY_MODELS = {
 
 MEDIA_BACKENDS = {
     'invokeai': {
+        'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'partial'},
         'name': 'InvokeAI', 'kind': 'image',
         'url': 'https://github.com/invoke-ai/InvokeAI',
         'dir': '~/invokeai', 'port': 9090, 'ui': True,
         'note': 'Node-graph image suite (SDXL, FLUX, LoRAs). Web UI on :9090.',
     },
     'wangp': {
+        'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'no'},
         'name': 'WanGP', 'kind': 'video',
         'url': 'https://github.com/deepbeepmeep/WanGP',
         'dir': '~/WanGP', 'port': 7860, 'ui': True,
@@ -3091,6 +3093,7 @@ MEDIA_BACKENDS = {
                 'low-VRAM GPUs. Web UI on :7860.',
     },
     'fugue': {
+        'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'partial'},
         'name': 'Fugue', 'kind': 'media',
         'url': 'https://github.com/bmaltais/fugue',
         'dir': '~/fugue', 'port': None, 'ui': False,
@@ -3098,6 +3101,7 @@ MEDIA_BACKENDS = {
                 'no web UI port (launch it from its card).',
     },
     'localai': {
+        'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'yes'},
         'name': 'LocalAI', 'kind': 'media',
         'url': 'https://localai.io',
         'dir': '~/localai', 'port': 8081, 'ui': True,
@@ -3105,6 +3109,7 @@ MEDIA_BACKENDS = {
                 'diffusion from its model gallery. Web UI on :8081.',
     },
     'acestep': {
+        'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'partial'},
         'name': 'ACE-Step', 'kind': 'music',
         'url': 'https://github.com/ACE-Music/ACE-Step-1.5',
         'dir': '~/ACE-Step-1.5', 'port': 7865, 'ui': True,
@@ -3112,6 +3117,7 @@ MEDIA_BACKENDS = {
                 'Gradio UI on :7865.',
     },
     'diffrhythm': {
+        'gpus': {'nvidia': 'yes', 'amd': 'partial', 'intel': 'no'},
         'name': 'DiffRhythm', 'kind': 'music',
         'url': 'https://github.com/ASLP-lab/DiffRhythm',
         'dir': '~/DiffRhythm', 'port': None, 'ui': False,
@@ -3119,6 +3125,7 @@ MEDIA_BACKENDS = {
                 'web UI yet (needs system espeak-ng for lyrics).',
     },
     'musicgpt': {
+        'gpus': {'nvidia': 'yes', 'amd': 'partial', 'intel': 'partial'},
         'name': 'MusicGPT', 'kind': 'music',
         'url': 'https://github.com/gabotechs/MusicGPT',
         'dir': '~/musicgpt', 'port': 8642, 'ui': True,
@@ -3388,6 +3395,7 @@ def media_backends_status():
             'slug': slug, 'name': spec['name'], 'kind': spec['kind'],
             'port': spec['port'], 'ui': spec['ui'], 'url': spec['url'],
             'installed': det['installed'], 'note': spec['note'],
+            'gpus': spec.get('gpus', {}),
             'running': _media_backend_running(slug),
             'startable': slug != 'diffrhythm',
             # Downloaded-model list for the card body — only probed when the

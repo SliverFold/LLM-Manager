@@ -635,7 +635,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   const [comfyuiDeleting, setComfyuiDeleting] = useState(false);
   // Media backends: rows from /api/installer/media/backends + per-slug model
   // catalogs + busy flags (one slug at a time per flag, like the comfy group).
-  interface MediaBackendRow { slug: string; name: string; kind: string; url: string; dir: string; port: number | null; ui: boolean; note: string; installed: boolean; version: string | null; running: boolean }
+  interface MediaBackendRow { slug: string; name: string; kind: string; url: string; dir: string; port: number | null; ui: boolean; note: string; installed: boolean; version: string | null; running: boolean; gpus?: Record<string, string> }
   interface MediaModelRow { slug: string; name: string; family?: string; kind: string; size: string; url?: string; note?: string; downloaded?: boolean; managed?: boolean }
   const [mediaBackends, setMediaBackends] = useState<MediaBackendRow[]>([]);
   const [mediaModels, setMediaModels] = useState<Record<string, MediaModelRow[]>>({});
@@ -2977,6 +2977,33 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
               onToggle={() => closeCard(s)}
             >
               <CardDescription>{b.note}</CardDescription>
+
+              {/* Official GPU support per vendor: ✓ supported, ◐ partial
+                  (e.g. CPU-only fallback or untested driver), ✗ unsupported.
+                  Straight from each project's hardware docs (Dec 2026). */}
+              {b.gpus && Object.keys(b.gpus).length > 0 && (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {([['nvidia', 'Nvidia'], ['amd', 'AMD'], ['intel', 'Intel']] as const)
+                    .filter(([k]) => b.gpus![k])
+                    .map(([k, label]) => {
+                      const lvl = b.gpus![k];
+                      return (
+                        <span
+                          key={k}
+                          className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${
+                            lvl === 'yes'
+                              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                              : lvl === 'partial'
+                                ? 'border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                                : 'border-border bg-muted text-muted-foreground'
+                          }`}
+                        >
+                          {label} {lvl === 'yes' ? '✓' : lvl === 'partial' ? '◐' : '✗'}
+                        </span>
+                      );
+                    })}
+                </div>
+              )}
 
               <div className="flex items-center gap-2 flex-wrap">
                 {b.installed ? (

@@ -29,8 +29,32 @@ done
 [ -x "$DIR/.venv/bin/python" ] || { log "Creating venv ($PYBIN)…"; "$PYBIN" -m venv "$DIR/.venv"; }
 "$DIR/.venv/bin/python" -m pip install -q -U pip setuptools wheel
 
-log "Installing requirements (torch included)…"
-"$DIR/.venv/bin/pip" install -r "$DIR/requirements.txt"
+source "$(dirname "${BASH_SOURCE[0]}")/media_vendor.sh"
+VENDOR="$(detect_gpu_vendor)"
+case "$VENDOR" in
+  intel)
+    log "ERROR: DiffRhythm supports NVIDIA only (official CUDA Docker; ROCm is"
+    log "possible but untested by upstream, Intel unsupported)."
+    exit 1
+    ;;
+  amd)
+    ROCM_VER="$(torch_rocm_ver)"
+    log "AMD GPU detected — installing ROCm torch first, then the rest of the"
+    log "requirements without letting pip re-pull CUDA torch builds."
+    "$DIR/.venv/bin/pip" install torch torchvision torchaudio \
+      --index-url "https://download.pytorch.org/whl/rocm${ROCM_VER}"
+    grep -viE '^(torch|torchvision|torchaudio|triton)([=<> ]|$)' "$DIR/requirements.txt" > "$DIR/.reqs-nontorch.txt"
+    "$DIR/.venv/bin/pip" install -r "$DIR/.reqs-nontorch.txt"
+    ;;
+  nvidia)
+    log "NVIDIA GPU detected — requirements.txt pulls the CUDA torch build."
+    "$DIR/.venv/bin/pip" install -r "$DIR/requirements.txt"
+    ;;
+  *)
+    log "No discrete GPU detected — installing requirements as-is (CPU torch)."
+    "$DIR/.venv/bin/pip" install -r "$DIR/requirements.txt"
+    ;;
+esac
 
 command -v espeak-ng >/dev/null 2>&1 || log "NOTE: espeak-ng is not installed — singing lyrics will fail (install it with your package manager)."
 log "Verifying…"

@@ -6921,6 +6921,22 @@ def media_logs():
 # its own command + process tell; all launch detached into ~/logs/<slug>.log
 # with the chosen GPU pinned (HIP for AMD, CUDA for NVIDIA). ---
 
+_GPU_IS_NVIDIA = None
+
+
+def _gpu_is_nvidia():
+    """Cached vendor probe — MusicGPT's --gpu flag is CUDA-only."""
+    global _GPU_IS_NVIDIA
+    if _GPU_IS_NVIDIA is None:
+        import subprocess
+        try:
+            _GPU_IS_NVIDIA = subprocess.run(
+                ['nvidia-smi', '-L'], capture_output=True, timeout=5).returncode == 0
+        except Exception:
+            _GPU_IS_NVIDIA = False
+    return _GPU_IS_NVIDIA
+
+
 def _media_backend_cmd(slug, d, port):
     """(argv, cwd, extra-env) for one media backend, or None if not installed."""
     if slug == 'invokeai':
@@ -6937,7 +6953,12 @@ def _media_backend_cmd(slug, d, port):
         return ([str(d / 'local-ai'), '--address', f'127.0.0.1:{port}'],
                 str(d), {'LOCALAI_MODULES': 'all'})
     if slug == 'musicgpt':
-        return ([str(d / 'musicgpt'), '-p', str(port)], str(d), {})
+        # MusicGPT's inference engine only has a CUDA backend — --gpu is
+        # NVIDIA-only; AMD/Intel runs stay on CPU (ORT-cuda would fail).
+        args = [str(d / 'musicgpt'), '-p', str(port)]
+        if _gpu_is_nvidia():
+            args.append('--gpu')
+        return (args, str(d), {})
     if slug == 'fugue':
         appimg = d / 'fugue'
         if not appimg.exists():
@@ -6945,7 +6966,14 @@ def _media_backend_cmd(slug, d, port):
             if not cands:
                 return None
             appimg = cands[-1]
-        return ([str(appimg)], str(d), {})
+        env = {}
+        # Fugue's generation helper (CUDA/Vulkan tarball) sits next to the
+        # AppImage when the installer fetched one; the app finds it via env.
+        helpers = sorted(d.glob('fugue-helper*')) or sorted(
+            p for p in d.rglob('fugue-helper*') if p.is_file() and p.stat().st_mode & 0o111)
+        if helpers:
+            env['FUGUE_HELPER'] = str(helpers[-1])
+        return ([str(appimg)], str(d), env)
     if slug == 'diffrhythm':
         return (None, None, None)  # no server — scripts only, nothing to start
     return None
@@ -7880,6 +7908,7 @@ def media_backend_list():
         rows.append({'slug': slug, 'name': spec['name'], 'kind': spec['kind'],
                      'url': spec['url'], 'dir': det['dir'], 'port': spec['port'],
                      'ui': spec['ui'], 'note': spec['note'],
+                     'gpus': spec.get('gpus', {}),
                      'installed': det['installed'], 'version': det['version'],
                      'running': installer._port_listening(spec['port'])
                                if spec['port'] else False})

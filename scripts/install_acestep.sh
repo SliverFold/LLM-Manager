@@ -27,20 +27,29 @@ if [ -z "$UV" ]; then
   UV="$HOME/.local/bin/uv"
 fi
 
-AMD=false
-( lspci 2>/dev/null | grep -qi 'amd' && lspci 2>/dev/null | grep -qi 'vga\|display' ) && AMD=true
+source "$(dirname "${BASH_SOURCE[0]}")/media_vendor.sh"
 EXTRA=()
-if $AMD; then
-  ROCM_VER="$(ls -d /opt/rocm-* 2>/dev/null | sed 's/.*rocm-//' | sort -Vr | head -1 | cut -d. -f1-2 || true)"
-  [ -n "$ROCM_VER" ] || ROCM_VER="6.4"
+VENDOR="$(detect_gpu_vendor)"
+if [ "$VENDOR" = amd ]; then
+  ROCM_VER="$(torch_rocm_ver)"
   log "AMD GPU detected — overriding torch with ROCm $ROCM_VER wheels (best effort)."
-  cat > "$DIR/.rocm-overrides.txt" <<EOF
+  cat > "$DIR/.gpu-overrides.txt" <<EOF
 torch==2.8.0+rocm${ROCM_VER}
 torchaudio==2.8.0+rocm${ROCM_VER}
 torchvision==0.23.0+rocm${ROCM_VER}
 EOF
-  EXTRA=(--override "$DIR/.rocm-overrides.txt"
+  EXTRA=(--override "$DIR/.gpu-overrides.txt"
          --extra-index-url "https://download.pytorch.org/whl/rocm${ROCM_VER}")
+elif [ "$VENDOR" = intel ]; then
+  log "Intel GPU detected — overriding torch with XPU wheels (Arc; upstream tests"
+  log "XPU on Arc iGPUs, discrete Arc expected but untested upstream)."
+  cat > "$DIR/.gpu-overrides.txt" <<EOF
+torch==2.8.0+xpu
+torchaudio==2.8.0+xpu
+torchvision==0.23.0+xpu
+EOF
+  EXTRA=(--override "$DIR/.gpu-overrides.txt"
+         --extra-index-url "https://download.pytorch.org/whl/xpu")
 fi
 
 log "uv sync (several GB of wheels)…"

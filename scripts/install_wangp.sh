@@ -30,15 +30,26 @@ done
 [ -x "$DIR/.venv/bin/python" ] || { log "Creating venv ($PYBIN)…"; "$PYBIN" -m venv "$DIR/.venv"; }
 "$DIR/.venv/bin/python" -m pip install -q -U pip setuptools wheel
 
-AMD=false
-( lspci 2>/dev/null | grep -qi 'amd' && lspci 2>/dev/null | grep -qi 'vga\|display' ) && AMD=true
-if $AMD; then
-  ROCM_VER="$(ls -d /opt/rocm-* 2>/dev/null | sed 's/.*rocm-//' | sort -Vr | head -1 | cut -d. -f1-2 || true)"
-  [ -n "$ROCM_VER" ] || ROCM_VER="6.4"
-  log "AMD GPU detected — installing ROCm torch (rocm$ROCM_VER) first…"
-  "$DIR/.venv/bin/pip" install torch torchvision torchaudio \
-    --index-url "https://download.pytorch.org/whl/rocm${ROCM_VER}"
-fi
+source "$(dirname "${BASH_SOURCE[0]}")/media_vendor.sh"
+VENDOR="$(detect_gpu_vendor)"
+case "$VENDOR" in
+  amd)
+    ROCM_VER="$(torch_rocm_ver)"
+    log "AMD GPU detected — installing ROCm torch (rocm$ROCM_VER) first…"
+    "$DIR/.venv/bin/pip" install torch torchvision torchaudio \
+      --index-url "https://download.pytorch.org/whl/rocm${ROCM_VER}"
+    ;;
+  nvidia)
+    log "NVIDIA GPU detected — the default PyPI torch wheels are CUDA builds."
+    ;;
+  intel)
+    log "ERROR: WanGP supports NVIDIA and AMD RDNA2+ only — no Intel/Arc backend."
+    exit 1
+    ;;
+  *)
+    log "No discrete GPU detected — installing CPU torch (video generation will be very slow)."
+    ;;
+esac
 
 log "Installing WanGP dependencies (requirements.txt — several GB)…"
 "$DIR/.venv/bin/pip" install -r "$DIR/requirements.txt"
