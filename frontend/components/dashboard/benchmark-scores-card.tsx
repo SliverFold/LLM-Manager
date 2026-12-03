@@ -36,6 +36,12 @@ interface ScoresData {
 const BRAIN_TASKS = ['IFEval', 'GSM8K', 'MMLU-Pro', 'LiveBench'];
 const TOOLS_METRIC = 'TOOLS';
 
+function axisLabel(s: string): string {
+  // Thin bars pack ~20 columns into the card width; keep tick text short and
+  // let the tooltip carry the full model name.
+  return s.length > 12 ? s.slice(0, 11).trimEnd() + '…' : s;
+}
+
 function shortLabel(key: string): string {
   // Service keys look like 'strata_qwen3_8_flash_next_iq3_s'; keep the
   // front of the name readable at chart width.
@@ -48,7 +54,7 @@ function shortLabel(key: string): string {
 // with an optional published-score reference bar for a cloud model on the
 // same test (config/bench_reference.json on the backend — same idea as the
 // Totals card's cloud price comparison, but for capability).
-export function BenchmarkScoresCard() {
+export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: string }) {
   const { t } = useLang();
   const [data, setData] = useState<ScoresData | null>(null);
   const [metric, setMetric] = useState<string>(() => {
@@ -104,23 +110,32 @@ export function BenchmarkScoresCard() {
   // One row per model that has a score for the selected metric. Local bars
   // first; the selected cloud reference rides along as a muted bar.
   const rows = useMemo(() => {
-    const out: { name: string; value: number; kind: 'local' | 'cloud'; ts?: string; source?: string }[] = [];
+    const out: { name: string; full: string; value: number; kind: 'local' | 'cloud';
+                 id?: string; ts?: string; source?: string; active?: boolean }[] = [];
     for (const m of models) {
       const run = isTools ? m.tools : metric === 'LiveBench' ? m.livebench : m.brains;
       if (!run) continue;
       const hit = run.scores.find((s) => s.label === (isTools ? 'Overall' : metric));
       if (!hit || typeof hit.value !== 'number') continue;
-      out.push({ name: shortLabel(m.key), value: hit.value, kind: 'local', ts: run.ts });
+      const s = shortLabel(m.key);
+      out.push({ name: axisLabel(s), full: s, value: hit.value, kind: 'local', ts: run.ts,
+                 active: m.key === activeServiceKey });
     }
-    if (!isTools && cloudId && ref?.models) {
-      const c = ref.models.find((x) => x.id === cloudId);
-      const v = c ? c.scores[metric] : undefined;
-      if (c && typeof v === 'number') {
-        out.push({ name: c.label, value: v, kind: 'cloud', source: c.source });
+    if (!isTools && ref?.models) {
+      // Every published reference with a score for this metric rides in the
+      // chart; the dropdown only highlights one of them.
+      for (const c of ref.models) {
+        const v = c.scores[metric];
+        if (typeof v === 'number') {
+          out.push({ name: axisLabel(c.label), full: c.label, value: v, kind: 'cloud',
+                     id: c.id, source: c.source });
+        }
       }
     }
+    // Current model pinned on the far left, then highest to lowest.
+    out.sort((a, b) => (Number(!!b.active) - Number(!!a.active)) || (b.value - a.value));
     return out;
-  }, [models, metric, cloudId, ref, isTools]);
+  }, [models, metric, ref, isTools, activeServiceKey]);
 
   // Detail chips: every score of the newest runs, so the sub-scores of the
   // Tools suite (and the per-task Brains numbers) stay visible.
@@ -226,7 +241,7 @@ export function BenchmarkScoresCard() {
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={rows} margin={{ top: 18, right: 8, left: -18, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-              <XAxis dataKey="name" tick={{ fontSize: 10, fill: 'var(--muted-foreground)' }} interval={0} angle={-12} textAnchor="end" height={44} />
+              <XAxis dataKey="name" tick={{ fontSize: 9, fill: 'var(--muted-foreground)' }} interval={0} angle={-38} textAnchor="end" height={58} />
               <YAxis domain={[0, 100]} tick={{ fontSize: 10, fill: 'var(--muted-foreground)' }} />
               <Tooltip
                 cursor={{ fill: 'var(--muted)', opacity: 0.3 }}
@@ -235,14 +250,16 @@ export function BenchmarkScoresCard() {
                 itemStyle={{ color: 'var(--foreground)' }}
                 formatter={((v: any, _n: any, item: any) => [
                   `${Number(item?.payload?.value).toFixed(1)} / 100`,
-                  item?.payload?.kind === 'cloud' ? `${item?.payload?.name} — ${t('bc.cloudRef')}` : item?.payload?.name,
+                  item?.payload?.kind === 'cloud' ? `${item?.payload?.full} — ${t('bc.cloudRef')}` : item?.payload?.full,
                 ]) as any}
                 labelFormatter={() => (isTools ? t('bc.toolsMetric') : metric)}
               />
-              <Bar dataKey="value" radius={[3, 3, 0, 0]} maxBarSize={64} isAnimationActive={false}>
-                <LabelList dataKey="value" position="top" formatter={((v: any) => Number(v).toFixed(1)) as any} style={{ fontSize: 10, fill: 'var(--foreground)' }} />
+              <Bar dataKey="value" radius={[2, 2, 0, 0]} maxBarSize={14} isAnimationActive={false}>
+                <LabelList dataKey="value" position="top" formatter={((v: any) => Number(v).toFixed(1)) as any} style={{ fontSize: 9, fill: 'var(--foreground)' }} />
                 {rows.map((r, i) => (
-                  <Cell key={i} fill={r.kind === 'cloud' ? 'var(--muted-foreground)' : 'var(--primary)'} fillOpacity={r.kind === 'cloud' ? 0.55 : 0.85} />
+                  <Cell key={i}
+                        fill={r.kind === 'cloud' ? 'var(--muted-foreground)' : 'var(--primary)'}
+                        fillOpacity={r.kind === 'cloud' ? (r.id && r.id === cloudId ? 0.95 : 0.45) : (r.active ? 1 : 0.8)} />
                 ))}
               </Bar>
             </BarChart>

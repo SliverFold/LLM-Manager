@@ -1383,22 +1383,11 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   }
                   text={
                     <>
-                      {t('sd.lmCtxSetNote')}{' '}
+                      {t('sd.ctxSizeNote')}
+                      <br />
                       {t('sd.hermesCtxMin')}
-                      {estimatedMaxCtx ? (
-                        <>
-                          <br />
-                          {t('sd.maxCtxFit', { pct: hermesContext ?? 97, k: (estimatedMaxCtx / 1000).toFixed(1) })}
-                        </>
-                      ) : null}
-                      {estimateInfo ? (
-                        <>
-                          <br />
-                          {estimateInfo.rope_scaling?.effective_max_window
-                            ? t('sd.ropeSupport', { type: estimateInfo.rope_scaling.type, factor: estimateInfo.rope_scaling.factor, k: (estimateInfo.rope_scaling.effective_max_window / 1000).toFixed(1) })
-                            : t('sd.ropeNone')}
-                        </>
-                      ) : null}
+                      <br />
+                      {t('sd.ropeYarnNote')}
                     </>
                   }
                 />
@@ -1660,44 +1649,11 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   }
                     text={
                       <>
-                        {estimatedMaxCtx
-                          ? estimateInfo?.tp_options?.length
-                            ? <>
-                                {t('sd.maxCtxNow', { k: (estimatedMaxCtx / 1000).toFixed(1) })}
-                                {' '}{t('sd.maxCtxNowTp', { tp: estimateInfo.tp ?? 1, gpu: estimateInfo.bottleneck_gpu ?? 0 })}
-                                {estimateInfo.tp_options.length > 1 && (
-                                  <>
-                                    {' — '}
-                                    {estimateInfo.tp_options.filter((o) => o.tp !== estimateInfo.tp
-                                      || (estimateInfo.bottleneck_gpu != null && o.bottleneck_gpu !== estimateInfo.bottleneck_gpu)).map((o) =>
-                                        t('sd.maxCtxTpOpt', { tp: o.tp, k: (o.tokens / 1000).toFixed(1), gpu: o.bottleneck_gpu })
-                                      ).join(' · ')}
-                                  </>
-                                )}
-                              </>
-                            : t('sd.maxCtxNow', { k: (estimatedMaxCtx / 1000).toFixed(1) })
-                          : loaderKey === 'radiance'
-                            ? t('sd.ctxWinNoteRadiance')
-                            : t('sd.ctxWinNoteDefault')}
+                        {t('sd.ctxSizeNote')}
                         <br />
                         {t('sd.hermesCtxMin')}
-                        {estimateInfo ? (
-                          <>
-                            <br />
-                            {estimateInfo.rope_scaling?.effective_max_window
-                              ? t('sd.ropeSupport', { type: estimateInfo.rope_scaling.type, factor: estimateInfo.rope_scaling.factor, k: (estimateInfo.rope_scaling.effective_max_window / 1000).toFixed(1) })
-                              : loaderKey === 'radiance' || estimateInfo.yarn_extendable
-                                ? (() => {
-                                    const native = estimateInfo.config?.max_position_embeddings;
-                                    if (!native) return t('sd.nativeUnknown');
-                                    if (ctxValue > native) {
-                                      return t('sd.nativeBeyond', { engine: loaderKey === 'vllm' ? 'vLLM' : loaderKey === 'llama_cpp' ? 'llama.cpp' : 'radiance', k: (native / 1000).toFixed(1), factor: (ctxValue / native).toFixed(2) });
-                                    }
-                                    return t('sd.nativeWithin', { k: (native / 1000).toFixed(1) });
-                                  })()
-                                : t('sd.ropeNone')}
-                          </>
-                        ) : null}
+                        <br />
+                        {t('sd.ropeYarnNote')}
                       </>
                     }
                   />

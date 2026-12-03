@@ -270,7 +270,7 @@ export default function DashboardPage() {
                         serviceKey={effectiveKey}
                         isRunning={selectedService.status === 'running'}
                       />
-                      <BenchmarkScoresCard />
+                      <BenchmarkScoresCard activeServiceKey={effectiveKey} />
                       </>
                     ) : (
                       <div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">
