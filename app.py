@@ -6917,6 +6917,7 @@ def benchmarks_scores():
                                 'ts': summ['ts'],
                                 'output_tps': hl.get('output_tps'),
                                 'ttft_ms': hl.get('ttft_ms'),
+                                'model': (raw.get('config') or {}).get('spec', {}).get('backend', {}).get('model') or raw.get('model'),
                             })
                 continue
             suite = raw.get('suite')
@@ -6936,6 +6937,17 @@ def benchmarks_scores():
                 }
         if key in latest_perf:
             ent['perf'] = latest_perf[key][1]
+        # Serving model name (the report's own field) so the UI can label
+        # bars with the full model/file name instead of the service key.
+        for suite in ('livebench', 'tools', 'brains'):
+            hit = latest.get((key, suite))
+            if hit and hit[1].get('model'):
+                ent['model'] = hit[1]['model']
+                break
+        else:
+            pm = latest_perf.get(key, (0, {}))[1].get('model')
+            if pm:
+                ent['model'] = pm
         out['models'].append(ent)
     return jsonify(out)
 
