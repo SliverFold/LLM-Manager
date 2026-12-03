@@ -1211,17 +1211,19 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
         </div>
 
         {/* Control stack, top to bottom: which card(s) the service runs on,
-            then the %VRAM budget, then KV cache quantization, then the Context
-            Window slider — the lower controls are computed from the upper ones,
-            so they read in cause-then-effect order. (Logs and Benchmark live on
+            then the Perf arms (flag choice is a hardware decision made right
+            under the card pick), then the %VRAM budget, then KV cache
+            quantization, then the Context Window slider at the bottom — the
+            lower controls are computed from the upper ones, so they read in
+            cause-then-effect order. (Logs and Benchmark live on
             the action line under the name, so there is no second header row.)
             The KV strip is one shared fragment (kvStrip) rendered by both
             backend branches instead of a copy per branch. */}
         <div className="pt-1 border-t border-border/50">
           {loaderKey === 'lmstudio' ? (
-            // LM Studio branch: card selection, then the %VRAM fit budget,
-            // the shared KV strip, the context slider, and 'This machine' as
-            // the footer. space-y-1 matches the other branch's tightened rhythm.
+            // LM Studio branch: card selection, the shared perf strip, then
+            // the %VRAM fit budget, the shared KV strip, the context slider,
+            // and 'This machine' as the footer. space-y-1 matches the other branch's tightened rhythm.
             <div className="space-y-1">
               {/* GPU selector (LM Studio) — same card picker as the other
                   backends, but the multi-card options follow the app's own
@@ -1318,6 +1320,10 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   )}
                 </div>
               )}
+              {/* Perf arms sit directly under card selection: which flags the
+                  engine gets is a per-card-hardware choice, and the VRAM /
+                  KV / context trio below is computed around whatever loads. */}
+              {perfStrip}
               {/* %VRAM here is a FIT BUDGET, not an engine flag: llama.cpp
                   has no VRAM clamp (it auto-fits and spills to RAM), so Set
                   persists the budget + the linked context, and the estimate
@@ -1360,7 +1366,6 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   hover pop-out. KV strip, context slider — 'This machine' is the
                   footer at the bottom of the card. */}
               {kvStrip}
-              {perfStrip}
               {/* Context Window: the four notes that used to print under the
                   slider (range, Hermes 60K floor, the max that fits the current
                   %VRAM budget, RoPE support) now live in a hover pop-out on the
@@ -1481,6 +1486,9 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   <p className="text-xs text-muted-foreground">{t('sd.appliesNext')}</p>
                 </div>
               )}
+              {/* Perf arms right under card selection (same as the other
+                  branch): flags first, then the VRAM / KV / context trio. */}
+              {perfStrip}
               {/* %VRAM: the share of the card the engine is allowed to claim.
                   Strata has no such knob — it sizes itself against the selected
                   cards and the RAM budget below — so the row is hidden there
@@ -1630,7 +1638,6 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   because the quantization chosen here sets how much context
                   actually fits (the same coupling the two sliders share). */}
               {kvStrip}
-              {perfStrip}
               {/* Max model length slider (vLLM / Paiton) */}
               <div className="space-y-1 pt-0.5">
                 <div className="flex items-center justify-between">
