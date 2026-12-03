@@ -894,12 +894,13 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
 
   // 'This machine' readout — the backend's measured hardware profile plus the
   // card(s) THIS service sits on. It sets nothing; it is the measurement the
-  // %VRAM / Memory / KV / Context controls below are read against. Loader-agnostic
-  // by design (RAM, card memory, capacity, CPU are machine facts, and every
-  // branch's card selection means 'this service runs on these cards'), so it
-  // renders in both backend branches from one copy. One flowing paragraph with
-  // an inline label (not a heading + bullets) to keep the cards tight, and no
-  // top padding of its own — the parent's small rhythm is enough.
+  // %VRAM / Memory / KV / Context controls above it are read against. Rendered
+  // as the footer of both backend branches (loader-agnostic by design: RAM,
+  // card memory, capacity, CPU are machine facts, and every branch's card
+  // selection means 'this service runs on these cards'), so the two branches
+  // can't drift. One flowing paragraph with an inline label (not a heading +
+  // bullets) to keep the cards tight, and no padding of its own — the parent's
+  // small rhythm is enough.
   const hwFitBlock = fitHw ? (
     <p className="text-[10px] leading-snug text-muted-foreground">
       <span className="font-medium text-foreground/75">{t('sd.hwFitLabel')}</span>
@@ -1071,8 +1072,8 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
         <div className="pt-1 border-t border-border/50">
           {loaderKey === 'lmstudio' ? (
             // LM Studio branch: card selection, then the %VRAM fit budget,
-            // 'This machine', the shared KV strip, then the context slider.
-            // space-y-1 matches the other branch's tightened rhythm.
+            // the shared KV strip, the context slider, and 'This machine' as
+            // the footer. space-y-1 matches the other branch's tightened rhythm.
             <div className="space-y-1">
               {/* GPU selector (LM Studio) — same card picker as the other
                   backends, but the multi-card options follow the app's own
@@ -1208,8 +1209,8 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                 </Button>
               </div>
               {/* The cap note used to print here; it now rides on the %VRAM label's
-                  hover pop-out. 'This machine' facts, then the KV strip. */}
-              {hwFitBlock}
+                  hover pop-out. KV strip, context slider — 'This machine' is the
+                  footer at the bottom of the card. */}
               {kvStrip}
               {/* Context Window: the four notes that used to print under the
                   slider (range, Hermes 60K floor, the max that fits the current
@@ -1273,6 +1274,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   {t('sd.ctxExceeds', { k: (contextLength / 1000).toFixed(1), max: (estimatedMaxCtx / 1000).toFixed(1) })}
                 </p>
               )}
+              {hwFitBlock}
             </div>
           ) : (
             // Everything else (vLLM / Paiton / Radiance / llama.cpp): card
@@ -1402,12 +1404,8 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
               </div>
               )}
               {/* The cap note used to print here; it now rides on the %VRAM
-                  label's hover pop-out. 'This machine' facts for every loader:
-                  what the box can hold and which cards this service was put on,
-                  so the knobs below are read against measured numbers instead
-                  of guesses. It decides nothing — and when card memory could
-                  not be read it says so instead of inventing a capacity. */}
-              {hwFitBlock}
+                  label's hover pop-out. 'This machine' moved to the card's
+                  footer, below the context slider. */}
               {/* Strata only: where the model actually lives. A big mixture of
                   experts never fits on the cards, so Strata pins part of it in
                   RAM and only reads the rest from the file when that RAM budget
@@ -1598,6 +1596,13 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   </Button>
                 </div>
               </div>
+              {/* 'This machine' facts for every loader — what the box can hold
+                  and which cards this service was put on — as the card's footer,
+                  below the context slider, so the controls fill the top of the
+                  card. It decides nothing; it is the measurement the knobs above
+                  are read against. When card memory could not be read it says
+                  so instead of inventing a capacity. */}
+              {hwFitBlock}
             </div>
           )}
         </div>
