@@ -1078,9 +1078,19 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
           )}
           {isRunning && (
             <>
-              <div className="flex items-center gap-1 text-muted-foreground">
+              {/* PID and Started share one cell (they're short and read as
+                  one line of process facts) — this used to cost two grid
+                  rows, one of them mostly empty. */}
+              <div className="flex flex-wrap items-center gap-1 text-muted-foreground">
                 <span>{t('sd.pid')}</span>
                 <span className="font-mono text-foreground">{service.pid}</span>
+                <span className="ml-2">{t('sd.started')}</span>
+                <span className="font-mono">{service.uptime}</span>
+                {service.uptime_seconds !== undefined && (
+                  <span className="font-mono text-foreground">
+                    ({formatUptime(service.uptime_seconds)})
+                  </span>
+                )}
               </div>
               {service.phase && (
                 // Up but not answering yet: the container says in its own log
@@ -1094,15 +1104,6 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   <span>{phaseText(t, service.phase)}</span>
                 </div>
               )}
-              <div className="flex items-center gap-1 text-muted-foreground col-span-2 text-[10px]">
-                <span>{t('sd.started')}</span>
-                <span className="font-mono">{service.uptime}</span>
-                {service.uptime_seconds !== undefined && (
-                  <span className="font-mono text-foreground">
-                    ({formatUptime(service.uptime_seconds)})
-                  </span>
-                )}
-              </div>
             </>
           )}
         </div>
