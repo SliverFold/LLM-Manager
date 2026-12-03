@@ -3811,7 +3811,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             <ModelPicker
               entries={[
                 { key: 'vllm', name: 'vLLM (llm)', ...inst(status?.vllm?.installed) },
-                { key: 'paiton', name: 'Paiton (image/video/audio)', ...inst(status?.paiton_docker?.installed || status?.paiton?.installed) },
+                { key: 'paiton', name: 'Paiton (llm/image/video/audio)', ...inst(status?.paiton_docker?.installed || status?.paiton?.installed) },
                 { key: 'radiance', name: 'Radiance (llm/image/video/audio)', ...inst(status?.radiance?.installed) },
                 { key: 'lmstudio', name: 'LM Studio (llm)', ...inst(status?.lmstudio?.installed) },
                 { key: 'llamacpp', name: 'llama.cpp (llm)', ...inst(status?.llamacpp?.installed) },

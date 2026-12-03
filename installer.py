@@ -3151,7 +3151,7 @@ MEDIA_BACKENDS = {
     },
     'koboldcpp': {
         'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'yes', 'cpu': 'yes'},
-        'name': 'KoboldCpp', 'kind': 'llm', 'llm': True,
+        'name': 'KoboldCpp', 'kind': 'llm/image/story', 'llm': True,
         'url': 'https://github.com/LostRuins/koboldcpp',
         'dir': '~/koboldcpp', 'port': 5001, 'ui': True,
         'note': 'One-binary GGUF server (story UI + OpenAI API). CUDA on '
