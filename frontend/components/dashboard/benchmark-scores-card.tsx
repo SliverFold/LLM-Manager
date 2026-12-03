@@ -210,6 +210,8 @@ export function BenchmarkScoresCard() {
               <Tooltip
                 cursor={{ fill: 'var(--muted)', opacity: 0.3 }}
                 contentStyle={{ background: 'var(--popover)', border: '1px solid var(--border)', borderRadius: 8, fontSize: 11 }}
+                labelStyle={{ color: 'var(--muted-foreground)' }}
+                itemStyle={{ color: 'var(--foreground)' }}
                 formatter={((v: any, _n: any, item: any) => [
                   `${Number(item?.payload?.value).toFixed(1)} / 100`,
                   item?.payload?.kind === 'cloud' ? `${item?.payload?.name} — ${t('bc.cloudRef')}` : item?.payload?.name,
