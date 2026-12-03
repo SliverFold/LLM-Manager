@@ -2005,9 +2005,10 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
               )}
             </div>
 
+            {!vllm?.installed && (
             <div className="space-y-1.5">
               <HoverNote label={t('inst.channelLabel')} text={t('inst.channelNote')} className="text-xs font-medium text-muted-foreground" />
-              <div className={`flex gap-2 ${vllm?.installed ? 'hidden' : ''}`}>
+              <div className="flex gap-2">
                 <Button
                   size="sm"
                   className="h-6 gap-1 px-2 text-[11px]"
@@ -2026,6 +2027,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                 </Button>
               </div>
             </div>
+            )}
 
             {/* Model downloader (vLLM) */}
             <div className="space-y-1.5">
@@ -2903,15 +2905,6 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
               {comfyui?.detail && (
                 <span className="text-xs text-muted-foreground font-mono truncate">{comfyui.detail}</span>
               )}
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground">{t('inst.comfyuiDirLabel')}</label>
-              <input
-                value={comfyDir}
-                onChange={(e) => setComfyDir(e.target.value)}
-                className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs font-mono"
-                placeholder="~/ComfyUI-plain"
-              />
             </div>
             <div className="flex items-center gap-2 flex-wrap">
               {comfyui?.installed ? (
