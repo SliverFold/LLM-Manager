@@ -90,6 +90,7 @@ const KIND_TAG: Record<string, string> = {
   audio: 'cu.kindAudio',
   music: 'cu.kindMusic',
   media: 'cu.kindMedia',
+  llm: 'cu.kindLlm',
 };
 
 function cleanGpuName(name: string): string {

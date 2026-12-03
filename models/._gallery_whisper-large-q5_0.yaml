@@ -1,0 +1,35 @@
+description: |
+    Port of OpenAI's Whisper model in C/C++
+icon: https://avatars.githubusercontent.com/u/14957082
+license: mit
+urls:
+    - https://github.com/ggerganov/whisper.cpp
+    - https://huggingface.co/ggerganov/whisper.cpp
+name: whisper-base
+config_file: |
+    backend: whisper
+files:
+    - filename: ggml-large-v3-q5_0.bin
+      sha256: d75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1
+      uri: huggingface://ggerganov/whisper.cpp/ggml-large-v3-q5_0.bin
+prompt_templates: []
+version: 2
+origin:
+    gallery: localai
+    entry_name: whisper-large-q5_0
+    config_url: github:mudler/LocalAI/gallery/whisper-base.yaml@master
+    entry_digest: sha256:23823358e320de207ad87801ddaacc31a7ddf6807702c81f482f8fc59e3f8366
+    base_config_sha256: d50a49691a2083bdd231ff705abe41029b3e891bfe4a011d2e33ced81647a004
+    overrides_sha256: 75713843b41559495650666cc68b6560f763bf9b90b7857f5da700a4cf2a16dc
+    config_yaml: |
+        backend: whisper
+        name: whisper-large-q5_0
+        parameters:
+            model: ggml-large-v3-q5_0.bin
+    installed_at: 2026-12-03T22:09:21.101675437Z
+config_sha256: 8b1d2343ec33a88ac1349f618e6e22b2af0b731acf9aa4bb4e001589c1671f4d
+managed:
+    - path: ggml-large-v3-q5_0.bin
+      sha256: d75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1
+      uri: huggingface://ggerganov/whisper.cpp/ggml-large-v3-q5_0.bin
+      role: weights

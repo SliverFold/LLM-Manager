@@ -6937,8 +6937,10 @@ def _gpu_is_nvidia():
     return _GPU_IS_NVIDIA
 
 
-def _media_backend_cmd(slug, d, port):
-    """(argv, cwd, extra-env) for one media backend, or None if not installed."""
+def _media_backend_cmd(slug, d, port, model=None):
+    """(argv, cwd, extra-env) for one media backend, or None if not installed.
+    model = artifact path for the LLM-serving backends (resolved by the
+    start endpoint from the model catalog)."""
     if slug == 'invokeai':
         return ([str(d / '.venv/bin/invokeai-web'), '--root', str(d),
                  '--host', '127.0.0.1', '--port', str(port)], str(d), {})
@@ -6976,6 +6978,42 @@ def _media_backend_cmd(slug, d, port):
         return ([str(appimg)], str(d), env)
     if slug == 'diffrhythm':
         return (None, None, None)  # no server — scripts only, nothing to start
+    if slug == 'sglang':
+        env = {}
+        if not _gpu_is_nvidia() and Path('/opt/rocm').exists():
+            # AITER attention kernels aren't Radeon-ready yet (AMD docs call
+            # out the R9700/9070 explicitly) — fall back to Triton.
+            env['SGLANG_USE_AITER'] = '0'
+        return ([str(d / '.venv/bin/sglang'), 'serve', '--model-path',
+                 model or '', '--host', '127.0.0.1', '--port', str(port)],
+                str(d), env)
+    if slug == 'tensorrt':
+        return ([str(d / '.venv/bin/trtllm-serve'), model or '',
+                 '--port', str(port)], str(d), {})
+    if slug == 'koboldcpp':
+        exe = d / 'koboldcpp'
+        args = [str(exe)]
+        if not exe.exists() and (d / 'koboldcpp-nocuda').exists():
+            # vendor script installs the nocuda build on AMD/Intel boxes
+            args = [str(d / 'koboldcpp-nocuda'), '--usevulkan']
+        return (args + ['--model', model or '', '--port', str(port)],
+                str(d), {})
+    if slug == 'llamafile':
+        return ([str(d / 'llamafile'), '-m', model or '', '-p', str(port),
+                 '-ngl', '999', '--host', '127.0.0.1'], str(d), {})
+    if slug == 'basalt':
+        pack = model
+        if not pack:
+            packs = sorted(Path(installer.media_models_dir(slug)).glob('*.basalt'))
+            pack = str(packs[0]) if packs else ''
+        exe = d / 'bin' / 'basalt'
+        if not exe.exists():
+            exe = d / 'basalt'
+        cfg = d / 'basalt_config.json'
+        cfg.write_text(json.dumps(
+            {'version': 2, 'models': [{'model': pack}],
+             'server': {'port': port}}, indent=2))
+        return ([str(exe), 'serve', '--config', str(cfg)], str(d), {})
     return None
 
 
@@ -7030,7 +7068,23 @@ def media_backend_start():
         gpu = 0
     port = spec['port']
     d = Path(det['dir'])
-    built = _media_backend_cmd(slug, d, port)
+    model = None
+    if spec.get('llm'):
+        # LLM-serving backends need a concrete model artifact; default to
+        # the first downloaded catalog entry (body.model picks another).
+        avail = installer.list_media_models(slug)['models']
+        dl = [m for m in avail if m['downloaded']]
+        if not dl:
+            return jsonify({'success': False, 'message':
+                            f'{spec["name"]} needs a model — download one '
+                            'in its installer card first'}), 400
+        want = body.get('model')
+        ms = want if any(m['slug'] == want for m in dl) else dl[0]['slug']
+        model = installer.media_model_launch_path(slug, ms)
+        if not model or not Path(model).exists():
+            return jsonify({'success': False,
+                            'message': 'Selected model not found on disk'}), 400
+    built = _media_backend_cmd(slug, d, port, model)
     if not built or built[0] is None:
         return jsonify({'success': False, 'message': f'{spec["name"]} launch command not found'}), 400
     cmd, cwd, extra_env = built
@@ -7909,6 +7963,7 @@ def media_backend_list():
                      'url': spec['url'], 'dir': det['dir'], 'port': spec['port'],
                      'ui': spec['ui'], 'note': spec['note'],
                      'gpus': spec.get('gpus', {}),
+                     'llm': bool(spec.get('llm', False)),
                      'installed': det['installed'], 'version': det['version'],
                      'running': installer._port_listening(spec['port'])
                                if spec['port'] else False})

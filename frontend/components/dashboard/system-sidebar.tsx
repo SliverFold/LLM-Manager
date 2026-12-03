@@ -60,9 +60,9 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
     const id = setInterval(poll, 5000);
     return () => { cancelled = true; clearInterval(id); };
   }, []);
-  const mediaRows: { key: string; label: string; url: string; port: number | null; running: boolean; ui: boolean }[] = (() => {
+  const mediaRows: { key: string; label: string; url: string; port: number | null; running: boolean; ui: boolean; llm?: boolean }[] = (() => {
     if (!mediaStatus) return [];
-    const rows: { key: string; label: string; url: string; port: number | null; running: boolean; ui: boolean }[] = [];
+    const rows: { key: string; label: string; url: string; port: number | null; running: boolean; ui: boolean; llm?: boolean }[] = [];
     const c = mediaStatus.comfyui;
     if (c) rows.push({ key: 'comfyui', label: 'ComfyUI', url: c.url, port: c.port, running: !!c.running, ui: true });
     const r = mediaStatus.radiance;
@@ -78,7 +78,11 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
     // as the installer card has installed it, and points at its UI port.
     for (const b of mediaStatus.backends || []) {
       if (!b.installed) continue;
-      rows.push({ key: `backend-${b.slug}`, label: b.name, url: b.url || '', port: b.port, running: !!b.running, ui: !!b.ui });
+      // LLM-serving backends (SGLang, KoboldCpp, llamafile, ...) get the
+      // green chat treatment; media engines stay amber. Running rows open
+      // the local UI port (spec url is the project website, not the UI).
+      rows.push({ key: `backend-${b.slug}`, label: b.name, port: b.port, running: !!b.running, ui: !!b.ui, llm: !!b.llm,
+                  url: b.ui && b.port ? `http://127.0.0.1:${b.port}/` : '' });
     }
     return rows;
   })();
@@ -305,19 +309,24 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
                 onClick={() => { if (r.running && r.url) window.open(r.url, '_blank', 'noopener'); }}
                 className={`w-full flex items-center justify-between gap-2 rounded-lg border px-2 py-1.5 text-xs font-medium transition-colors ${
                   r.running
-                    ? 'border-amber-500/60 ring-1 ring-amber-500/25 bg-sidebar-accent/50 text-sidebar-foreground hover:bg-sidebar-accent'
+                    ? (r.llm
+                        ? 'border-emerald-500/60 ring-1 ring-emerald-500/25 bg-sidebar-accent/50 text-sidebar-foreground hover:bg-sidebar-accent'
+                        : 'border-amber-500/60 ring-1 ring-amber-500/25 bg-sidebar-accent/50 text-sidebar-foreground hover:bg-sidebar-accent')
                     : 'border-sidebar-border bg-sidebar-accent/30 text-muted-foreground'
                 }`}
                 title={r.running
                   ? (r.url ? `${r.label} — open in a new tab` : `${r.label} — desktop app, no web UI`)
                   : t('sidebar.mediaStoppedHint', { card: r.label })}
               >
-                <span className="rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 px-1.5 py-0.5 text-[10px] font-medium shrink-0">
-                  {t('sidebar.mediaTag')}
+                <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium shrink-0 ${
+                  r.llm ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                        : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                }`}>
+                  {t(r.llm ? 'sidebar.llmTag' : 'sidebar.mediaTag')}
                 </span>
                 <span className="flex-1 min-w-0 truncate text-left">{r.label}</span>
                 <span className="flex items-center gap-1.5 font-mono shrink-0">
-                  <span className={`h-1.5 w-1.5 rounded-full ${r.running ? 'bg-amber-500' : 'bg-muted-foreground/40'}`} />
+                  <span className={`h-1.5 w-1.5 rounded-full ${r.running ? (r.llm ? 'bg-emerald-500' : 'bg-amber-500') : 'bg-muted-foreground/40'}`} />
                   <span className="text-muted-foreground">{r.port != null ? `:${r.port}` : '—'}</span>
                   {r.ui && r.running && <ExternalLink className="h-3 w-3 opacity-60" />}
                 </span>

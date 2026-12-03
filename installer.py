@@ -3132,6 +3132,49 @@ MEDIA_BACKENDS = {
         'note': 'Rust MusicGen chat UI — no Python. CPU inference on AMD '
                 '(works, slow). Web UI on :8642.',
     },
+    'sglang': {
+        'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'partial'},
+        'name': 'SGLang', 'kind': 'llm', 'llm': True,
+        'url': 'https://github.com/sgl-project/sglang',
+        'dir': '~/sglang', 'port': 30000, 'ui': True,
+        'note': 'Fast vLLM-rival OpenAI server. AMD via ROCm 7.14+ Radeon '
+                'support (Triton fallback on gfx1201); Intel = Arc B-series '
+                'only. Web UI/API on :30000.',
+    },
+    'tensorrt': {
+        'gpus': {'nvidia': 'yes', 'amd': 'no', 'intel': 'no'},
+        'name': 'TensorRT-LLM', 'kind': 'llm', 'llm': True,
+        'url': 'https://github.com/NVIDIA/TensorRT-LLM',
+        'dir': '~/tensorrt', 'port': 8010, 'ui': False,
+        'note': 'NVIDIA-only compiled inference server (trtllm-serve). '
+                'No web UI — OpenAI API on :8010.',
+    },
+    'koboldcpp': {
+        'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'yes'},
+        'name': 'KoboldCpp', 'kind': 'llm', 'llm': True,
+        'url': 'https://github.com/LostRuins/koboldcpp',
+        'dir': '~/koboldcpp', 'port': 5001, 'ui': True,
+        'note': 'One-binary GGUF server (story UI + OpenAI API). CUDA on '
+                'Nvidia; Vulkan on AMD/Intel. Web UI on :5001.',
+    },
+    'llamafile': {
+        'gpus': {'nvidia': 'yes', 'amd': 'partial', 'intel': 'partial'},
+        'name': 'llamafile', 'kind': 'llm', 'llm': True,
+        'url': 'https://github.com/mozilla-ai/llamafile',
+        'dir': '~/llamafile', 'port': 8090, 'ui': True,
+        'note': 'Single-file llama.cpp bundle (CUDA + Vulkan included; '
+                'AMD ROCm library is a separate best-effort download). '
+                'Web UI on :8090.',
+    },
+    'basalt': {
+        'gpus': {'nvidia': 'yes', 'amd': 'no', 'intel': 'no'},
+        'name': 'Basalt', 'kind': 'llm', 'llm': True,
+        'url': 'https://github.com/jesdga95/basalt',
+        'dir': '~/basalt', 'port': 8085, 'ui': True,
+        'note': 'Blackwell-only (sm_120, CUDA 13) engine for Qwen3.8-27B / '
+                'Flash-Next .basalt packs, experts offloaded to RAM. '
+                'Web UI on :8085.',
+    },
 }
 
 # Model catalog per media backend — same entry format as COMFY_MODELS. A
@@ -3307,6 +3350,101 @@ MEDIA_MODELS = {
             ],
         },
     },
+    'sglang': {
+        'qwen3-8b': {
+            'name': 'Qwen3 8B', 'family': 'Qwen3', 'kind': 'llm',
+            'size': '~17 GB',
+            'note': 'whole HF repo — SGLang serves it from local files',
+            'files': [['Qwen/Qwen3-8B', '', 'Qwen3-8B']],
+        },
+        'qwen3-4b': {
+            'name': 'Qwen3 4B', 'family': 'Qwen3', 'kind': 'llm',
+            'size': '~8.5 GB',
+            'note': 'smaller test model for SGLang',
+            'files': [['Qwen/Qwen3-4B', '', 'Qwen3-4B']],
+        },
+        'phi-4-mini': {
+            'name': 'Phi-4 Mini Instruct', 'family': 'Phi', 'kind': 'llm',
+            'size': '~8 GB',
+            'note': 'Microsoft 3.8B instruct, Apache-2.0',
+            'files': [['microsoft/Phi-4-mini-instruct', '', 'Phi-4-mini-instruct']],
+        },
+    },
+    'tensorrt': {
+        'phi-4-mini': {
+            'name': 'Phi-4 Mini Instruct', 'family': 'Phi', 'kind': 'llm',
+            'size': '~8 GB',
+            'note': 'trtllm-serve runs HF checkpoints directly',
+            'files': [['microsoft/Phi-4-mini-instruct', '', 'Phi-4-mini-instruct']],
+        },
+        'qwen3-4b': {
+            'name': 'Qwen3 4B', 'family': 'Qwen3', 'kind': 'llm',
+            'size': '~8.5 GB',
+            'note': 'whole HF repo for trtllm-serve',
+            'files': [['Qwen/Qwen3-4B', '', 'Qwen3-4B']],
+        },
+        'qwen3-8b': {
+            'name': 'Qwen3 8B', 'family': 'Qwen3', 'kind': 'llm',
+            'size': '~17 GB',
+            'note': 'whole HF repo for trtllm-serve',
+            'files': [['Qwen/Qwen3-8B', '', 'Qwen3-8B']],
+        },
+    },
+    'koboldcpp': {
+        'qwen3-8b-q4': {
+            'name': 'Qwen3 8B (Q4_K_M)', 'family': 'Qwen3', 'kind': 'llm',
+            'size': '5.0 GB',
+            'note': 'unsloth GGUF quant',
+            'files': [['unsloth/Qwen3-8B-GGUF', 'Qwen3-8B-Q4_K_M.gguf',
+                       'Qwen3-8B-Q4_K_M.gguf']],
+        },
+        'gemma-3-12b-q4': {
+            'name': 'Gemma 3 12B it (Q4_K_M)', 'family': 'Gemma', 'kind': 'llm',
+            'size': '7.3 GB',
+            'note': 'unsloth GGUF quant',
+            'files': [['unsloth/gemma-3-12b-it-GGUF', 'gemma-3-12b-it-Q4_K_M.gguf',
+                       'gemma-3-12b-it-Q4_K_M.gguf']],
+        },
+    },
+    'llamafile': {
+        'qwen3-8b-q4': {
+            'name': 'Qwen3 8B (Q4_K_M)', 'family': 'Qwen3', 'kind': 'llm',
+            'size': '5.0 GB',
+            'note': 'unsloth GGUF quant',
+            'files': [['unsloth/Qwen3-8B-GGUF', 'Qwen3-8B-Q4_K_M.gguf',
+                       'Qwen3-8B-Q4_K_M.gguf']],
+        },
+        'gemma-3-12b-q4': {
+            'name': 'Gemma 3 12B it (Q4_K_M)', 'family': 'Gemma', 'kind': 'llm',
+            'size': '7.3 GB',
+            'note': 'unsloth GGUF quant',
+            'files': [['unsloth/gemma-3-12b-it-GGUF', 'gemma-3-12b-it-Q4_K_M.gguf',
+                       'gemma-3-12b-it-Q4_K_M.gguf']],
+        },
+    },
+    'basalt': {
+        'qwen38-27b-quasar': {
+            'name': 'Qwen3.8-27B QUASAR NVFP4', 'family': 'Qwen3.8-27B', 'kind': 'llm',
+            'size': '21.1 GB',
+            'note': 'NVFP4 27B pack — fits a 32GB Blackwell card',
+            'files': [['jesdga/Qwen3.8-27B-Basalt', 'Qwen3.8-27B-QUASAR-NVFP4.basalt',
+                       'Qwen3.8-27B-QUASAR-NVFP4.basalt']],
+        },
+        'qwen38-fn-iq2xs': {
+            'name': 'Qwen3.8 Flash-Next (IQ2_XS)', 'family': 'Qwen3.8-Flash-Next', 'kind': 'llm',
+            'size': '79.9 GB',
+            'note': 'MoE pack — experts stream from system RAM',
+            'files': [['jesdga/Qwen3.8-Flash-Next-Basalt', 'Qwen3.8-FN-UD-IQ2_XS.basalt',
+                       'Qwen3.8-FN-UD-IQ2_XS.basalt']],
+        },
+        'qwen38-fn-dq6k': {
+            'name': 'Qwen3.8 Flash-Next (DQ6_K)', 'family': 'Qwen3.8-Flash-Next', 'kind': 'llm',
+            'size': '131.7 GB',
+            'note': 'largest Flash-Next pack — needs lots of system RAM',
+            'files': [['jesdga/Qwen3.8-Flash-Next-Basalt', 'Qwen3.8-FN-NVFP4-DQ6_K.basalt',
+                       'Qwen3.8-FN-NVFP4-DQ6_K.basalt']],
+        },
+    },
 }
 
 
@@ -3315,8 +3453,18 @@ def media_models_dir(slug, params=None):
     d = os.path.expanduser((params or {}).get('dir') or MEDIA_BACKENDS[slug]['dir'])
     sub = {'invokeai': 'models', 'wangp': 'ckpt', 'acestep': 'checkpoints',
            'diffrhythm': 'checkpoints', 'localai': '', 'musicgpt': '',
-           'fugue': ''}.get(slug, '')
+           'fugue': '', 'sglang': 'models', 'tensorrt': 'models',
+           'koboldcpp': 'models', 'llamafile': 'models',
+           'basalt': 'models'}.get(slug, '')
     return os.path.join(d, sub) if sub else d
+
+
+def media_model_launch_path(slug, model_slug):
+    """Path a backend should be launched with for one catalog model."""
+    cfg = MEDIA_MODELS.get(slug, {}).get(model_slug)
+    if not cfg or not cfg.get('files'):
+        return None
+    return os.path.join(media_models_dir(slug), cfg.get('launch') or cfg['files'][-1][2])
 
 
 def detect_media_backend(slug):
@@ -3330,7 +3478,20 @@ def detect_media_backend(slug):
         'diffrhythm': d / 'infer' / 'infer.py',
         'localai': d / 'local-ai',
         'musicgpt': d / 'musicgpt',
+        'sglang': d / '.venv' / 'bin' / 'sglang',
+        'tensorrt': d / '.venv' / 'bin' / 'trtllm-serve',
+        'llamafile': d / 'llamafile',
     }.get(slug)
+    if slug == 'koboldcpp':
+        cand = d / 'koboldcpp'
+        if not cand.exists():
+            cand = d / 'koboldcpp-nocuda'
+        tell = cand
+    if slug == 'basalt':
+        cand = d / 'bin' / 'basalt'
+        if not cand.exists():
+            cand = d / 'basalt'
+        tell = cand
     if slug == 'fugue':
         cand = d / 'fugue'
         if not cand.exists():
@@ -3356,7 +3517,9 @@ def list_media_models(slug):
     if models_dir.is_dir():
         try:
             for f in models_dir.rglob('*'):
-                if f.is_file() and not f.name.startswith('.'):
+                if f.name.startswith('.'):
+                    continue
+                if f.is_file() or f.is_dir():
                     on_disk.add(f.name.lower())
         except Exception:
             pass
@@ -3396,11 +3559,13 @@ def media_backends_status():
             'port': spec['port'], 'ui': spec['ui'], 'url': spec['url'],
             'installed': det['installed'], 'note': spec['note'],
             'gpus': spec.get('gpus', {}),
+            'llm': bool(spec.get('llm', False)),
             'running': _media_backend_running(slug),
             'startable': slug != 'diffrhythm',
             # Downloaded-model list for the card body — only probed when the
             # backend is actually installed (keeps the 4s status poll cheap).
-            'models': list_media_models(slug) if det['installed'] else [],
+            'models': (list_media_models(slug) or {}).get('models', [])
+                       if det['installed'] else [],
         })
     return rows
 
@@ -3415,6 +3580,11 @@ MEDIA_PROCESS_TELL = {
     'localai': ('local-ai',),
     'musicgpt': ('musicgpt',),
     'fugue': ('fugue', 'Fugue'),
+    'sglang': ('sglang serve', 'sglang.launch_server'),
+    'tensorrt': ('trtllm-serve',),
+    'koboldcpp': ('koboldcpp',),
+    'llamafile': ('llamafile',),
+    'basalt': ('basalt serve',),
 }
 
 
