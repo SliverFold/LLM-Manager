@@ -77,10 +77,14 @@ export default function DashboardPage() {
     });
   };
 
-  const handleViewComfyuiLogs = () => {
+  const handleViewComfyuiLogs = (engine = 'comfyui', slug?: string) => {
     setLogsState({
-      logUrl: '/api/comfyui/logs?lines=200',
-      serviceName: 'ComfyUI',
+      logUrl: engine === 'comfyui'
+        ? '/api/comfyui/logs?lines=200'
+        : `/api/media/logs?engine=${engine}${slug ? `&slug=${slug}` : ''}&lines=300`,
+      serviceName: engine === 'comfyui' ? 'ComfyUI'
+        : engine === 'radiance' ? 'Radiance (media)'
+        : `Paiton · ${slug || ''}`,
       isOpen: true,
     });
   };

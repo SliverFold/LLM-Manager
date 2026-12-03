@@ -43,6 +43,38 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
   const [chatOrder, setChatOrder] = useState<string[]>(() => {
     try { return JSON.parse(localStorage.getItem('lm_chat_order') || '[]'); } catch { return []; }
   });
+
+  // Media engines (ComfyUI / Radiance / Paiton containers) — drives the
+  // green launcher rows below the chat list. Polled separately from services.
+  const [mediaStatus, setMediaStatus] = useState<any>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const res = await fetch(getApiUrl('/api/media/status'));
+        const data = await res.json();
+        if (!cancelled) setMediaStatus(data);
+      } catch {}
+    };
+    poll();
+    const id = setInterval(poll, 5000);
+    return () => { cancelled = true; clearInterval(id); };
+  }, []);
+  const mediaRows: { key: string; label: string; url: string; port: number; running: boolean }[] = (() => {
+    if (!mediaStatus) return [];
+    const rows: { key: string; label: string; url: string; port: number; running: boolean }[] = [];
+    const c = mediaStatus.comfyui;
+    if (c) rows.push({ key: 'comfyui', label: 'ComfyUI', url: c.url, port: c.port, running: !!c.running });
+    const r = mediaStatus.radiance;
+    if (r) rows.push({ key: 'radiance', label: r.model ? `Radiance · ${r.model}` : 'Radiance', url: r.url, port: r.port, running: !!r.running });
+    const prun: any[] = (mediaStatus.paiton || []).filter((p: any) => p.running);
+    for (const p of prun) rows.push({ key: `paiton-${p.slug}`, label: `Paiton · ${p.name}`, url: `http://127.0.0.1:${p.port}/`, port: p.port, running: true });
+    if (!prun.length && mediaStatus.paiton?.[0]) {
+      const p = mediaStatus.paiton[0];
+      rows.push({ key: `paiton-${p.slug}`, label: `Paiton · ${p.name}`, url: '', port: p.port, running: false });
+    }
+    return rows;
+  })();
   const chatKeys = (() => {
     const keys = Object.keys(services || {});
     const known = chatOrder.filter((k) => keys.includes(k));
@@ -254,6 +286,31 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
               </button>
               );
             })}
+
+            {/* Media engine launchers — ComfyUI / Radiance / Paiton. They go
+                green while the engine runs (same border+dot as a running
+                chat card) and open the engine's web UI. Stopped rows are
+                dim; the tooltip points at the ComfyUI card to start them. */}
+            {mediaRows.map((r) => (
+              <button
+                key={r.key}
+                onClick={() => { if (r.running) window.open(r.url, '_blank', 'noopener'); }}
+                className={`w-full flex items-center justify-between gap-2 rounded-lg border px-2 py-1.5 text-xs font-medium transition-colors ${
+                  r.running
+                    ? 'border-emerald-500/60 ring-1 ring-emerald-500/25 bg-sidebar-accent/50 text-sidebar-foreground hover:bg-sidebar-accent'
+                    : 'border-sidebar-border bg-sidebar-accent/30 text-muted-foreground'
+                }`}
+                title={r.running ? `${r.label} — open in a new tab` : t('sidebar.mediaStoppedHint', { card: r.label })}
+              >
+                <span className="shrink-0 w-[18px]" aria-hidden />
+                <span className="flex-1 min-w-0 truncate text-left">{r.label}</span>
+                <span className="flex items-center gap-1.5 font-mono shrink-0">
+                  <span className={`h-1.5 w-1.5 rounded-full ${r.running ? 'bg-emerald-500' : 'bg-muted-foreground/40'}`} />
+                  <span className="text-muted-foreground">:{r.port}</span>
+                  <ExternalLink className="h-3 w-3 opacity-60" />
+                </span>
+              </button>
+            ))}
           </div>
         </div>
       )}

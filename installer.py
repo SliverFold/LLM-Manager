@@ -1839,6 +1839,48 @@ RADIANCE_MODELS = {
         'kind': 'video',
         'family': 'LTX-2.5',
     },
+    # Media additions (2026-12): Krea 2 Turbo is the user's preferred local
+    # image model; small IQ8R generators fit one R9700 at tp 1.
+    'Krea 2 Turbo IQ8R': {
+        'repo': 'StillDeadcode/krea-2-turbo-radiance-iq8r',
+        'file': 'krea-2-turbo-iq8r.rad',
+        'size': '16.4 GiB',
+        'tp': 1,
+        'kind': 'image',
+        'family': 'Krea 2',
+    },
+    'Qwen-Image 2.1 Turbo IQ8R': {
+        'repo': 'StillDeadcode/radiance-qwen-image-2.1-turbo-iq8r',
+        'file': 'qwen-image-2.1-turbo-iq8r.rad',
+        'size': '16.1 GiB',
+        'tp': 1,
+        'kind': 'image',
+        'family': 'Qwen-Image 2.1',
+    },
+    'FLUX.3 [klein] IQ8R': {
+        'repo': 'StillDeadcode/radiance-flux-3-klein-iq8r',
+        'file': 'flux-3-klein-iq8r.rad',
+        'size': '9.4 GiB',
+        'tp': 1,
+        'kind': 'image',
+        'family': 'FLUX.3',
+    },
+    'LTX-2.5 IQ8R': {
+        'repo': 'StillDeadcode/radiance-ltx-2.5-iq8r',
+        'file': 'ltx-2.5-iq8r.rad',
+        'size': '36.9 GiB',
+        'tp': 2,
+        'kind': 'video',
+        'family': 'LTX-2.5',
+    },
+    'Breeze-TTS-2 (audio)': {
+        'repo': 'StillDeadcode/radiance-breeze-tts2-bf16',
+        'file': 'breeze-tts2-bf16.rad',
+        'size': '5.5 GiB',
+        'tp': 1,
+        'kind': 'audio',
+        'family': 'Breeze-TTS',
+    },
     'Qwen3.8-27B IQ2R (IQR-V4)': {
         'repo': 'StillDeadcode/qwen3.8-27b-iqr-v4',
         'file': 'qwen3.8-27b-iq2r-v4.rad',
