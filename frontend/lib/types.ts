@@ -57,6 +57,15 @@ export interface ServiceInfo {
   loader?: string;
   model?: string;
   full_name?: string;
+  // Strata only: what its container is doing before the API answers (the
+  // backend reads it from the container's own log). Absent once it serves, so
+  // the card never shows a stale phase.
+  phase?: {
+    kind: 'verifying' | 'files' | 'extra' | 'net';
+    have_gb?: number;
+    total_gb?: number;
+    seconds?: number;
+  } | null;
 }
 
 export interface StartConfig {

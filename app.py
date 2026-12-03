@@ -373,6 +373,16 @@ def get_services():
             'full_name': service.get('full_name') or service.get('model'),
             **status
         }
+        if status.get('status') == 'running' and (service.get('loader') or '') == 'strata':
+            # A Strata container stays "running" for a long time before its port
+            # answers — fetching or checking model files, pulling a draft layer.
+            # That looks exactly like a hang, so the container's own log line is
+            # surfaced as a phase (None once it serves or if the log went quiet).
+            from loaders.strata import prepare_phase
+            phase = prepare_phase(service.get('log_file'),
+                                  services_status[key]['port'])
+            if phase:
+                services_status[key]['phase'] = phase
 
     return jsonify(services_status)
 

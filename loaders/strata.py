@@ -15,6 +15,9 @@ The generated service is a Docker container; its status is checked via
 import json
 import os
 import re
+import time
+import urllib.error
+import urllib.request
 import secrets
 from pathlib import Path
 from .base import Loader, _run, _scripts_dir, expand, load_platform_config, write_scripts, which
@@ -357,6 +360,137 @@ def local_models():
     return out
 
 
+# Model file suffixes Strata's MODEL_PATH accepts directly inside its folder.
+_MODEL_SUFFIXES = ('.gguf', '.strata', '.safetensors')
+
+
+def host_model_dir(model):
+    """The host folder holding a catalog pack the Strata app already downloaded,
+    or None. Returns {'dir': path, 'mount': container path} only when it is safe
+    to point a container at it: every file present, each one sha-verified by the
+    app's own <file>.done marker, all of them in ONE folder (MODEL_PATH wants the
+    folder holding the shards), and no other model's files sharing that folder —
+    the engine would otherwise be handed an ambiguous pile of shards.
+
+    Why this exists: the app keeps its downloads in <data_dir>/Models, while a
+    container only looks in its own /data volume, so a service for a pack the
+    manager itself reports as "on disk, verified" quietly started downloading
+    84.5 GB again and sat there for half an hour with nothing moving on the
+    cards. Mounting the folder read-only and naming it with MODEL_PATH is the
+    image's documented answer (docs/DOCKER.md, "Files you already have"), whose
+    outcome line is "Nothing was downloaded"."""
+    cfg = STRATA_MODELS.get(model)
+    if not cfg:
+        return None
+    models_dir, maps = local_layout()
+    info = (maps or {}).get(f'{cfg["family"]}/{cfg["model"]}')
+    files = (info or {}).get('files') or []
+    if not models_dir or not files:
+        return None
+    expected, folders = [], set()
+    for rel in files:
+        f = models_dir / rel
+        if not f.is_file() or f.suffix.lower() not in _MODEL_SUFFIXES:
+            return None
+        if not Path(str(f) + '.done').exists():
+            return None
+        expected.append(f)
+        folders.add(f.parent)
+    if len(folders) != 1:
+        return None
+    folder = folders.pop()
+    try:
+        neighbours = [x for x in folder.iterdir()
+                      if x.suffix.lower() in _MODEL_SUFFIXES and x not in expected]
+    except OSError:
+        return None
+    if neighbours:
+        return None
+    name = re.sub(r'[^A-Za-z0-9._-]', '-', folder.name) or 'model'
+    return {'dir': str(folder), 'mount': f'/host-models/{name}'}
+
+
+# What the image prints while a service is still coming up. A running Strata
+# container can spend tens of minutes on model files before anything answers on
+# its port, and the card said "running" the whole time — indistinguishable from
+# a hang, which is exactly what a "why won't it load" report turns out to be.
+# The log already says what is happening; these patterns turn that line back
+# into a number the card can show. Ordered: first match wins.
+def _is_serving(port):
+    """True when the service's OpenAI endpoint answers. Any HTTP status counts
+    (a 404 still means a server is there); a refused connection, a reset from
+    docker's port proxy, or a timeout means nothing is serving yet."""
+    try:
+        req = urllib.request.Request(
+            f'http://127.0.0.1:{int(port)}/v1/models',
+            headers={'User-Agent': 'vllm-model-manager'})
+        with urllib.request.urlopen(req, timeout=1.5) as r:
+            return 200 <= r.status < 600
+    except urllib.error.HTTPError:
+        return True
+    except (OSError, ValueError, urllib.error.URLError):
+        return False
+
+
+_PHASE_PATTERNS = (
+    ('verifying', re.compile(r'(?:The model files are on this computer; checking them'
+                             r'|Checking that the model files are complete[^:]*)'
+                             r': (\d+(?:\.\d+)?) of (\d+(?:\.\d+)?) GB')),
+    ('files', re.compile(r'(?:Getting|Downloading) the model files: '
+                         r'(\d+(?:\.\d+)?) of (\d+(?:\.\d+)?) GB')),
+    ('extra', re.compile(r'Downloading the (?:picture reader|draft layer)[^:]*?: '
+                         r'(\d+(?:\.\d+)?) of (\d+(?:\.\d+)?) GB')),
+    ('net', re.compile(r'Waiting for \S+ to answer \((\d+) s so far\)')),
+)
+
+# A phase line this old says nothing about the present (the container may be
+# loading weights, tuning, or stuck) — better to show no phase than a stale one.
+_PHASE_FRESH_S = 300
+
+
+def prepare_phase(log_file, port):
+    """The phase a running Strata container is in before it can serve, read from
+    its own log tail: {'kind': 'verifying' | 'files' | 'extra' | 'net',
+    'have_gb', 'total_gb', 'seconds'} — or None when there is nothing honest to
+    say: the port already answers, the log went quiet, or nothing matches.
+    Read-only; never starts or stops anything."""
+    try:
+        path = Path(log_file)
+        size = path.stat().st_size
+        if size == 0 or time.time() - path.stat().st_mtime > _PHASE_FRESH_S:
+            return None
+        with path.open('rb') as fh:
+            fh.seek(max(0, size - 8192))
+            tail = fh.read().decode('utf-8', 'replace')
+    except (OSError, ValueError):
+        return None
+    # Answering on the API is the end of any preparing phase, no matter what the
+    # last log line was. A TCP connect is NOT the test: docker binds the published
+    # port as soon as the container exists, so it accepts while the engine is still
+    # loading and the phase would vanish at exactly the wrong moment.
+    if _is_serving(port):
+        return None
+    for line in reversed(tail.splitlines()):
+        line = line.strip()
+        if not line:
+            continue
+        for kind, rx in _PHASE_PATTERNS:
+            m = rx.search(line)
+            if not m:
+                continue
+            out = {'kind': kind}
+            if kind == 'net':
+                out['seconds'] = int(m.group(1))
+            else:
+                out['have_gb'] = float(m.group(1))
+                out['total_gb'] = float(m.group(2))
+            return out
+        # Only the LAST phase line counts; anything else in the tail (a token
+        # count, an error) means the phase changed and the card says nothing.
+        return None
+    return None
+
+
 class StrataLoader(Loader):
     key = 'strata'
     name = 'Strata'
@@ -527,6 +661,7 @@ class StrataLoader(Loader):
                      for flag, pname in STRATA_SET_FLAGS if set_vals[pname]]
         if set_items:
             env_lines.append('      -e STRATA_SET="' + ' '.join(set_items) + '" \\')
+        host_pack = host_model_dir(model)
         # Build the docker run lines as a list: every line except the last ends
         # with a continuation backslash (a blank line after a backslash would
         # terminate the command and drop the image argument).
@@ -537,6 +672,11 @@ class StrataLoader(Loader):
             f'  -p 127.0.0.1:{port}:8080 \\',
             f'  --ulimit memlock=-1:-1 --shm-size 2g --stop-timeout 120 \\',
             f'  -v {volume}:/data \\',
+            # A pack the app already downloaded and verified gets mounted, not
+            # fetched again (host_model_dir): read-only, with MODEL_PATH naming
+            # the folder that holds its shards.
+            *([f'  -v "{host_pack["dir"]}:{host_pack["mount"]}:ro" \\',
+               f'  -e MODEL_PATH="{host_pack["mount"]}" \\'] if host_pack else []),
             f'  -e FAMILY={cfg["family"]} \\',
             f'  -e MODEL={cfg["model"]} \\',
             f'  -e API_KEY="$API_KEY" \\',
@@ -558,6 +698,11 @@ API_KEY="$(cat "{key_file}")"
 #   NVIDIA  --gpus, which needs the NVIDIA Container Toolkit on the host
 #           (docker info lists the nvidia runtime); driver 580+ for cuda13.
 #   other   /dev/dri only (Intel/sycl)
+# When this pack is already on the box (downloaded and sha-verified by the Strata
+# app) its folder is mounted read-only and named with MODEL_PATH, so the container
+# uses the files you have instead of downloading tens of GB again into this volume.
+# A pack you have never downloaded is left alone: the image fetches it into /data
+# exactly as before.
 # The GPU= numbering above follows the family chosen when this script was
 # written: a box with both vendors keeps the ROCm build (and the host's own card
 # numbers) unless STRATA_IMAGE_FAMILY says otherwise.

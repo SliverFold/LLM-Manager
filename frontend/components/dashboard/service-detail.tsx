@@ -2,7 +2,7 @@
 
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Play, Square, FileText, HardDrive, Trash2, Gauge } from 'lucide-react';
+import { Play, Square, FileText, HardDrive, Trash2, Gauge, Loader2 } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -983,6 +983,25 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                 <span>{t('sd.pid')}</span>
                 <span className="font-mono text-foreground">{service.pid}</span>
               </div>
+              {service.phase && (
+                // Up but not answering yet: the container says in its own log
+                // whether it is pulling tens of GB, checking files it already
+                // has, or waiting on the network. Without this the card just
+                // glows green while a 84 GB download crawls along, which reads
+                // as a hang — and stopping it throws the progress away.
+                <div className="flex items-center gap-1 col-span-2 items-start text-[10px] text-muted-foreground">
+                  <Loader2 className="h-3 w-3 mt-[1px] animate-spin" />
+                  <span>
+                    {service.phase.kind === 'verifying'
+                      ? t('sd.phaseVerifying', { have: service.phase.have_gb ?? 0, total: service.phase.total_gb ?? 0 })
+                      : service.phase.kind === 'files'
+                        ? t('sd.phaseFiles', { have: service.phase.have_gb ?? 0, total: service.phase.total_gb ?? 0 })
+                        : service.phase.kind === 'extra'
+                          ? t('sd.phaseExtra', { have: service.phase.have_gb ?? 0, total: service.phase.total_gb ?? 0 })
+                          : t('sd.phaseNet', { seconds: service.phase.seconds ?? 0 })}
+                  </span>
+                </div>
+              )}
               <div className="flex items-center gap-1 text-muted-foreground col-span-2 text-[10px]">
                 <span>{t('sd.started')}</span>
                 <span className="font-mono">{service.uptime}</span>
