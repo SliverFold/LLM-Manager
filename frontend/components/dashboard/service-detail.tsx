@@ -1078,15 +1078,14 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
           )}
           {isRunning && (
             <>
-              {/* One full-width row for the process facts — PID, then the
-                  start date+time and elapsed uptime right next to it.
-                  Full-width because the value carries a date (10px keeps it
-                  to a single line), and it left-aligns like the Port/GPU and
-                  Backend/Model rows above it. */}
+              {/* One full-width row for the process facts — PID on the left,
+                  the start date+time and elapsed uptime pinned to the right
+                  edge (ml-auto), so the time block sits in the same spot on
+                  every running card. Full-width at 10px keeps it one line. */}
               <div className="flex flex-wrap items-center gap-1 text-muted-foreground col-span-2 text-[10px]">
                 <span>{t('sd.pid')}</span>
                 <span className="font-mono text-foreground">{service.pid}</span>
-                <span className="ml-2">{t('sd.started')}</span>
+                <span className="ml-auto pl-2">{t('sd.started')}</span>
                 <span className="font-mono">{service.uptime}</span>
                 {service.uptime_seconds !== undefined && (
                   <span className="font-mono text-foreground">
