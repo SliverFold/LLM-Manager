@@ -6891,6 +6891,7 @@ def benchmarks_scores():
         except ValueError:
             pass
     latest = {}  # (service_key, suite) -> (mtime, report)
+    latest_perf = {}  # service_key -> (mtime, {ts, output_tps, ttft_ms})
     d = _bench_dir()
     if d.is_dir():
         for f in d.glob('*.json'):
@@ -6905,6 +6906,18 @@ def benchmarks_scores():
             except ValueError:
                 continue
             if raw.get('kind') != 'intel':
+                # GuideLLM performance report -> newest per service.
+                if 'benchmarks' in raw:
+                    summ = _bench_summary(f)
+                    hl = summ.get('headlines') or {}
+                    if hl.get('output_tps') is not None:
+                        mt = f.stat().st_mtime
+                        if key not in latest_perf or mt > latest_perf[key][0]:
+                            latest_perf[key] = (mt, {
+                                'ts': summ['ts'],
+                                'output_tps': hl.get('output_tps'),
+                                'ttft_ms': hl.get('ttft_ms'),
+                            })
                 continue
             suite = raw.get('suite')
             if suite not in ('brains', 'tools'):
@@ -6912,7 +6925,7 @@ def benchmarks_scores():
             mt = f.stat().st_mtime
             if (key, suite) not in latest or mt > latest[(key, suite)][0]:
                 latest[(key, suite)] = (mt, raw)
-    for key in sorted({k for k, _ in latest}):
+    for key in sorted({k for k, _ in latest} | set(latest_perf)):
         ent = {'key': key}
         for suite in ('brains', 'tools'):
             hit = latest.get((key, suite))
@@ -6921,6 +6934,8 @@ def benchmarks_scores():
                     'ts': _time.strftime('%Y-%m-%d %H:%M', _time.localtime(hit[0])),
                     'scores': hit[1].get('scores') or [],
                 }
+        if key in latest_perf:
+            ent['perf'] = latest_perf[key][1]
         out['models'].append(ent)
     return jsonify(out)
 

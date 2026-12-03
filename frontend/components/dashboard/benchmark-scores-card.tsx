@@ -20,7 +20,8 @@ import { HoverNote } from './hover-note';
 
 interface IntelScore { label: string; value: number }
 interface IntelRun { ts: string; scores: IntelScore[] }
-interface IntelModel { key: string; brains?: IntelRun; tools?: IntelRun }
+interface PerfRun { ts: string; output_tps: number | null; ttft_ms: number | null }
+interface IntelModel { key: string; brains?: IntelRun; tools?: IntelRun; perf?: PerfRun }
 interface RefModel {
   id: string; vendor: string; label: string;
   scores: Record<string, number>;
@@ -147,6 +148,17 @@ export function BenchmarkScoresCard() {
     ? ref?.models?.find((x) => x.id === cloudId)?.label
     : undefined;
 
+  // Newest GuideLLM performance run per model (speed, separate section).
+  const perfRows = useMemo(
+    () => models.filter((m) => m.perf).map((m) => ({ key: m.key, ...m.perf! })),
+    [models],
+  );
+
+  const descKey = isTools ? 'bc.descTools'
+    : metric === 'GSM8K' ? 'bc.descGsm8k'
+    : metric === 'MMLU-Pro' ? 'bc.descMmupro'
+    : 'bc.descIfeval';
+
   return (
     <CollapsibleCard
       icon={<Brain className="h-4 w-4 shrink-0 text-primary" />}
@@ -161,7 +173,10 @@ export function BenchmarkScoresCard() {
       expanded={expanded}
       onToggle={() => setExpanded((v) => !v)}
     >
-      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+      <div className="text-[11px] font-semibold text-foreground">{t('bc.secIntel')}</div>
+      <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{t('bc.descIntel')}</div>
+
+      <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
         <span className="text-muted-foreground">{t('bc.test')}</span>
         <select
           value={metric}
@@ -197,6 +212,7 @@ export function BenchmarkScoresCard() {
           <span className="ml-2 text-muted-foreground italic">{t('bc.toolsNote')}</span>
         )}
       </div>
+      <div className="mt-1 text-[11px] leading-snug text-muted-foreground">{t(descKey)}</div>
 
       {rows.length === 0 ? (
         <div className="py-4 text-center text-xs text-muted-foreground">{t('bc.noData')}</div>
@@ -260,6 +276,35 @@ export function BenchmarkScoresCard() {
           ))}
         </div>
       ) : null}
+
+      <div className="mt-3 border-t border-border pt-2.5">
+        <div className="text-[11px] font-semibold text-foreground">{t('bc.secPerf')}</div>
+        <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{t('bc.descPerf')}</div>
+        {perfRows.length ? (
+          <table className="mt-2 w-full text-[11px]">
+            <thead>
+              <tr className="text-left text-muted-foreground">
+                <th className="pb-1 font-normal">{t('bc.perfModel')}</th>
+                <th className="pb-1 text-right font-normal">{t('bc.perfTps')}</th>
+                <th className="pb-1 text-right font-normal">{t('bc.perfTtft')}</th>
+                <th className="pb-1 text-right font-normal">{t('bc.perfTs')}</th>
+              </tr>
+            </thead>
+            <tbody className="font-mono">
+              {perfRows.map((p) => (
+                <tr key={p.key} className="border-t border-border/60">
+                  <td className="font-sans py-1" title={p.key}>{shortLabel(p.key)}</td>
+                  <td className="py-1 text-right">{p.output_tps != null ? p.output_tps.toFixed(1) : '-'}</td>
+                  <td className="py-1 text-right">{p.ttft_ms != null ? p.ttft_ms.toFixed(0) : '-'}</td>
+                  <td className="py-1 text-right text-muted-foreground/70">{p.ts}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <div className="mt-1.5 text-[11px] text-muted-foreground">{t('bc.noPerf')}</div>
+        )}
+      </div>
     </CollapsibleCard>
   );
 }
