@@ -96,6 +96,10 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
   const [cmpId, setCmpId] = useState<string>(() => {
     try { return localStorage.getItem('dashboard.benchCmp') ?? ''; } catch { return ''; }
   });
+  // Which entry of the model's run history each column shows (run-vs-run
+  // mode): 0 = newest, 1 = previous, ... — how older dated runs get picked.
+  const [aRunIdx, setARunIdx] = useState(0);
+  const [bRunIdx, setBRunIdx] = useState(1);
   const [expanded, setExpanded] = useState<boolean>(() => {
     try { return (localStorage.getItem('dashboard.benchScoresOpen') ?? '1') === '1'; } catch { return true; }
   });
@@ -242,11 +246,26 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
   // Same model in both pickers = compare that model against its OWN previous
   // run (different perf presets, CUDA/ROCm versions, quant builds, ...).
   const runVsRun = !!(A && B && A.kind === 'local' && B.kind === 'local' && A.model.key === B.model.key);
-  const bRunIdx = runVsRun ? 1 : 0;
-  const hasPrevRun = !runVsRun || (A && A.kind === 'local' && (
-    KIND_ORDER.some((k) => !!A.model[k] && ((A.model[k]!.runs?.length ?? 1) > 1))
-    || !!A.model.perf && (A.model.perf.runs?.length ?? 1) > 1
-  ));
+  // Column run indexes: which entry of the history each column shows.
+  const aIdx = aRunIdx;
+  const bIdx = runVsRun ? bRunIdx : 0;
+  // Run history of the suite matching the current test, newest first — the
+  // option list for the run pickers below the model pickers.
+  const histKey: 'brains' | 'livebench' | 'tools' | 'perf' =
+    isPerf ? 'perf' : isTools ? 'tools' : metric === 'LiveBench' ? 'livebench' : 'brains';
+  const histOf = (m: IntelModel): { ts?: string; preset?: string | null }[] => {
+    const r: any = histKey === 'perf' ? m.perf : m[histKey];
+    if (!r) return [];
+    return r.runs && r.runs.length ? r.runs : [r];
+  };
+  const hist = A && A.kind === 'local' ? histOf(A.model) : [];
+  const hasPrevRun = !runVsRun || hist.length > 1;
+  // Switching model or test resets to newest-vs-previous.
+  useEffect(() => {
+    setARunIdx(0);
+    setBRunIdx(Math.min(1, Math.max(0, hist.length - 1)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [A?.id, B?.id, metric]);
   const sideColor = (s: Side | null) =>
     !s ? 'var(--muted-foreground)'
       : s.kind === 'local' ? companyColor(localName(s.model))
@@ -261,8 +280,8 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
     const aCloud = A.kind === 'cloud' ? A.refm.scores[metric] : undefined;
     const bCloud = B?.kind === 'cloud' ? B.refm.scores[metric] : undefined;
     if (isPerf) {
-      const pa = A.kind === 'local' ? perfOf(A.model, 0) : null;
-      const pb = B && B.kind === 'local' ? perfOf(B.model, bRunIdx) : null;
+      const pa = A.kind === 'local' ? perfOf(A.model, aIdx) : null;
+      const pb = B && B.kind === 'local' ? perfOf(B.model, bIdx) : null;
       if (pa || pb) {
         out.push({
           key: 'perf', label: 'GuideLLM',
@@ -276,8 +295,8 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
       return out;
     }
     for (const k of KIND_ORDER) {
-      const ra = A.kind === 'local' ? runOf(A.model, k, 0) : null;
-      const rb = B && B.kind === 'local' ? runOf(B.model, k, bRunIdx) : null;
+      const ra = A.kind === 'local' ? runOf(A.model, k, aIdx) : null;
+      const rb = B && B.kind === 'local' ? runOf(B.model, k, bIdx) : null;
       if (!ra && !rb && aCloud == null && bCloud == null) continue;
       const labels: string[] = [];
       for (const s of ra?.scores ?? []) labels.push(s.label);
@@ -305,7 +324,7 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
     }
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [A?.id, B?.id, metric, isPerf, ref]);
+  }, [A?.id, B?.id, metric, isPerf, ref, aRunIdx, bRunIdx]);
 
   const tipFor = (label: string) =>
     ({
@@ -507,9 +526,10 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
                       onMouseLeave={() => setHoverIdx(null)}>
               <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
               {hoverIdx != null && rows[hoverIdx] ? (
-                // Highlighting a bar throws a red guide across the whole plot at
-                // its score, and every other bar shows its % difference from it.
-                <ReferenceLine y={rows[hoverIdx].value} stroke="#ef4444" strokeWidth={1.5} ifOverflow="extendDomain" />
+                // Highlighting a bar throws a thin white guide across the whole
+                // plot at its score (thin so it doesn't slash through the value
+                // labels), and every other bar shows its % difference from it.
+                <ReferenceLine y={rows[hoverIdx].value} stroke="#ffffff" strokeOpacity={0.85} strokeWidth={0.75} ifOverflow="extendDomain" />
               ) : null}
               <XAxis dataKey="name" tick={false} interval={0} height={14} tickMargin={0} />
               <YAxis domain={isPerf ? [0, 'auto'] : [0, 100]} tick={{ fontSize: 10, fill: 'var(--muted-foreground)' }} />
@@ -559,6 +579,30 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
           {runVsRun ? (
             <div className="mt-0.5 text-[10px] italic text-muted-foreground">
               {hasPrevRun ? t('bc.runVsRun') : t('bc.onlyOneRun')}
+            </div>
+          ) : null}
+          {/* Run pickers: choose ANY dated run for either column — the saved
+              history for the selected test, newest first. */}
+          {runVsRun && hist.length > 1 ? (
+            <div className={`${CMP_GRID} mt-1 items-center text-[11px]`}>
+              <span className="text-muted-foreground" title={t('bc.runSelTip')}>{t('bc.runSel')}</span>
+              {[0, 1].map((col) => {
+                const idx = col === 0 ? aIdx : bIdx;
+                const setIdx = col === 0 ? setARunIdx : setBRunIdx;
+                return (
+                  <select key={col}
+                    value={Math.min(idx, hist.length - 1)}
+                    onChange={(e) => setIdx(Number(e.target.value))}
+                    className="min-w-0 w-full rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground"
+                  >
+                    {hist.map((r, i) => (
+                      <option key={i} value={i}>
+                        {r.ts}{r.preset ? ` · ${r.preset}` : r.preset === '' ? ` · ${t('bc.defaultCfg')}` : ''}{i === 0 ? ` (${t('bc.runNewest')})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                );
+              })}
             </div>
           ) : null}
           {groups.map((g) => (

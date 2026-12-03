@@ -187,7 +187,9 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: () => void }) {
   const gpu = status.devices.map((d) => cleanGpuName(d.name)).filter(Boolean).join(', ') || '—';
 
   return (
-    <Card className="bg-card border border-border/50">
+    // Running state rides on the card border itself — same green border +
+    // faint ring as a running service card, so the state reads at a glance.
+    <Card className={`bg-card border ${status.running ? 'border-emerald-500/60 ring-1 ring-emerald-500/25' : 'border-border/50'}`}>
       <CardHeader>
         <CardTitle className="flex items-center justify-between">
           <span className="flex items-center gap-2">
