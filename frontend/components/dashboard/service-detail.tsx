@@ -320,6 +320,9 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   // The estimate's inputs, used to tie the %VRAM and context sliders together.
   const [estimateInfo, setEstimateInfo] = useState<{
     total_vram_gb: number; model_size_gb: number; kv_per_token_bytes: number; overhead_gb: number;
+    // What a start right NOW would get per card (advisory; the slider budget
+    // itself is static — the full card). Keyed by card index as a string.
+    free_vram_gb_by_card?: Record<string, number> | null;
     rope_scaling?: { type: string; factor: number; max_position_embeddings: number | null; effective_max_window: number | null } | null;
     config?: { num_hidden_layers: number | null; num_key_value_heads: number | null; head_dim: number | null; max_position_embeddings: number | null };
     tp?: number | null; bottleneck_gpu?: number | null;
@@ -335,6 +338,47 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   const ctxMin = estimatedMaxCtx && estimatedMaxCtx < 64000 ? estimatedMaxCtx : 64000;
   const ctxMax = Math.max(ctxMin, estimatedMaxCtx ?? (service.loader === 'radiance' ? 1048576 : 262144));
   const ctxValue = Math.min(Math.max(maxModelLen ?? (estimatedMaxCtx ?? 102400), ctxMin), ctxMax);
+
+  // The sliders budget the card's FULL VRAM, so they stay settable while
+  // another model (ComfyUI, Strata, another service) sits on the card. That
+  // makes the honest question "would a START right now fit?": compare what a
+  // start would get per card (free_vram_gb_by_card, this service's own
+  // occupancy already excluded) against the claim these settings make at the
+  // current context. When it wouldn't fit, warn in amber — saving is still
+  // fine, and the start path / engine are the final word. Same claim equation
+  // the %VRAM <-> context sync uses, so the warning can't disagree with the
+  // sliders.
+  const vramNowWarn = (() => {
+    const free = estimateInfo?.free_vram_gb_by_card;
+    if (!free || !estimateInfo) return null;
+    const kvCtx = ctxValue * estimateInfo.kv_per_token_bytes / 1024 ** 3;
+    let worst: { gpu: number; free: number; want: number } | null = null;
+    const opt = estimateInfo.tp_options
+      ? (estimateInfo.tp_options.find((o) => o.tp === estimateInfo.tp) ?? estimateInfo.tp_options[0])
+      : null;
+    if (opt) {
+      const floor = estimateInfo.overhead_floor_gb ?? 2.5;
+      const frac = estimateInfo.overhead_frac ?? 0.18;
+      const w = opt.tp > 1 ? estimateInfo.model_size_gb / opt.tp : estimateInfo.model_size_gb;
+      for (const p of opt.per_gpu) {
+        const kvFixed = p.kv_fixed_gb ?? 0;
+        const claim = Math.max(w + floor + kvFixed + kvCtx / opt.tp,
+                               (w + kvFixed + kvCtx / opt.tp) / (1 - frac));
+        const f = free[String(p.gpu)];
+        if (f != null && f + 0.05 < claim && (!worst || claim - f < worst.want - worst.free)) {
+          worst = { gpu: p.gpu, free: f, want: claim };
+        }
+      }
+    } else {
+      const want = estimateInfo.model_size_gb + estimateInfo.overhead_gb + kvCtx;
+      for (const [g, f] of Object.entries(free)) {
+        if (f != null && f + 0.05 < want && (!worst || want - f < worst.want - worst.free)) {
+          worst = { gpu: Number(g), free: f, want };
+        }
+      }
+    }
+    return worst;
+  })();
 
   // The service's loader (default to vllm for legacy services without the field)
   const loaderKey = service.loader || 'vllm';
@@ -415,6 +459,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             model_size_gb: data.model_size_gb,
             kv_per_token_bytes: data.kv_per_token_bytes,
             overhead_gb: data.overhead_gb ?? 2.0,
+            free_vram_gb_by_card: data.free_vram_gb_by_card ?? null,
             rope_scaling: data.rope_scaling ?? null,
             config: data.config ?? null,
             tp: data.tp ?? null,
@@ -1596,6 +1641,20 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   </Button>
                 </div>
               </div>
+              {/* Static budgets mean the sliders can be set past what is free
+                  right now — this is where that honesty surfaces: an amber
+                  advisory when a START at these settings wouldn't fit the
+                  free VRAM. The setting still saves (unload the competitor,
+                  then start). */}
+              {vramNowWarn && (
+                <p className="text-xs text-amber-500">
+                  {t('sd.ctxFreeNow', {
+                    gpu: vramNowWarn.gpu,
+                    free: vramNowWarn.free.toFixed(1),
+                    want: vramNowWarn.want.toFixed(1),
+                  })}
+                </p>
+              )}
               {/* 'This machine' facts for every loader — what the box can hold
                   and which cards this service was put on — as the card's footer,
                   below the context slider, so the controls fill the top of the

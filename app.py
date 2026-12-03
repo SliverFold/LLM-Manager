@@ -919,23 +919,23 @@ def estimate_max_context():
     else:
         cards = [int(gpu_index)]
     vram_gb_by_card = {g: _get_gpu_vram_gb(g) for g in cards}
-    # Free-VRAM cap: a NEW launch can only get what is free right now.
-    # Without this, a card still holding another model (radiance mid-
-    # teardown — Stop can lag a full minute — Strata, ComfyUI) budgets its
-    # FULL total, and the slider promises contexts the driver cannot
-    # allocate (segfault at load). Exception: the service being estimated
-    # is ITSELF running on the card — its own occupancy frees on the next
-    # restart, so it budgets against the full card. A probe failure (no
-    # free value for a card) keeps the total: don't lie in either
-    # direction.
+    # The budget is the card's FULL VRAM (times the service's %VRAM claim),
+    # never "what is free right now". A free-VRAM clamp made the sliders
+    # un-settable while another model sat on the card (radiance mid-teardown,
+    # Strata, ComfyUI): the ceiling dropped to the leftovers, so tuning this
+    # service's VRAM/context required unloading everything else first. What
+    # is free for a next start is still measured (free_start_gb_by_card) and
+    # reported so the card can WARN in amber when the current settings
+    # wouldn't fit at start — the start path and the engine stay the
+    # enforcement (vLLM refuses to reserve what isn't there, llama.cpp gets
+    # _llama_cpp_context_guard's advice). A probe failure (no usage value
+    # for a card) just omits that card from the advisory.
     # The driver/OS baseline that sits on EVERY ROCm card (~1 GiB — amdgpu
     # state, surfaces, kernel). It is not a competitor for a new launch:
-    # subtracting it from the cap made the card's advertised max rattle
-    # between ~110K and ~180K tokens with the driver's transient state, and
-    # the card persisted whichever transient low it saw as the service's
-    # max_model_len on the next start — a "rogue clamp" that baked a
-    # permanently smaller context below what the 97% claim actually holds.
+    # counting it as occupancy made the advertised numbers rattle ~1 GB with
+    # the driver's transient state.
     DRIVER_BASELINE_GB = 1.2
+    free_start_gb_by_card: dict = {}
     try:
         # get_gpu_info() reports memory_used / memory_total in MB (both
         # vendor paths).
@@ -955,12 +955,12 @@ def estimate_max_context():
     if used_by_card:
         for g in cards:
             if g in used_by_card and g not in running_gpus:
-                # Cap on real third-party usage (above the driver baseline)
-                # only — a card still holding ANOTHER model budgets against
-                # the space that model actually occupies.
+                # Third-party occupancy (above the driver baseline) only —
+                # this service's OWN occupancy frees on the next restart, so
+                # it doesn't shrink the space a start would get.
                 real_used = max(0.0, used_by_card[g] - DRIVER_BASELINE_GB)
-                cap_gb = max(0.0, total_by_card.get(g, vram_gb_by_card[g]) - real_used)
-                vram_gb_by_card[g] = min(vram_gb_by_card[g], cap_gb)
+                free_start_gb_by_card[g] = max(
+                    0.0, total_by_card.get(g, vram_gb_by_card[g]) - real_used)
     total_vram_gb = sum(vram_gb_by_card.values())
 
     # 4b. Effective %VRAM / context / KV budget for the estimate. The
@@ -1348,6 +1348,13 @@ def estimate_max_context():
         'kv_per_token_bytes': kv_per_token,
         'model_size_gb': round(model_size_gb, 1),
         'total_vram_gb': round(total_vram_gb, 1),
+        # What a start right NOW would get per card (total minus other
+        # models' occupancy; this service's own occupancy excluded). Advisory
+        # only — the estimate above is static (full card). Omitted when the
+        # probe failed or the service itself runs on the card.
+        'free_vram_gb_by_card': ({str(g): round(v, 1)
+                                  for g, v in free_start_gb_by_card.items()}
+                                 or None),
         'available_kv_gb': round(available_vram_gb, 2),
         # Effective values the frontend uses to tie the %VRAM and context
         # sliders together (pct <-> context is not linear: model size +
