@@ -1429,16 +1429,25 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                         />
                       </label>
                     ))}
+                    {/* The number grid has an odd count, so the cell beside the
+                        last field ('Keep off the card') is empty — the Set
+                        button lives there now, right where the row it saves
+                        ends, instead of on its own line under the grid. */}
+                    <div className="flex flex-col gap-1">
+                      {/* Invisible label of the same line-height keeps the
+                          button exactly level with the inputs in the grid. */}
+                      <span className="invisible text-[10px]">.</span>
+                      <Button
+                        size="sm"
+                        className="h-6 w-fit gap-1 px-2 text-[11px]"
+                        onClick={applyStrataNumbers}
+                        disabled={strataSaving}
+                      >
+                        {strataSaving ? t('sd.setting') : t('sd.set')}
+                      </Button>
+                    </div>
                   </div>
                   <div className="flex items-center gap-2 pb-1">
-                    <Button
-                      size="sm"
-                      className="h-6 gap-1 px-2 text-[11px]"
-                      onClick={applyStrataNumbers}
-                      disabled={strataSaving}
-                    >
-                      {strataSaving ? t('sd.setting') : t('sd.set')}
-                    </Button>
                     <span className="text-[10px] text-muted-foreground">{t('sd.strataEmptyAuto')}</span>
                   </div>
                   <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
