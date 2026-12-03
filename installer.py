@@ -3549,6 +3549,181 @@ def list_media_models(slug):
     return {'success': True, 'models': out, 'dir': str(models_dir)}
 
 
+# ---------------------------------------------------------------------------
+# Vendor support + 'in use' detection for ALL installer cards.
+#
+# MAIN_GPU_SUPPORT mirrors each project's hardware docs (Dec 2026), same
+# yes/partial/no language as MEDIA_BACKENDS gpus. 'active' answers "which
+# vendor stack is this install actually built/runs on" — detected from
+# install artifacts only (torch wheel tag, CMake flags, bundled runtime dirs,
+# binary names), with the host GPU vendor as fallback for installs that
+# bundle every runtime (Ollama, LM Studio). Never guesses when unsure:
+# active=None keeps the plain support chips.
+# ---------------------------------------------------------------------------
+
+MAIN_GPU_SUPPORT = {
+    'vllm':     {'nvidia': 'yes', 'amd': 'yes', 'intel': 'partial', 'cpu': 'no'},
+    'paiton':   {'nvidia': 'no',  'amd': 'yes', 'intel': 'no',      'cpu': 'no'},
+    'paiton_docker': {'nvidia': 'no', 'amd': 'yes', 'intel': 'no',  'cpu': 'no'},
+    'radiance': {'nvidia': 'partial', 'amd': 'yes', 'intel': 'no',  'cpu': 'no'},
+    'lmstudio': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'partial', 'cpu': 'partial'},
+    'llamacpp': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'yes',     'cpu': 'yes'},
+    'ollama':   {'nvidia': 'yes', 'amd': 'yes', 'intel': 'yes',     'cpu': 'partial'},
+    'strata':   {'nvidia': 'no',  'amd': 'yes', 'intel': 'partial', 'cpu': 'no'},
+    'comfyui':  {'nvidia': 'yes', 'amd': 'yes', 'intel': 'yes',     'cpu': 'partial'},
+}
+
+_HOST_VENDOR = {'t': 0.0, 'v': 'unknown'}
+
+
+def host_gpu_vendor():
+    """Host GPU vendor ('amd'|'nvidia'|'intel'|'unknown'), cached 60s so the
+    4s status polls do not spawn rocm-smi/nvidia-smi every time."""
+    now = time.time()
+    if now - _HOST_VENDOR['t'] > 60:
+        _HOST_VENDOR['t'] = now
+        _HOST_VENDOR['v'] = detect_system().get('vendor', 'unknown')
+    return _HOST_VENDOR['v']
+
+
+def _torch_stack(venv_path):
+    """Vendor + stack version from a venv's torch/version.py (file read only,
+    no python spawn): __version__ carries +rocm6.4 / +cu128 / +xpu tags."""
+    try:
+        for vf in Path(venv_path).expanduser().glob('lib/python*/site-packages/torch/version.py'):
+            txt = vf.read_text(errors='ignore')
+            m = re.search(r"__version__\s*=\s*['\"]([^'\"]+)", txt)
+            if not m:
+                continue
+            v = m.group(1)
+            mr = re.search(r'\+rocm(\d+\.\d+)', v)
+            if mr:
+                return {'vendor': 'amd', 'stack': 'ROCm ' + mr.group(1)}
+            mc = re.search(r'\+cu(\d{2,3})\b', v)
+            if mc:
+                c = mc.group(1)
+                return {'vendor': 'nvidia', 'stack': f'CUDA {c[:-1]}.{c[-1]}'}
+            if '+xpu' in v:
+                return {'vendor': 'intel', 'stack': 'XPU/IPEX'}
+            return {'vendor': 'cpu', 'stack': 'CPU build'}
+    except OSError:
+        pass
+    return None
+
+
+def _llamacpp_stack():
+    """Which GGML backend the llama.cpp build tree was compiled with."""
+    home = Path.home()
+    for cache in (home / 'llama.cpp' / 'build' / 'CMakeCache.txt',
+                  home / 'llama.cpp' / 'build' / 'cuda' / 'CMakeCache.txt'):
+        try:
+            txt = cache.read_text(errors='ignore')
+        except OSError:
+            continue
+        def on(flag):
+            return flag + ':BOOL=ON' in txt
+        if on('GGML_HIP'):
+            return {'vendor': 'amd', 'stack': 'ROCm (HIP)'}
+        if on('GGML_CUDA'):
+            return {'vendor': 'nvidia', 'stack': 'CUDA (ggml)'}
+        if on('GGML_VULKAN'):
+            v = host_gpu_vendor()
+            return {'vendor': v if v in ('amd', 'intel', 'nvidia') else 'amd', 'stack': 'Vulkan'}
+        if on('GGML_SYCL'):
+            return {'vendor': 'intel', 'stack': 'SYCL'}
+        return {'vendor': 'cpu', 'stack': 'CPU build'}
+    return None
+
+
+def _ollama_stack():
+    """Ollama bundles runtimes as subdirs (rocm, cuda_v12, cuda_v13, ggml-cpu*).
+    Installed runtimes + the host GPU vendor decide which one is in use."""
+    home = Path.home()
+    runtimes = set()
+    for root in (home / '.ollama' / 'lib' / 'ollama', home / 'ollama' / 'lib' / 'ollama',
+                 Path('/usr/local/lib/ollama'), Path('/usr/lib/ollama')):
+        try:
+            names = set(os.listdir(root))
+        except OSError:
+            continue
+        if any(n.startswith('rocm') for n in names):
+            runtimes.add('amd')
+        if any(n.startswith('cuda_v') for n in names):
+            runtimes.add('nvidia')
+        if any(n.startswith('ggml-cpu') for n in names):
+            runtimes.add('cpu')
+    if not runtimes:
+        return None
+    v = host_gpu_vendor()
+    pick = v if v in runtimes and v != 'cpu' else ('cpu' if 'cpu' in runtimes else next(iter(runtimes)))
+    label = {'amd': 'ROCm runtime', 'nvidia': 'CUDA runtime', 'cpu': 'CPU runtime'}[pick]
+    return {'vendor': pick, 'stack': label}
+
+
+def main_gpu_info(slug, det=None):
+    """{'gpus': ..., 'active': {'vendor','stack'} | None} for a main tool.
+    det = that tool's detect_* output (used for version-derived stacks)."""
+    gpus = MAIN_GPU_SUPPORT.get(slug)
+    if not gpus:
+        return None
+    active = None
+    installed = bool((det or {}).get('installed'))
+    if installed:
+        host = host_gpu_vendor()
+        if slug == 'vllm':
+            if (det or {}).get('rocm_version'):
+                active = {'vendor': 'amd', 'stack': 'ROCm ' + det['rocm_version']}
+            elif (det or {}).get('cuda_version'):
+                active = {'vendor': 'nvidia', 'stack': 'CUDA ' + det['cuda_version']}
+        elif slug == 'comfyui':
+            active = _torch_stack(Path((det or {}).get('dir') or '~/ComfyUI-plain').expanduser() / '.venv')
+        elif slug == 'llamacpp':
+            active = _llamacpp_stack()
+        elif slug == 'ollama':
+            active = _ollama_stack()
+        elif slug == 'paiton':
+            v = _torch_stack(Path(os.path.expanduser('~/vllm-venv')))
+            active = v or {'vendor': 'amd', 'stack': 'ROCm kernels'}
+        elif slug in ('paiton_docker', 'radiance'):
+            active = {'vendor': 'amd', 'stack': 'ROCm (docker image)'}
+        elif slug == 'strata':
+            fam = (det or {}).get('family_backend') or ''
+            vmap = {'rocm': 'amd', 'sycl': 'intel', 'cuda': 'nvidia'}
+            active = {'vendor': vmap.get(fam, 'amd'),
+                      'stack': ((det or {}).get('family') or 'ROCm') + ' (docker image)'}
+        elif slug == 'lmstudio':
+            v = host if host in ('amd', 'nvidia', 'intel') else None
+            active = {'vendor': v, 'stack': 'bundled runtime'} if v else None
+    return {'gpus': gpus, 'active': active}
+
+
+def media_backend_active(slug, det_installed):
+    """Vendor stack a media backend install runs on (installer cards use the
+    same chips as the main cards)."""
+    if not det_installed:
+        return None
+    spec = MEDIA_BACKENDS.get(slug) or {}
+    host = host_gpu_vendor()
+    d = Path(os.path.expanduser(spec.get('dir', '~'))).expanduser()
+    if slug == 'koboldcpp':
+        if (d / 'koboldcpp').exists() and not (d / 'koboldcpp-nocuda').exists():
+            return {'vendor': 'nvidia', 'stack': 'CUDA build'}
+        if (d / 'koboldcpp-nocuda').exists():
+            v = host if host in ('amd', 'intel') else 'cpu'
+            return {'vendor': v, 'stack': 'Vulkan build'}
+    if slug == 'basalt':
+        return {'vendor': 'nvidia', 'stack': 'CUDA'}
+    if slug == 'tensorrt':
+        return {'vendor': 'nvidia', 'stack': 'TensorRT/CUDA'}
+    if slug == 'llamafile':
+        # Single portable binary bundling every ggml backend — the host GPU wins.
+        v = host if host in ('amd', 'nvidia', 'intel') else 'cpu'
+        return {'vendor': v, 'stack': 'bundled ggml'}
+    t = _torch_stack(d / '.venv')
+    if t:
+        return t
+    return None
+
 def media_backends_status():
     """All media backends for the media card dropdown + sidebar buttons."""
     rows = []
@@ -3559,6 +3734,7 @@ def media_backends_status():
             'port': spec['port'], 'ui': spec['ui'], 'url': spec['url'],
             'installed': det['installed'], 'note': spec['note'],
             'gpus': spec.get('gpus', {}),
+            'active': media_backend_active(slug, det['installed']),
             'llm': bool(spec.get('llm', False)),
             'running': _media_backend_running(slug),
             'startable': slug != 'diffrhythm',

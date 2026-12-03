@@ -7165,7 +7165,7 @@ def get_installer_status():
     ov_profile = request.args.get('ov_profile') or ''
     with installer.JOBS_LOCK:
         jobs = [dict(j) for j in installer.JOBS.values()]
-    return jsonify({
+    data = {
         'system': installer.detect_system(),
         'docker': installer.detect_docker(),
         'vllm': installer.detect_vllm(venv),
@@ -7189,7 +7189,15 @@ def get_installer_status():
         'vcc': {**installer.detect_vcc(vcc_profile), 'profiles': installer.detect_vcc_profiles(),
                  'service_profiles': _service_profile_map()},
         'jobs': jobs,
-    })
+    }
+    # Vendor chips for the main installer cards: support matrix + which stack
+    # an installed tool actually runs on (installer.main_gpu_info).
+    for slug in ('vllm', 'paiton', 'paiton_docker', 'strata', 'radiance',
+                 'lmstudio', 'llamacpp', 'ollama', 'comfyui'):
+        info = installer.main_gpu_info(slug, data.get(slug))
+        if info:
+            data[slug].update(info)
+    return jsonify(data)
 
 @app.route('/api/installer/vllm', methods=['POST'])
 def install_vllm():
@@ -7963,6 +7971,7 @@ def media_backend_list():
                      'url': spec['url'], 'dir': det['dir'], 'port': spec['port'],
                      'ui': spec['ui'], 'note': spec['note'],
                      'gpus': spec.get('gpus', {}),
+                     'active': installer.media_backend_active(slug, det['installed']),
                      'llm': bool(spec.get('llm', False)),
                      'installed': det['installed'], 'version': det['version'],
                      'running': installer._port_listening(spec['port'])

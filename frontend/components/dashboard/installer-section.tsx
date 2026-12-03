@@ -13,6 +13,53 @@ import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
 import { Cpu, Bot, Download, RefreshCw, ExternalLink, CheckCircle2, AlertCircle, Trash2, XCircle, Image as ImageIcon, Sparkles, Brain, ChevronDown, Search, Zap, Gauge, Terminal, Boxes, FileText, Copy, Palette } from 'lucide-react';
 
+type VendorState = {
+  gpus?: Record<string, string> | null;
+  active?: { vendor: string; stack?: string } | null;
+};
+
+// Basalt-style vendor chips for every installer card. Not installed: the
+// vendor support matrix straight from upstream docs (✓ supported, ◐ partial,
+// ✗ none). Installed: only the stack actually in use stays lit (ring +
+// bold), the rest dim out, and the detected stack version prints alongside
+// (ROCm 6.4, CUDA 12.8, Vulkan…). active comes from install artifacts —
+// torch wheel tag, CMake flags, bundled runtime dirs, binary names.
+function VendorChips({ gpus, active }: VendorState) {
+  if (!gpus || !Object.keys(gpus).length) return null;
+  const order = [['nvidia', 'Nvidia'], ['amd', 'AMD'], ['intel', 'Intel'], ['cpu', 'CPU']] as const;
+  return (
+    <div className="flex items-center gap-1.5 flex-wrap">
+      {order
+        .filter(([k]) => gpus[k])
+        .map(([k, label]) => {
+          const lvl = gpus[k];
+          const isActive = active?.vendor === k;
+          const dim = Boolean(active) && !isActive;
+          let cls =
+            lvl === 'yes'
+              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+              : lvl === 'partial'
+                ? 'border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                : 'border-border bg-muted text-muted-foreground';
+          if (isActive)
+            cls =
+              'border-emerald-500/70 bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 ring-1 ring-emerald-500/50 font-semibold';
+          return (
+            <span
+              key={k}
+              className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${cls} ${dim ? 'opacity-40' : ''}`}
+            >
+              {label} {isActive ? '✓' : lvl === 'yes' ? '✓' : lvl === 'partial' ? '◐' : '✗'}
+            </span>
+          );
+        })}
+      {active?.stack && (
+        <span className="text-[10px] text-muted-foreground font-mono">{active.stack}</span>
+      )}
+    </div>
+  );
+}
+
 interface InstallerStatus {
   system: {
     vendor: string;
@@ -22,7 +69,7 @@ interface InstallerStatus {
     uv: string | null;
     disk_free_gb: number;
   };
-  vllm: { installed: boolean; venv: string; version: string | null; rocm_version: string | null; cuda_version?: string | null; installed_at?: string | null; detail: string };
+  vllm: { installed: boolean; venv: string; version: string | null; rocm_version: string | null; cuda_version?: string | null; installed_at?: string | null; detail: string; gpus?: Record<string, string> | null; active?: { vendor: string; stack?: string } | null };
   docker: { installed: boolean; running: boolean; detail: string };
   paiton_docker: {
     installed: boolean;
@@ -33,8 +80,9 @@ interface InstallerStatus {
     images?: { tag: string; created: string | null }[];
     weights?: string[];
     installed_at?: string | null;
+    gpus?: Record<string, string> | null; active?: { vendor: string; stack?: string } | null;
   };
-  paiton: { installed: boolean; version: string | null; detail: string };
+  paiton: { installed: boolean; version: string | null; detail: string; gpus?: Record<string, string> | null; active?: { vendor: string; stack?: string } | null };
   strata: {
     installed: boolean;
     image: string | null;
@@ -51,6 +99,7 @@ interface InstallerStatus {
     family_backend?: string;
     family_unsupported?: boolean;
     family_note?: string;
+    gpus?: Record<string, string> | null; active?: { vendor: string; stack?: string } | null;
   };
   radiance: {
     installed: boolean;
@@ -59,6 +108,7 @@ interface InstallerStatus {
     detail: string;
     containers: { name: string; running: boolean; status: string }[];
     installed_at?: string | null;
+    gpus?: Record<string, string> | null; active?: { vendor: string; stack?: string } | null;
   };
   qwen: { installed: boolean; agent: boolean; code: boolean; version?: string | null; installed_at?: string | null; detail: string; connected_to?: string | null };
   qwen_tools: { installed: boolean; agent: boolean; code: boolean; version?: string | null; installed_at?: string | null; detail: string; connected_to?: string | null };
@@ -72,16 +122,17 @@ interface InstallerStatus {
     installed_at?: string | null;
     detail: string;
   };
-  comfyui: { installed: boolean; dir: string; version: string | null; installed_at?: string | null; detail: string };
+  comfyui: { installed: boolean; dir: string; version: string | null; installed_at?: string | null; detail: string; gpus?: Record<string, string> | null; active?: { vendor: string; stack?: string } | null };
   lmstudio: {
     installed: boolean;
     lms: string | null;
     version: string | null;
     installed_at?: string | null;
     detail: string;
+    gpus?: Record<string, string> | null; active?: { vendor: string; stack?: string } | null;
   };
-  llamacpp: { installed: boolean; version: string | null; installed_at?: string | null; detail: string };
-  ollama: { installed: boolean; version: string | null; installed_at?: string | null; detail: string };
+  llamacpp: { installed: boolean; version: string | null; installed_at?: string | null; detail: string; gpus?: Record<string, string> | null; active?: { vendor: string; stack?: string } | null };
+  ollama: { installed: boolean; version: string | null; installed_at?: string | null; detail: string; gpus?: Record<string, string> | null; active?: { vendor: string; stack?: string } | null };
   guidellm: {
     installed: boolean;
     venv: string;
@@ -635,7 +686,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   const [comfyuiDeleting, setComfyuiDeleting] = useState(false);
   // Media backends: rows from /api/installer/media/backends + per-slug model
   // catalogs + busy flags (one slug at a time per flag, like the comfy group).
-  interface MediaBackendRow { slug: string; name: string; kind: string; url: string; dir: string; port: number | null; ui: boolean; note: string; installed: boolean; version: string | null; running: boolean; gpus?: Record<string, string> }
+  interface MediaBackendRow { slug: string; name: string; kind: string; url: string; dir: string; port: number | null; ui: boolean; note: string; installed: boolean; version: string | null; running: boolean; gpus?: Record<string, string>; active?: { vendor: string; stack?: string } | null }
   interface MediaModelRow { slug: string; name: string; family?: string; kind: string; size: string; url?: string; note?: string; downloaded?: boolean; managed?: boolean }
   const [mediaBackends, setMediaBackends] = useState<MediaBackendRow[]>([]);
   const [mediaModels, setMediaModels] = useState<Record<string, MediaModelRow[]>>({});
@@ -1887,6 +1938,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             onToggle={() => closeCard('vllm')}
           >
             <CardDescription>{t('inst.vllmDesc')}</CardDescription>
+            <VendorChips gpus={vllm?.gpus} active={vllm?.active} />
             <div className="flex flex-wrap items-center gap-2">
               {sys && (
                 <Badge variant="secondary">
@@ -2044,6 +2096,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             onToggle={() => closeCard('paiton')}
           >
             <CardDescription>{t('inst.paitonDesc')}</CardDescription>
+            <VendorChips gpus={paitonDocker?.gpus ?? status?.paiton?.gpus} active={paitonDocker?.active ?? status?.paiton?.active} />
             <div className="flex flex-wrap items-center gap-2">
               {docker && (
                 docker.installed && docker.running ? (
@@ -2284,6 +2337,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
               Modular inference engine for AMD GPUs (C++/HIP). Tensor parallelism across multiple cards,
               OpenAI-compatible API, image/video/audio generation. Kernels for RDNA4 (gfx1201), RDNA3, and Strix Halo.
             </CardDescription>
+            <VendorChips gpus={radiance?.gpus} active={radiance?.active} />
             <div className="flex items-center gap-2 flex-wrap">
               {radiance?.installed && (
                 <Badge variant="secondary">image {radiance.version}</Badge>
@@ -2399,6 +2453,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
               onToggle={() => closeCard('lmstudio')}
             >
               <CardDescription>{t('inst.lmsDesc')}</CardDescription>
+              <VendorChips gpus={lms?.gpus} active={lms?.active} />
               <div className="flex items-center gap-2 flex-wrap">
                 {lms?.installed ? (
                   <Button variant="destructive" size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startUninstall('lmstudio')} disabled={uninstalling !== null || installing !== null || updating !== null}>
@@ -2480,6 +2535,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             onToggle={() => closeCard('llamacpp')}
           >
             <CardDescription>{t('inst.llamacppDesc')}</CardDescription>
+            <VendorChips gpus={llamacpp?.gpus} active={llamacpp?.active} />
             <div className="flex flex-wrap items-center gap-2">
               {llamacpp?.installed_at && (
                 <Badge variant="outline">installed {new Date(llamacpp.installed_at).toLocaleDateString()}</Badge>
@@ -2540,6 +2596,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             onToggle={() => closeCard('ollama')}
           >
             <CardDescription>{t('inst.ollamaDesc')}</CardDescription>
+            <VendorChips gpus={ollama?.gpus} active={ollama?.active} />
             <div className="flex flex-wrap items-center gap-2">
               {ollama?.installed_at && (
                 <Badge variant="outline">installed {new Date(ollama.installed_at).toLocaleDateString()}</Badge>
@@ -2608,6 +2665,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             onToggle={() => closeCard('strata')}
           >
             <CardDescription>{t('inst.strataDesc')}</CardDescription>
+            <VendorChips gpus={strata?.gpus} active={strata?.active} />
             <div className="flex flex-wrap items-center gap-2">
               {/* The image family comes from the card, so this chip says which
                   vendor's build this machine runs — and which one Install pulls.
@@ -2845,6 +2903,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             onToggle={() => closeCard('comfyui')}
           >
             <CardDescription>{t('inst.comfyuiDesc')}</CardDescription>
+            <VendorChips gpus={comfyui?.gpus} active={comfyui?.active} />
             <div className="flex flex-wrap items-center gap-2">
               {comfyui?.installed_at && (
                 <Badge variant="outline">installed {new Date(comfyui.installed_at).toLocaleDateString()}</Badge>
@@ -2978,32 +3037,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             >
               <CardDescription>{b.note}</CardDescription>
 
-              {/* Official GPU support per vendor: ✓ supported, ◐ partial
-                  (e.g. CPU-only fallback or untested driver), ✗ unsupported.
-                  Straight from each project's hardware docs (Dec 2026). */}
-              {b.gpus && Object.keys(b.gpus).length > 0 && (
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  {([['nvidia', 'Nvidia'], ['amd', 'AMD'], ['intel', 'Intel'], ['cpu', 'CPU']] as const)
-                    .filter(([k]) => b.gpus![k])
-                    .map(([k, label]) => {
-                      const lvl = b.gpus![k];
-                      return (
-                        <span
-                          key={k}
-                          className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${
-                            lvl === 'yes'
-                              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                              : lvl === 'partial'
-                                ? 'border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400'
-                                : 'border-border bg-muted text-muted-foreground'
-                          }`}
-                        >
-                          {label} {lvl === 'yes' ? '✓' : lvl === 'partial' ? '◐' : '✗'}
-                        </span>
-                      );
-                    })}
-                </div>
-              )}
+              <VendorChips gpus={b.gpus} active={b.active} />
 
               <div className="flex items-center gap-2 flex-wrap">
                 {b.installed ? (
