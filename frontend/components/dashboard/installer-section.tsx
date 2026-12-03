@@ -2983,7 +2983,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                   Straight from each project's hardware docs (Dec 2026). */}
               {b.gpus && Object.keys(b.gpus).length > 0 && (
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  {([['nvidia', 'Nvidia'], ['amd', 'AMD'], ['intel', 'Intel']] as const)
+                  {([['nvidia', 'Nvidia'], ['amd', 'AMD'], ['intel', 'Intel'], ['cpu', 'CPU']] as const)
                     .filter(([k]) => b.gpus![k])
                     .map(([k, label]) => {
                       const lvl = b.gpus![k];
@@ -3055,13 +3055,14 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                       entries={models.map((m) => ({ key: m.slug, name: m.name, family: m.family, tag: m.kind, meta: m.size, note: m.note, downloaded: m.downloaded }))}
                       value={mediaModelSel[s] || ''}
                       onChange={(v) => setMediaModelSel((cur) => ({ ...cur, [s]: v }))}
-                      chips={useChips(t, ['photo', 'video', 'audio'])}
+                      width="flex-1 min-w-[240px]"
+                      chips={useChips(t, ['llm', 'photo', 'video', 'audio'].filter((u) => models.some((m) => useOf(m.kind) === u)))}
                     />
                     {sel?.downloaded ? (
                       <Button
                         variant="destructive"
                         size="sm"
-                        className="h-6 gap-1 px-2 text-[11px]"
+                        className="h-6 shrink-0 gap-1 px-2 text-[11px]"
                         onClick={() => mediaDelete(s, sel.name)}
                         disabled={mediaDeleting === s || mediaDownloading !== null}
                       >
@@ -3072,7 +3073,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                       <Button
                         variant="outline"
                         size="sm"
-                        className="h-6 gap-1 px-2 text-[11px]"
+                        className="h-6 shrink-0 gap-1 px-2 text-[11px]"
                         onClick={() => mediaDownload(s)}
                         disabled={mediaDownloading !== null || installing !== null || uninstalling !== null || !sel}
                       >
@@ -3809,15 +3810,15 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           <div className="min-w-0 flex-1">
             <ModelPicker
               entries={[
-                { key: 'vllm', name: 'vLLM', ...inst(status?.vllm?.installed, status?.vllm?.version) },
-                { key: 'paiton', name: 'Paiton (AMD GPU)', ...inst(status?.paiton_docker?.installed || status?.paiton?.installed, status?.paiton_docker?.version ?? status?.paiton?.version) },
-                { key: 'radiance', name: 'Radiance (AMD multi-GPU)', ...inst(status?.radiance?.installed, status?.radiance?.version) },
-                { key: 'lmstudio', name: 'LM Studio', ...inst(status?.lmstudio?.installed, status?.lmstudio?.version) },
-                { key: 'llamacpp', name: 'llama.cpp (llama-serve)', ...inst(status?.llamacpp?.installed, status?.llamacpp?.version) },
-                { key: 'ollama', name: 'Ollama', ...inst(status?.ollama?.installed, status?.ollama?.version) },
-                { key: 'strata', name: 'Strata (local AI engine)', ...inst(status?.strata?.installed, status?.strata?.version) },
-                { key: 'comfyui', name: 'ComfyUI (image/video/audio)', ...inst(status?.comfyui?.installed, status?.comfyui?.version) },
-                ...mediaBackends.map((b) => ({ key: b.slug, name: `${b.name} (${b.kind})`, ...inst(b.installed, b.version) })),
+                { key: 'vllm', name: 'vLLM (llm)', ...inst(status?.vllm?.installed) },
+                { key: 'paiton', name: 'Paiton (image/video/audio)', ...inst(status?.paiton_docker?.installed || status?.paiton?.installed) },
+                { key: 'radiance', name: 'Radiance (llm/image/video/audio)', ...inst(status?.radiance?.installed) },
+                { key: 'lmstudio', name: 'LM Studio (llm)', ...inst(status?.lmstudio?.installed) },
+                { key: 'llamacpp', name: 'llama.cpp (llm)', ...inst(status?.llamacpp?.installed) },
+                { key: 'ollama', name: 'Ollama (llm)', ...inst(status?.ollama?.installed) },
+                { key: 'strata', name: 'Strata (llm)', ...inst(status?.strata?.installed) },
+                { key: 'comfyui', name: 'ComfyUI (image/video/audio)', ...inst(status?.comfyui?.installed) },
+                ...mediaBackends.map((b) => ({ key: b.slug, name: `${b.name} (${b.kind})`, ...inst(b.installed) })),
               ]}
               value={openKeyFor(BACKEND_KEYS)}
               onChange={pickInstaller}

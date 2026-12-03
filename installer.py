@@ -3078,14 +3078,14 @@ COMFY_MODELS = {
 
 MEDIA_BACKENDS = {
     'invokeai': {
-        'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'partial'},
+        'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'partial', 'cpu': 'partial'},
         'name': 'InvokeAI', 'kind': 'image',
         'url': 'https://github.com/invoke-ai/InvokeAI',
         'dir': '~/invokeai', 'port': 9090, 'ui': True,
         'note': 'Node-graph image suite (SDXL, FLUX, LoRAs). Web UI on :9090.',
     },
     'wangp': {
-        'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'no'},
+        'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'no', 'cpu': 'no'},
         'name': 'WanGP', 'kind': 'video',
         'url': 'https://github.com/deepbeepmeep/WanGP',
         'dir': '~/WanGP', 'port': 7860, 'ui': True,
@@ -3093,47 +3093,47 @@ MEDIA_BACKENDS = {
                 'low-VRAM GPUs. Web UI on :7860.',
     },
     'fugue': {
-        'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'partial'},
-        'name': 'Fugue', 'kind': 'media',
+        'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'partial', 'cpu': 'partial'},
+        'name': 'Fugue', 'kind': 'audio',
         'url': 'https://github.com/bmaltais/fugue',
         'dir': '~/fugue', 'port': None, 'ui': False,
         'note': 'Node-based image/video/song workflows — desktop Qt app, '
                 'no web UI port (launch it from its card).',
     },
     'localai': {
-        'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'yes'},
-        'name': 'LocalAI', 'kind': 'media',
+        'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'yes', 'cpu': 'yes'},
+        'name': 'LocalAI', 'kind': 'llm',
         'url': 'https://localai.io',
         'dir': '~/localai', 'port': 8081, 'ui': True,
         'note': 'OpenAI-compatible all-rounder — LLMs, whisper, TTS and '
                 'diffusion from its model gallery. Web UI on :8081.',
     },
     'acestep': {
-        'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'partial'},
-        'name': 'ACE-Step', 'kind': 'music',
+        'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'partial', 'cpu': 'partial'},
+        'name': 'ACE-Step', 'kind': 'audio',
         'url': 'https://github.com/ACE-Music/ACE-Step-1.5',
         'dir': '~/ACE-Step-1.5', 'port': 7865, 'ui': True,
         'note': 'Full songs with vocals and lyrics (Suno-class, Apache-2.0). '
                 'Gradio UI on :7865.',
     },
     'diffrhythm': {
-        'gpus': {'nvidia': 'yes', 'amd': 'partial', 'intel': 'no'},
-        'name': 'DiffRhythm', 'kind': 'music',
+        'gpus': {'nvidia': 'yes', 'amd': 'partial', 'intel': 'no', 'cpu': 'partial'},
+        'name': 'DiffRhythm', 'kind': 'audio',
         'url': 'https://github.com/ASLP-lab/DiffRhythm',
         'dir': '~/DiffRhythm', 'port': None, 'ui': False,
         'note': 'Full-length song generation — inference scripts only, no '
                 'web UI yet (needs system espeak-ng for lyrics).',
     },
     'musicgpt': {
-        'gpus': {'nvidia': 'yes', 'amd': 'partial', 'intel': 'partial'},
-        'name': 'MusicGPT', 'kind': 'music',
+        'gpus': {'nvidia': 'yes', 'amd': 'partial', 'intel': 'partial', 'cpu': 'yes'},
+        'name': 'MusicGPT', 'kind': 'audio',
         'url': 'https://github.com/gabotechs/MusicGPT',
         'dir': '~/musicgpt', 'port': 8642, 'ui': True,
         'note': 'Rust MusicGen chat UI — no Python. CPU inference on AMD '
                 '(works, slow). Web UI on :8642.',
     },
     'sglang': {
-        'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'partial'},
+        'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'partial', 'cpu': 'partial'},
         'name': 'SGLang', 'kind': 'llm', 'llm': True,
         'url': 'https://github.com/sgl-project/sglang',
         'dir': '~/sglang', 'port': 30000, 'ui': True,
@@ -3142,7 +3142,7 @@ MEDIA_BACKENDS = {
                 'only. Web UI/API on :30000.',
     },
     'tensorrt': {
-        'gpus': {'nvidia': 'yes', 'amd': 'no', 'intel': 'no'},
+        'gpus': {'nvidia': 'yes', 'amd': 'no', 'intel': 'no', 'cpu': 'no'},
         'name': 'TensorRT-LLM', 'kind': 'llm', 'llm': True,
         'url': 'https://github.com/NVIDIA/TensorRT-LLM',
         'dir': '~/tensorrt', 'port': 8010, 'ui': False,
@@ -3150,7 +3150,7 @@ MEDIA_BACKENDS = {
                 'No web UI — OpenAI API on :8010.',
     },
     'koboldcpp': {
-        'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'yes'},
+        'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'yes', 'cpu': 'yes'},
         'name': 'KoboldCpp', 'kind': 'llm', 'llm': True,
         'url': 'https://github.com/LostRuins/koboldcpp',
         'dir': '~/koboldcpp', 'port': 5001, 'ui': True,
@@ -3158,7 +3158,7 @@ MEDIA_BACKENDS = {
                 'Nvidia; Vulkan on AMD/Intel. Web UI on :5001.',
     },
     'llamafile': {
-        'gpus': {'nvidia': 'yes', 'amd': 'partial', 'intel': 'partial'},
+        'gpus': {'nvidia': 'yes', 'amd': 'partial', 'intel': 'partial', 'cpu': 'yes'},
         'name': 'llamafile', 'kind': 'llm', 'llm': True,
         'url': 'https://github.com/mozilla-ai/llamafile',
         'dir': '~/llamafile', 'port': 8090, 'ui': True,
@@ -3167,7 +3167,7 @@ MEDIA_BACKENDS = {
                 'Web UI on :8090.',
     },
     'basalt': {
-        'gpus': {'nvidia': 'yes', 'amd': 'no', 'intel': 'no'},
+        'gpus': {'nvidia': 'yes', 'amd': 'no', 'intel': 'no', 'cpu': 'no'},
         'name': 'Basalt', 'kind': 'llm', 'llm': True,
         'url': 'https://github.com/jesdga95/basalt',
         'dir': '~/basalt', 'port': 8085, 'ui': True,
