@@ -27,6 +27,9 @@ interface PowerData {
   cpu_watts?: number | null;
   cpu_pkg_watts?: number | null;
   cpu_note?: string | null;
+  // Set when RAPL exists but the kernel has it root-only: the script that
+  // opens it (power row shows "Enable CPU power" with this command).
+  cpu_setup_cmd?: string | null;
   watt_hours?: number;
   session_start_ts?: number | null;
   uptime_seconds?: number | null;
@@ -69,6 +72,8 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
   const [current, setCurrent] = useState<CurrentMetrics>({});
   const [metrics, setMetrics] = useState<ServiceMetrics | null>(null);
   const [power, setPower] = useState<PowerData | null>(null);
+  const [cpuSetupOpen, setCpuSetupOpen] = useState(false);
+  const [cpuCmdCopied, setCpuCmdCopied] = useState(false);
   const [costPerKwh, setCostPerKwh] = useState<string>(() =>
     typeof window !== 'undefined' ? (localStorage.getItem('dashboard.costPerKwh') ?? '') : ''
   );
@@ -412,6 +417,14 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
           ) : (
             <span className="font-mono text-muted-foreground">{t('tc.noGpuConfigured')}</span>
           )}
+          {power?.cpu_note === 'unreadable' && (
+            <button
+              onClick={() => setCpuSetupOpen((v) => !v)}
+              className="ml-auto rounded-md border border-input bg-background px-2 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
+            >
+              {t('tc.cpuPowerBtn')}
+            </button>
+          )}
         </div>
         <div className="flex items-center gap-2 mt-1.5">
           <span className="text-muted-foreground">{t('tc.sessionEnergy')}</span>
@@ -468,6 +481,26 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
             </select>
           </span>
         </div>
+        {cpuSetupOpen && power?.cpu_note === 'unreadable' && power.cpu_setup_cmd && (
+          <div className="mt-1.5 rounded-md border border-border/60 bg-muted/30 px-2 py-1.5 text-[11px]">
+            <p className="text-muted-foreground">{t('tc.cpuPowerHint')}</p>
+            <div className="mt-1 flex items-center gap-2">
+              <code className="font-mono text-foreground break-all">sudo {power.cpu_setup_cmd}</code>
+              <button
+                onClick={() => {
+                  try {
+                    navigator.clipboard.writeText(`sudo ${power.cpu_setup_cmd}`);
+                    setCpuCmdCopied(true);
+                    setTimeout(() => setCpuCmdCopied(false), 2000);
+                  } catch { /* clipboard blocked */ }
+                }}
+                className="text-muted-foreground hover:text-foreground whitespace-nowrap"
+              >
+                {cpuCmdCopied ? t('tc.cpuPowerCopied') : t('tc.cpuPowerCopy')}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

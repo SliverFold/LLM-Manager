@@ -4321,6 +4321,11 @@ def get_service_power(service_key):
         'cpu_watts': cpu_share,
         'cpu_pkg_watts': cpu_pkg,
         'cpu_note': cpu_note,
+        # The kernel restricts energy_uj to root (CVE-2020-8694 / PLATYPUS).
+        # When the counter exists but is locked, hand the UI the one-time
+        # command behind the card's "Enable CPU power" button.
+        'cpu_setup_cmd': (str(REPO_DIR / 'scripts' / 'enable_cpu_power.sh')
+                          if cpu_note == 'unreadable' else None),
         'watt_hours': (result_state or {}).get('wh', 0.0),
         'session_start_ts': (result_state or {}).get('session_start_ts'),
         'uptime_seconds': status.get('uptime_seconds'),
@@ -4904,15 +4909,30 @@ def _totals_poll_once():
                 get_service_power(key)  # integrates energy, calls _accumulate_energy
                 _note_work(key, int(payload.get('requests_running') or 0), t_delta > 0)
                 n += 1
-            elif loader_key == 'llama_cpp':
-                # No cumulative counters, but the log-tail parse knows which
+            elif loader_key in ('lmstudio', 'llama_cpp'):
+                # No cumulative counters, but the log/slot parse knows which
                 # slots are busy right now — the work signal for the timer.
                 try:
-                    lm = _llama_cpp_metrics(service) or {}
+                    metrics_fn = _llama_cpp_metrics if loader_key == 'llama_cpp' else _lmstudio_metrics
+                    lm = metrics_fn(service) or {}
                     _note_work(key, int(lm.get('requests_running') or 0), False)
                 except Exception:
                     _note_work(key, 0, False)
                 get_service_power(key)  # background energy + work integration
+                n += 1
+            elif loader_key == 'strata':
+                # strata monitor exposes cumulative prompt/output totals plus
+                # work.active — same shape as the vLLM branch, so token
+                # accounting and the work timer work the same way.
+                try:
+                    payload = _strata_metrics(key, service)
+                except Exception:
+                    continue
+                p_tokens = int(payload.get('prompt_tokens') or 0)
+                g_tokens = int(payload.get('generation_tokens') or 0)
+                t_delta = _accumulate_tokens(key, p_tokens, g_tokens)
+                get_service_power(key)  # integrates energy, calls _accumulate_energy
+                _note_work(key, int(payload.get('requests_running') or 0), t_delta > 0)
                 n += 1
         except Exception:
             continue
