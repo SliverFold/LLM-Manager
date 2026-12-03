@@ -148,9 +148,12 @@ export interface ModelInfo {
   source: string;
   detail?: string;
   // Strata only: the catalog lists every pack the engine supports, so an entry
-  // can be a download offer rather than a weight on this machine.
+  // can be a download offer rather than a weight on this machine. `too_big`
+  // means it holds more bytes than this box's RAM plus every card's VRAM.
   downloaded?: boolean;
   nvidia_only?: boolean;
+  too_big?: boolean;
+  capacity_gb?: number;
 }
 
 // --- Unified live metrics (from GET /api/service/<key>/metrics) ---

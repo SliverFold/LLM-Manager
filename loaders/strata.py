@@ -254,6 +254,55 @@ def _num(value):
     return n if n > 0 else None
 
 
+# --- How much this machine can hold at once ----------------------------------
+# Purely a label for the catalog: all of RAM plus the VRAM of every card is the
+# most weight bytes that can be resident anywhere at once, and a pack above that
+# is what Strata's own arena check refuses ("the expert arena needs 54.84 GiB,
+# 47.26 GiB is available"). Nothing is decided from it — it only warns before a
+# 180 GB download. Cached: hardware does not change while the backend runs.
+
+_CAPACITY_GB = None
+
+
+def host_capacity_gb():
+    """Approximate GB of weights this machine could hold, or None if RAM could
+    not be read (no marking rather than a wrong number)."""
+    global _CAPACITY_GB
+    if _CAPACITY_GB is not None:
+        return _CAPACITY_GB
+    ram = 0.0
+    try:
+        with open('/proc/meminfo') as fh:
+            for line in fh:
+                if line.startswith('MemTotal:'):
+                    ram = int(line.split()[1]) / 1e6   # kB -> GB
+                    break
+    except Exception:
+        pass
+    if ram <= 0:
+        return None
+    vram = 0.0
+    backend = host_backend()
+    if backend == 'amd':
+        # rocm-smi prints the totals in bytes (see loaders/radiance.py).
+        r = _run(['rocm-smi', '--showmeminfo', 'vram'], timeout=15)
+        for line in ((r.stdout or '').splitlines() if r else []):
+            m = re.search(r'GPU\[\d+\]\s*:\s*VRAM Total Memory \(B\):\s*(\d+)', line)
+            if m:
+                vram += int(m.group(1)) / 1e9
+    elif backend == 'nvidia':
+        # nvidia-smi reports MiB with nounits suppressed.
+        r = _run(['nvidia-smi', '--query-gpu=memory.total', '--format=csv,noheader,nounits'], timeout=15)
+        for line in ((r.stdout or '').splitlines() if r else []):
+            m = re.search(r'\d+', line or '')
+            if m:
+                vram += int(m.group(0)) / 1e3
+    # No card found (missing tool, headless box): RAM alone is still a lower
+    # bound worth labelling with, so no special case beyond the zero sum.
+    _CAPACITY_GB = round(ram + vram, 1)
+    return _CAPACITY_GB
+
+
 # --- What the Strata app already has on disk ---------------------------------
 # The catalog below is every pack the engine supports, which is far more than
 # any one machine has downloaded, so "can I start this now?" needs the app's own
@@ -380,17 +429,20 @@ class StrataLoader(Loader):
 
     def list_models(self):
         # STRATA_MODELS is the engine's whole supported catalog, not a scan of
-        # this machine, so every entry is flagged: `downloaded` means the weight
-        # files are already in the Strata app's data dir and can start now. The
-        # Add Service dialog lists only those; the Strata installer card keeps
-        # showing the full catalog beside its Download button.
+        # this machine, so every entry is labelled: `downloaded` means the weight
+        # files are already in the Strata app's data dir and can start right
+        # away, `too_big` means the pack is bigger than this machine could ever
+        # hold. The Add Service dialog shows both kinds with those notes; the
+        # Strata installer card lists the same catalog next to its Download
+        # button.
         local = local_models()
+        cap = host_capacity_gb()
         models = []
         for name, cfg in STRATA_MODELS.items():
             if cfg.get('nvidia') and not _has_nvidia():
                 continue
             have = local.get(f"{cfg.get('family')}/{cfg.get('model')}")
-            models.append({
+            entry = {
                 'name': name,
                 'path': None,
                 # Must be a real number: the Add Service dialog filters out
@@ -402,7 +454,14 @@ class StrataLoader(Loader):
                 'source': 'strata_catalog',
                 'nvidia_only': bool(cfg.get('nvidia')),
                 'downloaded': bool(have),
-            })
+            }
+            if entry['size_gb'] and cap and entry['size_gb'] > cap:
+                # More weight bytes than RAM plus every card's VRAM can be
+                # resident nowhere, so the engine would refuse it: label it here,
+                # before anyone pulls a 181 GB pack to find that out.
+                entry['too_big'] = True
+                entry['capacity_gb'] = cap
+            models.append(entry)
         return models
 
     def build_service(self, key, model, params):

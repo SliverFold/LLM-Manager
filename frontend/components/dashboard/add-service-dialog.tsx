@@ -130,18 +130,28 @@ export function AddServiceDialog({ open, onOpenChange, onGenerated }: AddService
     : [];
   // Models for the selected loader (only shown if the loader requires a
   // model), collapsed so each model appears once.
-  const loaderModels = useMemo(
-    () => dedupeModelOptions(
+  const loaderModels = useMemo(() => {
+    const list = dedupeModelOptions(
       // Only what's actually installed — catalog entries with no local
       // weight (0 GB) don't show.
-      (models || []).filter((m) => m.loader === loaderKey && (m.size_gb || 0) > 0 && m.downloaded !== false),
+      (models || []).filter((m) => m.loader === loaderKey && (m.size_gb || 0) > 0),
       t,
-    ),
-    [models, loaderKey, t],
-  );
-  // Strata is the one loader whose list is a catalog rather than a scan: the
-  // packs it hasn't downloaded yet are counted here and mentioned under the
-  // selector, so the short list reads as "downloaded" and not as "all there is".
+    );
+    // Strata's list is the engine's catalog rather than a folder scan, so the
+    // order carries meaning: what's on disk first, then everything this machine
+    // could run by size, with the packs bigger than RAM + VRAM pushed last.
+    return loaderKey === 'strata'
+      ? [...list].sort(
+          (a, b) =>
+            Number(!a.downloaded) - Number(!b.downloaded) ||
+            Number(!!a.too_big) - Number(!!b.too_big) ||
+            (a.size_gb || 0) - (b.size_gb || 0),
+        )
+      : list;
+  }, [models, loaderKey, t]);
+  // Strata is the one loader whose list is a catalog: the packs not downloaded
+  // yet are still selectable (the container fetches them on first start), and
+  // the line under the selector points at the other way to get one.
   const strataUndownloaded =
     loaderKey === 'strata'
       ? (models || []).filter((m) => m.loader === 'strata' && m.downloaded === false).length
@@ -273,11 +283,25 @@ export function AddServiceDialog({ open, onOpenChange, onGenerated }: AddService
                 </option>
                 {loaderModels.map((m) => (
                   <option key={m.name} value={m.name} className="bg-background">
-                    {m.name}
-                    {m.detail ? ` (${m.detail})` : ''}
-                    {m.size_gb ? ` (${m.size_gb} GB)` : ''}
-                    {m.source ? ` [${m.source.replace('_', ' ')}]` : ''}
-                    {m.format && m.format !== 'service' ? ` · ${m.format}` : ''}
+                    {loaderKey === 'strata' ? (
+                      // A catalog entry is not the same kind of choice as a
+                      // scanned weight, so name the kind: ready on disk, fetched
+                      // when the container first starts, or bigger than this
+                      // machine could ever hold.
+                      `${m.name} — ${
+                        m.downloaded
+                          ? t('asd.strataOnDisk', { gb: m.size_gb })
+                          : t('asd.strataAtStart', { gb: m.size_gb })
+                      }${m.too_big && m.capacity_gb ? ` · ${t('asd.strataTooBig', { cap: m.capacity_gb })}` : ''}`
+                    ) : (
+                      <>
+                        {m.name}
+                        {m.detail ? ` (${m.detail})` : ''}
+                        {m.size_gb ? ` (${m.size_gb} GB)` : ''}
+                        {m.source ? ` [${m.source.replace('_', ' ')}]` : ''}
+                        {m.format && m.format !== 'service' ? ` · ${m.format}` : ''}
+                      </>
+                    )}
                   </option>
                 ))}
               </select>
