@@ -717,8 +717,11 @@ def service_perf_presets(service_key):
         for p in presets
         if not p.get('vendors') or vendor in p.get('vendors')
     ]
+    raw = (SERVICES[service_key].get('default_params') or {}).get('perf_preset')
+    if isinstance(raw, str):
+        raw = [] if raw == 'default' else [raw]  # legacy single-select form
     return jsonify({'success': True, 'vendor': vendor, 'presets': visible,
-                    'current': str((SERVICES[service_key].get('default_params') or {}).get('perf_preset') or 'default')})
+                    'current': [str(x) for x in (raw or []) if str(x) and str(x) != 'default']})
 
 
 @app.route('/api/service/<service_key>/perf-preset', methods=['POST'])
@@ -734,16 +737,31 @@ def set_service_perf_preset(service_key):
     if not presets:
         return jsonify({'success': False, 'message': 'This loader has no perf presets'}), 400
     data = request.get_json(silent=True) or {}
-    pid = str(data.get('preset') or '')
+    # Ordered multi-select: 'presets' is the full new selection (load order).
+    # 'preset' (single id) is still accepted for older clients/automation.
+    if 'presets' in data:
+        wanted = data.get('presets') or []
+        if not isinstance(wanted, list):
+            return jsonify({'success': False, 'message': 'presets must be a list'}), 400
+    else:
+        one = str(data.get('preset') or '')
+        wanted = [] if one in ('', 'default') else [one]
+    ids = [str(x) for x in wanted if str(x) and str(x) != 'default']
+    if len(set(ids)) != len(ids):
+        return jsonify({'success': False, 'message': 'duplicate presets'}), 400
     vendor = _service_gpu_vendor(service_key)
-    allowed = [p['id'] for p in presets if not p.get('vendors') or vendor in p.get('vendors')]
-    if pid not in allowed:
-        return jsonify({'success': False, 'message': f"preset must be one of: {', '.join(allowed)}"}), 400
+    # Every arm is selectable on any machine (benchmark everything, everywhere);
+    # arms the current card's vendor can't run are skipped at bake time and
+    # never appear in the benchmark's resolved-flags stamp.
+    allowed = [p['id'] for p in presets]
+    bad = [x for x in ids if x not in allowed]
+    if bad:
+        return jsonify({'success': False, 'message': f"unknown/inapplicable preset(s): {', '.join(bad)} (allowed: {', '.join(allowed)})"}), 400
     default_params = service.get('default_params', {}) or {}
-    default_params['perf_preset'] = pid
+    default_params['perf_preset'] = ids
     SERVICES[service_key]['default_params'] = default_params
     save_services_config()
-    return jsonify({'success': True, 'message': 'Perf preset set (applied at next start)', 'perf_preset': pid})
+    return jsonify({'success': True, 'message': 'Perf arms set in load order (applied at next start)', 'perf_presets': ids})
 
 # Strata's card settings beyond context + KV: how much of the model lives in RAM
 # instead of on the cards, and the engine's own mode switches. The keys below are
@@ -6770,12 +6788,18 @@ def benchmarks_run():
                         'message': 'no local tokenizer found for this model — GuideLLM needs one to size the synthetic prompts'}), 400
     ts = datetime.now().strftime('%Y%m%d_%H%M%S')
     out_file = str(_bench_dir() / f'{key}_{ts}.json')
-    # Stamp the active perf preset into a sidecar next to the report (attached
-    # by _bench_summary) so A/B benchmark arms stay identifiable across restarts.
+    # Stamp the perf arms INTO the benchmark record: the selected ids in load
+    # order AND the flags/env they resolve to on this card's vendor, so every
+    # run is attributable to its exact configuration (attached by
+    # _bench_summary, shown in the archive). JSON sidecar; empty ids = default.
     try:
-        (Path(out_file + '.preset')).write_text(
-            str((service.get('default_params') or {}).get('perf_preset') or 'default'))
-    except OSError:
+        loader = get_loader(service.get('loader') or 'vllm')
+        entries, ids = (loader.perf_entries(service.get('default_params') or {},
+                                            _service_gpu_vendor(key)) if loader else ([], []))
+        args, env, _f = (loader.perf_merge(entries) if loader else ([], {}, []))
+        (Path(out_file + '.preset')).write_text(json.dumps(
+            {'ids': ids, 'args': args, 'env': env}))
+    except (OSError, AttributeError):
         pass
     # Service key in a 0600 file: the job log prints the full command line, so
     # the key itself must never sit in argv. Stale keys from killed jobs are
@@ -6846,7 +6870,14 @@ def _bench_summary(f):
         out['suite'] = side.read_text().strip() or None
     pside = f.with_name(f.name + '.preset')
     if pside.exists():
-        out['perf_preset'] = pside.read_text().strip() or None
+        stamp_txt = pside.read_text().strip()
+        try:
+            stamp = json.loads(stamp_txt)
+            ids = [str(x) for x in (stamp.get('ids') or [])]
+            out['perf_preset'] = ' + '.join(ids) if ids else None
+            out['perf_flags'] = {'args': stamp.get('args') or [], 'env': stamp.get('env') or {}}
+        except ValueError:
+            out['perf_preset'] = stamp_txt or None  # legacy text sidecar
 
     def _num(x):
         try:

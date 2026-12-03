@@ -40,6 +40,12 @@ class LlamaCppLoader(Loader):
         {'id': 'cpu-moe', 'label': 'MoE experts → CPU',
          'args': ['--cpu-moe'],
          'note': 'All MoE expert weights to CPU RAM — frees big VRAM for KV (MoE models only).'},
+        {'id': 'sycl-big-batch', 'label': 'SYCL big batch', 'vendors': ['intel'],
+         'args': ['-b 8192', '-ub 4096'],
+         'note': 'Measured-optimal batch/micro-batch for Arc SYCL prefill — smaller values cost throughput on Intel builds.'},
+        {'id': 'sycl-l0', 'label': 'SYCL pin Level Zero', 'vendors': ['intel'],
+         'env': {'SYCL_DEVICE_FILTER': 'level_zero', 'SYCL_CACHE_PERSISTENT': '1'},
+         'note': 'Force the Level Zero backend and persist the kernel cache across launches.'},
         {'id': 'sycl-icl', 'label': 'SYCL cmd-lists', 'vendors': ['intel'],
          'env': {'SYCL_PI_LEVEL_ZERO_USE_IMMEDIATE_COMMANDLISTS': '1'},
          'note': 'oneAPI immediate command lists — lower launch overhead on Intel GPUs.'},
@@ -111,9 +117,9 @@ class LlamaCppLoader(Loader):
         gpu_env = 'HIP_VISIBLE_DEVICES' if amd else 'CUDA_VISIBLE_DEVICES'
         # Perf preset (card dropdown) — vendor-applicable flags/exports baked
         # into the llama-server line (native) or -e lines (docker).
-        perf = self.perf_entry(params, 'amd' if amd else 'nvidia')
-        p_env = perf.get('env') or {}
-        p_args = perf.get('args') or []
+        _vendor = 'amd' if amd else ('intel' if (which('sycl-ls') or which('xpu-smi')) else 'nvidia')
+        perf_entries, _perf_ids = self.perf_entries(params, _vendor)
+        p_args, p_env, _pf = self.perf_merge(perf_entries)
         if not isinstance(p_env, dict):
             p_env = {}
         if not isinstance(p_args, list):
@@ -200,7 +206,7 @@ echo "llama-server {key} stopped"
             'loader': self.key,
             'generated': True,
             'default_params': {'gpus': gpus, 'port': port, 'context_length': ctx, 'gpu_layers': ngl, 'kv_cache_type': kv,
-                               'perf_preset': str(params.get('perf_preset') or 'default')},
+                               'perf_preset': [x for x in (params.get('perf_preset') if isinstance(params.get('perf_preset'), list) else ([] if not params.get('perf_preset') or params.get('perf_preset') == 'default' else [params.get('perf_preset')]))]},
         }
         return {'service': service, 'start_script': start_path, 'stop_script': stop_path}
 

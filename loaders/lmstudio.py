@@ -251,15 +251,16 @@ class LMStudioLoader(Loader):
     # preset sets no field (back to 'default') so the engine default returns.
     PERF_MANAGED_KEYS = ('llm.load.llama.flashAttention',)
 
-    def _write_perf_fields(self, model, preset):
-        """Write the perf preset's load fields into the same per-model config
-        file the KV cache control uses (path rules: _write_kv_cache_config).
-        Runs AFTER the KV writer, so an explicit FA benchmark arm wins over
-        the KV writer's auto-enable of flash attention for quantized KV."""
+    def _write_perf_fields(self, model, fields_to_set):
+        """Write the merged perf arms' load fields (ordered multi-select:
+        later arm wins per key — base.Loader.perf_merge) into the same
+        per-model config file the KV cache control uses (path rules:
+        _write_kv_cache_config). Runs AFTER the KV writer, so explicit FA
+        benchmark arms win over the KV writer's auto-enable of flash
+        attention for quantized KV."""
         if not model:
             return
         try:
-            fields_to_set = preset.get('fields') or []
             if not isinstance(fields_to_set, list):
                 fields_to_set = []
             config_dir = os.path.expanduser('~/.lmstudio/.internal/user-concrete-model-default-config')
@@ -308,8 +309,10 @@ class LMStudioLoader(Loader):
         self._write_kv_cache_config(model, kv_cache_quant)
         # Perf preset → engine load fields (FA arms; applied after the KV
         # writer so the explicit arm wins — see _write_perf_fields).
-        perf = self.perf_entry(params, 'amd' if which('rocm-smi') else 'nvidia')
-        self._write_perf_fields(model, perf)
+        perf_entries, _perf_ids = self.perf_entries(
+            params, 'amd' if which('rocm-smi') else ('intel' if which('xpu-smi') else 'nvidia'))
+        _p_args, _p_env, p_fields = self.perf_merge(perf_entries)
+        self._write_perf_fields(model, p_fields)
         # If a model is specified, load it after the server starts.
         # -y: non-interactive (auto-approve; avoids a prompt when the key
         # matches multiple variants).
@@ -432,7 +435,7 @@ echo "LM Studio stopped (server + daemon + backend)"
 """
         start_path, stop_path = write_scripts(start, stop, key)
         load_params = {'gpus': params.get('gpus') or [], 'port': port, 'context_length': ctx, 'kv_cache_quant': kv_cache_quant,
-                       'perf_preset': str(params.get('perf_preset') or 'default')}
+                       'perf_preset': [x for x in (params.get('perf_preset') if isinstance(params.get('perf_preset'), list) else ([] if not params.get('perf_preset') or params.get('perf_preset') == 'default' else [params.get('perf_preset')]))]}
         if params.get('lmstudio_gpu_strategy'):
             load_params['lmstudio_gpu_strategy'] = params.get('lmstudio_gpu_strategy')
         if params.get('lmstudio_gpu_priority'):

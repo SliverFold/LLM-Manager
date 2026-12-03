@@ -411,23 +411,54 @@ class Loader:
     #    'env'?: {K: V} (exports), 'args'?: ['--flag value'...] (CLI args),
     #    'fields'?: [(config_key, value)] (config-file loaders, e.g. LM Studio)}
     # The whole list stays visible in the UI (so users can benchmark every
-    # arm on any machine); a selected entry whose 'vendors' excludes the
-    # service's card silently falls back to 'default' at bake time.
+    # arm on any machine); arms may be multi-selected in any order — the
+    # selection list IS the load order, and a selected arm whose 'vendors'
+    # excludes the service's card is skipped at bake time.
     perf_presets = []
 
-    def perf_entry(self, params, vendor):
-        """The perf preset to bake: matching id (vendor-applicable) or default."""
-        pid = str((params or {}).get('perf_preset') or 'default')
-        for p in self.perf_presets:
-            if p.get('id') == pid:
-                vs = p.get('vendors')
-                if not vs or vendor in vs:
-                    return p
-                break  # known arm, wrong vendor → engine default
-        for p in self.perf_presets:
-            if p.get('id') == 'default':
-                return p
-        return {'id': 'default', 'label': 'Engine default'}
+    def perf_selection(self, params):
+        """Normalized, ordered list of selected perf arm ids. Accepts the
+        legacy single-string form ('fa-on') and the multi-select list
+        (['fa-on', 'mmq-kernels']) — list order IS load order. 'default' /
+        empty means no extra arms."""
+        raw = (params or {}).get('perf_preset')
+        if raw is None:
+            return []
+        if isinstance(raw, str):
+            raw = [raw]
+        return [str(x) for x in raw if str(x) and str(x) != 'default']
+
+    def perf_entries(self, params, vendor):
+        """Resolve the selection in load order -> (entries, ids). Arms whose
+        'vendors' excludes the service's card vendor are skipped."""
+        by_id = {p.get('id'): p for p in self.perf_presets}
+        entries, ids = [], []
+        for pid in self.perf_selection(params):
+            p = by_id.get(pid)
+            if not p or (p.get('vendors') and vendor not in p['vendors']):
+                continue
+            entries.append(p)
+            ids.append(pid)
+        return entries, ids
+
+    @staticmethod
+    def perf_merge(entries):
+        """Merge ordered entries -> (args, env, fields). Two arms touching the
+        same CLI flag: the LATER arm wins (its position in load order). Same
+        for env keys and config-file fields. Makes contradictory picks
+        (fa-on + fa-off) deterministic instead of emitting both."""
+        args, env, fields = [], {}, []
+        for e in entries:
+            for a in (e.get('args') or []):
+                nm = str(a).split(maxsplit=1)[0]
+                args = [x for x in args if str(x).split(maxsplit=1)[0] != nm]
+                args.append(a)
+            for k, v in (e.get('env') or {}).items():
+                env[k] = v
+            for k, v in (e.get('fields') or []):
+                fields = [f for f in fields if f[0] != k]
+                fields.append((k, v))
+        return args, env, fields
 
     def detect(self):
         """-> {'installed': bool, 'version': str|None, 'detail': str|None}"""

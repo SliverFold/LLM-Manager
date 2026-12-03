@@ -72,6 +72,7 @@ interface BenchRun {
   ts: string;
   suite: string | null;
   perf_preset?: string | null;
+  perf_flags?: { args: string[]; env: Record<string, string> };
   model: string | null;
   levels: BenchLevel[];
   headlines: { output_tps: number | null; ttft_ms: number | null };
@@ -265,7 +266,9 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   // the next Start (the generated launch script bakes flags/exports/config
   // fields in), so the note under the control says 'applied on next start'.
   const [perfPresets, setPerfPresets] = useState<{ id: string; label: string; note: string }[]>([]);
-  const [perfValue, setPerfValue] = useState('default');
+  // Ordered multi-select: the array IS the load order — the flags bake into
+  // the start script in this sequence, and the numbers on the rows show it.
+  const [perfValue, setPerfValue] = useState<string[]>([]);
   const [perfSaving, setPerfSaving] = useState(false);
   const [perfLoaded, setPerfLoaded] = useState(false);
   useEffect(() => {
@@ -273,23 +276,35 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     let live = true;
     fetch(getApiUrl(`/api/service/${serviceKey}/perf-presets`))
       .then((r) => r.json())
-      .then((d) => { if (live && d?.success) { setPerfPresets(d.presets || []); setPerfValue(d.current || 'default'); setPerfLoaded(true); } })
+      .then((d) => { if (live && d?.success) { setPerfPresets(d.presets || []); setPerfValue(Array.isArray(d.current) ? d.current : (d.current && d.current !== 'default' ? [d.current] : [])); setPerfLoaded(true); } })
       .catch(() => {});
     return () => { live = false; };
   }, [serviceKey, service.loader]);
-  async function handlePerfPreset(id: string) {
+  async function savePerfArms(next: string[]) {
     setPerfSaving(true);
     try {
       const res = await fetch(getApiUrl(`/api/service/${serviceKey}/perf-preset`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ preset: id }),
+        body: JSON.stringify({ presets: next }),
       });
       const d = await res.json();
-      if (d?.success) setPerfValue(id);
+      if (d?.success) setPerfValue(Array.isArray(d.perf_presets) ? d.perf_presets : next);
       else toast.error(d?.message || t('sd.perfSetFailed'));
     } catch { toast.error(t('sd.perfSetFailed')); }
     finally { setPerfSaving(false); }
+  }
+  function togglePerfArm(id: string) {
+    const i = perfValue.indexOf(id);
+    savePerfArms(i >= 0 ? perfValue.filter((x) => x !== id) : [...perfValue, id]);
+  }
+  function movePerfArm(id: string, dir: -1 | 1) {
+    const i = perfValue.indexOf(id);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= perfValue.length) return;
+    const next = perfValue.slice();
+    [next[i], next[j]] = [next[j], next[i]];
+    savePerfArms(next);
   }
   // Strata's Memory & CPU settings. These decide where the model lives: experts
   // pinned in RAM (fast) or read from the file when the RAM budget is too small
@@ -974,23 +989,51 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     </div>
   ) : null;
 
-  const perfSupported = perfLoaded && perfPresets.length > 1;
+  const perfSupported = perfLoaded && perfPresets.some((p) => p.id !== 'default');
+  // Multi-select arm list: numbered by load order (1,2,3,...). Clicking a row
+  // appends/removes; ▲/▼ reorder. Arms the loader resolves per vendor are
+  // already filtered by the API. The note line lists what the selected arms
+  // resolve to; the benchmark record stamps the same resolved flags.
   const perfStrip = perfSupported ? (
     <div className="space-y-1 pb-1">
-      <label className="text-sm font-medium">{t('sd.perfPreset')}</label>
-      <select
-        value={perfValue}
-        disabled={perfSaving}
-        onChange={(e) => handlePerfPreset(e.target.value)}
-        className="flex h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-2 py-1 text-sm"
-      >
-        {perfPresets.map((p) => (
-          <option key={p.id} value={p.id} className="bg-background">{p.label}</option>
-        ))}
-      </select>
+      <div className="flex items-center gap-2">
+        <label className="text-sm font-medium">{t('sd.perfPreset')}</label>
+        {perfValue.length > 0 && (
+          <button type="button" disabled={perfSaving} onClick={() => savePerfArms([])}
+            className="text-[10px] text-muted-foreground underline-offset-2 hover:underline">
+            {t('sd.perfClear')}
+          </button>
+        )}
+      </div>
+      <div className="flex flex-col gap-1">
+        {perfPresets.filter((p) => p.id !== 'default').map((p) => {
+          const idx = perfValue.indexOf(p.id);
+          const on = idx >= 0;
+          return (
+            <div key={p.id} role="button" tabIndex={0} title={p.note || undefined}
+              onClick={() => !perfSaving && togglePerfArm(p.id)}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') togglePerfArm(p.id); }}
+              className={`flex w-full cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-xs ${on ? 'border-primary/50 bg-primary/10' : 'border-input bg-transparent hover:bg-accent/40'}`}>
+              <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded text-[10px] font-mono ${on ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'}`}>
+                {on ? idx + 1 : '+'}
+              </span>
+              <span className="flex-1 truncate">{p.label}</span>
+              {on && (
+                <span className="flex shrink-0 gap-0.5">
+                  <span role="button" tabIndex={0} onClick={(e) => { e.stopPropagation(); movePerfArm(p.id, -1); }}
+                    className="px-0.5 text-muted-foreground hover:text-foreground">▲</span>
+                  <span role="button" tabIndex={0} onClick={(e) => { e.stopPropagation(); movePerfArm(p.id, 1); }}
+                    className="px-0.5 text-muted-foreground hover:text-foreground">▼</span>
+                </span>
+              )}
+            </div>
+          );
+        })}
+      </div>
       <p className="text-xs text-muted-foreground">
-        {perfPresets.find((p) => p.id === perfValue)?.note
-          ? `${perfPresets.find((p) => p.id === perfValue)!.note} — ` : ''}
+        {perfValue.length > 0
+          ? perfValue.map((id) => perfPresets.find((p) => p.id === id)?.label || id).join(' → ') + '. '
+          : ''}
         {t('sd.perfNote')}
       </p>
     </div>
@@ -1797,8 +1840,11 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                     <div className="flex justify-between gap-2">
                       <span className="font-mono text-muted-foreground">{r.ts}</span>
                       <span className="flex items-center gap-1">
-                        {r.perf_preset && r.perf_preset !== 'default' && (
-                          <span className="rounded bg-muted px-1.5 py-0.5 text-[10px]">{r.perf_preset}</span>
+                        {r.perf_preset && (
+                          <span
+                            title={r.perf_flags ? [...r.perf_flags.args, ...Object.entries(r.perf_flags.env).map(([k, v]) => `${k}=${v}`)].join('  ') : undefined}
+                            className="rounded bg-muted px-1.5 py-0.5 text-[10px]"
+                          >{r.perf_preset}</span>
                         )}
                         <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase">{r.suite || '—'}</span>
                       </span>

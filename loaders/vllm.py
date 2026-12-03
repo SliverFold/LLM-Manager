@@ -214,6 +214,9 @@ class VllmLoader(Loader):
         {'id': 'decode-smooth', 'label': 'Decode-smooth batching',
          'args': ['--max-num-batched-tokens 2048'],
          'note': 'Small prefill chunks — decode stays smooth while long prompts are ingested.'},
+        {'id': 'xpu-batching', 'label': 'XPU cookbook batching', 'vendors': ['intel'],
+         'args': ['--max-num-batched-tokens 8192', '--max-num-seqs 64'],
+         'note': 'Intel Arc XPU recipe scheduler (8192-token steps, 64 seqs) — A/B against Prefill-fast.'},
         {'id': 'prefix-off', 'label': 'Prefix cache off',
          'args': ['--no-enable-prefix-caching'],
          'note': 'Disable prefix caching — measures its overhead vs your reuse hit rate.'},
@@ -263,9 +266,8 @@ class VllmLoader(Loader):
         multi_gpu = len(gpus) > 1
         # Perf preset (card dropdown) — vendor-applicable bundle of engine
         # flags/exports baked into the serve line + environment prefix.
-        perf = self.perf_entry(params, vendor)
-        p_env = perf.get('env') or {}
-        p_args = perf.get('args') or []
+        perf_entries, _perf_ids = self.perf_entries(params, vendor)
+        p_args, p_env, _pf = self.perf_merge(perf_entries)
         if not isinstance(p_env, dict):
             p_env = {}
         if not isinstance(p_args, list):
@@ -389,7 +391,7 @@ echo "vllm {key} stopped"
                 'gpu_memory_utilization': gmu, 'max_model_len': mml, 'dtype': dtype,
                 'kv_cache': kv_cache, 'vendor': vendor,
                 **({'max_num_seqs': max_num_seqs} if max_num_seqs > 0 else {}),
-                'perf_preset': str(params.get('perf_preset') or 'default'),
+                'perf_preset': [x for x in (params.get('perf_preset') if isinstance(params.get('perf_preset'), list) else ([] if not params.get('perf_preset') or params.get('perf_preset') == 'default' else [params.get('perf_preset')]))],
             },
         }
         return {'service': service, 'start_script': start_path, 'stop_script': stop_path}
