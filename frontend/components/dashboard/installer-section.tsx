@@ -88,6 +88,12 @@ interface InstallerStatus {
     version: string | null;
     detail: string;
   };
+  intel: {
+    installed: boolean;
+    venv: string;
+    version: string | null;
+    detail: string;
+  };
   openviking: {
     installed: boolean;
     server: boolean;
@@ -423,7 +429,7 @@ const SHOW_MODEL_TOOLS = false;
 // Installer groups — a loaded card renders directly under its group's picker
 // row, pushing the other rows below it.
 const BACKEND_KEYS = new Set(['vllm', 'paiton', 'radiance', 'lmstudio', 'llamacpp', 'ollama', 'strata', 'comfyui']);
-const FRONTEND_KEYS = new Set(['hermes', 'openviking', 'vcc', 'guidellm']);
+const FRONTEND_KEYS = new Set(['hermes', 'openviking', 'vcc', 'guidellm', 'intel']);
 const SYSTEM_KEYS = new Set(['hermesProfiles', 'modelmap', 'qwen', 'codex', 'aider']);
 
 export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?: string }) {
@@ -433,7 +439,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   const [channel, setChannel] = useState<'nightly' | 'stable'>('nightly');
   const [comfyDir, setComfyDir] = useState('~/ComfyUI-plain');
   const [qwenVenv, setQwenVenv] = useState('~/qwen-tools-venv');
-  const [installing, setInstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc' | 'llamacpp' | 'ollama'>(null);
+  const [installing, setInstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc' | 'llamacpp' | 'ollama'>(null);
   const [paitonInstalling, setPaitonInstalling] = useState(false);
   const [paitonDownloading, setPaitonDownloading] = useState(false);
   const [paitonDelete, setPaitonDelete] = useState(false);
@@ -538,8 +544,8 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   // already downloaded) — one busy flag per downloader card.
   const [vllmModelDeleting, setVllmModelDeleting] = useState(false);
   const [lmstudioModelDeleting, setLmstudioModelDeleting] = useState(false);
-  const [uninstalling, setUninstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama'>(null);
-  const [updating, setUpdating] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'openviking' | 'strata' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama'>(null);
+  const [uninstalling, setUninstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama'>(null);
+  const [updating, setUpdating] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama'>(null);
   const [radianceInstalling, setRadianceInstalling] = useState(false);
   const [radianceUpdating, setRadianceUpdating] = useState(false);
   const [radianceDownloading, setRadianceDownloading] = useState(false);
@@ -778,7 +784,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   }, [logText]);
 
   const startInstall = useCallback(
-    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc' | 'llamacpp' | 'ollama') => {
+    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc' | 'llamacpp' | 'ollama') => {
       const body = kind === 'vllm' ? { venv, channel } : kind === 'comfyui' ? { dir: comfyDir } : kind === 'qwen' ? { venv: qwenVenv } : kind === 'vcc' ? { profile: vccProfile } : kind === 'openviking' ? { profile: ovProfile } : {};
       setInstalling(kind);
       try {
@@ -885,11 +891,13 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   }, [hpConfirm, hpData, removeHermesProfile]);
 
   const startUninstall = useCallback(
-    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama') => {
+    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama') => {
       if (kind === 'vllm') {
         if (!window.confirm(t('inst.uninstallConfirm', { venv: venv }))) return;
       } else if (kind === 'guidellm') {
         if (!window.confirm(t('inst.glUninstallConfirm'))) return;
+      } else if (kind === 'intel') {
+        if (!window.confirm(t('inst.intelUninstallConfirm'))) return;
       } else if (kind === 'hermes') {
         if (!window.confirm(t('inst.disableWebappConfirm'))) return;
       } else if (kind === 'comfyui') {
@@ -947,7 +955,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   // re-resolves the latest vendor-correct PyTorch wheels (ROCm from AMD,
   // CUDA from NVIDIA) + the latest vLLM; the others do a quick refresh.
   const startUpdate = useCallback(
-    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'openviking' | 'strata' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama') => {
+    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama') => {
       if (kind === 'vllm') {
         if (!window.confirm(t('inst.vllmUpdateConfirm', { venv: venv }))) return;
       }
@@ -1521,6 +1529,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   const llamacpp = status?.llamacpp;
   const ollama = status?.ollama;
   const gl = status?.guidellm;
+  const iv = status?.intel;
   const ov = status?.openviking;
   const vcc = status?.vcc;
 
@@ -2774,6 +2783,53 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           </CollapsibleCard>
         )}
 
+        {/* Intelligence benchmarks (lm-eval-harness + deterministic tool-call
+            suite) — powers the Brains/Tools benchmark suites on service cards. */}
+        {openCards.has('intel') && (
+          <CollapsibleCard
+            icon={<Brain className="h-4 w-4 text-primary" />}
+            title={t('inst.intelTitle')}
+            headerRight={
+            <div className="flex items-center gap-2">
+              {siteLink('https://github.com/EleutherAI/lm-evaluation-harness')}
+            </div>
+          }
+            statusBadges={
+              iv?.installed ? (
+                <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                  <CheckCircle2 className="mr-1 h-3 w-3" />
+                  {t('inst.installed')} {iv.version}
+                </Badge>
+              ) : (
+                <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+              )
+            }
+            expanded
+            bare
+            onToggle={() => closeCard('intel')}
+          >
+            <CardDescription>{t('inst.intelDesc')}</CardDescription>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Button size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startInstall('intel')} disabled={installing !== null || uninstalling !== null || updating !== null}>
+                <Download className="h-3 w-3 mr-1" />
+                {installing === 'intel' ? t('inst.installing') : iv?.installed ? t('inst.update') : t('inst.install')}
+              </Button>
+              <InstallerLogsButton kind="intel" label="Brains & Tools" t={t} />
+              {updatedLine('intel')}
+              {iv?.installed && (
+                <Button variant="destructive" size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startUninstall('intel')} disabled={uninstalling !== null || installing !== null || updating !== null}>
+                  <Trash2 className="h-3 w-3 mr-1" />
+                  {uninstalling === 'intel' ? t('inst.uninstalling') : t('inst.uninstall')}
+                </Button>
+              )}
+              {iv?.installed && (
+                <span className="text-xs text-muted-foreground font-mono truncate">{iv.venv}</span>
+              )}
+            </div>
+            <p className="text-xs text-muted-foreground">{t('inst.intelHint')}</p>
+          </CollapsibleCard>
+        )}
+
         {/* Model tools: client-side tooling for the models (future model tools live under this header) — hidden for now, see SHOW_MODEL_TOOLS */}
         {SHOW_MODEL_TOOLS && (openCards.has('qwen') || openCards.has('codex') || openCards.has('aider')) && (
           <div className="pt-2">
@@ -3346,6 +3402,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                 { key: 'openviking', name: 'OpenViking', ...inst(status?.openviking?.installed, status?.openviking?.server_version) },
                 { key: 'vcc', name: 'Hermes VCC', ...inst(status?.vcc?.installed, status?.vcc?.version) },
                 { key: 'guidellm', name: 'Benchmarks (GuideLLM)', ...inst(status?.guidellm?.installed, status?.guidellm?.version) },
+                { key: 'intel', name: 'Brains & Tools (lm-eval)', ...inst(status?.intel?.installed, status?.intel?.version) },
               ]}
               value={openKeyFor(FRONTEND_KEYS)}
               onChange={pickInstaller}

@@ -1063,6 +1063,31 @@ def detect_guidellm(venv='~/guidellm-venv'):
     return out
 
 
+def detect_intel_venv(venv='~/.eval-venv'):
+    """Intelligence-benchmark engine (lm-eval-harness + CPU torch) in its own
+    venv. Filesystem-only, same reasoning as detect_guidellm."""
+    home = Path(os.path.expanduser(venv))
+    out = {'installed': False, 'venv': str(home), 'version': None, 'detail': ''}
+    py = home / 'bin' / 'python'
+    if not py.exists():
+        out['detail'] = f'no venv at {home}'
+        return out
+    try:
+        r = subprocess.run(
+            [str(py), '-c', 'import importlib.metadata as m; print(m.version("lm-eval"))'],
+            capture_output=True, text=True, timeout=20,
+        )
+        ver = (r.stdout or '').strip()
+        if r.returncode == 0 and ver and 'not found' not in ver.lower():
+            out['installed'] = True
+            out['version'] = ver
+            return out
+    except Exception:
+        pass
+    out['detail'] = 'venv present but lm-eval missing — re-run the install'
+    return out
+
+
 def _hermes_memory_provider(profile=''):
     """Value of `memory: provider:` in a profile's config.yaml (line-based, no YAML dep)."""
     home, _ = _hermes_profile_home(profile)
@@ -1406,6 +1431,22 @@ def _build_install_cmd(kind, params):
     elif kind == 'guidellm':
         venv = os.path.expanduser(params.get('venv') or '~/guidellm-venv')
         return ['bash', str(SCRIPTS_DIR / 'install_guidellm.sh'), venv]
+    elif kind == 'intel':
+        # Intelligence-benchmark engine (lm-eval-harness + CPU torch).
+        venv = os.path.expanduser(params.get('venv') or '~/.eval-venv')
+        return ['bash', str(SCRIPTS_DIR / 'install_intel_venv.sh'), venv]
+    elif kind == 'intel_bench':
+        # run_intel_bench.sh <venv> <base_url> <key_file_or_empty> <model> <suite: brains|tools> <out_file>
+        # Same 0600 key-file convention as the GuideLLM benchmark job.
+        return [
+            str(SCRIPTS_DIR / 'run_intel_bench.sh'),
+            os.path.expanduser(params.get('venv') or '~/.eval-venv'),
+            params['base_url'],
+            params.get('key_file') or '',
+            params['model'],
+            params.get('suite') or 'brains',
+            params['out_file'],
+        ]
     elif kind == 'benchmark':
         # run_benchmark.sh <venv> <base_url> <key_file_or_empty> <model> <suite> <out_file> <tokenizer_dir_or_empty>
         # The API key travels in a 0600 file (path in argv, key never in argv —
@@ -2495,6 +2536,9 @@ def start_uninstall_job(kind, params):
     elif kind == 'guidellm':
         venv = os.path.expanduser(params.get('venv') or '~/guidellm-venv')
         cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_guidellm.sh'), venv]
+    elif kind == 'intel':
+        venv = os.path.expanduser(params.get('venv') or '~/.eval-venv')
+        cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_intel.sh'), venv]
     elif kind == 'openviking':
         profile = (params.get('profile') or '').strip()
         remove_workspace = 'true' if params.get('remove_workspace') else 'false'
@@ -2843,7 +2887,7 @@ _INSTALLER_LOG_PATTERNS = {
 # Every installer card kind (for the "Updated:" date line + last-logs endpoint).
 _LAST_LOG_KINDS = (
     'vllm', 'paiton', 'radiance', 'lmstudio', 'llamacpp', 'ollama', 'strata',
-    'hermes', 'openviking', 'vcc', 'comfyui', 'guidellm', 'qwen', 'codex', 'aider',
+    'hermes', 'openviking', 'vcc', 'comfyui', 'guidellm', 'intel', 'qwen', 'codex', 'aider',
 )
 
 

@@ -75,7 +75,9 @@ interface BenchRun {
   perf_flags?: { args: string[]; env: Record<string, string> };
   model: string | null;
   levels: BenchLevel[];
-  headlines: { output_tps: number | null; ttft_ms: number | null };
+  headlines?: { output_tps: number | null; ttft_ms: number | null };
+  scores?: { label: string; value: number }[];
+  total_seconds?: number | null;
 }
 
 interface ServiceDetailProps {
@@ -116,7 +118,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   const [estimatedMaxCtx, setEstimatedMaxCtx] = useState<number | null>(null);
   // Benchmark (GuideLLM): dialog + live job log + saved results.
   const [benchOpen, setBenchOpen] = useState(false);
-  const [benchSuite, setBenchSuite] = useState<'quick' | 'full'>('quick');
+  const [benchSuite, setBenchSuite] = useState<'quick' | 'full' | 'brains' | 'tools'>('quick');
   const [benchStarting, setBenchStarting] = useState(false);
   const [benchJob, setBenchJob] = useState<string | null>(null);
   const [benchLog, setBenchLog] = useState('');
@@ -1788,7 +1790,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
           </DialogHeader>
 
           <div className="grid grid-cols-2 gap-2">
-            {(['quick', 'full'] as const).map((su) => (
+            {(['quick', 'full', 'brains', 'tools'] as const).map((su) => (
               <button
                 key={su}
                 type="button"
@@ -1800,10 +1802,10 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                 } ${benchBusy ? 'opacity-50' : ''}`}
               >
                 <div className="text-sm font-medium">
-                  {t(su === 'quick' ? 'sd.benchQuick' : 'sd.benchFull')}
+                  {t(su === 'quick' ? 'sd.benchQuick' : su === 'full' ? 'sd.benchFull' : su === 'brains' ? 'sd.benchBrains' : 'sd.benchTools')}
                 </div>
                 <div className="text-xs text-muted-foreground">
-                  {t(su === 'quick' ? 'sd.benchQuickDesc' : 'sd.benchFullDesc')}
+                  {t(su === 'quick' ? 'sd.benchQuickDesc' : su === 'full' ? 'sd.benchFullDesc' : su === 'brains' ? 'sd.benchBrainsDesc' : 'sd.benchToolsDesc')}
                 </div>
               </button>
             ))}
@@ -1841,7 +1843,8 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             <div className="space-y-2">
               <div className="text-xs font-semibold uppercase text-muted-foreground">{t('sd.benchResults')}</div>
               {benchRuns.slice(0, 5).map((r) => {
-                const wps = r.headlines.output_tps != null ? r.headlines.output_tps / 1.3 : null;
+                const wps = r.headlines?.output_tps != null ? r.headlines.output_tps / 1.3 : null;
+                const intel = Array.isArray(r.scores) && r.scores.length > 0;
                 return (
                   <div key={r.file} className="space-y-1.5 rounded-md border p-2 text-xs">
                     <div className="flex justify-between gap-2">
@@ -1856,12 +1859,33 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                         <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase">{r.suite || '—'}</span>
                       </span>
                     </div>
+                    {intel && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {r.scores!.map((s) => (
+                          <span
+                            key={s.label}
+                            className={`rounded px-1.5 py-0.5 text-[11px] font-mono ${
+                              s.value >= 85 ? 'bg-emerald-500/15 text-emerald-400'
+                                : s.value >= 60 ? 'bg-amber-500/15 text-amber-400'
+                                  : 'bg-red-500/15 text-red-400'
+                            }`}
+                          >
+                            {s.label} {s.value.toFixed(1)}
+                          </span>
+                        ))}
+                        {r.total_seconds != null && (
+                          <span className="text-[10px] text-muted-foreground">
+                            {r.total_seconds < 60 ? `${r.total_seconds} s` : `${(r.total_seconds / 60).toFixed(1)} min`}
+                          </span>
+                        )}
+                      </div>
+                    )}
                     {wps != null ? (
                       <div className="text-[13px] leading-snug">
                         {t('sd.benchHeadline', {
                           wps: Math.round(wps),
                           x: Math.max(1, Math.round(wps / 3)),
-                          ttft: r.headlines.ttft_ms != null ? Math.round(r.headlines.ttft_ms / 10) / 100 : '—',
+                          ttft: r.headlines?.ttft_ms != null ? Math.round(r.headlines.ttft_ms / 10) / 100 : '—',
                         })}
                       </div>
                     ) : r.levels.length > 0 ? (

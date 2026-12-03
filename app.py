@@ -6643,6 +6643,7 @@ def get_installer_status():
         'llamacpp': installer.detect_llamacpp(),
         'ollama': installer.detect_ollama(),
         'guidellm': installer.detect_guidellm(request.args.get('guidellm_venv') or '~/guidellm-venv'),
+        'intel': installer.detect_intel_venv(request.args.get('intel_venv') or '~/.eval-venv'),
         'openviking': {**installer.detect_openviking(ov_profile),
                         'profiles': installer.detect_openviking_profiles()},
         'vcc': {**installer.detect_vcc(vcc_profile), 'profiles': installer.detect_vcc_profiles(),
@@ -6689,6 +6690,17 @@ def install_guidellm():
     """Start a GuideLLM (benchmark engine) install job. Body: {venv?}."""
     body = request.get_json(silent=True) or {}
     job_id, err = installer.start_job('guidellm', body)
+    if err:
+        return jsonify({'success': False, 'message': err}), 400
+    return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
+
+
+@app.route('/api/installer/intel', methods=['POST'])
+def install_intel():
+    """Start an intelligence-benchmark engine install job (lm-eval-harness +
+    CPU torch + dataset prefetch, in ~/.eval-venv). Body: {venv?}."""
+    body = request.get_json(silent=True) or {}
+    job_id, err = installer.start_job('intel', body)
     if err:
         return jsonify({'success': False, 'message': err}), 400
     return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
@@ -6766,8 +6778,10 @@ def benchmarks_run():
     body = request.get_json(silent=True) or {}
     key = (body.get('service_key') or '').strip()
     suite = (body.get('suite') or 'quick').strip()
-    if suite not in ('quick', 'full'):
-        return jsonify({'success': False, 'message': 'suite must be quick or full'}), 400
+    intel = suite in ('brains', 'tools')
+    if suite not in ('quick', 'full', 'brains', 'tools'):
+        return jsonify({'success': False,
+                        'message': 'suite must be quick, full, brains or tools'}), 400
     service = SERVICES.get(key)
     if not service:
         return jsonify({'success': False, 'message': f'unknown service {key!r}'}), 404
@@ -6776,14 +6790,19 @@ def benchmarks_run():
         return jsonify({'success': False, 'message': 'service has no port configured'}), 400
     base_url = f'http://127.0.0.1:{port}/v1'
     api_key = service.get('api_key') or ''
-    if not installer.detect_guidellm()['installed']:
-        return jsonify({'success': False,
-                        'message': 'GuideLLM is not installed — install it from the Installers section first'}), 400
+    if intel:
+        if not installer.detect_intel_venv()['installed']:
+            return jsonify({'success': False,
+                            'message': 'the intelligence engine is not installed — install it from the Installers section first'}), 400
+    else:
+        if not installer.detect_guidellm()['installed']:
+            return jsonify({'success': False,
+                            'message': 'GuideLLM is not installed — install it from the Installers section first'}), 400
     model_id = _resolve_bench_model(base_url, api_key, service.get('model') or service.get('name'))
     if not model_id:
         return jsonify({'success': False, 'message': 'service is not reachable — start it first'}), 503
-    tokenizer_dir = _find_tokenizer_dir(service.get('model') or service.get('name'))
-    if not tokenizer_dir:
+    tokenizer_dir = None if intel else _find_tokenizer_dir(service.get('model') or service.get('name'))
+    if not intel and not tokenizer_dir:
         return jsonify({'success': False,
                         'message': 'no local tokenizer found for this model — GuideLLM needs one to size the synthetic prompts'}), 400
     ts = datetime.now().strftime('%Y%m%d_%H%M%S')
@@ -6817,10 +6836,16 @@ def benchmarks_run():
                 stale.unlink()
             except OSError:
                 pass
-    job_id, err = installer.start_job('benchmark', {
-        'base_url': base_url, 'key_file': key_file, 'model': model_id,
-        'suite': suite, 'out_file': out_file, 'tokenizer': tokenizer_dir,
-    })
+    if intel:
+        job_id, err = installer.start_job('intel_bench', {
+            'base_url': base_url, 'key_file': key_file, 'model': model_id,
+            'suite': suite, 'out_file': out_file,
+        })
+    else:
+        job_id, err = installer.start_job('benchmark', {
+            'base_url': base_url, 'key_file': key_file, 'model': model_id,
+            'suite': suite, 'out_file': out_file, 'tokenizer': tokenizer_dir,
+        })
     if err:
         return jsonify({'success': False, 'message': err}), 400
     return jsonify({'success': True, 'job': job_id,
@@ -6878,6 +6903,15 @@ def _bench_summary(f):
             out['perf_flags'] = {'args': stamp.get('args') or [], 'env': stamp.get('env') or {}}
         except ValueError:
             out['perf_preset'] = stamp_txt or None  # legacy text sidecar
+
+    # Intelligence reports (brains/tools suites) carry scores instead of
+    # concurrency levels — same sidecars, different body.
+    if raw.get('kind') == 'intel':
+        out['model'] = raw.get('model')
+        out['suite'] = out['suite'] or raw.get('suite')
+        out['scores'] = raw.get('scores') or []
+        out['total_seconds'] = raw.get('total_seconds')
+        return out
 
     def _num(x):
         try:
@@ -7108,8 +7142,8 @@ def update_tool():
     """
     body = request.get_json(silent=True) or {}
     kind = body.get('kind')
-    if kind not in ('vllm', 'hermes', 'comfyui', 'lmstudio', 'openviking', 'strata', 'qwen', 'codex', 'aider', 'llamacpp', 'ollama'):
-        return jsonify({'success': False, 'message': 'kind must be vllm, hermes, comfyui, lmstudio, openviking, strata, qwen, codex, aider, llamacpp, or ollama'}), 400
+    if kind not in ('vllm', 'hermes', 'comfyui', 'lmstudio', 'openviking', 'strata', 'qwen', 'codex', 'aider', 'llamacpp', 'ollama', 'intel'):
+        return jsonify({'success': False, 'message': 'kind must be vllm, hermes, comfyui, lmstudio, openviking, strata, qwen, codex, aider, llamacpp, ollama, or intel'}), 400
     job_id, err = installer.start_update_job(kind, body)
     if err:
         return jsonify({'success': False, 'message': err}), 400
@@ -7495,8 +7529,8 @@ def uninstall():
     """
     body = request.get_json(silent=True) or {}
     kind = body.get('kind')
-    if kind not in ('vllm', 'hermes', 'comfyui', 'lmstudio', 'openviking', 'strata', 'qwen', 'codex', 'aider', 'llamacpp', 'ollama'):
-        return jsonify({'success': False, 'message': 'kind must be vllm, hermes, comfyui, lmstudio, openviking, strata, qwen, codex, aider, llamacpp, or ollama'}), 400
+    if kind not in ('vllm', 'hermes', 'comfyui', 'lmstudio', 'openviking', 'strata', 'qwen', 'codex', 'aider', 'llamacpp', 'ollama', 'intel'):
+        return jsonify({'success': False, 'message': 'kind must be vllm, hermes, comfyui, lmstudio, openviking, strata, qwen, codex, aider, llamacpp, ollama, or intel'}), 400
     job_id, err = installer.start_uninstall_job(kind, body)
     if err:
         return jsonify({'success': False, 'message': err}), 400
