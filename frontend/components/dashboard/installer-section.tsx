@@ -568,6 +568,19 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
       })
       .catch(() => {});
   }, []);
+  // ComfyUI model catalog — re-fetched when the card's checkout dir changes so
+  // the picker always reads the models dir of the dir field above it.
+  useEffect(() => {
+    fetch(getApiUrl(`/api/installer/comfyui/models?dir=${encodeURIComponent(comfyDir)}`))
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.success && Array.isArray(d.models)) {
+          setComfyuiModels(d.models);
+          setComfyuiModel((cur) => cur || d.models[0]?.slug || '');
+        }
+      })
+      .catch(() => {});
+  }, [comfyDir]);
   // Model downloaders (vLLM + LM Studio)
   const [vllmModels, setVllmModels] = useState<{ slug: string; name: string; size: string; vram?: number | null; family?: string; kind?: string; downloaded?: boolean; download_pct?: number }[]>([]);
   const [lmstudioModels, setLmstudioModels] = useState<{ slug: string; name: string; size: string; vram?: number | null; family?: string; kind?: string; downloaded?: boolean; download_pct?: number }[]>([]);
@@ -588,6 +601,13 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   const [radianceDeleting, setRadianceDeleting] = useState(false);
   const [radianceModels, setRadianceModels] = useState<{ name: string; repo: string; file: string; size: string; tp: number; kind: string; family?: string; downloaded?: boolean }[]>([]);
   const [radianceModel, setRadianceModel] = useState('');
+  // ComfyUI model downloader (curated photo/video/audio catalog — quants and
+  // turbo/fast variants included); same picker + badge + delete flow as the
+  // other backend downloaders.
+  const [comfyuiModels, setComfyuiModels] = useState<{ slug: string; name: string; family?: string; kind: string; size: string; note?: string; downloaded?: boolean }[]>([]);
+  const [comfyuiModel, setComfyuiModel] = useState('');
+  const [comfyuiDownloading, setComfyuiDownloading] = useState(false);
+  const [comfyuiDeleting, setComfyuiDeleting] = useState(false);
 
   const [removeVenv, setRemoveVenv] = useState(false);
   const [removeCheckout, setRemoveCheckout] = useState(false);
@@ -765,6 +785,31 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   }, []);
 
   // Live log while an install job is running (or just finished).
+  // Re-fetch one card's model catalog (same endpoint the card loads on mount)
+  // so a finished download/delete flips the picker's downloaded badge and the
+  // Download/Delete button without a full reload. Selection is kept as-is.
+  // Declared before the job-polling effect below, which calls it on completion.
+  const refreshModelCatalog = useCallback((kind: 'vllm' | 'lmstudio' | 'paiton' | 'radiance' | 'strata' | 'comfyui') => {
+    const url = kind === 'vllm' ? '/api/installer/vllm-models'
+      : kind === 'lmstudio' ? '/api/installer/lmstudio-models'
+      : kind === 'paiton' ? '/api/installer/paiton-models'
+      : kind === 'radiance' ? '/api/installer/radiance/models'
+      : kind === 'comfyui' ? `/api/installer/comfyui/models?dir=${encodeURIComponent(comfyDir)}`
+      : '/api/installer/strata/models';
+    fetch(getApiUrl(url))
+      .then((r) => r.json())
+      .then((d) => {
+        if (!d?.success || !Array.isArray(d.models)) return;
+        if (kind === 'vllm') setVllmModels(d.models);
+        else if (kind === 'lmstudio') setLmstudioModels(d.models);
+        else if (kind === 'paiton') setPaitonModels(d.models);
+        else if (kind === 'radiance') setRadianceModels(d.models);
+        else if (kind === 'comfyui') setComfyuiModels(d.models);
+        else setStrataModels(d.models);
+      })
+      .catch(() => {});
+  }, [comfyDir]);
+
   useEffect(() => {
     if (!logJob) return;
     let active = true;
@@ -784,6 +829,23 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             setStrataUpdating(false);
             setRadianceInstalling(false);
             setRadianceUpdating(false);
+            // Model-picker download buttons: a finished job (good or bad)
+            // frees the button again, and a successful one flips the
+            // picker's downloaded badges without a page reload.
+            setPaitonDownloading(false);
+            setStrataDownloading(false);
+            setRadianceDownloading(false);
+            setComfyuiDownloading(false);
+            setVllmModelDownloading(false);
+            setLmstudioModelDownloading(false);
+            if (data.status === 'done' && logJob) {
+              if (logJob.startsWith('paiton')) refreshModelCatalog('paiton');
+              else if (logJob.startsWith('radiance')) refreshModelCatalog('radiance');
+              else if (logJob.startsWith('strata')) refreshModelCatalog('strata');
+              else if (logJob.startsWith('comfyui_dl')) refreshModelCatalog('comfyui');
+              else if (logJob.startsWith('vllm-model')) refreshModelCatalog('vllm');
+              else if (logJob.startsWith('lmstudio-model')) refreshModelCatalog('lmstudio');
+            }
             setLogJob(null);
             const done = data.status === 'done';
             const okKey = logJobType === 'uninstall' ? 'inst.uninstallDone' : logJobType === 'update' ? 'inst.updateDone' : 'inst.installDone';
@@ -800,6 +862,12 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           setStrataUpdating(false);
           setRadianceInstalling(false);
           setRadianceUpdating(false);
+          setPaitonDownloading(false);
+          setStrataDownloading(false);
+          setRadianceDownloading(false);
+          setComfyuiDownloading(false);
+          setVllmModelDownloading(false);
+          setLmstudioModelDownloading(false);
           setLogJob(null);
         }
       } catch {
@@ -812,7 +880,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
       active = false;
       clearInterval(id);
     };
-  }, [logJob, logJobType, t]);
+  }, [logJob, logJobType, t, refreshModelCatalog]);
 
   // Keep the log scrolled to the bottom while new lines arrive.
   useEffect(() => {
@@ -1332,6 +1400,34 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
     }
   }, [radianceModel, t]);
 
+  // ComfyUI: download one catalog model into <checkout>/models (backend job,
+  // log panel opens exactly like the other downloaders; the polling effect
+  // refreshes the picker's downloaded badges when the job ends).
+  const startComfyuiDownload = useCallback(async () => {
+    if (!comfyuiModel) return;
+    setComfyuiDownloading(true);
+    try {
+      const res = await fetch(getApiUrl('/api/installer/comfyui/download'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: comfyuiModel, dir: comfyDir }),
+      });
+      const data: { success: boolean; job?: string; message?: string } = await res.json();
+      if (data.success && data.job) {
+        setLogJobType('install');
+        setLogJob(data.job);
+        setLogText('');
+        setLogStatus('running');
+      } else {
+        toast.error(data.message || t('inst.startFailed'));
+        setComfyuiDownloading(false);
+      }
+    } catch (e: any) {
+      toast.error(t('inst.startFailed', { msg: e?.message || String(e) }));
+      setComfyuiDownloading(false);
+    }
+  }, [t, comfyuiModel, comfyDir]);
+
   const startRadianceUninstall = useCallback(async () => {
     setUninstalling('radiance');
     try {
@@ -1453,35 +1549,13 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
     [t, lmstudioModel]
   );
 
-  // Re-fetch one card's model catalog (same endpoint the card loads on mount)
-  // so a finished download/delete flips the picker's downloaded badge and the
-  // Download/Delete button without a full reload. Selection is kept as-is.
-  const refreshModelCatalog = useCallback((kind: 'vllm' | 'lmstudio' | 'paiton' | 'radiance' | 'strata') => {
-    const url = kind === 'vllm' ? '/api/installer/vllm-models'
-      : kind === 'lmstudio' ? '/api/installer/lmstudio-models'
-      : kind === 'paiton' ? '/api/installer/paiton-models'
-      : kind === 'radiance' ? '/api/installer/radiance/models'
-      : '/api/installer/strata/models';
-    fetch(getApiUrl(url))
-      .then((r) => r.json())
-      .then((d) => {
-        if (!d?.success || !Array.isArray(d.models)) return;
-        if (kind === 'vllm') setVllmModels(d.models);
-        else if (kind === 'lmstudio') setLmstudioModels(d.models);
-        else if (kind === 'paiton') setPaitonModels(d.models);
-        else if (kind === 'radiance') setRadianceModels(d.models);
-        else setStrataModels(d.models);
-      })
-      .catch(() => {});
-  }, []);
-
   // Delete a downloaded model's files from disk (the Download button becomes
   // Delete when the picked model is downloaded). Destructive and irreversible,
   // so window.confirm first — same guard as the uninstalls. The body only ever
   // carries kind + the catalog identifier; the backend resolves the files from
   // its curated catalogs and refuses while a service is using the model.
   const deleteDownloadedModel = useCallback(
-    async (kind: 'vllm' | 'lmstudio' | 'paiton' | 'radiance' | 'strata', model: string, name: string, setBusy: (b: boolean) => void) => {
+    async (kind: 'vllm' | 'lmstudio' | 'paiton' | 'radiance' | 'strata' | 'comfyui', model: string, name: string, setBusy: (b: boolean) => void) => {
       if (!model) return;
       if (!window.confirm(t('inst.modelDeleteConfirm', { name }))) return;
       setBusy(true);
@@ -1489,7 +1563,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
         const res = await fetch(getApiUrl('/api/installer/model-delete'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ kind, model }),
+          body: JSON.stringify({ kind, model, ...(kind === 'comfyui' ? { dir: comfyDir } : {}) }),
         });
         const data: { success: boolean; message?: string } = await res.json();
         if (data.success) {
@@ -1504,7 +1578,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
         setBusy(false);
       }
     },
-    [t, refreshModelCatalog]
+    [t, refreshModelCatalog, comfyDir]
   );
 
   const restartGateway = async () => {
@@ -2628,6 +2702,51 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                 className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs font-mono"
                 placeholder="~/ComfyUI-plain"
               />
+            </div>
+            {/* Model downloader (ComfyUI) — same picker/badges/delete flow as
+                the Radiance + Strata cards. */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">Model</label>
+              <div className="flex items-center gap-2 flex-wrap">
+                <ModelPicker
+                  entries={comfyuiModels.map((m) => ({
+                    key: m.slug,
+                    name: m.name,
+                    family: m.family,
+                    tag: m.kind,
+                    meta: m.size,
+                    note: m.note,
+                    downloaded: m.downloaded,
+                  }))}
+                  value={comfyuiModel}
+                  onChange={setComfyuiModel}
+                  disabled={comfyuiModels.length === 0}
+                  chips={useChips(t, ['photo', 'video', 'audio'])}
+                />
+                {comfyuiModels.find((m) => m.slug === comfyuiModel)?.downloaded ? (
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    className="h-6 gap-1 px-2 text-[11px]"
+                    onClick={() => deleteDownloadedModel('comfyui', comfyuiModel, comfyuiModels.find((m) => m.slug === comfyuiModel)?.name || comfyuiModel, setComfyuiDeleting)}
+                    disabled={comfyuiDeleting || comfyuiDownloading || installing !== null || uninstalling !== null || !comfyuiModel}
+                  >
+                    <Trash2 className="h-3 w-3 mr-1" />
+                    {t('inst.delete')}
+                  </Button>
+                ) : (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-6 gap-1 px-2 text-[11px]"
+                    onClick={startComfyuiDownload}
+                    disabled={comfyuiDownloading || installing !== null || uninstalling !== null || !comfyuiModel}
+                  >
+                    <Download className={`h-3 w-3 mr-1 ${comfyuiDownloading ? 'animate-pulse' : ''}`} />
+                    {comfyuiDownloading ? 'Downloading…' : 'Download'}
+                  </Button>
+                )}
+              </div>
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">

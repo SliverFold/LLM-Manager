@@ -5988,6 +5988,13 @@ def models_map():
         m = dedup[key]
         if (m.get('size_gb') or 0) <= 0:
             continue
+        if m.get('downloaded') is False:
+            # Catalog entries that carry the engine's size ESTIMATE but are
+            # explicitly not on disk (the Strata app's supported-model list
+            # is a catalog, not a scan). The map counts installed models —
+            # never-downloaded packs must not inflate the totals. Entries
+            # with no 'downloaded' flag are real disk scans, untouched.
+            continue
         if m.get('path') and m['path'] in ignored:
             continue
         k = m.get('path') or m['name'].lower()
@@ -7388,6 +7395,25 @@ def uninstall_radiance_endpoint():
     """Uninstall Radiance: remove all radiance-* containers."""
     names = installer.uninstall_radiance()
     return jsonify({'success': True, 'message': f'Removed {len(names)} container(s)', 'containers': names})
+
+
+@app.route('/api/installer/comfyui/models', methods=['GET'])
+def comfyui_models():
+    """The ComfyUI model catalog (photo/video/audio, quants + turbo variants),
+    for the card's Download-model picker. Includes a 'downloaded' flag per
+    entry and the resolved models dir. ?dir=<checkout> overrides discovery."""
+    return jsonify(installer.list_comfy_models(request.args))
+
+
+@app.route('/api/installer/comfyui/download', methods=['POST'])
+def download_comfyui_model():
+    """Download one catalog model into the ComfyUI models dir. Body:
+    {model: slug, dir?: checkout path}. Returns a job_id + log file."""
+    body = request.get_json(silent=True) or {}
+    job_id, err = installer.start_comfy_download_job(body)
+    if err:
+        return jsonify({'success': False, 'message': err}), 409
+    return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
 
 
 @app.route('/api/installer/paiton-download', methods=['POST'])

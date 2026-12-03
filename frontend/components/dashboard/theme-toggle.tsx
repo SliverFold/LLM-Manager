@@ -130,6 +130,17 @@ export function ThemeToggle() {
     if (vals.length === 0) return null;
     return vals.every(v => v === vals[0]) ? vals[0] : 'mixed';
   })();
+  // Every skin some profile actually uses. With 'mixed' (profiles on
+  // different skins) NO single name matched, so the menu used to show no
+  // checkmark at all — this puts one next to each skin that is selected
+  // somewhere, with the profile count so the mix is legible.
+  const activeSkinCounts = (() => {
+    const counts = new Map<string, number>();
+    for (const v of Object.values(hermes?.active || {})) {
+      counts.set(v, (counts.get(v) || 0) + 1);
+    }
+    return counts;
+  })();
 
   const chooseHermes = async (name: string) => {
     setHermesOpen(false);
@@ -223,11 +234,18 @@ export function ThemeToggle() {
                 key={s.name}
                 type="button"
                 onClick={() => chooseHermes(s.name)}
-                className={itemCls(activeHermes === s.name)}
-                title={s.description}
+                className={itemCls(activeHermes === s.name || activeSkinCounts.has(s.name))}
+                title={activeSkinCounts.has(s.name)
+                  ? `${s.description} — active on ${activeSkinCounts.get(s.name)} profile(s)`
+                  : s.description}
               >
                 <span className="flex-1 truncate">{s.name}</span>
-                {activeHermes === s.name && <Check size={12} className="text-[#c9a962]" />}
+                {activeSkinCounts.has(s.name) && (
+                  <span className="text-[10px] text-muted-foreground shrink-0">
+                    {activeSkinCounts.get(s.name)}
+                  </span>
+                )}
+                {activeSkinCounts.has(s.name) && <Check size={12} className="text-[#c9a962]" />}
               </button>
             )) : (
               <div className="px-2.5 py-1.5 text-xs text-[#a1a1aa]">{t('theme.loading')}</div>

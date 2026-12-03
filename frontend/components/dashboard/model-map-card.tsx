@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle, ChevronDown, FolderSearch, RefreshCw, ScanSearch, Trash2,
+  AlertTriangle, CheckCircle2, ChevronDown, FolderSearch, RefreshCw, ScanSearch, Trash2,
 } from 'lucide-react';
 import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
@@ -21,6 +21,9 @@ interface MapModel {
   source?: string;
   loader?: string;
   from_service?: string;
+  // Store-managed catalog entries carry this: true = the engine's data dir
+  // really holds the weights (the map only lists installed ones).
+  downloaded?: boolean;
 }
 
 interface RogueFile {
@@ -478,6 +481,11 @@ export function ModelMapCard() {
                           >
                             {m.name}
                           </span>
+                          {m.downloaded && (
+                            <span className="shrink-0 inline-flex" title="Installed — weights are on disk">
+                              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+                            </span>
+                          )}
                           {m.from_service && (
                             <span className="px-1.5 py-px rounded-full bg-primary/15 text-primary text-[10px] shrink-0">
                               {t('map.usedBy', { name: m.from_service })}

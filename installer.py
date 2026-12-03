@@ -2723,6 +2723,327 @@ def check_model_download_status(models, kind='vllm'):
     return models
 
 
+# ---------------------------------------------------------------- ComfyUI models
+# Curated "Download model" catalog for the ComfyUI installer card, same shape
+# as the other backend downloaders (picker + chips + installed check + delete).
+# Only repos verified public (or auto-gated with a free license) on Hugging
+# Face; each entry lists the exact files ComfyUI's workflows expect, mapped to
+# the subfolder of <comfy>/models/ they belong in (dest may rename a file —
+# Stable Audio's model.safetensors is saved as stable_audio_open_1.0.safetensors).
+# files: [repo, path-in-repo, dest-relative-to-models/]. Sizes are HF file
+# sizes (GB). 'alt_installed': extra filenames that also count as installed
+# (older repack names already on disk).
+COMFY_MODELS = {
+    # ---- Photo -------------------------------------------------------------
+    'z-image-turbo': {
+        'name': 'Z-Image Turbo (base)', 'family': 'Z-Image', 'kind': 'image',
+        'size': '20.7 GB',
+        'note': 'Fast 6B photo model (Tongyi), bf16 + text encoder + VAE',
+        'files': [
+            ['Comfy-Org/z_image_turbo', 'split_files/diffusion_models/z_image_turbo_bf16.safetensors', 'diffusion_models/z_image_turbo_bf16.safetensors'],
+            ['Comfy-Org/z_image_turbo', 'split_files/text_encoders/qwen_3_4b.safetensors', 'text_encoders/qwen_3_4b.safetensors'],
+            ['Comfy-Org/z_image_turbo', 'split_files/vae/ae.safetensors', 'vae/ae.safetensors'],
+        ],
+    },
+    'z-image-turbo-int8': {
+        'name': 'Z-Image Turbo INT8 (quant)', 'family': 'Z-Image', 'kind': 'image',
+        'size': '6.2 GB',
+        'note': 'int8_convrot quant — fits small GPUs, same 8-step turbo',
+        'files': [
+            ['Comfy-Org/z_image_turbo', 'split_files/diffusion_models/z_image_turbo_int8_convrot.safetensors', 'diffusion_models/z_image_turbo_int8_convrot.safetensors'],
+        ],
+    },
+    'qwen-image-2512-fp8': {
+        'name': 'Qwen-Image 2512 FP8', 'family': 'Qwen-Image', 'kind': 'image',
+        'size': '30.1 GB',
+        'note': 'Latest Qwen-Image revision, fp8_scaled + Qwen2.5-VL TE + VAE',
+        'files': [
+            ['Comfy-Org/Qwen-Image_ComfyUI', 'split_files/diffusion_models/qwen_image_2512_fp8_e4m3fn.safetensors', 'diffusion_models/qwen_image_2512_fp8_e4m3fn.safetensors'],
+            ['Comfy-Org/Qwen-Image_ComfyUI', 'split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors', 'text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors'],
+            ['Comfy-Org/Qwen-Image_ComfyUI', 'split_files/vae/qwen_image_vae.safetensors', 'vae/qwen_image_vae.safetensors'],
+        ],
+    },
+    'qwen-image-gguf-q4km': {
+        'name': 'Qwen-Image GGUF Q4_K_M (quant)', 'family': 'Qwen-Image', 'kind': 'image',
+        'size': '13.1 GB',
+        'note': 'city96 GGUF quant — Q5_K_M/Q6_K also in the repo',
+        'files': [
+            ['city96/Qwen-Image-gguf', 'qwen-image-Q4_K_M.gguf', 'diffusion_models/qwen-image-Q4_K_M.gguf'],
+        ],
+    },
+    'qwen-image-lightning-4step': {
+        'name': 'Qwen-Image Lightning 4-step (turbo LoRA)', 'family': 'Qwen-Image', 'kind': 'image',
+        'size': '0.9 GB',
+        'note': 'lightx2v V2 LoRA — 4-step fast sampling on top of Qwen-Image',
+        'files': [
+            ['lightx2v/Qwen-Image-Lightning', 'Qwen-Image-Lightning-4steps-V2.0-bf16.safetensors', 'loras/Qwen-Image-Lightning-4steps-V2.0-bf16.safetensors'],
+        ],
+    },
+    'sd35-large-fp8': {
+        'name': 'SD 3.5 Large FP8', 'family': 'Stable Diffusion', 'kind': 'image',
+        'size': '7.8 GB',
+        'note': 'fp8_scaled checkpoint + clip_l/clip_g/t5xxl text encoders',
+        'files': [
+            ['Comfy-Org/stable-diffusion-3.5-fp8', 'sd3.5_large_fp8_scaled.safetensors', 'checkpoints/sd3.5_large_fp8_scaled.safetensors'],
+            ['Comfy-Org/stable-diffusion-3.5-fp8', 'text_encoders/clip_l.safetensors', 'text_encoders/clip_l.safetensors'],
+            ['Comfy-Org/stable-diffusion-3.5-fp8', 'text_encoders/clip_g.safetensors', 'text_encoders/clip_g.safetensors'],
+            ['Comfy-Org/stable-diffusion-3.5-fp8', 'text_encoders/t5xxl_fp8_e4m3fn_scaled.safetensors', 'text_encoders/t5xxl_fp8_e4m3fn_scaled.safetensors'],
+        ],
+    },
+    'hidream-i1-fp8': {
+        'name': 'HiDream-I1 Fast + Full (FP8)', 'family': 'HiDream', 'kind': 'image',
+        'size': '36.6 GB',
+        'note': 'fast (4-step) and full variants + HiDream text encoders',
+        'files': [
+            ['Comfy-Org/HiDream-I1_ComfyUI', 'split_files/diffusion_models/hidream_i1_fast_fp8.safetensors', 'diffusion_models/hidream_i1_fast_fp8.safetensors'],
+            ['Comfy-Org/HiDream-I1_ComfyUI', 'split_files/diffusion_models/hidream_i1_full_fp8.safetensors', 'diffusion_models/hidream_i1_full_fp8.safetensors'],
+            ['Comfy-Org/HiDream-I1_ComfyUI', 'split_files/text_encoders/clip_l_hidream.safetensors', 'text_encoders/clip_l_hidream.safetensors'],
+            ['Comfy-Org/HiDream-I1_ComfyUI', 'split_files/text_encoders/clip_g_hidream.safetensors', 'text_encoders/clip_g_hidream.safetensors'],
+        ],
+    },
+    'flux1-dev-gguf-q8': {
+        'name': 'FLUX.1-dev GGUF Q8_0 (quant)', 'family': 'FLUX', 'kind': 'image',
+        'size': '12.7 GB',
+        'note': 'city96 GGUF (Q4–Q8 ladder). Needs clip_l + t5xxl TE + ae VAE (SD3.5 entry ships them)',
+        'files': [
+            ['city96/FLUX.1-dev-gguf', 'flux1-dev-Q8_0.gguf', 'diffusion_models/flux1-dev-Q8_0.gguf'],
+        ],
+    },
+    'seedvr2-3b': {
+        'name': 'SeedVR2 3B (photo restore/upscale)', 'family': 'SeedVR2', 'kind': 'image',
+        'size': '3.9 GB',
+        'note': 'int8_convrot video/photo restorer (fp16/fp8/mxfp8 also in repo)',
+        'files': [
+            ['Comfy-Org/SeedVR2', 'diffusion_models/seedvr2_3b_int8_convrot.safetensors', 'diffusion_models/seedvr2_3b_int8_convrot.safetensors'],
+        ],
+        'alt_installed': ['seedvr2_ema_3b_fp16.safetensors'],
+    },
+    # ---- Video -------------------------------------------------------------
+    'wan22-ti2v-5b': {
+        'name': 'Wan 2.2 TI2V 5B', 'family': 'Wan 2.2', 'kind': 'video',
+        'size': '11.4 GB',
+        'note': 'Text+image-to-video 5B + Wan2.2 VAE — best small-GPU pick',
+        'files': [
+            ['Comfy-Org/Wan_2.2_ComfyUI_Repackaged', 'split_files/diffusion_models/wan2.2_ti2v_5B_fp16.safetensors', 'diffusion_models/wan2.2_ti2v_5B_fp16.safetensors'],
+            ['Comfy-Org/Wan_2.2_ComfyUI_Repackaged', 'split_files/vae/wan2.2_vae.safetensors', 'vae/wan2.2_vae.safetensors'],
+        ],
+    },
+    'wan22-t2v-14b-fp8': {
+        'name': 'Wan 2.2 T2V 14B FP8 (quant)', 'family': 'Wan 2.2', 'kind': 'video',
+        'size': '30.0 GB',
+        'note': 'high+low noise expert pair, fp8_scaled (fp16 variants in repo)',
+        'files': [
+            ['Comfy-Org/Wan_2.2_ComfyUI_Repackaged', 'split_files/diffusion_models/wan2.2_t2v_high_noise_14B_fp8_scaled.safetensors', 'diffusion_models/wan2.2_t2v_high_noise_14B_fp8_scaled.safetensors'],
+            ['Comfy-Org/Wan_2.2_ComfyUI_Repackaged', 'split_files/diffusion_models/wan2.2_t2v_low_noise_14B_fp8_scaled.safetensors', 'diffusion_models/wan2.2_t2v_low_noise_14B_fp8_scaled.safetensors'],
+            ['Comfy-Org/Wan_2.2_ComfyUI_Repackaged', 'split_files/vae/wan2.2_vae.safetensors', 'vae/wan2.2_vae.safetensors'],
+        ],
+    },
+    'wan22-i2v-14b-fp8': {
+        'name': 'Wan 2.2 I2V 14B FP8 (quant)', 'family': 'Wan 2.2', 'kind': 'video',
+        'size': '30.0 GB',
+        'note': 'Image-to-video A14B expert pair, fp8_scaled',
+        'files': [
+            ['Comfy-Org/Wan_2.2_ComfyUI_Repackaged', 'split_files/diffusion_models/wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors', 'diffusion_models/wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors'],
+            ['Comfy-Org/Wan_2.2_ComfyUI_Repackaged', 'split_files/diffusion_models/wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors', 'diffusion_models/wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors'],
+            ['Comfy-Org/Wan_2.2_ComfyUI_Repackaged', 'split_files/vae/wan2.2_vae.safetensors', 'vae/wan2.2_vae.safetensors'],
+        ],
+    },
+    'wan22-lightning-loras': {
+        'name': 'Wan 2.2 Lightning 4-step LoRAs (turbo)', 'family': 'Wan 2.2', 'kind': 'video',
+        'size': '2.5 GB',
+        'note': 'lightx2v v1.1 high+low LoRAs — 4-step T2V sampling',
+        'files': [
+            ['Comfy-Org/Wan_2.2_ComfyUI_Repackaged', 'split_files/loras/wan2.2_t2v_lightx2v_4steps_lora_v1.1_high_noise.safetensors', 'loras/wan2.2_t2v_lightx2v_4steps_lora_v1.1_high_noise.safetensors'],
+            ['Comfy-Org/Wan_2.2_ComfyUI_Repackaged', 'split_files/loras/wan2.2_t2v_lightx2v_4steps_lora_v1.1_low_noise.safetensors', 'loras/wan2.2_t2v_lightx2v_4steps_lora_v1.1_low_noise.safetensors'],
+        ],
+    },
+    'hunyuan15-t2v-fp8': {
+        'name': 'HunyuanVideo 1.5 480p T2V FP8', 'family': 'HunyuanVideo', 'kind': 'video',
+        'size': '17.7 GB',
+        'note': 'CFG-distilled (fast) fp8_scaled + Qwen2.5-VL text encoder',
+        'files': [
+            ['Comfy-Org/HunyuanVideo_1.5_repackaged', 'split_files/diffusion_models/hunyuanvideo1.5_480p_t2v_cfg_distilled_fp8_scaled.safetensors', 'diffusion_models/hunyuanvideo1.5_480p_t2v_cfg_distilled_fp8_scaled.safetensors'],
+            ['Comfy-Org/HunyuanVideo_1.5_repackaged', 'split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors', 'text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors'],
+        ],
+    },
+    'hunyuan15-i2v-distill-fp8': {
+        'name': 'HunyuanVideo 1.5 I2V step-distilled FP8 (fast)', 'family': 'HunyuanVideo', 'kind': 'video',
+        'size': '18.6 GB',
+        'note': 'step-distilled image-to-video + sigclip vision encoder',
+        'files': [
+            ['Comfy-Org/HunyuanVideo_1.5_repackaged', 'split_files/diffusion_models/hunyuanvideo1.5_480p_i2v_step_distilled_fp8_scaled.safetensors', 'diffusion_models/hunyuanvideo1.5_480p_i2v_step_distilled_fp8_scaled.safetensors'],
+            ['Comfy-Org/HunyuanVideo_1.5_repackaged', 'split_files/clip_vision/sigclip_vision_patch14_384.safetensors', 'clip_vision/sigclip_vision_patch14_384.safetensors'],
+        ],
+    },
+    'ltx-2-dev-fp4': {
+        'name': 'LTX-2 19B dev FP4 (quant)', 'family': 'LTX-2', 'kind': 'video',
+        'size': '30.3 GB',
+        'note': 'Lightricks audio+video model, fp4 checkpoint + Gemma-3 TE (fp8/distilled also in repo)',
+        'files': [
+            ['Lightricks/LTX-2', 'ltx-2-19b-dev-fp4.safetensors', 'checkpoints/ltx-2-19b-dev-fp4.safetensors'],
+            ['Comfy-Org/LTX-2', 'split_files/text_encoders/gemma_3_12B_it_fp8_scaled.safetensors', 'text_encoders/gemma_3_12B_it_fp8_scaled.safetensors'],
+        ],
+    },
+    # ---- Audio -------------------------------------------------------------
+    'ace-step-v135': {
+        'name': 'ACE-Step v1.3.5b (music)', 'family': 'ACE-Step', 'kind': 'audio',
+        'size': '7.7 GB',
+        'note': 'All-in-one music generation checkpoint',
+        'files': [
+            ['Comfy-Org/ACE-Step_ComfyUI_repackaged', 'all_in_one/ace_step_v1_3.5b.safetensors', 'checkpoints/ace_step_v1_3.5b.safetensors'],
+        ],
+    },
+    'stable-audio-open-10': {
+        'name': 'Stable Audio Open 1.0 (SFX/music)', 'family': 'Stable Audio', 'kind': 'audio',
+        'size': '5.7 GB',
+        'note': 'Free-license gated repo — auto-approved with your HF token',
+        'files': [
+            ['stabilityai/stable-audio-open-1.0', 'model.safetensors', 'checkpoints/stable_audio_open_1.0.safetensors'],
+            ['google-t5/t5-base', 'model.safetensors', 'text_encoders/t5_base.safetensors'],
+        ],
+    },
+    'qwen3-tts-voicedesign': {
+        'name': 'Qwen3-TTS 1.7B VoiceDesign', 'family': 'Qwen3-TTS', 'kind': 'audio',
+        'size': '4.5 GB',
+        'note': 'Voice-design TTS (model + speech tokenizer)',
+        'files': [
+            ['Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign', 'model.safetensors', 'Qwen3-TTS/Qwen3-TTS-12Hz-1.7B-VoiceDesign/model.safetensors'],
+            ['Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign', 'config.json', 'Qwen3-TTS/Qwen3-TTS-12Hz-1.7B-VoiceDesign/config.json'],
+            ['Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign', 'generation_config.json', 'Qwen3-TTS/Qwen3-TTS-12Hz-1.7B-VoiceDesign/generation_config.json'],
+            ['Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign', 'tokenizer_config.json', 'Qwen3-TTS/Qwen3-TTS-12Hz-1.7B-VoiceDesign/tokenizer_config.json'],
+            ['Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign', 'vocab.json', 'Qwen3-TTS/Qwen3-TTS-12Hz-1.7B-VoiceDesign/vocab.json'],
+            ['Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign', 'merges.txt', 'Qwen3-TTS/Qwen3-TTS-12Hz-1.7B-VoiceDesign/merges.txt'],
+            ['Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign', 'speech_tokenizer/model.safetensors', 'Qwen3-TTS/Qwen3-TTS-12Hz-1.7B-VoiceDesign/speech_tokenizer/model.safetensors'],
+            ['Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign', 'speech_tokenizer/config.json', 'Qwen3-TTS/Qwen3-TTS-12Hz-1.7B-VoiceDesign/speech_tokenizer/config.json'],
+        ],
+    },
+    'f5-tts-v1': {
+        'name': 'F5-TTS v1 Base (voice clone TTS)', 'family': 'F5-TTS', 'kind': 'audio',
+        'size': '1.4 GB',
+        'note': 'Reference-audio voice cloning model + vocab',
+        'files': [
+            ['SWivid/F5-TTS', 'F5TTS_v1_Base/model_1250000.safetensors', 'tts/f5-tts/model_1250000.safetensors'],
+            ['SWivid/F5-TTS', 'F5TTS_v1_Base/vocab.txt', 'tts/f5-tts/vocab.txt'],
+        ],
+    },
+    'kokoro-82m': {
+        'name': 'Kokoro-82M TTS', 'family': 'Kokoro', 'kind': 'audio',
+        'size': '~1 GB',
+        'note': 'Tiny high-quality TTS (weights + voice packs)',
+        'files': [
+            ['hexgrad/Kokoro-82M', 'kokoro-v1_0.pth', 'tts/kokoro/kokoro-v1_0.pth'],
+            ['hexgrad/Kokoro-82M', 'config.json', 'tts/kokoro/config.json'],
+            ['hexgrad/Kokoro-82M', 'voices/af_bella.pt', 'tts/kokoro/voices/af_bella.pt'],
+        ],
+    },
+}
+
+
+def _comfy_models_dir(params):
+    """Resolve the models dir of the user's ComfyUI checkout. params['dir']
+    comes from the card's dir field; otherwise the first checkout we can find.
+    Returns (models_dir, error)."""
+    cands = []
+    d = (params.get('dir') or '').strip()
+    if d:
+        cands.append(Path(os.path.expanduser(d)))
+    cands += [Path(os.path.expanduser(p)) for p in
+              ('~/ComfyUI-Shared', '~/ComfyUI-plain', '~/ComfyUI', '~/comfyui')]
+    for c in cands:
+        if (c / 'main.py').exists():
+            md = c / 'models'
+            md.mkdir(parents=True, exist_ok=True)
+            return md, None
+    return None, 'No ComfyUI checkout found (looked at the card dir, ~/ComfyUI-Shared, ~/ComfyUI-plain, ~/ComfyUI)'
+
+
+def list_comfy_models(params):
+    """The ComfyUI card's Download-model picker list, with a 'downloaded' flag.
+    A model counts as installed when every file it maps to exists anywhere
+    under <comfy>/models (names are matched recursively, so shared support
+    files already fetched by another workflow count too; 'alt_installed'
+    names from older repacks also count)."""
+    models_dir, err = _comfy_models_dir(params)
+    if models_dir is None:
+        return {'success': False, 'message': err, 'models': []}
+    on_disk = {}
+    try:
+        for f in models_dir.rglob('*'):
+            if f.is_file() and not f.name.startswith('.'):
+                on_disk.setdefault(f.name.lower(), []).append(f)
+    except Exception:
+        pass
+
+    WEIGHT_EXT = ('.safetensors', '.gguf', '.pth', '.ckpt', '.pt')
+
+    def distinctive(name):
+        # Weight files have model-specific names and may be matched anywhere
+        # under models/ (another workflow may have fetched the same file into a
+        # different folder). Config/tokenizer files carry generic names
+        # (config.json, vocab.json) — those only match at their exact dest.
+        return name.lower().endswith(WEIGHT_EXT) and name.lower() not in (
+            'model.safetensors', 'model.pt', 'model.ckpt')
+
+    def found(dest, alts):
+        """Files this entry needs on disk: exact dest first, then (for
+        distinctive weight names) anywhere under models/."""
+        exact = models_dir / dest
+        if exact.is_file():
+            return [exact]
+        base = dest.rsplit('/', 1)[-1]
+        if distinctive(base):
+            hits = on_disk.get(base.lower(), [])
+            if hits:
+                return hits
+        for a in alts:
+            if distinctive(a) and on_disk.get(a.lower()):
+                return on_disk[a.lower()]
+        return []
+
+    out = []
+    for slug, cfg in COMFY_MODELS.items():
+        downloaded = all(found(dest, cfg.get('alt_installed', []))
+                         for _repo, _src, dest in cfg['files'])
+        out.append({'slug': slug, 'name': cfg['name'], 'family': cfg['family'],
+                    'kind': cfg['kind'], 'size': cfg['size'], 'note': cfg['note'],
+                    'downloaded': downloaded})
+    return {'success': True, 'models': out, 'dir': str(models_dir)}
+
+
+def start_comfy_download_job(params):
+    """Download one catalog model into the ComfyUI models dir. Body:
+    {model: slug, dir?: checkout}. Sequential hf downloads through the system
+    python's huggingface_hub CLI (token in ~/.huggingface/token covers
+    auto-gated repos). Returns (job_id, error)."""
+    model = params.get('model') or ''
+    cfg = COMFY_MODELS.get(model)
+    if not cfg:
+        return None, f'Unknown ComfyUI model: {model}'
+    models_dir, err = _comfy_models_dir(params)
+    if models_dir is None:
+        return None, err
+    with JOBS_LOCK:
+        active = _ACTIVE.get('comfyui_download')
+        if active and JOBS.get(active, {}).get('status') == 'running':
+            return None, f'ComfyUI download already running (job {active})'
+        ts = int(time.time())
+        job_id = f'comfyui_dl-{ts}'
+        log_file = LOG_DIR / f'comfyui_dl_{ts}.log'
+        JOBS[job_id] = {
+            'kind': 'comfyui_download',
+            'status': 'running',
+            'log_file': str(log_file),
+            'started_at': datetime.now().isoformat(),
+        }
+        _ACTIVE['comfyui_download'] = job_id
+    LOG_DIR.mkdir(exist_ok=True)
+    cmd = ['/usr/bin/python3.14', str(SCRIPTS_DIR / 'download_comfyui_model.py'),
+           str(models_dir), json.dumps(cfg['files'])]
+    t = threading.Thread(target=_job_worker, args=(job_id, log_file, cmd), daemon=True)
+    t.start()
+    return job_id, None
+
+
 def find_model_catalog_entry(kind, model):
     """Look up one entry in the curated catalog for `kind` by the identifier
     that card's picker sends (slug for vllm/lmstudio/paiton, display name for
@@ -2751,6 +3072,10 @@ def find_model_catalog_entry(kind, model):
         cfg = STRATA_MODELS.get(model)
         if cfg:
             return dict(cfg, name=model)
+    elif kind == 'comfyui':
+        cfg = COMFY_MODELS.get(model)
+        if cfg:
+            return dict(cfg, slug=model, name=cfg['name'])
     return None
 
 
@@ -2825,6 +3150,20 @@ def delete_downloaded_model(kind, params):
         rad = os.path.join(rad_dir, entry['file'])
         if os.path.isfile(rad):
             targets = [rad]
+    elif kind == 'comfyui':
+        # Files exactly where the catalog maps them under <comfy>/models
+        # (plus distinctive-name matches elsewhere, the same way the
+        # 'downloaded' flag is set). Shared support files (text encoders,
+        # VAEs) that another entry also needs are still removed — the
+        # Download button re-fetches them on demand.
+        models_dir, _e = _comfy_models_dir(params)
+        if models_dir is None:
+            return {'success': False, 'message': _e}
+        base = str(models_dir)
+        for _repo, _src, dest in entry.get('files', []):
+            p = models_dir / dest
+            if p.is_file():
+                targets.append(str(p))
     elif kind == 'strata':
         # Only the fingerprint-listed files (plus the app's .done sha markers)
         # in the app's default data dir — container volumes are never touched.
