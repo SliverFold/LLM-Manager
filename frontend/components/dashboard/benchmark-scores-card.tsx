@@ -15,7 +15,8 @@ import {
 import { Brain, ChevronDown } from 'lucide-react';
 import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
-import { CollapsibleCard } from '@/components/dashboard/collapsible-card';
+import { CollapsibleCard } from './collapsible-card';
+import { HoverNote } from './hover-note';
 
 interface IntelScore { label: string; value: number }
 interface IntelRun { ts: string; scores: IntelScore[] }
@@ -238,9 +239,19 @@ export function BenchmarkScoresCard() {
             <div key={`${c.key}-${c.kind}`} className="flex flex-wrap items-center gap-1.5 text-[11px]">
               <span className="text-muted-foreground" title={c.key}>{shortLabel(c.key)} · {c.kind}</span>
               {c.scores.map((s) => (
-                <span key={s.label} className="rounded bg-muted px-1.5 py-0.5 font-mono">
-                  {s.label} {typeof s.value === 'number' ? s.value.toFixed(1) : s.value}
-                </span>
+                <HoverNote
+                  key={s.label}
+                  className="rounded bg-muted px-1.5 py-0.5 font-mono"
+                  label={<>{s.label} {typeof s.value === 'number' ? s.value.toFixed(1) : s.value}</>}
+                  text={t(
+                    {
+                      'Choice': 'bc.tipChoice', 'None': 'bc.tipNone',
+                      'Parallel': 'bc.tipParallel', 'Simple': 'bc.tipSimple',
+                      'IFEval': 'bc.tipIfeval', 'GSM8K': 'bc.tipGsm8k',
+                      'MMLU-Pro': 'bc.tipMmupro',
+                    }[s.label] ?? 'bc.tipSimple'
+                  )}
+                />
               ))}
               <span className="text-muted-foreground/70">{c.ts}</span>
             </div>
