@@ -985,9 +985,15 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
   }, [logText]);
 
+  // Which wheel channel the installed vLLM uses: nightly builds carry a
+  // '.dev<build>+git...' version. Updates stay on that channel; the picker
+  // only matters before install (switching channels = uninstall first).
+  const vllmChannel: 'nightly' | 'stable' =
+    status?.vllm?.version && /dev\d|nightly/i.test(status.vllm.version) ? 'nightly' : 'stable';
+
   const startInstall = useCallback(
     async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc' | 'llamacpp' | 'ollama') => {
-      const body = kind === 'vllm' ? { venv, channel } : kind === 'comfyui' ? { dir: comfyDir } : kind === 'qwen' ? { venv: qwenVenv } : kind === 'vcc' ? { profile: vccProfile } : kind === 'openviking' ? { profile: ovProfile } : {};
+      const body = kind === 'vllm' ? { venv, channel: vllm?.installed ? vllmChannel : channel } : kind === 'comfyui' ? { dir: comfyDir } : kind === 'qwen' ? { venv: qwenVenv } : kind === 'vcc' ? { profile: vccProfile } : kind === 'openviking' ? { profile: ovProfile } : {};
       setInstalling(kind);
       try {
         const res = await fetch(getApiUrl(`/api/installer/${kind}`), {
@@ -1010,7 +1016,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
         setInstalling(null);
       }
     },
-    [venv, channel, qwenVenv, comfyDir, vccProfile, ovProfile, t]
+    [venv, channel, vllmChannel, status, qwenVenv, comfyDir, vccProfile, ovProfile, t]
   );
 
   // Switch a profile's compaction engine (vcc <-> compressor). Synchronous:
@@ -1164,7 +1170,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
       setUpdating(kind);
       try {
         const body = kind === 'vllm'
-          ? { kind, venv, channel }
+          ? { kind, venv, channel: vllmChannel }
           : kind === 'comfyui' ? { kind, dir: comfyDir } : kind === 'qwen' ? { kind, venv: qwenVenv } : { kind };
         const res = await fetch(getApiUrl('/api/installer/update'), {
           method: 'POST',
@@ -1186,7 +1192,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
         setUpdating(null);
       }
     },
-    [venv, channel, qwenVenv, comfyDir, t]
+    [venv, channel, vllmChannel, qwenVenv, comfyDir, t]
   );
 
   // Connect a model tool's config (codex/aider) to a manager service. The
@@ -1940,15 +1946,6 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             <CardDescription>{t('inst.vllmDesc')}</CardDescription>
             <VendorChips gpus={vllm?.gpus} active={vllm?.active} />
             <div className="flex flex-wrap items-center gap-2">
-              {sys && (
-                <Badge variant="secondary">
-                  {sys.vendor === 'amd'
-                    ? 'AMD GPU'
-                    : sys.vendor === 'nvidia'
-                      ? `NVIDIA ${sys.vendor_detail}`
-                      : t('inst.noGpuStack')}
-                </Badge>
-              )}
               {vllm?.installed && vllm.rocm_version && (
                 <Badge className="bg-sky-500/15 text-sky-600 dark:text-sky-400">
                   {t('inst.rocmVersion')} {vllm.rocm_version}
@@ -1961,6 +1958,11 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
               )}
               {vllm?.installed_at && (
                 <Badge variant="outline">installed {new Date(vllm.installed_at).toLocaleDateString()}</Badge>
+              )}
+              {vllm?.installed && (
+                <Badge variant="outline" title="channel">
+                  {vllmChannel === 'nightly' ? t('inst.nightly') : t('inst.stable')}
+                </Badge>
               )}
               {sys && <span className="text-xs text-muted-foreground">{sys.disk_free_gb} GB free</span>}
             </div>
@@ -2004,18 +2006,8 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-muted-foreground">{t('inst.venvLabel')}</label>
-              <input
-                value={venv}
-                onChange={(e) => setVenv(e.target.value)}
-                className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs font-mono"
-                placeholder="~/vllm-venv"
-              />
-            </div>
-
-            <div className="space-y-1.5">
               <HoverNote label={t('inst.channelLabel')} text={t('inst.channelNote')} className="text-xs font-medium text-muted-foreground" />
-              <div className="flex gap-2">
+              <div className={`flex gap-2 ${vllm?.installed ? 'hidden' : ''}`}>
                 <Button
                   size="sm"
                   className="h-6 gap-1 px-2 text-[11px]"
