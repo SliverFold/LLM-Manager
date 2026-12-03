@@ -7,6 +7,7 @@ import {
   CartesianGrid,
   Cell,
   LabelList,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -75,6 +76,7 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
   const [metric, setMetric] = useState<string>(() => {
     try { return localStorage.getItem('dashboard.benchMetric') || 'IFEval'; } catch { return 'IFEval'; }
   });
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [cmpId, setCmpId] = useState<string>(() => {
     try { return localStorage.getItem('dashboard.benchCmp') ?? ''; } catch { return ''; }
   });
@@ -244,7 +246,11 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
     return [...byVendor.entries()];
   }, [ref, metric]);
 
-  const cmpRow = rows.find((r) => r.id === cmpId) ?? null;
+  const activeRow = rows.find((r) => r.active && r.kind === 'local') ?? null;
+  const selfOptId = activeRow ? activeRow.id : '';
+  // Selecting the current model in the picker (or a stale stored id equal to it)
+  // means 'no comparison' — never compare a model against itself.
+  const cmpRow = rows.find((r) => r.id === cmpId && r.id !== selfOptId) ?? null;
   // Full breakdown for a local comparison: every suite it has run, grouped
   // by type exactly like the current-results section below.
   const cmpModel = cmpRow && cmpRow.kind === 'local'
@@ -334,8 +340,14 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
       ) : (
         <div className="h-[240px] w-full min-w-0">
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={rows} margin={{ top: 18, right: 8, left: -18, bottom: 0 }}>
+            <BarChart data={rows} margin={{ top: 18, right: 8, left: -18, bottom: 0 }}
+                      onMouseLeave={() => setHoverIdx(null)}>
               <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+              {hoverIdx != null && rows[hoverIdx] ? (
+                // Highlighting a bar throws a red guide across the whole plot at
+                // its score, so it can be read against every other bar.
+                <ReferenceLine y={rows[hoverIdx].value} stroke="#ef4444" strokeWidth={1.5} ifOverflow="extendDomain" />
+              ) : null}
               <XAxis dataKey="name" tick={false} interval={0} height={14} tickMargin={0} />
               <YAxis domain={isPerf ? [0, 'auto'] : [0, 100]} tick={{ fontSize: 10, fill: 'var(--muted-foreground)' }} />
               <Tooltip
@@ -353,7 +365,8 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
                 }) as any}
                 labelFormatter={() => metricLabel}
               />
-              <Bar dataKey="value" radius={[2, 2, 0, 0]} maxBarSize={14} isAnimationActive={false}>
+              <Bar dataKey="value" radius={[2, 2, 0, 0]} maxBarSize={14} isAnimationActive={false}
+                   onMouseOver={((_: any, i: number) => setHoverIdx(i)) as any}>
                 <LabelList dataKey="value" position="top"
                            formatter={((v: any) => fmt(Number(v))) as any}
                            style={{ fontSize: 9, fill: 'var(--foreground)' }} />
@@ -370,16 +383,29 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
 
       {/* Comparison picker + the selected model's own stats, right under the
           chart where the current runs are listed. */}
-      <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px]">
+      <div className="mt-1 flex items-center gap-2 text-[11px]">
+        {/* The loaded/selected model leads the row; the comparison picker sits
+            directly across from it, defaulting to that same model — picking it
+            again means 'no comparison'. */}
+        {activeRow ? (
+          <div className="min-w-0 flex-1 truncate font-semibold" style={{ color: activeRow.color }}
+               title={activeRow.id.slice(4)}>
+            {activeRow.name}
+          </div>
+        ) : <span className="flex-1" />}
         <select
-          value={cmpId}
-          onChange={(e) => setCmpId(e.target.value)}
+          value={cmpId || selfOptId}
+          onChange={(e) => setCmpId(e.target.value === selfOptId ? '' : e.target.value)}
           title={ref?.as_of ? t('bc.refNote', { asOf: ref.as_of }) : undefined}
-          className="max-w-[280px] rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground"
+          className="max-w-[280px] shrink-0 rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground"
         >
-          <option value="">{t('bc.cmpOff')}</option>
+          {selfOptId ? (
+            <option value={selfOptId}>{activeRow!.name}</option>
+          ) : (
+            <option value="">{t('bc.cmpOff')}</option>
+          )}
           <optgroup label={t('bc.localGroup')}>
-            {localOpts.map((o) => (
+            {localOpts.filter((o) => o.id !== selfOptId).map((o) => (
               <option key={o.id} value={o.id} disabled={o.score == null}>
                 {o.label}{o.score != null ? ` (${fmt(o.score)}${isPerf ? ' tok/s' : ''})` : ''}
               </option>
@@ -399,10 +425,6 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
       </div>
       {cmpRow ? (
         <div className="mt-1">
-          <div className="font-semibold text-[11px]" style={{ color: cmpRow.color }}
-               title={cmpModel ? cmpRow.id.slice(4) : cmpRow.name}>
-            {cmpRow.name}
-          </div>
           {cmpRow.kind === 'cloud' ? (
             <div className={`${SCORE_GRID} mt-0.5 px-1 text-[10px]`}>
               <span className="text-muted-foreground truncate">{metricLabel}</span>
@@ -438,9 +460,11 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
         <div className="mt-2 space-y-1.5">
           {modelGroups.map((g) => (
             <div key={g.key}>
-              <div className="font-semibold text-[11px]" style={{ color: companyColor(g.name) }} title={g.key}>
-                {g.name}
-              </div>
+              {g.key !== activeServiceKey ? (
+                <div className="font-semibold text-[11px]" style={{ color: companyColor(g.name) }} title={g.key}>
+                  {g.name}
+                </div>
+              ) : null}
               {g.groups.map((gr) => (
                 <div key={gr.kind} className="mt-0.5">
                   <div className="flex items-baseline gap-2 px-1 text-[10px]">
