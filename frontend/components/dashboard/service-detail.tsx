@@ -1248,7 +1248,11 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             // Everything else (vLLM / Paiton / Radiance / llama.cpp): card
             // selection, then the %VRAM slider, the shared KV strip, then the
             // context slider.
-            <div className="space-y-2">
+            // space-y-1 (4px) is deliberate: the section blocks below carry
+            // their own small pt, and 8px here stacked on top of it left
+            // visible gaps between 'This machine', Memory & CPU, KV and the
+            // Context slider.
+            <div className="space-y-1">
               {/* Which card(s) the service runs on (Radiance / vLLM / Paiton /
                   llama.cpp / Strata). The context max below depends on the selection,
                   so the switch lives here too — each card individually, plus
