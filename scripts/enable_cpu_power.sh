@@ -20,7 +20,7 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 say "run started (uid=$(id -u))"
 
-if ! ls /sys/class/powercap/intel-rapl*: >/dev/null 2>&1; then
+if ! ls -d /sys/class/powercap/intel-rapl*:0 >/dev/null 2>&1; then
   say "No RAPL powercap device on this machine (/sys/class/powercap/intel-rapl:0 missing) — CPU package watts are not available here."
   exit 2
 fi
@@ -36,7 +36,7 @@ udevadm control --reload-rules
 udevadm trigger --subsystem-match=powercap --action=add
 
 # udev only fires on add events — apply the same chmod now for this boot.
-for f in /sys/class/powercap/intel-rapl*/energy_uj; do
+for f in /sys/class/powercap/*/energy_uj; do
   [ -e "$f" ] && chmod 0444 "$f"
 done
 
