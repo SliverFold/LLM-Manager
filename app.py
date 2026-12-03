@@ -4140,12 +4140,35 @@ DOCKER_CPU_CACHE: dict = {'ts': 0.0, 'cpus': {}, 'ok': False}
 PROC_STAT_CACHE: dict = {'ts': None, 'busy_jiffies': None}
 
 
+def _rapl_package_zone():
+    """Powercap zone for the whole CPU package, whichever driver made it.
+    Intel AND AMD both expose zones as 'intel-rapl:N' (AMD's kernel driver
+    keeps that naming), but match on each zone's 'name' attribute so any
+    powercap driver works. Multi-socket boards: package-0 = socket 0.
+    Sub-zones ('core', 'dram', ...) never match 'package-0'."""
+    base = Path('/sys/class/powercap')
+    try:
+        zones = sorted(d for d in base.iterdir() if (d / 'name').exists())
+    except OSError:
+        return None
+    for d in zones:
+        try:
+            if (d / 'name').read_text().strip() == 'package-0':
+                return d
+        except OSError:
+            continue
+    return None
+
+
 def _read_cpu_package_watts():
     """System-wide CPU package watts from RAPL (energy_uj delta).
     Returns (watts|None, note|None). First poll seeds the baseline."""
     st = CPU_POWER_STATE
     now = time.time()
-    rapl = Path('/sys/class/powercap/intel-rapl:0')
+    rapl = _rapl_package_zone()
+    if rapl is None:
+        st.update(watts=None, note='no-rapl')
+        return None, 'no-rapl'
     try:
         uj = int((rapl / 'energy_uj').read_text().strip())
         mx = int((rapl / 'max_energy_range_uj').read_text().strip())
