@@ -132,6 +132,17 @@ export interface LoaderInfo {
   param_schema: ParamSchemaField[];
   requires_model: boolean;
   fixed_port: number | null;
+  // Strata only: the loader's check of this machine, quoted in the Add Service
+  // dialog next to the size labels. checked=false means it could not read the
+  // card memory, so nothing on this machine gets labelled too big.
+  capacity?: {
+    checked: boolean;
+    ram_gb: number;
+    vram_gb: number;
+    capacity_gb: number;
+    cards: number;
+    method: string;
+  };
 }
 
 export interface LoadersMap {

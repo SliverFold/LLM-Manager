@@ -16,6 +16,7 @@ import json
 import os
 import re
 import secrets
+import time
 from pathlib import Path
 from .base import Loader, _run, _scripts_dir, expand, load_platform_config, write_scripts, which
 
@@ -255,52 +256,80 @@ def _num(value):
 
 
 # --- How much this machine can hold at once ----------------------------------
-# Purely a label for the catalog: all of RAM plus the VRAM of every card is the
-# most weight bytes that can be resident anywhere at once, and a pack above that
-# is what Strata's own arena check refuses ("the expert arena needs 54.84 GiB,
-# 47.26 GiB is available"). Nothing is decided from it — it only warns before a
-# 180 GB download. Cached: hardware does not change while the backend runs.
+# All of RAM plus the VRAM of every card is the most weight bytes that can be
+# resident anywhere at once, and a pack above that is what Strata's own arena
+# check refuses ("the expert arena needs 54.84 GiB, 47.26 GiB is available").
+# Nothing is decided from it — it only warns before a 180 GB download.
+#
+# This runs on whoever's machine the manager is installed on, so it probes and
+# it fails closed: when the card memory cannot be read, `checked` stays False
+# and NO pack gets labelled too big. Falling back to RAM alone would tell
+# someone with four cards in their box that their models are impossible. Cached
+# for a few minutes — hardware does not change under a running backend, but a
+# backend that lives for weeks should still notice a card being added.
 
-_CAPACITY_GB = None
+_CAPACITY = None
+_CAPACITY_TTL_S = 300
 
 
-def host_capacity_gb():
-    """Approximate GB of weights this machine could hold, or None if RAM could
-    not be read (no marking rather than a wrong number)."""
-    global _CAPACITY_GB
-    if _CAPACITY_GB is not None:
-        return _CAPACITY_GB
-    ram = 0.0
+def host_capacity():
+    """Probe this machine: {'checked', 'ram_gb', 'vram_gb', 'capacity_gb',
+    'cards', 'method'}. checked is False when RAM or the card memory could not
+    be read, which means 'measure nothing, mark nothing'."""
+    global _CAPACITY
+    now = time.monotonic()
+    if _CAPACITY and now - _CAPACITY[0] < _CAPACITY_TTL_S:
+        return _CAPACITY[1]
+    out = {'checked': False, 'ram_gb': 0.0, 'vram_gb': 0.0,
+           'capacity_gb': 0.0, 'cards': 0, 'method': ''}
     try:
         with open('/proc/meminfo') as fh:
             for line in fh:
                 if line.startswith('MemTotal:'):
-                    ram = int(line.split()[1]) / 1e6   # kB -> GB
+                    out['ram_gb'] = round(int(line.split()[1]) / 1e6, 1)  # kB -> GB
                     break
     except Exception:
         pass
-    if ram <= 0:
-        return None
-    vram = 0.0
-    backend = host_backend()
-    if backend == 'amd':
-        # rocm-smi prints the totals in bytes (see loaders/radiance.py).
+    vram, cards = 0.0, 0
+    # 1) The kernel already publishes each card's total in bytes, so no extra
+    #    tool is needed on amdgpu (and other DRM drivers). The connector dirs
+    #    under /sys/class/drm have no such file, so they drop out of the glob.
+    for p in sorted(Path('/sys/class/drm').glob('card*/device/mem_info_vram_total')):
+        try:
+            total = int(p.read_text().strip())
+        except Exception:
+            continue
+        if total > 0:
+            vram += total / 1e9
+            cards += 1
+    method = 'sysfs' if cards else ''
+    if not cards and which('rocm-smi'):
+        # 2) Older or restricted AMD stacks: rocm-smi prints the totals in
+        #    bytes (same parse loaders/radiance.py uses).
         r = _run(['rocm-smi', '--showmeminfo', 'vram'], timeout=15)
         for line in ((r.stdout or '').splitlines() if r else []):
             m = re.search(r'GPU\[\d+\]\s*:\s*VRAM Total Memory \(B\):\s*(\d+)', line)
-            if m:
+            if m and int(m.group(1)) > 0:
                 vram += int(m.group(1)) / 1e9
-    elif backend == 'nvidia':
-        # nvidia-smi reports MiB with nounits suppressed.
+                cards += 1
+        method = 'rocm-smi' if cards else ''
+    if not cards and which('nvidia-smi'):
+        # 3) NVIDIA: one figure per card in MiB, header and unit suppressed.
         r = _run(['nvidia-smi', '--query-gpu=memory.total', '--format=csv,noheader,nounits'], timeout=15)
         for line in ((r.stdout or '').splitlines() if r else []):
             m = re.search(r'\d+', line or '')
-            if m:
+            if m and int(m.group(0)) > 0:
                 vram += int(m.group(0)) / 1e3
-    # No card found (missing tool, headless box): RAM alone is still a lower
-    # bound worth labelling with, so no special case beyond the zero sum.
-    _CAPACITY_GB = round(ram + vram, 1)
-    return _CAPACITY_GB
+                cards += 1
+        method = 'nvidia-smi' if cards else ''
+    out['vram_gb'] = round(vram, 1)
+    out['cards'] = cards
+    out['method'] = method
+    out['checked'] = out['ram_gb'] > 0 and cards > 0
+    if out['checked']:
+        out['capacity_gb'] = round(out['ram_gb'] + vram, 1)
+    _CAPACITY = (now, out)
+    return out
 
 
 # --- What the Strata app already has on disk ---------------------------------
@@ -423,6 +452,10 @@ class StrataLoader(Loader):
             out['detail'] = f'image {IMAGE}:{cur}'
             if fam and family_of_tag(cur) and family_of_tag(cur) != fam:
                 out['detail'] += f' (built for {family_of_tag(cur)}; this card wants {fam})'
+            # The Add Service dialog quotes this next to its size labels, so a
+            # "too big for this machine" mark can be checked against what was
+            # actually measured here (RAM, card memory, how it was read).
+            out['capacity'] = host_capacity()
         else:
             out['detail'] = 'docker present, no Strata image (Install pulls it)'
         return out
@@ -436,7 +469,7 @@ class StrataLoader(Loader):
         # Strata installer card lists the same catalog next to its Download
         # button.
         local = local_models()
-        cap = host_capacity_gb()
+        cap = host_capacity()
         models = []
         for name, cfg in STRATA_MODELS.items():
             if cfg.get('nvidia') and not _has_nvidia():
@@ -455,12 +488,14 @@ class StrataLoader(Loader):
                 'nvidia_only': bool(cfg.get('nvidia')),
                 'downloaded': bool(have),
             }
-            if entry['size_gb'] and cap and entry['size_gb'] > cap:
+            if entry['size_gb'] and cap['checked'] and entry['size_gb'] > cap['capacity_gb']:
                 # More weight bytes than RAM plus every card's VRAM can be
-                # resident nowhere, so the engine would refuse it: label it here,
-                # before anyone pulls a 181 GB pack to find that out.
+                # resident nowhere, so the engine would refuse it: label it
+                # here, before anyone pulls a 181 GB pack to find that out.
+                # Measured on this machine, and only when the measurement
+                # actually found the cards — an unread GPU marks nothing.
                 entry['too_big'] = True
-                entry['capacity_gb'] = cap
+                entry['capacity_gb'] = cap['capacity_gb']
             models.append(entry)
         return models
 

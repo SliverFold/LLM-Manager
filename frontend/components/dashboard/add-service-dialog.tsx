@@ -306,6 +306,22 @@ export function AddServiceDialog({ open, onOpenChange, onGenerated }: AddService
                 ))}
               </select>
 
+              {/* The size labels above are only as good as the check behind
+                  them, so quote what was measured on this machine — including
+                  the case where nothing could be measured, which is why no
+                  pack is marked too big. */}
+              {loaderKey === 'strata' && (
+                <p className="text-xs text-muted-foreground">
+                  {loader?.capacity?.checked
+                    ? t('asd.strataCapacity', {
+                        ram: loader.capacity.ram_gb,
+                        vram: loader.capacity.vram_gb,
+                        cap: loader.capacity.capacity_gb,
+                      })
+                    : t('asd.strataCapacityUnknown')}
+                </p>
+              )}
+
               {strataUndownloaded > 0 && (
                 <p className="text-xs text-muted-foreground">
                   {t('asd.strataMoreModels', { count: strataUndownloaded })}
