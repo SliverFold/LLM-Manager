@@ -4124,6 +4124,95 @@ def _card_share_counts(max_age=30.0):
         _CARD_SHARES['shares'] = shares
     return _CARD_SHARES['shares']
 
+# ---------------------------------------------------------------------------
+# CPU package power (RAPL) — shown next to the GPU draw on the power row.
+# Unlike GPUs the machine has ONE CPU package, so its watts are measured
+# system-wide; the service's slice is an ESTIMATE: package_watts ×
+# (service cores / machine-busy cores) over the poll gap — the same
+# N-way-split philosophy as a card shared between running services.
+# Needs the RAPL energy counter readable by users (one-time setup:
+# scripts/enable_cpu_power.sh installs a udev rule); degrades gracefully
+# to GPU-only when it isn't. energy_uj wraps at max_energy_range_uj, so
+# the delta is taken modulo the range.
+# ---------------------------------------------------------------------------
+CPU_POWER_STATE: dict = {'ts': None, 'uj': None, 'watts': None, 'note': None}
+DOCKER_CPU_CACHE: dict = {'ts': 0.0, 'cpus': {}, 'ok': False}
+PROC_STAT_CACHE: dict = {'ts': None, 'busy_jiffies': None}
+
+
+def _read_cpu_package_watts():
+    """System-wide CPU package watts from RAPL (energy_uj delta).
+    Returns (watts|None, note|None). First poll seeds the baseline."""
+    st = CPU_POWER_STATE
+    now = time.time()
+    rapl = Path('/sys/class/powercap/intel-rapl:0')
+    try:
+        uj = int((rapl / 'energy_uj').read_text().strip())
+        mx = int((rapl / 'max_energy_range_uj').read_text().strip())
+    except FileNotFoundError:
+        st.update(watts=None, note='no-rapl')
+        return None, 'no-rapl'
+    except PermissionError:
+        st.update(watts=None, note='unreadable')
+        return None, 'unreadable'
+    except Exception as e:
+        st.update(watts=None, note=str(e))
+        return None, str(e)
+    watts = None
+    if st['ts'] is not None and now > st['ts'] and mx > 0:
+        d = (uj - st['uj']) % mx
+        w = d / (now - st['ts']) / 1e6
+        if 0.0 <= w <= 600.0:  # implausible = bad wrap/clock jump -> drop
+            watts = round(w, 1)
+    st.update(ts=now, uj=uj, watts=watts, note=None)
+    return watts, None
+
+
+def _cpu_busy_cores(max_age=2.0):
+    """Cores the whole machine is busy on (cores = 100% CPU on one core),
+    from /proc/stat deltas. None until a baseline exists."""
+    try:
+        with open('/proc/stat') as f:
+            vals = [int(x) for x in f.readline().split()[1:]]
+        busy = sum(vals) - vals[3] - (vals[4] if len(vals) > 4 else 0)  # minus idle+iowait
+    except Exception:
+        return None
+    now = time.time()
+    st = PROC_STAT_CACHE
+    cores = None
+    if st['busy_jiffies'] is not None and now > st['ts']:
+        cores = max(0.05, (busy - st['busy_jiffies']) / (now - st['ts']) / 100.0)
+    st['ts'], st['busy_jiffies'] = now, busy
+    return cores
+
+
+def _docker_cpu_cores(container, max_age=2.5):
+    """CPU cores used by one docker container, from one cached
+    `docker stats --no-stream` pass (all containers in a single call)."""
+    if not container:
+        return None
+    now = time.time()
+    st = DOCKER_CPU_CACHE
+    if now - st['ts'] > max_age:
+        try:
+            out = subprocess.run(
+                ['docker', 'stats', '--no-stream', '--format', '{{.Name}}\t{{.CPUPerc}}'],
+                capture_output=True, text=True, timeout=6).stdout
+            cpus = {}
+            for ln in out.splitlines():
+                name, _, perc = ln.partition('\t')
+                try:
+                    cpus[name.strip()] = float(perc.strip().rstrip('%')) / 100.0
+                except ValueError:
+                    pass
+            st['cpus'] = cpus
+            st['ok'] = True
+        except Exception:
+            pass  # keep the previous snapshot, refresh next poll
+        st['ts'] = now
+    return st['cpus'].get(container)
+
+
 def _load_power_state():
     if POWER_STATE_FILE.exists():
         try:
@@ -4168,7 +4257,20 @@ def get_service_power(service_key):
                 'shared': n > 1,
                 'share': n,
             })
-    watts = sum(p['watts'] for p in per_gpu)
+    gpu_watts = sum(p['watts'] for p in per_gpu)
+    # CPU package power (RAPL): the package's whole-machine draw is
+    # measured; the service's slice is estimated from its share of the
+    # CPU time actually being spent (containers via docker stats;
+    # non-container services get no slice). Session Wh and the energy
+    # totals now charge GPU + CPU slice together.
+    cpu_pkg, cpu_note = _read_cpu_package_watts()
+    cpu_share = None
+    if running and cpu_pkg is not None:
+        cores_used = _docker_cpu_cores(service.get('container_name'))
+        busy = _cpu_busy_cores()
+        if cores_used is not None and busy:
+            cpu_share = round(cpu_pkg * min(1.0, cores_used / busy), 1)
+    watts = gpu_watts + (cpu_share or 0.0)
     with POWER_LOCK:
         state = _load_power_state().get(service_key)
         if running:
@@ -4213,6 +4315,12 @@ def get_service_power(service_key):
         'gpus': gpus,
         'per_gpu': per_gpu,
         'watts': watts,
+        'gpu_watts': round(gpu_watts, 1),
+        # CPU: package watts measured (needs scripts/enable_cpu_power.sh),
+        # cpu_watts is THIS service's estimated slice of it.
+        'cpu_watts': cpu_share,
+        'cpu_pkg_watts': cpu_pkg,
+        'cpu_note': cpu_note,
         'watt_hours': (result_state or {}).get('wh', 0.0),
         'session_start_ts': (result_state or {}).get('session_start_ts'),
         'uptime_seconds': status.get('uptime_seconds'),

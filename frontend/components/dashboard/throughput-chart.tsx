@@ -21,6 +21,12 @@ interface PowerData {
   gpus?: number[];
   per_gpu?: { index: number; name: string; watts: number; shared?: boolean; share?: number }[];
   watts?: number;
+  gpu_watts?: number;
+  // CPU package watts measured via RAPL (needs one-time scripts/enable_cpu_power.sh);
+  // cpu_watts is this service's estimated slice of the shared package.
+  cpu_watts?: number | null;
+  cpu_pkg_watts?: number | null;
+  cpu_note?: string | null;
   watt_hours?: number;
   session_start_ts?: number | null;
   uptime_seconds?: number | null;
@@ -394,6 +400,12 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
                   {g.shared && <span className="text-muted-foreground"> (1/{g.share})</span>}
                 </span>
               ))}
+              {power.cpu_watts != null && (
+                <span>
+                  <span className="text-muted-foreground"> + </span>
+                  CPU {power.cpu_watts.toFixed(0)}W
+                </span>
+              )}
               <span className="text-muted-foreground"> = </span>
               <span className="font-semibold">{(power.watts ?? 0).toFixed(0)} W</span>
             </span>
