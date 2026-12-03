@@ -52,8 +52,9 @@ const MAX_POINTS = 60; // ~2 minutes at 2s polling
 // (OpenAI-compatible API), and Radiance (vLLM-style /metrics behind bearer
 // auth) — all via _vllm_metrics_payload in app.py — plus llama.cpp, whose
 // per-request timing lines the backend parses from the service log (TTFT /
-// cache rows show — for it).
-const VLLM_COMPATIBLE = new Set(['vllm', 'lmstudio', 'paiton', 'radiance', 'llama_cpp']);
+// cache rows show — for it), and Strata, whose `strata monitor` snapshot the
+// backend shapes into the same payload.
+const VLLM_COMPATIBLE = new Set(['vllm', 'lmstudio', 'paiton', 'radiance', 'llama_cpp', 'strata']);
 
 export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps) {
   const { t } = useLang();

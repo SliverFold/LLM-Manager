@@ -3663,18 +3663,138 @@ def get_vllm_metrics(service_key):
     return jsonify({'success': True, 'loader': 'vllm', **payload})
 
 
-def _strata_metrics(service):
-    """Live stats for a Strata service (OpenAI-compatible API, bearer key)."""
+STRATA_STATE = {}
+
+
+def _strata_bin():
+    """Path to the strata terminal CLI (its `monitor` subcommand gives the
+    live engine snapshot the metrics payload is built from)."""
+    for cand in (os.environ.get('STRATA_BIN'),
+                 str(Path.home() / '.local' / 'bin' / 'strata')):
+        if cand and os.path.exists(cand) and os.access(cand, os.X_OK):
+            return cand
+    return shutil.which('strata')
+
+
+def _strata_metrics(service_key, service):
+    """Live stats for a Strata service — one `strata monitor --once --json`
+    snapshot per poll (bearer key via STRATA_API_KEY), shaped into the vLLM
+    payload so the throughput chart works unchanged:
+      live tok/s / prefill  -> the engine's own rate gauges (rates.*)
+      avg tok/s             -> Σ output_tokens / Σ decode_ms over completions
+      prefill avg           -> same cache-corrected calibration as vLLM:
+                               Strata's prompt_ms includes prefix-cache reads,
+                               so raw fresh/TTFT collapses on cache-heavy chat
+                               traffic — same failure mode, same fix
+      TTFT avg/min/max      -> first_engine_token_s per completed request
+      cache hit %           -> Σ reused / Σ prompt_tokens
+      running / waiting     -> work.active / work.queued + work.waiting
+    The monitor's `recent` list holds the last ~12 completions; at a 2s poll
+    every completion is caught before it ages out (same catch-as-you-go
+    accounting as the llama.cpp log parser).
+    """
     port = service.get('default_params', {}).get('port', 8080)
     key = service.get('api_key', '')
-    req = urllib.request.Request(
-        f'http://127.0.0.1:{port}/v1/models',
-        headers={'Authorization': f'Bearer {key}'}
-    )
-    with urllib.request.urlopen(req, timeout=3) as r:
-        data = json.loads(r.read())
-    models = [m.get('id') for m in data.get('data', []) if m.get('id')]
-    return {'loader': 'strata', 'models': models, 'detail': models[0] if models else ''}
+    binp = _strata_bin()
+    if not binp:
+        raise RuntimeError('strata CLI not found — install Strata to get monitor metrics')
+    env = os.environ.copy()
+    env['STRATA_API_KEY'] = key
+    res = subprocess.run(
+        [binp, 'monitor', '--once', '--json',
+         '--credential-env', 'STRATA_API_KEY',
+         '--url', f'http://127.0.0.1:{port}', '--timeout', '3'],
+        capture_output=True, text=True, timeout=8, env=env)
+    snap = json.loads(res.stdout)
+    if not snap.get('ok'):
+        raise RuntimeError(f"strata monitor: {snap.get('error') or 'snapshot not ok'}")
+    s = snap['snapshot']
+    model = (s.get('model') or {}).get('id') or ''
+    models = [model] if model else []
+
+    st = STRATA_STATE.setdefault(service_key, {
+        'seen': set(),
+        'sum_out': 0.0, 'sum_decode': 0.0,
+        'sum_prompt': 0.0, 'sum_cached': 0.0,
+        'prefill_win': deque(maxlen=500), 'ttfts': deque(maxlen=2000),
+        'gen_samples': deque(maxlen=150), 'prefill_samples': deque(maxlen=150),
+        'prefill_avg_last': None,
+    })
+
+    now = time.time()
+    for r in s.get('recent') or []:
+        rid = r.get('id')
+        if not rid or rid in st['seen']:
+            continue
+        st['seen'].add(rid)
+        pr = r.get('prompt_tokens') or 0
+        ca = min(r.get('reused') or 0, pr)
+        st['sum_out'] += r.get('output_tokens') or 0
+        st['sum_decode'] += (r.get('decode_ms') or 0) / 1000.0
+        st['sum_prompt'] += pr
+        st['sum_cached'] += ca
+        ttft = r.get('first_engine_token_s')
+        if ttft is not None and pr > 0:
+            st['ttfts'].append(ttft)
+            st['prefill_win'].append((max(0, pr - ca), ca, ttft, now))
+    while st['prefill_win'] and st['prefill_win'][0][3] < now - 600:
+        st['prefill_win'].popleft()
+    # Cache-corrected prefill speed — derivation in _vllm_metrics_payload:
+    # r_fresh from nearly-fresh requests, r_cache solved from cache-heavy
+    # ones, then ΣF / Σ(TTFT − C/r_cache) over the last 10 minutes.
+    r_fresh = r_cache = None
+    rfs = [(f + c) / t for f, c, t, _x in st['prefill_win']
+           if f + c >= 100 and t > 0.05 and c / (f + c) < 0.05]
+    if rfs:
+        r_fresh = sum(rfs) / len(rfs)
+    if r_fresh is not None:
+        rcs = [c / (t - f / r_fresh) for f, c, t, _x in st['prefill_win']
+               if f + c >= 100 and c / (f + c) > 0.6 and t - f / r_fresh > 0.05]
+        if rcs:
+            r_cache = sum(rcs) / len(rcs)
+    win_f = win_t = 0.0
+    for f, c, t, _x in st['prefill_win']:
+        pure = t
+        if r_cache is not None and c > 0 and t - c / r_cache > 0.05 \
+                and c / r_cache < 0.9 * t:
+            pure = t - c / r_cache
+        win_f += f
+        win_t += max(0.05, pure)
+    if win_f >= 3000 and win_t >= 3:
+        st['prefill_avg_last'] = win_f / win_t
+
+    rates = s.get('rates') or {}
+    live = rates.get('answer_tok_s')
+    live_pf = rates.get('prefill_tok_s')
+    if live is not None:
+        st['gen_samples'].append(live)
+    if live_pf is not None:
+        st['prefill_samples'].append(live_pf)
+
+    work = s.get('work') or {}
+    totals = s.get('totals') or {}
+    ttfts = list(st['ttfts'])
+    avg_rate = st['sum_out'] / st['sum_decode'] if st['sum_decode'] > 0 else None
+    return {
+        'loader': 'strata',
+        'models': models, 'detail': model,
+        'prompt_tokens': int(totals.get('prompt_tokens') or 0),
+        'generation_tokens': int(totals.get('output_tokens') or 0),
+        'live_tokens_per_sec': round(live, 1) if live is not None else None,
+        'live_max': round(max(st['gen_samples']), 1) if st['gen_samples'] else None,
+        'live_min': round(min(st['gen_samples']), 1) if st['gen_samples'] else None,
+        'avg_tokens_per_sec': round(avg_rate, 1) if avg_rate is not None else None,
+        'prefill_avg': round(st['prefill_avg_last'], 0) if st['prefill_avg_last'] else None,
+        'live_prefill': round(live_pf, 0) if live_pf is not None else None,
+        'prefill_max': round(max(st['prefill_samples']), 0) if st['prefill_samples'] else None,
+        'prefill_min': round(min(st['prefill_samples']), 0) if st['prefill_samples'] else None,
+        'ttft_avg_s': round(sum(ttfts) / len(ttfts), 2) if ttfts else None,
+        'ttft_min_s': round(min(ttfts), 2) if ttfts else None,
+        'ttft_max_s': round(max(ttfts), 2) if ttfts else None,
+        'cache_hit_pct': round(st['sum_cached'] / st['sum_prompt'] * 100, 1) if st['sum_prompt'] else None,
+        'requests_running': int(work.get('active') or 0),
+        'requests_waiting': int((work.get('queued') or 0) + (work.get('waiting') or 0)),
+    }
 
 
 def _hermes_env():
@@ -3932,7 +4052,11 @@ def get_service_metrics(service_key):
                                int(payload.get('generation_tokens') or 0))
             return jsonify({'success': True, 'loader': loader_key, **payload})
         if loader_key == 'strata':
-            return jsonify({'success': True, **_strata_metrics(service)})
+            payload = _strata_metrics(service_key, service)
+            _accumulate_tokens(service_key,
+                               int(payload.get('prompt_tokens') or 0),
+                               int(payload.get('generation_tokens') or 0))
+            return jsonify({'success': True, **payload})
         if loader_key == 'ollama':
             port = service.get('default_params', {}).get('port', 11434)
             return jsonify({'success': True, **_ollama_metrics(port)})
