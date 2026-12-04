@@ -3078,7 +3078,7 @@ COMFY_MODELS = {
 
 MEDIA_BACKENDS = {
     'invokeai': {
-        'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'partial', 'cpu': 'partial'},
+        'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'yes', 'cpu': 'partial'},
         'name': 'InvokeAI', 'kind': 'image',
         'url': 'https://github.com/invoke-ai/InvokeAI',
         'dir': '~/invokeai', 'port': 9090, 'ui': True,
@@ -3093,7 +3093,7 @@ MEDIA_BACKENDS = {
                 'low-VRAM GPUs. Web UI on :7860.',
     },
     'fugue': {
-        'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'partial', 'cpu': 'partial'},
+        'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'yes', 'cpu': 'partial'},
         'name': 'Fugue', 'kind': 'audio',
         'url': 'https://github.com/bmaltais/fugue',
         'dir': '~/fugue', 'port': None, 'ui': False,
@@ -3125,7 +3125,7 @@ MEDIA_BACKENDS = {
                 'web UI yet (needs system espeak-ng for lyrics).',
     },
     'musicgpt': {
-        'gpus': {'nvidia': 'yes', 'amd': 'partial', 'intel': 'partial', 'cpu': 'yes'},
+        'gpus': {'nvidia': 'yes', 'amd': 'no', 'intel': 'no', 'cpu': 'yes'},
         'name': 'MusicGPT', 'kind': 'audio',
         'url': 'https://github.com/gabotechs/MusicGPT',
         'dir': '~/musicgpt', 'port': 8642, 'ui': True,
@@ -3133,7 +3133,7 @@ MEDIA_BACKENDS = {
                 '(works, slow). Web UI on :8642.',
     },
     'sglang': {
-        'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'partial', 'cpu': 'partial'},
+        'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'yes', 'cpu': 'partial'},
         'name': 'SGLang', 'kind': 'llm', 'llm': True,
         'url': 'https://github.com/sgl-project/sglang',
         'dir': '~/sglang', 'port': 30000, 'ui': True,
@@ -3158,7 +3158,7 @@ MEDIA_BACKENDS = {
                 'Nvidia; Vulkan on AMD/Intel. Web UI on :5001.',
     },
     'llamafile': {
-        'gpus': {'nvidia': 'yes', 'amd': 'partial', 'intel': 'partial', 'cpu': 'yes'},
+        'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'yes', 'cpu': 'yes'},
         'name': 'llamafile', 'kind': 'llm', 'llm': True,
         'url': 'https://github.com/mozilla-ai/llamafile',
         'dir': '~/llamafile', 'port': 8090, 'ui': True,
@@ -3562,13 +3562,13 @@ def list_media_models(slug):
 # ---------------------------------------------------------------------------
 
 MAIN_GPU_SUPPORT = {
-    'vllm':     {'nvidia': 'yes', 'amd': 'yes', 'intel': 'partial', 'cpu': 'no'},
+    'vllm':     {'nvidia': 'yes', 'amd': 'yes', 'intel': 'partial', 'cpu': 'partial'},
     'paiton':   {'nvidia': 'no',  'amd': 'yes', 'intel': 'no',      'cpu': 'no'},
     'paiton_docker': {'nvidia': 'no', 'amd': 'yes', 'intel': 'no',  'cpu': 'no'},
-    'radiance': {'nvidia': 'partial', 'amd': 'yes', 'intel': 'no',  'cpu': 'no'},
+    'radiance': {'nvidia': 'no', 'amd': 'yes', 'intel': 'no',       'cpu': 'no'},
     'lmstudio': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'partial', 'cpu': 'partial'},
     'llamacpp': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'yes',     'cpu': 'yes'},
-    'ollama':   {'nvidia': 'yes', 'amd': 'yes', 'intel': 'yes',     'cpu': 'partial'},
+    'ollama':   {'nvidia': 'yes', 'amd': 'yes', 'intel': 'partial', 'cpu': 'partial'},
     'strata':   {'nvidia': 'yes', 'amd': 'yes', 'intel': 'partial', 'cpu': 'no'},
     'comfyui':  {'nvidia': 'yes', 'amd': 'yes', 'intel': 'yes',     'cpu': 'partial'},
 }
