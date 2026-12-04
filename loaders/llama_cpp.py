@@ -105,6 +105,17 @@ class LlamaCppLoader(Loader):
                 f"GGUF dirs (Settings → GGUF directories) and no file by that "
                 f"name exists; re-pick the model on this service card")
         model_base = os.path.basename(model_path)
+        # Qwen4-style sibling GGUFs: vision projector (mmproj-*.gguf) and MTP
+        # spec-decode head (mtp-*.gguf) live next to the main file and are
+        # wired automatically (matched by shared name prefix; largest quant
+        # wins if several exist).
+        extra_flags = ''
+        _mm = self._sibling_gguf(model_path, 'mmproj')
+        _mtp = self._sibling_gguf(model_path, 'mtp')
+        if _mm:
+            extra_flags += f' -mm "{_mm}"'
+        if _mtp:
+            extra_flags += f' --spec-type draft-mtp -md "{_mtp}"'
         # Anchor status/pkill patterns to the FULL model path, not the basename:
         # the LM Studio backend llama-server serves same-named files from
         # ~/.lmstudio/models, so basename matching made the two card types
@@ -160,7 +171,7 @@ set -euo pipefail
     --port {port} \
     --host 0.0.0.0 \
     -c {ctx} \
-    --gpu-layers {ngl}{rope_flags}{perf_flags} \
+    --gpu-layers {ngl}{rope_flags}{extra_flags}{perf_flags} \
 {kv_flags}    > {log_file} 2>&1 &
 echo "llama-server {model_base} starting on port {port} (log: {log_file})"
 """
@@ -209,6 +220,28 @@ echo "llama-server {key} stopped"
                                'perf_preset': [x for x in (params.get('perf_preset') if isinstance(params.get('perf_preset'), list) else ([] if not params.get('perf_preset') or params.get('perf_preset') == 'default' else [params.get('perf_preset')]))]},
         }
         return {'service': service, 'start_script': start_path, 'stop_script': stop_path}
+
+    def _sibling_gguf(self, model_path, kind):
+        """Find a kind-prefixed sibling GGUF (mmproj-/mtp-) sharing the model's
+        name prefix; with several quants present, the largest file wins."""
+        import glob
+        mdir = os.path.dirname(model_path) or '.'
+        stem = os.path.basename(model_path)
+        stem = stem[:-5] if stem.endswith('.gguf') else stem
+        a = stem.split('-')
+        best = None
+        for cand in glob.glob(os.path.join(mdir, f'{kind}-*.gguf')):
+            b = os.path.basename(cand)[:-5].split('-')[1:]
+            common = 0
+            for x, y in zip(a, b):
+                if x != y:
+                    break
+                common += 1
+            if common >= 2:
+                sz = os.path.getsize(cand)
+                if best is None or sz > best[0]:
+                    best = (sz, cand)
+        return best[1] if best else None
 
     def _resolve(self, name):
         """Resolve a bare model name against the configured GGUF dirs."""
