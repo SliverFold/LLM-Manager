@@ -114,6 +114,9 @@ interface InstallerStatus {
   qwen_tools: { installed: boolean; agent: boolean; code: boolean; version?: string | null; installed_at?: string | null; detail: string; connected_to?: string | null };
   codex: { installed: boolean; version: string | null; detail: string; connected_to: string | null };
   aider: { installed: boolean; version: string | null; detail: string; connected_to: string | null };
+  opencode: { installed: boolean; version: string | null; detail: string };
+  openclaw: { installed: boolean; version: string | null; detail: string };
+  openhands: { installed: boolean; version: string | null; detail: string };
   hermes: {
     installed: boolean;
     version: string | null;
@@ -541,7 +544,7 @@ const BACKEND_KEYS = new Set(['vllm', 'paiton', 'radiance', 'lmstudio', 'llamacp
 // Their catalog lives in installer.MEDIA_BACKENDS; the FE renders ONE generic
 // card per open slug, formatted exactly like the ComfyUI card.
 const MEDIA_SLUGS = ['invokeai', 'wangp', 'fugue', 'localai', 'acestep', 'diffrhythm', 'musicgpt', 'sglang', 'tensorrt', 'koboldcpp', 'llamafile', 'basalt'];
-const FRONTEND_KEYS = new Set(['hermes', 'openviking', 'vcc', 'guidellm', 'intel']);
+const FRONTEND_KEYS = new Set(['hermes', 'openviking', 'vcc', 'guidellm', 'intel', 'opencode', 'openclaw', 'openhands']);
 const SYSTEM_KEYS = new Set(['hermesProfiles', 'modelmap', 'qwen', 'codex', 'aider']);
 
 export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?: string }) {
@@ -551,7 +554,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   const [channel, setChannel] = useState<'nightly' | 'stable'>('nightly');
   const [comfyDir, setComfyDir] = useState('~/ComfyUI-plain');
   const [qwenVenv, setQwenVenv] = useState('~/qwen-tools-venv');
-  const [installing, setInstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc' | 'llamacpp' | 'ollama'>(null);
+  const [installing, setInstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands'>(null);
   const [paitonInstalling, setPaitonInstalling] = useState(false);
   const [paitonDownloading, setPaitonDownloading] = useState(false);
   const [paitonDelete, setPaitonDelete] = useState(false);
@@ -669,8 +672,8 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   // already downloaded) — one busy flag per downloader card.
   const [vllmModelDeleting, setVllmModelDeleting] = useState(false);
   const [lmstudioModelDeleting, setLmstudioModelDeleting] = useState(false);
-  const [uninstalling, setUninstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama'>(null);
-  const [updating, setUpdating] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama'>(null);
+  const [uninstalling, setUninstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands'>(null);
+  const [updating, setUpdating] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands'>(null);
   const [radianceInstalling, setRadianceInstalling] = useState(false);
   const [radianceUpdating, setRadianceUpdating] = useState(false);
   const [radianceDownloading, setRadianceDownloading] = useState(false);
@@ -993,7 +996,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
     status?.vllm?.version && /dev\d|nightly/i.test(status.vllm.version) ? 'nightly' : 'stable';
 
   const startInstall = useCallback(
-    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc' | 'llamacpp' | 'ollama') => {
+    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands') => {
       const body = kind === 'vllm' ? { venv, channel: vllm?.installed ? vllmChannel : channel } : kind === 'comfyui' ? { dir: comfyDir } : kind === 'qwen' ? { venv: qwenVenv } : kind === 'vcc' ? { profile: vccProfile } : kind === 'openviking' ? { profile: ovProfile } : {};
       setInstalling(kind);
       try {
@@ -1100,7 +1103,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   }, [hpConfirm, hpData, removeHermesProfile]);
 
   const startUninstall = useCallback(
-    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama') => {
+    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands') => {
       if (kind === 'vllm') {
         if (!window.confirm(t('inst.uninstallConfirm', { venv: venv }))) return;
       } else if (kind === 'guidellm') {
@@ -1121,6 +1124,8 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
         if (!window.confirm(t('inst.codexUninstallConfirm'))) return;
       } else if (kind === 'aider') {
         if (!window.confirm(t('inst.aiderUninstallConfirm'))) return;
+      } else if (kind === 'opencode' || kind === 'openclaw' || kind === 'openhands') {
+        if (!window.confirm(t('inst.harnessUninstallConfirm'))) return;
       } else if (kind === 'llamacpp') {
         if (!window.confirm(t('inst.llamacppUninstallConfirm', { dir: '~/llama.cpp' }))) return;
       } else if (kind === 'ollama') {
@@ -1164,7 +1169,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   // re-resolves the latest vendor-correct PyTorch wheels (ROCm from AMD,
   // CUDA from NVIDIA) + the latest vLLM; the others do a quick refresh.
   const startUpdate = useCallback(
-    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama') => {
+    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands') => {
       if (kind === 'vllm') {
         if (!window.confirm(t('inst.vllmUpdateConfirm', { venv: venv }))) return;
       }
@@ -1861,6 +1866,9 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   const qwenToolsStatus = status?.qwen_tools;
   const codexStatus = status?.codex;
   const aiderStatus = status?.aider;
+  const opencodeStatus = status?.opencode;
+  const openclawStatus = status?.openclaw;
+  const openhandsStatus = status?.openhands;
   const hermes = status?.hermes;
   const comfyui = status?.comfyui;
   const lms = status?.lmstudio;
@@ -3574,6 +3582,160 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           </CollapsibleCard>
         )}
 
+        {/* Experimental chat harnesses (Web-UI agents that attach to a service's
+            model; Hermes stays the recommended default). Same npm-card shape as
+            Codex: install/update in place, uninstall leaves config+history. */}
+        {group.has('opencode') && openCards.has('opencode') && (
+          <CollapsibleCard
+            icon={<Terminal className="h-4 w-4 text-primary" />}
+            title={t('inst.opencodeTitle')}
+            headerRight={
+            <div className="flex items-center gap-2">
+              {siteLink('https://opencode.ai')}
+            </div>
+          }
+            statusBadges={
+              <span className="flex items-center gap-1.5">
+                <Badge variant="outline" className="border-amber-500/30 bg-amber-500/15 text-amber-600 dark:text-amber-400">{t('inst.experimental')}</Badge>
+                {opencodeStatus?.installed ? (
+                  <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                    <CheckCircle2 className="mr-1 h-3 w-3" />
+                    {t('inst.installed')}{opencodeStatus.version ? ` ${opencodeStatus.version}` : ''}
+                  </Badge>
+                ) : (
+                  <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+                )}
+              </span>
+            }
+            expanded
+            bare
+            onToggle={() => closeCard('opencode')}
+          >
+            <CardDescription>{t('inst.opencodeDesc')}</CardDescription>
+            <div className="flex items-center gap-2 flex-wrap">
+              {opencodeStatus?.installed ? (
+                <Button variant="destructive" size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startUninstall('opencode')} disabled={uninstalling !== null || installing !== null || updating !== null}>
+                  <Trash2 className="h-3 w-3 mr-1" />
+                  {uninstalling === 'opencode' ? t('inst.uninstalling') : t('inst.uninstall')}
+                </Button>
+              ) : (
+                <Button size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startInstall('opencode')} disabled={installing !== null || uninstalling !== null || updating !== null}>
+                  <Download className="h-3 w-3 mr-1" />
+                  {installing === 'opencode' ? t('inst.installing') : t('inst.install')}
+                </Button>
+              )}
+              <InstallerLogsButton kind="opencode" label="OpenCode" t={t} />
+              {opencodeStatus?.installed && (
+                <Button variant="outline" size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startUpdate('opencode')} disabled={updating !== null || installing !== null || uninstalling !== null}>
+                  <RefreshCw className={`h-3 w-3 mr-1 ${updating === 'opencode' ? 'animate-spin' : ''}`} />
+                  {updating === 'opencode' ? t('inst.updating') : t('inst.update')}
+                </Button>
+              )}
+              {updatedLine('opencode')}
+            </div>
+          </CollapsibleCard>
+        )}
+        {group.has('openclaw') && openCards.has('openclaw') && (
+          <CollapsibleCard
+            icon={<Zap className="h-4 w-4 text-primary" />}
+            title={t('inst.openclawTitle')}
+            headerRight={
+            <div className="flex items-center gap-2">
+              {siteLink('https://docs.openclaw.ai')}
+            </div>
+          }
+            statusBadges={
+              <span className="flex items-center gap-1.5">
+                <Badge variant="outline" className="border-amber-500/30 bg-amber-500/15 text-amber-600 dark:text-amber-400">{t('inst.experimental')}</Badge>
+                {openclawStatus?.installed ? (
+                  <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                    <CheckCircle2 className="mr-1 h-3 w-3" />
+                    {t('inst.installed')}{openclawStatus.version ? ` ${openclawStatus.version}` : ''}
+                  </Badge>
+                ) : (
+                  <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+                )}
+              </span>
+            }
+            expanded
+            bare
+            onToggle={() => closeCard('openclaw')}
+          >
+            <CardDescription>{t('inst.openclawDesc')}</CardDescription>
+            <div className="flex items-center gap-2 flex-wrap">
+              {openclawStatus?.installed ? (
+                <Button variant="destructive" size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startUninstall('openclaw')} disabled={uninstalling !== null || installing !== null || updating !== null}>
+                  <Trash2 className="h-3 w-3 mr-1" />
+                  {uninstalling === 'openclaw' ? t('inst.uninstalling') : t('inst.uninstall')}
+                </Button>
+              ) : (
+                <Button size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startInstall('openclaw')} disabled={installing !== null || uninstalling !== null || updating !== null}>
+                  <Download className="h-3 w-3 mr-1" />
+                  {installing === 'openclaw' ? t('inst.installing') : t('inst.install')}
+                </Button>
+              )}
+              <InstallerLogsButton kind="openclaw" label="OpenClaw" t={t} />
+              {openclawStatus?.installed && (
+                <Button variant="outline" size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startUpdate('openclaw')} disabled={updating !== null || installing !== null || uninstalling !== null}>
+                  <RefreshCw className={`h-3 w-3 mr-1 ${updating === 'openclaw' ? 'animate-spin' : ''}`} />
+                  {updating === 'openclaw' ? t('inst.updating') : t('inst.update')}
+                </Button>
+              )}
+              {updatedLine('openclaw')}
+            </div>
+          </CollapsibleCard>
+        )}
+        {group.has('openhands') && openCards.has('openhands') && (
+          <CollapsibleCard
+            icon={<Boxes className="h-4 w-4 text-primary" />}
+            title={t('inst.openhandsTitle')}
+            headerRight={
+            <div className="flex items-center gap-2">
+              {siteLink('https://github.com/OpenHands/agent-canvas')}
+            </div>
+          }
+            statusBadges={
+              <span className="flex items-center gap-1.5">
+                <Badge variant="outline" className="border-amber-500/30 bg-amber-500/15 text-amber-600 dark:text-amber-400">{t('inst.experimental')}</Badge>
+                {openhandsStatus?.installed ? (
+                  <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                    <CheckCircle2 className="mr-1 h-3 w-3" />
+                    {t('inst.installed')}{openhandsStatus.version ? ` ${openhandsStatus.version}` : ''}
+                  </Badge>
+                ) : (
+                  <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+                )}
+              </span>
+            }
+            expanded
+            bare
+            onToggle={() => closeCard('openhands')}
+          >
+            <CardDescription>{t('inst.openhandsDesc')}</CardDescription>
+            <div className="flex items-center gap-2 flex-wrap">
+              {openhandsStatus?.installed ? (
+                <Button variant="destructive" size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startUninstall('openhands')} disabled={uninstalling !== null || installing !== null || updating !== null}>
+                  <Trash2 className="h-3 w-3 mr-1" />
+                  {uninstalling === 'openhands' ? t('inst.uninstalling') : t('inst.uninstall')}
+                </Button>
+              ) : (
+                <Button size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startInstall('openhands')} disabled={installing !== null || uninstalling !== null || updating !== null}>
+                  <Download className="h-3 w-3 mr-1" />
+                  {installing === 'openhands' ? t('inst.installing') : t('inst.install')}
+                </Button>
+              )}
+              <InstallerLogsButton kind="openhands" label="OpenHands" t={t} />
+              {openhandsStatus?.installed && (
+                <Button variant="outline" size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startUpdate('openhands')} disabled={updating !== null || installing !== null || uninstalling !== null}>
+                  <RefreshCw className={`h-3 w-3 mr-1 ${updating === 'openhands' ? 'animate-spin' : ''}`} />
+                  {updating === 'openhands' ? t('inst.updating') : t('inst.update')}
+                </Button>
+              )}
+              {updatedLine('openhands')}
+            </div>
+          </CollapsibleCard>
+        )}
+
         {/* OpenViking — Hermes long-term memory (compact) */}
         {group.has('openviking') && openCards.has('openviking') && (
           <CollapsibleCard
@@ -3882,6 +4044,9 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             <ModelPicker
               entries={[
                 { key: 'hermes', name: 'Hermes Agent + Web UI', ...inst(status?.hermes?.installed, status?.hermes?.version) },
+                { key: 'opencode', name: 'OpenCode', ...inst(status?.opencode?.installed, status?.opencode?.version) },
+                { key: 'openclaw', name: 'OpenClaw', ...inst(status?.openclaw?.installed, status?.openclaw?.version) },
+                { key: 'openhands', name: 'OpenHands Agent Canvas', ...inst(status?.openhands?.installed, status?.openhands?.version) },
                 { key: 'openviking', name: 'OpenViking', ...inst(status?.openviking?.installed, status?.openviking?.server_version) },
                 { key: 'vcc', name: 'Hermes VCC', ...inst(status?.vcc?.installed, status?.vcc?.version) },
                 { key: 'guidellm', name: 'Benchmarks (GuideLLM)', ...inst(status?.guidellm?.installed, status?.guidellm?.version) },

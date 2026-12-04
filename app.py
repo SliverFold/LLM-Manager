@@ -7332,6 +7332,9 @@ def get_installer_status():
         'qwen_tools': installer.detect_qwen(tools_venv),
         'codex': installer.detect_codex(),
         'aider': installer.detect_aider(),
+        'opencode': installer.detect_opencode(),
+        'openclaw': installer.detect_openclaw(),
+        'openhands': installer.detect_openhands(),
         'paiton_docker': installer.detect_paiton_docker(),
         'strata': installer.detect_strata(),
         'radiance': installer.detect_radiance(),
@@ -7949,6 +7952,33 @@ def install_aider_cli():
         return jsonify({'success': False, 'message': err}), 400
     return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
 
+@app.route('/api/installer/opencode', methods=['POST'])
+def install_opencode():
+    """EXPERIMENTAL harness: install OpenCode (npm) — Web UI via 'opencode serve'."""
+    job_id, err = installer.start_job('opencode', {})
+    if err:
+        return jsonify({'success': False, 'message': err}), 400
+    return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
+
+
+@app.route('/api/installer/openclaw', methods=['POST'])
+def install_openclaw():
+    """EXPERIMENTAL harness: install OpenClaw (npm) — Gateway + Control UI."""
+    job_id, err = installer.start_job('openclaw', {})
+    if err:
+        return jsonify({'success': False, 'message': err}), 400
+    return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
+
+
+@app.route('/api/installer/openhands', methods=['POST'])
+def install_openhands():
+    """EXPERIMENTAL harness: install OpenHands Agent Canvas (npm)."""
+    job_id, err = installer.start_job('openhands', {})
+    if err:
+        return jsonify({'success': False, 'message': err}), 400
+    return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
+
+
 @app.route('/api/installer/vcc', methods=['POST'])
 def install_vcc():
     """Start a Hermes-VCC install job. Body: {profile?} — installs the
@@ -8064,8 +8094,8 @@ def update_tool():
     """
     body = request.get_json(silent=True) or {}
     kind = body.get('kind')
-    if kind not in ('vllm', 'hermes', 'comfyui', 'lmstudio', 'openviking', 'strata', 'qwen', 'codex', 'aider', 'llamacpp', 'ollama', 'intel') and kind not in installer.MEDIA_BACKENDS:
-        return jsonify({'success': False, 'message': 'kind must be vllm, hermes, comfyui, lmstudio, openviking, strata, qwen, codex, aider, llamacpp, ollama, or intel'}), 400
+    if kind not in ('vllm', 'hermes', 'comfyui', 'lmstudio', 'openviking', 'strata', 'qwen', 'codex', 'aider', 'llamacpp', 'ollama', 'intel', 'opencode', 'openclaw', 'openhands') and kind not in installer.MEDIA_BACKENDS:
+        return jsonify({'success': False, 'message': 'kind must be vllm, hermes, comfyui, lmstudio, openviking, strata, qwen, codex, aider, llamacpp, ollama, intel, opencode, openclaw, or openhands'}), 400
     job_id, err = installer.start_update_job(kind, body)
     if err:
         return jsonify({'success': False, 'message': err}), 400
@@ -8561,8 +8591,8 @@ def uninstall():
     """
     body = request.get_json(silent=True) or {}
     kind = body.get('kind')
-    if kind not in ('vllm', 'hermes', 'comfyui', 'lmstudio', 'openviking', 'strata', 'qwen', 'codex', 'aider', 'llamacpp', 'ollama', 'intel') and kind not in installer.MEDIA_BACKENDS:
-        return jsonify({'success': False, 'message': 'kind must be vllm, hermes, comfyui, lmstudio, openviking, strata, qwen, codex, aider, llamacpp, ollama, or intel'}), 400
+    if kind not in ('vllm', 'hermes', 'comfyui', 'lmstudio', 'openviking', 'strata', 'qwen', 'codex', 'aider', 'llamacpp', 'ollama', 'intel', 'opencode', 'openclaw', 'openhands') and kind not in installer.MEDIA_BACKENDS:
+        return jsonify({'success': False, 'message': 'kind must be vllm, hermes, comfyui, lmstudio, openviking, strata, qwen, codex, aider, llamacpp, ollama, intel, opencode, openclaw, or openhands'}), 400
     job_id, err = installer.start_uninstall_job(kind, body)
     if err:
         return jsonify({'success': False, 'message': err}), 400

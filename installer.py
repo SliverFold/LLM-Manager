@@ -241,6 +241,70 @@ def detect_aider():
     return out
 
 
+def _npm_user_bin(name):
+    return Path.home() / '.npm-global' / 'bin' / name
+
+
+def _npm_global_version(pkg):
+    """Version of a globally-installed npm package (works even when its bin
+    is not on PATH). Returns None when npm does not list it."""
+    # package.json under the known global roots is more reliable than
+    # `npm ls -g` (which only lists the *configured* prefix — the manager
+    # installs into ~/.npm-global when /usr is not writable).
+    for root in (str(Path.home() / '.npm-global' / 'lib' / 'node_modules'),
+                 '/usr/lib/node_modules', '/usr/local/lib/node_modules'):
+        try:
+            pj = json.loads(open(os.path.join(root, pkg, 'package.json')).read())
+            if pj.get('version'):
+                return str(pj['version'])[:40]
+        except Exception:
+            pass
+    rc, txt = _run(['npm', 'ls', '-g', '--depth=0', pkg], timeout=30)
+    if rc == 0:
+        m = re.search(re.escape(pkg) + r'@(\d[^\s]*)', txt)
+        if m:
+            return m.group(1)
+    return None
+
+
+def _detect_npm_harness(pkg, bin_name):
+    """Shared detection for the npm-installed chat harnesses (opencode,
+    openclaw, agent-canvas): installed = npm lists it OR its bin resolves;
+    version best-effort from --version then npm ls."""
+    out = {'installed': False, 'version': None, 'detail': ''}
+    exe = shutil.which(bin_name)
+    if not exe and _npm_user_bin(bin_name).exists():
+        exe = str(_npm_user_bin(bin_name))
+    ver = None
+    if exe:
+        rc, txt = _run([exe, '--version'], timeout=20)
+        if rc == 0 and txt.strip():
+            ver = txt.strip().splitlines()[-1][:40]
+    npm_ver = _npm_global_version(pkg)
+    out['installed'] = bool(exe or npm_ver)
+    out['version'] = ver or npm_ver
+    if not out['installed']:
+        out['detail'] = f'{bin_name} not installed'
+    elif not exe:
+        out['detail'] = 'installed but not on PATH (~/.npm-global/bin)'
+    return out
+
+
+def detect_opencode():
+    """Is OpenCode installed? (npm global; Web UI via 'opencode serve'.)"""
+    return _detect_npm_harness('opencode-ai', 'opencode')
+
+
+def detect_openclaw():
+    """Is OpenClaw installed? (npm global; Gateway + Control UI on :18789.)"""
+    return _detect_npm_harness('openclaw', 'openclaw')
+
+
+def detect_openhands():
+    """Is OpenHands Agent Canvas installed? (npm global; web canvas.)"""
+    return _detect_npm_harness('@openhands/agent-canvas', 'agent-canvas')
+
+
 # ---------------------------------------------------------------------------
 # Model tools: "connect to active model" (codex / aider)
 #
@@ -1488,6 +1552,12 @@ def _build_install_cmd(kind, params):
     elif kind == 'aider':
         venv = os.path.expanduser(params.get('venv') or '~/aider-venv')
         return ['bash', str(SCRIPTS_DIR / 'install_aider.sh'), venv]
+    elif kind == 'opencode':
+        return ['bash', str(SCRIPTS_DIR / 'install_opencode.sh')]
+    elif kind == 'openclaw':
+        return ['bash', str(SCRIPTS_DIR / 'install_openclaw.sh')]
+    elif kind == 'openhands':
+        return ['bash', str(SCRIPTS_DIR / 'install_openhands.sh')]
     elif kind == 'vcc':
         profile = (params.get('profile') or '').strip()
         return ['bash', str(SCRIPTS_DIR / 'install_vcc.sh'), profile]
@@ -2604,6 +2674,12 @@ def start_uninstall_job(kind, params):
     elif kind == 'aider':
         venv = os.path.expanduser(params.get('venv') or '~/aider-venv')
         cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_aider.sh'), venv]
+    elif kind == 'opencode':
+        cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_opencode.sh')]
+    elif kind == 'openclaw':
+        cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_openclaw.sh')]
+    elif kind == 'openhands':
+        cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_openhands.sh')]
     elif kind == 'llamacpp':
         d = os.path.expanduser(params.get('dir') or '~/llama.cpp')
         cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_llamacpp.sh'), d]
@@ -4598,6 +4674,7 @@ _INSTALLER_LOG_PATTERNS = {
 _LAST_LOG_KINDS = (
     'vllm', 'paiton', 'radiance', 'lmstudio', 'llamacpp', 'ollama', 'strata',
     'hermes', 'openviking', 'vcc', 'comfyui', 'guidellm', 'intel', 'qwen', 'codex', 'aider',
+    'opencode', 'openclaw', 'openhands',
 )
 
 
