@@ -18,6 +18,8 @@ import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
 import { ServiceNamePicker } from '@/components/dashboard/service-picker';
 import { VENDOR_CHIP } from '@/components/dashboard/installer-section';
+import { ctxGpuLine, ctxTip } from '@/components/dashboard/benchmark-scores-card';
+import type { RunCtx } from '@/components/dashboard/benchmark-scores-card';
 import { HoverNote } from '@/components/dashboard/hover-note';
 
 // What a Strata container is doing before its API answers, in one line, from
@@ -74,6 +76,10 @@ interface BenchRun {
   suite: string | null;
   perf_preset?: string | null;
   perf_flags?: { args: string[]; env: Record<string, string> };
+  // Hardware + options snapshot stamped at run start (GPU names with VRAM
+  // and power caps, CPU, non-default options, tokenizer) — the context that
+  // makes two runs comparable.
+  run_ctx?: RunCtx | null;
   model: string | null;
   levels: BenchLevel[];
   headlines?: { output_tps: number | null; ttft_ms: number | null };
@@ -2106,6 +2112,12 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                     <div className="flex justify-between gap-2">
                       <span className="font-mono text-muted-foreground">{r.ts}</span>
                       <span className="flex items-center gap-1">
+                        {r.run_ctx && (
+                          <span
+                            title={ctxTip(r.run_ctx)}
+                            className="rounded bg-muted px-1.5 py-0.5 text-[10px]"
+                          >{ctxGpuLine(r.run_ctx)}</span>
+                        )}
                         {r.perf_preset && (
                           <span
                             title={r.perf_flags ? [...r.perf_flags.args, ...Object.entries(r.perf_flags.env).map(([k, v]) => `${k}=${v}`)].join('  ') : undefined}

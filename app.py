@@ -111,11 +111,30 @@ def _gpu_names_rocm():
         print(f"rocm-smi names failed: {e}")
     return {}
 
+def _amd_power_caps():
+    """Power caps (W) of AMD cards from sysfs hwmon (power1_cap, µW), in PCI
+    order — the same order rocm-smi indexes its cards. The cap is what the
+    card is allowed to draw: overclocked/underpowered machines benchmark
+    differently, so run records keep it. [] when not readable."""
+    try:
+        hws = []
+        for h in Path('/sys/class/hwmon').glob('hwmon*'):
+            try:
+                if (h / 'name').read_text().strip() != 'amdgpu':
+                    continue
+                hws.append((str(h.resolve()), round(int((h / 'power1_cap').read_text().strip()) / 1_000_000)))
+            except (OSError, ValueError):
+                continue
+        return [w for _p, w in sorted(hws)]
+    except OSError:
+        return []
+
 def get_gpu_info():
     """Get GPU info (AMD rocm-smi first, nvidia-smi as fallback)"""
     metrics = _gpu_metrics_rocm()
     if metrics:
         names = _gpu_names_rocm()
+        amd_caps = _amd_power_caps()
         gpus = []
         for card, m in metrics.items():
             def f(key, default=0.0):
@@ -154,7 +173,10 @@ def get_gpu_info():
                 'temperature': f('Temperature (Sensor junction) (C)'),  # hotspot
                 'memory_temperature': f('Temperature (Sensor memory) (C)'),  # VRAM
                 'power_draw': f('Average Graphics Package Power (W)'),
-                'power_limit': 0,
+                # sysfs power1_cap, PCI order == rocm-smi card order. The cap
+                # is what the card may draw — a bench number is meaningless
+                # without it when someone raised or lowered it.
+                'power_limit': amd_caps[idx] if idx < len(amd_caps) else 0,
                 'clock_mhz': clock_mhz,
                 'mem_clock_mhz': mem_clock_mhz
             })
@@ -829,6 +851,72 @@ RESET_PARAM_KEYS = (
     'ram_budget_gib', 'ram_keep_gib', 'kv_resident_cells', 'pool_workers',
     'vram_reserve_mib', 'vision', 'drafting', 'tune', 'parallel',
 )
+
+def _cpu_name():
+    """The machine's CPU model string from /proc/cpuinfo ('model name')."""
+    try:
+        with open('/proc/cpuinfo') as f:
+            for line in f:
+                if line.startswith('model name'):
+                    return line.split(':', 1)[1].strip()
+    except OSError:
+        pass
+    return None
+
+def _bench_run_ctx(service, tokenizer_dir=None):
+    """Hardware + launch-options snapshot baked into the benchmark's preset
+    sidecar when the run starts, so every archived run is self-describing
+    even after the model is reconfigured: the GPU cards the service is pinned
+    to (name, VRAM, power cap in W), the CPU, the non-default Flags/Options
+    (perf arms are stamped separately as ids/args/env), and the tokenizer
+    GuideLLM used to size its prompts. Power caps matter: an overclocked or
+    power-limited card changes the number, so comparison across machines
+    needs the whole equation."""
+    dp = service.get('default_params') or {}
+    ctx: dict = {'loader': service.get('loader') or 'vllm'}
+    sel = set()
+    for g in dp.get('gpus') or service.get('gpus') or []:
+        try:
+            sel.add(int(g))
+        except (TypeError, ValueError):
+            pass
+    try:
+        ginfo = get_gpu_info()
+    except Exception:
+        ginfo = []
+    if ginfo:
+        # No explicit card selection -> the loader's default placement, which
+        # can use any/each card: name them ALL rather than claim card 0.
+        chosen = [g for g in ginfo if g.get('index') in sel] or ginfo
+        cards = []
+        for g in chosen:
+            c = {'name': str(g.get('name') or f"GPU {g.get('index')}")}
+            mt = g.get('memory_total') or 0
+            if mt:
+                c['vram_gib'] = round(mt / 1024)
+            pl = g.get('power_limit') or 0
+            if pl:
+                c['watts'] = int(pl)
+            cards.append(c)
+        ctx['gpus'] = cards
+        ctx['n_gpu'] = len(cards)
+        if not sel:
+            ctx['gpu_auto'] = True
+    cpu = _cpu_name()
+    if cpu:
+        ctx['cpu'] = cpu
+    opts = {}
+    for k in RESET_PARAM_KEYS:
+        if k == 'perf_preset':
+            continue  # stamped separately as ids/args/env
+        v = dp.get(k)
+        if v not in (None, '', 0, [], False):
+            opts[k] = v
+    if opts:
+        ctx['opts'] = opts
+    if tokenizer_dir:
+        ctx['tokenizer'] = os.path.basename(str(tokenizer_dir).rstrip('/'))
+    return ctx
 
 @app.route('/api/service/<service_key>/reset-params', methods=['POST'])
 def reset_service_params(service_key):
@@ -8017,7 +8105,8 @@ def benchmarks_run():
                                             _service_gpu_vendor(key)) if loader else ([], []))
         args, env, _f = (loader.perf_merge(entries) if loader else ([], {}, []))
         (Path(out_file + '.preset')).write_text(json.dumps(
-            {'ids': ids, 'args': args, 'env': env}))
+            {'ids': ids, 'args': args, 'env': env,
+             'ctx': _bench_run_ctx(service, tokenizer_dir)}))
     except (OSError, AttributeError):
         pass
     # Service key in a 0600 file: the job log prints the full command line, so
@@ -8095,20 +8184,25 @@ def benchmarks_scores():
     # Every run per (service, suite), newest first — the dashboard's
     # same-model comparison (run vs run: preset/CUDA/ROCm changes) needs the
     # history, not just the headline. Each run carries its perf-preset label.
-    allruns = {}   # (service_key, suite) -> [(mtime, scores, preset_label)]
+    allruns = {}   # (service_key, suite) -> [(mtime, scores, preset_label, ctx)]
     all_perf = {}  # service_key -> [(mtime, entry)]
 
-    def _preset_label(pside):
-        # 'fa-on + mmq-kernels'; '' = run used the default settings;
-        # None = no sidecar (older report).
+    def _stamp_of(pside):
+        # -> (label, ctx): 'fa-on + mmq-kernels'; '' = run used the default
+        # settings; None = no sidecar (older report). ctx = the run context
+        # snapshot (GPU names + power caps, CPU, non-default options,
+        # tokenizer) stamped at start — None for older reports.
         if not pside.is_file():
-            return None
+            return None, None
         try:
             stamp = json.loads(pside.read_text())
         except ValueError:
-            return ''
+            return '', None
+        if not isinstance(stamp, dict):
+            return '', None
         ids = stamp.get('ids') or []
-        return ' + '.join(ids) if ids else ''
+        ctx = stamp.get('ctx')
+        return (' + '.join(ids) if ids else ''), (ctx if isinstance(ctx, dict) else None)
 
     d = _bench_dir()
     if d.is_dir():
@@ -8135,6 +8229,7 @@ def benchmarks_scores():
                             'output_tps': hl.get('output_tps'),
                             'ttft_ms': hl.get('ttft_ms'),
                             'preset': summ.get('perf_preset') or '',
+                            'ctx': summ.get('run_ctx'),
                             'model': (raw.get('config') or {}).get('spec', {}).get('backend', {}).get('model') or raw.get('model'),
                         }
                         all_perf.setdefault(key, []).append((mt, ent_p))
@@ -8147,8 +8242,9 @@ def benchmarks_scores():
             mt = f.stat().st_mtime
             if (key, suite) not in latest or mt > latest[(key, suite)][0]:
                 latest[(key, suite)] = (mt, raw)
+            lbl, ctx = _stamp_of(f.with_name(f.name + '.preset'))
             allruns.setdefault((key, suite), []).append(
-                (mt, raw.get('scores') or [], _preset_label(f.with_name(f.name + '.preset'))))
+                (mt, raw.get('scores') or [], lbl, ctx))
     for key in sorted({k for k, _ in latest} | set(latest_perf)):
         ent = {'key': key}
         for suite in ('brains', 'tools', 'livebench'):
@@ -8159,9 +8255,10 @@ def benchmarks_scores():
                     'ts': _time.strftime('%Y-%m-%d %H:%M', _time.localtime(hit[0])),
                     'scores': hit[1].get('scores') or [],
                     'preset': runs[0][2] if runs else None,
+                    'ctx': runs[0][3] if runs else None,
                     'runs': [{'ts': _time.strftime('%Y-%m-%d %H:%M', _time.localtime(mt)),
-                              'scores': sc, 'preset': p}
-                             for mt, sc, p in runs[:12]],
+                              'scores': sc, 'preset': p, 'ctx': c}
+                             for mt, sc, p, c in runs[:12]],
                 }
         if key in latest_perf:
             perf = dict(latest_perf[key][1])
@@ -8317,6 +8414,7 @@ def _bench_summary(f):
             ids = [str(x) for x in (stamp.get('ids') or [])]
             out['perf_preset'] = ' + '.join(ids) if ids else None
             out['perf_flags'] = {'args': stamp.get('args') or [], 'env': stamp.get('env') or {}}
+            out['run_ctx'] = stamp.get('ctx') if isinstance(stamp.get('ctx'), dict) else None
         except ValueError:
             out['perf_preset'] = stamp_txt or None  # legacy text sidecar
 

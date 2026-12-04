@@ -20,17 +20,59 @@ import { CollapsibleCard } from './collapsible-card';
 import { HoverNote } from './hover-note';
 
 interface IntelScore { label: string; value: number }
+// Hardware + launch-options snapshot baked into a run when it starts (the
+// whole equation): GPU cards with VRAM and power cap, CPU, non-default
+// Flags/Options, tokenizer. A 210W-capped 9070 and an uncapped one are not
+// the same benchmark, so every run carries its own context.
+interface RunCtx {
+  loader?: string;
+  gpus?: { name: string; vram_gib?: number; watts?: number }[];
+  n_gpu?: number; gpu_auto?: boolean;
+  cpu?: string;
+  opts?: Record<string, unknown>;
+  tokenizer?: string;
+}
+// 'RX 9070 + RX 9070 XT @440W' — the one-line hardware stamp.
+function ctxGpuLine(c?: RunCtx | null): string {
+  const g = c?.gpus ?? [];
+  if (!g.length) return '';
+  const short = (n: string) => n
+    .replace(/^AMD\s+/i, '').replace(/^NVIDIA\s+/i, '')
+    .replace(/\s*Graphics$/i, '').replace(/\s*GeForce(R?)\s*/i, '');
+  const w = g.every((x) => x.watts) ? ` @${g.reduce((s, x) => s + (x.watts || 0), 0)}W` : '';
+  const more = g.length > 1 && c?.gpu_auto ? 'all ' : '';
+  return `${more}${g.map((x) => short(x.name)).join(' + ')}${w}`;
+}
+// Full multi-line context for tooltips.
+function ctxTip(c?: RunCtx | null): string | undefined {
+  if (!c) return undefined;
+  const lines: string[] = [];
+  const gpu = ctxGpuLine(c);
+  if (gpu) {
+    const detail = (c.gpus ?? []).map((g) =>
+      `${g.name}${g.vram_gib ? ` · ${g.vram_gib} GiB` : ''}${g.watts ? ` · cap ${g.watts} W` : ''}`).join('\n  ');
+    lines.push(`GPU: ${gpu}\n  ${detail}`);
+  }
+  if (c.cpu) lines.push(`CPU: ${c.cpu}`);
+  if (c.opts && Object.keys(c.opts).length) {
+    lines.push(`Options: ${Object.entries(c.opts).map(([k, v]) => `${k}=${v}`).join(' ')}`);
+  }
+  if (c.tokenizer) lines.push(`Tokenizer: ${c.tokenizer}`);
+  if (c.loader && c.loader !== 'vllm') lines.push(`Loader: ${c.loader}`);
+  return lines.length ? lines.join('\n') : undefined;
+}
 interface IntelRun {
   ts: string; scores: IntelScore[];
   // Settings the run used ('fa-on + mmq-kernels'; '' = default; older
   // reports carry no stamp). runs[] = that suite's history, newest first —
   // it powers the same-model run-vs-run comparison.
   preset?: string | null;
+  ctx?: RunCtx | null;
   runs?: IntelRun[];
 }
 interface PerfRun {
   ts: string; output_tps: number | null; ttft_ms: number | null;
-  model?: string; preset?: string | null; runs?: PerfRun[];
+  model?: string; preset?: string | null; ctx?: RunCtx | null; runs?: PerfRun[];
 }
 interface IntelModel { key: string; model?: string; brains?: IntelRun; tools?: IntelRun; livebench?: IntelRun; perf?: PerfRun }
 interface RefModel {
@@ -74,7 +116,8 @@ function companyColor(name: string): string {
   for (const [re, color] of COMPANY_COLORS) if (re.test(name)) return color;
   return 'var(--primary)';
 }
-export { companyColor };
+export { companyColor, ctxGpuLine, ctxTip };
+export type { RunCtx };
 
 // Per-model benchmark scores: every Brains / Tools / LiveBench / GuideLLM run
 // for every service plus every published cloud reference with a score for the
@@ -167,14 +210,15 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
   // local-only (published cloud leaderboards don't carry speed numbers).
   const rows = useMemo(() => {
     const out: { id: string; name: string; value: number; kind: 'local' | 'cloud';
-                 ts?: string; preset?: string | null; source?: string; ttft?: number | null;
+                 ts?: string; preset?: string | null; ctx?: RunCtx | null;
+                 source?: string; ttft?: number | null;
                  active?: boolean; color: string }[] = [];
     for (const m of models) {
       if (isPerf) {
         if (!m.perf || typeof m.perf.output_tps !== 'number') continue;
         const name = localName(m);
         out.push({ id: `loc:${m.key}`, name, value: m.perf.output_tps, kind: 'local',
-                   ts: m.perf.ts, preset: m.perf.preset, ttft: m.perf.ttft_ms,
+                   ts: m.perf.ts, preset: m.perf.preset, ctx: m.perf.ctx, ttft: m.perf.ttft_ms,
                    active: m.key === activeServiceKey, color: companyColor(name) });
         continue;
       }
@@ -184,7 +228,7 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
       if (!hit || typeof hit.value !== 'number') continue;
       const name = localName(m);
       out.push({ id: `loc:${m.key}`, name, value: hit.value, kind: 'local', ts: run.ts,
-                 preset: run.preset,
+                 preset: run.preset, ctx: run.ctx,
                  active: m.key === activeServiceKey, color: companyColor(name) });
     }
     if (isIntel && ref?.models) {
@@ -240,10 +284,12 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
     if (idx <= 0) return p;
     return p.runs && p.runs[idx] ? p.runs[idx] : null;
   };
-  // 'run stamp · preset' — '' preset renders as an explicit "Default settings"
-  // so run-vs-run shows WHICH config each column used.
-  const metaOf = (r: { ts?: string; preset?: string | null }) =>
-    `${r.ts ?? ''}${r.preset ? ` · ${r.preset}` : r.preset === '' ? ` · ${t('bc.defaultCfg')}` : ''}`;
+  // 'run stamp · preset · GPUs' — '' preset renders as an explicit "Default
+  // settings" so run-vs-run shows WHICH config each column used.
+  const metaOf = (r: { ts?: string; preset?: string | null; ctx?: RunCtx | null }) => {
+    const ctxS = ctxGpuLine(r.ctx);
+    return `${r.ts ?? ''}${r.preset ? ` · ${r.preset}` : r.preset === '' ? ` · ${t('bc.defaultCfg')}` : ''}${ctxS ? ` · ${ctxS}` : ''}`;
+  };
 
   // The two sides of the comparison table.
   type Side = { kind: 'local'; model: IntelModel; id: string } | { kind: 'cloud'; refm: RefModel; id: string };
@@ -264,24 +310,28 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
   // Same model in both pickers = compare that model against its OWN previous
   // run (different perf presets, CUDA/ROCm versions, quant builds, ...).
   const runVsRun = !!(A && B && A.kind === 'local' && B.kind === 'local' && A.model.key === B.model.key);
-  // Column run indexes: which entry of the history each column shows.
-  const aIdx = aRunIdx;
-  const bIdx = runVsRun ? bRunIdx : 0;
   // Run history of the suite matching the current test, newest first — the
-  // option list for the run pickers below the model pickers.
+  // option list for the run pickers below the model pickers. Each side gets
+  // its OWN history so any dated run of either side can be picked, no matter
+  // which model that column holds (same model on different hardware, or two
+  // different models entirely).
   const histKey: 'brains' | 'livebench' | 'tools' | 'perf' =
     isPerf ? 'perf' : isTools ? 'tools' : metric === 'LiveBench' ? 'livebench' : 'brains';
-  const histOf = (m: IntelModel): { ts?: string; preset?: string | null }[] => {
+  const histOf = (m: IntelModel): { ts?: string; preset?: string | null; ctx?: RunCtx | null }[] => {
     const r: any = histKey === 'perf' ? m.perf : m[histKey];
     if (!r) return [];
     return r.runs && r.runs.length ? r.runs : [r];
   };
-  const hist = A && A.kind === 'local' ? histOf(A.model) : [];
-  const hasPrevRun = !runVsRun || hist.length > 1;
+  const aHist = A && A.kind === 'local' ? histOf(A.model) : [];
+  const bHist = B && B.kind === 'local' ? histOf(B.model) : [];
+  // Column run indexes: which entry of each side's history that column shows.
+  const aIdx = aHist.length ? Math.min(aRunIdx, aHist.length - 1) : 0;
+  const bIdx = bHist.length ? Math.min(bRunIdx, bHist.length - 1) : 0;
+  const hasPrevRun = !runVsRun || aHist.length > 1 || bHist.length > 1;
   // Switching model or test resets to newest-vs-previous.
   useEffect(() => {
     setARunIdx(0);
-    setBRunIdx(Math.min(1, Math.max(0, hist.length - 1)));
+    setBRunIdx(Math.min(1, Math.max(0, bHist.length - 1)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [A?.id, B?.id, metric]);
   const sideColor = (s: Side | null) =>
@@ -291,7 +341,8 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
 
   // Build the merged score table: kind groups, shared bench rows.
   type TRow = { label: string; a: number | null; b: number | null };
-  type TGrp = { key: string; label: string; aMeta?: string; bMeta?: string; rows: TRow[] };
+  type TGrp = { key: string; label: string; aMeta?: string; bMeta?: string;
+                aTip?: string; bTip?: string; rows: TRow[] };
   const groups = useMemo(() => {
     const out: TGrp[] = [];
     if (!A) return out;
@@ -304,6 +355,7 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
         out.push({
           key: 'perf', label: 'GuideLLM',
           aMeta: pa ? metaOf(pa) : undefined, bMeta: pb ? metaOf(pb) : undefined,
+          aTip: pa ? ctxTip(pa.ctx) : undefined, bTip: pb ? ctxTip(pb.ctx) : undefined,
           rows: [
             { label: t('bc.perfOut'), a: pa?.output_tps ?? null, b: pb?.output_tps ?? null },
             { label: t('bc.perfTtft'), a: pa?.ttft_ms ?? null, b: pb?.ttft_ms ?? null },
@@ -327,6 +379,7 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
         key: k, label: t(KIND_LABEL[k]),
         aMeta: ra ? metaOf(ra) : aCloud != null ? t('bc.cloudRef') : undefined,
         bMeta: rb ? metaOf(rb) : bCloud != null ? t('bc.cloudRef') : undefined,
+        aTip: ra ? ctxTip(ra.ctx) : undefined, bTip: rb ? ctxTip(rb.ctx) : undefined,
         rows: labels.map((lb) => ({
           label: lb,
           a: ra?.scores.find((s) => s.label === lb)?.value ?? (lb === metric ? aCloud ?? null : null),
@@ -482,6 +535,12 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
     if (r.kind === 'local') {
       if (r.ts) lines.push(`run ${r.ts}`);
       if (r.preset !== undefined && r.preset !== null) lines.push(`⚙ ${r.preset || t('bc.defaultCfg')}`);
+      if (r.ctx) {
+        const g = ctxGpuLine(r.ctx);
+        if (g) lines.push(`🖥 ${g}`);
+        if (r.ctx.cpu) lines.push(`🧠 ${r.ctx.cpu}`);
+        if (r.ctx.tokenizer) lines.push(`⌨ ${r.ctx.tokenizer}`);
+      }
     } else if (r.source) {
       lines.push(r.source);
     }
@@ -616,25 +675,33 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
               {hasPrevRun ? t('bc.runVsRun') : t('bc.onlyOneRun')}
             </div>
           ) : null}
-          {/* Run pickers: choose ANY dated run for either column — the saved
-              history for the selected test, newest first. */}
-          {runVsRun && hist.length > 1 ? (
+          {/* Run pickers: choose ANY dated run for either column — each side's
+              own saved history for the selected test, newest first. Works no
+              matter which model each column holds, so you can line up, say,
+              the same model benched on different cards, or two specific runs
+              from different days. Options carry the run's hardware stamp. */}
+          {aHist.length > 1 || bHist.length > 1 ? (
             <div className={`${CMP_GRID} mt-1 items-center text-[11px]`}>
               <span className="text-muted-foreground" title={t('bc.runSelTip')}>{t('bc.runSel')}</span>
-              {[0, 1].map((col) => {
+              {[aHist, bHist].map((hist, col) => {
                 const idx = col === 0 ? aIdx : bIdx;
                 const setIdx = col === 0 ? setARunIdx : setBRunIdx;
                 return (
                   <select key={col}
-                    value={Math.min(idx, hist.length - 1)}
+                    value={Math.min(idx, Math.max(0, hist.length - 1))}
                     onChange={(e) => setIdx(Number(e.target.value))}
-                    className="min-w-0 w-full rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground"
+                    disabled={!hist.length}
+                    className="min-w-0 w-full rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground disabled:opacity-40"
                   >
-                    {hist.map((r, i) => (
-                      <option key={i} value={i}>
-                        {r.ts}{r.preset ? ` · ${r.preset}` : r.preset === '' ? ` · ${t('bc.defaultCfg')}` : ''}{i === 0 ? ` (${t('bc.runNewest')})` : ''}
-                      </option>
-                    ))}
+                    {!hist.length ? <option value={0}>{t('bc.cmpOff')}</option> : null}
+                    {hist.map((r, i) => {
+                      const ctxS = ctxGpuLine(r.ctx);
+                      return (
+                        <option key={i} value={i} title={ctxTip(r.ctx)}>
+                          {r.ts}{r.preset ? ` · ${r.preset}` : r.preset === '' ? ` · ${t('bc.defaultCfg')}` : ''}{ctxS ? ` · ${ctxS}` : ''}{i === 0 ? ` (${t('bc.runNewest')})` : ''}
+                        </option>
+                      );
+                    })}
                   </select>
                 );
               })}
@@ -645,9 +712,9 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
               <div className={`${CMP_GRID} px-1 text-[10px]`}>
                 <span className="text-muted-foreground">{g.label}</span>
                 <span className="truncate font-mono text-[9px] opacity-70"
-                      style={{ color: sideColor(A) }}>{g.aMeta}</span>
+                      style={{ color: sideColor(A) }} title={g.aTip}>{g.aMeta}</span>
                 <span className="truncate font-mono text-[9px] opacity-70"
-                      style={{ color: sideColor(B) }}>{g.bMeta}</span>
+                      style={{ color: sideColor(B) }} title={g.bTip}>{g.bMeta}</span>
               </div>
               <div className="flex flex-col">
                 {g.rows.map((r) => (
