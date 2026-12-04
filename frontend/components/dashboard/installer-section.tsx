@@ -18,6 +18,35 @@ export type VendorState = {
   active?: { vendor: string; stack?: string } | null;
 };
 
+// Per-vendor chip palette (user scheme, used EVERYWHERE these chips appear:
+// installer cards, media backend cards, ComfyUI stats, service cards):
+// Nvidia green, AMD red, Intel blue, CPU grey. Inactive chips stay in their
+// vendor colour but muted; the active one goes bright (fill + ring + bold).
+// Compatibility is carried by the mark (✓ yes, ◐ partial, ✗ none), not the
+// colour. Exported so the service card can share one source of truth.
+export const VENDOR_CHIP: Record<string, { label: string; on: string; off: string }> = {
+  nvidia: {
+    label: 'Nvidia',
+    on: 'border-emerald-400/70 bg-emerald-500/25 text-emerald-300 ring-1 ring-emerald-400/50 font-semibold',
+    off: 'border-emerald-500/25 bg-emerald-500/5 text-emerald-500/70',
+  },
+  amd: {
+    label: 'AMD',
+    on: 'border-red-400/70 bg-red-500/25 text-red-300 ring-1 ring-red-400/50 font-semibold',
+    off: 'border-red-500/25 bg-red-500/5 text-red-500/70',
+  },
+  intel: {
+    label: 'Intel',
+    on: 'border-blue-400/70 bg-blue-500/25 text-blue-300 ring-1 ring-blue-400/50 font-semibold',
+    off: 'border-blue-500/25 bg-blue-500/5 text-blue-500/70',
+  },
+  cpu: {
+    label: 'CPU',
+    on: 'border-zinc-300/70 bg-zinc-400/25 text-zinc-200 ring-1 ring-zinc-300/50 font-semibold',
+    off: 'border-zinc-500/25 bg-zinc-500/5 text-zinc-400/70',
+  },
+};
+
 // Basalt-style vendor chips for every installer card. Not installed: the
 // vendor support matrix straight from upstream docs (✓ supported, ◐ partial,
 // ✗ none). Installed: only the stack actually in use stays lit (ring +
@@ -26,30 +55,22 @@ export type VendorState = {
 // torch wheel tag, CMake flags, bundled runtime dirs, binary names.
 export function VendorChips({ gpus, active }: VendorState) {
   if (!gpus || !Object.keys(gpus).length) return null;
-  const order = [['nvidia', 'Nvidia'], ['amd', 'AMD'], ['intel', 'Intel'], ['cpu', 'CPU']] as const;
+  const order = ['nvidia', 'amd', 'intel', 'cpu'] as const;
   return (
     <div className="flex items-center gap-1.5 flex-wrap">
       {order
-        .filter(([k]) => gpus[k])
-        .map(([k, label]) => {
+        .filter((k) => gpus[k])
+        .map((k) => {
           const lvl = gpus[k];
           const isActive = active?.vendor === k;
           const dim = Boolean(active) && !isActive;
-          let cls =
-            lvl === 'yes'
-              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-              : lvl === 'partial'
-                ? 'border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400'
-                : 'border-border bg-muted text-muted-foreground';
-          if (isActive)
-            cls =
-              'border-emerald-500/70 bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 ring-1 ring-emerald-500/50 font-semibold';
+          const v = VENDOR_CHIP[k];
           return (
             <span
               key={k}
-              className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${cls} ${dim ? 'opacity-40' : ''}`}
+              className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${isActive ? v.on : v.off} ${dim ? 'opacity-40' : ''}`}
             >
-              {label} {isActive ? '✓' : lvl === 'yes' ? '✓' : lvl === 'partial' ? '◐' : '✗'}
+              {v.label} {lvl === 'yes' ? '✓' : lvl === 'partial' ? '◐' : '✗'}
             </span>
           );
         })}

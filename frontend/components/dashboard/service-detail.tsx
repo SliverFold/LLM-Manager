@@ -17,6 +17,7 @@ import { toast } from 'sonner';
 import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
 import { ServiceNamePicker } from '@/components/dashboard/service-picker';
+import { VENDOR_CHIP } from '@/components/dashboard/installer-section';
 import { HoverNote } from '@/components/dashboard/hover-note';
 
 // What a Strata container is doing before its API answers, in one line, from
@@ -1137,32 +1138,9 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     </div>
   ) : null;
 
-  // Service-card vendor chips (user palette): each vendor keeps its own
-  // colour, the active one goes bright (heavier fill + ring + light text),
-  // the inactive stay in-colour but muted. Order is fixed Nvidia/AMD/Intel/
-  // CPU, same as the backend installer cards' VendorChips.
-  const VENDOR_CHIP: Record<string, { label: string; on: string; off: string }> = {
-    nvidia: {
-      label: 'Nvidia',
-      on: 'border-emerald-400/70 bg-emerald-500/25 text-emerald-300 ring-1 ring-emerald-400/50 font-semibold',
-      off: 'border-emerald-500/25 bg-emerald-500/5 text-emerald-500/70',
-    },
-    amd: {
-      label: 'AMD',
-      on: 'border-red-400/70 bg-red-500/25 text-red-300 ring-1 ring-red-400/50 font-semibold',
-      off: 'border-red-500/25 bg-red-500/5 text-red-500/70',
-    },
-    intel: {
-      label: 'Intel',
-      on: 'border-blue-400/70 bg-blue-500/25 text-blue-300 ring-1 ring-blue-400/50 font-semibold',
-      off: 'border-blue-500/25 bg-blue-500/5 text-blue-500/70',
-    },
-    cpu: {
-      label: 'CPU',
-      on: 'border-zinc-300/70 bg-zinc-400/25 text-zinc-200 ring-1 ring-zinc-300/50 font-semibold',
-      off: 'border-zinc-500/25 bg-zinc-500/5 text-zinc-400/70',
-    },
-  };
+  // Vendor chips (VENDOR_CHIP palette shared with VendorChips: Nvidia green,
+  // AMD red, Intel blue, CPU grey — active vendor bright, rest muted). Order
+  // is fixed Nvidia/AMD/Intel/CPU, same as the backend installer cards.
   const perfSupported = perfLoaded && perfPresets.some((p) => p.id !== 'default');
   // Multi-select arm list under a collapsible 'Flags/Options' header: the
   // whole header row toggles (chevron is decorative), the collapsed state
