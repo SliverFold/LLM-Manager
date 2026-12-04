@@ -65,7 +65,9 @@ background services that keep the manager running) and finishes with a
 "ready" message. The manager starts automatically when your computer boots.
 
 **Requirements:** a Linux machine with systemd, Python 3.8+, Node.js 18+,
-git, and a GPU (NVIDIA with CUDA or AMD with ROCm). Nothing else — vLLM,
+git, and a GPU — AMD (ROCm) and NVIDIA (CUDA) are first-class, and Intel
+graphics are supported on selected backends (limited; see the Intel note under
+[Supported backends](#supported-backends)). Nothing else — vLLM,
 Hermes, and ComfyUI can all be installed from the UI itself (see below).
 
 ---
@@ -88,11 +90,12 @@ Under the slider sits a collapsible **Flags/Options** section: the backend's
 extra knobs (KV-cache quantization, CPU threads, experts-in-RAM, draft
 layers, …) with a **Default** toggle that clears them back to the backend's
 stock settings. Each backend card also shows its engine's
-**hardware badges** — NVIDIA, AMD, CPU — in the vendor's color, and the one
-your machine actually provides lights up in its bright variant; the card for a
-running service lights up the hardware *that service* runs on. Below the
+**hardware badges** — NVIDIA, AMD, Intel, CPU — in the vendor's color, and the
+one your machine actually provides lights up in its bright variant; the card
+for a running service lights up the hardware *that service* runs on. Below the
 badges sits a ready-to-paste snippet of the vendor-specific flags worth
-setting for your hardware (ROCm arch flags on AMD, CUDA knobs on NVIDIA).
+setting for your hardware (ROCm arch flags on AMD, CUDA knobs on NVIDIA,
+SYCL/Vulkan knobs on Intel).
 
 The **Generation Throughput** card (right of the service cards) meters every
 running backend that reports them — prefill and generation speed (tokens/sec),
@@ -125,9 +128,12 @@ The **Model chats** list in the sidebar opens a browser chat for each model
 that's running — no extra setup. Chats open in the **Hermes web UI**, signed
 in automatically with a one-use launch link, so every model chat is a real
 agent session: history, profiles, tools, and memory included. Each service
-card can also switch its chat to an experimental **chat harness** —
-OpenCode, OpenClaw, or OpenHands — which opens that harness's own web UI
-attached to the service instead.
+card can also switch its chat to a different **chat harness** — **OpenCode**,
+**OpenClaw**, or **OpenHands** (experimental) — each installable with one
+click from the Installers section, pre-wired to the same OpenViking long-term
+memory, and opening that harness's own web UI attached to the service
+instead. Running media engines with a web interface (KoboldCpp, ComfyUI,
+Radiance, Paiton, …) appear in the same sidebar list and open their own UIs.
 
 ### Add a new model
 
@@ -315,9 +321,17 @@ touched.
 Anything with a start/stop script and a port works — the backends above get
 extra integration (model scanning, chat, etc.).
 
+> **Intel GPUs: supported, but limited.** The manager detects Intel graphics
+> and lights up the Intel badge on every card, and selected backends use them:
+> llama.cpp (SYCL/Vulkan), LM Studio, Strata (SYCL image), and media backends
+> such as SGLang, InvokeAI, llamafile and Fugue. Ollama's Intel path runs on
+> community builds. The AMD (ROCm) and NVIDIA (CUDA) paths stay first-class —
+> installer wheels, per-vendor perf presets, and metrics are built for them —
+> and Radiance and Paiton are AMD-only while TensorRT-LLM is NVIDIA-only.
+
 > **Note:** the in-UI **Installers** section covers vLLM (plus the optional
 > Paiton plugin), Paiton release models, Radiance, Hermes, Hermes VCC,
-> ComfyUI, OpenViking, LM Studio + Beledarian Suite, GuideLLM, llama.cpp,
+> ComfyUI, OpenViking, LM Studio + Beledarian Suite, Speed (GuideLLM), llama.cpp,
 > Ollama, and the model tools (Codex CLI, Aider, Qwen tools).
 
 ---
@@ -491,7 +505,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
-- 0.5.289–0.5.347 (2026-12-04): **Backend depth** — service cards gain a collapsible **Flags/Options** section per backend (KV quant, CPU threads, experts-in-RAM, draft layers, …) with a **Default** toggle that clears them, colored **hardware badges** (NVIDIA/AMD/CPU — the vendor your machine has lights up bright, and running services light up the hardware they actually run on) plus a copy-paste snippet of vendor-recommended flags; llama.cpp/Ollama cards get a **Download a GGUF model** dropdown backed by a curated Qwen4 35B-A3B (and more) list into a shared `~/models/gguf` folder used by both GGUF loaders, with a **Stop** button that cancels any running install/update/download (live log dialog shows the running job); the **Generation Throughput** card now meters every backend that can report it — llama.cpp via Prometheus `--metrics` (cache-hit %, token counters, queue gauges) and the same for Ollama, Strata, Paiton, Radiance — showing prefill/generation tok/s, TTFT, cache hit, and token totals; GuideLLM's installer card is now **Speed**; the frontend installer picker groups **Hermes VCC** under Hermes and marks agent chats (Chat/Agent); the Chat selector's up/down position now persists, and **Logs**, **Benchmark**, and the context readout moved up next to it.
+- 0.5.289–0.5.347 (2026-12-04): **Backend depth** — service cards gain a collapsible **Flags/Options** section per backend (KV quant, CPU threads, experts-in-RAM, draft layers, …) with a **Default** toggle that clears them, colored **hardware badges** (NVIDIA/AMD/Intel/CPU — the vendor your machine has lights up bright, and running services light up the hardware they actually run on) plus a copy-paste snippet of vendor-recommended flags; llama.cpp/Ollama cards get a **Download a GGUF model** dropdown backed by a curated Qwen4 35B-A3B (and more) list into a shared `~/models/gguf` folder used by both GGUF loaders, with a **Stop** button that cancels any running install/update/download (live log dialog shows the running job); the **Generation Throughput** card now meters every backend that can report it — llama.cpp via Prometheus `--metrics` (cache-hit %, token counters, queue gauges) and the same for Strata, Paiton, Radiance — showing prefill/generation tok/s, TTFT, cache hit, and token totals (Ollama has no metrics surface upstream, so its card shows models + VRAM only); GuideLLM's installer card is now **Speed**; the frontend installer picker groups **Hermes VCC** under Hermes and marks agent chats (Chat/Agent); the Chat selector's up/down position now persists, and **Logs**, **Benchmark**, and the context readout moved up next to it.
 - 0.5.287–0.5.288 (2026-12-01): **Ollama + llama.cpp installers** — two new installer cards so every first-party backend now installs from the UI: llama.cpp builds from source for your GPU vendor (ROCm on AMD with the detected `gfx*` archs, CUDA on NVIDIA, CPU otherwise; with two cards the default layer split pipelines the model across both GPUs — pipeline parallelism), and Ollama takes the official release that bundles both the ROCm and CUDA runtimes. Both get Install / Update / Uninstall, filesystem-only detection, and symlinks into `~/.local/bin` so the service cards find the binaries; the llama.cpp/Ollama cards sit in the left column and the Benchmarks (GuideLLM) card moved to the right.
 - 0.5.280 (2026-12-01): **Benchmarks land** — service cards gain a **Benchmark** button (GuideLLM load test against the live service): Quick/Full suites, plain-language results (tokens/sec, time to first token, per-user speed at each concurrency, saturation point), live log dialog you can close and reopen mid-run, **Recent runs** history, and a **GuideLLM** installer card. Dialog is wider, and the Start button disables only while a job is actually in flight.
 - 0.5.278 (2026-12-01): **OpenViking installer goes per-profile** — the card installs the server + embedding service + Hermes memory plugin into any profile and wires that profile's memory provider; System data in the Model Map uses stale-while-revalidate so it never shows a stale "Scanning" state.

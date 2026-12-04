@@ -60,7 +60,7 @@ cd LLM-Manager
 
 就这样。`setup.sh` 会安装好一切（Python 环境、前端、以及让管理器持续运行的后台服务），完成后显示 "ready"。管理器会在电脑开机时自动启动。
 
-**要求：** 带 systemd 的 Linux 系统、Python 3.8+、Node.js 18+、git，以及一块 GPU（NVIDIA 配 CUDA 或 AMD 配 ROCm）。不需要其他任何东西 —— vLLM、Hermes、ComfyUI 都可以从界面里直接安装（见下文）。
+**要求：** 带 systemd 的 Linux 系统、Python 3.8+、Node.js 18+、git，以及一块 GPU —— AMD（ROCm）与 NVIDIA（CUDA）为一线支持，Intel 显卡在部分后端上受支持（有限，见[支持的后端](#支持的后端)下的 Intel 说明）。不需要其他任何东西 —— vLLM、Hermes、ComfyUI 都可以从界面里直接安装（见下文）。
 
 ---
 
@@ -72,13 +72,13 @@ cd LLM-Manager
 
 每张卡片还有一个 **% of total VRAM to use for Model + Context** 滑块（0–100%，上限 97%），用于设置模型可以使用的 GPU 显存比例，以及（取决于后端）KV 缓存和上下文长度控制（KV 缓存量化、最大上下文长度）。
 
-滑块下方是可折叠的 **Flags/Options（参数/选项）** 区域：各后端的额外参数（KV 缓存量化、CPU 线程、experts-in-RAM、draft layers 等），带一个 **Default（默认）** 开关一键恢复默认值。卡片上还显示该引擎的 **硬件徽章**（NVIDIA / AMD / CPU，各自厂商配色；你的机器实际具备的厂商会以高亮色点亮，运行中的服务会点亮它实际运行的硬件），下方附有针对你的硬件的厂商专属参数片段，可直接复制粘贴。
+滑块下方是可折叠的 **Flags/Options（参数/选项）** 区域：各后端的额外参数（KV 缓存量化、CPU 线程、experts-in-RAM、draft layers 等），带一个 **Default（默认）** 开关一键恢复默认值。卡片上还显示该引擎的 **硬件徽章**（NVIDIA / AMD / Intel / CPU，各自厂商配色；你的机器实际具备的厂商会以高亮色点亮，运行中的服务会点亮它实际运行的硬件），下方附有针对你的硬件的厂商专属参数片段（AMD 用 ROCm 架构参数、NVIDIA 用 CUDA 参数、Intel 用 SYCL/Vulkan 参数），可直接复制粘贴。
 
 **Generation Throughput（生成吞吐量）** 卡片会计量所有能上报指标的后端 —— 预填充/生成速度（tokens/sec）、首 token 时间（TTFT）、缓存命中率、token 总量，并有实时曲线图；同时计量功耗：服务所用 GPU 的实时瓦数（最多 4 卡求和）、本次会话的瓦时，以及（输入一次电费单价后）会话的实时电费。
 
 ### 和你的模型聊天
 
-侧边栏的 **模型聊天（Model chats）** 列表可以为每个正在运行的模型打开聊天 —— 无需额外配置。聊天会在 **Hermes 网页界面** 中打开，并通过一次性登录链接自动登录，因此每次模型聊天都是真正的 agent 会话：历史、profile、工具和记忆一应俱全。每张服务卡片还可以把聊天切换到实验性的 **聊天框架（chat harness）** —— OpenCode、OpenClaw 或 OpenHands —— 届时会打开该框架自己的、挂接到该服务的 Web UI。
+侧边栏的 **模型聊天（Model chats）** 列表可以为每个正在运行的模型打开聊天 —— 无需额外配置。聊天会在 **Hermes 网页界面** 中打开，并通过一次性登录链接自动登录，因此每次模型聊天都是真正的 agent 会话：历史、profile、工具和记忆一应俱全。每张服务卡片还可以把聊天切换到其他 **聊天框架（chat harness）** —— **OpenCode**、**OpenClaw** 或 **OpenHands**（实验性）—— 都可以在安装器区一键安装，预先接入同一套 OpenViking 长期记忆，并打开该框架自己的、挂接到该服务的 Web UI。带网页界面的运行中媒体引擎（KoboldCpp、ComfyUI、Radiance、Paiton 等）也会出现在同一个侧边栏列表里，点击即打开各自的界面。
 
 ### 添加新模型
 
@@ -139,6 +139,8 @@ cd LLM-Manager
 | **llama.cpp** | 轻量级 CPU/GPU LLM 推理 |
 
 任何有启动/停止脚本和端口的服务都可以管理 —— 上面列出的后端有额外的集成（模型扫描、聊天等）。
+
+> **Intel 显卡：受支持，但有限。** 管理器会检测 Intel 显卡，并在每张卡片上点亮 Intel 徽章；部分后端可使用它：llama.cpp（SYCL/Vulkan）、LM Studio、Strata（SYCL 镜像），以及 SGLang、InvokeAI、llamafile、Fugue 等媒体后端。Ollama 的 Intel 路径依赖社区构建。AMD（ROCm）与 NVIDIA（CUDA）路径仍是一线支持 —— 安装 wheel、按厂商划分的性能预设和指标都围绕它们构建 —— 而 Radiance、Paiton 仅限 AMD，TensorRT-LLM 仅限 NVIDIA。
 
 > **注意：** 界面里的 **安装器** 覆盖 vLLM（含可选 Paiton 插件）、Paiton 发布模型、Radiance、Hermes、Hermes VCC、ComfyUI、OpenViking、LM Studio + Beledarian Suite、Speed（GuideLLM）、llama.cpp、Ollama，以及模型工具（Codex CLI、Aider、Qwen 工具）。
 
@@ -268,7 +270,7 @@ MIT —— 见 [LICENSE](LICENSE)。
 
 ## 更新日志
 
-- 0.5.289–0.5.347 (2026-12-04)：**后端深度** —— 服务卡片新增可折叠的 **Flags/Options（参数/选项）**（带 **Default** 一键复位）、厂商配色的 **硬件徽章**（本机的厂商高亮；运行中的服务点亮其实际硬件）与厂商专属参数片段；llama.cpp/Ollama 卡片新增共享的 **下载 GGUF 模型** 下拉菜单（精选 Qwen4 35B-A3B 等多种量化，下载进共享的 `~/models/gguf`），并新增 **停止（Stop）** 按钮可中途取消安装/更新/下载；**Generation Throughput** 现在计量所有能上报指标的后端（llama.cpp 经 Prometheus `--metrics`：缓存命中率、token 计数、队列指标；Ollama、Strata、Paiton、Radiance 同样支持）；GuideLLM 安装卡片更名为 **Speed**；前端安装器选择器把 **Hermes VCC** 缩进归到 Hermes 之下并标注 (Chat/Agent)；Chat 选择器的上下位置现在会保存，**Logs**、**Benchmark** 与上下文读数移到了它旁边。
+- 0.5.289–0.5.347 (2026-12-04)：**后端深度** —— 服务卡片新增可折叠的 **Flags/Options（参数/选项）**（带 **Default** 一键复位）、厂商配色的 **硬件徽章**（本机的厂商高亮；运行中的服务点亮其实际硬件）与厂商专属参数片段；llama.cpp/Ollama 卡片新增共享的 **下载 GGUF 模型** 下拉菜单（精选 Qwen4 35B-A3B 等多种量化，下载进共享的 `~/models/gguf`），并新增 **停止（Stop）** 按钮可中途取消安装/更新/下载；**Generation Throughput** 现在计量所有能上报指标的后端（llama.cpp 经 Prometheus `--metrics`：缓存命中率、token 计数、队列指标；Strata、Paiton、Radiance 同样支持；Ollama 上游没有指标接口，其卡片只显示模型 + 显存）；GuideLLM 安装卡片更名为 **Speed**；前端安装器选择器把 **Hermes VCC** 缩进归到 Hermes 之下并标注 (Chat/Agent)；Chat 选择器的上下位置现在会保存，**Logs**、**Benchmark** 与上下文读数移到了它旁边。
 - 0.5.287–0.5.288 (2026-12-01)：**Ollama + llama.cpp 安装器** —— 所有第一方后端现在都可以在 UI 中安装；llama.cpp 按 GPU 厂商从源码构建，双卡默认按层切分管线并行；两者均支持 Install / Update / Uninstall，并符号链接到 `~/.local/bin`。
 - 0.5.4 (2026-11-29)：每服务 VRAM 利用率滑块（0–100%，上限 97%）+ `POST /api/service/{key}/vram` 端点；服务卡片现在显示模型名称；Paiton Qwen3.8 27B 从 "big brain" 更名为 "3-bit W3A4"。
 - 0.5.3 (2026-11-27)：所有后端的启动卡片上增加 KV 缓存 + 上下文长度控制；Paiton 卡片下载按钮（拉取镜像 + 下载权重，不启动容器）+ 模型下拉菜单显示量化位数/大小；Qwen3.8 27B MXFP4 权重选项；安装器按钮布局标准化；vLLM + LM Studio 目录新增 GPT-OSS 20B；端口限定 `process_pattern` 提示。
