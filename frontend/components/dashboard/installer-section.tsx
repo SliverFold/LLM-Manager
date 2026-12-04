@@ -248,6 +248,14 @@ interface ModelPickerEntry {
   note?: string;
   downloaded?: boolean;
   pct?: number;
+  // Section label rendered above this row inside the dropdown (e.g.
+  // 'Benchmarks' before the benchmark installers). Non-clickable.
+  header?: string;
+  // Small muted annotation after the name ('(Chat/Agent)', a one-line what-
+  // it-is for entries whose name alone doesn't say, e.g. OpenViking).
+  desc?: string;
+  // Sub-tool rows (Hermes VCC under Hermes) sit indented under their parent.
+  indent?: boolean;
   // "Installed" chip for the three installer group pickers (Backend /
   // Frontend / System): the label arrives already translated, and the field is
   // simply absent when the thing isn't on the machine. It answers "have I
@@ -332,7 +340,7 @@ function ModelPicker({ entries, value, onChange, width = 'w-[420px] max-w-full',
   const filtered = entries.filter((m) => {
     const q = query.trim().toLowerCase();
     const chipOk = !chips || chip === 'all' || (chips.find((c) => c.key === chip)?.match(m) ?? true);
-    return chipOk && (!q || m.name.toLowerCase().includes(q) || (m.family || '').toLowerCase().includes(q));
+    return chipOk && (!q || m.name.toLowerCase().includes(q) || (m.family || '').toLowerCase().includes(q) || (m.header || '').toLowerCase().includes(q));
   });
   const groups: { family: string; models: ModelPickerEntry[] }[] = [];
   for (const m of filtered) {
@@ -383,11 +391,13 @@ function ModelPicker({ entries, value, onChange, width = 'w-[420px] max-w-full',
               <div key={g.family}>
                 {showFamilyHeader && <div className="bg-muted/40 px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{g.family}</div>}
                 {g.models.map((m) => (
-                  <button key={m.key} type="button"
-                    title={m.note ? `${m.name} — ${m.note}` : undefined}
-                    onClick={() => { onChange(m.key); setOpen(false); }}
-                    className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition-colors hover:bg-accent ${value === m.key ? 'bg-accent/70' : ''}`}>
-                    <span className="flex-1 truncate">{m.name}</span>
+                  <div key={m.key}>
+                    {m.header && <div className="bg-muted/40 px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{m.header}</div>}
+                    <button type="button"
+                      title={m.note ? `${m.name} — ${m.note}` : undefined}
+                      onClick={() => { onChange(m.key); setOpen(false); }}
+                      className={`flex w-full items-center gap-2 py-1.5 pr-3 text-left text-sm transition-colors hover:bg-accent ${m.indent ? 'pl-7' : 'pl-3'} ${value === m.key ? 'bg-accent/70' : ''}`}>
+                      <span className="flex-1 truncate">{m.name}{m.desc && <span className="ml-1.5 text-[11px] text-muted-foreground">{m.desc}</span>}</span>
                     {m.tag && (
                       <span className={`shrink-0 rounded border px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide ${USE_STYLES[useOf(m.tag)] || USE_STYLES.llm}`}>
                         {t('use.' + useOf(m.tag))}
@@ -400,7 +410,8 @@ function ModelPicker({ entries, value, onChange, width = 'w-[420px] max-w-full',
                       </span>
                     )}
                     {m.downloaded && <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />}
-                  </button>
+                    </button>
+                  </div>
                 ))}
               </div>
             ))}
@@ -4237,13 +4248,13 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           <div className="min-w-0 flex-1">
             <ModelPicker
               entries={[
-                { key: 'hermes', name: 'Hermes Agent + Web UI', ...inst(status?.hermes?.installed, status?.hermes?.version) },
-                { key: 'opencode', name: 'OpenCode', ...inst(status?.opencode?.installed, status?.opencode?.version) },
-                { key: 'openclaw', name: 'OpenClaw', ...inst(status?.openclaw?.installed, status?.openclaw?.version) },
-                { key: 'openhands', name: 'OpenHands Agent Canvas', ...inst(status?.openhands?.installed, status?.openhands?.version) },
-                { key: 'openviking', name: 'OpenViking', ...inst(status?.openviking?.installed, status?.openviking?.server_version) },
-                { key: 'vcc', name: 'Hermes VCC', ...inst(status?.vcc?.installed, status?.vcc?.version) },
-                { key: 'guidellm', name: 'Benchmarks (GuideLLM)', ...inst(status?.guidellm?.installed, status?.guidellm?.version) },
+                { key: 'hermes', name: 'Hermes Agent + Web UI', desc: t('inst.chatAgentNote'), ...inst(status?.hermes?.installed, status?.hermes?.version) },
+                { key: 'vcc', name: 'Hermes VCC', indent: true, ...inst(status?.vcc?.installed, status?.vcc?.version) },
+                { key: 'openviking', name: 'OpenViking', desc: t('inst.ovPickerDesc'), ...inst(status?.openviking?.installed, status?.openviking?.server_version) },
+                { key: 'opencode', name: 'OpenCode', desc: t('inst.chatAgentNote'), ...inst(status?.opencode?.installed, status?.opencode?.version) },
+                { key: 'openclaw', name: 'OpenClaw', desc: t('inst.chatAgentNote'), ...inst(status?.openclaw?.installed, status?.openclaw?.version) },
+                { key: 'openhands', name: 'OpenHands Agent Canvas', desc: t('inst.chatAgentNote'), ...inst(status?.openhands?.installed, status?.openhands?.version) },
+                { key: 'guidellm', name: 'Benchmarks (GuideLLM)', header: t('inst.benchGroup'), ...inst(status?.guidellm?.installed, status?.guidellm?.version) },
                 { key: 'intel', name: 'Brains & Tools (lm-eval)', ...inst(status?.intel?.installed, status?.intel?.version) },
               ]}
               value={openKeyFor(FRONTEND_KEYS)}

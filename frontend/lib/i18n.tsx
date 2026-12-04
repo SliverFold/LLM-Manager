@@ -19,6 +19,9 @@ export const LANGS: { code: Lang; label: string }[] = [
 // English is the base language — every other dictionary only lists the
 // keys that differ (t() falls back to English, then to the key itself).
 const en: Record<string, string> = {
+  'inst.chatAgentNote': '(Chat/Agent)',
+  'inst.ovPickerDesc': 'Viking Longterm Memory',
+  'inst.benchGroup': 'Benchmarks',
   'app.titleBottom': 'Manager',
   'sidebar.modelChats': 'Model chats',
   'sidebar.chatUp': "Move up",
@@ -561,7 +564,7 @@ const en: Record<string, string> = {
   'inst.installedDate': 'Installed:',
   'inst.website': 'Website',
   'inst.ovTitle': 'OpenViking — Hermes memory',
-  'inst.ovDesc': 'Long-term memory for Hermes: OpenViking server, CPU embeddings (bge-small), and the Hermes memory plugin — auto-capture, recall and search.',
+  'inst.ovDesc': 'Long-term memory for all supported Frontend Agent Chats: OpenViking server, CPU embeddings (bge-small), and the Hermes memory plugin — auto-capture, recall and search. Hermes wires it per profile; OpenCode, OpenClaw and OpenHands connect through the MCP bridge automatically at install.',
   'inst.ovServer': 'server',
   'inst.backendTitle': 'Backend Installers',
   'inst.frontendTitle': 'Frontend Installers',
@@ -785,6 +788,9 @@ const en: Record<string, string> = {
 };
 
 const zh: Record<string, string> = {
+  'inst.chatAgentNote': '(Chat/Agent)',
+  'inst.ovPickerDesc': 'Viking 长期记忆',
+  'inst.benchGroup': '基准测试',
   'app.titleBottom': '管理器',
   'sidebar.hermesTitle': '在新标签页中打开 Hermes webapp',
   'sidebar.modelChats': '模型聊天',
@@ -1267,7 +1273,7 @@ const zh: Record<string, string> = {
   'inst.intelUninstallConfirm': '删除 ~/.eval-venv（智力基准引擎）？已保存的基准报告将保留。',
   'inst.glUninstallConfirm': '卸载 GuideLLM？这将移除基准测试 venv。~/logs/benchmarks 中保存的结果会保留。',
   'inst.ovTitle': 'OpenViking — Hermes 记忆',
-  'inst.ovDesc': 'Hermes 的长期记忆：OpenViking 服务器、CPU 嵌入（bge-small）、Hermes 记忆插件 — 自动捕获、回忆和搜索。',
+  'inst.ovDesc': '所有受支持的前端智能体聊天的长期记忆：OpenViking 服务器、CPU 嵌入（bge-small）、Hermes 记忆插件 — 自动捕获、回忆和搜索。Hermes 按配置文件接入；OpenCode、OpenClaw 和 OpenHands 在安装时通过 MCP 桥接自动连接。',
   'inst.ovServer': '服务器',
   'inst.backendTitle': '后端安装器',
   'inst.frontendTitle': '前端安装器',
@@ -1548,6 +1554,9 @@ const zh: Record<string, string> = {
 };
 
 const fr: Record<string, string> = {
+  'inst.chatAgentNote': '(Chat/Agent)',
+  'inst.ovPickerDesc': 'Mémoire à long terme Viking',
+  'inst.benchGroup': 'Benchmarks',
   'app.titleBottom': 'Gestionnaire',
   'sidebar.hermesTitle': "Ouvrir le webapp Hermes dans un nouvel onglet",
   'sidebar.modelChats': 'Chats modèles',
@@ -2001,7 +2010,7 @@ const fr: Record<string, string> = {
   'inst.intelUninstallConfirm': 'Supprimer ~/.eval-venv (moteur de benchmarks d’intelligence) ? Les rapports enregistrés sont conservés.',
   'inst.glUninstallConfirm': 'Désinstaller GuideLLM ? Cela retire le venv de benchmark. Les résultats sauvegardés dans ~/logs/benchmarks sont conservés.',
   'inst.ovTitle': 'OpenViking — mémoire Hermes',
-  'inst.ovDesc': 'Mémoire long terme pour Hermes : serveur OpenViking, embeddings CPU (bge-small) et le plugin mémoire Hermes — capture, rappel et recherche automatiques.',
+  'inst.ovDesc': 'Mémoire long terme pour tous les chats d\'agents frontend pris en charge : serveur OpenViking, embeddings CPU (bge-small) et plugin mémoire Hermes — capture, rappel et recherche automatiques. Hermes le branche par profil ; OpenCode, OpenClaw et OpenHands s\'y connectent automatiquement via le pont MCP à l\'installation.',
   'inst.ovServer': 'serveur',
   'inst.backendTitle': 'Installeurs back-end',
   'inst.frontendTitle': 'Installeurs front-end',
@@ -2311,6 +2320,9 @@ const fr: Record<string, string> = {
 };
 
 const es: Record<string, string> = {
+  'inst.chatAgentNote': '(Chat/Agent)',
+  'inst.ovPickerDesc': 'Memoria a largo plazo Viking',
+  'inst.benchGroup': 'Benchmarks',
   'app.titleBottom': 'Gestor',
   'sidebar.hermesTitle': 'Abrir el webapp de Hermes en una nueva pestaña',
   'sidebar.modelChats': 'Chats de modelos',
@@ -2764,7 +2776,7 @@ const es: Record<string, string> = {
   'inst.intelUninstallConfirm': '¿Eliminar ~/.eval-venv (motor de benchmarks de inteligencia)? Los informes guardados se conservan.',
   'inst.glUninstallConfirm': '¿Desinstalar GuideLLM? Esto elimina el venv de benchmarks. Los resultados guardados en ~/logs/benchmarks se conservan.',
   'inst.ovTitle': 'OpenViking — memoria de Hermes',
-  'inst.ovDesc': 'Memoria a largo plazo para Hermes: servidor OpenViking, embeddings por CPU (bge-small) y el plugin de memoria de Hermes — captura, recuerdo y búsqueda automáticos.',
+  'inst.ovDesc': 'Memoria a largo plazo para todos los chats de agentes frontend compatibles: servidor OpenViking, embeddings por CPU (bge-small) y el plugin de memoria de Hermes — captura, recuerdo y búsqueda automáticos. Hermes lo conecta por perfil; OpenCode, OpenClaw y OpenHands se conectan automáticamente mediante el puente MCP al instalarlos.',
   'inst.ovServer': 'servidor',
   'inst.backendTitle': 'Instaladores back-end',
   'inst.frontendTitle': 'Instaladores front-end',
@@ -3073,6 +3085,9 @@ const es: Record<string, string> = {
 };
 
 const de: Record<string, string> = {
+  'inst.chatAgentNote': '(Chat/Agent)',
+  'inst.ovPickerDesc': 'Viking-Langzeitgedächtnis',
+  'inst.benchGroup': 'Benchmarks',
   'app.titleBottom': 'Manager',
   'sidebar.hermesTitle': 'Hermes-Webapp in neuem Tab öffnen',
   'sidebar.modelChats': 'Modell-Chat',
@@ -3526,7 +3541,7 @@ const de: Record<string, string> = {
   'inst.intelUninstallConfirm': '~/.eval-venv (Intelligenz-Benchmark-Engine) entfernen? Gespeicherte Benchmark-Berichte bleiben erhalten.',
   'inst.glUninstallConfirm': 'GuideLLM deinstallieren? Das entfernt das Benchmark-venv. Gespeicherte Ergebnisse in ~/logs/benchmarks bleiben erhalten.',
   'inst.ovTitle': 'OpenViking — Hermes-Gedächtnis',
-  'inst.ovDesc': 'Langzeitgedächtnis für Hermes: OpenViking-Server, CPU-Embeddings (bge-small) und das Hermes-Memory-Plugin — automatische Erfassung, Abruf und Suche.',
+  'inst.ovDesc': 'Langzeitgedächtnis für alle unterstützten Frontend-Agent-Chats: OpenViking-Server, CPU-Embeddings (bge-small) und das Hermes-Memory-Plugin — automatische Erfassung, Abruf und Suche. Hermes verbindet es pro Profil; OpenCode, OpenClaw und OpenHands koppeln sich bei der Installation automatisch über die MCP-Brücke.',
   'inst.ovServer': 'Server',
   'inst.backendTitle': 'Backend-Installer',
   'inst.frontendTitle': 'Frontend-Installer',
@@ -3835,6 +3850,9 @@ const de: Record<string, string> = {
 };
 
 const pt: Record<string, string> = {
+  'inst.chatAgentNote': '(Chat/Agent)',
+  'inst.ovPickerDesc': 'Memória de longo prazo Viking',
+  'inst.benchGroup': 'Benchmarks',
   'app.titleBottom': 'Gerenciador',
   'sidebar.hermesTitle': 'Abrir o webapp do Hermes em nova aba',
   'sidebar.modelChats': 'Chats de modelos',
@@ -4288,7 +4306,7 @@ const pt: Record<string, string> = {
   'inst.intelUninstallConfirm': 'Remover ~/.eval-venv (mecanismo de benchmarks de inteligência)? Os relatórios salvos são mantidos.',
   'inst.glUninstallConfirm': 'Desinstalar o GuideLLM? Isso remove o venv de benchmark. Os resultados salvos em ~/logs/benchmarks são mantidos.',
   'inst.ovTitle': 'OpenViking — memória do Hermes',
-  'inst.ovDesc': 'Memória de longo prazo para o Hermes: servidor OpenViking, embeddings por CPU (bge-small) e o plugin de memória do Hermes — captura, recordação e busca automáticas.',
+  'inst.ovDesc': 'Memória de longo prazo para todos os chats de agentes frontend compatíveis: servidor OpenViking, embeddings por CPU (bge-small) e o plugin de memória do Hermes — captura, recordação e busca automáticas. O Hermes conecta-o por perfil; OpenCode, OpenClaw e OpenHands ligam-se automaticamente via ponte MCP na instalação.',
   'inst.ovServer': 'servidor',
   'inst.backendTitle': 'Instaladores back-end',
   'inst.frontendTitle': 'Instaladores front-end',
@@ -4597,6 +4615,9 @@ const pt: Record<string, string> = {
 };
 
 const ja: Record<string, string> = {
+  'inst.chatAgentNote': '(Chat/Agent)',
+  'inst.ovPickerDesc': 'Viking 長期メモリ',
+  'inst.benchGroup': 'ベンチマーク',
   'app.titleBottom': 'マネージャー',
   'sidebar.hermesTitle': '新しいタブで Hermes Webapp を開く',
   'sidebar.modelChats': 'モデルチャット',
@@ -5086,7 +5107,7 @@ const ja: Record<string, string> = {
   'inst.intelUninstallConfirm': '~/.eval-venv（知能ベンチマークエンジン）を削除しますか？保存済みレポートは残ります。',
   'inst.glUninstallConfirm': 'GuideLLM をアンインストールしますか？ベンチマーク用 venv が削除されます。~/logs/benchmarks に保存された結果は保持されます。',
   'inst.ovTitle': 'OpenViking — Hermes メモリ',
-  'inst.ovDesc': 'Hermes の長期メモリ：OpenViking サーバー、CPU 埋め込み（bge-small）、Hermes メモリプラグイン — 自動キャプチャ、想起、検索。',
+  'inst.ovDesc': '対応しているすべてのフロントエンド・エージェントチャット向けの長期メモリ：OpenViking サーバー、CPU 埋め込み（bge-small）、Hermes メモリプラグイン — 自動キャプチャ、想起、検索。Hermes はプロファイルごとに接続し、OpenCode、OpenClaw、OpenHands はインストール時に MCP ブリッジ経由で自動的に接続されます。',
   'inst.ovServer': 'サーバー',
   'inst.backendTitle': 'バックエンド インストーラー',
   'inst.frontendTitle': 'フロントエンド インストーラー',
@@ -5359,6 +5380,9 @@ const ja: Record<string, string> = {
 };
 
 const ko: Record<string, string> = {
+  'inst.chatAgentNote': '(Chat/Agent)',
+  'inst.ovPickerDesc': 'Viking 장기 메모리',
+  'inst.benchGroup': '벤치마크',
   'app.titleBottom': '매니저',
   'sidebar.hermesTitle': '새 탭에서 Hermes 웹앱 열기',
   'sidebar.modelChats': '모델 채팅',
@@ -5848,7 +5872,7 @@ const ko: Record<string, string> = {
   'inst.intelUninstallConfirm': '~/.eval-venv(지능 벤치마크 엔진)를 제거할까요? 저장된 보고서는 유지됩니다.',
   'inst.glUninstallConfirm': 'GuideLLM을 제거할까요? 벤치마크 venv가 삭제됩니다. ~/logs/benchmarks의 저장된 결과는 유지됩니다.',
   'inst.ovTitle': 'OpenViking — Hermes 메모리',
-  'inst.ovDesc': 'Hermes를 위한 장기 메모리: OpenViking 서버, CPU 임베딩(bge-small), Hermes 메모리 플러그인 — 자동 캡처, 회상, 검색.',
+  'inst.ovDesc': '지원되는 모든 프런트엔드 에이전트 채팅을 위한 장기 메모리: OpenViking 서버, CPU 임베딩(bge-small), Hermes 메모리 플러그인 — 자동 캡처, 회상, 검색. Hermes는 프로필별로 연결하며, OpenCode, OpenClaw, OpenHands는 설치 시 MCP 브리지를 통해 자동으로 연결됩니다.',
   'inst.ovServer': '서버',
   'inst.backendTitle': '백엔드 설치기',
   'inst.frontendTitle': '프런트엔드 설치기',
@@ -6121,6 +6145,9 @@ const ko: Record<string, string> = {
 };
 
 const ru: Record<string, string> = {
+  'inst.chatAgentNote': '(Chat/Agent)',
+  'inst.ovPickerDesc': 'Долгосрочная память Viking',
+  'inst.benchGroup': 'Бенчмарки',
   'app.titleBottom': 'Менеджер',
   'sidebar.hermesTitle': 'Открыть веб-приложение Hermes в новой вкладке',
   'sidebar.modelChats': 'Чаты моделей',
@@ -6610,7 +6637,7 @@ const ru: Record<string, string> = {
   'inst.intelUninstallConfirm': 'Удалить ~/.eval-venv (движок интеллектуальных бенчмарков)? Сохранённые отчёты останутся.',
   'inst.glUninstallConfirm': 'Удалить GuideLLM? Это удалит venv бенчмарков. Сохранённые результаты в ~/logs/benchmarks останутся.',
   'inst.ovTitle': 'OpenViking — память Hermes',
-  'inst.ovDesc': 'Долговременная память для Hermes: сервер OpenViking, CPU-эмбеддинги (bge-small) и плагин памяти Hermes — автоматический захват, припоминание и поиск.',
+  'inst.ovDesc': 'Долговременная память для всех поддерживаемых чатов агентов: сервер OpenViking, CPU-эмбеддинги (bge-small) и плагин памяти Hermes — автоматическое сохранение, припоминание и поиск. Hermes подключается для каждого профиля; OpenCode, OpenClaw и OpenHands подключаются автоматически через MCP-мост при установке.',
   'inst.ovServer': 'сервер',
   'inst.backendTitle': 'Установщики back-end',
   'inst.frontendTitle': 'Установщики front-end',
