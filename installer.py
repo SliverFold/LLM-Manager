@@ -2953,7 +2953,7 @@ COMFY_MODELS = {
     'minimax-h3-fl2va-w6a8': {
         'name': 'MiniMax H3 FL2VA W6A8 (T2V/I2V, quant)', 'family': 'MiniMax H3', 'kind': 'video',
         'size': '16.0 GB',
-        'note': 'smallest INT8 path for the 32 GB cards',
+        'note': 'smallest INT8 path — lowest-VRAM H3 option',
         'files': [
             ['Comfy-Org/MiniMax-H3', 'diffusion_models/minimax_h3_fl2va_pruned_w6a8.safetensors', 'diffusion_models/minimax_h3_fl2va_pruned_w6a8.safetensors'],
         ],
@@ -2977,7 +2977,7 @@ COMFY_MODELS = {
     'minimax-h3-ref2va-w6a8': {
         'name': 'MiniMax H3 REF2VA W6A8 (R2V, quant)', 'family': 'MiniMax H3', 'kind': 'video',
         'size': '16.0 GB',
-        'note': 'smallest INT8 path for the 32 GB cards',
+        'note': 'smallest INT8 path — lowest-VRAM H3 option',
         'files': [
             ['Comfy-Org/MiniMax-H3', 'diffusion_models/minimax_h3_ref2va_pruned_w6a8.safetensors', 'diffusion_models/minimax_h3_ref2va_pruned_w6a8.safetensors'],
         ],
@@ -3129,17 +3129,14 @@ MEDIA_BACKENDS = {
         'name': 'MusicGPT', 'kind': 'audio',
         'url': 'https://github.com/gabotechs/MusicGPT',
         'dir': '~/musicgpt', 'port': 8642, 'ui': True,
-        'note': 'Rust MusicGen chat UI — no Python. CPU inference on AMD '
-                '(works, slow). Web UI on :8642.',
+        'note': 'Rust MusicGen chat UI — no Python. Web UI on :8642.',
     },
     'sglang': {
         'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'yes', 'cpu': 'partial'},
         'name': 'SGLang', 'kind': 'llm', 'llm': True,
         'url': 'https://github.com/sgl-project/sglang',
         'dir': '~/sglang', 'port': 30000, 'ui': True,
-        'note': 'Fast vLLM-rival OpenAI server. AMD via ROCm 7.14+ Radeon '
-                'support (Triton fallback on gfx1201); Intel = Arc B-series '
-                'only. Web UI/API on :30000.',
+        'note': 'Fast vLLM-rival OpenAI server. Web UI/API on :30000.',
     },
     'tensorrt': {
         'gpus': {'nvidia': 'yes', 'amd': 'no', 'intel': 'no', 'cpu': 'no'},
@@ -3154,16 +3151,14 @@ MEDIA_BACKENDS = {
         'name': 'KoboldCpp', 'kind': 'llm/image/story', 'llm': True,
         'url': 'https://github.com/LostRuins/koboldcpp',
         'dir': '~/koboldcpp', 'port': 5001, 'ui': True,
-        'note': 'One-binary GGUF server (story UI + OpenAI API). CUDA on '
-                'Nvidia; Vulkan on AMD/Intel. Web UI on :5001.',
+        'note': 'One-binary GGUF server (story UI + OpenAI API). Web UI on :5001.',
     },
     'llamafile': {
         'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'yes', 'cpu': 'yes'},
         'name': 'llamafile', 'kind': 'llm', 'llm': True,
         'url': 'https://github.com/mozilla-ai/llamafile',
         'dir': '~/llamafile', 'port': 8090, 'ui': True,
-        'note': 'Single-file llama.cpp bundle (CUDA + Vulkan included; '
-                'AMD ROCm library is a separate best-effort download). '
+        'note': 'Single-file llama.cpp bundle (all GPU backends included). '
                 'Web UI on :8090.',
     },
     'basalt': {
