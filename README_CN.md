@@ -1,6 +1,6 @@
 # LLM Manager
 
-在自己电脑上运行 AI 模型的网页控制面板。用按钮启动/停止模型，实时查看 GPU 状态，在浏览器里和模型聊天，还能从同一个页面一键安装你需要的工具（vLLM、Hermes、ComfyUI）—— 无需打开终端。
+在自己电脑上运行 AI 模型的网页控制面板。用按钮启动/停止模型，实时查看 GPU 状态，在浏览器里用 Hermes agent 会话和模型聊天，用真实数字为任何运行中的模型做基准测试，在一张图上看到磁盘上的所有模型与数据，还能从同一个页面一键安装你需要的工具（vLLM、Radiance、Hermes、ComfyUI）—— 无需打开终端。借助 Radiance，你甚至可以让一个模型以 tensor-parallel 方式跨多块 AMD GPU 运行，上下文长度最高 100 万 token。
 
 <div align="center">
 
@@ -72,9 +72,13 @@ cd LLM-Manager
 
 每张卡片还有一个 **% of total VRAM to use for Model + Context** 滑块（0–100%，上限 97%），用于设置模型可以使用的 GPU 显存比例，以及（取决于后端）KV 缓存和上下文长度控制（KV 缓存量化、最大上下文长度）。
 
+滑块下方是可折叠的 **Flags/Options（参数/选项）** 区域：各后端的额外参数（KV 缓存量化、CPU 线程、experts-in-RAM、draft layers 等），带一个 **Default（默认）** 开关一键恢复默认值。卡片上还显示该引擎的 **硬件徽章**（NVIDIA / AMD / CPU，各自厂商配色；你的机器实际具备的厂商会以高亮色点亮，运行中的服务会点亮它实际运行的硬件），下方附有针对你的硬件的厂商专属参数片段，可直接复制粘贴。
+
+**Generation Throughput（生成吞吐量）** 卡片会计量所有能上报指标的后端 —— 预填充/生成速度（tokens/sec）、首 token 时间（TTFT）、缓存命中率、token 总量，并有实时曲线图；同时计量功耗：服务所用 GPU 的实时瓦数（最多 4 卡求和）、本次会话的瓦时，以及（输入一次电费单价后）会话的实时电费。
+
 ### 和你的模型聊天
 
-侧边栏的 **模型聊天（Model chats）** 列表可以为每个正在运行的模型打开一个简洁的浏览器聊天窗口 —— 无需额外配置。
+侧边栏的 **模型聊天（Model chats）** 列表可以为每个正在运行的模型打开聊天 —— 无需额外配置。聊天会在 **Hermes 网页界面** 中打开，并通过一次性登录链接自动登录，因此每次模型聊天都是真正的 agent 会话：历史、profile、工具和记忆一应俱全。每张服务卡片还可以把聊天切换到实验性的 **聊天框架（chat harness）** —— OpenCode、OpenClaw 或 OpenHands —— 届时会打开该框架自己的、挂接到该服务的 Web UI。
 
 ### 添加新模型
 
@@ -91,7 +95,13 @@ cd LLM-Manager
 - **LM Studio + Beledarian Suite** —— LM Studio 应用（任意 Linux 发行版）外加 Beledarian 工具箱（agentic AI 工具套件）。LM Studio 卡片还有 **下载 LM Studio 模型（Download an LM Studio model）** 下拉菜单 —— 从精选的 GGUF 模型列表（Qwen 3.5/3.8、Gemma 4 等）中选择 Q4 量化版本，一键下载。
 - **Paiton（发布模型）** —— 以 Docker 容器方式运行任何 Paiton 发布模型：从下拉菜单中选择（Qwen3.8 27B（3-bit W3A4 或 MXFP4）、GPT-OSS 20B、MiniCPM5 2B、Ornith 1.5 35B、Qwen3-Coder 30B、Qwen3.8 NEO CODER MAX），安装器会拉取固定的 Paiton vLLM 镜像并启动服务器。卡片上有一个 **下载（Download）** 按钮，可以拉取镜像并下载模型权重（不启动容器），模型下拉菜单会显示每个模型的量化位数和下载大小。需要 Docker 和 AMD GPU。
 
-每张卡片显示该工具是否已安装，并有一个小的 **Website（网站）** 链接，点击后在新标签页中打开项目官网，安装前可以先看看这个工具是什么。
+- **Hermes VCC —— 即时压缩** —— Hermes Agent 的确定性上下文压缩引擎（零 LLM 调用、毫秒级），可选择安装到哪个 profile，切换 **VCC engine** 开关后重启网关生效。
+- **Radiance（AMD 多卡）** —— 高吞吐推理引擎：一个模型以 tensor-parallel 方式跨多块 AMD GPU 运行，上下文最长 100 万 token。安装器拉取 Radiance Docker 镜像；卡片上的 **下载（Download）** 按钮从精选列表获取模型。需要 Docker 和 AMD GPU。
+- **llama.cpp（llama-server）** —— 从源码为你的 GPU 厂商构建（AMD 上用检测到的 `gfx*` 架构启用 ROCm，NVIDIA 上用 CUDA，其余用 CPU）；双卡时默认按层切分管线并行。卡片带 **下载 GGUF 模型（Download a GGUF model）** 下拉菜单（Qwen4 35B-A3B 等多种量化），下载到 llama.cpp 与 Ollama 共享的 `~/models/gguf` 目录，GGUF 下载不重复。
+- **Ollama** —— 官方 linux-amd64 发行版，捆绑 ROCm 与 CUDA 运行时并在 serve 时自动选择；OpenAI 兼容 API（端口 11434）。卡片带与 llama.cpp 相同的共享 **下载 GGUF 模型** 下拉菜单。
+- **Speed（GuideLLM 基准测试）** —— 服务卡片 **Benchmark（基准）** 按钮背后的负载测试引擎：安装进专用 venv，不运行时不占资源。
+
+每张卡片显示该工具是否已安装，并有一个小的 **Website（网站）** 链接，点击后在新标签页中打开项目官网，安装前可以先看看这个工具是什么。安装、更新或模型下载进行中时，卡片会原地跟踪：**日志（Logs）** 打开实时日志对话框（可随意关闭再打开 —— 任务在后台继续运行），**停止（Stop）** 可中途取消正在进行的任务（包括下载）。
 
 ### 卸载工具
 
@@ -121,13 +131,16 @@ cd LLM-Manager
 | 后端 | 说明 |
 |------|------|
 | **vLLM** | 高性能 LLM 推理（大多数用户的首选） |
+| **Radiance** | 高吞吐多卡推理 —— 一个模型 tensor-parallel 跨多块 AMD GPU，上下文最长 100 万 token |
+| **Paiton** | 快速量化模型服务，发布模型以 Docker 容器运行 |
+| **Strata** | 本地 AI 引擎（聊天、代码、图像），OpenAI / Anthropic 兼容 API，以 Docker 容器提供服务 —— 按你的 GPU 家族选择镜像 |
 | **Ollama** | 流行的本地 LLM 运行器 |
 | **LM Studio** | 带内置服务器的 GUI LLM 运行器 |
 | **llama.cpp** | 轻量级 CPU/GPU LLM 推理 |
 
 任何有启动/停止脚本和端口的服务都可以管理 —— 上面列出的后端有额外的集成（模型扫描、聊天等）。
 
-> **注意：** 界面里的 **安装器** 覆盖 vLLM、Hermes 和 ComfyUI。Ollama、LM Studio、llama.cpp 受支持作为后端，但需要单独安装（LM Studio 是下载安装的软件，Ollama 是一条命令 —— 见它们的官网）。
+> **注意：** 界面里的 **安装器** 覆盖 vLLM（含可选 Paiton 插件）、Paiton 发布模型、Radiance、Hermes、Hermes VCC、ComfyUI、OpenViking、LM Studio + Beledarian Suite、Speed（GuideLLM）、llama.cpp、Ollama，以及模型工具（Codex CLI、Aider、Qwen 工具）。
 
 ---
 
@@ -255,6 +268,8 @@ MIT —— 见 [LICENSE](LICENSE)。
 
 ## 更新日志
 
+- 0.5.289–0.5.347 (2026-12-04)：**后端深度** —— 服务卡片新增可折叠的 **Flags/Options（参数/选项）**（带 **Default** 一键复位）、厂商配色的 **硬件徽章**（本机的厂商高亮；运行中的服务点亮其实际硬件）与厂商专属参数片段；llama.cpp/Ollama 卡片新增共享的 **下载 GGUF 模型** 下拉菜单（精选 Qwen4 35B-A3B 等多种量化，下载进共享的 `~/models/gguf`），并新增 **停止（Stop）** 按钮可中途取消安装/更新/下载；**Generation Throughput** 现在计量所有能上报指标的后端（llama.cpp 经 Prometheus `--metrics`：缓存命中率、token 计数、队列指标；Ollama、Strata、Paiton、Radiance 同样支持）；GuideLLM 安装卡片更名为 **Speed**；前端安装器选择器把 **Hermes VCC** 缩进归到 Hermes 之下并标注 (Chat/Agent)；Chat 选择器的上下位置现在会保存，**Logs**、**Benchmark** 与上下文读数移到了它旁边。
+- 0.5.287–0.5.288 (2026-12-01)：**Ollama + llama.cpp 安装器** —— 所有第一方后端现在都可以在 UI 中安装；llama.cpp 按 GPU 厂商从源码构建，双卡默认按层切分管线并行；两者均支持 Install / Update / Uninstall，并符号链接到 `~/.local/bin`。
 - 0.5.4 (2026-11-29)：每服务 VRAM 利用率滑块（0–100%，上限 97%）+ `POST /api/service/{key}/vram` 端点；服务卡片现在显示模型名称；Paiton Qwen3.8 27B 从 "big brain" 更名为 "3-bit W3A4"。
 - 0.5.3 (2026-11-27)：所有后端的启动卡片上增加 KV 缓存 + 上下文长度控制；Paiton 卡片下载按钮（拉取镜像 + 下载权重，不启动容器）+ 模型下拉菜单显示量化位数/大小；Qwen3.8 27B MXFP4 权重选项；安装器按钮布局标准化；vLLM + LM Studio 目录新增 GPT-OSS 20B；端口限定 `process_pattern` 提示。
 - 0.5.2 (2026-11-26)：模型下载器（vLLM + LM Studio，精选最新模型 Q4/4-bit 量化）、Paiton 发布模型安装器（任意模型，不仅 Qwen3.8）、恢复 fork-of 徽章。

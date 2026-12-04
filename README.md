@@ -84,8 +84,20 @@ Each card also has a **% of total VRAM to use for Model + Context** slider
 use, and — depending on the backend — KV cache and context-length controls
 (KV cache quantization, max context length).
 
-The **Generation Throughput** card (right of the service cards) also meters
-power: it shows the live wattage of the service's GPUs (summed across up to
+Under the slider sits a collapsible **Flags/Options** section: the backend's
+extra knobs (KV-cache quantization, CPU threads, experts-in-RAM, draft
+layers, …) with a **Default** toggle that clears them back to the backend's
+stock settings. Each backend card also shows its engine's
+**hardware badges** — NVIDIA, AMD, CPU — in the vendor's color, and the one
+your machine actually provides lights up in its bright variant; the card for a
+running service lights up the hardware *that service* runs on. Below the
+badges sits a ready-to-paste snippet of the vendor-specific flags worth
+setting for your hardware (ROCm arch flags on AMD, CUDA knobs on NVIDIA).
+
+The **Generation Throughput** card (right of the service cards) meters every
+running backend that reports them — prefill and generation speed (tokens/sec),
+time to first token, cache-hit rate, and token totals, with a live chart —
+plus power: the live wattage of the service's GPUs (summed across up to
 4 cards), the session's watt-hours, and — enter your cost per kWh once — the
 live electricity cost of the current session.
 
@@ -109,8 +121,13 @@ installed update bumps the manager's version (shown in the sidebar footer —
 
 ### Chat with your models
 
-The **Model chats** list in the sidebar opens a simple browser chat for each
-model that's running — no extra setup.
+The **Model chats** list in the sidebar opens a browser chat for each model
+that's running — no extra setup. Chats open in the **Hermes web UI**, signed
+in automatically with a one-use launch link, so every model chat is a real
+agent session: history, profiles, tools, and memory included. Each service
+card can also switch its chat to an experimental **chat harness** —
+OpenCode, OpenClaw, or OpenHands — which opens that harness's own web UI
+attached to the service instead.
 
 ### Add a new model
 
@@ -131,7 +148,7 @@ and the point where the GPU saturates. Pick a suite — **Quick** (~6 requests,
 about a minute) or **Full** (a concurrency sweep, ~10 minutes) — watch the
 live log in the dialog (it's safe to close and reopen; the run keeps going in
 the background), and past runs stay listed under **Recent runs** with their
-numbers. Install GuideLLM itself from the **GuideLLM** installer card; the
+numbers. Install the engine itself from the **Speed** installer card; the
 button on the service card appears once it's installed and the service is
 running.
 
@@ -182,11 +199,15 @@ The **Installers** section at the bottom of the page installs:
   vendor (ROCm on AMD with the detected `gfx*` archs, CUDA on NVIDIA, CPU
   otherwise). With two cards, the default layer split pipelines the model
   across both GPUs (pipeline parallelism) — the multi-GPU option the other
-  backends lack.
+  backends lack. The card has a **Download a GGUF model** dropdown: a curated
+  list (Qwen4 35B-A3B in Q4/IQ4/IQ3 quantizations and more) downloaded into a
+  shared `~/models/gguf` folder that llama.cpp **and** Ollama services both
+  use, so a GGUF download is shared across GGUF loaders — no double downloads.
 - **Ollama** — the latest linux-amd64 release, which bundles both the ROCm
   (AMD) and CUDA (NVIDIA) runtimes and auto-selects at serve time. One
   server, many GGUF models, OpenAI-compatible API on port 11434. No system
-  service is created: the service card starts and stops `ollama serve`.
+  service is created: the service card starts and stops `ollama serve`. Its
+  card has the same shared **Download a GGUF model** dropdown as llama.cpp.
 - **LM Studio + Beledarian Suite** — the LM Studio app (any Linux distro)
   plus Beledarian's Toolbox, the agentic AI suite of LLM tools. The LM Studio
   card also has a **Download an LM Studio model** dropdown — pick from a
@@ -207,9 +228,9 @@ The **Installers** section at the bottom of the page installs:
   (each entry shows its size and the tensor-parallel count it needs). On the
   service card you then pick which GPUs to use, the % of VRAM to claim, and the
   context length. Requires Docker and AMD GPUs.
-- **GuideLLM (benchmarks)** — the load-test engine behind the service cards'
-  **Benchmark** button: pip package into a dedicated venv, nothing running
-  until you start a benchmark.
+- **Speed (GuideLLM benchmarks)** — the load-test engine behind the service
+  cards' **Benchmark** button: pip package into a dedicated venv, nothing
+  running until you start a benchmark.
 - **Codex CLI & Aider (model tools)** — terminal coding agents that work with
   any OpenAI-compatible endpoint — no account or cloud needed when pointed at
   a local model. Each card has a **Connect** button that aims the tool at a
@@ -226,7 +247,10 @@ The **Installers** section at the bottom of the page installs:
 
 Each card shows whether the tool is already installed, and a small
 **Website** link opens the project's site in a new tab so you can see what
-a tool is before installing it.
+a tool is before installing it. While an install, update, or model download
+is running, the card tracks it in place: **Logs** opens a live log dialog
+(close and reopen it freely — the job keeps running in the background), and
+**Stop** cancels the running job mid-flight, downloads included.
 
 ### Uninstall tools
 
@@ -282,6 +306,8 @@ touched.
 |---------|------------|-----|
 | **vLLM** | High-performance LLM inference (the default for most users) | AMD (ROCm) · NVIDIA (CUDA) |
 | **Radiance** | High-throughput multi-GPU inference — one model, tensor-parallel across several AMD GPUs, up to 1M-token context | AMD (multi-GPU) |
+| **Paiton** | Fast quantized-model serving, release models run as Docker containers | AMD (ROCm) |
+| **Strata** | Local AI engine (chat, code, images) with OpenAI- and Anthropic-compatible APIs, served as a Docker container — the image tag is picked for your GPU family | AMD (ROCm) · NVIDIA (CUDA) · Intel (SYCL) |
 | **Ollama** | Popular local LLM runner | CPU · GPU |
 | **LM Studio** | GUI LLM runner with a built-in server | CPU · GPU |
 | **llama.cpp** | Lightweight CPU/GPU LLM inference | CPU · GPU |
@@ -400,10 +426,11 @@ The **Add Service** dialog in the UI generates entries like this for you.
 | `GET /api/system` | CPU / memory / disk usage |
 | `GET /api/models` | Scan of installed models (HF cache, GGUF dirs, loader APIs) |
 | `GET /api/models/browse?dir=/path` | List a directory (manual model picker) |
-| `GET /api/installer/status` · `POST /api/installer/{vllm,hermes,comfyui,lmstudio,openviking,paiton,radiance,llamacpp,ollama}` · `POST /api/installer/uninstall` (kind: vllm, hermes, comfyui, lmstudio, openviking, strata, qwen, codex, aider, llamacpp, ollama) | Installers |
+| `GET /api/installer/status` · `POST /api/installer/{vllm,hermes,comfyui,lmstudio,openviking,paiton,radiance,llamacpp,ollama}` · `POST /api/installer/uninstall` (kind: vllm, hermes, comfyui, lmstudio, openviking, strata, qwen, codex, aider, llamacpp, ollama) · `POST /api/installer/cancel` (stop a running job) | Installers |
 | `POST /api/installer/paiton-download` (body: `{"model": "<slug>"}`) | Paiton model weight downloader (pull image + download weights, no container start) |
 | `GET /api/installer/radiance/models` · `POST /api/installer/radiance/download` (body: `{"model": "<name>"}`) · `POST /api/installer/radiance/uninstall` | Radiance model catalog + downloader, container removal |
 | `GET /api/installer/vllm-models` · `POST /api/installer/vllm-model` (body: `{"slug": "<slug>"}`) | vLLM model downloader (curated list + download) |
+| `GET /api/installer/llamacpp-models` · `ollama-models` · `POST /api/installer/llamacpp-model` · `ollama-model` (body: `{"model": "<slug>"}`) | Shared GGUF downloader (llama.cpp + Ollama, curated list, `~/models/gguf`) |
 | `GET /api/installer/lmstudio-models` · `POST /api/installer/lmstudio-model` (body: `{"slug": "<slug>"}`) | LM Studio model downloader (curated list + download) |
 | `GET /api/comfyui/status` · `POST /api/comfyui/start` (body: `{"gpu": <index>}`) · `POST /api/comfyui/stop` · `GET /api/comfyui/logs` | ComfyUI start/stop + logs |
 | `GET /api/hermes/webapp-link?profile=<name>` | One-use link to the Hermes web UI |
@@ -464,6 +491,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.289–0.5.347 (2026-12-04): **Backend depth** — service cards gain a collapsible **Flags/Options** section per backend (KV quant, CPU threads, experts-in-RAM, draft layers, …) with a **Default** toggle that clears them, colored **hardware badges** (NVIDIA/AMD/CPU — the vendor your machine has lights up bright, and running services light up the hardware they actually run on) plus a copy-paste snippet of vendor-recommended flags; llama.cpp/Ollama cards get a **Download a GGUF model** dropdown backed by a curated Qwen4 35B-A3B (and more) list into a shared `~/models/gguf` folder used by both GGUF loaders, with a **Stop** button that cancels any running install/update/download (live log dialog shows the running job); the **Generation Throughput** card now meters every backend that can report it — llama.cpp via Prometheus `--metrics` (cache-hit %, token counters, queue gauges) and the same for Ollama, Strata, Paiton, Radiance — showing prefill/generation tok/s, TTFT, cache hit, and token totals; GuideLLM's installer card is now **Speed**; the frontend installer picker groups **Hermes VCC** under Hermes and marks agent chats (Chat/Agent); the Chat selector's up/down position now persists, and **Logs**, **Benchmark**, and the context readout moved up next to it.
 - 0.5.287–0.5.288 (2026-12-01): **Ollama + llama.cpp installers** — two new installer cards so every first-party backend now installs from the UI: llama.cpp builds from source for your GPU vendor (ROCm on AMD with the detected `gfx*` archs, CUDA on NVIDIA, CPU otherwise; with two cards the default layer split pipelines the model across both GPUs — pipeline parallelism), and Ollama takes the official release that bundles both the ROCm and CUDA runtimes. Both get Install / Update / Uninstall, filesystem-only detection, and symlinks into `~/.local/bin` so the service cards find the binaries; the llama.cpp/Ollama cards sit in the left column and the Benchmarks (GuideLLM) card moved to the right.
 - 0.5.280 (2026-12-01): **Benchmarks land** — service cards gain a **Benchmark** button (GuideLLM load test against the live service): Quick/Full suites, plain-language results (tokens/sec, time to first token, per-user speed at each concurrency, saturation point), live log dialog you can close and reopen mid-run, **Recent runs** history, and a **GuideLLM** installer card. Dialog is wider, and the Start button disables only while a job is actually in flight.
 - 0.5.278 (2026-12-01): **OpenViking installer goes per-profile** — the card installs the server + embedding service + Hermes memory plugin into any profile and wires that profile's memory provider; System data in the Model Map uses stale-while-revalidate so it never shows a stale "Scanning" state.
