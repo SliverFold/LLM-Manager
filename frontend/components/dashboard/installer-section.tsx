@@ -479,6 +479,24 @@ function InstallerLogsButton({ kind, label, t }: {
   };
 
   const hasRunning = !!entries?.some((e) => e.running);
+
+  // Kill a running install/download (e.g. a huge model download started by
+  // mistake). The backend SIGTERMs the job's whole process group.
+  const [cancelling, setCancelling] = useState(false);
+  const cancel = async () => {
+    setCancelling(true);
+    try {
+      await fetch(getApiUrl('/api/installer/cancel'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind }),
+      });
+    } catch { /* backend down */ }
+    setTimeout(async () => {
+      await load();
+      if (selFile) loadFile(selFile);
+      setCancelling(false);
+    }, 800);
+  };
   return (
     <>
       <Button
@@ -550,10 +568,17 @@ function InstallerLogsButton({ kind, label, t }: {
                 <p className="text-xs text-muted-foreground">{t('inst.logsEmpty')}</p>
               )}
               {hasRunning && (
-                <p className="flex items-center gap-1.5 text-xs text-emerald-500/90">
-                  <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
-                  {t('inst.running')} — {t('inst.logWaiting')}
-                </p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="flex items-center gap-1.5 text-xs text-emerald-500/90">
+                    <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+                    {t('inst.running')} — {t('inst.logWaiting')}
+                  </p>
+                  <Button variant="outline" size="sm" onClick={cancel} disabled={cancelling}
+                    className="h-7 shrink-0 gap-1 border-red-500/40 text-xs text-red-500 hover:bg-red-500/10">
+                    <XCircle className="h-3 w-3" />
+                    {t('inst.stop')}
+                  </Button>
+                </div>
               )}
             </div>
           )}

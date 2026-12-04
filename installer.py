@@ -10,6 +10,7 @@ in background threads. Each job writes to its own log file; the UI polls
 import os
 import re
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -1449,14 +1450,22 @@ def _job_worker(job_id, log_file, cmd, cwd=None):
             lf.flush()
             proc = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT,
                                     start_new_session=True, cwd=cwd)
+            with JOBS_LOCK:
+                job = JOBS.get(job_id)
+                if job:
+                    job['proc_pid'] = proc.pid
             proc.wait()
             rc = proc.returncode
         with JOBS_LOCK:
             job = JOBS.get(job_id)
             if job:
-                job['status'] = 'done' if rc == 0 else 'failed'
+                if job.get('cancel_requested'):
+                    job['status'] = 'cancelled'
+                else:
+                    job['status'] = 'done' if rc == 0 else 'failed'
                 job['exit_code'] = rc
                 job['finished_at'] = datetime.now().isoformat()
+                job.pop('proc_pid', None)
     except Exception as e:
         with JOBS_LOCK:
             job = JOBS.get(job_id)
@@ -1465,6 +1474,66 @@ def _job_worker(job_id, log_file, cmd, cwd=None):
                 job['exit_code'] = -1
                 job['finished_at'] = datetime.now().isoformat()
                 job['detail'] = str(e)
+
+
+def cancel_job(job_id):
+    """Cancel a running install/download job: SIGTERM then SIGKILL its whole
+    process group (jobs run with start_new_session=True, so pgid == pid and
+    the kill reaches the bash script AND its download children). Returns error
+    or None."""
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if not job:
+            return f'unknown job: {job_id}'
+        if job.get('status') != 'running':
+            return 'job is not running'
+        pid = job.get('proc_pid')
+        log_file = job.get('log_file')
+        job['cancel_requested'] = True
+    if not pid:
+        return 'job process has not started yet'
+    try:
+        pgid = os.getpgid(pid)
+    except OSError:
+        with JOBS_LOCK:
+            job = JOBS.get(job_id)
+            if job:
+                job.pop('cancel_requested', None)
+        return 'job process already exited'
+    try:
+        os.killpg(pgid, signal.SIGTERM)
+        for _ in range(50):  # up to 5 s grace
+            time.sleep(0.1)
+            try:
+                os.getpgid(pid)
+            except OSError:
+                break
+        else:
+            os.killpg(pgid, signal.SIGKILL)
+    except OSError:
+        pass  # group gone between checks — cancelled either way
+    try:
+        with open(log_file, 'a') as lf:
+            lf.write(f'\n=== cancelled by user {datetime.now():%Y-%m-%d %H:%M:%S} ===\n')
+    except OSError:
+        pass
+    return None
+
+
+def cancel_running_for_kind(kind):
+    """Cancel the running job(s) of an installer kind — including sub-kind
+    jobs the card also shows (kind 'llamacpp' also matches 'llamacpp-model').
+    Returns error or None."""
+    with JOBS_LOCK:
+        running = [jid for jid, j in JOBS.items()
+                   if j.get('status') == 'running'
+                   and (j.get('kind') == kind or str(j.get('kind', '')).startswith(kind + '-'))]
+    if not running:
+        return f'no running {kind} job to cancel'
+    err = None
+    for jid in running:
+        err = cancel_job(jid)
+    return err
 
 
 def _build_install_cmd(kind, params):
@@ -4950,9 +5019,12 @@ def list_installer_logs(kind, limit=10):
     entries.sort(key=lambda e: e['mtime'], reverse=True)
     entries = entries[:limit]
     # Prepend a running in-memory job for this kind (same log file, live).
+    # Sub-kind jobs count too: a 'llamacpp-model' download belongs on the
+    # 'llamacpp' card.
     with JOBS_LOCK:
         for job in JOBS.values():
-            if job.get('kind') != kind or job.get('status') != 'running':
+            jkind = str(job.get('kind') or '')
+            if (jkind != kind and not jkind.startswith(kind + '-')) or job.get('status') != 'running':
                 continue
             lf = Path(job.get('log_file') or '')
             if not lf.exists():
