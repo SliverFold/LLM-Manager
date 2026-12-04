@@ -43,6 +43,21 @@ interface ScoresData {
   models?: IntelModel[];
   reference?: { as_of?: string; note?: string; tasks?: string[]; models?: RefModel[] } | null;
 }
+// LiveBench 2.0 leaderboard row (GET /api/benchmarks/livebench) — the SAME
+// data the standalone LiveBench 2.0 card renders.
+interface LB2Row {
+  model: string;
+  overall: number | null;
+  cost: number | null;
+  cats: Record<string, number>;
+  local?: boolean;
+}
+function prettyModel(slug: string): string {
+  return slug
+    .split('-')
+    .map((w) => (/^[0-9.]/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1)))
+    .join(' ');
+}
 
 const BRAIN_TASKS = ['IFEval', 'GSM8K', 'MMLU-Pro', 'LiveBench'];
 const TOOLS_METRIC = 'TOOLS';
@@ -89,7 +104,11 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
   const [metric, setMetric] = useState<string>(() => {
     try { return localStorage.getItem('dashboard.benchMetric') || 'IFEval'; } catch { return 'IFEval'; }
   });
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  // Hover shows the comparison line; a CLICK pins it (survives mouse-out).
+  // Id-based so pin/hover survive the X-axis slider panning the window.
+  const [hoverId, setHoverId] = useState<string | null>(null);
+  const [pinId, setPinId] = useState<string | null>(null);
+  const [xStart, setXStart] = useState(0);
   // Left side ('' = the currently loaded model) and right side ('' = none).
   const [cmpAId, setCmpAId] = useState<string>(() => {
     try { return localStorage.getItem('dashboard.benchCmpA') ?? ''; } catch { return ''; }
@@ -122,6 +141,17 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
   useEffect(() => {
     try { localStorage.setItem('dashboard.benchScoresOpen', expanded ? '1' : '0'); } catch {}
   }, [expanded]);
+  // LiveBench 2.0 leaderboard — refreshed daily by the backend, so one fetch
+  // per mount is plenty.
+  const [lb2, setLb2] = useState<{ release?: string; models?: LB2Row[] } | null>(null);
+  useEffect(() => {
+    let c = false;
+    fetch(getApiUrl('/api/benchmarks/livebench'))
+      .then((r) => r.json())
+      .then((d) => { if (!c && d.success) setLb2(d); })
+      .catch(() => {});
+    return () => { c = true; };
+  }, []);
 
   // Reports change only when a suite finishes, so a slow poll is plenty.
   const jsonRef = useRef<string>('');
@@ -147,6 +177,8 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
     return () => { cancelled = true; clearInterval(iv); };
   }, []);
 
+  useEffect(() => { setHoverId(null); setPinId(null); setXStart(0); }, [metric]);
+
   const models = data?.models ?? [];
   const ref = data?.reference ?? null;
   const isTools = metric === TOOLS_METRIC;
@@ -154,14 +186,27 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
   const isIntel = !isTools && !isPerf;
 
   const localName = (m: IntelModel) => m.model || shortLabel(m.key);
-  const metricLabel = isPerf ? 'GuideLLM' : isTools ? t('bc.toolsMetric') : metric;
+  const metricLabel = isPerf ? 'GuideLLM' : isTools ? t('bc.toolsMetric') : metric === 'LiveBench' ? 'LiveBench 2.0' : metric;
 
   // One row per model that has a score for the selected metric. GuideLLM is
   // local-only (published cloud leaderboards don't carry speed numbers).
   const rows = useMemo(() => {
     const out: { id: string; name: string; value: number; kind: 'local' | 'cloud';
                  ts?: string; preset?: string | null; source?: string; ttft?: number | null;
-                 active?: boolean; color: string }[] = [];
+                 active?: boolean; lb2?: boolean; color: string }[] = [];
+    if (metric === 'LiveBench') {
+      // The chart mirrors the LiveBench 2.0 card: one bar per leaderboard row
+      // (Overall), models this box serves pinned first and full-opacity.
+      for (const m of lb2?.models ?? []) {
+        if (typeof m.overall !== 'number') continue;
+        out.push({ id: `lb2:${m.model}`, name: prettyModel(m.model), value: m.overall,
+                   kind: m.local ? 'local' : 'cloud', active: !!m.local, lb2: true,
+                   source: `LiveBench 2.0 · ${lb2?.release ?? ''}`,
+                   color: companyColor(m.model) });
+      }
+      out.sort((a, b) => (Number(!!b.active) - Number(!!a.active)) || (b.value - a.value));
+      return out;
+    }
     for (const m of models) {
       if (isPerf) {
         if (!m.perf || typeof m.perf.output_tps !== 'number') continue;
@@ -195,9 +240,19 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
     out.sort((a, b) => (Number(!!b.active) - Number(!!a.active)) || (b.value - a.value));
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [models, metric, ref, isTools, isPerf, isIntel, activeServiceKey]);
+  }, [models, metric, ref, lb2, isTools, isPerf, isIntel, activeServiceKey]);
 
   const fmt = (v: number) => v.toFixed(1);
+
+  // X-axis window: with a full leaderboard (~43 bars) only CHART_WINDOW bars
+  // are drawn at a time; the slider below the chart pans across the rest.
+  const CHART_WINDOW = 14;
+  const maxStart = Math.max(0, rows.length - CHART_WINDOW);
+  const winStart = Math.min(Math.max(xStart, 0), maxStart);
+  const visible = maxStart > 0 ? rows.slice(winStart, winStart + CHART_WINDOW) : rows;
+  // The comparison base: hovered bar if any, else the pinned (clicked) one.
+  const baseId = hoverId ?? pinId;
+  const baseRow = baseId != null ? rows.find((r) => r.id === baseId) ?? null : null;
 
   // Two comparison columns + a shared bench-name column: every row is ONE
   // benchmark, and the same bench sits on the SAME row in both columns, so
@@ -404,7 +459,7 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
     return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.45 ? '#111111' : '#ffffff';
   };
   const barNameLabel = (p: any) => {
-    const row = rows[Number(p.index)];
+    const row = visible[Number(p.index)];
     if (!row || p.height == null || p.width == null) return null;
     const fs = 8;
     // vertical text advance ~0.6em per character; keep a small vertical pad
@@ -431,10 +486,11 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
   // bar shows its % difference from the hovered one (+green / -red).
   const topLabel = (p: any) => {
     const i = Number(p.index);
-    const row = rows[i];
+    const row = visible[i];
     if (!row || p.y == null || p.width == null) return null;
-    const hovered = hoverIdx === i;
-    const base = hoverIdx != null ? rows[hoverIdx]?.value : null;
+    const row2 = visible[i];
+    const hovered = baseId != null && row2?.id === baseId;
+    const base = baseRow?.value ?? null;
     let txt = fmt(row.value);
     let fill = 'var(--foreground)';
     if (base != null && base !== 0 && !hovered) {
@@ -456,12 +512,14 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
     if (!active || !payload?.length) return null;
     const r = payload[0].payload as (typeof rows)[number];
     const lines: string[] = [];
-    lines.push(r.kind === 'cloud'
-      ? `${fmt(r.value)} / 100 · ${t('bc.cloudRef')}`
-      : isPerf
-        ? `${fmt(r.value)} tok/s${r.ttft != null ? ` · TTFT ${Number(r.ttft).toFixed(0)} ms` : ''}`
-        : `${fmt(r.value)} / 100`);
-    if (r.kind === 'local') {
+    lines.push(r.lb2
+      ? `${fmt(r.value)} / 100 · LiveBench 2.0 overall`
+      : r.kind === 'cloud'
+        ? `${fmt(r.value)} / 100 · ${t('bc.cloudRef')}`
+        : isPerf
+          ? `${fmt(r.value)} tok/s${r.ttft != null ? ` · TTFT ${Number(r.ttft).toFixed(0)} ms` : ''}`
+          : `${fmt(r.value)} / 100`);
+    if (r.kind === 'local' && !r.lb2) {
       if (r.ts) lines.push(`run ${r.ts}`);
       if (r.preset !== undefined && r.preset !== null) lines.push(`⚙ ${r.preset || t('bc.defaultCfg')}`);
     } else if (r.source) {
@@ -508,7 +566,7 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
           onChange={(e) => setMetric(e.target.value)}
           className="rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground"
         >
-          {BRAIN_TASKS.map((k) => <option key={k} value={k}>{k}</option>)}
+          {BRAIN_TASKS.map((k) => <option key={k} value={k}>{k === 'LiveBench' ? 'LiveBench 2.0' : k}</option>)}
           <option value={TOOLS_METRIC}>{t('bc.toolsMetric')}</option>
           <option value={PERF_METRIC}>GuideLLM</option>
         </select>
@@ -523,27 +581,34 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
       ) : (
         <div className="h-[240px] w-full min-w-0">
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={rows} margin={{ top: 18, right: 8, left: -18, bottom: 0 }}
-                      onMouseLeave={() => setHoverIdx(null)}>
+            <BarChart data={visible} margin={{ top: 18, right: 8, left: -18, bottom: 0 }}
+                      onMouseLeave={() => setHoverId(null)}>
               <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-              {hoverIdx != null && rows[hoverIdx] ? (
-                // Highlighting a bar throws a thin white guide across the whole
-                // plot at its score (thin so it doesn't slash through the value
-                // labels), and every other bar shows its % difference from it.
-                <ReferenceLine y={rows[hoverIdx].value} stroke="#ffffff" strokeOpacity={0.85} strokeWidth={0.75} ifOverflow="extendDomain" />
+              {baseRow ? (
+                // Hovering throws a thin white guide at that bar's value; every
+                // other bar shows its % difference from it. CLICKING pins the
+                // line (thicker) so the comparison stays while the mouse moves
+                // away or the X slider pans — click the same bar to unpin.
+                <ReferenceLine y={baseRow.value} stroke="#ffffff" strokeOpacity={0.85}
+                               strokeWidth={baseId === pinId ? 1.4 : 0.75} ifOverflow="extendDomain" />
               ) : null}
               <XAxis dataKey="name" tick={false} interval={0} height={14} tickMargin={0} />
               <YAxis domain={isPerf ? [0, 'auto'] : [0, 100]} tick={{ fontSize: 10, fill: 'var(--muted-foreground)' }} />
               <Tooltip cursor={{ fill: 'var(--muted)', opacity: 0.3 }} content={<ChartTip />} />
               <Bar dataKey="value" radius={[2, 2, 0, 0]} maxBarSize={14} isAnimationActive={false}
-                   onMouseOver={((_: any, i: number) => setHoverIdx(i)) as any}>
+                   onMouseOver={((_: any, i: number) => setHoverId(visible[i]?.id ?? null)) as any}
+                   onClick={((_: any, i: number) => {
+                     const id = visible[i]?.id;
+                     if (id) setPinId((p) => (p === id ? null : id));
+                   }) as any}>
                 <LabelList content={topLabel as any} />
                 <LabelList content={barNameLabel as any} />
-                {rows.map((r) => {
+                {visible.map((r) => {
                   const sel = new Set([A?.id, B?.id].filter(Boolean) as string[]);
                   return (
                     <Cell key={r.id} fill={r.color}
-                          fillOpacity={sel.size ? (sel.has(r.id) ? 1 : 0.5) : (r.active ? 1 : 0.85)} />
+                          fillOpacity={sel.size ? (sel.has(r.id) ? 1 : 0.5)
+                                   : (r.active || r.id === pinId ? 1 : 0.85)} />
                   );
                 })}
               </Bar>
@@ -551,6 +616,15 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
           </ResponsiveContainer>
         </div>
       )}
+      {maxStart > 0 ? (
+        // X-axis slider: pan the bar window across the whole leaderboard.
+        <div className="mt-1 flex items-center gap-2 text-[10px] text-muted-foreground">
+          <input type="range" min={0} max={maxStart} step={1} value={winStart}
+                 onChange={(e) => setXStart(Number(e.target.value))}
+                 className="w-full accent-primary" />
+          <span className="whitespace-nowrap font-mono">{winStart + 1}–{winStart + visible.length} / {rows.length}</span>
+        </div>
+      ) : null}
 
       {/* Two pickers laid out over the two score columns: left defaults to the
           loaded model, right defaults to none. Both may hold the SAME model —
