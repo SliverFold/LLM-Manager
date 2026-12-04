@@ -4148,6 +4148,7 @@ def _llama_cpp_metrics(service_key, service):
     st = LLAMA_METRIC_STATE.setdefault(service_key, {
         'off': 0, 'ino': None,
         'pwin': deque(maxlen=3000), 'gwin': deque(maxlen=3000),
+        'mwin': deque(maxlen=600),
         'req_total': 0, 'prefill_avg_last': None, 'gen_avg_last': None,
     })
     if log_file:
@@ -4264,6 +4265,52 @@ def _llama_cpp_metrics(service_key, service):
     if st['prefill_avg_last'] is not None:
         out['prefill_avg'] = round(st['prefill_avg_last'], 1)
     out['total_requests'] = st['req_total']
+
+    # Prometheus counters — llama-server's --metrics endpoint (the loader now
+    # adds the flag by default, probed against the binary's --help). Logs give
+    # per-request RATES but nothing about prefix-cache reuse or lifetime token
+    # totals; these counters do. Windowed like everything else: cache_hit_pct
+    # is delta(cached)/delta(prompt) over the last 15 min so it drifts slowly
+    # instead of jumping. The gauges replace the log-derived busy-slot guess
+    # with exact running/queued counts.
+    try:
+        port = (service.get('port')
+                or service.get('default_params', {}).get('port') or 8010)
+        with urllib.request.urlopen(f'http://127.0.0.1:{port}/metrics', timeout=1.5) as r:
+            pdata, _ = _parse_prom(r.read().decode())
+        prompt_c = pdata.get('llamacpp:prompt_tokens_total')
+        cached_c = pdata.get('llamacpp:prompt_tokens_cached_total')
+        gen_c = pdata.get('llamacpp:tokens_predicted_total')
+        if prompt_c is not None:
+            out['prompt_tokens'] = int(prompt_c) + int(cached_c or 0)
+        if gen_c is not None:
+            out['generation_tokens'] = int(gen_c)
+        if prompt_c is not None and cached_c is not None:
+            w = st['mwin']
+            ts_now = time.time()
+            if not w or (w[-1][1], w[-1][2]) != (prompt_c, cached_c):
+                w.append((ts_now, prompt_c, cached_c))
+            while w and w[0][0] < ts_now - 900:
+                w.popleft()
+            if len(w) >= 2:
+                # llama.cpp's own HELP text: prompt_tokens_total counts
+                # ONLY NON-cached tokens ("excluding cached tokens"), so
+                # the honest denominator is fresh+cached, never dc/fresh.
+                df = w[-1][1] - w[0][1]
+                dc = w[-1][2] - w[0][2]
+                tot = df + dc
+                if tot > 0:
+                    out['cache_hit_pct'] = round(dc / tot * 100, 1)
+                    out['cache_read'] = int(dc)
+                    out['cache_write'] = int(df)
+        proc = pdata.get('llamacpp:requests_processing')
+        defer = pdata.get('llamacpp:requests_deferred')
+        if proc is not None:
+            out['requests_running'] = int(proc)
+        if defer is not None:
+            out['requests_waiting'] = int(defer)
+    except Exception:
+        pass  # no --metrics (older binary / docker start): log parsing alone
     return out
 
 

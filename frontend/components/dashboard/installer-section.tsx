@@ -4254,7 +4254,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                 { key: 'opencode', name: 'OpenCode', desc: t('inst.chatAgentNote'), ...inst(status?.opencode?.installed, status?.opencode?.version) },
                 { key: 'openclaw', name: 'OpenClaw', desc: t('inst.chatAgentNote'), ...inst(status?.openclaw?.installed, status?.openclaw?.version) },
                 { key: 'openhands', name: 'OpenHands Agent Canvas', desc: t('inst.chatAgentNote'), ...inst(status?.openhands?.installed, status?.openhands?.version) },
-                { key: 'guidellm', name: 'Benchmarks (GuideLLM)', header: t('inst.benchGroup'), ...inst(status?.guidellm?.installed, status?.guidellm?.version) },
+                { key: 'guidellm', name: 'Speed (GuideLLM)', header: t('inst.benchGroup'), ...inst(status?.guidellm?.installed, status?.guidellm?.version) },
                 { key: 'intel', name: 'Brains & Tools (lm-eval)', ...inst(status?.intel?.installed, status?.intel?.version) },
               ]}
               value={openKeyFor(FRONTEND_KEYS)}

@@ -1,6 +1,7 @@
 """llama.cpp loader — standalone llama-server on GGUF files (ROCm/CUDA/CPU)."""
 import os
 import shutil
+import subprocess
 from .base import Loader, _run, expand, load_platform_config, scan_gguf_dirs, write_scripts, which
 
 
@@ -178,6 +179,7 @@ class LlamaCppLoader(Loader):
         # installs made before that fix. `${...:-}` keeps `set -u` happy.)
         lib_export = ''
         _bin = which('llama-server')
+        _libdirs: list = []
         if _bin:
             _libdir = os.path.normpath(os.path.join(os.path.dirname(os.path.realpath(_bin)), '..', 'lib'))
             _libdirs = [_libdir] if os.path.isdir(_libdir) else []
@@ -193,6 +195,32 @@ class LlamaCppLoader(Loader):
             if _libdirs:
                 lib_export = f'export LD_LIBRARY_PATH="{":".join(_libdirs)}:$\u007bLD_LIBRARY_PATH:-}}"\n'
 
+        # The Throughput Card scrapes llama-server's Prometheus counters
+        # (llamacpp:prompt_tokens_total, prompt_tokens_cached_total, ...) from
+        # /metrics for real cache-hit % and token totals, so enable --metrics
+        # by default on the NATIVE path. Probed against the ACTUAL binary at
+        # script-build time (with the sibling lib dir on LD_LIBRARY_PATH — the
+        # cleared RPATH makes a bare --help invocation die on missing .so's),
+        # and the flag stays off if the probe can't confirm it: --metrics is
+        # upstream's 'not recommended, disabled by default' surface, so a
+        # future llama.cpp that drops it must not brick every card. Metrics
+        # then silently fall back to log parsing. Docker path left alone
+        # (can't probe the image's help cheaply).
+        _has_metrics = not any('--metrics' in a for a in p_args)
+        if _has_metrics and _bin:
+            try:
+                _env = dict(os.environ)
+                _ld = ':'.join(_libdirs) if _libdirs else ''
+                if _ld:
+                    _env['LD_LIBRARY_PATH'] = (f"{_ld}:{_env['LD_LIBRARY_PATH']}"
+                                               if _env.get('LD_LIBRARY_PATH') else _ld)
+                _hp = subprocess.run([str(_bin), '--help'], capture_output=True,
+                                     text=True, timeout=15, env=_env)
+                _has_metrics = '--metrics' in (_hp.stdout or '')
+            except Exception:
+                _has_metrics = False
+        metrics_flag = ' --metrics' if _has_metrics else ''
+
         if which('llama-server'):
             start = f"""#!/usr/bin/env bash
 set -euo pipefail
@@ -202,7 +230,7 @@ set -euo pipefail
     --port {port} \
     --host 0.0.0.0 \
     -c {ctx} \
-    --gpu-layers {ngl}{rope_flags}{extra_flags}{perf_flags} \
+    --gpu-layers {ngl}{rope_flags}{extra_flags}{perf_flags}{metrics_flag} \
 {kv_flags}    > {log_file} 2>&1 &
 echo "llama-server {model_base} starting on port {port} (log: {log_file})"
 """
