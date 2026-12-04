@@ -2712,6 +2712,15 @@ def start_uninstall_job(kind, params):
     return job_id, None
 
 
+def gguf_quant_tag(file_name):
+    """Extract the quantization tag (Q4_K_M, IQ3_XXS, Q4_0…) from a curated
+    GGUF file name, for Ollama's `ollama pull hf.co/<repo>:<QUANT>` form
+    (tags are case-insensitive; an empty tag makes Ollama pick the repo
+    default, Q4_K_M when present)."""
+    m = re.search(r'[-_]((?:iq|q)\d+[a-z0-9]*(?:_[a-z0-9]+)*)', (file_name or '').lower())
+    return m.group(1).upper() if m else ''
+
+
 def _start_model_job(kind, params):
     """Start a model download job for vLLM or LM Studio.
     params: {model: slug}. Returns (job_id, error)."""
@@ -2721,7 +2730,17 @@ def _start_model_job(kind, params):
     entry = next((m for m in catalog if m['slug'] == model), None)
     if not entry:
         return None, f'unknown model slug {model!r}'
-    script = 'download_vllm_model.sh' if kind == 'vllm' else 'download_lmstudio_model.sh'
+    # llama.cpp and Ollama reuse the curated GGUF catalog: llama.cpp downloads
+    # the same repo/file into its own scanned dir (~/models/gguf); Ollama
+    # pulls the repo natively (ollama pull hf.co/<repo>:<QUANT> — the quant
+    # tag comes from the curated file name).
+    if kind == 'vllm':
+        script = 'download_vllm_model.sh'
+    elif kind == 'ollama':
+        script = 'download_ollama_model.sh'
+    else:
+        script = 'download_gguf_model.sh' if kind == 'llamacpp' else 'download_lmstudio_model.sh'
+    file_arg = gguf_quant_tag(entry.get('file', '')) if kind == 'ollama' else entry.get('file', '')
     with JOBS_LOCK:
         active = _ACTIVE.get(f'{kind}-model')
         if active and JOBS.get(active, {}).get('status') == 'running':
@@ -2738,7 +2757,7 @@ def _start_model_job(kind, params):
         }
         _ACTIVE[f'{kind}-model'] = job_id
     LOG_DIR.mkdir(exist_ok=True)
-    cmd = ['bash', str(SCRIPTS_DIR / script), entry['repo'], entry.get('file', ''), entry['slug']]
+    cmd = ['bash', str(SCRIPTS_DIR / script), entry['repo'], file_arg, entry['slug']]
     t = threading.Thread(target=_job_worker, args=(job_id, log_file, cmd), daemon=True)
     t.start()
     return job_id, None
@@ -2752,6 +2771,17 @@ def start_vllm_model_job(params):
 def start_lmstudio_model_job(params):
     """Start an LM Studio model download job (GGUF from HF)."""
     return _start_model_job('lmstudio', params)
+
+
+def start_llamacpp_model_job(params):
+    """Start a llama.cpp model download job (GGUF from HF → ~/models/gguf,
+    the dir llama.cpp's model scan reads)."""
+    return _start_model_job('llamacpp', params)
+
+
+def start_ollama_model_job(params):
+    """Start an Ollama model pull job (ollama pull hf.co/<repo>:<QUANT>)."""
+    return _start_model_job('ollama', params)
 
 
 # Paiton slug -> cache dir(s) under the plugin's model-cache, mirroring what
@@ -2775,6 +2805,8 @@ def check_model_download_status(models, kind='vllm'):
     
     For vllm: checks if the HF repo directory exists in ~/.cache/huggingface/hub/
     For lmstudio: checks if the GGUF file exists in LM Studio's model directory
+    For llamacpp: the GGUF file under gguf_dirs (~/models/gguf)
+    For ollama: the repo appears in `ollama list` as hf.co/<repo>
     For paiton: checks if the model cache directories exist in the Paiton plugin
     """
     import os
@@ -2782,6 +2814,7 @@ def check_model_download_status(models, kind='vllm'):
     hf_hub = os.path.expanduser('~/.cache/huggingface/hub')
     lms_models_dir = os.path.expanduser('~/.lmstudio/models')
     paiton_cache = os.path.expanduser('~/paiton-vllm-plugin/model-cache')
+    ollama_names = None  # `ollama list` output, fetched once per call
     
     for m in models:
         repo = m.get('repo', '')
@@ -2844,6 +2877,34 @@ def check_model_download_status(models, kind='vllm'):
                     found = len(matches) > 0
                 m['downloaded'] = found
                 m['download_pct'] = 100 if found else 0
+        elif kind == 'llamacpp':
+            # llama.cpp scans gguf_dirs (~/models/gguf); the downloader puts
+            # the file at ~/models/gguf/<slug>/<file>. Look for the file name
+            # recursively (wildcards allowed, like the lmstudio check).
+            gguf_root = os.path.expanduser('~/models/gguf')
+            file = m.get('file', '')
+            found = False
+            if os.path.exists(gguf_root):
+                if file:
+                    found = bool(glob.glob(os.path.join(gguf_root, '**', file), recursive=True))
+                else:
+                    _org, _, repo_name = repo.partition('/')
+                    found = bool(repo_name) and bool(glob.glob(os.path.join(gguf_root, '**', repo_name), recursive=True))
+            m['downloaded'] = found
+            m['download_pct'] = 100 if found else 0
+        elif kind == 'ollama':
+            # Ollama owns its own blob store — a model pulled from HF shows up
+            # in `ollama list` as hf.co/<repo>[:tag]. One `ollama list` per call.
+            if ollama_names is None:
+                try:
+                    ollama_names = subprocess.run(
+                        ['ollama', 'list'], capture_output=True, text=True,
+                        timeout=10).stdout.lower()
+                except Exception:
+                    ollama_names = ''
+            found = bool(repo) and f'hf.co/{repo.lower()}' in ollama_names
+            m['downloaded'] = found
+            m['download_pct'] = 100 if found else 0
         elif kind == 'paiton':
             # Paiton models are stored in ~/paiton-vllm-plugin/model-cache/
             # in the dirs PAITON_MODEL_DIRS lists for the slug (unknown slugs
@@ -4106,13 +4167,14 @@ def main_gpu_info(slug, det=None):
     installed = bool((det or {}).get('installed'))
     if installed:
         host = host_gpu_vendor()
+        detd = det or {}
         if slug == 'vllm':
-            if (det or {}).get('rocm_version'):
-                active = {'vendor': 'amd', 'stack': 'ROCm ' + det['rocm_version']}
-            elif (det or {}).get('cuda_version'):
-                active = {'vendor': 'nvidia', 'stack': 'CUDA ' + det['cuda_version']}
+            if detd.get('rocm_version'):
+                active = {'vendor': 'amd', 'stack': 'ROCm ' + detd['rocm_version']}
+            elif detd.get('cuda_version'):
+                active = {'vendor': 'nvidia', 'stack': 'CUDA ' + detd['cuda_version']}
         elif slug == 'comfyui':
-            active = _torch_stack(Path((det or {}).get('dir') or '~/ComfyUI-plain').expanduser() / '.venv')
+            active = _torch_stack(Path(detd.get('dir') or '~/ComfyUI-plain').expanduser() / '.venv')
         elif slug == 'llamacpp':
             active = _llamacpp_stack()
         elif slug == 'ollama':
@@ -4552,6 +4614,13 @@ def find_model_catalog_entry(kind, model):
         for m in LMSTUDIO_MODELS:
             if m.get('slug') == model:
                 return dict(m)
+    elif kind in ('llamacpp', 'ollama'):
+        # Both reuse the curated GGUF catalog (same repos/files; the download
+        # script and the on-disk location differ per kind).
+        from model_catalog import LMSTUDIO_MODELS
+        for m in LMSTUDIO_MODELS:
+            if m.get('slug') == model:
+                return dict(m)
     elif kind == 'paiton':
         info = PAITON_MODEL_DIRS.get(model)
         if info:
@@ -4640,6 +4709,39 @@ def delete_downloaded_model(kind, params):
         paiton_cache = os.path.expanduser('~/paiton-vllm-plugin/model-cache')
         base = paiton_cache
         targets = [os.path.join(paiton_cache, d) for d in entry['dirs'] if os.path.isdir(os.path.join(paiton_cache, d))]
+    elif kind == 'llamacpp':
+        import glob
+        gguf_root = os.path.expanduser('~/models/gguf')
+        base = gguf_root
+        file = entry.get('file', '')
+        if file:
+            targets = glob.glob(os.path.join(gguf_root, '**', file), recursive=True)
+        slug_dir = os.path.join(gguf_root, entry.get('slug', ''))
+        if entry.get('slug') and os.path.isdir(slug_dir):
+            targets.append(slug_dir)
+    elif kind == 'ollama':
+        # Not a path delete: Ollama owns its blob store. Remove the pulled
+        # hf.co manifest(s) via `ollama rm`, resolving the exact stored names
+        # from `ollama list` (a pull names it hf.co/<repo>[:tag]).
+        try:
+            out = subprocess.run(['ollama', 'list'],
+                                 capture_output=True, text=True, timeout=15).stdout
+        except Exception as e:
+            return {'success': False, 'message': f'could not run ollama list: {e}'}
+        want = f'hf.co/{(entry.get("repo") or "").lower()}'
+        names = [ln.split()[0] for ln in out.splitlines()[1:]
+                 if ln.strip() and ln.split()[0].lower().startswith(want)]
+        if not names:
+            return {'success': False, 'message': f'no Ollama model matching "{entry.get("repo")}" — nothing deleted.'}
+        ok, errs = False, []
+        for n in names:
+            r = subprocess.run(['ollama', 'rm', n], capture_output=True, text=True, timeout=120)
+            if r.returncode == 0:
+                ok = True
+            else:
+                errs.append(r.stderr.strip() or f'ollama rm {n} failed')
+        return ({'success': True, 'message': 'Removed from Ollama: ' + ', '.join(names)}
+                if ok else {'success': False, 'message': '; '.join(errs)})
     elif kind == 'radiance':
         rad_dir = os.path.expanduser('~/radiance/models')
         base = rad_dir

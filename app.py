@@ -4089,9 +4089,13 @@ _LLAMA_RE_PROMPT_PROG = re.compile(
 _LLAMA_RE_DECODE = re.compile(
     r'n_gen =\s*\d+, tg =\s*[\d.]+ t/s, tg_3s =\s*([\d.]+) t/s')
 _LLAMA_RE_PROMPT_EVAL = re.compile(
-    r'prompt eval time =\s*[\d.]+ ms /\s+\d+ tokens \(.*?([\d.]+) tokens per second\)')
+    r'prompt eval time =\s*([\d.]+) ms /\s+(\d+) tokens')
 _LLAMA_RE_EVAL = re.compile(
-    r'(?<!prompt )eval time =\s*[\d.]+ ms /\s+\d+ tokens \(.*?([\d.]+) tokens per second\)')
+    r'(?<!prompt )eval time =\s*([\d.]+) ms /\s+(\d+) tokens')
+
+# Incremental per-service sampling state for the llama.cpp log parser:
+# byte offset already consumed + rolling (tokens, ms, epoch_ts) windows.
+LLAMA_METRIC_STATE = {}
 
 
 def _llama_line_ts(ln):
@@ -4100,7 +4104,7 @@ def _llama_line_ts(ln):
     return int(m.group(1)) * 60 + int(m.group(2)) if m else None
 
 
-def _llama_cpp_metrics(service):
+def _llama_cpp_metrics(service_key, service):
     """llama.cpp live stats — parsed from the service log's per-request timing
     lines (llama-server logs live progress while a request is in flight and the
     final rates when it completes):
@@ -4132,11 +4136,56 @@ def _llama_cpp_metrics(service):
             lines = []
     lines = lines[-500:]
 
+    # Completed-request samples for the averages: parse ONLY the log bytes
+    # appended since the last poll (byte-offset tracked per service) and
+    # accumulate (tokens, ms) into rolling 15-minute windows. The old code
+    # averaged the per-request RATES visible in the log tail — a small
+    # unweighted mean whose membership changed every poll, so 'Avg Prefill'
+    # bounced between 300 and 2500 tok/s instead of moving as an average
+    # should. Now: token-weighted Σtokens/Σtime over the whole window, which
+    # only drifts as fast as traffic actually changes, plus a cumulative
+    # request count that never shrinks.
+    st = LLAMA_METRIC_STATE.setdefault(service_key, {
+        'off': 0, 'ino': None,
+        'pwin': deque(maxlen=3000), 'gwin': deque(maxlen=3000),
+        'req_total': 0, 'prefill_avg_last': None, 'gen_avg_last': None,
+    })
+    if log_file:
+        try:
+            with open(log_file, 'rb') as f:
+                stat = os.fstat(f.fileno())
+                if st['ino'] != stat.st_ino:
+                    # New file (service restarted with a fresh log): re-seed
+                    # the offset at the tail so the first poll backfills recent
+                    # requests without re-reading a multi-MB log.
+                    st['ino'] = stat.st_ino
+                    st['off'] = max(0, stat.st_size - 262144)
+                if st['off'] > stat.st_size:
+                    st['off'] = 0  # log truncated in place
+                f.seek(st['off'])
+                chunk = f.read()
+                cut = chunk.rfind(b'\n')
+                if cut != -1:
+                    new = chunk[:cut + 1]
+                    st['off'] += len(new)
+                    ts_now = time.time()
+                    for ln in new.decode('utf-8', 'replace').splitlines():
+                        m = _LLAMA_RE_PROMPT_EVAL.search(ln)
+                        if m:
+                            st['pwin'].append((int(m.group(2)), float(m.group(1)), ts_now))
+                            st['req_total'] += 1
+                            continue
+                        m = _LLAMA_RE_EVAL.search(ln)
+                        if m:
+                            st['gwin'].append((int(m.group(2)), float(m.group(1)), ts_now))
+        except OSError:
+            pass
+
     busy = set()        # slots with a launch and no release in the window
     slot_last = {}      # slot id -> last seen log-clock seconds
     slot_dec = {}       # slot id -> latest live decode rate (tg_3s)
     slot_pref = {}      # slot id -> latest live prefill rate
-    gen_rates, prompt_rates = [], []
+    gen_rates = []
     now = 0
     for ln in lines:
         ts = _llama_line_ts(ln)
@@ -4170,11 +4219,12 @@ def _llama_cpp_metrics(service):
             continue
         m = _LLAMA_RE_PROMPT_EVAL.search(ln)
         if m:
-            prompt_rates.append(float(m.group(1)))
-            continue
+            continue  # averages come from the incremental windows, not the tail
         m = _LLAMA_RE_EVAL.search(ln)
         if m:
-            gen_rates.append(float(m.group(1)))
+            _ms, _n = float(m.group(1)), int(m.group(2))
+            if _ms > 0:
+                gen_rates.append(_n / _ms * 1000.0)
 
     # A slot stuck in 'busy' (e.g. the server died mid-request) only counts as
     # generating while its last log line is recent on the server clock.
@@ -4193,11 +4243,27 @@ def _llama_cpp_metrics(service):
     else:
         out['live_tokens_per_sec'] = 0.0
         out['live_prefill'] = 0.0
-    if gen_rates:
+    # Averages: token-weighted over the rolling 15-minute windows (idle adds
+    # no samples, so the average holds its last value instead of collapsing).
+    cutoff = time.time() - 900
+    for w in (st['pwin'], st['gwin']):
+        while w and w[0][2] < cutoff:
+            w.popleft()
+    p_tok = sum(n for n, _ms, _ts in st['pwin'])
+    p_ms = sum(ms for _n, ms, _ts in st['pwin'])
+    if p_tok >= 3000 and p_ms >= 500:
+        st['prefill_avg_last'] = p_tok / (p_ms / 1000.0)
+    g_tok = sum(n for n, _ms, _ts in st['gwin'])
+    g_ms = sum(ms for _n, ms, _ts in st['gwin'])
+    if g_tok >= 100 and g_ms >= 100:
+        st['gen_avg_last'] = g_tok / (g_ms / 1000.0)
+    if st['gen_avg_last'] is not None:
+        out['avg_tokens_per_sec'] = round(st['gen_avg_last'], 1)
+    elif gen_rates:
         out['avg_tokens_per_sec'] = round(sum(gen_rates) / len(gen_rates), 1)
-        out['total_requests'] = len(gen_rates)
-    if prompt_rates:
-        out['prefill_avg'] = round(sum(prompt_rates) / len(prompt_rates), 1)
+    if st['prefill_avg_last'] is not None:
+        out['prefill_avg'] = round(st['prefill_avg_last'], 1)
+    out['total_requests'] = st['req_total']
     return out
 
 
@@ -4615,7 +4681,7 @@ def get_service_metrics(service_key):
         if loader_key == 'lmstudio':
             return jsonify({'success': True, **_lmstudio_metrics(service)})
         if loader_key == 'llama_cpp':
-            return jsonify({'success': True, **_llama_cpp_metrics(service)})
+            return jsonify({'success': True, **_llama_cpp_metrics(service_key, service)})
         return jsonify({'success': True, 'loader': loader_key,
                         'detail': f'No live metrics for loader {loader_key}'})
     except Exception as e:
@@ -5559,8 +5625,8 @@ def _totals_poll_once():
                 # No cumulative counters, but the log/slot parse knows which
                 # slots are busy right now — the work signal for the timer.
                 try:
-                    metrics_fn = _llama_cpp_metrics if loader_key == 'llama_cpp' else _lmstudio_metrics
-                    lm = metrics_fn(service) or {}
+                    lm = (_llama_cpp_metrics(key, service) if loader_key == 'llama_cpp'
+                          else _lmstudio_metrics(service)) or {}
                     _note_work(key, int(lm.get('requests_running') or 0), False)
                 except Exception:
                     _note_work(key, 0, False)
@@ -6032,10 +6098,10 @@ def model_map_delete():
                     'checked': MODEL_SCAN_STATE.get('checked', 0),
                     'rogue': MODEL_SCAN_STATE['rogue'],
                 }
-        tmp = MODEL_SCAN_RESULTS_FILE.with_name('model-scan.json.tmp')
-        with open(tmp, 'w') as f:
-            json.dump(payload, f, indent=2)
-        os.replace(tmp, MODEL_SCAN_RESULTS_FILE)
+                tmp = MODEL_SCAN_RESULTS_FILE.with_name('model-scan.json.tmp')
+                with open(tmp, 'w') as f:
+                    json.dump(payload, f, indent=2)
+                os.replace(tmp, MODEL_SCAN_RESULTS_FILE)
     except OSError:
         pass
     return jsonify({'success': True, 'deleted': deleted,
@@ -8868,6 +8934,44 @@ def lmstudio_model():
     """Download an LM Studio model (GGUF from HF). Body: {model: slug}."""
     body = request.get_json(silent=True) or {}
     job_id, err = installer.start_lmstudio_model_job(body)
+    if err:
+        return jsonify({'success': False, 'message': err}), 409
+    return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
+
+
+@app.route('/api/installer/llamacpp-models')
+def llamacpp_models():
+    """List the curated GGUF models the llama.cpp downloader offers (the same
+    GGUF catalog the LM Studio card uses — GGUF loaders share these files)."""
+    from model_catalog import LMSTUDIO_MODELS
+    models = installer.check_model_download_status([{'kind': 'llm', **dict(m)} for m in LMSTUDIO_MODELS], kind='llamacpp')
+    return jsonify({'success': True, 'models': models})
+
+
+@app.route('/api/installer/llamacpp-model', methods=['POST'])
+def llamacpp_model():
+    """Download a GGUF model for llama.cpp (HF → ~/models/gguf). Body: {model: slug}."""
+    body = request.get_json(silent=True) or {}
+    job_id, err = installer.start_llamacpp_model_job(body)
+    if err:
+        return jsonify({'success': False, 'message': err}), 409
+    return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
+
+
+@app.route('/api/installer/ollama-models')
+def ollama_models():
+    """List the curated GGUF models Ollama can pull natively
+    (ollama pull hf.co/<repo>:<QUANT>) — 'downloaded' comes from ollama list."""
+    from model_catalog import LMSTUDIO_MODELS
+    models = installer.check_model_download_status([{'kind': 'llm', **dict(m)} for m in LMSTUDIO_MODELS], kind='ollama')
+    return jsonify({'success': True, 'models': models})
+
+
+@app.route('/api/installer/ollama-model', methods=['POST'])
+def ollama_model():
+    """Pull a curated GGUF repo into Ollama. Body: {model: slug}."""
+    body = request.get_json(silent=True) or {}
+    job_id, err = installer.start_ollama_model_job(body)
     if err:
         return jsonify({'success': False, 'message': err}), 409
     return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})

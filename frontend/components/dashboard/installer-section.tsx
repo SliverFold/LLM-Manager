@@ -693,6 +693,17 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   // already downloaded) — one busy flag per downloader card.
   const [vllmModelDeleting, setVllmModelDeleting] = useState(false);
   const [lmstudioModelDeleting, setLmstudioModelDeleting] = useState(false);
+  // llama.cpp + Ollama downloaders share the curated GGUF catalog: llama.cpp
+  // gets the files in ~/models/gguf (its model-scan dir), Ollama pulls the
+  // same repos natively (ollama pull hf.co/<repo>:<QUANT>).
+  const [llamacppModels, setLlamacppModels] = useState<{ slug: string; name: string; size: string; vram?: number | null; family?: string; kind?: string; url?: string; downloaded?: boolean; download_pct?: number }[]>([]);
+  const [ollamaModels, setOllamaModels] = useState<{ slug: string; name: string; size: string; vram?: number | null; family?: string; kind?: string; url?: string; downloaded?: boolean; download_pct?: number }[]>([]);
+  const [llamacppModel, setLlamacppModel] = useState('');
+  const [ollamaModel, setOllamaModel] = useState('');
+  const [llamacppModelDownloading, setLlamacppModelDownloading] = useState(false);
+  const [ollamaModelDownloading, setOllamaModelDownloading] = useState(false);
+  const [llamacppModelDeleting, setLlamacppModelDeleting] = useState(false);
+  const [ollamaModelDeleting, setOllamaModelDeleting] = useState(false);
   const [uninstalling, setUninstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands'>(null);
   const [updating, setUpdating] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands'>(null);
   const [radianceInstalling, setRadianceInstalling] = useState(false);
@@ -869,14 +880,18 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
     let active = true;
     const load = async () => {
       try {
-        const [vres, lres, pres] = await Promise.all([
+        const [vres, lres, pres, cres, ores] = await Promise.all([
           fetch(getApiUrl('/api/installer/vllm-models')),
           fetch(getApiUrl('/api/installer/lmstudio-models')),
           fetch(getApiUrl('/api/installer/paiton-models')),
+          fetch(getApiUrl('/api/installer/llamacpp-models')),
+          fetch(getApiUrl('/api/installer/ollama-models')),
         ]);
         const vdata = await vres.json();
         const ldata = await lres.json();
         const pdata = await pres.json();
+        const cdata = await cres.json();
+        const odata = await ores.json();
         if (!active) return;
         if (vdata.success) {
           setVllmModels(vdata.models);
@@ -888,6 +903,14 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
         }
         if (pdata.success) {
           setPaitonModels(pdata.models);
+        }
+        if (cdata.success) {
+          setLlamacppModels(cdata.models);
+          if (cdata.models.length) setLlamacppModel(cdata.models[0].slug);
+        }
+        if (odata.success) {
+          setOllamaModels(odata.models);
+          if (odata.models.length) setOllamaModel(odata.models[0].slug);
         }
       } catch {
         // backend briefly down — ignore
@@ -902,9 +925,11 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   // so a finished download/delete flips the picker's downloaded badge and the
   // Download/Delete button without a full reload. Selection is kept as-is.
   // Declared before the job-polling effect below, which calls it on completion.
-  const refreshModelCatalog = useCallback((kind: 'vllm' | 'lmstudio' | 'paiton' | 'radiance' | 'strata' | 'comfyui') => {
+  const refreshModelCatalog = useCallback((kind: 'vllm' | 'lmstudio' | 'llamacpp' | 'ollama' | 'paiton' | 'radiance' | 'strata' | 'comfyui') => {
     const url = kind === 'vllm' ? '/api/installer/vllm-models'
       : kind === 'lmstudio' ? '/api/installer/lmstudio-models'
+      : kind === 'llamacpp' ? '/api/installer/llamacpp-models'
+      : kind === 'ollama' ? '/api/installer/ollama-models'
       : kind === 'paiton' ? '/api/installer/paiton-models'
       : kind === 'radiance' ? '/api/installer/radiance/models'
       : kind === 'comfyui' ? `/api/installer/comfyui/models?dir=${encodeURIComponent(comfyDir)}`
@@ -915,6 +940,8 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
         if (!d?.success || !Array.isArray(d.models)) return;
         if (kind === 'vllm') setVllmModels(d.models);
         else if (kind === 'lmstudio') setLmstudioModels(d.models);
+        else if (kind === 'llamacpp') setLlamacppModels(d.models);
+        else if (kind === 'ollama') setOllamaModels(d.models);
         else if (kind === 'paiton') setPaitonModels(d.models);
         else if (kind === 'radiance') setRadianceModels(d.models);
         else if (kind === 'comfyui') setComfyuiModels(d.models);
@@ -951,6 +978,8 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             setComfyuiDownloading(false);
             setVllmModelDownloading(false);
             setLmstudioModelDownloading(false);
+            setLlamacppModelDownloading(false);
+            setOllamaModelDownloading(false);
             setMediaInstalling(null);
             setMediaUninstalling(null);
             setMediaUpdating(null);
@@ -962,6 +991,8 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
               else if (logJob.startsWith('comfyui_dl')) refreshModelCatalog('comfyui');
               else if (logJob.startsWith('vllm-model')) refreshModelCatalog('vllm');
               else if (logJob.startsWith('lmstudio-model')) refreshModelCatalog('lmstudio');
+              else if (logJob.startsWith('llamacpp-model')) refreshModelCatalog('llamacpp');
+              else if (logJob.startsWith('ollama-model')) refreshModelCatalog('ollama');
               else if (logJob.startsWith('media_dl')) refreshMediaModels(logJob.replace('media_dl-', '').split('-')[0]);
               else if (/-(invokeai|wangp|fugue|localai|acestep|diffrhythm|musicgpt)/.test(logJob)) refreshMedia();
             }
@@ -987,6 +1018,8 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           setComfyuiDownloading(false);
           setVllmModelDownloading(false);
           setLmstudioModelDownloading(false);
+          setLlamacppModelDownloading(false);
+          setOllamaModelDownloading(false);
           setMediaInstalling(null);
           setMediaUninstalling(null);
           setMediaUpdating(null);
@@ -1803,13 +1836,69 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
     [t, lmstudioModel]
   );
 
+  const startLlamacppModel = useCallback(
+    async () => {
+      if (!llamacppModel) return;
+      setLlamacppModelDownloading(true);
+      try {
+        const res = await fetch(getApiUrl('/api/installer/llamacpp-model'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: llamacppModel }),
+        });
+        const data: { success: boolean; job?: string; message?: string } = await res.json();
+        if (data.success && data.job) {
+          setLogJobType('install');
+          setLogJob(data.job);
+          setLogText('');
+          setLogStatus('running');
+        } else {
+          toast.error(data.message || t('inst.startFailed'));
+          setLlamacppModelDownloading(false);
+        }
+      } catch (e: any) {
+        toast.error(t('inst.startFailed', { msg: e?.message || String(e) }));
+        setLlamacppModelDownloading(false);
+      }
+    },
+    [t, llamacppModel]
+  );
+
+  const startOllamaModel = useCallback(
+    async () => {
+      if (!ollamaModel) return;
+      setOllamaModelDownloading(true);
+      try {
+        const res = await fetch(getApiUrl('/api/installer/ollama-model'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: ollamaModel }),
+        });
+        const data: { success: boolean; job?: string; message?: string } = await res.json();
+        if (data.success && data.job) {
+          setLogJobType('install');
+          setLogJob(data.job);
+          setLogText('');
+          setLogStatus('running');
+        } else {
+          toast.error(data.message || t('inst.startFailed'));
+          setOllamaModelDownloading(false);
+        }
+      } catch (e: any) {
+        toast.error(t('inst.startFailed', { msg: e?.message || String(e) }));
+        setOllamaModelDownloading(false);
+      }
+    },
+    [t, ollamaModel]
+  );
+
   // Delete a downloaded model's files from disk (the Download button becomes
   // Delete when the picked model is downloaded). Destructive and irreversible,
   // so window.confirm first — same guard as the uninstalls. The body only ever
   // carries kind + the catalog identifier; the backend resolves the files from
   // its curated catalogs and refuses while a service is using the model.
   const deleteDownloadedModel = useCallback(
-    async (kind: 'vllm' | 'lmstudio' | 'paiton' | 'radiance' | 'strata' | 'comfyui', model: string, name: string, setBusy: (b: boolean) => void) => {
+    async (kind: 'vllm' | 'lmstudio' | 'llamacpp' | 'ollama' | 'paiton' | 'radiance' | 'strata' | 'comfyui', model: string, name: string, setBusy: (b: boolean) => void) => {
       if (!model) return;
       if (!window.confirm(t('inst.modelDeleteConfirm', { name }))) return;
       setBusy(true);
@@ -2612,7 +2701,45 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                 <span className="text-xs text-muted-foreground font-mono truncate">~/llama.cpp</span>
               )}
             </div>
-          </CollapsibleCard>
+                {/* Model downloader: the same curated GGUF catalog as the LM
+                  Studio card. Files land in ~/models/gguf — the scan dir every
+                  GGUF loader (llama.cpp, LM Studio, Radiance) shares, so a
+                  download here shows up in those cards' model dropdowns too. */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-muted-foreground">{t('inst.gModelLabel')}</label>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <ModelPicker
+                    entries={llamacppModels.map((m) => ({ key: m.slug, name: m.name, family: m.family, tag: m.kind, meta: m.size, downloaded: m.downloaded, pct: m.download_pct }))}
+                    value={llamacppModel}
+                    onChange={setLlamacppModel}
+                    width="flex-1 min-w-[240px]"
+                    chips={useChips(t, ['llm'])}
+                  />
+                  {llamacppModels.find((m) => m.slug === llamacppModel)?.downloaded ? (
+                    <Button
+                      variant="destructive" size="sm"
+                      className="h-6 gap-1 px-2 text-[11px]"
+                      onClick={() => deleteDownloadedModel('llamacpp', llamacppModel, llamacppModels.find((m) => m.slug === llamacppModel)?.name || llamacppModel, setLlamacppModelDeleting)}
+                      disabled={llamacppModelDeleting}
+                    >
+                      <Trash2 className="h-3 w-3 mr-1" />
+                      {llamacppModelDeleting ? t('inst.deleting') : t('inst.delete')}
+                    </Button>
+                  ) : (
+                    <Button
+                      size="sm"
+                      className="h-6 gap-1 px-2 text-[11px]"
+                      onClick={startLlamacppModel}
+                      disabled={!llamacppModel || llamacppModelDownloading || ollamaModelDownloading}
+                    >
+                      <Download className="h-3 w-3 mr-1" />
+                      {llamacppModelDownloading ? t('inst.downloading') : t('inst.download')}
+                    </Button>
+                  )}
+                </div>
+                <ModelSourceLink url={llamacppModels.find((m) => m.slug === llamacppModel)?.url || `https://huggingface.co/${llamacppModel}`} name={llamacppModel} />
+              </div>
+        </CollapsibleCard>
         )}
 
         {/* Ollama card */}
@@ -2672,6 +2799,43 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
               {ollama?.installed && (
                 <span className="text-xs text-muted-foreground font-mono truncate">~/ollama</span>
               )}
+            </div>
+            {/* Model downloader: the same curated GGUF list as the llama.cpp /
+                LM Studio cards, pulled natively (ollama pull hf.co/<repo>:<QUANT>)
+                — Ollama fetches the GGUF straight from the Hub, no file copy. */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">{t('inst.oModelLabel')}</label>
+              <div className="flex items-center gap-2 flex-wrap">
+                <ModelPicker
+                  entries={ollamaModels.map((m) => ({ key: m.slug, name: m.name, family: m.family, tag: m.kind, meta: m.size, downloaded: m.downloaded, pct: m.download_pct }))}
+                  value={ollamaModel}
+                  onChange={setOllamaModel}
+                  width="flex-1 min-w-[240px]"
+                  chips={useChips(t, ['llm'])}
+                />
+                {ollamaModels.find((m) => m.slug === ollamaModel)?.downloaded ? (
+                  <Button
+                    variant="destructive" size="sm"
+                    className="h-6 gap-1 px-2 text-[11px]"
+                    onClick={() => deleteDownloadedModel('ollama', ollamaModel, ollamaModels.find((m) => m.slug === ollamaModel)?.name || ollamaModel, setOllamaModelDeleting)}
+                    disabled={ollamaModelDeleting}
+                  >
+                    <Trash2 className="h-3 w-3 mr-1" />
+                    {ollamaModelDeleting ? t('inst.deleting') : t('inst.delete')}
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    className="h-6 gap-1 px-2 text-[11px]"
+                    onClick={startOllamaModel}
+                    disabled={!ollamaModel || ollamaModelDownloading || llamacppModelDownloading}
+                  >
+                    <Download className="h-3 w-3 mr-1" />
+                    {ollamaModelDownloading ? t('inst.downloading') : t('inst.download')}
+                  </Button>
+                )}
+              </div>
+              <ModelSourceLink url={ollamaModels.find((m) => m.slug === ollamaModel)?.url || `https://huggingface.co/${ollamaModel}`} name={ollamaModel} />
             </div>
           </CollapsibleCard>
         )}
