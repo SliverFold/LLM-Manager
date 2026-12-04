@@ -3905,10 +3905,9 @@ def media_backends_status():
             'llm': bool(spec.get('llm', False)),
             'running': _media_backend_running(slug),
             'startable': slug != 'diffrhythm',
-            # Downloaded-model list for the card body — only probed when the
-            # backend is actually installed (keeps the 4s status poll cheap).
-            'models': (list_media_models(slug) or {}).get('models', [])
-                       if det['installed'] else [],
+            # Model download/adopt lives on the backend's installer card;
+            # the media card only counts outputs (models payload dropped —
+            # it was re-probing every catalog on each 4 s poll for nothing).
             'outputs': media_output_stats(slug, det.get('dir')),
         })
     return rows

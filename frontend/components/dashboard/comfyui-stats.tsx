@@ -55,13 +55,6 @@ interface PaitonModel {
 // Media backend engines (InvokeAI/WanGP/Fugue/LocalAI/ACE-Step/DiffRhythm/
 // MusicGPT): installed via the Backend Installers cards, started from here,
 // each with its own interface port.
-interface MediaBackendModel {
-  slug: string;
-  name: string;
-  kind: string;
-  size: string;
-  downloaded: boolean;
-}
 interface MediaBackendRow {
   slug: string;
   name: string;
@@ -74,7 +67,6 @@ interface MediaBackendRow {
   running: boolean;
   startable?: boolean;
   llm?: boolean;
-  models?: MediaBackendModel[];
   outputs?: { images: number; videos: number; audio: number };
 }
 interface MediaStatus {
@@ -611,7 +603,6 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
         {(() => {
           const b = backendFor(engine);
           if (!b) return null;
-          const models = b.models || [];
           return (
             <div className="text-xs space-y-2">
               {!b.installed && (
@@ -627,25 +618,10 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
               {!b.ui && (
                 <p className="text-muted-foreground">{uiModeText(b.slug)}</p>
               )}
-              {b.installed && models.length > 0 && (
-                <div className="flex items-center gap-2 pt-1 border-t border-border/40">
-                  {/* Models are downloaded/adopted on the backend's installer
-                      card; Start here just serves the first downloaded one
-                      (the app itself loads models in its own UI). */}
-                  {(() => {
-                    const chosen = models.find((m) => m.downloaded);
-                    return (
-                      <>
-                        <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${chosen ? 'bg-emerald-500' : 'bg-muted-foreground/40'}`} />
-                        <span className="text-muted-foreground truncate">
-                          {chosen ? `${t('cu.model')}: ${chosen.name} · ${chosen.size}` : t('cu.dlHint')}
-                        </span>
-                      </>
-                    );
-                  })()}
-                </div>
-              )}
               <div className="pt-1 border-t border-border/40">
+                {/* No model rows here on purpose: download/adopt lives on the
+                    backend's installer card; Start auto-serves the first
+                    downloaded model, the app loads the rest in its own UI. */}
                 <EngineCounters o={b.outputs} />
               </div>
             </div>
