@@ -408,13 +408,20 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   const [perfValue, setPerfValue] = useState<string[]>([]);
   const [perfSaving, setPerfSaving] = useState(false);
   const [perfLoaded, setPerfLoaded] = useState(false);
+  // The GPU vendor this service sits on, as the backend resolved it — the
+  // preset list it returns is already filtered to this vendor, and the
+  // header chip row shows the full vendor support matrix (same
+  // MAIN_GPU_SUPPORT table the backend installer cards use) with this
+  // service's own card lit.
+  const [perfVendor, setPerfVendor] = useState('');
+  const [perfVendorSupport, setPerfVendorSupport] = useState<Record<string, string>>({});
   useEffect(() => {
     // every loader may declare arms now (strata/radiance/paiton included);
     // an empty catalog comes back as [] and the strip hides itself.
     let live = true;
     fetch(getApiUrl(`/api/service/${serviceKey}/perf-presets`))
       .then((r) => r.json())
-      .then((d) => { if (live && d?.success) { setPerfPresets(d.presets || []); setPerfValue(Array.isArray(d.current) ? d.current : (d.current && d.current !== 'default' ? [d.current] : [])); setPerfLoaded(true); } })
+      .then((d) => { if (live && d?.success) { setPerfPresets(d.presets || []); setPerfVendor(d.vendor || ''); setPerfVendorSupport(d.vendor_support || {}); setPerfValue(Array.isArray(d.current) ? d.current : (d.current && d.current !== 'default' ? [d.current] : [])); setPerfLoaded(true); } })
       .catch(() => {});
     return () => { live = false; };
   }, [serviceKey, service.loader, resetNonce]);
@@ -1130,6 +1137,32 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     </div>
   ) : null;
 
+  // Service-card vendor chips (user palette): each vendor keeps its own
+  // colour, the active one goes bright (heavier fill + ring + light text),
+  // the inactive stay in-colour but muted. Order is fixed Nvidia/AMD/Intel/
+  // CPU, same as the backend installer cards' VendorChips.
+  const VENDOR_CHIP: Record<string, { label: string; on: string; off: string }> = {
+    nvidia: {
+      label: 'Nvidia',
+      on: 'border-emerald-400/70 bg-emerald-500/25 text-emerald-300 ring-1 ring-emerald-400/50 font-semibold',
+      off: 'border-emerald-500/25 bg-emerald-500/5 text-emerald-500/70',
+    },
+    amd: {
+      label: 'AMD',
+      on: 'border-red-400/70 bg-red-500/25 text-red-300 ring-1 ring-red-400/50 font-semibold',
+      off: 'border-red-500/25 bg-red-500/5 text-red-500/70',
+    },
+    intel: {
+      label: 'Intel',
+      on: 'border-blue-400/70 bg-blue-500/25 text-blue-300 ring-1 ring-blue-400/50 font-semibold',
+      off: 'border-blue-500/25 bg-blue-500/5 text-blue-500/70',
+    },
+    cpu: {
+      label: 'CPU',
+      on: 'border-zinc-300/70 bg-zinc-400/25 text-zinc-200 ring-1 ring-zinc-300/50 font-semibold',
+      off: 'border-zinc-500/25 bg-zinc-500/5 text-zinc-400/70',
+    },
+  };
   const perfSupported = perfLoaded && perfPresets.some((p) => p.id !== 'default');
   // Multi-select arm list under a collapsible 'Flags/Options' header: the
   // whole header row toggles (chevron is decorative), the collapsed state
@@ -1146,6 +1179,30 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
         className="flex w-full cursor-pointer select-none items-center gap-2">
         <span aria-hidden className="text-[10px] text-muted-foreground">{perfOpen ? '▼' : '▶'}</span>
         <label className="text-sm font-medium">{t('sd.flagsTitle')}</label>
+        {perfVendor && Object.keys(perfVendorSupport).length > 0 && (
+          // Full vendor row in VendorChips order (Nvidia, AMD, Intel, CPU),
+          // same support matrix the backend installer cards print (✓ yes,
+          // ◐ partial, ✗ none). The card this service runs on is lit bright
+          // in its vendor colour; the rest stay in colour but muted.
+          <span className="flex shrink-0 items-center gap-1.5">
+            <span className="flex items-center gap-1">
+              {(['nvidia', 'amd', 'intel', 'cpu'] as const)
+                .filter((k) => perfVendorSupport[k])
+                .map((k) => {
+                  const lvl = perfVendorSupport[k];
+                  const isActive = perfVendor === k;
+                  const v = VENDOR_CHIP[k];
+                  return (
+                    <span key={k}
+                      className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${isActive ? v.on : v.off}`}>
+                      {v.label} {lvl === 'yes' ? '✓' : lvl === 'partial' ? '◐' : '✗'}
+                    </span>
+                  );
+                })}
+            </span>
+            <span className="truncate text-[10px] text-muted-foreground">{t('sd.flagsVendorNote')}</span>
+          </span>
+        )}
         {perfValue.length > 0 && (
           <span className="rounded bg-primary/15 px-1 text-[10px] font-medium text-primary">{perfValue.length}</span>
         )}

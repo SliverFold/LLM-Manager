@@ -889,7 +889,21 @@ def service_perf_presets(service_key):
     raw = (SERVICES[service_key].get('default_params') or {}).get('perf_preset')
     if isinstance(raw, str):
         raw = [] if raw == 'default' else [raw]  # legacy single-select form
-    return jsonify({'success': True, 'vendor': vendor, 'presets': visible,
+    # Vendor support matrix for THIS loader — the same MAIN_GPU_SUPPORT table
+    # the backend installer cards' VendorChips light up from, so the service
+    # card can show the full row (all vendors, compatibility marks) with this
+    # service's own card lit. Loader keys that differ from installer slugs
+    # map by hand; unknown loaders send {} and the FE skips the row.
+    _slug = {'llama_cpp': 'llamacpp'}.get(
+        SERVICES[service_key].get('loader') or 'vllm',
+        SERVICES[service_key].get('loader') or 'vllm')
+    try:
+        from installer import MAIN_GPU_SUPPORT
+        vsupport = MAIN_GPU_SUPPORT.get(_slug) or {}
+    except Exception:
+        vsupport = {}
+    return jsonify({'success': True, 'vendor': vendor, 'vendor_support': vsupport,
+                    'presets': visible,
                     'current': [str(x) for x in (raw or []) if str(x) and str(x) != 'default']})
 
 
