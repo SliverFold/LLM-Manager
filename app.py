@@ -7160,6 +7160,7 @@ def media_backend_start():
     except Exception as e:
         return jsonify({'success': False, 'message': f'Failed to launch {spec["name"]}: {e}'}), 500
     installer.LAUNCHED_MEDIA_PIDS[slug] = proc.pid
+    installer.MEDIA_RUN_SINCE[slug] = time.time()
     return jsonify({'success': True, 'pid': proc.pid, 'gpu': gpu,
                     'url': f"http://127.0.0.1:{port}/" if port else None,
                     'message': f'{spec["name"]} starting on GPU {gpu} (pid {proc.pid}) — '

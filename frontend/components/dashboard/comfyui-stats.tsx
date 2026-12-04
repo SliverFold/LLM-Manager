@@ -73,7 +73,9 @@ interface MediaBackendRow {
   note: string;
   running: boolean;
   startable?: boolean;
+  llm?: boolean;
   models?: MediaBackendModel[];
+  outputs?: { images: number; videos: number; audio: number };
 }
 interface MediaStatus {
   radiance: { running: boolean; model: string | null; port: number; url: string; models: RadianceModel[] };
@@ -133,6 +135,23 @@ function MediaCounters({ s, dim }: { s: ComfyUIStatus; dim?: boolean }) {
   );
 }
 
+// Same counters for the media-engine cards: installed backends get real
+// numbers from a disk scan of their output dirs (backend 'outputs'); the
+// API-only engines (Radiance, Paiton) return media in the response, so
+// they legitimately show zeros.
+function EngineCounters({ o }: { o?: { images: number; videos: number; audio: number } }) {
+  const { t } = useLang();
+  const n = o || { images: 0, videos: 0, audio: 0 };
+  return (
+    <div className="flex items-center gap-3">
+      <span className="text-muted-foreground shrink-0">{t('cu.generated')}</span>
+      <span className="font-mono truncate ml-auto text-foreground">
+        {n.images} {t('cu.images')} · {n.videos} {t('cu.videos')} · {n.audio} {t('cu.audio')}
+      </span>
+    </div>
+  );
+}
+
 export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug?: string) => void }) {
   const { t } = useLang();
   // One card, three engines (the header dropdown switches between them).
@@ -155,8 +174,6 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
   const [starting, setStarting] = useState(false);
   const [radModel, setRadModel] = useState<string>('');
   const [paitonSlug, setPaitonSlug] = useState<string>('');
-  // Which backend-catalog model the compact model dropdown shows per slug.
-  const [backendModelSel, setBackendModelSel] = useState<Record<string, string>>({});
   // Client-side smoothing for the "Current" timer: the server value is only
   // sampled every 2s poll, so between polls we extrapolate from the last
   // received (value, timestamp) anchor. Smooth 0.1s ticks, zero extra load.
@@ -549,6 +566,11 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
                 <p className="text-muted-foreground">{t('cu.radianceNote')}</p>
               </div>
             )}
+            {/* Radiance returns media in the API response — the server keeps
+                no files, so these counters stay at zero by design. */}
+            <div className="pt-1 border-t border-border/40">
+              <EngineCounters />
+            </div>
           </div>
         )}
 
@@ -578,6 +600,11 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
                 <span className="font-mono text-muted-foreground ml-auto shrink-0">:{paitonSel.port}</span>
               </div>
             )}
+            {/* Paiton media servers speak the OpenAI media APIs — generations
+                come back in the response, nothing on disk, so zero is true. */}
+            <div className="pt-1 border-t border-border/40">
+              <EngineCounters />
+            </div>
           </div>
         )}
 
@@ -585,8 +612,6 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
           const b = backendFor(engine);
           if (!b) return null;
           const models = b.models || [];
-          const sel = models.find((m) => m.slug === backendModelSel[b.slug])
-            || models.find((m) => m.downloaded) || models[0];
           return (
             <div className="text-xs space-y-2">
               {!b.installed && (
@@ -603,28 +628,26 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
                 <p className="text-muted-foreground">{uiModeText(b.slug)}</p>
               )}
               {b.installed && models.length > 0 && (
-                <div className="space-y-1.5 pt-1 border-t border-border/40">
-                  {/* Compact dropdown instead of one row per model — the
-                      catalog can hold many quants without growing the card. */}
-                  <select
-                    value={sel.slug}
-                    onChange={(e) => setBackendModelSel((p) => ({ ...p, [b.slug]: e.target.value }))}
-                    className="w-full h-8 rounded-md border border-border bg-background px-2 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
-                  >
-                    {models.map((m) => (
-                      <option key={m.slug} value={m.slug} style={m.downloaded ? { color: '#10b981' } : undefined}>
-                        {m.downloaded ? '✓ ' : ''}{m.name} · {m.size}
-                      </option>
-                    ))}
-                  </select>
-                  <div className="flex items-center gap-2">
-                    <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${sel.downloaded ? 'bg-emerald-500' : 'bg-muted-foreground/40'}`} />
-                    <span className="text-muted-foreground truncate">
-                      {sel.downloaded ? `${t('cu.model')}: ${sel.size}` : t('cu.dlHint')}
-                    </span>
-                  </div>
+                <div className="flex items-center gap-2 pt-1 border-t border-border/40">
+                  {/* Models are downloaded/adopted on the backend's installer
+                      card; Start here just serves the first downloaded one
+                      (the app itself loads models in its own UI). */}
+                  {(() => {
+                    const chosen = models.find((m) => m.downloaded);
+                    return (
+                      <>
+                        <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${chosen ? 'bg-emerald-500' : 'bg-muted-foreground/40'}`} />
+                        <span className="text-muted-foreground truncate">
+                          {chosen ? `${t('cu.model')}: ${chosen.name} · ${chosen.size}` : t('cu.dlHint')}
+                        </span>
+                      </>
+                    );
+                  })()}
                 </div>
               )}
+              <div className="pt-1 border-t border-border/40">
+                <EngineCounters o={b.outputs} />
+              </div>
             </div>
           );
         })()}

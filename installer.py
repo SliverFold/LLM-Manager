@@ -3909,6 +3909,7 @@ def media_backends_status():
             # backend is actually installed (keeps the 4s status poll cheap).
             'models': (list_media_models(slug) or {}).get('models', [])
                        if det['installed'] else [],
+            'outputs': media_output_stats(slug, det.get('dir')),
         })
     return rows
 
@@ -3935,6 +3936,118 @@ MEDIA_PROCESS_TELL = {
 # backends. Manager restarts clear this AND kill those children (unit
 # cgroup), so the two states stay consistent.
 LAUNCHED_MEDIA_PIDS = {}
+
+
+# --- Per-backend generation counters -----------------------------------------
+# Backends that WRITE generations to disk (ComfyUI forks, Gradio apps,
+# InvokeAI, LocalAI...) are counted by scanning their install dir (plus known
+# data dirs) for media files touched since the start baseline. Engines that
+# return media over the API (Radiance, Paiton) keep nothing server-side, so
+# they read 0 by nature. Baseline: set when the manager starts a backend;
+# for backends the user started themselves, fall back to the live process'
+# start time so counts still track "when in use".
+MEDIA_RUN_SINCE = {}  # slug -> epoch seconds
+
+_MEDIA_EXT = {
+    'images': {'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'tiff'},
+    'videos': {'mp4', 'webm', 'mov', 'mkv', 'avi'},
+    'audio':  {'wav', 'mp3', 'flac', 'ogg', 'm4a', 'aac'},
+}
+# Never descend into these — repo assets, weights, venvs. The mtime filter
+# excludes old bundled media anyway; this just keeps the scan fast.
+_MEDIA_SCAN_SKIP = {'.venv', 'venv', '.git', 'node_modules', '__pycache__',
+                    '.cache', '.github', 'docs', 'examples', 'tests',
+                    'assets', 'static', 'public', 'models', 'model',
+                    'weights', 'custom_models', 'custom_nodes'}
+# Generation stores that live OUTSIDE the install dir.
+_MEDIA_EXTRA_DIRS = {
+    'invokeai': ['~/.invokeai'],
+    'fugue': ['~/.local/share/fugue'],
+}
+_MEDIA_OUT_CACHE = {}  # slug -> (monotonic, counts)
+
+
+def _proc_started(slug):
+    """Epoch seconds when the backend's process began, or None if not
+    running — covers generations from runs the manager did not launch."""
+    import psutil
+    pid = LAUNCHED_MEDIA_PIDS.get(slug)
+    if pid and not psutil.pid_exists(pid):
+        pid = None
+    if not pid:
+        tells = MEDIA_PROCESS_TELL.get(slug, ())
+        if not tells:
+            return None
+        for p in psutil.process_iter(['pid', 'cmdline']):
+            try:
+                argv = ' '.join(p.info['cmdline'] or [])
+                if argv and any(tl in argv for tl in tells):
+                    pid = p.info['pid']
+                    break
+            except Exception:
+                continue
+    if not pid:
+        return None
+    try:
+        st = Path(f'/proc/{pid}/stat').read_text()
+        start_ticks = int(st.rsplit(')', 1)[1].split()[19])
+        btime = next(int(l.split()[1]) for l in open('/proc/stat')
+                     if l.startswith('btime'))
+        return btime + start_ticks / os.sysconf('SC_CLK_TCK')
+    except Exception:
+        return None
+
+
+def media_output_stats(slug, det_dir):
+    """{images, videos, audio} generated on disk since the backend's last
+    start (cached 10 s — the status endpoint polls this every cycle)."""
+    now = time.monotonic()
+    c = _MEDIA_OUT_CACHE.get(slug)
+    if c and now - c[0] < 10:
+        return c[1]
+    base = MEDIA_RUN_SINCE.get(slug)
+    if base is None:
+        try:
+            base = _proc_started(slug)
+        except Exception:
+            base = None
+    out = {'images': 0, 'videos': 0, 'audio': 0}
+    if base is not None:
+        roots = []
+        if det_dir:
+            roots.append(Path(det_dir))
+        for p in _MEDIA_EXTRA_DIRS.get(slug, []):
+            roots.append(Path(os.path.expanduser(p)))
+
+        def walk(d, depth=0):
+            if depth > 8:
+                return
+            try:
+                entries = list(os.scandir(d))
+            except OSError:
+                return
+            for e in entries:
+                try:
+                    if e.is_dir(follow_symlinks=False):
+                        if e.name not in _MEDIA_SCAN_SKIP and not e.name.startswith('.'):
+                            walk(e.path, depth + 1)
+                    elif e.is_file(follow_symlinks=False):
+                        name = e.name
+                        if '.' not in name:
+                            continue
+                        ext = name.rsplit('.', 1)[-1].lower()
+                        for bucket, exts in _MEDIA_EXT.items():
+                            if ext in exts:
+                                if e.stat(follow_symlinks=False).st_mtime >= base:
+                                    out[bucket] += 1
+                                break
+                except OSError:
+                    continue
+        for r in roots:
+            if r.is_dir():
+                walk(str(r))
+    _MEDIA_OUT_CACHE[slug] = (now, out)
+    return out
 
 
 def _media_backend_running(slug):
