@@ -555,17 +555,15 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
                 <span className="text-muted-foreground line-clamp-2">{paitonSel.note}</span>
               </div>
             )}
-            {/* One status line per launcher — more than one can run at once
-                (they hold different ports). */}
-            <div className="space-y-1 pt-1 border-t border-border/40">
-              {media?.paiton.map((m) => (
-                <div key={m.slug} className="flex items-center gap-2">
-                  <span className={`h-1.5 w-1.5 rounded-full ${m.running ? 'bg-emerald-500' : 'bg-muted-foreground/40'}`} />
-                  <span className="truncate">{m.name}</span>
-                  <span className="font-mono text-muted-foreground ml-auto shrink-0">:{m.port}</span>
-                </div>
-              ))}
-            </div>
+            {/* One status line for the selected launcher — more than one can
+                run at once, but they are picked from the dropdown above. */}
+            {paitonSel && (
+              <div className="flex items-center gap-2 pt-1 border-t border-border/40">
+                <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${paitonSel.running ? 'bg-emerald-500' : 'bg-muted-foreground/40'}`} />
+                <span className="truncate">{paitonSel.name}</span>
+                <span className="font-mono text-muted-foreground ml-auto shrink-0">:{paitonSel.port}</span>
+              </div>
+            )}
           </div>
         )}
 

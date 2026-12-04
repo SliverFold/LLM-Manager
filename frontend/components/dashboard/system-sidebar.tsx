@@ -68,10 +68,10 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
     const r = mediaStatus.radiance;
     if (r) rows.push({ key: 'radiance', label: r.model ? `Radiance · ${r.model}` : 'Radiance', url: r.url, port: r.port, running: !!r.running, ui: true });
     const prun: any[] = (mediaStatus.paiton || []).filter((p: any) => p.running);
-    for (const p of prun) rows.push({ key: `paiton-${p.slug}`, label: `Paiton · ${p.name}`, url: `http://127.0.0.1:${p.port}/`, port: p.port, running: true, ui: true });
+    for (const p of prun) rows.push({ key: `paiton-${p.slug}`, label: 'Paiton', url: `http://127.0.0.1:${p.port}/`, port: p.port, running: true, ui: true });
     if (!prun.length && mediaStatus.paiton?.[0]) {
       const p = mediaStatus.paiton[0];
-      rows.push({ key: `paiton-${p.slug}`, label: `Paiton · ${p.name}`, url: '', port: p.port, running: false, ui: true });
+      rows.push({ key: `paiton-${p.slug}`, label: 'Paiton', url: '', port: p.port, running: false, ui: true });
     }
     // Media backends (InvokeAI/WanGP/Fugue/LocalAI/ACE-Step/DiffRhythm/
     // MusicGPT): one row per INSTALLED backend — the button exists as soon
