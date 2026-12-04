@@ -8067,6 +8067,20 @@ def download_media_model():
     return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
 
 
+@app.route('/api/installer/media/adopt', methods=['POST'])
+def adopt_media_model():
+    """Link an already-downloaded catalog model from ANOTHER backend's models
+    dir (symlink; the real file stays with the backend that downloaded it).
+    Body: {slug, model}. Reuses 10-25 GB video weights instead of re-fetching."""
+    body = request.get_json(silent=True) or {}
+    slug = (body.get('slug') or '').strip()
+    model = (body.get('model') or '').strip()
+    if slug not in installer.MEDIA_MODELS:
+        return jsonify({'success': False, 'message': f'no model catalog for {slug}'}), 400
+    result = installer.media_model_adopt(slug, model)
+    return jsonify(result), (200 if result.get('success') else 400)
+
+
 @app.route('/api/installer/paiton-download', methods=['POST'])
 def download_paiton():
     """Download the Paiton model weights for the chosen model (pull image + download

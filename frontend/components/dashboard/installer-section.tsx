@@ -11,7 +11,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { toast } from 'sonner';
 import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
-import { Cpu, Bot, Download, RefreshCw, ExternalLink, CheckCircle2, AlertCircle, Trash2, XCircle, Image as ImageIcon, Sparkles, Brain, ChevronDown, Search, Zap, Gauge, Terminal, Boxes, FileText, Copy, Palette } from 'lucide-react';
+import { Cpu, Bot, Download, RefreshCw, ExternalLink, CheckCircle2, AlertCircle, Trash2, XCircle, Image as ImageIcon, Sparkles, Brain, ChevronDown, Search, Zap, Gauge, Terminal, Boxes, FileText, Copy, Palette, Link2 } from 'lucide-react';
 
 type VendorState = {
   gpus?: Record<string, string> | null;
@@ -687,7 +687,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   // Media backends: rows from /api/installer/media/backends + per-slug model
   // catalogs + busy flags (one slug at a time per flag, like the comfy group).
   interface MediaBackendRow { slug: string; name: string; kind: string; url: string; dir: string; port: number | null; ui: boolean; note: string; installed: boolean; version: string | null; running: boolean; gpus?: Record<string, string>; active?: { vendor: string; stack?: string } | null }
-  interface MediaModelRow { slug: string; name: string; family?: string; kind: string; size: string; url?: string; note?: string; downloaded?: boolean; managed?: boolean }
+  interface MediaModelRow { slug: string; name: string; family?: string; kind: string; size: string; url?: string; note?: string; downloaded?: boolean; managed?: boolean; elsewhere?: string[] }
   const [mediaBackends, setMediaBackends] = useState<MediaBackendRow[]>([]);
   const [mediaModels, setMediaModels] = useState<Record<string, MediaModelRow[]>>({});
   const [mediaModelSel, setMediaModelSel] = useState<Record<string, string>>({});
@@ -695,6 +695,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   const [mediaUninstalling, setMediaUninstalling] = useState<string | null>(null);
   const [mediaUpdating, setMediaUpdating] = useState<string | null>(null);
   const [mediaDownloading, setMediaDownloading] = useState<string | null>(null);
+  const [mediaAdopting, setMediaAdopting] = useState<string | null>(null);
   const [mediaDeleting, setMediaDeleting] = useState<string | null>(null);
 
   const [removeVenv, setRemoveVenv] = useState(false);
@@ -1617,6 +1618,25 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
       setMediaDownloading(null);
     }
   }, [t, mediaModelSel]);
+  // 'Use existing': the model's exact files are already on disk from another
+  // backend — symlink them here (real file stays where it was downloaded).
+  const mediaAdopt = useCallback(async (slug: string) => {
+    const model = mediaModelSel[slug];
+    if (!model) return;
+    setMediaAdopting(slug);
+    try {
+      const res = await fetch(getApiUrl('/api/installer/media/adopt'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ slug, model }),
+      });
+      const data: { success: boolean; message?: string } = await res.json();
+      if (data.success) { toast.success(data.message || t('inst.useExisting')); refreshMediaModels(slug); }
+      else toast.error(data.message || 'Adopt failed');
+    } catch (e: any) {
+      toast.error(t('inst.startFailed', { msg: e?.message || String(e) }));
+    } finally {
+      setMediaAdopting(null);
+    }
+  }, [t, mediaModelSel, refreshMediaModels]);
   const mediaDelete = useCallback(async (slug: string, name: string) => {
     const model = mediaModelSel[slug];
     if (!model) return;
@@ -3060,6 +3080,23 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                         {t('inst.delete')}
                       </Button>
                     ) : sel && sel.managed !== false ? (
+                      sel.elsewhere && sel.elsewhere.length > 0 ? (
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-[11px] text-amber-500 max-w-[260px]" title={t('inst.foundElsewhere', { backends: sel.elsewhere.join(', ') })}>
+                            {t('inst.foundElsewhere', { backends: sel.elsewhere.join(', ') })}
+                          </span>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-6 gap-1 px-2 text-[11px]"
+                            onClick={() => mediaAdopt(s)}
+                            disabled={mediaAdopting !== null || mediaDownloading !== null || installing !== null || uninstalling !== null}
+                          >
+                            <Link2 className={`h-3 w-3 ${mediaAdopting === s ? 'animate-pulse' : ''}`} />
+                            {t('inst.useExisting')}
+                          </Button>
+                        </div>
+                      ) : (
                       <Button
                         variant="outline"
                         size="sm"
@@ -3070,6 +3107,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                         <Download className={`h-3 w-3 mr-1 ${mediaDownloading === s ? 'animate-pulse' : ''}`} />
                         {mediaDownloading === s ? 'Downloading…' : 'Download'}
                       </Button>
+                      )
                     ) : null}
                   </div>
                   {/* Catalog entries the installer only lists (their own install

@@ -3155,7 +3155,7 @@ MEDIA_BACKENDS = {
     },
     'llamafile': {
         'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'yes', 'cpu': 'yes'},
-        'name': 'llamafile', 'kind': 'llm', 'llm': True,
+        'name': 'Llamafile', 'kind': 'llm', 'llm': True,
         'url': 'https://github.com/mozilla-ai/llamafile',
         'dir': '~/llamafile', 'port': 8090, 'ui': True,
         'note': 'Single-file llama.cpp bundle (all GPU backends included). '
@@ -3462,6 +3462,174 @@ def media_model_launch_path(slug, model_slug):
     return os.path.join(media_models_dir(slug), cfg.get('launch') or cfg['files'][-1][2])
 
 
+# ---------------------------------------------------------------------------
+# Media-model hub + cross-backend reuse.
+#
+# The REAL file always stays in the dir of the backend whose card downloaded
+# it — every app reads its own models dir, so nothing upstream is disturbed.
+# ~/media-models is a symlink-only tree (kind/family/file) aggregating every
+# downloaded media model in one searchable place. When another backend's
+# catalog wants the same file (matched by HF repo+path — real identity, not
+# just filename), 'adopt' symlinks the existing file into its dir instead of
+# re-downloading 10-25 GB video weights. Rebuilds prune orphans, so
+# uninstalling the owning backend cleans up every consumer's stale link.
+# ---------------------------------------------------------------------------
+
+MEDIA_HUB_DIR = os.path.expanduser('~/media-models')
+
+
+def _media_file_index():
+    """(repo, src) -> real Path for every catalog file on disk anywhere."""
+    idx = {}
+    for slug in MEDIA_MODELS:
+        mdir = Path(media_models_dir(slug))
+        for cfg in MEDIA_MODELS[slug].values():
+            for repo, src, dest in cfg.get('files', []):
+                p = mdir / dest
+                if p.is_file() and not p.is_symlink():
+                    idx.setdefault((repo, src), p)
+    return idx
+
+
+def media_prune_orphan_links():
+    """Drop dangling adopt-links inside backend model dirs (owner uninstalled)."""
+    pruned = 0
+    for slug in MEDIA_BACKENDS:
+        mdir = Path(media_models_dir(slug))
+        if not mdir.is_dir():
+            continue
+        try:
+            for p in mdir.rglob('*'):
+                if p.is_symlink() and not p.exists():
+                    try:
+                        p.unlink()
+                        pruned += 1
+                    except OSError:
+                        pass
+        except Exception:
+            pass
+    return pruned
+
+
+def media_hub_rebuild():
+    """Rebuild ~/media-models as a symlink view of all downloaded media."""
+    hub = Path(MEDIA_HUB_DIR)
+    try:
+        if hub.is_symlink() or (hub.exists() and not hub.is_dir()):
+            return {'success': False, 'reason': f'{hub} is not a directory'}
+        hub.mkdir(parents=True, exist_ok=True)
+        n = links = pruned = 0
+        for p in list(hub.rglob('*')):
+            if p.is_symlink() and not p.exists():
+                try:
+                    p.unlink()
+                    pruned += 1
+                except OSError:
+                    pass
+        for slug, models in MEDIA_MODELS.items():
+            mdir = Path(media_models_dir(slug))
+            for ms, cfg in models.items():
+                kind = cfg.get('kind') or 'model'
+                fam = cfg.get('family') or cfg.get('name') or ms
+                for _repo, _src, dest in cfg.get('files', []):
+                    real = mdir / dest
+                    if not real.is_file() or real.is_symlink():
+                        continue
+                    d = hub / kind / fam
+                    d.mkdir(parents=True, exist_ok=True)
+                    link = d / real.name
+                    if link.is_symlink():
+                        try:
+                            if Path(os.readlink(link)) == real:
+                                links += 1
+                                continue
+                            link.unlink()
+                        except OSError:
+                            continue
+                    elif link.exists():
+                        continue  # a real file in the hub is never touched
+                    try:
+                        link.symlink_to(real)
+                        links += 1
+                    except OSError:
+                        pass
+                    n += 1
+        return {'success': True, 'links': links + n, 'added': n,
+                'pruned': pruned + media_prune_orphan_links(), 'dir': MEDIA_HUB_DIR}
+    except Exception as e:
+        return {'success': False, 'reason': str(e)}
+
+
+_HUB_T = [0.0]
+
+
+def media_hub_rebuild_throttled(min_gap=30.0):
+    import time as _t
+    if _t.time() - _HUB_T[0] < min_gap:
+        return None
+    _HUB_T[0] = _t.time()
+    return media_hub_rebuild()
+
+
+def media_model_elsewhere(slug, model_slug, idx=None):
+    """Backends OTHER than slug that hold this model's real files on disk."""
+    cfg = MEDIA_MODELS.get(slug, {}).get(model_slug)
+    if not cfg or not cfg.get('files'):
+        return []
+    idx = idx if idx is not None else _media_file_index()
+    hits = set()
+    for repo, src, _dest in cfg['files']:
+        real = idx.get((repo, src))
+        if real is None:
+            return []  # every file must exist somewhere to count as available
+        for s2, scfg in MEDIA_BACKENDS.items():
+            if s2 == slug:
+                continue
+            if real.is_file() and not real.is_symlink() \
+                    and str(real).startswith(media_models_dir(s2) + os.sep):
+                hits.add(scfg['name'])
+                break
+    return sorted(hits)
+
+
+def media_model_adopt(slug, model_slug):
+    """Symlink an existing catalog model from another backend's dir."""
+    models = MEDIA_MODELS.get(slug, {})
+    cfg = models.get(model_slug)
+    if cfg is None:  # cards send display names too — resolve like delete does
+        for c2 in models.values():
+            if c2.get('name') == model_slug:
+                cfg = c2
+                break
+    if not cfg or not cfg.get('files'):
+        return {'success': False, 'message': 'Unknown model — nothing linked.'}
+    # only adopt when every file already exists elsewhere as a real file
+    idx = _media_file_index()
+    srcs = {}
+    for repo, src, dest in cfg['files']:
+        real = idx.get((repo, src))
+        if real is None:
+            return {'success': False,
+                    'message': f'{cfg["name"]} is not fully downloaded elsewhere — use Download.'}
+        srcs[dest] = real
+    mine = Path(media_models_dir(slug))
+    linked = []
+    for dest, real in srcs.items():
+        link = mine / dest
+        if link.is_symlink() or link.exists():
+            linked.append(dest)
+            continue
+        try:
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(real)
+            linked.append(dest)
+        except OSError as e:
+            return {'success': False, 'message': f'Could not link {dest}: {e}'}
+    media_hub_rebuild()
+    return {'success': True, 'linked': linked,
+            'message': f'Linked {len(linked)} file(s) from existing downloads — no re-download.'}
+
+
 def detect_media_backend(slug):
     """Installed? per backend — each has its own tell."""
     d = Path(os.path.expanduser(MEDIA_BACKENDS[slug]['dir']))
@@ -3507,6 +3675,7 @@ def detect_media_backend(slug):
 
 def list_media_models(slug):
     """Catalog + downloaded flag for one media backend's models."""
+    media_hub_rebuild_throttled()
     models_dir = Path(media_models_dir(slug))
     on_disk = set()
     if models_dir.is_dir():
@@ -3519,6 +3688,7 @@ def list_media_models(slug):
         except Exception:
             pass
     out = []
+    fidx = _media_file_index()
     for ms, cfg in MEDIA_MODELS.get(slug, {}).items():
         if cfg.get('gallery'):
             # LocalAI gallery entries: its installer writes a <name>*.yaml
@@ -3538,6 +3708,8 @@ def list_media_models(slug):
         out.append({'slug': ms, 'name': cfg['name'], 'family': cfg.get('family', ''),
                     'kind': cfg['kind'], 'size': cfg['size'], 'note': cfg.get('note', ''),
                     'managed': cfg.get('managed', True),
+                    'elsewhere': ([] if downloaded else
+                                  media_model_elsewhere(slug, ms, fidx)),
                     'url': cfg.get('url') or (f"https://huggingface.co/{cfg['files'][0][0]}"
                                              if cfg.get('files') else ''),
                     'downloaded': downloaded})
@@ -4130,9 +4302,21 @@ def delete_downloaded_model(kind, params):
     # inside that kind's own model directory. A resolved path outside it (a
     # stray '../' in a catalog field, a link pointing elsewhere) is refused —
     # the catalog is curated, so a mismatch means something is wrong upstream.
+    # EXCEPTION: adopt-links (symlinks into ANOTHER backend's models dir, made
+    # by media_model_adopt) are removed as links only — the link path must sit
+    # in base, and the shared real file is left untouched (its owning backend
+    # reports it and frees it when IT deletes the model).
     if base and targets:
         root = os.path.realpath(base) + os.sep
-        outside = [t for t in targets if not os.path.realpath(t).startswith(root)]
+        media_kind = kind in MEDIA_MODELS
+        outside = []
+        for t in targets:
+            if os.path.realpath(t).startswith(root):
+                continue
+            if (media_kind and os.path.islink(t)
+                    and os.path.abspath(t).startswith(os.path.abspath(base) + os.sep)):
+                continue  # adopt-link: only the link inside base is removed
+            outside.append(t)
         if outside:
             return {'success': False,
                     'message': f'Refused: {outside[0]} resolves outside {base} — nothing deleted.'}
@@ -4141,14 +4325,22 @@ def delete_downloaded_model(kind, params):
     if not targets:
         return {'success': True, 'message': f'"{name}" was not found on disk — nothing to delete.', 'freed_gb': 0}
 
-    freed = sum(_path_size(t) for t in targets)
+    freed = 0
+    for t in targets:
+        if os.path.islink(t):
+            continue  # a link's bytes are owned by another dir; not freed here
+        freed += _path_size(t)
     for t in targets:
         # Guard again right before removing (something may have changed since
         # the size pass); rmtree/remove only ever run on catalog-resolved paths.
-        if os.path.isdir(t):
+        if os.path.islink(t):
+            os.unlink(t)
+        elif os.path.isdir(t):
             shutil.rmtree(t)
         elif os.path.isfile(t):
             os.remove(t)
+    if kind in MEDIA_MODELS:
+        media_hub_rebuild()
     return {'success': True, 'message': f'Deleted "{name}" — {freed / 1e9:.1f} GB freed.', 'freed_gb': round(freed / 1e9, 2)}
 
 
