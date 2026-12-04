@@ -65,4 +65,5 @@ else
   log "WARNING: agent-canvas not found on PATH (npm missing or Node too old?)"
   exit 1
 fi
+bash "$(dirname "$0")/register_ov_mcp.sh" openhands || true
 log "Done — pick OpenHands on a service card's Chat row to attach it (Canvas UI)."

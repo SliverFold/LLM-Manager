@@ -77,4 +77,5 @@ else
   log "WARNING: opencode not found on PATH (npm missing or Node too old?)"
   exit 1
 fi
+bash "$(dirname "$0")/register_ov_mcp.sh" opencode || true
 log "Done — pick OpenCode on a service card's Chat row to attach it (Web UI served by 'opencode serve')."

@@ -63,4 +63,5 @@ else
   log "WARNING: openclaw not found on PATH (npm missing or Node too old?)"
   exit 1
 fi
+bash "$(dirname "$0")/register_ov_mcp.sh" openclaw || true
 log "Done — pick OpenClaw on a service card's Chat row to attach it (Gateway + Control UI on :18789)."
