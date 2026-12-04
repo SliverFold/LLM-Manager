@@ -405,10 +405,12 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
               <option value="comfyui">{t('cu.engine_comfyui')}</option>
               <option value="radiance">{t('cu.engine_radiance')}</option>
               <option value="paiton">{t('cu.engine_paiton')}</option>
-              {/* Media backends appear here once their installer card has
-                  installed them — one engine per backend, own port + UI. */}
-              {media?.backends?.filter((b) => b.installed).map((b) => (
-                <option key={b.slug} value={b.slug}>{b.name}</option>
+              {/* Every installer backend appears here — installed ones start
+                  directly, not-installed ones show where to get them. */}
+              {media?.backends?.map((b) => (
+                <option key={b.slug} value={b.slug}>
+                  {b.name}{b.installed ? '' : ` · ${t('inst.notInstalled').toLowerCase()}`}
+                </option>
               ))}
             </select>
           </span>
@@ -430,7 +432,7 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
                 {t('cu.openUi')}
               </Button>
             )}
-            {!running && backendFor(engine)?.startable !== false && (
+            {!running && backendFor(engine)?.startable !== false && backendFor(engine)?.installed !== false && (
               <Button
                 size="sm"
                 className="h-7 px-2 text-xs"
@@ -575,6 +577,9 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
             || models.find((m) => m.downloaded) || models[0];
           return (
             <div className="text-xs space-y-2">
+              {!b.installed && (
+                <p className="text-muted-foreground">{t('cu.backendNotInstalled', { engine: b.name })}</p>
+              )}
               <div className="flex items-center gap-2">
                 <KindTag kind={b.kind} />
                 <span className="text-muted-foreground line-clamp-2">{b.note}</span>
@@ -585,7 +590,7 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
               {!b.ui && (
                 <p className="text-muted-foreground">{t('cu.backendNoUi')}</p>
               )}
-              {models.length > 0 && (
+              {b.installed && models.length > 0 && (
                 <div className="space-y-1.5 pt-1 border-t border-border/40">
                   {/* Compact dropdown instead of one row per model — the
                       catalog can hold many quants without growing the card. */}
