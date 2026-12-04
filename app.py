@@ -2959,6 +2959,17 @@ def _port_listening(port, host='127.0.0.1'):
 def _stop_harness(service_key):
     """Terminate a harness process this backend started for the service."""
     p = _harness_procs.pop(service_key, None)
+    # Agent Canvas is shared across services AND daemonizes: the launcher
+    # handle dies while its node/uvx children keep running under their own
+    # process groups — pattern-kill the whole stack when the service being
+    # stopped uses it (the next Chat click relaunches it).
+    if (SERVICES.get(service_key) or {}).get('chat_harness') == 'openhands':
+        _harness_procs.pop('__openhands__', None)
+        for pat in ('agent-canvas', 'openhands-agent-server', 'openhands-automation'):
+            try:
+                subprocess.run(['pkill', '-f', pat], capture_output=True, timeout=5)
+            except Exception:
+                pass
     if p and p.poll() is None:
         try:
             p.terminate()
@@ -3002,8 +3013,31 @@ def _start_harness(kind, service_key, service):
             _harness_procs['__openhands__'] = p
         for _ in range(30):
             if _port_listening(8123):
+                reg = str(REPO_DIR / 'scripts' / 'register_ov_mcp.sh')
+                if os.path.exists(reg):
+                    subprocess.Popen(['bash', reg, 'openhands', '30'],
+                                     start_new_session=True)
                 return 'http://127.0.0.1:8123'
             time.sleep(0.5)
+        # First uvx boot downloads the whole SDK — minutes, not seconds. The
+        # canvas launcher daemonizes (its children outlive the Popen handle),
+        # so p.poll() proves nothing: check for a live canvas process or a
+        # responding agent-server instead, and hand back the URL if either is
+        # there — the tab can just reload once boot finishes.
+        alive = _port_listening(18000)
+        if not alive:
+            try:
+                r = subprocess.run(['pgrep', '-f', 'agent-canvas'],
+                                   capture_output=True, timeout=5)
+                alive = r.returncode == 0
+            except Exception:
+                pass
+        if alive:
+            reg = str(REPO_DIR / 'scripts' / 'register_ov_mcp.sh')
+            if os.path.exists(reg):
+                subprocess.Popen(['bash', reg, 'openhands', '30'],
+                                 start_new_session=True)
+            return 'http://127.0.0.1:8123'
         raise RuntimeError('Agent Canvas did not come up on :8123 — it needs Node 24+ and uv (uvx).')
     if kind == 'opencode':
         # One `opencode serve` per service on a stable port, with a

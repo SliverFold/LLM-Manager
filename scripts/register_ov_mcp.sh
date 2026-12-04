@@ -52,10 +52,45 @@ case "$kind" in
       || echo "WARNING: 'openclaw mcp add openviking' failed."
     ;;
   openhands)
-    # Canvas keeps MCP servers in its encrypted settings store — one manual add:
-    echo "OpenHands Canvas: add OpenViking once in the UI (Customize > MCP Servers > Add custom server):"
-    echo "  Server Type: SHTTP   URL: $OV_URL   Authentication: Header"
-    echo "  Headers: X-API-Key=*** from ~/.openviking/ovcli.conf> / X-OpenViking-Account=$OV_ACCT / X-OpenViking-User=$OV_USER"
+    # Agent Canvas keeps MCP servers in its settings store, but it is a plain
+    # REST API: agent-server (default :18000) with X-Session-API-Key auth.
+    # Key file + endpoints are documented by agent-canvas's own bundled
+    # 'agent-canvas-environment' skill. $2 = extra retry minutes for callers
+    # that fire this while Canvas is still booting (first uvx run downloads).
+    wait_min="${2:-0}"
+    python3 - "$OV_URL" "$OV_KEY" "$OV_ACCT" "$OV_USER" "$wait_min" <<'PY'
+import json, sys, time, urllib.error, urllib.request
+url, key, acct, user, wait_min = sys.argv[1:6]
+base = 'http://127.0.0.1:18000'
+keyfile = __import__('os').path.expanduser('~/.openhands/agent-canvas/api-key.txt')
+server = {'transport': 'streamable-http', 'url': url, 'headers': {
+    'X-API-Key': key, 'X-OpenViking-Account': acct, 'X-OpenViking-User': user}}
+deadline = time.time() + int(wait_min) * 60
+while True:
+    sess = ''
+    try:
+        sess = open(keyfile).read().strip()
+        req = urllib.request.Request(f'{base}/api/settings/mcp/openviking',
+                                     data=json.dumps(server).encode(), method='POST',
+                                     headers={'Content-Type': 'application/json',
+                                              'X-Session-API-Key': sess})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            print('OpenViking memory wired into Agent Canvas (settings.mcp_config).')
+            break
+    except urllib.error.HTTPError as e:
+        if e.code == 409:
+            print('OpenViking memory already wired into Agent Canvas.')
+        elif e.code in (401, 403):
+            print('WARNING: Agent Canvas rejected the session key — not wired.')
+        else:
+            print(f'WARNING: Agent Canvas settings API returned {e.code}.')
+        break
+    except Exception:
+        if time.time() >= deadline:
+            print('Agent Canvas not reachable on :18000 — will retry at next launch.')
+            break
+        time.sleep(15)
+PY
     ;;
   *) echo "unknown harness kind: $kind"; exit 1 ;;
 esac
