@@ -351,6 +351,13 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
     }
   };
 
+  // per-backend phrasing for the no-web-UI label (installer status 'ui')
+  const uiModeText = (slug: string) =>
+    slug === 'fugue' ? t('cu.uiDesktopApp')
+    : slug === 'tensorrt' ? t('cu.uiApiOnly')
+    : slug === 'diffrhythm' ? t('cu.uiScripts')
+    : t('cu.backendNoUi');
+
   const openUi = () => {
     const b = backendFor(engine);
     if (b) {
@@ -418,6 +425,15 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
           >
             {running ? t('cu.running') : t('cu.stopped')}
           </Badge>
+          {/* No-web-UI backends are labeled up front so Start's behavior
+              is obvious: Fugue pops a desktop AppImage window, TensorRT
+              serves an API only, DiffRhythm is scripts-only. */}
+          {backendFor(engine) && !backendFor(engine)!.ui && (
+            <Badge variant="secondary"
+                   className="bg-amber-500/15 text-amber-600 dark:text-amber-400">
+              {uiModeText(backendFor(engine)!.slug)}
+            </Badge>
+          )}
           <div className="flex items-center gap-1">
             {running && (!backendFor(engine) || backendFor(engine)!.ui) && (
               <Button
@@ -584,7 +600,7 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
                 <Metric label={t('cu.port')} value={b.port ? `:${b.port}` : '—'} accent={!!b.port} />
               </div>
               {!b.ui && (
-                <p className="text-muted-foreground">{t('cu.backendNoUi')}</p>
+                <p className="text-muted-foreground">{uiModeText(b.slug)}</p>
               )}
               {b.installed && models.length > 0 && (
                 <div className="space-y-1.5 pt-1 border-t border-border/40">
