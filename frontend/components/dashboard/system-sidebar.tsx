@@ -38,11 +38,25 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
   // Getting started: full-area pop-out (Dialog), not locked to the sidebar.
   const [gsOpen, setGsOpen] = useState(false);
 
-  // Chat-list order is the user's, kept in localStorage: saved keys first
-  // (minus any deleted services), then any new services appended.
+  // Chat-list order is the user's. The source of truth is the BACKEND
+  // (config/chat_order.json) so it survives reboots/ephemeral browser profiles
+  // and matches across machines; localStorage is only a same-browser cache
+  // for the first paint. Saved keys first (minus any deleted services), then
+  // any new services appended.
   const [chatOrder, setChatOrder] = useState<string[]>(() => {
     try { return JSON.parse(localStorage.getItem('lm_chat_order') || '[]'); } catch { return []; }
   });
+  useEffect(() => {
+    fetch(getApiUrl('/api/chat-order'))
+      .then((r) => r.json())
+      .then((d) => {
+        if (Array.isArray(d?.order)) {
+          setChatOrder(d.order);
+          try { localStorage.setItem('lm_chat_order', JSON.stringify(d.order)); } catch {}
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   // Media engines (ComfyUI / Radiance / Paiton containers) — drives the
   // green launcher rows below the chat list. Polled separately from services.
@@ -98,6 +112,15 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
     [cur[i - 1], cur[i]] = [cur[i], cur[i - 1]];
     setChatOrder(cur);
     try { localStorage.setItem('lm_chat_order', JSON.stringify(cur)); } catch {}
+    // Persist to the backend (survives reboots, same order everywhere).
+    fetch(getApiUrl('/api/chat-order'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ order: cur }),
+    }).then((r) => r.json()).then((d) => {
+      if (d?.success && Array.isArray(d.order)) setChatOrder(d.order);
+      else if (!d?.success) toast.error(d?.message || t('sidebar.chatOrderSaveFailed'));
+    }).catch(() => toast.error(t('sidebar.chatOrderSaveFailed')));
   };
 
   // Open a model's chat in a Hermes Webapp tab (one-use launch ticket).

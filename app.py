@@ -355,6 +355,48 @@ def save_services_config():
     with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
         json.dump(SERVICES, f, indent=4, ensure_ascii=False)
 
+# Sidebar chat-button order. Lives server-side (NOT browser localStorage) so
+# the order survives a reboot/ephemeral profile and is identical from every
+# machine and browser that opens the dashboard.
+CHAT_ORDER_FILE = Path(__file__).parent / 'config' / 'chat_order.json'
+
+def load_chat_order():
+    """Saved chat-button order: list of service keys (stale keys pruned)."""
+    try:
+        if CHAT_ORDER_FILE.exists():
+            with open(CHAT_ORDER_FILE, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+            if isinstance(data, list):
+                return [k for k in data if isinstance(k, str) and k in SERVICES]
+    except Exception as e:
+        print(f"chat order load failed: {e}")
+    return []
+
+@app.route('/api/chat-order')
+def get_chat_order():
+    return jsonify({'order': load_chat_order()})
+
+@app.route('/api/chat-order', methods=['POST'])
+def set_chat_order():
+    data = request.get_json(silent=True) or {}
+    order = data.get('order')
+    if not isinstance(order, list):
+        return jsonify({'success': False, 'message': 'order must be a list'}), 400
+    # Only known service keys, no repeats; unknown keys (a card removed
+    # mid-edit) are silently dropped.
+    clean, seen = [], set()
+    for k in order:
+        if isinstance(k, str) and k in SERVICES and k not in seen:
+            seen.add(k)
+            clean.append(k)
+    try:
+        CHAT_ORDER_FILE.parent.mkdir(parents=True, exist_ok=True)
+        with open(CHAT_ORDER_FILE, 'w', encoding='utf-8') as f:
+            json.dump(clean, f, indent=4, ensure_ascii=False)
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
+    return jsonify({'success': True, 'order': clean})
+
 _LIVE_CTX_CACHE = {}  # key -> (context, ts): the engine probe is a bit costly
 
 
