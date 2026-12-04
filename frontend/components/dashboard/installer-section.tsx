@@ -2329,7 +2329,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           >
             <CardDescription>
               Modular inference engine for AMD GPUs (C++/HIP). Tensor parallelism across multiple cards,
-              OpenAI-compatible API, image/video/audio generation. Multi-card tensor parallelism supported.
+              OpenAI-compatible API, image/video/audio generation. Kernels for RDNA4 (gfx1201), RDNA3, and Strix Halo.
             </CardDescription>
             <VendorChips gpus={radiance?.gpus} active={radiance?.active} />
             <div className="flex items-center gap-2 flex-wrap">

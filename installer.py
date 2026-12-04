@@ -3166,9 +3166,9 @@ MEDIA_BACKENDS = {
         'name': 'Basalt', 'kind': 'llm', 'llm': True,
         'url': 'https://github.com/jesdga95/basalt',
         'dir': '~/basalt', 'port': 8085, 'ui': True,
-        'note': 'Blackwell-only (sm_120, CUDA 13) engine for Qwen3.8-27B / '
-                'Flash-Next .basalt packs, experts offloaded to RAM. '
-                'Web UI on :8085.',
+        'note': 'Blackwell-only engine (RTX 50-series / sm_120, CUDA 13) '
+                'for Qwen3.8-27B / Flash-Next .basalt packs, experts '
+                'offloaded to RAM. Web UI on :8085.',
     },
 }
 
