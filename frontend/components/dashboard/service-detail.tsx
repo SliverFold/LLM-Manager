@@ -124,6 +124,10 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   const [benchLog, setBenchLog] = useState('');
   const [benchStatus, setBenchStatus] = useState<'running' | 'done' | 'failed'>('running');
   const [benchRuns, setBenchRuns] = useState<BenchRun[]>([]);
+  // The results list follows the selected test: clicking a suite button above
+  // shows only that test's recent runs (runs predate the sidecar stamp? they
+  // all carry one; a missing stamp is treated as a quick perf run).
+  const shownRuns = benchRuns.filter((r) => ((r as any).suite || 'quick') === benchSuite);
   // Collapsed service card: just the name (still the model/service picker),
   // the loaded model on one line, and the action row. The choice is stored
   // per service; picking a service through the name picker clears its entry
@@ -1833,10 +1837,10 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             </div>
           )}
 
-          {benchRuns.length > 0 && (
+          {shownRuns.length > 0 && (
             <div className="space-y-2">
               <div className="text-xs font-semibold uppercase text-muted-foreground">{t('sd.benchResults')}</div>
-              {benchRuns.slice(0, 5).map((r) => {
+              {shownRuns.slice(0, 5).map((r) => {
                 const wps = r.headlines?.output_tps != null ? r.headlines.output_tps / 1.3 : null;
                 const intel = Array.isArray(r.scores) && r.scores.length > 0;
                 return (
@@ -1931,7 +1935,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
               </div>
             </div>
           )}
-          {benchRuns.length === 0 && !benchJob && (
+          {shownRuns.length === 0 && !benchJob && (
             <div className="text-xs text-muted-foreground">{t('sd.benchNone')}</div>
           )}
         </DialogContent>
