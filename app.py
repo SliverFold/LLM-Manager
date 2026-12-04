@@ -864,6 +864,29 @@ def _service_gpu_vendor(service_key):
     return info[0].get('vendor') if info else None
 
 
+def _service_gpu_vendors(service_key):
+    """EVERY distinct vendor among the cards selected for a service, in card
+    order. One card -> one vendor; a mixed selection (an AMD card plus an
+    NVIDIA card on the same service) -> both, so the UI can light both chips
+    and offer the arms of either vendor."""
+    info = get_gpu_info()
+    wanted = set()
+    for g in (SERVICES.get(service_key, {}).get('default_params') or {}).get('gpus') or []:
+        try:
+            wanted.add(int(g))
+        except (TypeError, ValueError):
+            pass
+    out = []
+    for g in info:
+        v = g.get('vendor')
+        if g.get('index') in wanted and v and v not in out:
+            out.append(v)
+    if not out:
+        v = _service_gpu_vendor(service_key)
+        out = [v] if v else []
+    return out
+
+
 @app.route('/api/service/<service_key>/perf-presets')
 def service_perf_presets(service_key):
     """The perf-preset dropdown list for a service: impact-ordered, with
@@ -875,6 +898,10 @@ def service_perf_presets(service_key):
     loader = get_loader(SERVICES[service_key].get('loader') or 'vllm')
     presets = getattr(loader, 'perf_presets', []) if loader else []
     vendor = _service_gpu_vendor(service_key)
+    # EVERY distinct vendor among the service's selected cards: a mixed
+    # selection (AMD + NVIDIA cards together) offers the arms of either and
+    # lights both chips in the UI.
+    vendors = _service_gpu_vendors(service_key)
     # Arms can also be gated to specific models ('models') - the Paiton
     # launcher flags only exist for its two 'flags' type entries.
     _model = ((SERVICES[service_key].get('params') or {}).get('model')
@@ -883,7 +910,7 @@ def service_perf_presets(service_key):
         {'id': p['id'], 'label': p.get('label', p['id']), 'note': p.get('note', ''),
          'cpu_mode': p.get('cpu_mode', '')}
         for p in presets
-        if (not p.get('vendors') or vendor in p.get('vendors'))
+        if (not p.get('vendors') or any(v in p.get('vendors') for v in vendors))
         and (not p.get('models') or _model in p.get('models'))
     ]
     raw = (SERVICES[service_key].get('default_params') or {}).get('perf_preset')
@@ -902,7 +929,8 @@ def service_perf_presets(service_key):
         vsupport = MAIN_GPU_SUPPORT.get(_slug) or {}
     except Exception:
         vsupport = {}
-    return jsonify({'success': True, 'vendor': vendor, 'vendor_support': vsupport,
+    return jsonify({'success': True, 'vendor': vendor, 'vendors': vendors,
+                    'vendor_support': vsupport,
                     'presets': visible,
                     'current': [str(x) for x in (raw or []) if str(x) and str(x) != 'default']})
 

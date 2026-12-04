@@ -409,20 +409,27 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   const [perfValue, setPerfValue] = useState<string[]>([]);
   const [perfSaving, setPerfSaving] = useState(false);
   const [perfLoaded, setPerfLoaded] = useState(false);
-  // The GPU vendor this service sits on, as the backend resolved it — the
-  // preset list it returns is already filtered to this vendor, and the
-  // header chip row shows the full vendor support matrix (same
-  // MAIN_GPU_SUPPORT table the backend installer cards use) with this
-  // service's own card lit.
-  const [perfVendor, setPerfVendor] = useState('');
+  // The GPU vendor(s) this service sits on. Derived straight from the card
+  // selection (availableGpus x default_params.gpus) so the chips follow the
+  // card menu the moment the user toggles a card; the perf-presets response
+  // 'vendors' is the fallback before the poll catches up. A mixed selection
+  // (AMD + NVIDIA cards on one service) lights ALL of their chips, and the
+  // preset list is filtered server-side to the union of those vendors.
+  const perfVendorsSel: string[] = [];
+  for (const gi of ((service.default_params as { gpus?: number[] })?.gpus || [])) {
+    const v = availableGpus.find((g) => g.index === gi)?.vendor;
+    if (v && !perfVendorsSel.includes(v)) perfVendorsSel.push(v);
+  }
+  const [perfVendorsLive, setPerfVendorsLive] = useState<string[]>([]);
   const [perfVendorSupport, setPerfVendorSupport] = useState<Record<string, string>>({});
+  const perfVendors = perfVendorsSel.length ? perfVendorsSel : perfVendorsLive;
   useEffect(() => {
     // every loader may declare arms now (strata/radiance/paiton included);
     // an empty catalog comes back as [] and the strip hides itself.
     let live = true;
     fetch(getApiUrl(`/api/service/${serviceKey}/perf-presets`))
       .then((r) => r.json())
-      .then((d) => { if (live && d?.success) { setPerfPresets(d.presets || []); setPerfVendor(d.vendor || ''); setPerfVendorSupport(d.vendor_support || {}); setPerfValue(Array.isArray(d.current) ? d.current : (d.current && d.current !== 'default' ? [d.current] : [])); setPerfLoaded(true); } })
+      .then((d) => { if (live && d?.success) { setPerfPresets(d.presets || []); setPerfVendorsLive(Array.isArray(d.vendors) ? d.vendors : (d.vendor ? [d.vendor] : [])); setPerfVendorSupport(d.vendor_support || {}); setPerfValue(Array.isArray(d.current) ? d.current : (d.current && d.current !== 'default' ? [d.current] : [])); setPerfLoaded(true); } })
       .catch(() => {});
     return () => { live = false; };
   }, [serviceKey, service.loader, resetNonce]);
@@ -1157,18 +1164,19 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
         className="flex w-full cursor-pointer select-none items-center gap-2">
         <span aria-hidden className="text-[10px] text-muted-foreground">{perfOpen ? '▼' : '▶'}</span>
         <label className="text-sm font-medium">{t('sd.flagsTitle')}</label>
-        {perfVendor && Object.keys(perfVendorSupport).length > 0 && (
+        {perfVendors.length > 0 && Object.keys(perfVendorSupport).length > 0 && (
           // Full vendor row in VendorChips order (Nvidia, AMD, Intel, CPU),
           // same support matrix the backend installer cards print (✓ yes,
-          // ◐ partial, ✗ none). The card this service runs on is lit bright
-          // in its vendor colour; the rest stay in colour but muted.
+          // ◐ partial, ✗ none). Every vendor among the cards this service
+          // runs on is lit bright in its colour; the rest stay in colour
+          // but muted.
           <span className="flex shrink-0 items-center gap-1.5">
             <span className="flex items-center gap-1">
               {(['nvidia', 'amd', 'intel', 'cpu'] as const)
                 .filter((k) => perfVendorSupport[k])
                 .map((k) => {
                   const lvl = perfVendorSupport[k];
-                  const isActive = perfVendor === k;
+                  const isActive = perfVendors.includes(k);
                   const v = VENDOR_CHIP[k];
                   return (
                     <span key={k}
