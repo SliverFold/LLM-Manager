@@ -418,6 +418,8 @@ def get_services():
             'gpus': default_params.get('gpus', service.get('gpus', [])),
             'default_params': default_params,
             'loader': service.get('loader'),
+            # Which chat harness this card's Chat button opens (Hermes default).
+            'chat_harness': service.get('chat_harness') or 'hermes',
             'model': service.get('model'),
             'full_name': service.get('full_name') or service.get('model'),
             'context': live_context(key, port, default_params),
@@ -2625,6 +2627,11 @@ def stop_service(service_key):
 
     service = SERVICES[service_key]
 
+    # A service stop takes its attached chat harness down with it: the
+    # harness talks to this service's endpoint, so a dangling serve/UI
+    # process would just red-screen on next use.
+    _stop_harness(service_key)
+
     # Check if it is running
     status = check_service_status(service_key)
     if status['status'] != 'running':
@@ -2914,6 +2921,147 @@ def set_hermes_context():
         'context_length': ctx
     })
 
+# ---- Chat harness attach (service-card dropdown; experimental) ---------
+# Each service card picks which chat harness its sidebar Chat button
+# launches: Hermes (default — VCC compaction + OV-plugin recall) or one of
+# the experimental harnesses (OpenCode/OpenClaw/OpenHands Canvas), which all
+# share the OpenViking long-term memory through the MCP bridge
+# (scripts/register_ov_mcp.sh). The harness URL is resolved by the same
+# /api/hermes/webapp-link endpoint the chat buttons already call, so the
+# frontend contract is unchanged.
+CHAT_HARNESS_KINDS = ('hermes', 'opencode', 'openclaw', 'openhands')
+_harness_procs = {}          # service_key (or '__openhands__') -> Popen we started
+
+
+def _harness_bin(kind):
+    bins = {'opencode': 'opencode', 'openclaw': 'openclaw', 'openhands': 'agent-canvas'}
+    name = bins.get(kind)
+    if not name:
+        return None
+    found = shutil.which(name)
+    if found:
+        return found
+    p = os.path.expanduser(f'~/.npm-global/bin/{name}')
+    return p if os.access(p, os.X_OK) else None
+
+
+def _port_listening(port, host='127.0.0.1'):
+    import socket
+    try:
+        with socket.socket() as s:
+            s.settimeout(0.4)
+            s.connect((host, int(port)))
+        return True
+    except OSError:
+        return False
+
+
+def _stop_harness(service_key):
+    """Terminate a harness process this backend started for the service."""
+    p = _harness_procs.pop(service_key, None)
+    if p and p.poll() is None:
+        try:
+            p.terminate()
+            for _ in range(20):
+                if p.poll() is not None:
+                    break
+                time.sleep(0.25)
+            if p.poll() is None:
+                p.kill()
+        except Exception:
+            pass
+
+
+def _start_harness(kind, service_key, service):
+    """Ensure the harness web UI answers and return its URL. Raises with a
+    user-readable message when the harness is missing or won't come up."""
+    binp = _harness_bin(kind)
+    if not binp:
+        raise RuntimeError(f'{kind} is not installed — install it from the Frontend Installers first.')
+    if kind == 'openclaw':
+        # openclaw installs its own systemd user service; the Control UI is
+        # served by the Gateway itself on :18789.
+        r = subprocess.run(['systemctl', '--user', 'is-active', 'openclaw-gateway'],
+                           capture_output=True, text=True, timeout=10)
+        if (r.stdout or '').strip() != 'active':
+            subprocess.run(['systemctl', '--user', 'start', 'openclaw-gateway'],
+                           capture_output=True, timeout=30)
+        for _ in range(20):
+            if _port_listening(18789):
+                return 'http://127.0.0.1:18789'
+            time.sleep(0.5)
+        raise RuntimeError('OpenClaw Gateway did not come up on :18789 — check "openclaw gateway status".')
+    if kind == 'openhands':
+        # Agent Canvas keeps LLM settings per conversation in its own UI, so
+        # one shared instance serves every service. Default port 8000 would
+        # collide with the big brain, so pin it to 8123.
+        p = _harness_procs.get('__openhands__')
+        if not (p and p.poll() is None) and not _port_listening(8123):
+            p = subprocess.Popen([binp, '-p', '8123'], start_new_session=True,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            _harness_procs['__openhands__'] = p
+        for _ in range(30):
+            if _port_listening(8123):
+                return 'http://127.0.0.1:8123'
+            time.sleep(0.5)
+        raise RuntimeError('Agent Canvas did not come up on :8123 — it needs Node 24+ and uv (uvx).')
+    if kind == 'opencode':
+        # One `opencode serve` per service on a stable port, with a
+        # per-service config dir pointing OpenCode at THIS service's
+        # OpenAI-compatible endpoint (opencode.json in cwd is honoured).
+        port = 4711 + (sorted(SERVICES).index(service_key) if service_key in SERVICES else 0)
+        if _port_listening(port):
+            return f'http://127.0.0.1:{port}'
+        p = _harness_procs.get(service_key)
+        if not (p and p.poll() is None):
+            cfg = Path.home() / '.llm-manager' / 'harness' / 'opencode' / service_key
+            cfg.mkdir(parents=True, exist_ok=True)
+            api_port = service.get('default_params', {}).get('port') or service.get('port') or 8000
+            model_id = _service_model_id(service_key, service)
+            conf = {
+                '$schema': 'https://opencode.ai/config.json',
+                'provider': {'llmmanager': {
+                    'npm': '@ai-sdk/openai-compatible',
+                    'name': service.get('name') or 'LLM-Manager',
+                    'options': {'baseURL': f'http://127.0.0.1:{api_port}/v1',
+                                'apiKey': service.get('api_key', '')},
+                }},
+            }
+            if model_id:
+                conf['provider']['llmmanager']['models'] = {model_id: {'name': model_id}}
+                conf['model'] = f'llmmanager/{model_id}'
+            (cfg / 'opencode.json').write_text(json.dumps(conf, indent=2))
+            p = subprocess.Popen([binp, 'serve', '--port', str(port)], cwd=str(cfg),
+                                 start_new_session=True,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            _harness_procs[service_key] = p
+        for _ in range(30):
+            if _port_listening(port):
+                return f'http://127.0.0.1:{port}'
+            time.sleep(0.5)
+        raise RuntimeError(f'opencode serve did not come up on :{port} — run "opencode serve" by hand to see the error.')
+    raise RuntimeError(f'unknown chat harness: {kind}')
+
+
+@app.route('/api/services/<service_key>/chat-harness', methods=['POST'])
+def set_chat_harness(service_key):
+    """Remember which chat harness this service's Chat button should open."""
+    if service_key not in SERVICES:
+        return jsonify({'success': False, 'message': 'Service not found'}), 404
+    kind = ((request.get_json(silent=True) or {}).get('harness') or 'hermes')
+    if kind not in CHAT_HARNESS_KINDS:
+        return jsonify({'success': False, 'message': f'Unknown harness: {kind}'}), 400
+    # Switching harnesses tears down any harness process we started for it;
+    # the next Chat click brings up the newly selected one.
+    _stop_harness(service_key)
+    if kind == 'hermes':
+        SERVICES[service_key].pop('chat_harness', None)
+    else:
+        SERVICES[service_key]['chat_harness'] = kind
+    save_services_config()
+    return jsonify({'success': True, 'harness': kind})
+
+
 @app.route('/api/hermes/webapp-link', methods=['GET'])
 def get_hermes_webapp_link():
     """Mint a fresh one-use sign-in link for the Hermes Webapp (port 9120) so the
@@ -2939,6 +3087,16 @@ def get_hermes_webapp_link():
         service = SERVICES.get(service_key)
         if service is None:
             return jsonify({'success': False, 'message': f'Unknown service: {service_key}'}), 400
+        # A service card can attach an experimental chat harness (OpenCode/
+        # OpenClaw/OpenHands) instead of Hermes — the Chat button then opens
+        # that harness's own web UI instead of a Hermes webapp tab.
+        harness = (service.get('chat_harness') or 'hermes')
+        if harness != 'hermes':
+            try:
+                url = _start_harness(harness, service_key, service)
+            except Exception as e:
+                return jsonify({'success': False, 'message': str(e)}), 500
+            return jsonify({'success': True, 'url': url, 'harness': harness})
         try:
             if service_key.startswith('strata_'):
                 profile = _ensure_strata_hermes_profile(service_key, service)

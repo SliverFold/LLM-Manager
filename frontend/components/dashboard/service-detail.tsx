@@ -210,6 +210,44 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
       setBenchStarting(false);
     }
   }, [serviceKey, benchSuite, t]);
+
+  // Chat harness selection (the dropdown next to Start/Stop). Only installed
+  // harnesses are offered; whatever is picked here is what the sidebar Chat
+  // button opens for this service — the backend resolves the choice through
+  // the same webapp-link call the button already makes.
+  const [installedHarnesses, setInstalledHarnesses] = useState<string[]>([]);
+  const [harnessSaving, setHarnessSaving] = useState(false);
+  useEffect(() => {
+    fetch(getApiUrl('/api/installer/status'))
+      .then((r) => r.json())
+      .then((d) => {
+        // Note: this endpoint answers with the per-kind objects directly —
+        // no top-level success flag — so read the entries defensively.
+        if (d && typeof d === 'object') setInstalledHarnesses(['opencode', 'openclaw', 'openhands'].filter((k) => d[k]?.installed));
+      })
+      .catch(() => {});
+  }, []);
+  const chatHarness: string = (service as any).chat_harness || 'hermes';
+  const HARNESS_LABELS: Record<string, string> = { opencode: 'OpenCode', openclaw: 'OpenClaw', openhands: 'OpenHands' };
+  const harnessOptions = Array.from(new Set(
+    installedHarnesses.concat(chatHarness !== 'hermes' ? [chatHarness] : [])
+  )).map((k) => ({ kind: k, label: HARNESS_LABELS[k] || k }));
+  const setChatHarness = useCallback(async (kind: string) => {
+    setHarnessSaving(true);
+    try {
+      const res = await fetch(getApiUrl(`/api/services/${encodeURIComponent(serviceKey)}/chat-harness`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ harness: kind }),
+      });
+      const data = await res.json();
+      if (!data.success) toast.error(data.message || t('sd.harnessSetFailed'));
+    } catch (e: any) {
+      toast.error(e?.message || String(e));
+    } finally {
+      setHarnessSaving(false);
+    }
+  }, [serviceKey, t]);
   // KV cache quantization (8-bit fp8 / 4-bit fp4) — a per-service setting,
   // shown for every backend that supports it (vLLM, Paiton, LM Studio,
   // llama.cpp, Strata). It's persisted per loader vocabulary (fp4 -> kv4 for Paiton,
@@ -1134,17 +1172,16 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
         {/* No separate "Model:" line while collapsed: the picker row above
             already prints the selected service's backend + model file, so a
             second copy of the name was just noise. */}
-        {/* One action line under the name: Start/Stop on the left with Logs
-            and Benchmark right beside it (the three are used together —
-            start, watch logs, benchmark), Remove pinned to the far right so
-            a stray click next to the control you use most can't delete a
-            running service (the reason it was separated in the first
-            place). One button covers Start and Stop — it reads "Start" while
-            stopped, "Stop" while running, since the two were never both
-            enabled anyway. The Running/Stopped badge is gone: the card's green
-            border, the title dot and the button label already state it.
-            flex-wrap is only the safety valve for a very narrow card column. */}
-        <div className="flex flex-wrap items-center gap-1.5">
+        {/* Actions live on two lines: line one is Start/Stop with the chat
+            harness picker right beside it (the button you press most, plus
+            the choice of what the sidebar Chat button opens), Remove pinned
+            to the far right so a stray click next to the control you use
+            most can't delete a running service. Logs, Benchmark and the
+            live context readout moved to line two — they are the "watch it
+            run" controls, not the "drive it" controls. flex-wrap is only
+            the safety valve for a very narrow card column. */}
+        <div className="flex flex-col gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
           <Button
             size="sm"
             variant={isRunning ? 'destructive' : 'default'}
@@ -1155,6 +1192,36 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             {isRunning ? <Square className="h-3 w-3" /> : <Play className="h-3 w-3" />}
             {isRunning ? t('sd.stop') : t('sd.start')}
           </Button>
+          {/* Which chat app the sidebar Chat button opens for this service.
+              Hermes is always first (recommended default); installed
+              experimental harnesses follow. Hidden when nothing else is
+              installed so cards stay compact. */}
+          {harnessOptions.length > 0 && (
+            <select
+              value={chatHarness}
+              onChange={(e) => setChatHarness(e.target.value)}
+              disabled={harnessSaving}
+              title={t('sd.chatHarnessHint')}
+              className="h-6 shrink-0 rounded-md border border-border bg-background px-1.5 text-[11px] text-foreground"
+            >
+              <option value="hermes">Hermes</option>
+              {harnessOptions.map((o) => (
+                <option key={o.kind} value={o.kind}>{o.label}</option>
+              ))}
+            </select>
+          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            className="ml-auto h-6 gap-1 px-2 text-[11px] text-destructive hover:bg-destructive/10 hover:text-destructive"
+            onClick={handleRemove}
+            disabled={isLoading}
+          >
+            <Trash2 className="h-3 w-3" />
+            {t('sd.removeService')}
+          </Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
           <Button
             size="sm"
             variant="outline"
@@ -1177,20 +1244,11 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
           </Button>
           {/* Live context window — the number the engine actually serves
               with, so a wrong slider or a silently-clamped KV cache is
-              visible at a glance. Between Benchmark and Remove (far right). */}
+              visible at a glance. */}
           <span className="text-[11px] text-muted-foreground whitespace-nowrap" title={t('sd.contextHint')}>
             {t('sd.context')}: <span className="font-mono text-foreground">{typeof service.context === 'number' ? service.context.toLocaleString('en-US') : '—'}</span>
           </span>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="ml-auto h-6 gap-1 px-2 text-[11px] text-destructive hover:bg-destructive/10 hover:text-destructive"
-            onClick={handleRemove}
-            disabled={isLoading}
-          >
-            <Trash2 className="h-3 w-3" />
-            {t('sd.removeService')}
-          </Button>
+          </div>
         </div>
       </CardHeader>
 
