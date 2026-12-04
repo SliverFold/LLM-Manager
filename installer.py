@@ -3476,18 +3476,6 @@ MEDIA_MODELS = {
         },
     },
     'tensorrt': {
-        'qwen4-35b-a3b-fp8': {
-            'name': 'Qwen4 35B-A3B (FP8)', 'family': 'Qwen4 35B-A3B', 'kind': 'llm',
-            'size': '~60 GB',
-            'note': 'official FP8 checkpoint — trtllm-serve runs it directly (NVIDIA)',
-            'files': [['Qwen/Qwen4-35B-A3B-FP8', '', 'Qwen4-35B-A3B-FP8']],
-        },
-        'qwen4-35b-a3b-nvfp4': {
-            'name': 'Qwen4 35B-A3B (NVFP4)', 'family': 'Qwen4 35B-A3B', 'kind': 'llm',
-            'size': '~47 GB',
-            'note': 'RadixArk NVFP4 — Blackwell (RTX 50xx) only',
-            'files': [['RadixArk/Qwen4-35B-A3B-NVFP4', '', 'Qwen4-35B-A3B-NVFP4']],
-        },
         'phi-4-mini': {
             'name': 'Phi-4 Mini Instruct', 'family': 'Phi', 'kind': 'llm',
             'size': '~8 GB',
