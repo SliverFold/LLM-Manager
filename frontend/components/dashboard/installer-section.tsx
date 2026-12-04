@@ -13,7 +13,7 @@ import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
 import { Cpu, Bot, Download, RefreshCw, ExternalLink, CheckCircle2, AlertCircle, Trash2, XCircle, Image as ImageIcon, Sparkles, Brain, ChevronDown, Search, Zap, Gauge, Terminal, Boxes, FileText, Copy, Palette, Link2 } from 'lucide-react';
 
-type VendorState = {
+export type VendorState = {
   gpus?: Record<string, string> | null;
   active?: { vendor: string; stack?: string } | null;
 };
@@ -24,7 +24,7 @@ type VendorState = {
 // bold), the rest dim out, and the detected stack version prints alongside
 // (ROCm 6.4, CUDA 12.8, Vulkan…). active comes from install artifacts —
 // torch wheel tag, CMake flags, bundled runtime dirs, binary names.
-function VendorChips({ gpus, active }: VendorState) {
+export function VendorChips({ gpus, active }: VendorState) {
   if (!gpus || !Object.keys(gpus).length) return null;
   const order = [['nvidia', 'Nvidia'], ['amd', 'AMD'], ['intel', 'Intel'], ['cpu', 'CPU']] as const;
   return (

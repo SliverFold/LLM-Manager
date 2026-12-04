@@ -11,6 +11,7 @@ import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
 import { toast } from 'sonner';
 import type { GPUInfo } from '@/lib/types';
+import { VendorChips, type VendorState } from '@/components/dashboard/installer-section';
 
 interface ComfyUIDevice {
   name: string;
@@ -67,11 +68,15 @@ interface MediaBackendRow {
   running: boolean;
   startable?: boolean;
   llm?: boolean;
+  gpus?: Record<string, string> | null;
+  active?: { vendor: string; stack?: string } | null;
   outputs?: { images: number; videos: number; audio: number };
 }
 interface MediaStatus {
-  radiance: { running: boolean; model: string | null; port: number; url: string; models: RadianceModel[] };
+  radiance: { running: boolean; model: string | null; port: number; url: string; models: RadianceModel[]; gpu?: VendorState | null };
   paiton: PaitonModel[];
+  paiton_gpu?: VendorState | null;
+  comfyui?: { running: boolean; port: number | null; url: string; gpu?: VendorState | null };
   backends?: MediaBackendRow[];
 }
 
@@ -85,6 +90,27 @@ const KIND_TAG: Record<string, string> = {
   music: 'cu.kindMusic',
   media: 'cu.kindMedia',
   llm: 'cu.kindLlm',
+};
+
+// One-line "what this is + what happens once loaded" per engine/backend
+// (i18n key per slug; hardware facts belong to the VendorChips row, not
+// the prose). Slugs without an entry fall back to the catalog 'note'.
+const ENGINE_DESC_KEY: Record<string, string> = {
+  comfyui: 'cu.descComfyui',
+  radiance: 'cu.descRadiance',
+  paiton: 'cu.descPaiton',
+  invokeai: 'cu.descInvokeai',
+  wangp: 'cu.descWangp',
+  fugue: 'cu.descFugue',
+  localai: 'cu.descLocalai',
+  acestep: 'cu.descAcestep',
+  diffrhythm: 'cu.descDiffrhythm',
+  musicgpt: 'cu.descMusicgpt',
+  sglang: 'cu.descSglang',
+  tensorrt: 'cu.descTensorrt',
+  koboldcpp: 'cu.descKoboldcpp',
+  llamafile: 'cu.descLlamafile',
+  basalt: 'cu.descBasalt',
 };
 
 function cleanGpuName(name: string): string {
@@ -115,14 +141,22 @@ function KindTag({ kind }: { kind: string }) {
 
 // Persistent media counters (totals ledger). Full-width row under the
 // metrics — shown even while stopped, since the numbers are cumulative
-// across stop/start cycles.
+// across stop/start cycles. The ComfyUI API counter (generations the
+// server served, kept only while it runs) rides in front of the file
+// counts on the same line; omitted at 0 so the row stays honest when the
+// server restarted.
 function MediaCounters({ s, dim }: { s: ComfyUIStatus; dim?: boolean }) {
   const { t } = useLang();
   const value = `${s.media_images ?? 0} ${t('cu.images')} · ${s.media_videos ?? 0} ${t('cu.videos')} · ${s.media_audio ?? 0} ${t('cu.audio')}`;
   return (
     <div className="flex items-center gap-3">
-      <span className="text-muted-foreground shrink-0">{t('cu.generated')}</span>
-      <span className={`font-mono truncate ml-auto ${dim ? 'text-muted-foreground' : 'text-foreground'}`}>{value}</span>
+      {(s.total_images ?? 0) > 0 && (
+        <span className="text-muted-foreground shrink-0">
+          {t('cu.apiGens')}: <span className="font-mono text-foreground">{s.total_images}</span>
+        </span>
+      )}
+      <span className="text-muted-foreground shrink-0 ml-auto">{t('cu.generated')}:</span>
+      <span className={`font-mono truncate ${dim ? 'text-muted-foreground' : 'text-foreground'}`}>{value}</span>
     </div>
   );
 }
@@ -136,8 +170,8 @@ function EngineCounters({ o }: { o?: { images: number; videos: number; audio: nu
   const n = o || { images: 0, videos: 0, audio: 0 };
   return (
     <div className="flex items-center gap-3">
-      <span className="text-muted-foreground shrink-0">{t('cu.generated')}</span>
-      <span className="font-mono truncate ml-auto text-foreground">
+      <span className="text-muted-foreground shrink-0 ml-auto">{t('cu.generated')}:</span>
+      <span className="font-mono truncate text-foreground">
         {n.images} {t('cu.images')} · {n.videos} {t('cu.videos')} · {n.audio} {t('cu.audio')}
       </span>
     </div>
@@ -243,6 +277,22 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
     : e === 'radiance' ? t('cu.engine_radiance')
     : e === 'paiton' ? t('cu.engine_paiton')
     : backendFor(e)?.name || e;
+
+  // Hardware support chips for the showing engine: the three classic
+  // engines get gpus/active from /api/media/status (installer.main_gpu_info),
+  // installed backends carry them on their row. 'active' lights up the one
+  // chip this install actually runs on.
+  const gpuInfo: VendorState | null =
+    engine === 'comfyui' ? (media?.comfyui?.gpu ?? null)
+    : engine === 'radiance' ? (media?.radiance?.gpu ?? null)
+    : engine === 'paiton' ? (media?.paiton_gpu ?? null)
+    : (backendFor(engine) ? { gpus: backendFor(engine)!.gpus, active: backendFor(engine)!.active } : null);
+
+  // 'What this backend does + what happens once loaded' (see ENGINE_DESC_KEY).
+  const engineDesc = (b?: MediaBackendRow | null): string => {
+    if (b) return t(ENGINE_DESC_KEY[b.slug] || '') || b.note || '';
+    return t(ENGINE_DESC_KEY[engine] || '') || '';
+  };
 
   // The header badge / green border follow whichever engine is showing.
   const running =
@@ -400,6 +450,7 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
   }
 
   const gpu = status.devices.map((d) => cleanGpuName(d.name)).filter(Boolean).join(', ') || '—';
+  const desc = engineDesc(backendFor(engine));
   const radSel = media?.radiance.models.find((m) => m.name === radModel);
   const paitonSel = media?.paiton.find((p) => p.slug === paitonSlug);
 
@@ -486,6 +537,18 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
             )}
           </div>
         </CardTitle>
+        {/* Hardware support chips right under the engine selector: show what
+            each engine can run on, lit up for the vendor this install
+            actually uses. Below them, one line on what the backend does and
+            what happens once it's loaded. */}
+        {gpuInfo && (
+          <div className="pt-1">
+            <VendorChips gpus={gpuInfo.gpus} active={gpuInfo.active} />
+          </div>
+        )}
+        {desc && (
+          <p className="text-xs text-muted-foreground leading-snug pt-1">{desc}</p>
+        )}
         {/* The stopped hint moves up into the header, right under the title and
             its buttons, where the eye already is — it used to sit in the card
             body, below the padding, so the card looked empty above it. */}
@@ -515,7 +578,6 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
               accent
             />
             <Metric label={t('cu.lastGen')} value={status.last_gen_s != null ? `${status.last_gen_s.toFixed(1)} s` : '—'} />
-            <Metric label={t('cu.generations')} value={String(status.total_images)} />
             <Metric
               label={t('cu.current')}
               value={smoothGenS != null ? t('cu.elapsed', { n: smoothGenS.toFixed(1) }) : t('cu.idle')}
@@ -529,7 +591,9 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
 
         {engine === 'radiance' && (
           <div className="text-xs space-y-2">
-            {/* Pick which .rad generator the engine serves. */}
+            {/* Pick which .rad generator the engine serves — say why the
+                picker is there: one model per server instance. */}
+            <p className="text-muted-foreground">{t('cu.modelPickerRadiance')}</p>
             <select
               value={radModel}
               onChange={(e) => setRadModel(e.target.value)}
@@ -547,7 +611,6 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
                 <Metric label={t('cu.port')} value={`:${media.radiance.port}`} />
                 <div className="col-span-2 flex items-center gap-2 pt-1 border-t border-border/40">
                   <KindTag kind={media.radiance.models.find((m) => m.name === media.radiance.model)?.kind || ''} />
-                  <span className="text-muted-foreground truncate">{t('cu.serveNote')}</span>
                 </div>
               </div>
             ) : (
@@ -568,6 +631,9 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
 
         {engine === 'paiton' && (
           <div className="text-xs space-y-2">
+            {/* One launcher at a time from this picker (several servers can
+                run at once, but the card starts/monitors the selected one). */}
+            <p className="text-muted-foreground">{t('cu.modelPickerPaiton')}</p>
             <select
               value={paitonSlug}
               onChange={(e) => setPaitonSlug(e.target.value)}
@@ -610,7 +676,9 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
               )}
               <div className="flex items-center gap-2">
                 <KindTag kind={b.kind} />
-                <span className="text-muted-foreground line-clamp-2">{b.note}</span>
+                {b.installed && (
+                  <span className="text-muted-foreground line-clamp-2">{t('cu.modelNoteBackend')}</span>
+                )}
               </div>
               <div className="grid grid-cols-2 gap-x-6 gap-y-1.5">
                 <Metric label={t('cu.port')} value={b.port ? `:${b.port}` : '—'} accent={!!b.port} />

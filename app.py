@@ -7125,12 +7125,21 @@ def media_status():
                        'running': prun, 'port': spec['port'], 'note': spec['note'],
                        'url': spec['url']})
     cport, _ = _find_comfyui_server()
+    # Hardware chips for the three classic engines (the backend rows already
+    # carry gpus/active from media_backends_status): same support matrix +
+    # detected stack the installer cards show, so the media card can light
+    # up which vendor this install actually runs on.
+    def _gpu_info(slug, det):
+        info = installer.main_gpu_info(slug, det)
+        return {'gpus': info.get('gpus') or {}, 'active': info.get('active')} if info else None
     return jsonify({
         'comfyui': {'running': cport is not None, 'port': cport or 8188,
-                    'url': f"http://127.0.0.1:{cport or 8188}/"},
+                    'url': f"http://127.0.0.1:{cport or 8188}/",
+                    'gpu': _gpu_info('comfyui', installer.detect_comfyui())},
         'radiance': {
             'running': running, 'model': model, 'port': MEDIA_RADIANCE_PORT,
             'url': f"http://127.0.0.1:{MEDIA_RADIANCE_PORT}/",
+            'gpu': _gpu_info('radiance', installer.detect_radiance()),
             'models': [
                 {'name': n, 'kind': c['kind'], 'size': c['size'], 'tp': c['tp'],
                  'downloaded': (Path.home() / 'radiance' / 'models' / c['file']).exists()}
@@ -7138,6 +7147,7 @@ def media_status():
             ],
         },
         'paiton': paiton,
+        'paiton_gpu': _gpu_info('paiton_docker', installer.detect_paiton_docker()),
         'backends': installer.media_backends_status(),
     })
 
