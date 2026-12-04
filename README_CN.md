@@ -272,7 +272,7 @@ MIT —— 见 [LICENSE](LICENSE)。
 
 - 0.5.289–0.5.347 (2026-12-04)：**后端深度** —— 服务卡片新增可折叠的 **Flags/Options（参数/选项）**（带 **Default** 一键复位）、厂商配色的 **硬件徽章**（本机的厂商高亮；运行中的服务点亮其实际硬件）与厂商专属参数片段；llama.cpp/Ollama 卡片新增共享的 **下载 GGUF 模型** 下拉菜单（精选 Qwen4 35B-A3B 等多种量化，下载进共享的 `~/models/gguf`），并新增 **停止（Stop）** 按钮可中途取消安装/更新/下载；**Generation Throughput** 现在计量所有能上报指标的后端（llama.cpp 经 Prometheus `--metrics`：缓存命中率、token 计数、队列指标；Strata、Paiton、Radiance 同样支持；Ollama 上游没有指标接口，其卡片只显示模型 + 显存）；GuideLLM 安装卡片更名为 **Speed**；前端安装器选择器把 **Hermes VCC** 缩进归到 Hermes 之下并标注 (Chat/Agent)；Chat 选择器的上下位置现在会保存，**Logs**、**Benchmark** 与上下文读数移到了它旁边。
 - 0.5.287–0.5.288 (2026-12-01)：**Ollama + llama.cpp 安装器** —— 所有第一方后端现在都可以在 UI 中安装；llama.cpp 按 GPU 厂商从源码构建，双卡默认按层切分管线并行；两者均支持 Install / Update / Uninstall，并符号链接到 `~/.local/bin`。
-- 0.5.4 (2026-11-29)：每服务 VRAM 利用率滑块（0–100%，上限 97%）+ `POST /api/service/{key}/vram` 端点；服务卡片现在显示模型名称；Paiton Qwen3.8 27B 从 "big brain" 更名为 "3-bit W3A4"。
-- 0.5.3 (2026-11-27)：所有后端的启动卡片上增加 KV 缓存 + 上下文长度控制；Paiton 卡片下载按钮（拉取镜像 + 下载权重，不启动容器）+ 模型下拉菜单显示量化位数/大小；Qwen3.8 27B MXFP4 权重选项；安装器按钮布局标准化；vLLM + LM Studio 目录新增 GPT-OSS 20B；端口限定 `process_pattern` 提示。
-- 0.5.2 (2026-11-26)：模型下载器（vLLM + LM Studio，精选最新模型 Q4/4-bit 量化）、Paiton 发布模型安装器（任意模型，不仅 Qwen3.8）、恢复 fork-of 徽章。
-- 0.5.1 (2026-11-26)：ComfyUI 启动/停止 + GPU 选择器、Open UI 按钮、OpenViking + LM Studio 安装器、LLM 管理器更新器。
+- 0.5.04 (2026-11-29)：每服务 VRAM 利用率滑块（0–100%，上限 97%）+ `POST /api/service/{key}/vram` 端点；服务卡片现在显示模型名称；Paiton Qwen3.8 27B 从 "big brain" 更名为 "3-bit W3A4"。
+- 0.5.03 (2026-11-27)：所有后端的启动卡片上增加 KV 缓存 + 上下文长度控制；Paiton 卡片下载按钮（拉取镜像 + 下载权重，不启动容器）+ 模型下拉菜单显示量化位数/大小；Qwen3.8 27B MXFP4 权重选项；安装器按钮布局标准化；vLLM + LM Studio 目录新增 GPT-OSS 20B；端口限定 `process_pattern` 提示。
+- 0.5.02 (2026-11-26)：模型下载器（vLLM + LM Studio，精选最新模型 Q4/4-bit 量化）、Paiton 发布模型安装器（任意模型，不仅 Qwen3.8）、恢复 fork-of 徽章。
+- 0.5.01 (2026-11-26)：ComfyUI 启动/停止 + GPU 选择器、Open UI 按钮、OpenViking + LM Studio 安装器、LLM 管理器更新器。
