@@ -4845,8 +4845,26 @@ def reset_totals():
     The per-service baselines are deliberately kept — they are diffing
     plumbing, and keeping them means nothing generated between the reset and
     the next poll is lost. Work time (the work-gated session timer in the
-    power ledger) IS a totals-card stat, so it is zeroed too."""
+    power ledger) IS a totals-card stat, so it is zeroed too.
+
+    Zeroing is irreversible, so both ledgers (totals + power usage) are
+    snapshotted to config/backups/ first — a mistaken reset (button or a
+    stray call) can be undone by copying the newest pair back."""
     global TOTALS_DIRTY
+    try:
+        bdir = TOTALS_STATE_FILE.parent / 'backups'
+        bdir.mkdir(exist_ok=True)
+        stamp = datetime.now().strftime('%Y%m%dT%H%M%S')
+        for src in (TOTALS_STATE_FILE, POWER_STATE_FILE):
+            try:
+                if Path(src).exists():
+                    shutil.copy2(src, bdir / f'{Path(src).stem}-{stamp}{Path(src).suffix}')
+            except OSError:
+                pass
+        for old in sorted(bdir.glob('*-*'))[:-20]:   # keep the newest 20
+            old.unlink(missing_ok=True)
+    except Exception:
+        pass
     with TOTALS_LOCK:
         state = _load_totals()
         # Archive the finished period before wiping it. Frozen snapshot:
