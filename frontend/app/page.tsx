@@ -64,11 +64,23 @@ export default function DashboardPage() {
     isOpen: false,
   });
 
-  // Which service is selected in the dropdown. Starts empty on a fresh load —
-  // the effectiveKey below then auto-selects the currently RUNNING service
-  // (the longest-running one if several are up), so a refresh lands on the
-  // active service. The user can switch anytime via the dropdown.
-  const [selectedKey, setSelectedKey] = useState<string>('');
+  // Which service is selected in the dropdown. Hydrated from localStorage so a
+  // page refresh (or an updater reload) re-opens the SAME card the user was
+  // working on — previously a reload always jumped back to the running service
+  // (the top of the picker list), and a following Set/Start/Stop then acted on
+  // the wrong service. Falls back to the effectiveKey auto-selection below
+  // (longest-running service) on a first visit or when the stored service no
+  // longer exists. The user can switch anytime via the dropdown.
+  const [selectedKey, setSelectedKey] = useState<string>(() => {
+    try { return localStorage.getItem('dashboard.selectedService') ?? ''; } catch { return ''; }
+  });
+
+  // Persist the card's explicit selection (per-browser view state, like the
+  // dashboard.svcCollapsed.* keys). Empty/auto-selection is never stored.
+  useEffect(() => {
+    if (!selectedKey) return;
+    try { localStorage.setItem('dashboard.selectedService', selectedKey); } catch {}
+  }, [selectedKey]);
 
   const handleViewLogs = (serviceKey: string, serviceName: string) => {
     setLogsState({

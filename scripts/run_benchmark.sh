@@ -49,7 +49,7 @@ fi
 log "profile: ${PROFILE}"
 log "requests: ${CONSTRAINT}"
 log "data: ${DATA}"
-[ -n "$TKDIR" ] && log "tokenizer: ${TKDIR}"
+[ -n "$TKDIR" ] && log "tokenizer (closest local match): ${TKDIR}"
 
 ARGS=(run
   --backend "$BACKEND"

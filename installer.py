@@ -1409,6 +1409,21 @@ def detect_orphan_profiles(live_names):
     install whose service list a fresh install wiped."""
     pdir = Path.home() / '.hermes' / 'profiles'
     out = []
+    # 'default' is the root profile (~/.hermes itself, not under profiles/) —
+    # `hermes profile list` counts it, so the card must too or the total
+    # reads one short. It is the big-brain service's chat profile and can
+    # never be an orphan or deleted from the card. Root-home size is NOT
+    # scanned: ~/.hermes holds caches/backups, so a size there would be
+    # misleading and slow; session count still reads fine.
+    root = Path.home() / '.hermes'
+    if (root / 'config.yaml').exists():
+        out.append({
+            'id': 'default',
+            'live': True,
+            'is_default': True,
+            'size': None,
+            'sessions': _profile_session_count(root),
+        })
     if pdir.is_dir():
         for d in sorted(pdir.iterdir()):
             if d.is_dir() and not d.name.startswith('.'):
