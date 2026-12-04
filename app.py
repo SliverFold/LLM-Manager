@@ -779,6 +779,75 @@ def set_service_kv_cache(service_key):
     return jsonify({'success': True, 'message': 'KV cache quantization set', 'kv_cache': quant, 'loader_value': KV_QUANT_MAP[loader_key][quant]})
 
 
+@app.route('/api/service/<service_key>/cpu-offload', methods=['POST'])
+def set_service_cpu_offload(service_key):
+    """Set a vLLM service's CPU expert offload (GB of weights pinned in
+    system RAM instead of on-card). vLLM never does this by itself: it loads
+    everything on the card and OOMs when the model doesn't fit. With N GB
+    pinned in RAM, MoE expert weights stream over PCIe as they activate —
+    workable for MoE models (only a few B params are touched per token),
+    hopeless for dense ones. The weights must FIT in free physical RAM and
+    stay pinned there, so check host memory before raising this. 0 (or
+    missing) = everything on card, the engine default. Merges into
+    default_params; applies on the next start."""
+    if service_key not in SERVICES:
+        return jsonify({'success': False, 'message': 'Service not found'}), 404
+    if (SERVICES[service_key].get('loader') or 'vllm') != 'vllm':
+        return jsonify({'success': False, 'message': 'Only vLLM services have a CPU offload setting'}), 400
+
+    data = request.get_json(silent=True) or {}
+    raw = data.get('cpu_offload_gb', 0)
+    try:
+        gb = int(raw)
+    except (ValueError, TypeError):
+        return jsonify({'success': False, 'message': 'cpu_offload_gb must be a whole number of GB'}), 400
+    if not (0 <= gb <= 512):
+        return jsonify({'success': False, 'message': 'cpu_offload_gb out of range (0-512)'}), 400
+
+    default_params = SERVICES[service_key].get('default_params', {}) or {}
+    if gb > 0:
+        default_params['cpu_offload_gb'] = gb
+    else:
+        default_params.pop('cpu_offload_gb', None)  # absent = engine default, keeps configs clean
+    SERVICES[service_key]['default_params'] = default_params
+    save_services_config()
+
+    return jsonify({'success': True, 'message': 'CPU offload set (applies on next start)',
+                    'cpu_offload_gb': gb})
+
+
+# Everything a user can dial in on a service card — the reset button clears
+# these so the next start runs on the engine's own defaults. Card selection,
+# port, model and tensor-parallel are the service's identity, not options,
+# so they survive. Loader-vocabulary variants (kv_cache vs kv_cache_type vs
+# kv, context_length vs max_model_len) all go in one set: reset is per
+# service and popping keys the loader never used is a no-op.
+RESET_PARAM_KEYS = (
+    'gpu_memory_utilization', 'max_model_len', 'context_length',
+    'kv_cache', 'kv_cache_quant', 'kv_cache_type', 'kv',
+    'dtype', 'cpu_offload_gb', 'max_num_seqs', 'perf_preset',
+    'ram_budget_gib', 'ram_keep_gib', 'kv_resident_cells', 'pool_workers',
+    'vram_reserve_mib', 'vision', 'drafting', 'tune', 'parallel',
+)
+
+@app.route('/api/service/<service_key>/reset-params', methods=['POST'])
+def reset_service_params(service_key):
+    """Clear every start-option override from a service's default_params
+    (%VRAM, context, KV quantization, CPU offload, perf arms, Strata
+    memory knobs) — the card's 'Defaults' button. Nothing restarts: the
+    cleared set only takes effect on the next start."""
+    if service_key not in SERVICES:
+        return jsonify({'success': False, 'message': 'Service not found'}), 404
+
+    default_params = SERVICES[service_key].get('default_params', {}) or {}
+    cleared = [k for k in RESET_PARAM_KEYS if default_params.pop(k, None) is not None]
+    SERVICES[service_key]['default_params'] = default_params
+    save_services_config()
+
+    return jsonify({'success': True, 'message': 'Options cleared — engine defaults on next start',
+                    'cleared': cleared})
+
+
 def _service_gpu_vendor(service_key):
     """GPU vendor of a service's card(s): the vendor of its first selected
     card, else the machine's first card. Gates which perf presets apply."""
@@ -2480,6 +2549,17 @@ def start_service(service_key):
     if kv_cache not in {'auto', 'kv4', 'fp8', 'bf16', 'fp16'}:
         return jsonify({'success': False, 'message': 'Invalid kv_cache, must be one of auto/kv4/fp8/bf16/fp16'}), 400
 
+    # CPU expert offload (vLLM card control): GB of weights pinned in system
+    # RAM instead of on-card; MoE experts stream over PCIe as they activate.
+    # vLLM does NOT do this on its own — without the flag a model bigger than
+    # the card dies at load. 0 = engine default (all on card).
+    try:
+        cpu_offload_gb = int(data.get('cpu_offload_gb', default_params.get('cpu_offload_gb', 0) or 0))
+    except (ValueError, TypeError):
+        return jsonify({'success': False, 'message': 'cpu_offload_gb must be a number'}), 400
+    if not (0 <= cpu_offload_gb <= 512):
+        return jsonify({'success': False, 'message': 'cpu_offload_gb out of range (0-512)'}), 400
+
     parallel_mode = str(data.get('parallelMode', data.get('parallel_mode', default_params.get('parallel_mode', 'tp'))))
     if parallel_mode not in {'tp', 'pp'}:
         return jsonify({'success': False, 'message': 'parallel_mode must be "tp" or "pp"'}), 400
@@ -2505,6 +2585,8 @@ def start_service(service_key):
                 'max_model_len': max_model_len,
                 'dtype': dtype,
             })
+            if cpu_offload_gb > 0:
+                new_params['cpu_offload_gb'] = cpu_offload_gb
             if parallel_mode and (service.get('default_params', {}) or {}).get('parallel_mode') is not None:
                 new_params['parallel_mode'] = parallel_mode
         # Every loader: persist the dialog's param_schema fields (kv_cache for
@@ -2536,6 +2618,10 @@ def start_service(service_key):
         if kv_cache and kv_cache != 'auto':
             kv_args += f' \\\n    --kv-cache-dtype {kv_cache}'
 
+        # CPU expert offload: only meaningful (and only settable) on vLLM.
+        offload_arg = (f' \\\n    --cpu-offload-gb {cpu_offload_gb}'
+                       if cpu_offload_gb > 0 and (service.get('loader') or 'vllm') == 'vllm' else '')
+
         cmd = f'''
 source /root/miniconda3/etc/profile.d/conda.sh 2>/dev/null || true
 conda activate base 2>/dev/null || true
@@ -2546,7 +2632,7 @@ CUDA_VISIBLE_DEVICES={cuda_devices} nohup vllm serve {model_path} \
     --host 0.0.0.0 \
     --gpu-memory-utilization {gpu_memory_utilization} \
     --max-model-len {max_model_len} \
-    --dtype {dtype}{kv_args} \
+    --dtype {dtype}{kv_args}{offload_arg} \
     {extra_args} \
     > {log_file} 2>&1 &
 echo "Starting service, log: {log_file}"

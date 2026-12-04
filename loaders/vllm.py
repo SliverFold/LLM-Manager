@@ -285,6 +285,16 @@ class VllmLoader(Loader):
         if kv_cache and kv_cache != 'auto':
             kv_args += f' \\\n    --kv-cache-dtype {kv_cache}'
 
+        # CPU expert offload ('Experts -> RAM' on the service card): N GB of
+        # weights pinned in system RAM; vLLM streams MoE experts over PCIe as
+        # they activate. Without this flag vLLM loads everything on-card and
+        # dies at reservation when the model is bigger than the card.
+        try:
+            offload_gb = int(params.get('cpu_offload_gb') or 0)
+        except (TypeError, ValueError):
+            offload_gb = 0
+        offload_args = f' \\\n    --cpu-offload-gb {offload_gb}' if offload_gb > 0 else ''
+
         # Build max_num_seqs arg (if set or auto-detected)
         if max_num_seqs == 0:
             max_num_seqs = _detect_max_num_seqs(model)
@@ -318,7 +328,7 @@ class VllmLoader(Loader):
             f'    --host 0.0.0.0 \\\n'
             f'    --gpu-memory-utilization {gmu} \\\n'
             f'    --max-model-len {mml} \\\n'
-            f'    --dtype {dtype}{kv_args}{mns_args}{tool_args}{rope_args}{perf_args}'
+            f'    --dtype {dtype}{kv_args}{offload_args}{mns_args}{tool_args}{rope_args}{perf_args}'
         )
 
         if which('vllm'):

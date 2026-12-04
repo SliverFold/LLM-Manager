@@ -2,7 +2,7 @@
 
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Play, Square, FileText, HardDrive, Trash2, Gauge, Loader2, ChevronDown } from 'lucide-react';
+import { Play, Square, FileText, HardDrive, Trash2, Gauge, Loader2, ChevronDown, RotateCcw } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -116,6 +116,13 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   const [maxModelLen, setMaxModelLen] = useState<number | null>(null);
   const [maxModelLenLoading, setMaxModelLenLoading] = useState(false);
   const [estimatedMaxCtx, setEstimatedMaxCtx] = useState<number | null>(null);
+  // Bumped by the 'Defaults' button; dependency of every effect that loads a
+  // card option, so the controls re-read the cleared default_params at once.
+  const [resetNonce, setResetNonce] = useState(0);
+  // Set by the Defaults handler; makes the param-sync effects below apply
+  // pure defaults instead of re-reading service props that the poller
+  // hasn't refreshed yet (they'd restore the just-cleared values).
+  const justResetRef = useRef(false);
   // Benchmark (GuideLLM): dialog + live job log + saved results.
   const [benchOpen, setBenchOpen] = useState(false);
   const [benchSuite, setBenchSuite] = useState<'quick' | 'full' | 'brains' | 'tools' | 'livebench'>('quick');
@@ -301,6 +308,11 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   // only (not the params reference) so periodic re-renders don't clobber a
   // fresh click before the next poll reflects the POST.
   useEffect(() => {
+    if (justResetRef.current) {
+      const ldr = service.loader || 'vllm';
+      setKvQuant(ldr === 'llama_cpp' ? 'f16' : ldr === 'strata' ? 'int8' : ldr === 'lmstudio' ? 'auto' : 'fp8');
+      return;
+    }
     const dp = service.default_params;
     if (service.loader === 'llama_cpp') {
       const kv = String((dp && dp.kv_cache_type) || 'f16');
@@ -319,7 +331,69 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
       setKvQuant((kv === 'fp4' || kv === 'kv4' || kv === 'q4_0') ? 'fp4' : 'fp8');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [serviceKey]);
+  }, [serviceKey, resetNonce]);
+
+  // CPU expert offload (vLLM only): GB of weights pinned in system RAM so a
+  // model bigger than the card still loads — the engine streams the few
+  // active MoE experts over PCIe per token. vLLM never does this by itself;
+  // the flag only appears when this number is > 0. Requires that much FREE
+  // physical RAM to pin. POST /api/service/<key>/cpu-offload; applies on
+  // the next start.
+  const [offloadGb, setOffloadGb] = useState<number>(() => Number((service.default_params as Record<string, unknown> | undefined)?.cpu_offload_gb) || 0);
+  const [offloadSaving, setOffloadSaving] = useState(false);
+  useEffect(() => {
+    if (!justResetRef.current) setOffloadGb(Number((service.default_params as Record<string, unknown> | undefined)?.cpu_offload_gb) || 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serviceKey, resetNonce]);
+  const handleSetOffload = async () => {
+    setOffloadSaving(true);
+    try {
+      const res = await fetch(getApiUrl(`/api/service/${serviceKey}/cpu-offload`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cpu_offload_gb: offloadGb }),
+      });
+      const data = await res.json();
+      if (!data.success) toast.error(data.message || t('sd.offloadSetFailed'));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : t('sd.offloadSetFailed'));
+    } finally {
+      setOffloadSaving(false);
+    }
+  };
+  // 'Defaults' — clears every option override on the card (%VRAM, context,
+  // KV quant, offload, perf arms, Strata memory) so the next start runs on
+  // the engine's own defaults. Cards, port and the model are identity, not
+  // options, and stay. resetNonce re-runs all the option-loading effects
+  // (kv, offload, perf, config, strata) so controls show the cleared state.
+  const [resetSaving, setResetSaving] = useState(false);
+  const handleResetDefaults = async () => {
+    setResetSaving(true);
+    try {
+      const res = await fetch(getApiUrl(`/api/service/${serviceKey}/reset-params`), { method: 'POST' });
+      const data = await res.json();
+      if (data.success) {
+        justResetRef.current = true;
+        setResetNonce((n) => n + 1);
+        // The option controls are component state (drafts); the polled
+        // service prop still carries the pre-reset params for a beat, so
+        // clear them client-side instead of re-reading it. These mirror the
+        // loader defaults the effects fall back to when a key is absent.
+        setContextLength(null);
+        setOffloadGb(0);
+        setStrataForm({});
+        const loader = service.loader || 'vllm';
+        setKvQuant(loader === 'llama_cpp' ? 'f16' : loader === 'strata' ? 'int8' : loader === 'lmstudio' ? 'auto' : 'fp8');
+        toast.success(t('sd.defaultsDone'));
+      } else {
+        toast.error(data.message || t('sd.defaultsFailed'));
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : t('sd.defaultsFailed'));
+    } finally {
+      setResetSaving(false);
+    }
+  };
 
   // Perf preset (benchmark arms): the dropdown lists the loader's catalog —
   // impact-ordered, vendor-filtered server-side. Selection is inert until
@@ -339,7 +413,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
       .then((d) => { if (live && d?.success) { setPerfPresets(d.presets || []); setPerfValue(Array.isArray(d.current) ? d.current : (d.current && d.current !== 'default' ? [d.current] : [])); setPerfLoaded(true); } })
       .catch(() => {});
     return () => { live = false; };
-  }, [serviceKey, service.loader]);
+  }, [serviceKey, service.loader, resetNonce]);
   async function savePerfArms(next: string[]) {
     setPerfSaving(true);
     try {
@@ -383,7 +457,10 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   ];
   const [strataForm, setStrataForm] = useState<Record<string, string>>({});
   const [strataSaving, setStrataSaving] = useState(false);
-  useEffect(() => { setStrataForm({}); }, [serviceKey]);
+  useEffect(() => {
+    setStrataForm({});
+    justResetRef.current = false;
+  }, [serviceKey, resetNonce]);
   const strataValue = (key: string) => {
     const draft = strataForm[key];
     if (draft !== undefined) return draft;
@@ -1128,6 +1205,26 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     </p>
   ) : null;
 
+  // 'Defaults' — one small button clearing every dial on the card (VRAM %,
+  // context, KV, offload, perf arms, Strata memory) back to the engine's
+  // own defaults. Lives above the card pick so it reads as belonging to the
+  // whole option stack below it, not to one control.
+  const defaultsRow = (
+    <div className="flex justify-end pb-1">
+      <Button
+        size="sm"
+        variant="ghost"
+        className="h-6 gap-1 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+        onClick={handleResetDefaults}
+        disabled={resetSaving}
+        title={t('sd.defaultsNote')}
+      >
+        <RotateCcw className="h-3 w-3" />
+        {resetSaving ? t('sd.setting') : t('sd.defaultsBtn')}
+      </Button>
+    </div>
+  );
+
   return (
     // Tighter vertical rhythm than the Card defaults (py-4 / gap-4): the card
     // had slack above the title and below the last control, and the width was
@@ -1315,6 +1412,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             The KV strip is one shared fragment (kvStrip) rendered by both
             backend branches instead of a copy per branch. */}
         <div className="pt-1 border-t border-border/50">
+          {defaultsRow}
           {loaderKey === 'lmstudio' ? (
             // LM Studio branch: card selection, the shared perf strip, then
             // the %VRAM fit budget, the shared KV strip, the context slider,
@@ -1643,6 +1741,33 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   {hermesCtxLoading ? t('sd.setting') : t('sd.set')}
                 </Button>
               </div>
+              )}
+              {/* CPU expert offload (vLLM only) — for models bigger than the
+                  card. N GB of weights stay pinned in system RAM and the
+                  engine streams the few active MoE experts over PCIe per
+                  token. 0 = everything on the card (engine default); the
+                  number must fit in FREE RAM and stay pinned, so free the
+                  ramdisk first. Applies on next start. */}
+              {loaderKey === 'vllm' && (
+                <div className="flex items-center gap-2">
+                  <HoverNote label={t('sd.offloadLabel')} text={t('sd.offloadNote')} />
+                  <input
+                    type="number"
+                    min={0}
+                    max={512}
+                    value={offloadGb}
+                    onChange={(e) => setOffloadGb(Math.max(0, Math.min(512, parseInt(e.target.value) || 0)))}
+                    className="flex h-9 w-28 rounded-md border border-input bg-transparent px-3 py-1 text-sm font-mono"
+                  />
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={handleSetOffload}
+                    disabled={offloadSaving}
+                  >
+                    {offloadSaving ? t('sd.setting') : t('sd.set')}
+                  </Button>
+                </div>
               )}
               {/* The cap note used to print here; it now rides on the %VRAM
                   label's hover pop-out. 'This machine' moved to the card's
