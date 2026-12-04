@@ -1172,16 +1172,13 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
         {/* No separate "Model:" line while collapsed: the picker row above
             already prints the selected service's backend + model file, so a
             second copy of the name was just noise. */}
-        {/* Actions live on two lines: line one is Start/Stop with the chat
-            harness picker right beside it (the button you press most, plus
-            the choice of what the sidebar Chat button opens), Remove pinned
-            to the far right so a stray click next to the control you use
-            most can't delete a running service. Logs, Benchmark and the
-            live context readout moved to line two — they are the "watch it
-            run" controls, not the "drive it" controls. flex-wrap is only
-            the safety valve for a very narrow card column. */}
-        <div className="flex flex-col gap-1.5">
-          <div className="flex flex-wrap items-center gap-1.5">
+        {/* Actions live on ONE line: Start/Stop, the chat harness picker,
+            Logs, Benchmark and the live context readout, in that order —
+            Remove pinned to the far right (ml-auto) so a stray click next
+            to the control you use most can't delete a running service.
+            flex-wrap is only the safety valve for a very narrow card
+            column. */}
+        <div className="flex flex-wrap items-center gap-1.5">
           <Button
             size="sm"
             variant={isRunning ? 'destructive' : 'default'}
@@ -1212,18 +1209,6 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
           )}
           <Button
             size="sm"
-            variant="ghost"
-            className="ml-auto h-6 gap-1 px-2 text-[11px] text-destructive hover:bg-destructive/10 hover:text-destructive"
-            onClick={handleRemove}
-            disabled={isLoading}
-          >
-            <Trash2 className="h-3 w-3" />
-            {t('sd.removeService')}
-          </Button>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-          <Button
-            size="sm"
             variant="outline"
             className="h-6 gap-1 px-2 text-[11px]"
             onClick={() => onViewLogs(serviceKey, service.name)}
@@ -1248,7 +1233,16 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
           <span className="text-[11px] text-muted-foreground whitespace-nowrap" title={t('sd.contextHint')}>
             {t('sd.context')}: <span className="font-mono text-foreground">{typeof service.context === 'number' ? service.context.toLocaleString('en-US') : '—'}</span>
           </span>
-          </div>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="ml-auto h-6 gap-1 px-2 text-[11px] text-destructive hover:bg-destructive/10 hover:text-destructive"
+            onClick={handleRemove}
+            disabled={isLoading}
+          >
+            <Trash2 className="h-3 w-3" />
+            {t('sd.removeService')}
+          </Button>
         </div>
       </CardHeader>
 
