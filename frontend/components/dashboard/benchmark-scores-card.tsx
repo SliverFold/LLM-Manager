@@ -74,6 +74,7 @@ function companyColor(name: string): string {
   for (const [re, color] of COMPANY_COLORS) if (re.test(name)) return color;
   return 'var(--primary)';
 }
+export { companyColor };
 
 // Per-model benchmark scores: every Brains / Tools / LiveBench / GuideLLM run
 // for every service plus every published cloud reference with a score for the

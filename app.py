@@ -7643,6 +7643,105 @@ def benchmarks_scores():
     return jsonify(out)
 
 
+# ---- LiveBench 2.0 public leaderboard (livebench.ai) ----------------------
+# Static data files the site itself serves: per-suite scores + per-suite cost.
+# Cached to config/livebench2.json (committed snapshot, refreshed once/day in
+# the background of the endpoint) so an offline box still shows the board.
+LIVEBENCH_RELEASE = '20261106'
+LIVEBENCH_BASE = 'https://livebench.ai/data/'
+
+
+def _livebench_build():
+    import csv as _csv
+    import io as _io
+    import urllib.request
+
+    def get(name):
+        req = urllib.request.Request(
+            f'{LIVEBENCH_BASE}{LIVEBENCH_RELEASE}/{name}',
+            headers={'User-Agent': 'llm-manager/1.0'})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return r.read().decode('utf-8')
+
+    def fnum(v):
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return None
+
+    cats = json.loads(get('categories.json'))
+    weights = cats.get('_overall_weights') or {}
+    suites = {d: cols[0] for d, cols in cats.items()
+              if d != '_overall_weights' and cols}
+    table = {r['model']: r for r in _csv.DictReader(_io.StringIO(get('table.csv'))) if r.get('model')}
+    cost = {r['model']: r for r in _csv.DictReader(_io.StringIO(get('cost.csv'))) if r.get('model')}
+    models = []
+    for m, row in table.items():
+        scores = {col: fnum(row.get(col)) for col in suites.values()}
+        scores = {k: v for k, v in scores.items() if v is not None}
+        wsum = sum(weights.get(d, 1.0) for d, col in suites.items() if col in scores)
+        overall = round(
+            sum(scores[col] * weights.get(d, 1.0)
+                for d, col in suites.items() if col in scores) / wsum, 1
+        ) if wsum else None
+        cost_per = None
+        crow = cost.get(m)
+        if crow and overall:
+            try:
+                # Site formula (see livebench.ai table tip): CPST =
+                # (sum cost / sum questions / score) * 100 over all suites —
+                # failures and partial credit raise it. Reproduces the site's
+                # published $/task column to the third decimal.
+                total = sum(float(crow[col]) for col in suites.values() if crow.get(col))
+                nq = sum(float(crow.get('nq_' + col) or 0) for col in suites.values())
+                if nq > 0:
+                    cost_per = round(total / nq / overall * 100.0, 3)
+            except (TypeError, ValueError):
+                pass
+        models.append({'model': m, 'overall': overall, 'cost': cost_per, 'cats': scores})
+    models.sort(key=lambda x: -(x['overall'] or 0))
+    return {'success': True, 'release': LIVEBENCH_RELEASE,
+            'license': 'CC BY 4.0', 'source': 'https://livebench.ai/#/',
+            'fetched': int(time.time()), 'models': models}
+
+
+@app.route('/api/benchmarks/livebench')
+def benchmarks_livebench():
+    """Published LiveBench 2.0 leaderboard for the dashboard card: every
+    cloud model's per-suite scores + overall (weighted like the site) + cost
+    per successful task (total suite cost / tasks the run actually passed at
+    its listed API price). Rows matching a model served on THIS box get
+    local:true so the card can highlight them."""
+    f = Path(__file__).parent / 'config' / 'livebench2.json'
+    data = None
+    if f.is_file():
+        try:
+            data = json.loads(f.read_text())
+        except ValueError:
+            data = None
+    if data is None or (time.time() - data.get('fetched', 0)) > 86400:
+        try:
+            fresh = _livebench_build()
+            f.write_text(json.dumps(fresh, indent=1))
+            data = fresh
+        except Exception as e:
+            if data is None:
+                return jsonify({'success': False, 'error': str(e)}), 502
+    # Models this box actually serves (service configs + LM Studio catalog):
+    # normalized substring match on the slug, quant suffixes ignored.
+    norm = lambda s: re.sub(r'[^a-z0-9]', '', (s or '').lower())
+    served = set()
+    try:
+        for svc in load_services_config().values():
+            served.add(norm(svc.get('model')))
+    except Exception:
+        pass
+    for m in data.get('models', []):
+        mk = norm(m['model'])
+        m['local'] = bool(mk) and any(mk in s for s in served if mk)
+    return jsonify(data)
+
+
 def _bench_summary(f):
     """Parse one saved GuideLLM report into the numbers the UI shows.
     Report v2 shape: config.spec.backend.model; benchmarks[] per concurrency

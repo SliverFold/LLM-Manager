@@ -6,6 +6,7 @@ import { ServiceDetail } from '@/components/dashboard/service-detail';
 import { ThroughputChart } from '@/components/dashboard/throughput-chart';
 import { TotalsCard } from '@/components/dashboard/totals-card';
 import { BenchmarkScoresCard } from '@/components/dashboard/benchmark-scores-card';
+import { LiveBenchCard } from '@/components/dashboard/livebench-card';
 import { ComfyUIStats } from '@/components/dashboard/comfyui-stats';
 import { LogsViewer } from '@/components/dashboard/logs-viewer';
 import { AddServiceDialog } from '@/components/dashboard/add-service-dialog';
@@ -282,6 +283,7 @@ export default function DashboardPage() {
                         {t('page.noServices')}
                       </div>
                     )}
+                    <LiveBenchCard />
                   </div>
                 </div>
               </>
