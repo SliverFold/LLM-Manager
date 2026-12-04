@@ -43,22 +43,6 @@ interface ScoresData {
   models?: IntelModel[];
   reference?: { as_of?: string; note?: string; tasks?: string[]; models?: RefModel[] } | null;
 }
-// LiveBench 2.0 leaderboard row (GET /api/benchmarks/livebench) — the SAME
-// data the standalone LiveBench 2.0 card renders.
-interface LB2Row {
-  model: string;
-  overall: number | null;
-  cost: number | null;
-  cats: Record<string, number>;
-  local?: boolean;
-  services?: string[];   // service keys on this box serving that model
-}
-function prettyModel(slug: string): string {
-  return slug
-    .split('-')
-    .map((w) => (/^[0-9.]/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1)))
-    .join(' ');
-}
 
 const BRAIN_TASKS = ['IFEval', 'GSM8K', 'MMLU-Pro', 'LiveBench'];
 const TOOLS_METRIC = 'TOOLS';
@@ -142,17 +126,7 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
   useEffect(() => {
     try { localStorage.setItem('dashboard.benchScoresOpen', expanded ? '1' : '0'); } catch {}
   }, [expanded]);
-  // LiveBench 2.0 leaderboard — refreshed daily by the backend, so one fetch
-  // per mount is plenty.
-  const [lb2, setLb2] = useState<{ release?: string; models?: LB2Row[] } | null>(null);
-  useEffect(() => {
-    let c = false;
-    fetch(getApiUrl('/api/benchmarks/livebench'))
-      .then((r) => r.json())
-      .then((d) => { if (!c && d.success) setLb2(d); })
-      .catch(() => {});
-    return () => { c = true; };
-  }, []);
+
 
   // Reports change only when a suite finishes, so a slow poll is plenty.
   const jsonRef = useRef<string>('');
@@ -187,30 +161,14 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
   const isIntel = !isTools && !isPerf;
 
   const localName = (m: IntelModel) => m.model || shortLabel(m.key);
-  const metricLabel = isPerf ? 'GuideLLM' : isTools ? t('bc.toolsMetric') : metric === 'LiveBench' ? 'LiveBench 2.0' : metric;
+  const metricLabel = isPerf ? 'GuideLLM' : isTools ? t('bc.toolsMetric') : metric;
 
   // One row per model that has a score for the selected metric. GuideLLM is
   // local-only (published cloud leaderboards don't carry speed numbers).
   const rows = useMemo(() => {
     const out: { id: string; name: string; value: number; kind: 'local' | 'cloud';
                  ts?: string; preset?: string | null; source?: string; ttft?: number | null;
-                 active?: boolean; lb2?: boolean; color: string }[] = [];
-    if (metric === 'LiveBench') {
-      // The chart mirrors the LiveBench 2.0 card: one bar per leaderboard row
-      // (Overall). ONLY the currently-selected service's model pins to the far
-      // left at full opacity — other local models stay in leaderboard order so
-      // the pinned bar always matches the card in view (less confusing).
-      for (const m of lb2?.models ?? []) {
-        if (typeof m.overall !== 'number') continue;
-        const mine = activeServiceKey != null && (m.services ?? []).includes(activeServiceKey);
-        out.push({ id: `lb2:${m.model}`, name: prettyModel(m.model), value: m.overall,
-                   kind: m.local ? 'local' : 'cloud', active: mine, lb2: true,
-                   source: `LiveBench 2.0 · ${lb2?.release ?? ''}`,
-                   color: companyColor(m.model) });
-      }
-      out.sort((a, b) => (Number(!!b.active) - Number(!!a.active)) || (b.value - a.value));
-      return out;
-    }
+                 active?: boolean; color: string }[] = [];
     for (const m of models) {
       if (isPerf) {
         if (!m.perf || typeof m.perf.output_tps !== 'number') continue;
@@ -244,7 +202,7 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
     out.sort((a, b) => (Number(!!b.active) - Number(!!a.active)) || (b.value - a.value));
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [models, metric, ref, lb2, isTools, isPerf, isIntel, activeServiceKey]);
+  }, [models, metric, ref, isTools, isPerf, isIntel, activeServiceKey]);
 
   const fmt = (v: number) => v.toFixed(1);
 
@@ -516,14 +474,12 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
     if (!active || !payload?.length) return null;
     const r = payload[0].payload as (typeof rows)[number];
     const lines: string[] = [];
-    lines.push(r.lb2
-      ? `${fmt(r.value)} / 100 · LiveBench 2.0 overall`
-      : r.kind === 'cloud'
-        ? `${fmt(r.value)} / 100 · ${t('bc.cloudRef')}`
+    lines.push(r.kind === 'cloud'
+      ? `${fmt(r.value)} / 100 · ${t('bc.cloudRef')}`
         : isPerf
           ? `${fmt(r.value)} tok/s${r.ttft != null ? ` · TTFT ${Number(r.ttft).toFixed(0)} ms` : ''}`
           : `${fmt(r.value)} / 100`);
-    if (r.kind === 'local' && !r.lb2) {
+    if (r.kind === 'local') {
       if (r.ts) lines.push(`run ${r.ts}`);
       if (r.preset !== undefined && r.preset !== null) lines.push(`⚙ ${r.preset || t('bc.defaultCfg')}`);
     } else if (r.source) {
@@ -570,7 +526,7 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
           onChange={(e) => setMetric(e.target.value)}
           className="rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground"
         >
-          {BRAIN_TASKS.map((k) => <option key={k} value={k}>{k === 'LiveBench' ? 'LiveBench 2.0' : k}</option>)}
+          {BRAIN_TASKS.map((k) => <option key={k} value={k}>{k}</option>)}
           <option value={TOOLS_METRIC}>{t('bc.toolsMetric')}</option>
           <option value={PERF_METRIC}>GuideLLM</option>
         </select>
