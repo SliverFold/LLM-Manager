@@ -155,6 +155,8 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
   const [starting, setStarting] = useState(false);
   const [radModel, setRadModel] = useState<string>('');
   const [paitonSlug, setPaitonSlug] = useState<string>('');
+  // Which backend-catalog model the compact model dropdown shows per slug.
+  const [backendModelSel, setBackendModelSel] = useState<Record<string, string>>({});
   // Client-side smoothing for the "Current" timer: the server value is only
   // sampled every 2s poll, so between polls we extrapolate from the last
   // received (value, timestamp) anchor. Smooth 0.1s ticks, zero extra load.
@@ -568,6 +570,9 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
         {(() => {
           const b = backendFor(engine);
           if (!b) return null;
+          const models = b.models || [];
+          const sel = models.find((m) => m.slug === backendModelSel[b.slug])
+            || models.find((m) => m.downloaded) || models[0];
           return (
             <div className="text-xs space-y-2">
               <div className="flex items-center gap-2">
@@ -580,15 +585,27 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
               {!b.ui && (
                 <p className="text-muted-foreground">{t('cu.backendNoUi')}</p>
               )}
-              {b.models && b.models.length > 0 && (
-                <div className="space-y-1 pt-1 border-t border-border/40">
-                  {b.models.map((m) => (
-                    <div key={m.slug} className="flex items-center gap-2">
-                      <span className={`h-1.5 w-1.5 rounded-full ${m.downloaded ? 'bg-emerald-500' : 'bg-muted-foreground/40'}`} />
-                      <span className="truncate">{m.name}</span>
-                      <span className="font-mono text-muted-foreground ml-auto shrink-0">{m.size}</span>
-                    </div>
-                  ))}
+              {models.length > 0 && (
+                <div className="space-y-1.5 pt-1 border-t border-border/40">
+                  {/* Compact dropdown instead of one row per model — the
+                      catalog can hold many quants without growing the card. */}
+                  <select
+                    value={sel.slug}
+                    onChange={(e) => setBackendModelSel((p) => ({ ...p, [b.slug]: e.target.value }))}
+                    className="w-full h-8 rounded-md border border-border bg-background px-2 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
+                  >
+                    {models.map((m) => (
+                      <option key={m.slug} value={m.slug}>
+                        {m.name} · {m.size}{m.downloaded ? '' : ` · ${t('cu.notDownloaded')}`}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="flex items-center gap-2">
+                    <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${sel.downloaded ? 'bg-emerald-500' : 'bg-muted-foreground/40'}`} />
+                    <span className="text-muted-foreground truncate">
+                      {sel.downloaded ? `${t('cu.model')}: ${sel.size}` : t('cu.dlHint')}
+                    </span>
+                  </div>
                 </div>
               )}
             </div>
