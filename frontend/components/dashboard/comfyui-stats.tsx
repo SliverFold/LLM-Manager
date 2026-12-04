@@ -527,8 +527,8 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
               className="w-full h-8 rounded-md border border-border bg-background px-2 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
             >
               {media?.radiance.models.map((m) => (
-                <option key={m.name} value={m.name}>
-                  {m.name} · {m.size}{m.downloaded ? '' : ` · ${t('cu.notDownloaded')}`} · {m.kind}
+                <option key={m.name} value={m.name} style={m.downloaded ? { color: '#10b981' } : undefined}>
+                  {m.downloaded ? '✓ ' : ''}{m.name} · {m.size} · {m.kind}
                 </option>
               ))}
             </select>
@@ -612,8 +612,8 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
                     className="w-full h-8 rounded-md border border-border bg-background px-2 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
                   >
                     {models.map((m) => (
-                      <option key={m.slug} value={m.slug}>
-                        {m.name} · {m.size}{m.downloaded ? '' : ` · ${t('cu.notDownloaded')}`}
+                      <option key={m.slug} value={m.slug} style={m.downloaded ? { color: '#10b981' } : undefined}>
+                        {m.downloaded ? '✓ ' : ''}{m.name} · {m.size}
                       </option>
                     ))}
                   </select>
