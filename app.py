@@ -6937,6 +6937,42 @@ def _gpu_is_nvidia():
     return _GPU_IS_NVIDIA
 
 
+def _desktop_session_env():
+    """DISPLAY/XAUTHORITY/WAYLAND_* for GUI apps started from the manager
+    unit (which has no display env of its own) — lifted from the live
+    graphical session's processes; compositors preferred."""
+    keys = ('DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY', 'XDG_RUNTIME_DIR',
+            'XDG_SESSION_TYPE', 'HYPRLAND_INSTANCE_SIGNATURE', 'SWAYSOCK',
+            'WAYLAND_SOCKET')
+    compositors = ('xwayland', 'wayland', 'sway', 'hyprland', 'xorg',
+                   'weston', 'river', 'labwc')
+    best, best_score = {}, -1
+    for pid in os.listdir('/proc'):
+        if not pid.isdigit():
+            continue
+        try:
+            status = open(f'/proc/{pid}/status').read()
+            if int(status.split('Uid:', 1)[1].split()[0]) != os.getuid():
+                continue
+            comm = status.split('Name:', 1)[1].split('\n', 1)[0].strip().lower()
+            raw = open(f'/proc/{pid}/environ', 'rb').read()
+        except (OSError, IndexError, ValueError):
+            continue
+        found = {}
+        for kv in raw.split(b'\0'):
+            if b'=' in kv:
+                k, v = kv.split(b'=', 1)
+                ks = k.decode('utf-8', 'ignore')
+                if ks in keys and v:
+                    found[ks] = v.decode('utf-8', 'ignore')
+        if not (found.get('DISPLAY') or found.get('WAYLAND_DISPLAY')):
+            continue
+        score = 3 if any(c in comm for c in compositors) else 1
+        if score > best_score:
+            best, best_score = found, score
+    return best
+
+
 def _media_backend_cmd(slug, d, port, model=None):
     """(argv, cwd, extra-env) for one media backend, or None if not installed.
     model = artifact path for the LLM-serving backends (resolved by the
@@ -6968,14 +7004,20 @@ def _media_backend_cmd(slug, d, port, model=None):
             if not cands:
                 return None
             appimg = cands[-1]
-        env = {}
+        env = _desktop_session_env()
+        # Fugue is a GUI AppImage — it needs the desktop session's
+        # DISPLAY/XAUTHORITY (the systemd unit has none) and FUSE, falling
+        # back to self-extraction when /dev/fuse is absent.
+        args = [str(appimg)]
+        if appimg.suffix == '.AppImage' and not Path('/dev/fuse').exists():
+            args.append('--appimage-extract-and-run')
         # Fugue's generation helper (CUDA/Vulkan tarball) sits next to the
         # AppImage when the installer fetched one; the app finds it via env.
         helpers = sorted(d.glob('fugue-helper*')) or sorted(
             p for p in d.rglob('fugue-helper*') if p.is_file() and p.stat().st_mode & 0o111)
         if helpers:
             env['FUGUE_HELPER'] = str(helpers[-1])
-        return ([str(appimg)], str(d), env)
+        return (args, str(d), env)
     if slug == 'diffrhythm':
         return (None, None, None)  # no server — scripts only, nothing to start
     if slug == 'sglang':
