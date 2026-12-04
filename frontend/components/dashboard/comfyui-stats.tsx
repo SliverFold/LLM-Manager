@@ -405,12 +405,10 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
               <option value="comfyui">{t('cu.engine_comfyui')}</option>
               <option value="radiance">{t('cu.engine_radiance')}</option>
               <option value="paiton">{t('cu.engine_paiton')}</option>
-              {/* Every installer backend appears here — installed ones start
-                  directly, not-installed ones show where to get them. */}
-              {media?.backends?.map((b) => (
-                <option key={b.slug} value={b.slug}>
-                  {b.name}{b.installed ? '' : ` · ${t('inst.notInstalled').toLowerCase()}`}
-                </option>
+              {/* Only installed backends appear here — start them from the
+                  Backend Installers cards first. */}
+              {media?.backends?.filter((b) => b.installed).map((b) => (
+                <option key={b.slug} value={b.slug}>{b.name}</option>
               ))}
             </select>
           </span>
