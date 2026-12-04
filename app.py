@@ -5219,7 +5219,37 @@ def _totals_poll_once():
         _media_backends_track_totals()
     except Exception as e:
         print(f'totals poller: comfyui track failed: {e}', flush=True)
+    _ledger_snapshot()
     return n
+
+LEDGER_SNAPSHOT_INTERVAL = 1800  # seconds between background ledger snapshots
+
+def _ledger_snapshot(force=False):
+    """Rolling safety copies of both ledgers (totals + power usage) into
+    config/backups/. A stray process rewriting those files (a dev test
+    flushing an in-memory map over the real path) or a crash can otherwise
+    silently destroy hours of accrued work-time/token history. Snapshots are
+    taken every 30 min (first one right after boot); recovery = copy the
+    newest pair back and restart the backend. Shares the prune budget with
+    the reset snapshots (newest 20 files)."""
+    global _LEDGER_SNAPSHOT_NEXT
+    now = time.time()
+    if not force and now < _LEDGER_SNAPSHOT_NEXT:
+        return
+    _LEDGER_SNAPSHOT_NEXT = now + LEDGER_SNAPSHOT_INTERVAL
+    try:
+        bdir = TOTALS_STATE_FILE.parent / 'backups'
+        bdir.mkdir(exist_ok=True)
+        stamp = datetime.now().strftime('%Y%m%dT%H%M')
+        for src in (TOTALS_STATE_FILE, POWER_STATE_FILE):
+            if Path(src).exists():
+                shutil.copy2(src, bdir / f'{Path(src).stem}-{stamp}{Path(src).suffix}')
+        for old in sorted(bdir.glob('*-*'))[:-20]:
+            old.unlink(missing_ok=True)
+    except Exception as e:
+        print(f'ledger snapshot failed: {e}', flush=True)
+
+_LEDGER_SNAPSHOT_NEXT = 0.0
 
 TOTALS_POLL_INTERVAL = 5  # seconds
 
