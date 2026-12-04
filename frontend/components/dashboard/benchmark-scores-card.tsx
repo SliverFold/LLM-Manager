@@ -51,6 +51,7 @@ interface LB2Row {
   cost: number | null;
   cats: Record<string, number>;
   local?: boolean;
+  services?: string[];   // service keys on this box serving that model
 }
 function prettyModel(slug: string): string {
   return slug
@@ -196,11 +197,14 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
                  active?: boolean; lb2?: boolean; color: string }[] = [];
     if (metric === 'LiveBench') {
       // The chart mirrors the LiveBench 2.0 card: one bar per leaderboard row
-      // (Overall), models this box serves pinned first and full-opacity.
+      // (Overall). ONLY the currently-selected service's model pins to the far
+      // left at full opacity — other local models stay in leaderboard order so
+      // the pinned bar always matches the card in view (less confusing).
       for (const m of lb2?.models ?? []) {
         if (typeof m.overall !== 'number') continue;
+        const mine = activeServiceKey != null && (m.services ?? []).includes(activeServiceKey);
         out.push({ id: `lb2:${m.model}`, name: prettyModel(m.model), value: m.overall,
-                   kind: m.local ? 'local' : 'cloud', active: !!m.local, lb2: true,
+                   kind: m.local ? 'local' : 'cloud', active: mine, lb2: true,
                    source: `LiveBench 2.0 · ${lb2?.release ?? ''}`,
                    color: companyColor(m.model) });
       }

@@ -7776,17 +7776,21 @@ def benchmarks_livebench():
             if data is None:
                 return jsonify({'success': False, 'error': str(e)}), 502
     # Models this box actually serves (service configs + LM Studio catalog):
-    # normalized substring match on the slug, quant suffixes ignored.
+    # normalized substring match on the slug, quant suffixes ignored. Keep the
+    # matching SERVICE KEYS too — the chart pins only the bar for the service
+    # the dashboard currently has selected, not every local model.
     norm = lambda s: re.sub(r'[^a-z0-9]', '', (s or '').lower())
-    served = set()
+    served = {}
     try:
-        for svc in load_services_config().values():
-            served.add(norm(svc.get('model')))
+        for key, svc in load_services_config().items():
+            served.setdefault(norm(svc.get('model')), []).append(key)
     except Exception:
         pass
     for m in data.get('models', []):
         mk = norm(m['model'])
-        m['local'] = bool(mk) and any(mk in s for s in served if mk)
+        keys = [k for s, ks in served.items() if mk and mk in s for k in ks]
+        m['local'] = bool(keys)
+        m['services'] = keys
     return jsonify(data)
 
 
