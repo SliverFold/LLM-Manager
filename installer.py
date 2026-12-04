@@ -3569,7 +3569,7 @@ MAIN_GPU_SUPPORT = {
     'lmstudio': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'partial', 'cpu': 'partial'},
     'llamacpp': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'yes',     'cpu': 'yes'},
     'ollama':   {'nvidia': 'yes', 'amd': 'yes', 'intel': 'yes',     'cpu': 'partial'},
-    'strata':   {'nvidia': 'no',  'amd': 'yes', 'intel': 'partial', 'cpu': 'no'},
+    'strata':   {'nvidia': 'yes', 'amd': 'yes', 'intel': 'partial', 'cpu': 'no'},
     'comfyui':  {'nvidia': 'yes', 'amd': 'yes', 'intel': 'yes',     'cpu': 'partial'},
 }
 

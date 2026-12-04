@@ -2037,7 +2037,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                   entries={vllmModels.map((m) => ({ key: m.slug, name: m.name, family: m.family, tag: m.kind, meta: m.size, downloaded: m.downloaded, pct: m.download_pct }))}
                   value={vllmModel}
                   onChange={setVllmModel}
-                  width="w-[380px] max-w-full"
+                  width="flex-1 min-w-[240px]"
                 chips={useChips(t, ['llm'])}
                 />
                 {vllmModels.find((m) => m.slug === vllmModel)?.downloaded ? (
@@ -2206,7 +2206,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                   }))}
                   value={paitonModel}
                   onChange={setPaitonModel}
-                  width="w-[380px] max-w-full"
+                  width="flex-1 min-w-[240px]"
                   chips={useChips(t, ['llm', 'video', 'photo', 'audio', '3d'])}
                 />
                 {paitonModels.find((m) => m.slug === paitonModel)?.downloaded ? (
@@ -2390,6 +2390,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                   }))}
                   value={radianceModel}
                   onChange={setRadianceModel}
+                  width="flex-1 min-w-[240px]"
                   disabled={radianceModels.length === 0}
                   chips={useChips(t, ['llm', 'video', 'photo', 'audio'])}
                 />
@@ -2484,7 +2485,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                     entries={lmstudioModels.map((m) => ({ key: m.slug, name: m.name, family: m.family, tag: m.kind, meta: m.size, downloaded: m.downloaded, pct: m.download_pct }))}
                     value={lmstudioModel}
                     onChange={setLmstudioModel}
-                    width="w-[380px] max-w-full"
+                    width="flex-1 min-w-[240px]"
                   chips={useChips(t, ['llm'])}
                   />
                   {lmstudioModels.find((m) => m.slug === lmstudioModel)?.downloaded ? (
@@ -2720,9 +2721,6 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                 </Button>
               )}
               {updatedLine('strata')}
-              {strata?.detail && (
-                <span className="text-xs text-muted-foreground font-mono truncate">{strata.detail}</span>
-              )}
             </div>
 
             {/* Model downloader (Strata) */}
@@ -2740,7 +2738,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                   }))}
                   value={strataModel}
                   onChange={setStrataModel}
-                  width="w-[380px] max-w-full"
+                  width="flex-1 min-w-[240px]"
                   placeholder={t('inst.strataModelSelect')}
                   disabled={strataModels.length === 0}
                 chips={useChips(t, ['llm'])}
@@ -2931,6 +2929,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                   }))}
                   value={comfyuiModel}
                   onChange={setComfyuiModel}
+                  width="flex-1 min-w-[240px]"
                   disabled={comfyuiModels.length === 0}
                   chips={useChips(t, ['photo', 'video', 'audio'])}
                 />
