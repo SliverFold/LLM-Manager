@@ -8,6 +8,40 @@ from .base import Loader, _run, expand, write_scripts, which
 
 class OllamaLoader(Loader):
     key = 'ollama'
+    # Flags/Options arms: Ollama tunes the whole server through env vars
+    # (names verified against the 0.23 binary's strings). Per-model load
+    # options (num_gpu, num_ctx...) ride the API, not the start script, so
+    # they are out of scope here.
+    perf_presets = [
+        {'id': 'flash-attn', 'label': 'Flash attention on', 'risk': 'safe',
+         'note': 'Force flash attention on for every model - newer Ollama builds already default it; pick this to be sure and A/B it on the benchmark.',
+         'env': {'OLLAMA_FLASH_ATTENTION': '1'}},
+        {'id': 'kv-q8', 'label': 'KV cache q8_0', 'risk': 'safe',
+         'note': 'Quantize the KV cache to 8-bit: about half the KV VRAM at long context, a hair of quality cost.',
+         'env': {'OLLAMA_KV_CACHE_TYPE': 'q8_0'}},
+        {'id': 'parallel-4', 'label': '4 parallel requests', 'risk': 'safe',
+         'note': 'Serve up to 4 concurrent requests from one loaded model (each takes its own KV slots - watch VRAM).',
+         'env': {'OLLAMA_NUM_PARALLEL': '4'}},
+        {'id': 'keep-60m', 'label': 'Keep model 60 min', 'risk': 'safe',
+         'note': 'Unload only after an hour idle (default is 5 min) - no reload wait between chats, but the card stays claimed.',
+         'env': {'OLLAMA_KEEP_ALIVE': '60m'}},
+        {'id': 'two-models', 'label': 'Two models loaded', 'risk': 'safe',
+         'note': 'Keep two different models resident at once instead of swapping on every switch - needs room for both.',
+         'env': {'OLLAMA_MAX_LOADED_MODELS': '2'}},
+        {'id': 'sched-spread', 'label': 'Spread over GPUs', 'cpu_mode': 'hybrid', 'risk': 'safe',
+         'note': 'Distribute a loaded model across all visible GPUs (Ollama\'s multi-card mode) instead of packing it on one.',
+         'env': {'OLLAMA_SCHED_SPREAD': '1'}},
+        {'id': 'cpu-only', 'label': 'Force CPU runner', 'cpu_mode': 'cpu', 'risk': 'experimental',
+         'note': 'Run on the CPU even with a GPU present - frees the whole card for another engine; noticeably slower.',
+         'env': {'OLLAMA_LLM_LIBRARY': 'cpu'}},
+        {'id': 'ctx-32k', 'label': 'Default context 32k', 'risk': 'safe',
+         'note': 'Raise the server-wide default context window (Ollama caps models without one at 4096 tokens).',
+         'env': {'OLLAMA_CONTEXT_LENGTH': '32768'}},
+        {'id': 'multiuser-kv', 'label': 'Multi-user KV cache', 'cpu_mode': 'hybrid', 'risk': 'experimental',
+         'note': 'Experimental: per-user KV blocks over one shared model, so concurrent users reuse the common prefix state.',
+         'env': {'OLLAMA_MULTIUSER_CACHE': '1'}},
+    ]
+
     name = 'Ollama'
     requires_model = False   # the service is the server; model is optional (pull at start)
     fixed_port = 11434
@@ -81,6 +115,16 @@ class OllamaLoader(Loader):
         log_file = f'/home/{os.getlogin()}/logs/ollama.log'
         os.makedirs(os.path.dirname(log_file), exist_ok=True)
         home = expand('~')
+        # Flags/Options arms: ollama is tuned through server env vars (per-model
+        # load options go through the API, not the start script, so arms are
+        # env-level only). Native branch exports before 'ollama serve'; the
+        # docker branch passes them as -e on 'docker run'.
+        _vendor = ('amd' if os.path.exists('/dev/kfd')
+                   else 'intel' if (which('sycl-ls') or which('xpu-smi')) else 'nvidia')
+        _p_entries, _p_ids = self.perf_entries(params, _vendor)
+        _p_args, _p_env, _pf = self.perf_merge(_p_entries)
+        exports = ''.join(f'export {k}="{v}"\n' for k, v in (_p_env or {}).items())
+        perf_dk = ''.join(f'    -e {k}="{v}"\\\n' for k, v in (_p_env or {}).items())
 
         if which('ollama'):
             pull = f'ollama pull "{model}" || true\n' if model else ''
@@ -91,7 +135,7 @@ if curl -s -m 2 http://localhost:{port}/api/version >/dev/null 2>&1; then
   echo "ollama already running"
   exit 0
 fi
-{pull}nohup ollama serve > {log_file} 2>&1 &
+{exports}{pull}nohup ollama serve > {log_file} 2>&1 &
 echo "ollama starting on port {port} (log: {log_file})"
 """
         else:
@@ -106,7 +150,7 @@ fi
 docker rm -f ollama-server 2>/dev/null || true
 docker run -d --name ollama-server --network host \
     -v {home}/.ollama:/root/.ollama \
-    ollama/ollama > {log_file} 2>&1
+{perf_dk}    ollama/ollama > {log_file} 2>&1
 {pull}echo "ollama starting on port {port} (log: {log_file})"
 """
         stop = f"""#!/usr/bin/env bash

@@ -148,6 +148,70 @@ PAITON_MODELS = {
 
 class PaitonLoader(Loader):
     key = 'paiton'
+    # Launcher flags only exist for the two 'flags' type models, whose
+    # launcher (models/Qwen3.8-MXFP4-DFlash2/launch-rocm10.py) has a real
+    # tuning surface; run-3bit.sh/run-mxfp4.sh pass everything through
+    # ("$@"). The env-type serve-docker.sh launchers accept none, so every
+    # arm is gated to those model keys ('models') - the API hides them on
+    # other services and perf_entries drops them when baking scripts.
+    _FLAG_MODELS = ['Qwen3.8 27B (3-bit W3A4)', 'Qwen3.8 27B (MXFP4)']
+    perf_presets = [
+        {'id': 'prefix-cache', 'label': 'Prefix caching', 'risk': 'safe',
+         'vendors': ['amd'], 'models': _FLAG_MODELS,
+         'note': "Cache the hybrid model's recurrent state per 2048-token block so repeated prompt prefixes skip recompute - helps when many requests share a long system prompt.",
+         'args': ['--prefix-caching', 'on']},
+        {'id': 'capture-wide', 'label': 'Wide graph capture', 'risk': 'safe',
+         'vendors': ['amd'], 'models': _FLAG_MODELS,
+         'note': 'Capture CUDA-graph step sizes up to 256 tokens (default 64) so steps that admit a new request stay graph-captured - try with concurrent requests.',
+         'args': ['--capture-sizes', 'wide']},
+        {'id': 'lm-head-fp8', 'label': 'LM head FP8', 'risk': 'safe',
+         'vendors': ['amd'], 'models': _FLAG_MODELS,
+         'note': 'Keep the FP8 output head (1.19 GiB) instead of the bf16 copy (2.37 GiB); the ~1.2 GiB freed goes to the KV cache (long-kv4: +59k tokens).',
+         'args': ['--lm-head', 'fp8']},
+        {'id': 'emb-to-ram', 'label': 'Embedding in host RAM', 'cpu_mode': 'hybrid', 'risk': 'experimental',
+         'vendors': ['amd'], 'models': _FLAG_MODELS,
+         'note': 'Move the 2.4 GiB input embedding to pinned system memory and give the VRAM to the KV cache (the default of mode long-kv4; experimental in long).',
+         'args': ['--system-memory-weights']},
+        {'id': 'emb-to-vram', 'label': 'Embedding on GPU', 'risk': 'safe',
+         'vendors': ['amd'], 'models': _FLAG_MODELS,
+         'note': 'Opposite A/B of "Embedding in host RAM": keep the embedding on the GPU in long-kv4 (smaller KV cache, no host pin).',
+         'args': ['--no-system-memory-weights']},
+        {'id': 'host-pools-gtt', 'label': 'GTT host pools', 'cpu_mode': 'hybrid', 'risk': 'safe',
+         'vendors': ['amd'], 'models': _FLAG_MODELS,
+         'note': 'Allocate the pinned host tables (embedding, host KV tier) as driver-owned GTT memory, which compaction cannot move - removes brief GPU pauses under load.',
+         'args': ['--host-pools', 'gtt']},
+        {'id': 'gdn-lazy', 'label': 'Lazy state alloc', 'risk': 'safe',
+         'vendors': ['amd'], 'models': _FLAG_MODELS,
+         'note': "Allocate the hybrid model's GDN recurrent state lazily instead of up front (auto by default) - A/B it when KV sizing or startup memory looks wrong.",
+         'args': ['--gdn-state', 'lazy']},
+        {'id': 'no-long-prefill', 'label': 'Off: long-prefill split', 'risk': 'safe',
+         'vendors': ['amd'], 'models': _FLAG_MODELS,
+         'note': 'Disable the long-prefill threshold path (long prompts are chunked the normal way) - try when very long first tokens feel slower than expected.',
+         'args': ['--long-prefill-threshold', 'off']},
+        {'id': 'profile-desktop', 'label': 'Desktop profile', 'risk': 'safe',
+         'vendors': ['amd'], 'models': _FLAG_MODELS,
+         'note': 'Tune the card for sharing with a desktop: 32k context, 2 GiB KV, one request, 1024-token prefill chunks.',
+         'args': ['--profile', 'desktop']},
+        {'id': 'ignore-vram-check', 'label': 'Ignore VRAM check', 'risk': 'experimental',
+         'vendors': ['amd'], 'models': _FLAG_MODELS,
+         'note': 'Start even when the launcher\'s free-VRAM precheck fails - only when you know the numbers are wrong (e.g. just freed VRAM); the load may still fail.',
+         'args': ['--ignore-vram-check']},
+    ]
+
+    def perf_entries(self, params, vendor):
+        """Vendor gate from base + the 'models' gate: arms whose 'models'
+        list excludes this service's model are skipped, so a stale selection
+        never bakes a flag the launcher would reject."""
+        entries, ids = super().perf_entries(params, vendor)
+        model = params.get('model')
+        keep_e, keep_i = [], []
+        for e, pid in zip(entries, ids):
+            if e.get('models') and model not in e['models']:
+                continue
+            keep_e.append(e)
+            keep_i.append(pid)
+        return keep_e, keep_i
+
     name = 'Paiton'
     requires_model = True
     # KV cache quantization (FP8 / 4-bit) is set per-service on the service
@@ -216,6 +280,13 @@ class PaitonLoader(Loader):
         except (TypeError, ValueError):
             mml = None
 
+        # Flags/Options arms (Paiton launcher is AMD-only, vendor fixed).
+        _p_entries, _p_ids = self.perf_entries(params, 'amd')
+        _p_args, _p_env, _pf = self.perf_merge(_p_entries)
+        perf_extra_flags = ' ' + ' '.join(_p_args or [])
+        perf_exports = ''.join(f'export {k}="{v}"\n' for k, v in (_p_env or {}).items())
+        perf_env_extra = ''.join(f' {k}={v}' for k, v in (_p_env or {}).items())
+
         if cfg['type'] == 'flags':
             # Qwen3.8: the launcher needs the PAITON_* checkpoint/cache dirs set,
             # and takes --name/--port flags (run-*.sh -> launch-rocm10.py --detach).
@@ -247,11 +318,11 @@ class PaitonLoader(Loader):
             context_max = cfg.get('context_max')
             if mml is not None and context_max and mml <= context_max:
                 extra_flags += f' --context {mml}'
+            extra_flags += perf_extra_flags
             start = f"""#!/usr/bin/env bash
 set -euo pipefail
 ROOT="{repo}"
-{weights_lines}
-LOG="{log_file}"
+{weights_lines}{perf_exports}LOG="{log_file}"
 mkdir -p "$(dirname "$LOG")"
 docker rm -f {container} 2>/dev/null || true
 bash "{launcher}" --name {container} --port {port} --detach --compile-cache{extra_flags}
@@ -269,6 +340,7 @@ echo "paiton {model} starting on port {port} (log: $LOG)"
             # image in the Inkling launcher).
             for var, val in (cfg.get('env') or {}).items():
                 env_prefix += f' {var}={val}'
+            env_prefix += perf_env_extra
             start = f"""#!/usr/bin/env bash
 set -euo pipefail
 ROOT="{repo}"

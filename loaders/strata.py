@@ -513,6 +513,27 @@ class StrataLoader(Loader):
     key = 'strata'
     name = 'Strata'
     requires_model = True
+    # Flags/Options arms. Everything the Strata entrypoint tunes at launch
+    # that the card does NOT already expose as a control (context slider, KV
+    # select, parallel select, draft select, tune select, the RAM-budget
+    # sliders all exist as params - no arm repeats them). SET names ride in
+    # STRATA_SET via 'fields' (see build_service); unknown SET names only
+    # produce an engine warning, never a failed start.
+    perf_presets = [
+        {'id': 'low-ram', 'label': 'Low-RAM mode', 'risk': 'safe',
+         'note': 'Engine keeps less of the model resident in system RAM (smaller expert arena) - try when the box is short on free RAM or swaps while this service runs.',
+         'fields': [('low-ram', 1)]},
+        {'id': 'kv-streaming', 'label': 'KV streaming to RAM', 'cpu_mode': 'hybrid', 'risk': 'experimental',
+         'note': 'Stream KV-cache cells to system RAM instead of keeping them all in VRAM - longer context or more parallel streams at a decode-speed cost; needs free RAM.',
+         'fields': [('kv-streaming', 1)]},
+        {'id': 'draft-off', 'label': 'Drafting off', 'risk': 'safe',
+         'note': 'Force the speculative draft layer off even when the image would fetch/use one - A/B decode stability, or free its VRAM for the KV cache.',
+         'env': {'DRAFTING': 'off'}},
+        {'id': 'tune-thorough', 'label': 'Thorough tune', 'risk': 'safe',
+         'note': 'Let the image search harder for the best per-card preset (more measurement passes, slower first start) - try after a card change when speed looks off.',
+         'env': {'TUNE': 'thorough'}},
+    ]
+
     param_schema = [
         # Context + KV cache format are per-service settings (set at service
         # creation defaults / on the service card), not dialog options.
@@ -679,6 +700,25 @@ class StrataLoader(Loader):
                      for flag, pname in STRATA_SET_FLAGS if set_vals[pname]]
         if set_items:
             env_lines.append('      -e STRATA_SET="' + ' '.join(set_items) + '" \\')
+        # Flags/Options arms: the Strata entrypoint builds the serve command
+        # itself, so arms travel the only two ways it listens - container env
+        # and SET names carried inside STRATA_SET. Arms put SET names in
+        # 'fields' (e.g. {'low-ram': 1}); they merge into the SAME STRATA_SET
+        # line (arm wins over the card's param value) so a second -e can never
+        # clobber the first. Unknown SET names only warn, never fail the start.
+        _vendor = 'nvidia' if nvidia else (
+            'amd' if (fam or '').startswith('rocm') else 'intel')
+        _p_entries, _p_ids = self.perf_entries(params, _vendor)
+        _p_args, _p_env, _p_fields = self.perf_merge(_p_entries)
+        for _flag, _val in (_p_fields or []):
+            set_items = [s for s in set_items if not s.startswith(_flag + '=')]
+            set_items.append(f'{_flag}={_val}')
+        if set_items and not any('STRATA_SET' in l for l in env_lines):
+            env_lines.append('      -e STRATA_SET="' + ' '.join(set_items) + '" \\')
+        elif set_items:
+            env_lines[-1] = ('      -e STRATA_SET="' + ' '.join(set_items) + '" \\')
+        for _k, _v in (_p_env or {}).items():
+            env_lines.append(f'      -e {_k}="{_v}" \\')
         host_pack = host_model_dir(model)
         # Build the docker run lines as a list: every line except the last ends
         # with a continuation backslash (a blank line after a backslash would

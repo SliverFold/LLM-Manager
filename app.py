@@ -875,10 +875,16 @@ def service_perf_presets(service_key):
     loader = get_loader(SERVICES[service_key].get('loader') or 'vllm')
     presets = getattr(loader, 'perf_presets', []) if loader else []
     vendor = _service_gpu_vendor(service_key)
+    # Arms can also be gated to specific models ('models') - the Paiton
+    # launcher flags only exist for its two 'flags' type entries.
+    _model = ((SERVICES[service_key].get('params') or {}).get('model')
+              or SERVICES[service_key].get('model'))
     visible = [
-        {'id': p['id'], 'label': p.get('label', p['id']), 'note': p.get('note', '')}
+        {'id': p['id'], 'label': p.get('label', p['id']), 'note': p.get('note', ''),
+         'cpu_mode': p.get('cpu_mode', '')}
         for p in presets
-        if not p.get('vendors') or vendor in p.get('vendors')
+        if (not p.get('vendors') or vendor in p.get('vendors'))
+        and (not p.get('models') or _model in p.get('models'))
     ]
     raw = (SERVICES[service_key].get('default_params') or {}).get('perf_preset')
     if isinstance(raw, str):

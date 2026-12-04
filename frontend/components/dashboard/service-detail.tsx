@@ -399,14 +399,18 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   // impact-ordered, vendor-filtered server-side. Selection is inert until
   // the next Start (the generated launch script bakes flags/exports/config
   // fields in), so the note under the control says 'applied on next start'.
-  const [perfPresets, setPerfPresets] = useState<{ id: string; label: string; note: string }[]>([]);
+  const [perfPresets, setPerfPresets] = useState<{ id: string; label: string; note: string; cpu_mode?: string }[]>([]);
+  // Collapsed by default: the header shows the active count + resolved chain,
+  // the list only expands on click (a loader catalog can run to ~20 arms).
+  const [perfOpen, setPerfOpen] = useState(false);
   // Ordered multi-select: the array IS the load order — the flags bake into
   // the start script in this sequence, and the numbers on the rows show it.
   const [perfValue, setPerfValue] = useState<string[]>([]);
   const [perfSaving, setPerfSaving] = useState(false);
   const [perfLoaded, setPerfLoaded] = useState(false);
   useEffect(() => {
-    if (service.loader === 'radiance' || service.loader === 'strata') { setPerfLoaded(true); return; }
+    // every loader may declare arms now (strata/radiance/paiton included);
+    // an empty catalog comes back as [] and the strip hides itself.
     let live = true;
     fetch(getApiUrl(`/api/service/${serviceKey}/perf-presets`))
       .then((r) => r.json())
@@ -1127,51 +1131,68 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   ) : null;
 
   const perfSupported = perfLoaded && perfPresets.some((p) => p.id !== 'default');
-  // Multi-select arm list: numbered by load order (1,2,3,...). Clicking a row
-  // appends/removes; ▲/▼ reorder. Arms the loader resolves per vendor are
-  // already filtered by the API. The note line lists what the selected arms
-  // resolve to; the benchmark record stamps the same resolved flags.
+  // Multi-select arm list under a collapsible 'Flags/Options' header: the
+  // whole header row toggles (chevron is decorative), the collapsed state
+  // still shows the active count + resolved chain so the card stays dense.
+  // Numbered by load order (1,2,3,...). Clicking a row appends/removes;
+  // up/down reorder inside a scrollable body. Arms the loader resolves per
+  // vendor are already filtered by the API. The note line lists what the
+  // selected arms resolve to; the benchmark record stamps the same flags.
   const perfStrip = perfSupported ? (
     <div className="space-y-1 pb-1">
-      <div className="flex items-center gap-2">
-        <label className="text-sm font-medium">{t('sd.perfPreset')}</label>
+      <div role="button" tabIndex={0} aria-expanded={perfOpen}
+        onClick={() => setPerfOpen((o) => !o)}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setPerfOpen((o) => !o); } }}
+        className="flex w-full cursor-pointer select-none items-center gap-2">
+        <span aria-hidden className="text-[10px] text-muted-foreground">{perfOpen ? '▼' : '▶'}</span>
+        <label className="text-sm font-medium">{t('sd.flagsTitle')}</label>
         {perfValue.length > 0 && (
-          <button type="button" disabled={perfSaving} onClick={() => savePerfArms([])}
+          <span className="rounded bg-primary/15 px-1 text-[10px] font-medium text-primary">{perfValue.length}</span>
+        )}
+        {perfValue.length > 0 && !perfOpen && (
+          <button type="button" disabled={perfSaving} onClick={(e) => { e.stopPropagation(); savePerfArms([]); }}
             className="text-[10px] text-muted-foreground underline-offset-2 hover:underline">
             {t('sd.perfClear')}
           </button>
         )}
       </div>
-      <div className="flex flex-col gap-1">
-        {perfPresets.filter((p) => p.id !== 'default').map((p) => {
-          const idx = perfValue.indexOf(p.id);
-          const on = idx >= 0;
-          return (
-            <div key={p.id} role="button" tabIndex={0} title={p.note || undefined}
-              onClick={() => !perfSaving && togglePerfArm(p.id)}
-              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') togglePerfArm(p.id); }}
-              className={`flex w-full cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-xs ${on ? 'border-primary/50 bg-primary/10' : 'border-input bg-transparent hover:bg-accent/40'}`}>
-              <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded text-[10px] font-mono ${on ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'}`}>
-                {on ? idx + 1 : '+'}
-              </span>
-              <span className="flex-1 truncate">{p.label}</span>
-              {on && (
-                <span className="flex shrink-0 gap-0.5">
-                  <span role="button" tabIndex={0} onClick={(e) => { e.stopPropagation(); movePerfArm(p.id, -1); }}
-                    className="px-0.5 text-muted-foreground hover:text-foreground">▲</span>
-                  <span role="button" tabIndex={0} onClick={(e) => { e.stopPropagation(); movePerfArm(p.id, 1); }}
-                    className="px-0.5 text-muted-foreground hover:text-foreground">▼</span>
+      {perfOpen && (
+        <div className="flex max-h-[260px] flex-col gap-1 overflow-y-auto pr-0.5">
+          {perfPresets.filter((p) => p.id !== 'default').map((p) => {
+            const idx = perfValue.indexOf(p.id);
+            const on = idx >= 0;
+            return (
+              <div key={p.id} role="button" tabIndex={0} title={p.note || undefined}
+                onClick={() => !perfSaving && togglePerfArm(p.id)}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') togglePerfArm(p.id); }}
+                className={`flex w-full shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-xs ${on ? 'border-primary/50 bg-primary/10' : 'border-input bg-transparent hover:bg-accent/40'}`}>
+                <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded text-[10px] font-mono ${on ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'}`}>
+                  {on ? idx + 1 : '+'}
                 </span>
-              )}
-            </div>
-          );
-        })}
-      </div>
+                <span className="flex-1 truncate">{p.label}</span>
+                {p.cpu_mode === 'cpu' && (
+                  <span className="shrink-0 rounded bg-transparent px-1 text-[9px] text-amber-500 ring-1 ring-amber-500/40">{t('sd.flagsCpuTag')}</span>
+                )}
+                {p.cpu_mode === 'hybrid' && (
+                  <span className="shrink-0 rounded bg-transparent px-1 text-[9px] text-sky-500 ring-1 ring-sky-500/40">{t('sd.flagsHybridTag')}</span>
+                )}
+                {on && (
+                  <span className="flex shrink-0 gap-0.5">
+                    <span role="button" tabIndex={0} onClick={(e) => { e.stopPropagation(); movePerfArm(p.id, -1); }}
+                      className="px-0.5 text-muted-foreground hover:text-foreground">▲</span>
+                    <span role="button" tabIndex={0} onClick={(e) => { e.stopPropagation(); movePerfArm(p.id, 1); }}
+                      className="px-0.5 text-muted-foreground hover:text-foreground">▼</span>
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
       <p className="text-xs text-muted-foreground">
         {perfValue.length > 0
-          ? perfValue.map((id) => perfPresets.find((p) => p.id === id)?.label || id).join(' → ') + '. '
-          : ''}
-        {t('sd.perfNote')}
+          ? perfValue.map((id) => perfPresets.find((p) => p.id === id)?.label || id).join(' → ') + '. ' + t('sd.perfNote')
+          : (perfOpen ? '' : t('sd.flagsNoneOn'))}
       </p>
     </div>
   ) : null;

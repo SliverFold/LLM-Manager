@@ -35,6 +35,45 @@ class LMStudioLoader(Loader):
         {'id': 'fa-off', 'label': 'Flash Attention off',
          'fields': [('llm.load.llama.flashAttention', False)],
          'note': 'Flash Attention forced off — the baseline arm for A/B benchmarking.'},
+        # --- load keys confirmed in the llmster binary's string literals + the
+        # localization catalog + real per-model files under
+        # ~/.lmstudio/.internal/user-concrete-model-default-config/ . Key names
+        # like llm.load.gpuAccelerate / llama.offloadLayers do NOT exist — these
+        # do. (ropeFrequencyScale and speculativeDecoding.* are withheld: their
+        # on-disk value shape is unverified — confirm against a GUI-written file
+        # before shipping them.)
+        {'id': 'cpu-only', 'label': 'CPU only (GPU offload 0)',
+         'fields': [('llm.load.llama.acceleration.offloadRatio', 0)],
+         'cpu_mode': 'cpu',
+         'note': 'Runs the whole model on CPU (offloadRatio 0 — the only true offload key; CLI: lms load --gpu off). The model must fit in system RAM.'},
+        {'id': 'offload-half', 'label': 'GPU offload 50%',
+         'fields': [('llm.load.llama.acceleration.offloadRatio', 0.5)],
+         'cpu_mode': 'hybrid',
+         'note': 'Half the layers on GPU, rest on CPU (the value is a 0..1 ratio, not a layer count). For splitting across two GPUs use the GPU picker instead.'},
+        {'id': 'experts-to-ram', 'label': 'MoE experts to RAM',
+         'fields': [('llm.load.numCpuExpertLayersRatio', 1)],
+         'cpu_mode': 'hybrid',
+         'note': 'Expert weights forced to system RAM, attention stays on GPU — LM Studio’s --n-cpu-moe equivalent. Big VRAM saver on 35B-A3B-class MoE; speed rides RAM bandwidth.'},
+        {'id': 'kv-to-ram', 'label': 'KV cache in RAM',
+         'fields': [('llm.load.offloadKVCacheToGpu', False)],
+         'cpu_mode': 'hybrid',
+         'note': 'KV cache kept out of VRAM (llama.cpp --no-offload-kv-cache) — frees VRAM for weights or longer context at some attention cost. Independent of the KV-quant control.'},
+        {'id': 'weights-mlock', 'label': 'Pin weights (mlock)',
+         'fields': [('llm.load.llama.keepModelInMemory', True)],
+         'note': 'Weights mlocked so they cannot page out — costs RAM equal to the model, pays off on big shared-RAM or CPU/MoE paths.'},
+        {'id': 'weights-no-mmap', 'label': 'No mmap load',
+         'fields': [('llm.load.llama.tryMmap', False)],
+         'note': 'Direct reads instead of mmap — recommended when the model exceeds system RAM (avoids page-cache thrash). Engine quirk: do NOT pair with mlock-off.'},
+        {'id': 'batch-b2048', 'label': 'Eval batch 2048 (-b)',
+         'fields': [('llm.load.llama.evalBatchSize', 2048)],
+         'note': 'Prompt tokens scheduled per PP step (llama.cpp -b) — faster prefill on long prompts, more memory during it.'},
+        {'id': 'batch-ub1024', 'label': 'Physical batch 1024 (-ub)',
+         'fields': [('llm.load.llama.physicalBatchSize', 1024)],
+         'note': 'Chunk actually computed at once (llama.cpp -ub, default 512) — pairs with eval batch for prefill tuning.'},
+        {'id': 'cpu-threads-16', 'label': 'CPU thread pool 16',
+         'fields': [('llm.load.llama.cpuThreadPoolSize', 16)],
+         'cpu_mode': 'hybrid',
+         'note': 'Threads for CPU-side compute — matters when offload is partial or experts live in RAM (the 9070 path). More is not always faster.'},
     ]
 
     def detect(self):
@@ -249,7 +288,17 @@ class LMStudioLoader(Loader):
 
     # Load-config keys the perf presets manage. They are stripped when a
     # preset sets no field (back to 'default') so the engine default returns.
-    PERF_MANAGED_KEYS = ('llm.load.llama.flashAttention',)
+    PERF_MANAGED_KEYS = (
+        'llm.load.llama.flashAttention',
+        'llm.load.llama.acceleration.offloadRatio',
+        'llm.load.numCpuExpertLayersRatio',
+        'llm.load.offloadKVCacheToGpu',
+        'llm.load.llama.tryMmap',
+        'llm.load.llama.keepModelInMemory',
+        'llm.load.llama.evalBatchSize',
+        'llm.load.llama.physicalBatchSize',
+        'llm.load.llama.cpuThreadPoolSize',
+    )
 
     def _write_perf_fields(self, model, fields_to_set):
         """Write the merged perf arms' load fields (ordered multi-select:
