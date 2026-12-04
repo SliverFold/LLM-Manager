@@ -7082,11 +7082,16 @@ def _find_media_backend_pids(slug):
                     pids.add(conn.pid)
         for p in psutil.process_iter(['pid', 'cmdline']):
             try:
-                cmd = ' '.join(p.info['cmdline'] or [])
+                argv = p.info['cmdline'] or []
             except Exception:
                 continue
-            if any(t in cmd for t in tells) and p.pid != os.getpid():
+            # tell in the executable path only — whole-cmdline matching
+            # could aim Stop at innocent shells/greps naming the backend
+            if argv and p.pid != os.getpid() and any(t in argv[0] for t in tells):
                 pids.add(p.pid)
+        launched = installer.LAUNCHED_MEDIA_PIDS.get(slug)
+        if launched and psutil.pid_exists(launched):
+            pids.add(launched)
     except Exception:
         pass
     if port and not pids and installer._port_listening(port):
@@ -7154,6 +7159,7 @@ def media_backend_start():
                                     env=env, cwd=cwd, start_new_session=True)
     except Exception as e:
         return jsonify({'success': False, 'message': f'Failed to launch {spec["name"]}: {e}'}), 500
+    installer.LAUNCHED_MEDIA_PIDS[slug] = proc.pid
     return jsonify({'success': True, 'pid': proc.pid, 'gpu': gpu,
                     'url': f"http://127.0.0.1:{port}/" if port else None,
                     'message': f'{spec["name"]} starting on GPU {gpu} (pid {proc.pid}) — '
@@ -7170,6 +7176,7 @@ def media_backend_stop():
     pids = _find_media_backend_pids(slug)
     if not pids:
         return jsonify({'success': False, 'message': f'{spec["name"]} is not running'}), 400
+    installer.LAUNCHED_MEDIA_PIDS.pop(slug, None)
     import signal
     for pid in pids:
         try:

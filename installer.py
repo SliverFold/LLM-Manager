@@ -3759,10 +3759,25 @@ MEDIA_PROCESS_TELL = {
 }
 
 
+# PIDs started by /api/media/backend/start — authoritative for no-port
+# backends. Manager restarts clear this AND kill those children (unit
+# cgroup), so the two states stay consistent.
+LAUNCHED_MEDIA_PIDS = {}
+
+
 def _media_backend_running(slug):
     port = MEDIA_BACKENDS.get(slug, {}).get('port')
     if port is not None:
         return _port_listening(port)
+    pid = LAUNCHED_MEDIA_PIDS.get(slug)
+    if pid:
+        try:
+            import psutil
+            if psutil.pid_exists(pid):
+                return True
+        except Exception:
+            pass
+        LAUNCHED_MEDIA_PIDS.pop(slug, None)
     tells = MEDIA_PROCESS_TELL.get(slug, ())
     if not tells:
         return False
@@ -3770,10 +3785,14 @@ def _media_backend_running(slug):
         import psutil
         for p in psutil.process_iter(['pid', 'cmdline']):
             try:
-                cmd = ' '.join(p.info['cmdline'] or [])
+                argv = p.info['cmdline'] or []
             except Exception:
                 continue
-            if any(t in cmd for t in tells):
+            # the tell must be IN THE EXECUTABLE PATH itself — matching the
+            # whole cmdline catches shells/greps/curls that merely mention
+            # the backend's name as an argument (burned: fugue showed
+            # 'running' because a terminal command contained the word)
+            if argv and any(t in argv[0] for t in tells):
                 return True
     except Exception:
         pass
