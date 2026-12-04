@@ -3094,7 +3094,7 @@ MEDIA_BACKENDS = {
     },
     'fugue': {
         'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'yes', 'cpu': 'partial'},
-        'name': 'Fugue', 'kind': 'audio',
+        'name': 'Fugue', 'kind': 'video/image/audio',
         'url': 'https://github.com/bmaltais/fugue',
         'dir': '~/fugue', 'port': None, 'ui': False,
         'note': 'Node-based image/video/song workflows — desktop Qt app, '
