@@ -7015,6 +7015,12 @@ def _media_backend_cmd(slug, d, port, model=None):
         # AppImage when the installer fetched one; the app finds it via env.
         helpers = sorted(d.glob('fugue-helper*')) or sorted(
             p for p in d.rglob('fugue-helper*') if p.is_file() and p.stat().st_mode & 0o111)
+        if not helpers:
+            # upstream's own installer unpacks the helper to this standard dir
+            std = Path.home() / '.local' / 'share' / 'fugue' / 'helper'
+            if std.is_dir():
+                helpers = sorted(p for p in std.glob('fugue-helper*')
+                                 if p.is_file() and p.stat().st_mode & 0o111)
         if helpers:
             env['FUGUE_HELPER'] = str(helpers[-1])
         return (args, str(d), env)

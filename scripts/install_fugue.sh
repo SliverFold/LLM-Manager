@@ -19,7 +19,18 @@ curl -fsSL -o "$DIR/.install.sh" \
   https://raw.githubusercontent.com/bmaltais/fugue/main/install.sh
 
 log "Running it (AppImage mode, --dir $DIR)…"
-bash "$DIR/.install.sh" --appimage --dir "$DIR"
+# --no-desktop skips upstream's desktop-launcher extraction, which is broken
+# against the type2 AppImage runtime ('Unexpected argument count: 5') and
+# pointless for us — the manager launches the binary directly. Older
+# install.sh without the flag: rerun plain and tolerate the launcher-step
+# failure as long as the AppImage itself landed.
+if ! bash "$DIR/.install.sh" --appimage --no-desktop --dir "$DIR"; then
+  if [ -x "$DIR/fugue" ] || ls "$DIR"/Fugue*.AppImage >/dev/null 2>&1; then
+    log "installer errored, but the AppImage is in place — continuing"
+  else
+    bash "$DIR/.install.sh" --appimage --dir "$DIR"
+  fi
+fi
 
 log "Verifying…"
 ls "$DIR"/fugue "$DIR"/Fugue*.AppImage >/dev/null 2>&1 || {
