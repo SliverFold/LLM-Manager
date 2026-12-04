@@ -1155,6 +1155,22 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             {t('sd.perfClear')}
           </button>
         )}
+        {/* Defaults rides the Flags/Options header (user placement) — it still
+            clears the WHOLE option stack, the title/hover note says so.
+            stopPropagation or its click also toggles the panel. */}
+        <span className="ml-auto" onClick={(e) => e.stopPropagation()}>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-6 gap-1 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+            onClick={handleResetDefaults}
+            disabled={resetSaving}
+            title={t('sd.defaultsNote')}
+          >
+            <RotateCcw className="h-3 w-3" />
+            {resetSaving ? t('sd.setting') : t('sd.defaultsBtn')}
+          </Button>
+        </span>
       </div>
       {perfOpen && (
         <div className="flex max-h-[260px] flex-col gap-1 overflow-y-auto pr-0.5">
@@ -1228,8 +1244,9 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
 
   // 'Defaults' — one small button clearing every dial on the card (VRAM %,
   // context, KV, offload, perf arms, Strata memory) back to the engine's
-  // own defaults. Lives above the card pick so it reads as belonging to the
-  // whole option stack below it, not to one control.
+  // own defaults. Normally it rides the Flags/Options header row (user
+  // placement); this standalone row is the fallback for when that panel
+  // isn't rendered, so the button is never missing.
   const defaultsRow = (
     <div className="flex justify-end pb-1">
       <Button
@@ -1433,7 +1450,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             The KV strip is one shared fragment (kvStrip) rendered by both
             backend branches instead of a copy per branch. */}
         <div className="pt-1 border-t border-border/50">
-          {defaultsRow}
+          {!perfSupported && defaultsRow}
           {loaderKey === 'lmstudio' ? (
             // LM Studio branch: card selection, the shared perf strip, then
             // the %VRAM fit budget, the shared KV strip, the context slider,
