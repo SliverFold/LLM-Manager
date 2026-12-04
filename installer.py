@@ -1855,6 +1855,22 @@ def start_strata_download_job(params):
 # Radiance model catalog (for the card's model download selector).
 # Each entry: display name, HF repo, .rad filename, size, and the tp setting.
 RADIANCE_MODELS = {
+    'Qwen4-35B-A3B IQ4R-V4': {
+        'repo': 'davetha/Qwen4-35B-A3B-Radiance-IQ4R-V4',
+        'file': 'qwen4-35b-a3b-iq4r-v4.rad',
+        'size': '43 GiB',
+        'tp': 2,
+        'kind': 'llm',
+        'family': 'Qwen4-35B-A3B',
+    },
+    'Qwen4-35B-A3B IQ8R+DF2': {
+        'repo': 'StillDeadcode/qwen4-35b-a3b-iq8r-rtn',
+        'file': 'qwen4-35b-a3b-iq8r-df2.rad',
+        'size': '58 GiB',
+        'tp': 2,
+        'kind': 'llm',
+        'family': 'Qwen4-35B-A3B',
+    },
     'Qwen3.8-27B MXFP4': {
         'repo': 'StillDeadcode/qwen3.8-27b-mxfp4',
         'file': 'qwen3.8-27b-mxfp4.rad',
@@ -3422,6 +3438,24 @@ MEDIA_MODELS = {
         },
     },
     'sglang': {
+        'qwen4-35b-a3b-fp8': {
+            'name': 'Qwen4 35B-A3B (FP8)', 'family': 'Qwen4 35B-A3B', 'kind': 'llm',
+            'size': '~60 GB',
+            'note': "official FP8 of the new Qwen4 MoE (35B/3B-active) — whole HF repo; FP8 runs natively on RDNA4 and Ada",
+            'files': [['Qwen/Qwen4-35B-A3B-FP8', '', 'Qwen4-35B-A3B-FP8']],
+        },
+        'qwen4-35b-a3b-nvfp4': {
+            'name': 'Qwen4 35B-A3B (NVFP4)', 'family': 'Qwen4 35B-A3B', 'kind': 'llm',
+            'size': '~47 GB',
+            'note': 'RadixArk ModelOpt NVFP4 — NVIDIA Blackwell (RTX 50xx) only',
+            'files': [['RadixArk/Qwen4-35B-A3B-NVFP4', '', 'Qwen4-35B-A3B-NVFP4']],
+        },
+        'qwen4-35b-a3b': {
+            'name': 'Qwen4 35B-A3B (BF16)', 'family': 'Qwen4 35B-A3B', 'kind': 'llm',
+            'size': '~114 GB',
+            'note': 'official BF16 weights — multi-GPU rigs only',
+            'files': [['Qwen/Qwen4-35B-A3B', '', 'Qwen4-35B-A3B']],
+        },
         'qwen3-8b': {
             'name': 'Qwen3 8B', 'family': 'Qwen3', 'kind': 'llm',
             'size': '~17 GB',
@@ -3442,6 +3476,18 @@ MEDIA_MODELS = {
         },
     },
     'tensorrt': {
+        'qwen4-35b-a3b-fp8': {
+            'name': 'Qwen4 35B-A3B (FP8)', 'family': 'Qwen4 35B-A3B', 'kind': 'llm',
+            'size': '~60 GB',
+            'note': 'official FP8 checkpoint — trtllm-serve runs it directly (NVIDIA)',
+            'files': [['Qwen/Qwen4-35B-A3B-FP8', '', 'Qwen4-35B-A3B-FP8']],
+        },
+        'qwen4-35b-a3b-nvfp4': {
+            'name': 'Qwen4 35B-A3B (NVFP4)', 'family': 'Qwen4 35B-A3B', 'kind': 'llm',
+            'size': '~47 GB',
+            'note': 'RadixArk NVFP4 — Blackwell (RTX 50xx) only',
+            'files': [['RadixArk/Qwen4-35B-A3B-NVFP4', '', 'Qwen4-35B-A3B-NVFP4']],
+        },
         'phi-4-mini': {
             'name': 'Phi-4 Mini Instruct', 'family': 'Phi', 'kind': 'llm',
             'size': '~8 GB',
@@ -3462,6 +3508,36 @@ MEDIA_MODELS = {
         },
     },
     'koboldcpp': {
+        'qwen4-35b-a3b-q4km': {
+            'name': 'Qwen4 35B-A3B (Q4_K_M, vision)', 'family': 'Qwen4 35B-A3B', 'kind': 'llm',
+            'size': '38 GB',
+            'note': "new Qwen4 MoE (35B total / 3B active); bundles the mmproj so KoboldCpp gets image input — experts offload to CPU (--n-cpu-moe) on a 32GB card",
+            'files': [['bartowski/Qwen4-35B-A3B-GGUF', 'Qwen4-35B-A3B-Q4_K_M.gguf',
+                       'Qwen4-35B-A3B-Q4_K_M.gguf'],
+                      ['bartowski/Qwen4-35B-A3B-GGUF', 'mmproj-Qwen4-35B-A3B-f16.gguf',
+                       'mmproj-Qwen4-35B-A3B-f16.gguf']],
+        },
+        'qwen4-35b-a3b-iq4xs': {
+            'name': 'Qwen4 35B-A3B (IQ4_XS)', 'family': 'Qwen4 35B-A3B', 'kind': 'llm',
+            'size': '32 GB',
+            'note': '4-bit MoE quant — the best fit for a 32GB card',
+            'files': [['bartowski/Qwen4-35B-A3B-GGUF', 'Qwen4-35B-A3B-IQ4_XS.gguf',
+                       'Qwen4-35B-A3B-IQ4_XS.gguf']],
+        },
+        'qwen4-35b-a3b-iq3xxs': {
+            'name': 'Qwen4 35B-A3B (IQ3_XXS)', 'family': 'Qwen4 35B-A3B', 'kind': 'llm',
+            'size': '28 GB',
+            'note': '3-bit MoE quant — 32GB card with context headroom',
+            'files': [['bartowski/Qwen4-35B-A3B-GGUF', 'Qwen4-35B-A3B-IQ3_XXS.gguf',
+                       'Qwen4-35B-A3B-IQ3_XXS.gguf']],
+        },
+        'qwen4-35b-a3b-iq2xs': {
+            'name': 'Qwen4 35B-A3B (IQ2_XS)', 'family': 'Qwen4 35B-A3B', 'kind': 'llm',
+            'size': '24 GB',
+            'note': '2-bit MoE quant — runs on a 16GB card with expert offload',
+            'files': [['bartowski/Qwen4-35B-A3B-GGUF', 'Qwen4-35B-A3B-IQ2_XS.gguf',
+                       'Qwen4-35B-A3B-IQ2_XS.gguf']],
+        },
         'qwen3-8b-q4': {
             'name': 'Qwen3 8B (Q4_K_M)', 'family': 'Qwen3', 'kind': 'llm',
             'size': '5.0 GB',
@@ -3478,6 +3554,27 @@ MEDIA_MODELS = {
         },
     },
     'llamafile': {
+        'qwen4-35b-a3b-q4km': {
+            'name': 'Qwen4 35B-A3B (Q4_K_M)', 'family': 'Qwen4 35B-A3B', 'kind': 'llm',
+            'size': '37 GB',
+            'note': "new Qwen4 MoE (35B/3B-active) — the llamafile launcher runs plain GGUFs",
+            'files': [['bartowski/Qwen4-35B-A3B-GGUF', 'Qwen4-35B-A3B-Q4_K_M.gguf',
+                       'Qwen4-35B-A3B-Q4_K_M.gguf']],
+        },
+        'qwen4-35b-a3b-iq3xxs': {
+            'name': 'Qwen4 35B-A3B (IQ3_XXS)', 'family': 'Qwen4 35B-A3B', 'kind': 'llm',
+            'size': '28 GB',
+            'note': '3-bit MoE quant — fits a 32GB card',
+            'files': [['bartowski/Qwen4-35B-A3B-GGUF', 'Qwen4-35B-A3B-IQ3_XXS.gguf',
+                       'Qwen4-35B-A3B-IQ3_XXS.gguf']],
+        },
+        'qwen4-35b-a3b-iq2xs': {
+            'name': 'Qwen4 35B-A3B (IQ2_XS)', 'family': 'Qwen4 35B-A3B', 'kind': 'llm',
+            'size': '24 GB',
+            'note': '2-bit MoE quant — 16GB card + expert offload',
+            'files': [['bartowski/Qwen4-35B-A3B-GGUF', 'Qwen4-35B-A3B-IQ2_XS.gguf',
+                       'Qwen4-35B-A3B-IQ2_XS.gguf']],
+        },
         'qwen3-8b-q4': {
             'name': 'Qwen3 8B (Q4_K_M)', 'family': 'Qwen3', 'kind': 'llm',
             'size': '5.0 GB',
@@ -3494,6 +3591,13 @@ MEDIA_MODELS = {
         },
     },
     'basalt': {
+        'qwen4-35b-a3b': {
+            'name': 'Qwen4 35B-A3B NVFP4', 'family': 'Qwen4-35B-A3B', 'kind': 'llm',
+            'size': '46.2 GB',
+            'note': 'NVFP4 MoE pack — needs a Blackwell (RTX 50xx) card',
+            'files': [['jesdga/Qwen4-35B-A3B-Basalt', 'Qwen4-35B-A3B-NVFP4.basalt',
+                       'Qwen4-35B-A3B-NVFP4.basalt']],
+        },
         'qwen38-27b-quasar': {
             'name': 'Qwen3.8-27B QUASAR NVFP4', 'family': 'Qwen3.8-27B', 'kind': 'llm',
             'size': '21.1 GB',

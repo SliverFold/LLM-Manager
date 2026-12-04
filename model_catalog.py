@@ -19,6 +19,9 @@ versions. Sizes are the real repo/file weights (checked on HF, Dec 2026).
 
 # vLLM models (safetensors). The Qwen3.8-27B family has 16/24/32 GB versions.
 VLLM_MODELS = [
+    {'slug': 'qwen4-35b-a3b-fp8',   'name': 'Qwen4 35B-A3B (MoE, FP8)',       'repo': 'Qwen/Qwen4-35B-A3B-FP8',        'size': '~60 GB',  'vram': None, 'family': 'Qwen4 35B-A3B'},
+    {'slug': 'qwen4-35b-a3b-nvfp4', 'name': 'Qwen4 35B-A3B (MoE, NVFP4)',     'repo': 'RadixArk/Qwen4-35B-A3B-NVFP4',  'size': '~47 GB',  'vram': None, 'family': 'Qwen4 35B-A3B'},
+    {'slug': 'qwen4-35b-a3b',       'name': 'Qwen4 35B-A3B (MoE, BF16)',      'repo': 'Qwen/Qwen4-35B-A3B',            'size': '~114 GB', 'vram': None, 'family': 'Qwen4 35B-A3B'},
     {'slug': 'qwen35-9b',        'name': 'Qwen3.5 9B (BF16)',            'repo': 'Qwen/Qwen3.5-9B',                'size': '~10 GB',  'vram': None, 'family': 'Qwen3.5'},
     {'slug': 'qwen35-27b',       'name': 'Qwen3.5 27B (AWQ 4-bit)', 'repo': 'cyankiwi/Qwen3.5-27B-AWQ-4bit',  'size': '~16 GB',  'vram': None, 'family': 'Qwen3.5'},
     {'slug': 'qwen38-27b-16',    'name': 'Qwen3.8 27B (16 GB, INT4)',   'repo': 'RedHatAI/Qwen3.8-27B-INT4',        'size': '~14 GB',  'vram': 16, 'family': 'Qwen3.8 27B'},
@@ -39,6 +42,10 @@ VLLM_MODELS = [
 
 # LM Studio models (GGUF). The Qwen3.8-27B family has 16/24/32 GB versions.
 LMSTUDIO_MODELS = [
+    {'slug': 'qwen4-35b-a3b-q4km',   'name': 'Qwen4 35B-A3B (MoE, Q4_K_M)',  'repo': 'bartowski/Qwen4-35B-A3B-GGUF', 'file': 'Qwen4-35B-A3B-Q4_K_M.gguf',  'size': '~37 GB',  'vram': None, 'family': 'Qwen4 35B-A3B'},
+    {'slug': 'qwen4-35b-a3b-iq4xs',  'name': 'Qwen4 35B-A3B (MoE, IQ4_XS)',  'repo': 'bartowski/Qwen4-35B-A3B-GGUF', 'file': 'Qwen4-35B-A3B-IQ4_XS.gguf',  'size': '~32 GB',  'vram': None, 'family': 'Qwen4 35B-A3B'},
+    {'slug': 'qwen4-35b-a3b-iq3xxs', 'name': 'Qwen4 35B-A3B (MoE, IQ3_XXS)', 'repo': 'bartowski/Qwen4-35B-A3B-GGUF', 'file': 'Qwen4-35B-A3B-IQ3_XXS.gguf', 'size': '~28 GB',  'vram': None, 'family': 'Qwen4 35B-A3B'},
+    {'slug': 'qwen4-35b-a3b-iq2xs',  'name': 'Qwen4 35B-A3B (MoE, IQ2_XS)',  'repo': 'bartowski/Qwen4-35B-A3B-GGUF', 'file': 'Qwen4-35B-A3B-IQ2_XS.gguf',  'size': '~24 GB',  'vram': None, 'family': 'Qwen4 35B-A3B'},
     {'slug': 'qwen35-9b',        'name': 'Qwen3.5 9B (Q4_K_M)',            'repo': 'unsloth/Qwen3.5-9B-GGUF',         'file': 'Qwen3.5-9B-Q4_K_M.gguf',         'size': '~5.5 GB',  'vram': None, 'family': 'Qwen3.5'},
     {'slug': 'qwen35-27b',       'name': 'Qwen3.5 27B (Q4_K_M)',           'repo': 'unsloth/Qwen3.5-27B-GGUF',        'file': 'Qwen3.5-27B-Q4_K_M.gguf',        'size': '~16 GB',   'vram': None, 'family': 'Qwen3.5'},
     {'slug': 'qwen38-27b-16',    'name': 'Qwen3.8 27B (16 GB, Q3_K_M)',   'repo': 'bartowski/Qwen3.8-27B-GGUF',      'file': 'Qwen3.8-27B-Q3_K_M.gguf',        'size': '~16 GB',   'vram': 16, 'family': 'Qwen3.8 27B'},

@@ -4000,10 +4000,12 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
           <div className="min-w-0 flex-1">
             <ModelPicker
               entries={[
-                // LLM engines on top, media-only backends at the bottom;
-                // anything that serves BOTH (Paiton, Radiance, KoboldCpp)
-                // closes out the LLM list. Media-backend groups come
-                // straight from b.kind — keep it accurate in MEDIA_BACKENDS.
+                // Grouped by kind: all LLM engines first, then video, then
+                // image, then audio backends. Anything that serves MULTIPLE
+                // kinds (Paiton, Radiance, KoboldCpp, WanGP…) sits at the end
+                // of its FIRST kind's group, so the list reads
+                // LLM → video → image → audio. Groups come straight from
+                // b.kind — keep it accurate in MEDIA_BACKENDS.
                 { key: 'vllm', name: 'vLLM (llm)', ...inst(status?.vllm?.installed) },
                 { key: 'lmstudio', name: 'LM Studio (llm)', ...inst(status?.lmstudio?.installed) },
                 { key: 'llamacpp', name: 'llama.cpp (llm)', ...inst(status?.llamacpp?.installed) },
@@ -4013,8 +4015,15 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                 { key: 'paiton', name: 'Paiton (llm/image/video/audio)', ...inst(status?.paiton_docker?.installed || status?.paiton?.installed) },
                 { key: 'radiance', name: 'Radiance (llm/image/video/audio)', ...inst(status?.radiance?.installed) },
                 ...mediaBackends.filter((b) => b.kind !== 'llm' && b.kind.includes('llm')).map((b) => ({ key: b.slug, name: `${b.name} (${b.kind})`, ...inst(b.installed) })),
+                // video group (WanGP, and Fugue which also does image+audio)
+                ...mediaBackends.filter((b) => !b.kind.includes('llm') && b.kind.split('/')[0] === 'video').map((b) => ({ key: b.slug, name: `${b.name} (${b.kind})`, ...inst(b.installed) })),
+                // image group (ComfyUI leads it, then InvokeAI)
                 { key: 'comfyui', name: 'ComfyUI (image/video/audio)', ...inst(status?.comfyui?.installed) },
-                ...mediaBackends.filter((b) => !b.kind.includes('llm')).map((b) => ({ key: b.slug, name: `${b.name} (${b.kind})`, ...inst(b.installed) })),
+                ...mediaBackends.filter((b) => !b.kind.includes('llm') && ['image', 'photo'].includes(b.kind.split('/')[0])).map((b) => ({ key: b.slug, name: `${b.name} (${b.kind})`, ...inst(b.installed) })),
+                // audio group last
+                ...mediaBackends.filter((b) => !b.kind.includes('llm') && b.kind.split('/')[0] === 'audio').map((b) => ({ key: b.slug, name: `${b.name} (${b.kind})`, ...inst(b.installed) })),
+                // safety valve: any future kind not covered above still shows
+                ...mediaBackends.filter((b) => !b.kind.includes('llm') && !['video', 'image', 'photo', 'audio'].includes(b.kind.split('/')[0])).map((b) => ({ key: b.slug, name: `${b.name} (${b.kind})`, ...inst(b.installed) })),
               ]}
               value={openKeyFor(BACKEND_KEYS)}
               onChange={pickInstaller}
