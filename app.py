@@ -4624,6 +4624,9 @@ def _load_totals():
     # existed (empty seen set + baselined=False = first scan baselines).
     TOTALS_RAM.setdefault('comfyui', {'images': 0, 'videos': 0, 'audio': 0,
                                       'seen': {}, 'baselined': False})
+    # Same for the media-backend generations (see _media_backends_track_totals).
+    TOTALS_RAM.setdefault('mb', {'images': 0, 'videos': 0, 'audio': 0,
+                                 'seen': {}})
     return TOTALS_RAM
 
 def _save_totals():
@@ -4778,6 +4781,7 @@ def get_totals():
     active_month_span = max(active_seconds / (30 * 86400.0), 1.0 / 30.0)
     tot = state.get('totals', {}) or {}
     cu = state.get('comfyui') or {}
+    mb = state.get('mb') or {}
     input_tokens = int(tot.get('input', 0))
     output_tokens = int(tot.get('output', 0))
     total_tokens = input_tokens + output_tokens
@@ -4805,9 +4809,12 @@ def get_totals():
         'output_tokens': output_tokens,
         'total_tokens': total_tokens,
         'watt_hours': round(float(tot.get('wh', 0.0)), 2),
-        'comfyui_images': int(cu.get('images', 0)),
-        'comfyui_videos': int(cu.get('videos', 0)),
-        'comfyui_audio': int(cu.get('audio', 0)),
+        # Media row = every engine that leaves files on disk: ComfyUI's
+        # history diff + the media-backend output diff ledger. (Radiance
+        # and Paiton return media in the API response — nothing to count.)
+        'comfyui_images': int(cu.get('images', 0)) + int(mb.get('images', 0)),
+        'comfyui_videos': int(cu.get('videos', 0)) + int(mb.get('videos', 0)),
+        'comfyui_audio': int(cu.get('audio', 0)) + int(mb.get('audio', 0)),
         'avg_tokens_per_day': round(total_tokens / day_span) if install_ts else 0,
         'avg_tokens_per_week': round(total_tokens / week_span) if install_ts else 0,
         'avg_input_per_day': round(input_tokens / day_span) if install_ts else 0,
@@ -4847,7 +4854,10 @@ def reset_totals():
         # Skipped when there is nothing worth keeping (immediate double reset).
         old = state.get('totals', {}) or {}
         cu = state['comfyui']
-        ci, cv, ca = int(cu.get('images', 0)), int(cu.get('videos', 0)), int(cu.get('audio', 0))
+        mb = state['mb']
+        ci = int(cu.get('images', 0)) + int(mb.get('images', 0))
+        cv = int(cu.get('videos', 0)) + int(mb.get('videos', 0))
+        ca = int(cu.get('audio', 0)) + int(mb.get('audio', 0))
         aw = _active_work_seconds()
         if int(old.get('input', 0)) or int(old.get('output', 0)) or float(old.get('wh', 0.0)) > 0 or ci or cv or ca or aw > 0:
             state.setdefault('archives', []).append({
@@ -4866,6 +4876,10 @@ def reset_totals():
         # ComfyUI history AND swallow anything generated between the reset
         # and the next poll.
         cu['images'] = cu['videos'] = cu['audio'] = 0
+        # Media-backend counters: same rule — zero the totals, keep the
+        # per-slug 'seen' samples so the next poll diffs from where it
+        # left off instead of swallowing anything made in between.
+        mb['images'] = mb['videos'] = mb['audio'] = 0
         state['install_date'] = datetime.now().isoformat(timespec='seconds')
         # Work time: zero the work-gated session timer in the power ledger
         # (banked + live). Sessions keep counting fresh from now; the
@@ -5056,6 +5070,45 @@ def _comfyui_track_history():
             TOTALS_DIRTY = True
             _totals_maybe_flush()
 
+def _media_backends_track_totals():
+    """Bank media-backend generations (InvokeAI, WanGP, Fugue, LocalAI,
+    KoboldCpp, ...) into the totals ledger. The media card's per-engine
+    counters are since-last-start file scans; the ledger needs cumulative,
+    so each poll DIFFS every installed backend's counts against the
+    previous sample. First sighting baselines without counting (same rule
+    as the ComfyUI history diff). Counts dropping — a backend restart
+    re-baselines its scan, or the user cleaned its outputs — just
+    re-baselines: never negative, and generations cannot happen while a
+    backend is down, so nothing is lost between samples. Runs from the
+    5-s poller with the dashboard closed. Radiance/Paiton return media
+    in the API response (no server-side files), so they contribute
+    nothing here by design."""
+    try:
+        stats = installer.media_backends_output_totals()
+    except Exception:
+        return
+    if not stats:
+        return
+    global TOTALS_DIRTY
+    with TOTALS_LOCK:
+        state = _load_totals()
+        mb = state['mb']
+        seen = mb.setdefault('seen', {})
+        counted = False
+        for slug, s in stats.items():
+            prev = seen.get(slug)
+            seen[slug] = dict(s)
+            if prev is None:
+                continue
+            for k in ('images', 'videos', 'audio'):
+                cur, old = int(s.get(k, 0)), int(prev.get(k, 0))
+                if cur > old:
+                    mb[k] = int(mb.get(k, 0)) + (cur - old)
+                    counted = True
+        if counted:
+            TOTALS_DIRTY = True
+            _totals_maybe_flush()
+
 def _note_work(key, running, delta):
     """Record this sample's WORK signal for a running service: whether
     requests were in flight at sample time and/or tokens completed since the
@@ -5145,6 +5198,7 @@ def _totals_poll_once():
             continue
     try:
         _comfyui_track_history()
+        _media_backends_track_totals()
     except Exception as e:
         print(f'totals poller: comfyui track failed: {e}', flush=True)
     return n
@@ -8450,5 +8504,17 @@ if __name__ == '__main__':
     # dashboard is closed). Daemon thread: ends with the process.
     threading.Thread(target=_totals_background_poller, daemon=True,
                      name='totals-poller').start()
+
+    # Refresh the ~/media-models symlink hub on boot (catalog links + the
+    # machine-wide model index): GGUFs added while the manager was down
+    # appear without waiting for an install/uninstall event. Background
+    # thread — never delays the web UI coming up.
+    def _hub_boot_refresh():
+        try:
+            installer.media_hub_rebuild()
+        except Exception as e:
+            print(f'media hub boot refresh failed: {e}', flush=True)
+    threading.Thread(target=_hub_boot_refresh, daemon=True,
+                     name='media-hub-boot').start()
 
     app.run(host=host, port=port, debug=False)

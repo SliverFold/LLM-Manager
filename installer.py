@@ -3511,21 +3511,110 @@ def media_prune_orphan_links():
     return pruned
 
 
+# Quantization/format suffixes stripped to group model variants under one
+# family folder (Qwen3.5-9B-FP8-dynamic, ...-AWQ-4bit, ...-MXFP4 -> Qwen3.5-9B).
+_MODEL_QUANT_TAIL = None  # compiled lazily below
+
+
+def _model_family_name(s):
+    global _MODEL_QUANT_TAIL
+    if _MODEL_QUANT_TAIL is None:
+        import re as _re
+        _MODEL_QUANT_TAIL = _re.compile(
+            r'(?i)[-\s._](iq[0-9][0-9a-z_]*|q[0-9]([_-][a-z0-9]+)*|[0-9]+bit|'
+            r'awq|gptq|fp8|fp16|fp32|bf16|mxfp4|nvfp4|int4|int8|w[0-9]a[0-9]+|'
+            r'mmproj|gguf|ggml|dynamic|merged|latest|main)+$')
+    prev = None
+    while s != prev:
+        prev = s
+        s = _MODEL_QUANT_TAIL.sub('', s)
+    return s
+
+
+def _media_hub_index_scanned(hub, have_real):
+    """Machine-wide view: every model the unified scan sees (configured GGUF
+    dirs, LM Studio, HF cache, service model dirs...) appears under
+    ~/media-models too — .gguf files as llm/<family>/<file> links, HF repo
+    dirs as llm/<family>/<repo> dir links — so the hub is one browseable
+    tree of every model on the box, not just installer-managed downloads.
+    Strictly read-only outside the hub; deduped by realpath so a file the
+    catalog already links is never double-linked (catalog links win)."""
+    n = 0
+    entries = []
+    try:
+        from loaders.base import load_platform_config, scan_all_model_dirs
+        entries = scan_all_model_dirs(load_platform_config()) or []
+    except Exception:
+        pass
+    for m in entries:
+        try:
+            p = m.get('path')
+            if not p:
+                continue
+            real = Path(p)
+            if real.is_symlink():
+                continue
+            rp = real.resolve()
+            hub_rp = hub.resolve()
+            if rp in have_real or rp == hub_rp or str(rp).startswith(str(hub_rp) + os.sep):
+                continue
+            kind = 'llm'
+            if real.is_file():
+                if not str(p).endswith('.gguf'):
+                    continue
+                fam = _model_family_name(real.stem) or 'misc'
+                label = real.name
+            elif real.is_dir():
+                # HF repo dir ('org/model' name from the scan) or loose dir.
+                repo = m.get('name') or real.name
+                label = repo.split('/')[-1]
+                fam = _model_family_name(label) or 'misc'
+            else:
+                continue
+            d = hub / kind / fam
+            d.mkdir(parents=True, exist_ok=True)
+            link = d / label
+            if link.is_symlink():
+                try:
+                    if Path(os.readlink(link)).resolve() == rp:
+                        have_real.add(rp)
+                        continue
+                    link.unlink()
+                except OSError:
+                    continue
+            elif link.exists():
+                continue  # a real file/dir in the hub is never touched
+            try:
+                link.symlink_to(real)
+                have_real.add(rp)
+                n += 1
+            except OSError:
+                pass
+        except Exception:
+            pass
+    return n
+
+
 def media_hub_rebuild():
-    """Rebuild ~/media-models as a symlink view of all downloaded media."""
+    """Rebuild ~/media-models as a symlink view of all downloaded media,
+    plus the machine-wide model index (see _media_hub_index_scanned)."""
     hub = Path(MEDIA_HUB_DIR)
     try:
         if hub.is_symlink() or (hub.exists() and not hub.is_dir()):
             return {'success': False, 'reason': f'{hub} is not a directory'}
         hub.mkdir(parents=True, exist_ok=True)
         n = links = pruned = 0
+        # Full relink pass: the hub is purely derived, so drop every existing
+        # symlink (dangling OR stale-after-rename) and rebuild the view.
+        # Real files/dirs a user placed in the hub are never touched.
         for p in list(hub.rglob('*')):
-            if p.is_symlink() and not p.exists():
+            if p.is_symlink():
                 try:
                     p.unlink()
                     pruned += 1
                 except OSError:
                     pass
+        have_real = set()  # realpaths the catalog already links
         for slug, models in MEDIA_MODELS.items():
             mdir = Path(media_models_dir(slug))
             for ms, cfg in models.items():
@@ -3542,6 +3631,7 @@ def media_hub_rebuild():
                         try:
                             if Path(os.readlink(link)) == real:
                                 links += 1
+                                have_real.add(os.path.realpath(real))
                                 continue
                             link.unlink()
                         except OSError:
@@ -3550,12 +3640,23 @@ def media_hub_rebuild():
                         continue  # a real file in the hub is never touched
                     try:
                         link.symlink_to(real)
-                        links += 1
+                        have_real.add(os.path.realpath(real))
                     except OSError:
                         pass
                     n += 1
-        return {'success': True, 'links': links + n, 'added': n,
-                'pruned': pruned + media_prune_orphan_links(), 'dir': MEDIA_HUB_DIR}
+        scanned = _media_hub_index_scanned(hub, have_real)
+        # Family names are derived, so a rename (regex change, file moved)
+        # can leave an emptied family folder behind — drop empty dirs
+        # inside the hub (it only ever holds our kind/family scaffolding).
+        for d in sorted((p for p in hub.rglob('*') if p.is_dir()),
+                        key=lambda p: -len(p.parts)):
+            try:
+                d.rmdir()  # fails harmlessly if not empty
+            except OSError:
+                pass
+        return {'success': True, 'links': links + n + scanned, 'added': n,
+                'scanned': scanned, 'pruned': pruned + media_prune_orphan_links(),
+                'dir': MEDIA_HUB_DIR}
     except Exception as e:
         return {'success': False, 'reason': str(e)}
 
@@ -3911,6 +4012,20 @@ def media_backends_status():
             'outputs': media_output_stats(slug, det.get('dir')),
         })
     return rows
+
+
+def media_backends_output_totals():
+    """{slug: {images, videos, audio}} for every INSTALLED media backend.
+    Feeds the totals ledger's cumulative media counters (app.py's
+    _media_backends_track_totals diffs these across polls) — the media
+    card's own counters are since-last-start file scans, so the ledger
+    needs its own accumulation. Shares the 10 s stats cache."""
+    out = {}
+    for slug in MEDIA_BACKENDS:
+        det = detect_media_backend(slug)
+        if det['installed']:
+            out[slug] = media_output_stats(slug, det.get('dir'))
+    return out
 
 
 # Process cmdline tells per media backend slug. No-port backends (Fugue's

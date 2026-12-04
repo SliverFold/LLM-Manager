@@ -431,12 +431,12 @@ export function TotalsCard() {
         </div>
       </div>
 
-      {/* ComfyUI media totals (same counters as the ComfyUI card's
-          "Generated" row): cumulative files saved by completed prompts. */}
+      {/* Media generation totals (ComfyUI + every installed media backend —
+          same counters the media card engines show): cumulative files saved. */}
       <div className="mt-2 pt-2 border-t border-border/40 text-xs">
         <div className="flex items-center gap-2">
           <Palette className="h-3.5 w-3.5 text-primary shrink-0" />
-          <span className="text-muted-foreground shrink-0">{t('tot.comfyui')}</span>
+          <span className="text-muted-foreground shrink-0">{t('tot.media')}</span>
           <span className="font-mono text-foreground">
             {data.comfyui_images ?? 0} {t('cu.images')} · {data.comfyui_videos ?? 0} {t('cu.videos')} · {data.comfyui_audio ?? 0} {t('cu.audio')}
           </span>
@@ -602,7 +602,7 @@ export function TotalsCard() {
                 const aWorkH = (a.aw ?? 0) / 3600;
                 const spanH = aWorkH > 0 ? Math.max(aWorkH, 1) : Math.max(wallH, 1);
                 const aAvg = aCost !== null && spanH > 0 ? aCost / spanH : null;
-                // ComfyUI media made in this period (archived at reset).
+                // Media generation made in this period (archived at reset).
                 const hasComfy = (a.ci ?? 0) + (a.cv ?? 0) + (a.ca ?? 0) > 0;
                 return (
                 <div
@@ -642,7 +642,7 @@ export function TotalsCard() {
                   {(aCost !== null || hasComfy) ? (
                     <div className="flex items-center gap-3 pl-3 text-[10px] text-muted-foreground">
                       {hasComfy ? (
-                        <span title={t('tot.comfyui')}>
+                        <span title={t('tot.media')}>
                           <span className="mr-1.5 text-muted-foreground/40">•</span>
                           {a.ci ?? 0} {t('cu.images')} · {a.cv ?? 0} {t('cu.videos')} · {a.ca ?? 0} {t('cu.audio')}
                         </span>
