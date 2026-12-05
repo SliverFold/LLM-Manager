@@ -392,7 +392,9 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
           device rows start higher and sit closer together — each row is
           already as short as its data allows (see gpu-sidebar / system-stats). */}
       <div className="space-y-3 flex-1 overflow-y-auto pr-2">
-        <div className="flex items-center gap-2 mb-1.5">
+        {/* sticky: the 'System Monitor' title stays pinned while the GPU /
+            RAM / storage cards scroll under it (mb→pb so the bg covers the band). */}
+        <div className="sticky top-0 z-10 bg-sidebar flex items-center gap-2 pb-1.5">
           <Activity className="h-4 w-4 text-primary" />
           <h2 className="text-sm font-semibold tracking-wide text-sidebar-foreground/80 uppercase">
             {t('sidebar.systemMonitor')}
@@ -414,7 +416,7 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
         {restarting ? t('sidebar.restarting') : t('sidebar.restartManager')}
       </button>
 
-      <div className="pt-4 text-xs text-muted-foreground font-mono border-t border-sidebar-border">
+      <div className="pt-1.5 text-xs text-muted-foreground font-mono border-t border-sidebar-border">
         <p className="flex items-center gap-1.5">
           <span>{t('sidebar.lastUpdated')}</span>
           {onPollSecondsChange && (
