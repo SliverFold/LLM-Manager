@@ -252,9 +252,9 @@ export function ThroughputChart({ serviceKey, isRunning, collapsedMinH = 0 }: Th
       className="bg-card border border-border/50 rounded-xl pl-1 pr-4 py-2 flex flex-col"
       style={!expanded && collapsedMinH ? { minHeight: collapsedMinH } : undefined}
     >
-      {/* Collapsed: header + readout form one vertically centered zone so the
-          text sits mid-card at the shared right-column height. */}
-      <div className={expanded ? 'flex flex-col' : 'flex flex-col flex-1 justify-center'}>
+      {/* Header row is top-anchored in BOTH states, so expanding only grows
+          the card downward — the title and tok/s readout never move. */}
+      <div className="flex flex-col">
       <div
         className={`flex min-h-[33px] cursor-pointer select-none items-center gap-2 ${expanded ? 'mb-2' : ''}`}
         onClick={() => setExpanded((v) => !v)}

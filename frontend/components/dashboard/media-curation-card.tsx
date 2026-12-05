@@ -88,6 +88,7 @@ export function MediaCurationCard() {
   const [open, setOpen] = useState(() => localStorage.getItem(OPEN_KEY) === '1');
   const [data, setData] = useState<GalleryData | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [err, setErr] = useState('');
   const [type, setType] = useState<'all' | 'image' | 'video' | 'audio'>('all');
   const [app, setApp] = useState('');
@@ -135,6 +136,34 @@ export function MediaCurationCard() {
       setLoading(false);
     }
   }, [type, app, sort, q]);
+
+  // The gallery is paginated server-side (offset/limit, capped at 1000/page),
+  // but the box pages through ALL matching files: scrolling to the end of the
+  // loaded window fetches the next PAGE and appends it.
+  const loadMoreFiles = useCallback(async () => {
+    const loaded = (data?.files || []).length;
+    if (!data || loadingMore || loaded >= data.filtered) return;
+    setLoadingMore(true);
+    try {
+      const p = new URLSearchParams({
+        limit: String(PAGE),
+        offset: String(loaded),
+        sort,
+        ...(type !== 'all' ? { type } : {}),
+        ...(app ? { app } : {}),
+        ...(q ? { q } : {}),
+      });
+      const r = await fetch(getApiUrl(`/api/media/gallery?${p}`));
+      const d = await r.json();
+      if (!d.success) throw new Error(d.message || 'scan failed');
+      setData((cur) => cur ? { ...cur, files: [...cur.files, ...d.files], filtered: d.filtered } : cur);
+      setShown((n) => n + BATCH);
+    } catch (e) {
+      setErr(String(e instanceof Error ? e.message : e));
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [data, loadingMore, type, app, sort, q]);
 
   useEffect(() => {
     if (open && !data && !loading) void load(true);
@@ -373,13 +402,16 @@ export function MediaCurationCard() {
             )}
           </div>
           {/* Scroll box: renders BATCH tiles at a time, extends as you
-              scroll (the gallery query already loaded up to PAGE files) */}
+              scroll, and pages the server (offset/limit) once the loaded
+              window runs out — so all matching media is reachable.
+              overscroll-contain stops the wheel chaining to the page. */}
           <div
-            className="max-h-[29rem] overflow-y-auto pr-1"
+            className="max-h-[29rem] overflow-y-auto overscroll-contain pr-1"
             onScroll={(e) => {
               const el = e.currentTarget;
               if (el.scrollTop + el.clientHeight >= el.scrollHeight - 160) {
-                setShown((n) => Math.min(n + BATCH, files.length));
+                if (shown < files.length) setShown((n) => Math.min(n + BATCH, files.length));
+                else if (files.length < (data?.filtered ?? 0)) void loadMoreFiles();
               }
             }}
           >
@@ -415,10 +447,11 @@ export function MediaCurationCard() {
             ))}
           </div>
           </div>
-          {shown < files.length && (
+          {(shown < files.length || (data?.filtered ?? 0) > files.length) && (
             <div className="flex items-center justify-between pt-1 text-[11px] text-muted-foreground">
-              <span>{t('mc.showing').replace('{{a}}', String(shown)).replace('{{b}}', String(files.length))}</span>
-              <Button size="sm" variant="outline" className="h-6 px-3 text-[11px]" onClick={() => setShown((n) => Math.min(n + BATCH, files.length))}>
+              <span>{t('mc.showing').replace('{{a}}', String(Math.min(shown, files.length))).replace('{{b}}', String(data?.filtered ?? files.length))}{loadingMore ? ' …' : ''}</span>
+              <Button size="sm" variant="outline" className="h-6 px-3 text-[11px]" disabled={loadingMore}
+                onClick={() => shown < files.length ? setShown((n) => Math.min(n + BATCH, files.length)) : void loadMoreFiles()}>
                 {t('mc.loadMore')}
               </Button>
             </div>
