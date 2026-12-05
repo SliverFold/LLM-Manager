@@ -23,6 +23,8 @@ interface TotalsData {
   input_tokens?: number;
   output_tokens?: number;
   total_tokens?: number;
+  cached_tokens?: number;
+  cache_hit_pct?: number | null;
   watt_hours?: number;
   avg_tokens_per_day?: number;
   avg_tokens_per_week?: number;
@@ -211,6 +213,7 @@ export function TotalsCard() {
           data.output_tokens ?? 0,
           data.days ?? 0,
           currency === 'USD' ? cost : null,
+          data.cache_hit_pct,
         )
       : null;
   // Collapse the flat price list into dropdown vendor groups (in order).
@@ -440,6 +443,16 @@ export function TotalsCard() {
           <span className="font-mono text-foreground">
             {data.comfyui_images ?? 0} {t('cu.images')} · {data.comfyui_videos ?? 0} {t('cu.videos')} · {data.comfyui_audio ?? 0} {t('cu.audio')}
           </span>
+          {/* Period-average prefix-cache hit rate (cumulative cached input /
+              all billed input, engines with a cached counter). Right side of
+              the row; feeds the Cloud comparison below. */}
+          <span className="ml-auto flex items-center gap-1.5 shrink-0"
+                title={t('tot.cacheAvgHint')}>
+            <span className="text-muted-foreground">{t('tot.cacheAvg')}</span>
+            <span className="font-mono text-foreground">
+              {data.cache_hit_pct != null ? `${data.cache_hit_pct.toFixed(1)}%` : '—'}
+            </span>
+          </span>
         </div>
       </div>
 
@@ -502,7 +515,10 @@ export function TotalsCard() {
             {cloudVendors.map((v) => (
               <optgroup key={v.vendor} label={v.vendor}>
                 {v.tiers.map((tier) => (
-                  <option key={tier.id} value={tier.id} title={tier.limitNote}>
+                  <option key={tier.id} value={tier.id}
+                          title={tier.inCache != null
+                            ? `${tier.limitNote ? tier.limitNote + ' · ' : ''}cache-hit input $${tier.inCache}/M`
+                            : tier.limitNote}>
                     {tier.label}
                     {tier.in != null
                       ? ` ($${tier.in}/M in · $${tier.out}/M out)`
@@ -519,9 +535,18 @@ export function TotalsCard() {
               <span className="text-muted-foreground" title={cloudTier.limitNote}>
                 {cloudTier.label}
               </span>
-              <span className="font-mono text-foreground">
+              <span className="font-mono text-foreground"
+                    title={cloudQuote.effIn != null
+                      ? t('tot.cloudCacheBlend', {
+                          pct: (cloudQuote.cacheHitPct ?? 0).toFixed(1),
+                          cached: `$${cloudTier.inCache}/M`,
+                          list: `$${cloudTier.in}/M`,
+                        })
+                      : undefined}>
                 {cloudTier.in != null
-                  ? `$${cloudTier.in}/M in · $${cloudTier.out}/M out`
+                  ? cloudQuote.effIn != null
+                    ? `$${cloudQuote.effIn.toFixed(cloudQuote.effIn < 0.1 ? 3 : 2)}/M in · $${cloudTier.out}/M out`
+                    : `$${cloudTier.in}/M in · $${cloudTier.out}/M out`
                   : `$${cloudTier.monthly}/mo · ${t('tot.cloudFlat')}${
                       cloudTier.limitOutPerMonth
                         ? ` · ≈${fmtTokens(cloudTier.limitOutPerMonth)} out/mo`

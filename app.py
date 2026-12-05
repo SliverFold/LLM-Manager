@@ -4032,6 +4032,10 @@ def _vllm_metrics_payload(service_key, auth_key=None):
     return {
         'prompt_tokens': int(prompt),
         'generation_tokens': int(gen),
+        # Cumulative cached-input counter (vLLM/paiton/radiance all expose
+        # it; already included in prompt_tokens) — feeds the period-average
+        # cache-hit rate in the totals ledger.
+        'cached': int(cached),
         'live_tokens_per_sec': round(live_rate, 1) if live_rate is not None else None,
         'live_max': round(live_max, 1) if live_max is not None else None,
         'live_min': round(live_min, 1) if live_min is not None else None,
@@ -4599,6 +4603,11 @@ def _strata_metrics(service_key, service):
         'models': models, 'detail': model,
         'prompt_tokens': int(totals.get('prompt_tokens') or 0),
         'generation_tokens': int(totals.get('output_tokens') or 0),
+        # Strata's totals block has no cumulative cached counter, but every
+        # completion caught since the first poll contributes its `reused`
+        # tokens to st['sum_cached'] (reused ⊂ prompt_tokens, same
+        # semantics as vLLM's prompt_tokens_cached_total).
+        'cached': int(st['sum_cached']),
         'live_tokens_per_sec': round(live, 1) if live is not None else None,
         'live_max': round(max(st['gen_samples']), 1) if st['gen_samples'] else None,
         'live_min': round(min(st['gen_samples']), 1) if st['gen_samples'] else None,
@@ -4868,13 +4877,15 @@ def get_service_metrics(service_key):
                 return jsonify({'success': False, 'message': err, 'loader': loader_key})
             _accumulate_tokens(service_key,
                                int(payload.get('prompt_tokens') or 0),
-                               int(payload.get('generation_tokens') or 0))
+                               int(payload.get('generation_tokens') or 0),
+                               payload.get('cached'))
             return jsonify({'success': True, 'loader': loader_key, **payload})
         if loader_key == 'strata':
             payload = _strata_metrics(service_key, service)
             _accumulate_tokens(service_key,
                                int(payload.get('prompt_tokens') or 0),
-                               int(payload.get('generation_tokens') or 0))
+                               int(payload.get('generation_tokens') or 0),
+                               payload.get('cached'))
             return jsonify({'success': True, **payload})
         if loader_key == 'ollama':
             port = service.get('default_params', {}).get('port', 11434)
@@ -5262,6 +5273,12 @@ def _load_totals():
     # Same for the media-backend generations (see _media_backends_track_totals).
     TOTALS_RAM.setdefault('mb', {'images': 0, 'videos': 0, 'audio': 0,
                                  'seen': {}})
+    # Cached-input counter (prefix-cache hits accumulated like tokens).
+    # Absent in ledgers written before it existed: 'input' from those
+    # engines already INCLUDES cached tokens (vLLM/Strata semantics), so
+    # backfilling 0 keeps the ratio honest-but-lower until the first
+    # live samples arrive rather than fabricating a history.
+    TOTALS_RAM.setdefault('totals', {}).setdefault('cached', 0)
     return TOTALS_RAM
 
 def _save_totals():
@@ -5313,31 +5330,63 @@ except ValueError:
     pass  # imported from a non-main thread — atexit still covers the flush
 atexit.register(_totals_flush_now, 'exit')
 
-def _accumulate_tokens(service_key, prompt_tokens, generation_tokens):
+def _accumulate_tokens(service_key, prompt_tokens, generation_tokens,
+                       cached_tokens=None):
     """Fold the delta of a vLLM-style engine's cumulative token counters
-    (prompt_tokens_total / generation_tokens_total) into the persistent
-    totals. Counters reset to 0 when the engine (re)starts, so a negative
-    delta means a restart: re-baseline, count nothing, never subtract.
-    Returns the delta that was folded in (0 on first sample / restart) —
-    the work timer uses it to know the engine actually finished work."""
+    (prompt_tokens_total / generation_tokens_total / prompt_tokens_cached_total)
+    into the persistent totals. Counters reset to 0 when the engine
+    (re)starts, so a negative delta means a restart: re-baseline, count
+    nothing, never subtract. Returns the delta that was folded in (0 on
+    first sample / restart) — the work timer uses it to know the engine
+    actually finished work.
+    cached_tokens: engine's cumulative cache-hit (cached input) counter,
+    already included in prompt_tokens (vLLM/Strata semantics). None when
+    the engine does not expose one — then nothing is folded for cache and
+    no baseline is committed, so a later appearance re-baselines instead
+    of swallowing the engine's whole lifetime counter.
+    """
     global TOTALS_DIRTY
     delta = 0
+    cached_new = int(cached_tokens) if cached_tokens is not None else None
     with TOTALS_LOCK:
         state = _load_totals()
         base = state['baselines'].get(service_key)
         new_base = {'input': prompt_tokens, 'output': generation_tokens,
+                    # Engines without a cached counter (None every poll) keep
+                    # whatever the baseline had, so the token fold never
+                    # depends on a counter that will never arrive.
+                    'cached': cached_new if cached_new is not None
+                    else (base.get('cached') if base else None),
                     'watts_ts': base.get('watts_ts') if base else None}
         if base is None:
             state['baselines'][service_key] = new_base
         else:
             d_in = prompt_tokens - base.get('input', 0)
             d_out = generation_tokens - base.get('output', 0)
-            if d_in < 0 or d_out < 0:
+            base_cached = base.get('cached')
+            d_cached = (cached_new - base_cached
+                        if cached_new is not None and base_cached is not None
+                        else None)
+            # Engine restart / counter reset (negative delta), or the first
+            # cached sample for this baseline: re-baseline, fold nothing.
+            if (d_in < 0 or d_out < 0
+                    or (d_cached is not None and d_cached < 0)
+                    or (cached_new is not None and base_cached is None)):
                 state['baselines'][service_key] = new_base  # engine restarted
             else:
                 delta = d_in + d_out
                 state['totals']['input'] += d_in
                 state['totals']['output'] += d_out
+                if d_cached:
+                    state['totals']['cached'] = int(
+                        state['totals'].get('cached', 0)) + d_cached
+                # Cache-aware input: only fold this engine's input into the
+                # cache-hit denominator when the engine actually reports a
+                # cached counter. Engines without one (llama.cpp slots...)
+                # would otherwise dilute the hit rate toward 0.
+                if cached_new is not None and d_in:
+                    state['totals']['input_ca'] = int(
+                        state['totals'].get('input_ca', 0)) + d_in
                 state['baselines'][service_key] = new_base
         TOTALS_DIRTY = True
         _totals_maybe_flush()
@@ -5420,6 +5469,15 @@ def get_totals():
     input_tokens = int(tot.get('input', 0))
     output_tokens = int(tot.get('output', 0))
     total_tokens = input_tokens + output_tokens
+    # Period-average prefix-cache hit rate: cached (reused) input tokens
+    # over cache-aware input — inputs folded from engines that report a
+    # cached counter (vLLM/paiton/radiance/Strata). Engines without one
+    # are excluded from the denominator instead of diluting the rate.
+    # vLLM/Strata prompt counters already include the cached portion.
+    cached_tokens = int(tot.get('cached', 0))
+    input_cache_aware = int(tot.get('input_ca', 0))
+    cache_hit_pct = (round(cached_tokens / input_cache_aware * 100, 1)
+                     if input_cache_aware > 0 else None)
     # Frozen snapshots of previously reset periods — they never update;
     # only the live ledger keeps counting.
     archives = []
@@ -5443,6 +5501,9 @@ def get_totals():
         'input_tokens': input_tokens,
         'output_tokens': output_tokens,
         'total_tokens': total_tokens,
+        'cached_tokens': cached_tokens,
+        'input_tokens_cache_aware': input_cache_aware,
+        'cache_hit_pct': cache_hit_pct,
         'watt_hours': round(float(tot.get('wh', 0.0)), 2),
         # Media row = every engine that leaves files on disk: ComfyUI's
         # history diff + the media-backend output diff ledger. (Radiance
@@ -5518,11 +5579,14 @@ def reset_totals():
                 'end': datetime.now().isoformat(timespec='seconds'),
                 'input': int(old.get('input', 0)),
                 'output': int(old.get('output', 0)),
+                'cached': int(old.get('cached', 0)),
+                'ica': int(old.get('input_ca', 0)),
                 'wh': round(float(old.get('wh', 0.0)), 2),
                 'ci': ci, 'cv': cv, 'ca': ca,
                 'aw': round(aw),
             })
-        state['totals'] = {'input': 0, 'output': 0, 'wh': 0.0}
+        state['totals'] = {'input': 0, 'output': 0, 'wh': 0.0,
+                           'cached': 0, 'input_ca': 0}
         # ComfyUI media counters: zero them, but KEEP the seen set — the
         # diffing plumbing, exactly like the per-service baselines above.
         # Dropping it would make the next scan re-baseline the (persisted)
@@ -5818,7 +5882,8 @@ def _totals_poll_once():
                     continue
                 p_tokens = int(payload.get('prompt_tokens') or 0)
                 g_tokens = int(payload.get('generation_tokens') or 0)
-                t_delta = _accumulate_tokens(key, p_tokens, g_tokens)
+                t_delta = _accumulate_tokens(key, p_tokens, g_tokens,
+                                             payload.get('cached'))
                 get_service_power(key)  # integrates energy, calls _accumulate_energy
                 _note_work(key, int(payload.get('requests_running') or 0), t_delta > 0)
                 n += 1
@@ -5843,7 +5908,8 @@ def _totals_poll_once():
                     continue
                 p_tokens = int(payload.get('prompt_tokens') or 0)
                 g_tokens = int(payload.get('generation_tokens') or 0)
-                t_delta = _accumulate_tokens(key, p_tokens, g_tokens)
+                t_delta = _accumulate_tokens(key, p_tokens, g_tokens,
+                                             payload.get('cached'))
                 get_service_power(key)  # integrates energy, calls _accumulate_energy
                 _note_work(key, int(payload.get('requests_running') or 0), t_delta > 0)
                 n += 1

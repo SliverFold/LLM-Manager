@@ -111,6 +111,28 @@ export function ThroughputChart({ serviceKey, isRunning, collapsedMinH = 0 }: Th
     return () => observer.disconnect();
   }, []);
 
+  // Period-average cache hit (cumulative cached/billed input since the
+  // totals reset, host-wide — same number the Total Generation card
+  // shows). Slow poll: it only moves when engines fold tokens.
+  const [totalsCacheAvg, setTotalsCacheAvg] = useState<number | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const grab = async () => {
+      try {
+        const res = await fetch(getApiUrl('/api/totals'));
+        const d = await res.json();
+        if (!cancelled) {
+          setTotalsCacheAvg(typeof d.cache_hit_pct === 'number' ? d.cache_hit_pct : null);
+        }
+      } catch {
+        // ignore transient poll failures
+      }
+    };
+    grab();
+    const id = setInterval(grab, 30000);
+    return () => { cancelled = true; clearInterval(id); };
+  }, []);
+
   useEffect(() => {
     if (!isRunning) {
       setHistory([]);
@@ -395,6 +417,11 @@ export function ThroughputChart({ serviceKey, isRunning, collapsedMinH = 0 }: Th
               <span className="font-mono text-foreground">
                 {current.cacheHit !== undefined ? `${current.cacheHit.toFixed(1)}%` : '—'}
               </span>
+              {totalsCacheAvg != null ? (
+                <span className="text-muted-foreground" title={t('tc.cacheAvgHint')}>
+                  ({t('tc.cacheAvg')} {totalsCacheAvg.toFixed(1)}%)
+                </span>
+              ) : null}
             </div>
             <div className="flex items-center gap-2">
               <List className="h-3.5 w-3.5 text-rose-500" />
