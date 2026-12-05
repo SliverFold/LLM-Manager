@@ -289,9 +289,11 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
               {t('sidebar.modelChats')}
             </h2>
           </div>
-          {/* NO scroll cap at all: every launcher row is always visible;
-              the sidebar column itself grows (the page scrolls if needed). */}
-          <div className="space-y-1.5">
+          {/* Internal scroll cap, sized to the VIEWPORT (not a fixed 12rem):
+              the chat list takes every pixel left over beside the header,
+              GPU and System Monitor cards, so those are never pushed off
+              screen, and tall lists scroll inside the list itself. */}
+          <div className="space-y-1.5 max-h-[calc(100dvh-34rem)] min-h-[10rem] overflow-y-auto pr-1">
             {chatItems.map((item, idx) => item.kind === 'svc' ? (() => {
               const key = item.key;
               const svc = services[key];
