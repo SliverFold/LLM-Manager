@@ -138,9 +138,10 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   const [benchOpen, setBenchOpen] = useState(false);
   const [benchSuite, setBenchSuite] = useState<'quick' | 'full' | 'brains' | 'tools' | 'livebench'>('quick');
   const [benchStarting, setBenchStarting] = useState(false);
+  const [benchStopping, setBenchStopping] = useState(false);
   const [benchJob, setBenchJob] = useState<string | null>(null);
   const [benchLog, setBenchLog] = useState('');
-  const [benchStatus, setBenchStatus] = useState<'running' | 'done' | 'failed'>('running');
+  const [benchStatus, setBenchStatus] = useState<'running' | 'done' | 'failed' | 'cancelled'>('running');
   const [benchRuns, setBenchRuns] = useState<BenchRun[]>([]);
   // The results list follows the selected test: clicking a suite button above
   // shows only that test's recent runs (runs predate the sidecar stamp? they
@@ -187,7 +188,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
         const data = await res.json();
         if (stop || !data.success) return;
         setBenchLog((data.logs || '').slice(-20000));
-        if (data.status === 'done' || data.status === 'failed') {
+        if (data.status === 'done' || data.status === 'failed' || data.status === 'cancelled') {
           setBenchStatus(data.status);
           if (data.status === 'done') refreshBenchRuns();
         }
@@ -205,6 +206,28 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
 
   // true only while a job is actually in flight (fresh tab = no job = not busy)
   const benchBusy = !!benchJob && benchStatus === 'running';
+
+  // Stop the in-flight benchmark: the backend kills the job's whole process
+  // group (wrapper script + lm_eval/GuideLLM children), so a wedged run
+  // doesn't pin the model service forever. The poll loop then flips the
+  // badge to failed and the log tail shows 'cancelled by user'.
+  const stopBench = useCallback(async () => {
+    if (!benchJob) return;
+    setBenchStopping(true);
+    try {
+      const res = await fetch(getApiUrl('/api/installer/cancel'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ job: benchJob }),
+      });
+      const data = await res.json();
+      if (!data.success) toast.error(data.message || t('sd.benchStartFailed'));
+    } catch {
+      // transient — the button stays, user can retry
+    } finally {
+      setBenchStopping(false);
+    }
+  }, [benchJob, t]);
 
   const startBench = useCallback(async () => {
     setBenchStarting(true);
@@ -2094,10 +2117,18 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             ))}
           </div>
 
-          <Button onClick={startBench} disabled={benchBusy || benchStarting || !isRunning} className="w-full">
-            <Gauge className="h-3 w-3 mr-1" />
-            {benchStarting ? t('sd.benchStarting') : t('sd.benchStart')}
-          </Button>
+          <div className="flex gap-2">
+            <Button onClick={startBench} disabled={benchBusy || benchStarting || !isRunning} className="flex-1">
+              <Gauge className="h-3 w-3 mr-1" />
+              {benchStarting ? t('sd.benchStarting') : t('sd.benchStart')}
+            </Button>
+            {benchBusy && (
+              <Button variant="outline" onClick={stopBench} disabled={benchStopping} className="flex-1">
+                <Square className="h-3 w-3 mr-1" />
+                {t('sd.benchStop')}
+              </Button>
+            )}
+          </div>
 
           {benchJob && (
             <div className="space-y-1">
@@ -2108,12 +2139,14 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                       ? 'bg-amber-500 animate-pulse'
                       : benchStatus === 'done'
                         ? 'bg-emerald-500'
-                        : 'bg-red-500'
+                        : benchStatus === 'cancelled'
+                          ? 'bg-muted-foreground/50'
+                          : 'bg-red-500'
                   }`}
                 />
                 <span className="font-mono">{benchJob}</span>
                 <span className="text-muted-foreground">
-                  {t(benchStatus === 'done' ? 'sd.benchDone' : benchStatus === 'failed' ? 'sd.benchFailed' : 'sd.benchRunning')}
+                  {t(benchStatus === 'done' ? 'sd.benchDone' : benchStatus === 'failed' ? 'sd.benchFailed' : benchStatus === 'cancelled' ? 'sd.benchCancelled' : 'sd.benchRunning')}
                 </span>
               </div>
               <pre className="max-h-56 overflow-auto rounded-md bg-muted p-2 text-[10px] font-mono whitespace-pre-wrap">

@@ -9544,12 +9544,22 @@ def get_installer_logs():
 
 @app.route('/api/installer/cancel', methods=['POST'])
 def installer_cancel():
-    """Stop a running install/download job for one installer kind.
-    Body: {kind}. Kills the job's whole process group (bash script +
-    download children), then the card shows the log's cancelled tail."""
+    """Stop a running install/download/benchmark job.
+    Body: {kind} cancels the running job(s) of that kind, or {job} cancels a
+    specific job id (the benchmark card passes the id it got from
+    /api/benchmarks/run). Kills the job's whole process group (bash script +
+    children), then the card shows the log's cancelled tail."""
     body = request.get_json(silent=True) or {}
+    job = (body.get('job') or '').strip()
     kind = (body.get('kind') or '').strip()
-    if not re.fullmatch(r'[a-z0-9-]+', kind):
+    if job:
+        if not re.fullmatch(r'[A-Za-z0-9_-]+', job):
+            return jsonify({'success': False, 'message': 'bad job id'}), 400
+        err = installer.cancel_job(job)
+        if err:
+            return jsonify({'success': False, 'message': err}), 400
+        return jsonify({'success': True, 'message': f'job {job} cancelled'})
+    if not re.fullmatch(r'[a-z0-9_-]+', kind):
         return jsonify({'success': False, 'message': 'bad kind'}), 400
     err = installer.cancel_running_for_kind(kind)
     if err:
