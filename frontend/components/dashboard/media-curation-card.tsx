@@ -62,7 +62,9 @@ interface GalleryData {
 }
 
 const OPEN_KEY = 'dashboard.mediaCurationOpen';
-const SEQ_OPEN_KEY = 'dashboard.mediaSeqOpen';
+const SEQ_OPEN_KEY = 'dashboard.mediaSeqOpen.v2'; // v2: default flipped to
+// collapsed in 0.5.369; the old key auto-saved '1' on mount, so bumping the
+// key is what actually makes existing browsers start collapsed once.
 // The gallery query loads up to 300 files; the tile box renders them in
 // batches of 50 and extends as the box is scrolled (no 'load more' click).
 const PAGE = 300;
@@ -98,7 +100,7 @@ export function MediaCurationCard() {
   // Frame Sequences section: its own fold inside the card (the sequence list
   // grows with every frame dump; the tiles are the thing people browse).
   const [seqOpen, setSeqOpen] = useState(() => {
-    try { return localStorage.getItem(SEQ_OPEN_KEY) !== '0'; } catch { return true; }
+    try { return localStorage.getItem(SEQ_OPEN_KEY) === '1'; } catch { return false; }
   });
   const toggleSeq = () => setSeqOpen((v) => !v);
   useEffect(() => {

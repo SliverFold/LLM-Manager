@@ -505,6 +505,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.369 (2026-12-05): **Media Curation: frame sequences collapsed by default** — the frame-sequence list (14+ entries of frame dumps) starts folded under its own header showing the count; your open/closed choice is remembered (storage key version-bumped so every browser picks up the new default once).
 - 0.5.368 (2026-12-05): **Model Map: System data collapsible** — the Docker/venv/memory/chat block gets a chevron header like the other sections, collapsed by default; the item count + total stay visible on the header row and your open/closed choice is remembered.
 - 0.5.367 (2026-12-05): **Model Map: rogue models collapsed by default** — every section (locations, rogue, system groups) now starts collapsed; whatever you open stays open, remembered per browser and in the dashboard settings store.
 - 0.5.366 (2026-12-05): **Model Map: compact layout + click-to-reveal paths** — the per-location size chart merged into a mini bar inside each location header; model entries are one line (name · path · format · size); clicking any path (model file, rogue file, venv, OpenViking data) or a location's folder icon opens its folder in the desktop file manager via a new `/api/models/map/reveal` endpoint (path must exist, parent folder opened for files; loopback-only).
