@@ -270,6 +270,7 @@ MIT —— 见 [LICENSE](LICENSE)。
 
 ## 更新日志
 
+- 0.5.372 (2026-12-05): **顶栏新增「全部更新」按钮**(位于 Manager 样式切换左侧)—— 一键按顺序更新所有已安装工具,每个工具走自己卡片的更新路径:pip/uv 工具留在各自 venv,vLLM 保持检测到的 wheel 通道,Strata 检查 GitHub 发布并拉取新的 ROCm 镜像(显示旧→新标签),Paiton 拉取仓库,已安装的媒体后端重跑安装脚本。刻意串行执行(同一 venv 内两个解析器会冲突),页面刷新不影响,弹窗实时记录每个工具的结果 —— 已更新 / 已是最新 / 已重装 / 失败 / 已跳过 —— 并以解析器的 'Successfully installed …' 行作为备注。「当前工具完成后停止」在工具之间安全中断,绝不会杀死半完成的 pip 升级。
 - 0.5.371 (2026-12-05): **Qwen4 35B-A3B 上线 Paiton 与 Strata 下载卡片** —— 补齐 Qwen4 全后端覆盖(KoboldCpp、Llamafile、SGLang、TensorRT-LLM、Basalt、Radiance、vLLM、LM Studio 此前已有):Paiton 卡片现在以官方 `Qwen4-35B-A3B-rocm10-vllm029-20261205-r1` 发布领头 —— **3-bit W3A8**(~41 GB,285 tok/s 解码,500K 上下文,默认)与 **4-bit W4A8**(~45 GB,精度最高,262K 上下文),均排在下拉首项,并进入添加服务目录。权重由镜像自身在首次启动时校验下载到 `~/paiton-models/qwen4-35b`,服务经发布自带的 `run-qwen4-35b.sh` 启动器(`--weights 3bit|4bit` 切换),显存估算已识别新的上下文上限(499712 / 262144)。Strata 卡片镜像 **0.2.24 → 0.2.27**(首个发布带 Qwen4 引擎的 `rocm-gfx120x` 构建;0.2.26 跳过了 gfx120x),模型选择器新增五个 Qwen4 版本置顶:Strata 自有 **Compact / Balanced / Ultra** `.strata` v1.2 包,以及 Unsloth 的 **UD-Q4_K_XL / UD-IQ4_XS** GGUF —— 大小为容器自身的下载数学(已验证:gfx120x 试跑可启动 `qwen4-35b-a3b/Compact`,自动拉取 384 MB 的 `strata-q4-lite` 引擎,Compact 报 33.6 GB)。
 - 0.5.370 (2026-12-05): **顶栏新增"模型"下拉菜单** —— HuggingFace 按钮改为"模型":点击展开下拉,首项是 Hugging Face,下面列出入门弹窗里的全部来源(ModelScope、Civitai、Ollama、Kaggle、GitHub、NGC、LiblibAI、Tensor.Art),点击任意项在新标签页打开。另外:模型地图每个展开分区现在是短小的可滚动列表(最多约10行),不再把卡片撑出屏幕。
 - 0.5.369 (2026-12-05): **媒体策展:帧序列默认折叠** —— 帧序列列表(动辄十几组帧转储)现在默认折叠,标题行显示数量;开合选择会被记住(存储键已升版,每个浏览器都会先获得一次新默认值)。

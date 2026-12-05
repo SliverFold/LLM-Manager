@@ -1710,6 +1710,225 @@ def start_update_job(kind, params):
     return _start_install_like_job(kind, params, 'update')
 
 
+# ---------------------------------------------------------------------------
+# Update All — one click updates every INSTALLED tool, one at a time, keeping
+# a per-tool summary (updated / up-to-date / done / failed / skipped) for the
+# header button. Each step reuses the exact per-card Update path: the
+# idempotent install scripts (start_update_job), Strata's release check +
+# image pull, Paiton's repo pull. Sequential on purpose: two pip/uv resolvers
+# racing in the same venv corrupt each other.
+# ---------------------------------------------------------------------------
+
+UPDATE_ALL_LOCK = threading.Lock()
+UPDATE_ALL = {'status': 'idle', 'started_at': None, 'finished_at': None,
+              'current': None, 'current_name': None, 'cancel': False,
+              'results': []}
+
+_UPDATE_ALL_NAMES = {
+    'vllm': 'vLLM', 'paiton': 'Paiton', 'strata': 'Strata',
+    'lmstudio': 'LM Studio', 'llamacpp': 'llama.cpp', 'ollama': 'Ollama',
+    'hermes': 'Hermes', 'openviking': 'OpenViking', 'comfyui': 'ComfyUI',
+    'qwen': 'Qwen Code', 'codex': 'Codex CLI', 'aider': 'Aider',
+    'opencode': 'OpenCode', 'openclaw': 'OpenClaw', 'openhands': 'OpenHands',
+    'intel': 'Brains & Tools',
+}
+
+
+def update_all_installed():
+    """Start the sequential Update All sweep. Returns (ok, error)."""
+    with UPDATE_ALL_LOCK:
+        if UPDATE_ALL['status'] == 'running':
+            return None, 'update-all is already running'
+        UPDATE_ALL['status'] = 'running'
+        UPDATE_ALL['results'] = []
+        UPDATE_ALL['current'] = None
+        UPDATE_ALL['current_name'] = None
+        UPDATE_ALL['cancel'] = False
+        UPDATE_ALL['started_at'] = datetime.now().isoformat()
+        UPDATE_ALL['finished_at'] = None
+    threading.Thread(target=_update_all_worker, daemon=True).start()
+    return True, None
+
+
+def _update_all_targets():
+    """[(kind, params, display_name)] for every installed, updatable tool.
+    vLLM stays on its detected wheel channel ('.dev' version = nightly) so
+    an update can never silently flip the install to the other channel."""
+    venv = os.path.expanduser('~/vllm-venv')
+    probes = [
+        ('vllm', lambda: detect_vllm(venv)),
+        ('paiton', detect_paiton_docker),
+        ('strata', detect_strata),
+        ('lmstudio', detect_lmstudio),
+        ('llamacpp', detect_llamacpp),
+        ('ollama', detect_ollama),
+        ('hermes', detect_hermes),
+        ('openviking', lambda: detect_openviking()),
+        ('comfyui', lambda: detect_comfyui(os.path.expanduser('~/ComfyUI-plain'))),
+        ('qwen', lambda: detect_qwen(venv)),
+        ('codex', detect_codex),
+        ('aider', detect_aider),
+        ('opencode', detect_opencode),
+        ('openclaw', detect_openclaw),
+        ('openhands', detect_openhands),
+        ('intel', lambda: detect_intel_venv()),
+    ]
+    targets = []
+    for kind, probe in probes:
+        try:
+            det = probe() or {}
+        except Exception:
+            continue
+        if not det.get('installed'):
+            continue
+        params = {}
+        if kind == 'vllm':
+            params['channel'] = 'nightly' if '.dev' in (det.get('version') or '') else 'stable'
+        targets.append((kind, params, _UPDATE_ALL_NAMES.get(kind, kind)))
+    for slug, cfg in MEDIA_BACKENDS.items():
+        if slug in ('paiton', 'strata'):
+            continue
+        try:
+            if not Path(os.path.expanduser(cfg['dir'])).exists():
+                continue
+            if not (SCRIPTS_DIR / f'install_{slug}.sh').exists():
+                continue
+        except OSError:
+            continue
+        targets.append((slug, {}, cfg.get('name') or slug))
+    return targets
+
+
+def cancel_update_all():
+    """Stop the sweep after the CURRENT tool finishes. We never kill a running
+    installer mid-download — the boundary between tools is the only safe stop
+    point (a half-applied pip upgrade can leave a venv unusable)."""
+    with UPDATE_ALL_LOCK:
+        if UPDATE_ALL['status'] != 'running':
+            return None, 'no update-all is running'
+        UPDATE_ALL['cancel'] = True
+    return True, None
+
+
+def _update_all_worker():
+    try:
+        targets = _update_all_targets()
+    except Exception as e:
+        targets = []
+        _ua_record('scan', 'Update All', 'failed', str(e)[:200])
+    cancelled = False
+    for kind, params, name in targets:
+        with UPDATE_ALL_LOCK:
+            if UPDATE_ALL['cancel']:
+                cancelled = True
+                break
+            UPDATE_ALL['current'] = kind
+            UPDATE_ALL['current_name'] = name
+        try:
+            _update_one_installed(kind, params, name)
+        except Exception as e:
+            _ua_record(kind, name, 'failed', str(e)[:200])
+    with UPDATE_ALL_LOCK:
+        UPDATE_ALL['status'] = 'cancelled' if cancelled else 'done'
+        UPDATE_ALL['current'] = None
+        UPDATE_ALL['current_name'] = None
+        UPDATE_ALL['finished_at'] = datetime.now().isoformat()
+
+
+def _ua_record(kind, name, status, note=''):
+    with UPDATE_ALL_LOCK:
+        UPDATE_ALL['results'].append({'kind': kind, 'name': name,
+                                      'status': status, 'note': note})
+
+
+def _wait_for_job(job_id, poll=2.0):
+    while True:
+        with JOBS_LOCK:
+            st = JOBS.get(job_id, {}).get('status')
+        if st in ('done', 'failed', 'cancelled'):
+            return st
+        time.sleep(poll)
+
+
+def _job_log_tail(job_id, limit=3000):
+    try:
+        with JOBS_LOCK:
+            path = JOBS.get(job_id, {}).get('log_file')
+        if not path:
+            return ''
+        return Path(path).read_text(errors='replace')[-limit:]
+    except OSError:
+        return ''
+
+
+def _classify_update_log(job_id):
+    """(status, note) for a finished update job, read from its log:
+    'updated' when the resolver installed something new, 'current' when every
+    component reported already-up-to-date, 'done' otherwise (the update ran
+    but the script does not print a change marker)."""
+    tail = _job_log_tail(job_id)
+    hits = re.findall(r'Successfully installed [^\n]+', tail)
+    if hits:
+        return 'updated', hits[-1][-160:]
+    low = tail.lower()
+    if any(s in low for s in ('already up to date', 'already up-to-date',
+                              'no new updates', 'already the latest',
+                              'all requirements are already',
+                              'requirements are already satisfied')):
+        return 'current', ''
+    return 'done', ''
+
+
+def _update_one_installed(kind, params, name):
+    """Run one tool's update (same path as its card's Update button) and
+    record the outcome in UPDATE_ALL."""
+    if kind == 'strata':
+        chk = check_strata_update()
+        if not chk.get('success'):
+            _ua_record(kind, name, 'failed', (chk.get('message') or '')[:200])
+            return
+        cur = ((chk.get('current') or {}).get('image') or '').split(':')[-1]
+        if chk.get('up_to_date'):
+            _ua_record(kind, name, 'current', cur)
+            return
+        img = (chk.get('latest') or {}).get('image') or ''
+        if not img:
+            _ua_record(kind, name, 'skipped', 'release published, image still building')
+            return
+        tag = img.split(':')[-1]
+        job_id, err = start_strata_job({'tag': tag})
+        if err:
+            _ua_record(kind, name, 'skipped', err)
+            return
+        st = _wait_for_job(job_id)
+        if st == 'done':
+            _ua_record(kind, name, 'updated', f'{cur or "?"} -> {tag}')
+        else:
+            _ua_record(kind, name, 'failed', _job_log_tail(job_id, 300)[-200:])
+        return
+    if kind == 'paiton':
+        chk = check_paiton_update()
+        if not chk.get('success'):
+            _ua_record(kind, name, 'failed', (chk.get('message') or '')[:200])
+            return
+        if chk.get('up_to_date'):
+            _ua_record(kind, name, 'current', (chk.get('current') or {}).get('commit') or '')
+            return
+        ok, msg = update_paiton_repo()
+        _ua_record(kind, name, 'updated' if ok else 'failed', (msg or '')[:200])
+        return
+    job_id, err = start_update_job(kind, params)
+    if err:
+        _ua_record(kind, name, 'skipped', err)
+        return
+    st = _wait_for_job(job_id)
+    if st == 'done':
+        status, note = _classify_update_log(job_id)
+        _ua_record(kind, name, status, note)
+    else:
+        _ua_record(kind, name, 'failed', f'job {st}')
+
+
 def start_paiton_job(params):
     """Start a Paiton Docker install job for the chosen model (pull image + download
     weights + recreate container). params: {model?: slug, port?, kv_cache?, context?}.

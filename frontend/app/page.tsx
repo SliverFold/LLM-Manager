@@ -13,6 +13,7 @@ import { AddServiceDialog } from '@/components/dashboard/add-service-dialog';
 import { LanguageToggle } from '@/components/dashboard/language-toggle';
 import { ThemeToggle } from '@/components/dashboard/theme-toggle';
 import { UpdaterButton } from '@/components/dashboard/updater-button';
+import { UpdateAllButton } from '@/components/dashboard/update-all-button';
 import { ModelsMenu } from '@/components/dashboard/models-menu';
 import { InstallerSection } from '@/components/dashboard/installer-section';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -341,6 +342,7 @@ export default function DashboardPage() {
                 {t('page.addService')}
               </Button>
               <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                <UpdateAllButton />
                 <ThemeToggle />
                 <LanguageToggle />
                 <UpdaterButton />

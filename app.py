@@ -9446,6 +9446,36 @@ def update_tool():
         return jsonify({'success': False, 'message': err}), 400
     return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
 
+
+@app.route('/api/installer/update-all', methods=['POST'])
+def update_all_start():
+    """Start the sequential Update All sweep: every installed tool is updated
+    one at a time (same path as each card's Update button). Progress and the
+    per-tool summary come from GET /api/installer/update-all."""
+    ok, err = installer.update_all_installed()
+    if err:
+        return jsonify({'success': False, 'message': err}), 409
+    return jsonify({'success': True})
+
+
+@app.route('/api/installer/update-all', methods=['GET'])
+def update_all_state():
+    """Live state of the Update All sweep: status (idle|running|done|cancelled),
+    current tool, and the results list [{kind, name, status, note}] with
+    status in updated|current|done|failed|skipped."""
+    with installer.UPDATE_ALL_LOCK:
+        return jsonify({'success': True, **installer.UPDATE_ALL})
+
+
+@app.route('/api/installer/update-all/cancel', methods=['POST'])
+def update_all_cancel():
+    """Stop the Update All sweep after the tool currently updating finishes."""
+    ok, err = installer.cancel_update_all()
+    if err:
+        return jsonify({'success': False, 'message': err}), 409
+    return jsonify({'success': True})
+
+
 @app.route('/api/installer/strata', methods=['POST'])
 def install_strata():
     """Install Strata: pull the Docker image built for this computer's card
