@@ -31,18 +31,18 @@ export default function DashboardPage() {
   // there is no localStorage, so an initializer that reads it would make
   // the first client render differ from the SSR markup (hydration
   // mismatch) and leave the active button stuck on the SSR default.
-  // Left sidebar collapse — DISABLED 2026-12-05 (arrow removed from the
-  // sidebar; keeping the machinery commented in case we bring it back).
-  // Hydrated after mount (SSR-safe) and persisted.
-  // const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  // useEffect(() => {
-  //   try { setSidebarCollapsed(localStorage.getItem('dashboard.sidebarCollapsed') === '1'); } catch {}
-  // }, []);
-  // const toggleSidebar = () =>
-  //   setSidebarCollapsed((v) => {
-  //     try { localStorage.setItem('dashboard.sidebarCollapsed', v ? '0' : '1'); } catch {}
-  //     return !v;
-  //   });
+  // Left sidebar collapse — RE-ENABLED 2026-12-05 (was commented out for a
+  // moment; user wanted it back with fixed geometry). Hydrated after mount
+  // (SSR-safe) and persisted.
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  useEffect(() => {
+    try { setSidebarCollapsed(localStorage.getItem('dashboard.sidebarCollapsed') === '1'); } catch {}
+  }, []);
+  const toggleSidebar = () =>
+    setSidebarCollapsed((v) => {
+      try { localStorage.setItem('dashboard.sidebarCollapsed', v ? '0' : '1'); } catch {}
+      return !v;
+    });
 
   const [pollSeconds, setPollSeconds] = useState(2);
   useEffect(() => {
@@ -248,34 +248,38 @@ export default function DashboardPage() {
   const leftColRef = useRef<HTMLDivElement>(null);
   const rightColRef = useRef<HTMLDivElement>(null);
   const [svcCollapsedMinH, setSvcCollapsedMinH] = useState(0);
+  const svcMinHBaselineRef = useRef(0);
   useEffect(() => {
     const measure = () => {
       const left = leftColRef.current;
       const right = rightColRef.current;
-      if (!left || !right) { setSvcCollapsedMinH(0); return; }
+      if (!left || !right) { svcMinHBaselineRef.current = 0; setSvcCollapsedMinH(0); return; }
       const lr = left.getBoundingClientRect();
       const rr = right.getBoundingClientRect();
       const sideBySide = rr.left >= lr.right - 1; // two-column grid (lg+)
       const first = right.firstElementChild as HTMLElement | null;
-      // Match the right card's HEADER zone, not its full height: expanding
-      // that card (Totals, Throughput…) must not stretch the collapsed
-      // service card into empty space. The header zone keeps the same height
-      // collapsed and expanded, and header + py-2 (16px) equals the right
-      // card's full collapsed height — so the two cards still align at top.
-      const hdr = first ? first.querySelector('[data-slot=card-header]') as HTMLElement | null : null;
-      // A collapsed card carries its collapsed box height as an INLINE
-      // minHeight (the collapse wiring sets it), while an expanded card has
-      // no inline minHeight and a much taller rect. Derive the header zone
-      // from whichever is stable: the inline minHeight collapses to
-      // (header + 16px), so subtract it; otherwise read the header rect.
-      // Measuring the live rect instead let expanding the right column's
-      // first card (Total Generation / Generation Throughput) inflate the
-      // collapsed service card's min-height — it visibly stretched open.
-      const inlineMinH = first ? parseFloat(first.style.minHeight) || 0 : 0;
-      const h = sideBySide && first
-        ? (inlineMinH ? Math.round(inlineMinH - 16)
-          : Math.round(hdr ? hdr.getBoundingClientRect().height : first.getBoundingClientRect().height))
-        : 0;
+      // Cross-column parity uses the right column's first card's COLLAPSED
+      // height. The header-zone proxy was tried and is unmeasurable in the
+      // expanded state (the right cards are custom shells: no
+      // data-slot=card-header, no stable inline min-height), and any live
+      // re-measure while the first card is EXPANDED (Totals / Throughput)
+      // inflates the collapsed service + throughput cards into empty
+      // stretched boxes — the bug this replaces. So: capture the collapsed
+      // height ONCE (an expanded right card is always far taller than any
+      // collapsed card) and freeze it while the first card stays expanded.
+      let base = 0;
+      if (first) {
+        const inline = parseFloat(first.style.minHeight) || 0;
+        base = inline || Math.round(first.getBoundingClientRect().height);
+        if (!svcMinHBaselineRef.current && base > 150) {
+          // Mounted with the first card already expanded: every card carries
+          // the standing collapsed-height min-h class — use it as the base.
+          const m = first.className.match(/min-h-\[(\d+)px\]/);
+          if (m) base = parseInt(m[1], 10);
+        }
+      }
+      if (base > 0 && base <= 150) svcMinHBaselineRef.current = base;
+      const h = sideBySide && svcMinHBaselineRef.current ? svcMinHBaselineRef.current : 0;
       setSvcCollapsedMinH((prev) => (prev === h ? prev : h));
     };
     measure();
@@ -293,9 +297,9 @@ export default function DashboardPage() {
 
   return (
     <div className="min-h-screen bg-background flex">
-      {/* collapsed / onToggleCollapsed props commented out below: sidebar
-          collapse disabled 2026-12-05 (state + arrow in system-sidebar.tsx). */}
       <SystemSidebar
+        collapsed={sidebarCollapsed}
+        onToggleCollapsed={toggleSidebar}
         systemInfo={systemInfo}
         loading={systemLoading}
         gpus={gpus}
