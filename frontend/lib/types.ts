@@ -97,6 +97,18 @@ export interface SystemInfo {
   disk_percent: number;
   disk_used_gb: number;
   disk_total_gb: number;
+  // One entry per physical drive (mounted or not); the three fields above
+  // remain the root-disk summary. Backend: app.py _system_disks().
+  disks?: {
+    label: string;
+    device: string;
+    size_gb: number;
+    mount: string | null;
+    fstype: string | null;
+    used_gb: number | null;
+    total_gb: number | null;
+    percent: number | null;
+  }[];
   hardware?: HardwareProfile;
 }
 

@@ -5853,6 +5853,109 @@ def get_service_chat(service_key):
     return render_template('chat.html', port=port, name=name, loader=loader,
                            api_key=service.get('api_key', ''))
 
+def _system_disks():
+    """Every real block drive on the machine, mounted or not, with its mount
+    usage. The old monitor read psutil.disk_usage('/') only, so a second data
+    drive was invisible even when mounted. Physical drives come from
+    /sys/class/block (NVMe/SATA/…; virtual devices like zram/loop/dm/md are
+    skipped); mounts from psutil are matched to their parent drive, which also
+    dedups the many subvolume mounts a btrfs box shows for one device. Each
+    drive: label (model, else device), size_gb, mount (canonical mountpoint,
+    None = not mounted), fstype, and used/total/percent for mounted ones."""
+    drives = {}
+    try:
+        for dev in sorted(glob.glob('/sys/class/block/*')):
+            name = os.path.basename(dev)
+            if name.startswith(('loop', 'ram', 'zram', 'dm-', 'md')):
+                continue
+            # Whole drives have partition children; skip partitions and
+            # pseudo-children so a drive appears exactly once.
+            if glob.glob(os.path.join(dev, 'partition')) or glob.glob(dev + '/p[0-9]*'):
+                continue
+            try:
+                with open(os.path.join(dev, 'size')) as f:
+                    sectors = int(f.read().strip())
+            except (OSError, ValueError):
+                continue
+            if sectors <= 0:
+                continue
+            model = ''
+            try:
+                # NVMe keeps the product string one level deeper; SATA/ATA
+                # carry it on the drive node itself.
+                for cand in (os.path.join(dev, 'device', 'model'),
+                             os.path.join(dev, 'device', 'wwid'),
+                             os.path.join(dev, 'model')):
+                    if os.path.exists(cand):
+                        with open(cand) as f:
+                            model = f.read().strip()
+                        if model:
+                            break
+            except OSError:
+                model = ''
+            # Strip NVMe's eui/TN8… wwid prefix junk to the readable part.
+            if model and 'eui.' in model:
+                model = model.split('eui.')[0].strip() or name
+            drives[name] = {'device': name,
+                            'model': (model or '')[:48],
+                            'size_gb': round(sectors * 512 / 1024**3, 1),
+                            'mount': None, 'fstype': None,
+                            'used_gb': None, 'total_gb': None, 'percent': None}
+    except OSError:
+        return []
+
+    by_device = {}
+    try:
+        for part in glob.glob('/sys/class/block/*'):
+            if os.path.exists(os.path.join(part, 'partition')):
+                base = os.path.basename(part)
+                parent = re.sub(r'(p)?\d+$', '', base)
+                if parent and parent in drives:
+                    by_device[base] = parent
+    except OSError:
+        pass
+
+    mounts = {}
+    try:
+        for p in psutil.disk_partitions(all=False):
+            dev = p.device.split('[')[0]  # btrfs subvol mounts append [/sub]
+            base = os.path.basename(dev)
+            if not base or base in ('efivarfs',):
+                continue
+            drive = drives.get(base) or drives.get(by_device.get(base, ''))
+            if drive is None:
+                continue
+            try:
+                u = psutil.disk_usage(p.mountpoint)
+            except (OSError, PermissionError):
+                continue
+            m = mounts.get(id(drive))
+            # One mount per drive: '/' beats everything, else the biggest
+            # mount wins over /boot-sized utility partitions.
+            if m is None or (p.mountpoint == '/' and m['mount'] != '/') or \
+               (m['mount'] != '/' and p.mountpoint != '/' and u.total > m['total_gb'] * 1024**3):
+                mounts[id(drive)] = {'mount': p.mountpoint, 'fstype': p.fstype,
+                                     'total_gb': u.total / 1024**3,
+                                     'used_gb': u.used / 1024**3,
+                                     'percent': u.percent}
+    except Exception:
+        pass
+
+    out = []
+    for d in drives.values():
+        m = mounts.get(id(d))
+        if m:
+            d['mount'], d['fstype'] = m['mount'], m['fstype']
+            d['total_gb'] = round(m['total_gb'], 1)
+            d['used_gb'] = round(m['used_gb'], 1)
+            d['percent'] = round(m['percent'], 1)
+        d['label'] = d['model'] or d['device']
+        out.append(d)
+    # Mounted drives first (the interesting ones), biggest first inside each group.
+    out.sort(key=lambda d: (d['percent'] is None, -(d['size_gb'] or 0)))
+    return out
+
+
 @app.route('/api/system')
 def get_system_info():
     """Get system info"""
@@ -5952,6 +6055,9 @@ def get_system_info():
             'disk_percent': disk.percent,
             'disk_used_gb': disk.used / 1024 / 1024 / 1024,
             'disk_total_gb': disk.total / 1024 / 1024 / 1024,
+            # One entry per physical drive (mounted or not) — see
+            # _system_disks(); the fields above stay as the root-disk summary.
+            'disks': _system_disks(),
             # What this machine is, not how busy it is: RAM, one entry per card
             # (vendor, product name, its memory), CPU, and the total RAM+VRAM
             # that can hold weights at once. Measured by
