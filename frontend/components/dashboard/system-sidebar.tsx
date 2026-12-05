@@ -87,11 +87,13 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
       const p = mediaStatus.paiton[0];
       rows.push({ key: `paiton-${p.slug}`, label: 'Paiton', url: '', port: p.port, running: false, ui: true });
     }
-    // Media backends (InvokeAI/WanGP/Fugue/LocalAI/ACE-Step/DiffRhythm/
-    // MusicGPT): one row per INSTALLED backend — the button exists as soon
-    // as the installer card has installed it, and points at its UI port.
+    // Media backends (InvokeAI/WanGP/LocalAI/ACE-Step/MusicGPT/...): one
+    // row per INSTALLED backend — the button exists as soon as the
+    // installer card has installed it, and points at its UI port. Apps
+    // with no web UI at all (Fugue's AppImage, DiffRhythm's scripts) get
+    // no row: there is nothing to launch from the sidebar.
     for (const b of mediaStatus.backends || []) {
-      if (!b.installed) continue;
+      if (!b.installed || !b.ui) continue;
       // LLM-serving backends (SGLang, KoboldCpp, llamafile, ...) get the
       // green chat treatment; media engines stay amber. Running rows open
       // the local UI port (spec url is the project website, not the UI).
@@ -100,13 +102,21 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
     }
     return rows;
   })();
-  const chatKeys = (() => {
-    const keys = Object.keys(services || {});
-    const known = chatOrder.filter((k) => keys.includes(k));
-    return [...known, ...keys.filter((k) => !known.includes(k))];
+  // One ORDERED list across both kinds of row: service chat buttons AND
+  // media launchers, so a media row can be moved up among the services.
+  type ChatItem = { kind: 'svc'; key: string } | { kind: 'media'; key: string; row: (typeof mediaRows)[number] };
+  const chatItems: ChatItem[] = (() => {
+    const svcKeys = Object.keys(services || {});
+    const universe = [...svcKeys, ...mediaRows.map((r) => r.key)];
+    const known = chatOrder.filter((k) => universe.includes(k));
+    const ordered = [...known, ...universe.filter((k) => !known.includes(k))];
+    return ordered.map((k): ChatItem => {
+      if (svcKeys.includes(k)) return { kind: 'svc', key: k };
+      return { kind: 'media', key: k, row: mediaRows.find((r) => r.key === k)! };
+    });
   })();
   const moveChatUp = (key: string) => {
-    const cur = [...chatKeys];
+    const cur = chatItems.map((i) => i.key);
     const i = cur.indexOf(key);
     if (i <= 0) return;
     [cur[i - 1], cur[i]] = [cur[i], cur[i - 1]];
@@ -279,8 +289,11 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
               {t('sidebar.modelChats')}
             </h2>
           </div>
-          <div className="space-y-1.5 max-h-[12rem] overflow-y-auto pr-1">
-            {chatKeys.map((key, idx) => {
+          {/* NO scroll cap at all: every launcher row is always visible;
+              the sidebar column itself grows (the page scrolls if needed). */}
+          <div className="space-y-1.5">
+            {chatItems.map((item, idx) => item.kind === 'svc' ? (() => {
+              const key = item.key;
               const svc = services[key];
               return (
               <button
@@ -319,14 +332,14 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
                 </span>
               </button>
               );
-            })}
-
-            {/* Media engine launchers — ComfyUI / Radiance / Paiton plus the
-                installed media backends (InvokeAI, WanGP, Fugue, LocalAI,
-                ACE-Step, DiffRhythm, MusicGPT). Amber, never green: the
-                green border means "LLM chat", these create media, and every
-                row carries a Media tag. Running rows open the UI port. */}
-            {mediaRows.map((r) => (
+            })() : (() => {
+              const r = item.row;
+              return (
+              /* Media engine launchers — ComfyUI / Radiance / Paiton plus
+                 the installed web backends (InvokeAI, WanGP, LocalAI,
+                 ACE-Step, MusicGPT...). Amber, never green: the green
+                 border means "LLM chat", these create media, and every
+                 row carries a Media tag. Running rows open the UI port. */
               <button
                 key={r.key}
                 onClick={() => { if (r.running && r.url) window.open(r.url, '_blank', 'noopener'); }}
@@ -341,6 +354,19 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
                   ? (r.url ? `${r.label} — open in a new tab` : `${r.label} — desktop app, no web UI`)
                   : t('sidebar.mediaStoppedHint', { card: r.label })}
               >
+                {idx > 0 ? (
+                  <span
+                    role="button"
+                    aria-label={t('sidebar.chatUp')}
+                    title={t('sidebar.chatUp')}
+                    onClick={(e) => { e.stopPropagation(); moveChatUp(r.key); }}
+                    className="shrink-0 rounded p-0.5 text-muted-foreground/70 hover:text-foreground hover:bg-accent/70"
+                  >
+                    <ArrowUp className="h-3 w-3" />
+                  </span>
+                ) : (
+                  <span className="shrink-0 w-[18px]" aria-hidden />
+                )}
                 <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium shrink-0 ${
                   r.llm ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
                         : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
@@ -354,7 +380,8 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
                   {r.ui && r.running && <ExternalLink className="h-3 w-3 opacity-60" />}
                 </span>
               </button>
-            ))}
+              );
+            })())}
           </div>
         </div>
       )}

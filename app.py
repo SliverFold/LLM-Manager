@@ -382,14 +382,25 @@ def save_services_config():
 # machine and browser that opens the dashboard.
 CHAT_ORDER_FILE = Path(__file__).parent / 'config' / 'chat_order.json'
 
+# The chat-list order covers BOTH service cards and the sidebar media
+# launcher rows (comfyui, radiance, paiton-<slug>, backend-<slug>) so any
+# row can be moved up. Media slugs from the live catalogs are stable, and
+# a slug that later disappears is simply ignored by the frontend — so
+# media keys are accepted by shape rather than checked against catalogs
+# (the backend doesn't own the paiton launcher list anyway).
+_CHAT_MEDIA_RE = re.compile(r'^(comfyui|radiance|paiton-[a-z0-9_.-]+|backend-[a-z0-9_.-]+)$', re.I)
+
+def _valid_chat_key(k) -> bool:
+    return isinstance(k, str) and (k in SERVICES or bool(_CHAT_MEDIA_RE.match(k)))
+
 def load_chat_order():
-    """Saved chat-button order: list of service keys (stale keys pruned)."""
+    """Saved chat-button order: list of service/media keys (stale keys pruned)."""
     try:
         if CHAT_ORDER_FILE.exists():
             with open(CHAT_ORDER_FILE, 'r', encoding='utf-8') as f:
                 data = json.load(f)
             if isinstance(data, list):
-                return [k for k in data if isinstance(k, str) and k in SERVICES]
+                return [k for k in data if _valid_chat_key(k)]
     except Exception as e:
         print(f"chat order load failed: {e}")
     return []
@@ -408,7 +419,7 @@ def set_chat_order():
     # mid-edit) are silently dropped.
     clean, seen = [], set()
     for k in order:
-        if isinstance(k, str) and k in SERVICES and k not in seen:
+        if _valid_chat_key(k) and k not in seen:
             seen.add(k)
             clean.append(k)
     try:
