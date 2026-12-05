@@ -56,17 +56,7 @@ const STEPS: { title: string; body: ReactNode }[] = [
 ];
 
 function ModelLinks() {
-  const links: [string, string][] = [
-    ['Hugging Face', 'https://huggingface.co'],
-    ['ModelScope', 'https://modelscope.cn'],
-    ['Civitai', 'https://civitai.com'],
-    ['Ollama Library', 'https://ollama.com/library'],
-    ['Kaggle Models', 'https://www.kaggle.com/models'],
-    ['GitHub', 'https://github.com'],
-    ['NVIDIA NGC Catalog', 'https://catalog.ngc.nvidia.com'],
-    ['LiblibAI', 'https://www.liblib.art'],
-    ['Tensor.Art', 'https://tensor.art'],
-  ];
+  const links = MODEL_SOURCES;
   return (
     <span className="text-foreground">
       {links.map(([name, url], i) => (
@@ -81,6 +71,8 @@ function ModelLinks() {
     </span>
   );
 }
+
+import { MODEL_SOURCES } from '@/components/dashboard/models-menu';
 
 const MODEL_ROUTES: { backend: string; note: string; file: string }[] = [
   {

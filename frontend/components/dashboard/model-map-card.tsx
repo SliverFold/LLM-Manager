@@ -111,7 +111,7 @@ function SysGroup({ title, rows, totalGb, open, onToggle, note, reveal }: {
         </span>
       </button>
       {open && (
-        <div className="pl-4 pb-0.5 space-y-0.5">
+        <div className="pl-4 pb-0.5 space-y-0.5 max-h-40 overflow-y-auto">
           {note && (
             <div className="text-[10px] text-muted-foreground">
               {note}
@@ -513,7 +513,7 @@ export function ModelMapCard() {
                   </span>
                 </div>
                 {expanded[g.key] && (
-                  <div className="px-2 pb-1.5 space-y-0.5">
+                  <div className="px-2 pb-1.5 space-y-0.5 max-h-40 overflow-y-auto">
                     {g.models.map((m) => (
                       <div
                         key={`${m.name}|${m.path || ''}`}
@@ -678,7 +678,7 @@ export function ModelMapCard() {
           )}
         </button>
         {expanded[SYS_KEY] && (
-          <div className="px-2 pb-1.5 space-y-0.5">
+          <div className="px-2 pb-1.5 space-y-0.5 max-h-44 overflow-y-auto">
           {!system ? (
             <div className="text-xs text-muted-foreground py-1.5 animate-pulse">
               · · ·

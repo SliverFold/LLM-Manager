@@ -13,12 +13,13 @@ import { AddServiceDialog } from '@/components/dashboard/add-service-dialog';
 import { LanguageToggle } from '@/components/dashboard/language-toggle';
 import { ThemeToggle } from '@/components/dashboard/theme-toggle';
 import { UpdaterButton } from '@/components/dashboard/updater-button';
+import { ModelsMenu } from '@/components/dashboard/models-menu';
 import { InstallerSection } from '@/components/dashboard/installer-section';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
 import { Toaster } from '@/components/ui/sonner';
 import { useState, useEffect, useRef } from 'react';
-import { Server, PowerOff, Plus, Brain } from 'lucide-react';
+import { Server, PowerOff, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
@@ -343,17 +344,7 @@ export default function DashboardPage() {
                 <ThemeToggle />
                 <LanguageToggle />
                 <UpdaterButton />
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => window.open('https://huggingface.co/models', '_blank', 'noopener')}
-                  title={t('page.huggingface')}
-                  className="h-7 gap-1 px-2 text-[11px]"
-                >
-                  <Brain className="h-3 w-3" />
-                  {/* Label collapses below xl (1280px) to keep the bar on one line. */}
-                  <span className="hidden xl:inline">{t('page.huggingface')}</span>
-                </Button>
+                <ModelsMenu />
                 <Button
                   size="sm"
                   variant="destructive"

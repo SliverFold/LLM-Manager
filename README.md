@@ -505,6 +505,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.370 (2026-12-05): **'Models' dropdown in the header** — the HuggingFace button became 'Models': it opens a dropdown with Hugging Face first and every source from the Getting Started popout below (ModelScope, Civitai, Ollama, Kaggle, GitHub, NGC, LiblibAI, Tensor.Art); each opens in a new tab. Also: every expanded section in the Model Map is now a short scrollable list (max ~10 rows) instead of spilling the card off screen.
 - 0.5.369 (2026-12-05): **Media Curation: frame sequences collapsed by default** — the frame-sequence list (14+ entries of frame dumps) starts folded under its own header showing the count; your open/closed choice is remembered (storage key version-bumped so every browser picks up the new default once).
 - 0.5.368 (2026-12-05): **Model Map: System data collapsible** — the Docker/venv/memory/chat block gets a chevron header like the other sections, collapsed by default; the item count + total stay visible on the header row and your open/closed choice is remembered.
 - 0.5.367 (2026-12-05): **Model Map: rogue models collapsed by default** — every section (locations, rogue, system groups) now starts collapsed; whatever you open stays open, remembered per browser and in the dashboard settings store.
