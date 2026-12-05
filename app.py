@@ -430,6 +430,61 @@ def set_chat_order():
         return jsonify({'success': False, 'message': str(e)}), 500
     return jsonify({'success': True, 'order': clean})
 
+# Dashboard card order (main window). The page shows two columns; each is a
+# flat list of card ids the user can shuffle with the ↑ handle on each card.
+# The service card is deliberately NOT orderable (it stays at the top).
+# Unknown ids are dropped, so a card removed later just vanishes from the file.
+CARD_ORDER_FILE = Path(__file__).parent / 'config' / 'card_order.json'
+CARD_ORDER_LEFT = ('comfy', 'backend', 'frontend', 'system', 'media')
+CARD_ORDER_RIGHT = ('totals', 'throughput', 'benchmark', 'livebench')
+
+
+def _clean_card_list(order, allowed):
+    if not isinstance(order, list):
+        return []
+    clean, seen = [], set()
+    for k in order:
+        if isinstance(k, str) and k in allowed and k not in seen:
+            seen.add(k)
+            clean.append(k)
+    return clean
+
+
+def load_card_order():
+    try:
+        if CARD_ORDER_FILE.exists():
+            with open(CARD_ORDER_FILE, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return {
+                    'left': _clean_card_list(data.get('left'), CARD_ORDER_LEFT),
+                    'right': _clean_card_list(data.get('right'), CARD_ORDER_RIGHT),
+                }
+    except Exception as e:
+        print(f"card order load failed: {e}")
+    return {'left': [], 'right': []}
+
+
+@app.route('/api/card-order')
+def get_card_order():
+    return jsonify({'order': load_card_order()})
+
+
+@app.route('/api/card-order', methods=['POST'])
+def set_card_order():
+    data = request.get_json(silent=True) or {}
+    clean = {
+        'left': _clean_card_list(data.get('left'), CARD_ORDER_LEFT),
+        'right': _clean_card_list(data.get('right'), CARD_ORDER_RIGHT),
+    }
+    try:
+        CARD_ORDER_FILE.parent.mkdir(parents=True, exist_ok=True)
+        with open(CARD_ORDER_FILE, 'w', encoding='utf-8') as f:
+            json.dump(clean, f, indent=4, ensure_ascii=False)
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
+    return jsonify({'success': True, 'order': clean})
+
 _LIVE_CTX_CACHE = {}  # key -> (context, ts): the engine probe is a bit costly
 
 

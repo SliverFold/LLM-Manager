@@ -7,7 +7,7 @@ import { ThroughputChart } from '@/components/dashboard/throughput-chart';
 import { TotalsCard } from '@/components/dashboard/totals-card';
 import { BenchmarkScoresCard } from '@/components/dashboard/benchmark-scores-card';
 import { LiveBenchCard } from '@/components/dashboard/livebench-card';
-import { ComfyUIStats } from '@/components/dashboard/comfyui-stats';
+import { Orderable } from '@/components/dashboard/orderable';
 import { LogsViewer } from '@/components/dashboard/logs-viewer';
 import { AddServiceDialog } from '@/components/dashboard/add-service-dialog';
 import { LanguageToggle } from '@/components/dashboard/language-toggle';
@@ -53,6 +53,43 @@ export default function DashboardPage() {
   const { data: gpus, isLoading: gpusLoading, error: gpusError } = useGPU(pollSeconds * 1000);
   const { data: systemInfo, isLoading: systemLoading, error: systemError } = useSystemInfo(pollSeconds * 1000);
   const { t } = useLang();
+
+  // Main-window card order (config/card_order.json via /api/card-order).
+  // The service card is intentionally absent — it never moves.
+  const CARD_LEFT_DEFAULT = ['comfy', 'backend', 'frontend', 'system', 'media'];
+  const CARD_RIGHT_DEFAULT = ['totals', 'throughput', 'benchmark', 'livebench'];
+  const mergeOrder = (saved: string[] | undefined, dflt: string[]) => {
+    const s = Array.isArray(saved) ? saved.filter((id) => dflt.includes(id)) : [];
+    return [...s, ...dflt.filter((id) => !s.includes(id))];
+  };
+  const [cardOrder, setCardOrder] = useState<{ left: string[]; right: string[] }>({
+    left: CARD_LEFT_DEFAULT,
+    right: CARD_RIGHT_DEFAULT,
+  });
+  useEffect(() => {
+    fetch(getApiUrl('/api/card-order'))
+      .then((r) => r.json())
+      .then((d) => setCardOrder({
+        left: mergeOrder(d?.order?.left, CARD_LEFT_DEFAULT),
+        right: mergeOrder(d?.order?.right, CARD_RIGHT_DEFAULT),
+      }))
+      .catch(() => {});
+  }, []);
+  const moveUpCard = (which: 'left' | 'right', id: string) => {
+    setCardOrder((prev) => {
+      const list = [...prev[which]];
+      const i = list.indexOf(id);
+      if (i <= 0) return prev;
+      [list[i - 1], list[i]] = [list[i], list[i - 1]];
+      const next = { ...prev, [which]: list };
+      fetch(getApiUrl('/api/card-order'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(next),
+      }).catch(() => {});
+      return next;
+    });
+  };
 
   const [logsState, setLogsState] = useState<{
     logUrl: string | null;
@@ -277,25 +314,51 @@ export default function DashboardPage() {
                         onServiceChange={setSelectedKey}
                       />
                     ) : null}
-                    <ComfyUIStats onViewLogs={handleViewComfyuiLogs} />
-                    <InstallerSection activeServiceKey={effectiveKey} />
+                    {/* ComfyUI/media-gen card now lives INSIDE InstallerSection's
+                        orderable sequence — the service card stays pinned above. */}
+                    <InstallerSection
+                      activeServiceKey={effectiveKey}
+                      orderLeft={cardOrder.left}
+                      onMoveUpCard={(id) => moveUpCard('left', id)}
+                      onViewComfyuiLogs={handleViewComfyuiLogs}
+                    />
                   </div>
                   <div className="flex flex-col gap-3">
-                    {services && selectedService ? (
-                      <>
-                    <TotalsCard />
-                      <ThroughputChart
-                        serviceKey={effectiveKey}
-                        isRunning={selectedService.status === 'running'}
-                      />
-                      <BenchmarkScoresCard activeServiceKey={effectiveKey} />
-                      </>
-                    ) : (
+                    {services && selectedService ? null : (
                       <div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">
                         {t('page.noServices')}
                       </div>
                     )}
-                    <LiveBenchCard />
+                    {/* Right-column cards in saved order; ↑ swaps with the card
+                        above. Totals/Throughput/Benchmarks only render with a
+                        service selected, so the handle only appears once a
+                        visible card actually exists above. */}
+                    {(() => {
+                      let shown = 0;
+                      return cardOrder.right.map((id) => {
+                        const hasSvc = !!services && !!selectedService;
+                        let node: React.ReactNode = null;
+                        if (id === 'totals' && hasSvc) node = <TotalsCard />;
+                        else if (id === 'throughput' && hasSvc) node = (
+                          <ThroughputChart
+                            serviceKey={effectiveKey}
+                            isRunning={selectedService!.status === 'running'}
+                          />
+                        );
+                        else if (id === 'benchmark' && hasSvc) node = (
+                          <BenchmarkScoresCard activeServiceKey={effectiveKey} />
+                        );
+                        else if (id === 'livebench') node = <LiveBenchCard />;
+                        if (!node) return null;
+                        const canUp = shown > 0;
+                        shown += 1;
+                        return (
+                          <Orderable key={id} id={id} canMoveUp={canUp} onMoveUp={(cid) => moveUpCard('right', cid)}>
+                            {node}
+                          </Orderable>
+                        );
+                      });
+                    })()}
                   </div>
                 </div>
               </>

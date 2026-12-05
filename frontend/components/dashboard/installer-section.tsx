@@ -6,6 +6,8 @@ import { CollapsibleCard } from '@/components/dashboard/collapsible-card';
 import { HoverNote } from '@/components/dashboard/hover-note';
 import { ModelMapCard } from '@/components/dashboard/model-map-card';
 import { MediaCurationCard } from '@/components/dashboard/media-curation-card';
+import { Orderable } from '@/components/dashboard/orderable';
+import { ComfyUIStats } from '@/components/dashboard/comfyui-stats';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -605,7 +607,12 @@ const MEDIA_SLUGS = ['invokeai', 'wangp', 'fugue', 'localai', 'acestep', 'diffrh
 const FRONTEND_KEYS = new Set(['hermes', 'openviking', 'vcc', 'guidellm', 'intel', 'opencode', 'openclaw', 'openhands']);
 const SYSTEM_KEYS = new Set(['hermesProfiles', 'modelmap', 'qwen', 'codex', 'aider']);
 
-export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?: string }) {
+export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMoveUpCard = () => {}, onViewComfyuiLogs = () => {} }: {
+  activeServiceKey?: string;
+  orderLeft?: string[];
+  onMoveUpCard?: (id: string) => void;
+  onViewComfyuiLogs?: (engine: string, slug?: string) => void;
+}) {
   const { t } = useLang();
   const [status, setStatus] = useState<InstallerStatus | null>(null);
   const [venv, setVenv] = useState('~/vllm-venv');
@@ -4226,15 +4233,11 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
     ...(version ? { meta: version } : {}),
   });
 
-  return (
-    <section>
-      {/* ── Installer groups (Backend / Frontend / System — model-picker-style
-          search dropdowns). Selecting an option expands THAT group's header with
-          the installer card attached below it (full card, one unit, no gap); a
-          card's title row closes it. The ComfyUI Start card above is the
-          width/alignment anchor. ── */}
-      <div className="flex flex-col gap-3">
-        {/* Backend installer picker */}
+  // Orderable left-column units: the page owns the saved order; the picker
+  // card IS the unit (its expanded installer rides inside it via loadedCard)
+  // so shuffling pickers keeps the expanded state attached to its card.
+  const LEFT_IDS = ['comfy', 'backend', 'frontend', 'system', 'media'];
+  const backendPickerCard = (
         <div className="rounded-xl border bg-card shadow-sm">
           <div className="flex items-center gap-3 px-4 py-3">
           <button
@@ -4285,8 +4288,8 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             <div className="pb-4">{loadedCard(BACKEND_KEYS)}</div>
           )}
         </div>
-
-        {/* Frontend installer picker */}
+  );
+  const frontendPickerCard = (
         <div className="rounded-xl border bg-card shadow-sm">
           <div className="flex items-center gap-3 px-4 py-3">
           <button
@@ -4321,8 +4324,8 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             <div className="pb-4">{loadedCard(FRONTEND_KEYS)}</div>
           )}
         </div>
-
-        {/* System installer picker */}
+  );
+  const systemPickerCard = (
         <div className="rounded-xl border bg-card shadow-sm">
           <div className="flex items-center gap-3 px-4 py-3">
           <button
@@ -4354,10 +4357,33 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             <div className="pb-4">{loadedCard(SYSTEM_KEYS)}</div>
           )}
         </div>
+  );
+  const leftCard = (id: string) =>
+    id === 'comfy' ? <ComfyUIStats onViewLogs={onViewComfyuiLogs} />
+    : id === 'backend' ? backendPickerCard
+    : id === 'frontend' ? frontendPickerCard
+    : id === 'system' ? systemPickerCard
+    : id === 'media' ? <MediaCurationCard />
+    : null;
+  const leftSeq = (() => {
+    const saved = (orderLeft || []).filter((id) => LEFT_IDS.includes(id));
+    return [...saved, ...LEFT_IDS.filter((id) => !saved.includes(id))];
+  })();
 
-        {/* Media Curation — same width as the collapsed group rows, glued
-            underneath System Information; collapses on its own. */}
-        <MediaCurationCard />
+  return (
+    <section>
+      {/* ── Installer groups (Backend / Frontend / System — model-picker-style
+          search dropdowns). Selecting an option expands THAT group's header with
+          the installer card attached below it (full card, one unit, no gap); a
+          card's title row closes it. The ComfyUI Start card above is the
+          width/alignment anchor. ── */}
+      <div className="flex flex-col gap-3">
+        {/* Cards render in the page-saved order, each with the ↑ handle */}
+        {leftSeq.map((id, idx) => (
+          <Orderable key={id} id={id} canMoveUp={idx > 0} onMoveUp={onMoveUpCard}>
+            {leftCard(id)}
+          </Orderable>
+        ))}
 
       </div>
 
