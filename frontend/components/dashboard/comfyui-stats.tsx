@@ -633,36 +633,30 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
             )}
           </div>
         </CardTitle>
-        {/* Hardware support chips right under the engine selector: show what
-            each engine can run on, lit up for the vendor this install
-            actually uses. Below them, one line on what the backend does and
-            what happens once it's loaded. */}
-        {gpuInfo && (
-          <div className="pt-1">
-            <VendorChips gpus={gpuInfo.gpus} active={gpuInfo.active} />
-          </div>
-        )}
-        {/* What this app can create — Photo/Video/Audio chips under the
-            hardware badges, lit where the engine actually does it. */}
-        <div className="pt-1.5 flex items-center gap-1.5 flex-wrap">
-          {(['image', 'video', 'audio'] as const).map((k) => {
-            const c = MEDIA_CHIP[k];
-            const yes = !!caps[k];
-            return (
-              <span
-                key={k}
-                className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${yes ? c.on : c.off}`}
-              >
-                {t(KIND_TAG[k])} {yes ? '✓' : '✗'}
-              </span>
-            );
-          })}
-        </div>
-        {/* Reading order under the badges: pick the hardware, then the
-            one-line 'an LLM can drive all of this' hint, then what the
-            engine does, then (in the body) its model picker. No
+        {/* One row under the header buttons: hardware support chips on the
+            LEFT (lit for the vendor this install uses), what this app can
+            create (Photo/Video/Audio) on the RIGHT. Below them: pick the
+            hardware, the 'an LLM can drive all of this' hint, then what
+            the engine does, then (in the body) its model picker. No
             not-running / install / start-to-see-stats chatter — the
             Stopped badge and Start button already say it. */}
+        <div className="pt-1 flex items-center justify-between gap-x-3 gap-y-1.5 flex-wrap">
+          {gpuInfo && <VendorChips gpus={gpuInfo.gpus} active={gpuInfo.active} />}
+          <div className="flex items-center gap-1.5 flex-wrap ml-auto">
+            {(['image', 'video', 'audio'] as const).map((k) => {
+              const c = MEDIA_CHIP[k];
+              const yes = !!caps[k];
+              return (
+                <span
+                  key={k}
+                  className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${yes ? c.on : c.off}`}
+                >
+                  {t(KIND_TAG[k])} {yes ? '✓' : '✗'}
+                </span>
+              );
+            })}
+          </div>
+        </div>
         {!running && backendFor(engine)?.startable !== false && backendFor(engine)?.installed !== false && gpus.length > 0 && (
           <div className="pt-2">
             <select
@@ -696,7 +690,7 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
       <CardContent>
         {engine === 'comfyui' && !status.running && (
           <div className="text-xs">
-            <MediaCounters s={status} dim port={status.port} />
+            <MediaCounters s={status} dim port={status.port ?? media?.comfyui?.port ?? 8188} />
           </div>
         )}
         {engine === 'comfyui' && status.running && (
@@ -715,7 +709,7 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
               accent={smoothGenS != null}
             />
             <div className="col-span-2 border-t border-border/40 pt-1.5">
-              <MediaCounters s={status} port={status.port} />
+              <MediaCounters s={status} port={status.port ?? media?.comfyui?.port ?? 8188} />
             </div>
           </div>
         )}
