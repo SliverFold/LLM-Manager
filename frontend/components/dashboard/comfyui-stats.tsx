@@ -552,27 +552,6 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
                 {t('cu.openUi')}
               </Button>
             )}
-            {/* Inline hardware picker (stopped only): the card this engine
-                starts on. Single GPU everywhere; Radiance also offers the
-                both-cards tensor-parallel combo. Start pins
-                HIP/CUDA_VISIBLE_DEVICES to the pick — AppImages included. */}
-            {!running && backendFor(engine)?.startable !== false && backendFor(engine)?.installed !== false && gpus.length > 0 && (
-              <select
-                value={hwValue}
-                onChange={(e) => pickHw(e.target.value)}
-                title={t('cu.hwSelectTitle')}
-                className="h-7 max-w-[190px] rounded-md border border-border bg-background px-2 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
-              >
-                {gpus.map((g) => (
-                  <option key={g.index} value={String(g.index)}>
-                    GPU {g.index} — {shortHwName(g.name)} · {t('cu.hwFree', { n: ((g.memory_total - g.memory_used) / 1024).toFixed(0) })}
-                  </option>
-                ))}
-                {multiCapable && gpus.length > 1 && (
-                  <option value="multi">{t('cu.hwMulti', { n: gpus.length })}</option>
-                )}
-              </select>
-            )}
             {!running && backendFor(engine)?.startable !== false && backendFor(engine)?.installed !== false && (
               <Button
                 size="sm"
@@ -614,25 +593,38 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
             <VendorChips gpus={gpuInfo.gpus} active={gpuInfo.active} />
           </div>
         )}
-        {desc && (
-          <p className="text-xs text-muted-foreground leading-snug pt-1">{desc}</p>
+        {/* Reading order under the badges: pick the hardware, then the
+            one-line 'an LLM can drive all of this' hint, then what the
+            engine does, then (in the body) its model picker. No
+            not-running / install / start-to-see-stats chatter — the
+            Stopped badge and Start button already say it. */}
+        {!running && backendFor(engine)?.startable !== false && backendFor(engine)?.installed !== false && gpus.length > 0 && (
+          <div className="pt-2">
+            <select
+              value={hwValue}
+              onChange={(e) => pickHw(e.target.value)}
+              title={t('cu.hwSelectTitle')}
+              className="w-full h-8 max-w-xs rounded-md border border-border bg-background px-2 text-xs focus:outline-none focus:ring-1 focus:ring-ring"
+            >
+              {gpus.map((g) => (
+                <option key={g.index} value={String(g.index)}>
+                  GPU {g.index} — {shortHwName(g.name)} · {t('cu.hwFree', { n: ((g.memory_total - g.memory_used) / 1024).toFixed(0) })}
+                </option>
+              ))}
+              {multiCapable && gpus.length > 1 && (
+                <option value="multi">{t('cu.hwMulti', { n: gpus.length })}</option>
+              )}
+            </select>
+          </div>
         )}
         {/* These engines are all driveable over the manager's API — an LLM
             with the manager open can start, run and watch them unattended. */}
-        <p className="text-xs text-muted-foreground/80 italic pt-1 flex items-center gap-1.5">
+        <p className="text-xs text-muted-foreground/80 italic pt-2 flex items-center gap-1.5">
           <Zap className="h-3 w-3 shrink-0 text-primary/70" />
           {t('cu.llmHint')}
         </p>
-        {/* The stopped hint moves up into the header, right under the title and
-            its buttons, where the eye already is — it used to sit in the card
-            body, below the padding, so the card looked empty above it. */}
-        {!running && (
-          <p className="text-xs text-muted-foreground">
-            {engine === 'comfyui' ? t('cu.notRunning')
-              : engine === 'radiance' ? t('cu.notRunningRadiance')
-              : engine === 'paiton' ? t('cu.notRunningPaiton')
-              : t('cu.notRunningBackend', { name: engineLabel(engine) })}
-          </p>
+        {desc && (
+          <p className="text-xs text-muted-foreground leading-snug pt-1.5">{desc}</p>
         )}
       </CardHeader>
 
@@ -743,9 +735,6 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
           if (!b) return null;
           return (
             <div className="text-xs space-y-2">
-              {!b.installed && (
-                <p className="text-muted-foreground">{t('cu.backendNotInstalled', { engine: b.name })}</p>
-              )}
               <div className="flex items-center gap-2">
                 <KindTag kind={b.kind} />
                 {b.installed && (
