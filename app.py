@@ -3317,6 +3317,60 @@ def _stop_harness(service_key):
             pass
 
 
+OPENCLAW_PROVIDER_ID = 'llm-manager'
+
+
+def _openclaw_point_at(service_key, service):
+    """Point the OpenClaw agent at this service card's OpenAI endpoint.
+    Writes models.providers['llm-manager'] + agents.defaults.model.primary
+    into ~/.openclaw/openclaw.json; restarts the gateway only when the
+    values actually change (loopback provider = auth 'none')."""
+    cfg_path = Path.home() / '.openclaw' / 'openclaw.json'
+    if not cfg_path.exists():
+        return
+    model_id = _service_model_id(service_key, service)
+    if not model_id:
+        return
+    api_port = service.get('default_params', {}).get('port') or service.get('port') or 8000
+    shim_port = (service.get('metrics_shim_port') or service.get('shim_port')
+                 or (int(api_port) + 1000))
+    if _shim_enabled_for(service) and _port_listening(shim_port):
+        api_port = shim_port
+    want_provider = {
+        'baseUrl': f'http://127.0.0.1:{api_port}/v1',
+        'api': 'openai-completions',
+        # Loopback providers with no card key = auth 'none' semantics; cards
+        # WITH a key (Strata engines enforce one) keep the card's own key.
+        'apiKey': service.get('api_key') or 'llm-manager-local',
+        'timeoutSeconds': 600,
+        'models': [{'id': model_id, 'name': model_id,
+                    'input': ['text'],
+                    'cost': {'input': 0, 'output': 0, 'cacheRead': 0, 'cacheWrite': 0},
+                    'contextWindow': 32768, 'maxTokens': 8192}],
+    }
+    want_primary = f'{OPENCLAW_PROVIDER_ID}/{model_id}'
+    try:
+        cfg = json.loads(cfg_path.read_text() or '{}')
+    except Exception:
+        return
+    provs = cfg.setdefault('models', {}).setdefault('providers', {})
+    cfg['models'].setdefault('mode', 'merge')
+    agents = cfg.setdefault('agents', {}).setdefault('defaults', {})
+    changed = (provs.get(OPENCLAW_PROVIDER_ID) != want_provider
+               or (agents.get('model') or {}).get('primary') != want_primary)
+    if not changed:
+        return
+    provs[OPENCLAW_PROVIDER_ID] = want_provider
+    agents['model'] = {'primary': want_primary}
+    cfg_path.write_text(json.dumps(cfg, indent=2))
+    subprocess.run(['systemctl', '--user', 'restart', 'openclaw-gateway'],
+                   capture_output=True, timeout=30)
+    for _ in range(20):
+        if _port_listening(18789):
+            return
+        time.sleep(0.5)
+
+
 def _start_harness(kind, service_key, service):
     """Ensure the harness web UI answers and return its URL. Raises with a
     user-readable message when the harness is missing or won't come up."""
@@ -3326,6 +3380,7 @@ def _start_harness(kind, service_key, service):
     if kind == 'openclaw':
         # openclaw installs its own systemd user service; the Control UI is
         # served by the Gateway itself on :18789.
+        _openclaw_point_at(service_key, service)
         r = subprocess.run(['systemctl', '--user', 'is-active', 'openclaw-gateway'],
                            capture_output=True, text=True, timeout=10)
         if (r.stdout or '').strip() != 'active':
