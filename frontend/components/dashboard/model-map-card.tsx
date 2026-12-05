@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle, CheckCircle2, ChevronDown, FolderSearch, RefreshCw, ScanSearch, Trash2,
+  AlertTriangle, CheckCircle2, ChevronDown, FolderOpen, FolderSearch, RefreshCw, ScanSearch, Trash2,
 } from 'lucide-react';
 import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
@@ -83,19 +83,21 @@ interface SysRow {
   name: string;
   size_gb: number;
   sub?: string;
+  path?: string;
 }
 
 // One labelled sub-group inside the System data section — indented under
 // the section header, collapsible (defaults CLOSED, like the map locations).
-function SysGroup({ title, rows, totalGb, open, onToggle, note }: {
+function SysGroup({ title, rows, totalGb, open, onToggle, note, reveal }: {
   title: string; rows: SysRow[]; totalGb: number; open: boolean;
-  onToggle: () => void; note?: string;
+  onToggle: () => void; note?: string; reveal: (p?: string | null) => void;
 }) {
+  const { t } = useLang();
   return (
     <div className="pl-2.5">
       <button
         onClick={onToggle}
-        className="w-full flex items-center gap-1.5 text-xs py-1 rounded hover:bg-muted/40 transition-colors"
+        className="w-full flex items-center gap-1.5 text-xs py-0.5 rounded hover:bg-muted/40 transition-colors"
       >
         <ChevronDown
           size={11}
@@ -109,7 +111,7 @@ function SysGroup({ title, rows, totalGb, open, onToggle, note }: {
         </span>
       </button>
       {open && (
-        <div className="pl-4 pb-1 space-y-0.5">
+        <div className="pl-4 pb-0.5 space-y-0.5">
           {note && (
             <div className="text-[10px] text-muted-foreground">
               {note}
@@ -117,9 +119,20 @@ function SysGroup({ title, rows, totalGb, open, onToggle, note }: {
           )}
           {rows.map((r, i) => (
             <div key={i} className="flex items-center gap-2 text-xs py-0.5">
-              <span className="flex-1 truncate" title={r.name}>
-                {r.name}
-              </span>
+              {r.path ? (
+                <button
+                  type="button"
+                  title={`${r.path} — ${t('map.reveal')}`}
+                  onClick={() => reveal(r.path)}
+                  className="flex-1 truncate text-left text-muted-foreground/80 hover:text-foreground hover:underline transition-colors"
+                >
+                  {r.name}
+                </button>
+              ) : (
+                <span className="flex-1 truncate" title={r.name}>
+                  {r.name}
+                </span>
+              )}
               {r.sub && (
                 <span className="text-[10px] text-muted-foreground shrink-0 max-w-[45%] truncate">
                   {r.sub}
@@ -206,6 +219,17 @@ export function ModelMapCard() {
     } catch {
       /* backend restarting */
     }
+  }, []);
+
+  // Open a path's containing folder in the desktop file manager (the
+  // backend opens the parent for files). Loopback-only endpoint.
+  const reveal = useCallback((p?: string | null) => {
+    if (!p) return;
+    fetch(getApiUrl('/api/models/map/reveal'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: p }),
+    }).catch(() => { /* backend restarting */ });
   }, []);
 
   // Model scan locations: auto-discovered drive mounts (+ their scan toggle)
@@ -448,64 +472,54 @@ export function ModelMapCard() {
         <div className="text-xs text-muted-foreground py-2">{t('map.noModels')}</div>
       ) : (
         <>
-          {/* Size chart — one bar per location */}
-          <div className="space-y-1.5">
-            {groups.map((g) => (
-              <div key={g.key} className="flex items-center gap-2 text-xs">
-                <span
-                  className="w-56 shrink-0 truncate text-muted-foreground"
-                  title={g.label}
-                >
-                  {g.label}
-                </span>
-                <div className="flex-1 h-2 bg-muted rounded overflow-hidden">
-                  <div
-                    className="h-full bg-primary/60 rounded"
-                    style={{ width: `${Math.max((g.totalGb / maxGb) * 100, 1.5)}%` }}
-                  />
-                </div>
-                <span className="w-28 shrink-0 text-right tabular-nums">
-                  {g.models.length}
-                  <span className="text-muted-foreground">
-                    {' · '}{g.totalGb.toFixed(1)} GB
-                  </span>
-                </span>
-              </div>
-            ))}
-          </div>
-
-          {/* Per-location model lists */}
-          <div className="space-y-1">
+          {/* Per-location model lists — header row carries the size bar */}
+          <div className="space-y-0.5">
             {groups.map((g) => (
               <div key={g.key} className="rounded-md border border-border/60">
-                <button
+                <div
                   onClick={() => toggleSection(g.key)}
-                  className="w-full flex items-center gap-2 px-2.5 py-1.5 text-xs hover:bg-muted/50 transition-colors"
+                  className="flex items-center gap-2 px-2 py-1 text-xs hover:bg-muted/50 transition-colors cursor-pointer"
                 >
                   <ChevronDown
                     size={12}
-                    className={`text-muted-foreground transition-transform ${
+                    className={`text-muted-foreground shrink-0 transition-transform ${
                       expanded[g.key] ? '' : '-rotate-90'
                     }`}
                   />
-                  <span className="truncate flex-1 text-left" title={g.label}>
+                  <span className="truncate min-w-0 text-left" title={g.label}>
                     {g.label}
                   </span>
-                  <span className="text-muted-foreground shrink-0">
+                  <span className="w-14 shrink-0 h-1.5 rounded-full bg-muted overflow-hidden">
+                    <span
+                      className="block h-full bg-primary/60 rounded-full"
+                      style={{ width: `${Math.max((g.totalGb / maxGb) * 100, 4)}%` }}
+                    />
+                  </span>
+                  <span className="flex-1" />
+                  {g.key !== 'store' && (
+                    <button
+                      type="button"
+                      title={t('map.reveal')}
+                      onClick={(e) => { e.stopPropagation(); reveal(g.key); }}
+                      className="p-0.5 rounded text-muted-foreground/50 hover:text-foreground transition-colors shrink-0"
+                    >
+                      <FolderOpen size={12} />
+                    </button>
+                  )}
+                  <span className="text-muted-foreground shrink-0 tabular-nums">
                     {t('map.modelsN', { n: g.models.length })}
                     {' · '}{g.totalGb.toFixed(1)} GB
                   </span>
-                </button>
+                </div>
                 {expanded[g.key] && (
-                  <div className="px-2.5 pb-2 space-y-0.5">
+                  <div className="px-2 pb-1.5 space-y-0.5">
                     {g.models.map((m) => (
                       <div
                         key={`${m.name}|${m.path || ''}`}
-                        className="py-0.5"
+                        className="flex items-center gap-2 text-xs py-0.5"
                       >
-                        <div className="flex items-center gap-2 text-xs">
                           <span
-                            className="flex-1 truncate"
+                            className="max-w-[38%] shrink-0 truncate"
                             title={m.name}
                           >
                             {m.name}
@@ -520,8 +534,18 @@ export function ModelMapCard() {
                               {t('map.usedBy', { name: m.from_service })}
                             </span>
                           )}
+                          {m.path && (
+                            <button
+                              type="button"
+                              title={`${m.path} — ${t('map.reveal')}`}
+                              onClick={() => reveal(m.path)}
+                              className="flex-1 min-w-0 truncate text-left text-[10px] text-muted-foreground/70 hover:text-foreground hover:underline transition-colors"
+                            >
+                              {relPath(m.path, g.label)}
+                            </button>
+                          ) || <span className="flex-1" />}
                           {m.format && (
-                            <span className="text-[10px] text-muted-foreground w-20 text-right shrink-0 uppercase">
+                            <span title={m.format} className="text-[10px] text-muted-foreground w-14 text-right shrink-0 uppercase truncate">
                               {m.format}
                             </span>
                           )}
@@ -540,15 +564,6 @@ export function ModelMapCard() {
                               <Trash2 size={12} />
                             </button>
                           )}
-                        </div>
-                        {m.path && (
-                          <div
-                            className="pl-0.5 text-[10px] leading-tight text-muted-foreground/70 truncate"
-                            title={m.path}
-                          >
-                            {relPath(m.path, g.label)}
-                          </div>
-                        )}
                       </div>
                     ))}
                   </div>
@@ -571,7 +586,7 @@ export function ModelMapCard() {
           <button
             type="button"
             onClick={() => toggleSection(ROGUE_KEY)}
-            className="w-full flex items-center gap-2 px-2.5 py-1.5 text-xs hover:bg-amber-500/5 transition-colors"
+            className="w-full flex items-center gap-2 px-2 py-1 text-xs hover:bg-amber-500/5 transition-colors"
           >
             <ChevronDown
               size={12}
@@ -591,15 +606,20 @@ export function ModelMapCard() {
             </span>
           </button>
           {rogueOpen && (
-            <div className="px-2.5 pb-2 space-y-0.5 max-h-40 overflow-y-auto">
+            <div className="px-2 pb-1.5 space-y-0.5 max-h-36 overflow-y-auto">
               {[...rogue]
                 .sort((a, b) => b.size_gb - a.size_gb)
                 .map((f) => (
                   <div key={f.path} className="flex items-center gap-2 text-xs py-0.5">
-                    <span className="flex-1 truncate text-muted-foreground" title={f.path}>
+                    <button
+                      type="button"
+                      title={`${f.path} — ${t('map.reveal')}`}
+                      onClick={() => reveal(f.path)}
+                      className="flex-1 min-w-0 truncate text-left text-muted-foreground/80 hover:text-foreground hover:underline transition-colors"
+                    >
                       {f.path}
-                    </span>
-                    <span className="text-[10px] text-muted-foreground w-20 text-right shrink-0 uppercase">
+                    </button>
+                    <span title={f.format} className="text-[10px] text-muted-foreground w-14 text-right shrink-0 uppercase truncate">
                       {f.format}
                     </span>
                     <span className="w-16 text-right tabular-nums shrink-0">
@@ -630,7 +650,7 @@ export function ModelMapCard() {
 
       {/* System data: Docker, venvs, agent memory, chat files */}
       <div className="rounded-md border border-border/60">
-        <div className="w-full flex items-center gap-2 px-2.5 py-1.5 text-xs">
+        <div className="w-full flex items-center gap-2 px-2 py-1 text-xs">
           <span className="truncate flex-1 text-left">
             {t('map.sysTitle')}
           </span>
@@ -645,7 +665,7 @@ export function ModelMapCard() {
             </span>
           )}
         </div>
-        <div className="px-2.5 pb-2 space-y-1">
+        <div className="px-2 pb-1.5 space-y-0.5">
           {!system ? (
             <div className="text-xs text-muted-foreground py-1.5 animate-pulse">
               · · ·
@@ -653,6 +673,7 @@ export function ModelMapCard() {
           ) : (
               <>
                 <SysGroup
+                  reveal={reveal}
                   title={t('map.dockerImages')}
                   rows={system.docker.images}
                   totalGb={system.docker.images_total_gb}
@@ -660,6 +681,7 @@ export function ModelMapCard() {
                   onToggle={() => toggleSysGroup('images')}
                 />
                 <SysGroup
+                  reveal={reveal}
                   title={t('map.dockerContainers')}
                   rows={system.docker.containers.map((c) => ({ name: c.name, size_gb: c.size_gb, sub: c.status }))}
                   totalGb={system.docker.containers_total_gb}
@@ -667,6 +689,7 @@ export function ModelMapCard() {
                   onToggle={() => toggleSysGroup('containers')}
                 />
                 <SysGroup
+                  reveal={reveal}
                   title={t('map.dockerVolumes')}
                   rows={system.docker.volumes}
                   totalGb={system.docker.volumes_total_gb}
@@ -674,8 +697,9 @@ export function ModelMapCard() {
                   onToggle={() => toggleSysGroup('volumes')}
                 />
                 <SysGroup
+                  reveal={reveal}
                   title={t('map.venvs')}
-                  rows={system.venvs.map((v) => ({ name: v.path.replace(/^\/home\/[^/]+/, '~'), size_gb: v.size_gb }))}
+                  rows={system.venvs.map((v) => ({ name: v.path.replace(/^\/home\/[^/]+/, '~'), size_gb: v.size_gb, path: v.path }))}
                   totalGb={system.venvs.reduce((s, v) => s + v.size_gb, 0)}
                   open={!!sysGroups.venvs}
                   onToggle={() => toggleSysGroup('venvs')}
@@ -686,9 +710,10 @@ export function ModelMapCard() {
                   const dataGb = ov.workspace_gb + ov.models_gb;
                   return (
                     <SysGroup
+                  reveal={reveal}
                       title={t('map.openviking')}
                       rows={[
-                        { name: t('map.ovData'), size_gb: dataGb },
+                        { name: t('map.ovData'), size_gb: dataGb, path: ov.path },
                         { name: t('map.ovVenv'), size_gb: Math.max(ov.size_gb - dataGb, 0) },
                       ]}
                       totalGb={ov.size_gb}
@@ -699,6 +724,7 @@ export function ModelMapCard() {
                   );
                 })()}
                 <SysGroup
+                  reveal={reveal}
                   title={t('map.chats')}
                   rows={system.chats.map((c) => ({ name: c.name, size_gb: c.size_gb, sub: t('map.filesN', { n: c.files }) }))}
                   totalGb={system.chats.reduce((s, c) => s + c.size_gb, 0)}
@@ -715,7 +741,7 @@ export function ModelMapCard() {
           walked by the model scans; downloads can target them too. */}
       {roots && (roots.drives.length > 0 || roots.model_map_dirs.length > 0) && (
         <div className="rounded-md border border-border/60">
-          <div className="w-full flex items-center gap-2 px-2.5 py-1.5 text-xs">
+          <div className="w-full flex items-center gap-2 px-2 py-1 text-xs">
             <span className="truncate flex-1 text-left">{t('map.rootsTitle')}</span>
             <label className="flex items-center gap-1.5 text-muted-foreground cursor-pointer shrink-0">
               <input
@@ -727,7 +753,7 @@ export function ModelMapCard() {
               {t('map.rootsAuto')}
             </label>
           </div>
-          <div className="px-2.5 pb-2 space-y-0.5">
+          <div className="px-2 pb-1.5 space-y-0.5">
             {roots.drives.map((d) => (
               <label key={d.path} className="flex items-center gap-2 text-xs py-0.5 cursor-pointer">
                 <input

@@ -342,6 +342,24 @@ def reveal_folder(path):
     rp = under_root(path)
     if rp is None:
         return False, 'not a gallery path'
+    return _reveal_path(rp)
+
+
+def reveal_any(path):
+    """Open an arbitrary existing path in the desktop file manager (the
+    Model Map reveals model dirs, venvs, rogue files across any scanned
+    drive). Backend is loopback-only; the only effect is opening the
+    containing folder of something that exists on disk."""
+    try:
+        rp = os.path.realpath(os.path.expanduser(path))
+    except (OSError, ValueError):
+        return False, 'bad path'
+    if not os.path.exists(rp):
+        return False, 'path does not exist'
+    return _reveal_path(rp)
+
+
+def _reveal_path(rp):
     folder = rp if os.path.isdir(rp) else os.path.dirname(rp)
     env = dict(os.environ)
     if not env.get('DISPLAY') and not env.get('WAYLAND_DISPLAY'):

@@ -7127,6 +7127,16 @@ def models_map_system():
     return jsonify(_map_system_data(force))
 
 
+@app.route('/api/models/map/reveal', methods=['POST'])
+def models_map_reveal():
+    """Open a Model Map path (model dir/file, venv, rogue file) in the
+    desktop file manager — any existing path, not just gallery roots."""
+    body = request.get_json(silent=True) or {}
+    import media_gallery as mg
+    ok, msg = mg.reveal_any(body.get('path') or '')
+    return jsonify({'success': ok, 'via': msg} if ok else {'success': False, 'error': msg})
+
+
 @app.route('/api/models/map')
 def models_map():
     """Model Map: detected models grouped by top-level drive location.
