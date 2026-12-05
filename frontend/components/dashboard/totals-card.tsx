@@ -179,7 +179,7 @@ export function TotalsCard() {
 
   if (!data) {
     return (
-      <div className="bg-card border border-border/50 rounded-xl px-4 py-2">
+      <div className="bg-card border border-border/50 rounded-xl pl-1 pr-4 py-2">
         <Skeleton className="h-4 w-40 mb-3" />
         <Skeleton className="h-8 w-32 mb-3" />
         <Skeleton className="h-16 w-full" />
@@ -242,7 +242,7 @@ export function TotalsCard() {
   };
 
   return (
-    <div className="bg-card border border-border/50 rounded-xl px-4 py-2 flex flex-col">
+    <div className="bg-card border border-border/50 rounded-xl pl-1 pr-4 py-2 flex flex-col">
       {/* Title and the right-hand date readout share one line: the title row
           and the first date row are both a fixed 20px tall, so "Total
           Generation" sits level with "Since <date>" instead of floating in the

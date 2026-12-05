@@ -7,7 +7,9 @@
  * left get a small left pad so nothing hides under it. canMoveUp=false (first
  * position) hides the handle entirely. min-h on the card child keeps even a
  * collapsed header-only card tall enough to hold the handle (89px = the
- * Total Generation card's collapsed height — every collapsed card matches it).
+ * Total Generation card's collapsed height — every collapsed card matches
+ * it) and its content centered on the y-axis, so a collapsed card's header
+ * floats in the middle instead of hugging the top with dead space below.
  */
 import { ArrowUp } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -22,7 +24,7 @@ export function Orderable({ id, canMoveUp, onMoveUp, children }: {
   const { t } = useLang();
   return (
     <div
-      className="relative [&>div:last-child]:pl-8 [&>div:last-child]:min-h-[89px]"
+      className="relative [&>div:last-child]:pl-8 [&>div:last-child]:min-h-[89px] [&>div:last-child]:flex [&>div:last-child]:flex-col [&>div:last-child]:justify-center [&>div:last-child>[data-slot=card-header]]:pl-1"
       data-card-id={id}
     >
       {canMoveUp && (

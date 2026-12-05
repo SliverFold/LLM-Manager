@@ -43,7 +43,7 @@ export function CollapsibleCard({
         <CardTitle className="flex items-center gap-2 justify-between">
           <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             {icon}
-            <span className="break-words text-sm">{title}</span>
+            <span className="break-words font-display font-bold text-foreground">{title}</span>
             {statusBadges ? (
               <span className="flex flex-wrap items-center gap-1.5">{statusBadges}</span>
             ) : null}

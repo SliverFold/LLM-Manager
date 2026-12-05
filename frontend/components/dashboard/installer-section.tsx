@@ -317,6 +317,28 @@ function ModelSourceLink({ url, name }: { url?: string; name?: string }) {
   );
 }
 
+// Collapse arrow for the three picker cards (Backend/Frontend/System). Every
+// main-window card has a clickable chevron at its right edge: with the
+// group's installer open it folds the card back up; while collapsed it
+// focuses the search box, which opens the picker.
+function PickerChevron({ open, onCollapse, onExpandFrom }: {
+  open: boolean;
+  onCollapse: () => void;
+  onExpandFrom: (e: { currentTarget: HTMLElement }) => void;
+}) {
+  const { t } = useLang();
+  return (
+    <button
+      type="button"
+      title={open ? t('ui.collapseCard') : t('ui.expandCard')}
+      onClick={(e) => { e.stopPropagation(); if (open) onCollapse(); else onExpandFrom(e); }}
+      className="shrink-0 p-1 text-muted-foreground transition-colors hover:text-foreground"
+    >
+      <ChevronDown className={`h-4 w-4 transition-transform ${open ? 'rotate-180' : ''}`} />
+    </button>
+  );
+}
+
 function ModelPicker({ entries, value, onChange, width = 'w-[420px] max-w-full', placeholder = 'Search models…', disabled, chips, showFamilyHeader = true }: {
   entries: ModelPickerEntry[];
   value: string;
@@ -4239,7 +4261,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   const LEFT_IDS = ['comfy', 'backend', 'frontend', 'system', 'media'];
   const backendPickerCard = (
         <div className="rounded-xl border bg-card shadow-sm">
-          <div className="flex items-center gap-3 px-4 py-3">
+          <div className="flex items-center gap-3 pl-1 pr-4 py-3">
           <button
             type="button"
             onClick={() => collapseGroup(BACKEND_KEYS)}
@@ -4283,6 +4305,11 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
               showFamilyHeader={false}
             />
           </div>
+          <PickerChevron
+            open={!!openKeyFor(BACKEND_KEYS)}
+            onCollapse={() => collapseGroup(BACKEND_KEYS)}
+            onExpandFrom={e => { const box = e.currentTarget.parentElement; (box?.querySelector('input') as HTMLInputElement | null)?.focus(); }}
+          />
           </div>
           {openKeyFor(BACKEND_KEYS) && (
             <div className="pb-4">{loadedCard(BACKEND_KEYS)}</div>
@@ -4291,7 +4318,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   );
   const frontendPickerCard = (
         <div className="rounded-xl border bg-card shadow-sm">
-          <div className="flex items-center gap-3 px-4 py-3">
+          <div className="flex items-center gap-3 pl-1 pr-4 py-3">
           <button
             type="button"
             onClick={() => collapseGroup(FRONTEND_KEYS)}
@@ -4319,6 +4346,11 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
               showFamilyHeader={false}
             />
           </div>
+          <PickerChevron
+            open={!!openKeyFor(FRONTEND_KEYS)}
+            onCollapse={() => collapseGroup(FRONTEND_KEYS)}
+            onExpandFrom={e => { const box = e.currentTarget.parentElement; (box?.querySelector('input') as HTMLInputElement | null)?.focus(); }}
+          />
           </div>
           {openKeyFor(FRONTEND_KEYS) && (
             <div className="pb-4">{loadedCard(FRONTEND_KEYS)}</div>
@@ -4327,7 +4359,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   );
   const systemPickerCard = (
         <div className="rounded-xl border bg-card shadow-sm">
-          <div className="flex items-center gap-3 px-4 py-3">
+          <div className="flex items-center gap-3 pl-1 pr-4 py-3">
           <button
             type="button"
             onClick={() => collapseGroup(SYSTEM_KEYS)}
@@ -4352,6 +4384,11 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
               showFamilyHeader={false}
             />
           </div>
+          <PickerChevron
+            open={!!openKeyFor(SYSTEM_KEYS)}
+            onCollapse={() => collapseGroup(SYSTEM_KEYS)}
+            onExpandFrom={e => { const box = e.currentTarget.parentElement; (box?.querySelector('input') as HTMLInputElement | null)?.focus(); }}
+          />
           </div>
           {openKeyFor(SYSTEM_KEYS) && (
             <div className="pb-4">{loadedCard(SYSTEM_KEYS)}</div>

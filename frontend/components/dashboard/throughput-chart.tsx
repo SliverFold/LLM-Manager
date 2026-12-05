@@ -245,7 +245,7 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
   const isVllm = !metrics || VLLM_COMPATIBLE.has(metrics.loader);
 
   return (
-    <div className="bg-card border border-border/50 rounded-xl px-4 py-2 flex flex-col">
+    <div className="bg-card border border-border/50 rounded-xl pl-1 pr-4 py-2 flex flex-col">
       <div
         className="flex cursor-pointer select-none items-center gap-2 mb-2"
         onClick={() => setExpanded((v) => !v)}
