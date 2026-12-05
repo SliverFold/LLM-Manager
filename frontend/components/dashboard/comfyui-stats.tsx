@@ -566,7 +566,14 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
             (row 1, x=17); the Start/picker/Logs row below lands on that card's
             action-row line. The row heights are fixed, so collapsing or
             expanding never shifts these controls. */}
-        <CardTitle className="relative -ml-5 flex h-[26px] items-center gap-2 pr-8">
+        {/* Whole title row is the hit zone (service-card convention): icon,
+            the 'Media Generation' text and the dead space between them all
+            toggle. The chevron stays for looks + keyboard, but stops its own
+            click from bubbling so it toggles once, not twice. */}
+        <CardTitle
+          className="relative -ml-5 flex h-[26px] cursor-pointer select-none items-center gap-2 pr-8"
+          onClick={() => setOpen(v => !v)}
+        >
           <Palette className="h-4 w-4 shrink-0 text-primary" />
           <span className="text-base font-bold font-display tracking-tight text-foreground/80">
             {t('tot.media')}
@@ -577,7 +584,7 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
           <span
             title={open ? t('ui.collapseCard') : t('ui.expandCard')}
             className="absolute right-0 top-1/2 -translate-y-1/2 p-1 text-muted-foreground cursor-pointer"
-            onClick={() => setOpen(v => !v)}
+            onClick={(e) => { e.stopPropagation(); setOpen(v => !v); }}
           >
             <ChevronDown className={`h-4 w-4 transition-transform ${open ? 'rotate-180' : ''}`} />
           </span>
