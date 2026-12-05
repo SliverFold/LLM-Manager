@@ -95,19 +95,8 @@ class OllamaLoader(Loader):
                         })
         # 3) fallback: scan the default install location (~/.ollama/models/manifests)
         if not models:
-            import glob
-            seen = set()
-            for manifest in glob.glob(os.path.join(expand('~/.ollama/models/manifests/registry.ollama.ai/library/*/*'))):
-                name = os.path.basename(os.path.dirname(manifest))
-                if name not in seen:
-                    seen.add(name)
-                    models.append({
-                        'name': name,
-                        'path': None,
-                        'size_gb': 0.0,
-                        'format': 'gguf',
-                        'source': 'ollama_store',
-                    })
+            from .base import ollama_store_models
+            models = ollama_store_models()
         return models
 
     def build_service(self, key, model, params):

@@ -52,6 +52,9 @@ interface CurrentMetrics {
 interface ThroughputChartProps {
   serviceKey: string;
   isRunning: boolean;
+  // Collapsed height of the right column's other cards (measured in page):
+  // keeps this card from sitting shorter than its neighbours when folded.
+  collapsedMinH?: number;
 }
 
 const MAX_POINTS = 60; // ~2 minutes at 2s polling
@@ -65,7 +68,7 @@ const MAX_POINTS = 60; // ~2 minutes at 2s polling
 // backend shapes into the same payload.
 const VLLM_COMPATIBLE = new Set(['vllm', 'lmstudio', 'paiton', 'radiance', 'llama_cpp', 'strata']);
 
-export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps) {
+export function ThroughputChart({ serviceKey, isRunning, collapsedMinH = 0 }: ThroughputChartProps) {
   const { t } = useLang();
   const { currency, setCurrency } = useCurrency();
   const [history, setHistory] = useState<DataPoint[]>([]);
@@ -245,9 +248,15 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
   const isVllm = !metrics || VLLM_COMPATIBLE.has(metrics.loader);
 
   return (
-    <div className="bg-card border border-border/50 rounded-xl pl-1 pr-4 py-2 flex flex-col">
+    <div
+      className="bg-card border border-border/50 rounded-xl pl-1 pr-4 py-2 flex flex-col"
+      style={!expanded && collapsedMinH ? { minHeight: collapsedMinH } : undefined}
+    >
+      {/* Collapsed: header + readout form one vertically centered zone so the
+          text sits mid-card at the shared right-column height. */}
+      <div className={expanded ? 'flex flex-col' : 'flex flex-col flex-1 justify-center'}>
       <div
-        className="flex min-h-[33px] cursor-pointer select-none items-center gap-2 mb-2"
+        className={`flex min-h-[33px] cursor-pointer select-none items-center gap-2 ${expanded ? 'mb-2' : ''}`}
         onClick={() => setExpanded((v) => !v)}
       >
         <Activity className="h-4 w-4 text-primary" />
@@ -271,7 +280,7 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
           the card closed — prefill, prefill average, average generation speed
           and the session power draw. */}
       {!expanded && (
-        <div className="-mt-1 mb-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-muted-foreground">
           {isVllm ? (
             <>
               <span>{t('tc.prefill')} <span className="font-mono text-foreground">{current.prefill !== undefined ? `${current.prefill.toFixed(0)} tok/s` : '—'}</span></span>
@@ -283,6 +292,8 @@ export function ThroughputChart({ serviceKey, isRunning }: ThroughputChartProps)
           <span>{t('tc.uptime')} <span className="font-mono text-foreground">{power?.uptime_seconds != null && power.running ? fmtDuration(power.uptime_seconds) : '—'}</span></span>
         </div>
       )}
+
+      </div>
 
       {expanded && (
       <>

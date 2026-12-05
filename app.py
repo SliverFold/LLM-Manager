@@ -6167,6 +6167,7 @@ def get_loaders():
             'param_schema': schema,
             'requires_model': loader.requires_model,
             'fixed_port': loader.fixed_port,
+            'default_port': loader.default_port,
             # Only Strata reports a system check today (what RAM + card memory
             # can hold, used to label oversized model packs); other loaders
             # leave it null and their UI ignores it.

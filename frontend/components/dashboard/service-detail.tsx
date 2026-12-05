@@ -98,6 +98,10 @@ interface ServiceDetailProps {
   // see every service, type to narrow, click one and the card refills with it.
   services?: Record<string, ServiceInfo>;
   onServiceChange?: (key: string) => void;
+  /** Min-height (px) the page measures from the Total Generation card across
+   *  the grid gap, applied while collapsed so both columns' first row ends
+   *  at the same line. 0/undefined = natural height. */
+  collapsedMinH?: number;
 }
 
 const formatUptime = (secs: number) => {
@@ -109,7 +113,7 @@ const formatUptime = (secs: number) => {
   return `${m}m`;
 };
 
-export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewLogs, onRemoved, services, onServiceChange }: ServiceDetailProps) {
+export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewLogs, onRemoved, services, onServiceChange, collapsedMinH }: ServiceDetailProps) {
   const { data: loaders } = useLoaders();
   // Measured hardware (RAM, per-card memory, CPU) — read-only, see
   // loaders/hardware.py. Used by the Strata fit block below.
@@ -1324,9 +1328,16 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
           ? 'border-emerald-500/60 ring-1 ring-emerald-500/25'
           : 'border border-border/50'
       } ${collapsed ? 'min-h-[91px]' : ''}`}
+      style={collapsed && collapsedMinH ? { minHeight: collapsedMinH } : undefined}
     >
-      <CardHeader className="gap-1.5">
-        <CardTitle className="flex items-center gap-2">
+      {/* Pin the collapsed content: the header gets the same fixed-height zone
+          in BOTH states, with its three rows centered inside it. Collapsed the
+          card is that height, so the content sits vertically centered instead
+          of hugging the top; expanded, the zone is unchanged, so nothing
+          shifts when the body appears below it. */}
+      <CardHeader className="gap-1.5"
+        style={collapsedMinH ? { minHeight: Math.max(collapsedMinH - 16, 0), alignContent: 'center' } : undefined}>
+        <CardTitle className="relative flex items-center gap-2">
           {/* The name is the switcher: one click lists every configured service
               (searchable), picking one refills this card. Replaces the
               standalone "Service:" select that used to sit above the card. */}
@@ -1344,11 +1355,14 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
               {service.name}
             </span>
           )}
+          {/* Expand chevron rides the same line as the picker but floats in
+              the card's right padding (right:-8): the picker is 370px and
+              the row only has 395, so inline placement would collide. */}
           <button
             type="button"
             onClick={toggleCollapsed}
             title={collapsed ? t('ui.expandCard') : t('ui.collapseCard')}
-            className="ml-auto shrink-0 p-1 text-muted-foreground hover:text-foreground transition-colors"
+            className="absolute right-[-8px] top-1/2 -translate-y-1/2 shrink-0 p-1 text-muted-foreground hover:text-foreground transition-colors"
           >
             <ChevronDown className={`h-4 w-4 transition-transform ${collapsed ? '' : 'rotate-180'}`} />
           </button>
@@ -1396,6 +1410,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             variant="outline"
             className="h-6 gap-1 px-2 text-[11px]"
             onClick={() => onViewLogs(serviceKey, service.name)}
+            title={t('sd.logs')}
           >
             <FileText className="h-3 w-3" />
             {t('sd.logs')}
@@ -1406,35 +1421,33 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             className="h-6 gap-1 px-2 text-[11px]"
             onClick={() => setBenchOpen(true)}
             disabled={isLoading || !isRunning}
-            title={!isRunning ? t('sd.benchNeedRunning') : undefined}
+            title={!isRunning ? t('sd.benchNeedRunning') : collapsed ? t('sd.benchmark') : undefined}
           >
             <Gauge className="h-3 w-3" />
             {t('sd.benchmark')}
           </Button>
           {/* Live context window — the number the engine actually serves
               with, so a wrong slider or a silently-clamped KV cache is
-              visible at a glance. Hidden while collapsed: the collapsed
-              card is pinned to 89px like every other collapsed card, and
-              the row must stay one line tall to fit. */}
-          {!collapsed && (
+              visible at a glance. Shown collapsed too (per request) — the
+              action row simply wraps to a second line while collapsed
+              instead of shrinking buttons to icons. */}
           <span className="text-[11px] text-muted-foreground whitespace-nowrap" title={t('sd.contextHint')}>
             {t('sd.context')}: <span className="font-mono text-foreground">{typeof service.context === 'number' ? service.context.toLocaleString('en-US') : '—'}</span>
           </span>
-          )}
-          {/* Remove is expansion-only — a destructive action shouldn't be
-              one stray click from the controls used while collapsed. */}
-          {!collapsed && (
+          {/* Remove shows collapsed too, with its full label (per request).
+              The click still opens the confirm dialog, so a stray click
+              can't delete a running service. */}
           <Button
             size="sm"
             variant="ghost"
             className="ml-auto h-6 gap-1 px-2 text-[11px] text-destructive hover:bg-destructive/10 hover:text-destructive"
             onClick={handleRemove}
             disabled={isLoading}
+            title={t('sd.removeService')}
           >
             <Trash2 className="h-3 w-3" />
             {t('sd.removeService')}
           </Button>
-          )}
         </div>
       </CardHeader>
 

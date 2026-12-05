@@ -222,7 +222,7 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
     return e || 'comfyui';
   });
   const [status, setStatus] = useState<ComfyUIStatus | null>(null);
-  // Collapse: the title row (engine picker, Running badge, Start/Logs/Stop)
+  // Collapse: the title row (Start/Stop, engine picker, Logs) stays put.
   // stays; hardware chips, GPU/model pickers, hints and stats hide —
   // same pattern (and persistence habit) as the Total Generation card.
   const [open, setOpen] = useState<boolean>(() => {
@@ -542,8 +542,7 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
       <Card className="bg-card border border-border/50">
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
-            <Palette className="h-4 w-4 text-primary" />
-            ComfyUI
+            {t('tot.media')}
           </CardTitle>
         </CardHeader>
         <CardContent>
@@ -562,85 +561,16 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
     // Running state rides on the card border itself — same green border +
     // faint ring as a running service card, so the state reads at a glance.
     <Card className={`bg-card border ${running ? 'border-emerald-500/60 ring-1 ring-emerald-500/25' : 'border-border/50'}`}>
-      <CardHeader>
-        <CardTitle className="relative flex items-center justify-between flex-wrap gap-x-2 gap-y-2 pr-8">
-          <span className="flex items-center gap-2">
-            <Palette className="h-4 w-4 text-primary" />
-            {/* Engine switch: ComfyUI node graphs, Radiance media engines,
-                Paiton single-model media launchers — one card, one Start. */}
-            <select
-              value={engine}
-              onChange={(e) => pickEngine(e.target.value as Engine)}
-              className="h-7 rounded-md border border-border bg-background px-2 text-sm font-medium focus:outline-none focus:ring-1 focus:ring-ring"
-            >
-              <option value="comfyui">{t('cu.engine_comfyui')}</option>
-              <option value="radiance">{t('cu.engine_radiance')}</option>
-              <option value="paiton">{t('cu.engine_paiton')}</option>
-              {/* Only installed backends appear here — start them from the
-                  Backend Installers cards first. */}
-              {media?.backends?.filter((b) => b.installed).map((b) => (
-                <option key={b.slug} value={b.slug}>{b.name}</option>
-              ))}
-            </select>
+      <CardHeader className="gap-1.5" style={{ alignContent: 'flex-start' }}>
+        {/* 'Media Generation' sits where the service card's name picker sits
+            (row 1, x=17); the Start/picker/Logs row below lands on that card's
+            action-row line. The row heights are fixed, so collapsing or
+            expanding never shifts these controls. */}
+        <CardTitle className="relative -ml-5 flex h-[26px] items-center gap-2 pr-8">
+          <Palette className="h-4 w-4 shrink-0 text-primary" />
+          <span className="text-base font-bold font-display tracking-tight text-foreground/80">
+            {t('tot.media')}
           </span>
-          <Badge
-            variant={running ? 'default' : 'secondary'}
-            className={running ? 'bg-secondary text-secondary-foreground' : 'bg-muted text-muted-foreground'}
-          >
-            {running ? t('cu.running') : t('cu.stopped')}
-          </Badge>
-          {/* No-web-UI backends are labeled up front so Start's behavior
-              is obvious: Fugue pops a desktop AppImage window, TensorRT
-              serves an API only, DiffRhythm is scripts-only. */}
-          {backendFor(engine) && !backendFor(engine)!.ui && (
-            <Badge variant="secondary"
-                   className="bg-amber-500/15 text-amber-600 dark:text-amber-400">
-              {uiModeText(backendFor(engine)!.slug)}
-            </Badge>
-          )}
-          <div className="flex items-center gap-1">
-            {running && (!backendFor(engine) || backendFor(engine)!.ui) && (
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 px-2 text-xs"
-                onClick={openUi}
-              >
-                <ExternalLink className="h-3 w-3 mr-1" />
-                {t('cu.openUi')}
-              </Button>
-            )}
-            {!running && backendFor(engine)?.startable !== false && backendFor(engine)?.installed !== false && (
-              <Button
-                size="sm"
-                className="h-7 px-2 text-xs"
-                disabled={starting || (engine !== 'comfyui' && !media) || gpus.length === 0 ||
-                  (multiCapable ? selectedGpus.length === 0 : selectedGpu === null)}
-                onClick={start}
-              >
-                <Play className="h-3 w-3 mr-1" />
-                {starting ? t('cu.starting') : t('cu.start')}
-              </Button>
-            )}
-            <Button variant="outline" size="sm" className="h-7 px-2 text-xs"
-              onClick={() => onViewLogs(engine === 'comfyui' ? 'comfyui' : engine,
-                                        engine === 'paiton' ? paitonSlug : undefined)}>
-              <FileText className="h-3 w-3 mr-1" />
-              {t('cu.logs')}
-            </Button>
-            {running && (
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 px-2 text-xs border-destructive/40 text-destructive hover:bg-destructive/10"
-                disabled={stopping}
-                onClick={stop}
-              >
-                <PowerOff className="h-3 w-3 mr-1" />
-                {stopping ? t('cu.stopping') : t('cu.stop')}
-              </Button>
-            )}
-          </div>
           {/* The collapse chevron is absolutely positioned INSIDE the title
               row — it never wraps onto its own line and stays pinned to the
               row whether the card is collapsed or expanded. */}
@@ -652,6 +582,74 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
             <ChevronDown className={`h-4 w-4 transition-transform ${open ? 'rotate-180' : ''}`} />
           </span>
         </CardTitle>
+        <div className="-ml-5 flex items-center gap-1.5">
+          {running && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-6 w-[65px] justify-center gap-1 px-2 text-[11px] border-destructive/40 text-destructive hover:bg-destructive/10"
+                disabled={stopping}
+                onClick={stop}
+              >
+                <PowerOff className="h-3 w-3" />
+                {stopping ? t('cu.stopping') : t('cu.stop')}
+              </Button>
+            )}
+            {!running && backendFor(engine)?.startable !== false && backendFor(engine)?.installed !== false && (
+              <Button
+                size="sm"
+                className="h-6 w-[65px] justify-center gap-1 px-2 text-[11px]"
+                disabled={starting || (engine !== 'comfyui' && !media) || gpus.length === 0 ||
+                  (multiCapable ? selectedGpus.length === 0 : selectedGpu === null)}
+                onClick={start}
+              >
+                <Play className="h-3 w-3" />
+                {starting ? t('cu.starting') : t('cu.start')}
+              </Button>
+            )}
+            {/* Engine switch: ComfyUI node graphs, Radiance media engines,
+                Paiton single-model media launchers — one card, one Start. */}
+            <select
+              value={engine}
+              onChange={(e) => pickEngine(e.target.value as Engine)}
+              className="h-6 w-[94px] rounded-md border border-border bg-background px-2 text-[11px] font-medium focus:outline-none focus:ring-1 focus:ring-ring"
+            >
+              <option value="comfyui">{t('cu.engine_comfyui')}</option>
+              <option value="radiance">{t('cu.engine_radiance')}</option>
+              <option value="paiton">{t('cu.engine_paiton')}</option>
+              {/* Only installed backends appear here — start them from the
+                  Backend Installers cards first. */}
+              {media?.backends?.filter((b) => b.installed).map((b) => (
+                <option key={b.slug} value={b.slug}>{b.name}</option>
+              ))}
+            </select>
+            <Button variant="outline" size="sm" className="h-6 gap-1 px-2 text-[11px]"
+              onClick={() => onViewLogs(engine === 'comfyui' ? 'comfyui' : engine,
+                                        engine === 'paiton' ? paitonSlug : undefined)}>
+              <FileText className="h-3 w-3" />
+              {t('cu.logs')}
+            </Button>
+            {running && (!backendFor(engine) || backendFor(engine)!.ui) && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-6 gap-1 px-2 text-[11px]"
+                onClick={openUi}
+              >
+                <ExternalLink className="h-3 w-3" />
+                {t('cu.openUi')}
+              </Button>
+            )}
+          {/* No-web-UI backends are labeled up front so Start's behavior
+              is obvious: Fugue pops a desktop AppImage window, TensorRT
+              serves an API only, DiffRhythm is scripts-only. */}
+          {backendFor(engine) && !backendFor(engine)!.ui && (
+            <Badge variant="secondary"
+                   className="ml-auto bg-amber-500/15 text-amber-600 dark:text-amber-400">
+              {uiModeText(backendFor(engine)!.slug)}
+            </Badge>
+          )}
+        </div>
         {open && (<>
         {/* One row under the header buttons: hardware support chips on the
             LEFT (lit for the vendor this install uses), what this app can
@@ -659,7 +657,7 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
             hardware, the 'an LLM can drive all of this' hint, then what
             the engine does, then (in the body) its model picker. No
             not-running / install / start-to-see-stats chatter — the
-            Stopped badge and Start button already say it. */}
+            Start/Stop button and the card border already say it. */}
         <div className="pt-1 flex items-center justify-between gap-x-3 gap-y-1.5 flex-wrap">
           {gpuInfo && <VendorChips gpus={gpuInfo.gpus} active={gpuInfo.active} />}
           <div className="flex items-center gap-1.5 flex-wrap ml-auto">

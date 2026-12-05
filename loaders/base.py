@@ -372,6 +372,42 @@ def scan_model_map_dirs(cfg=None):
     return models
 
 
+def ollama_store_models():
+    """Scan ollama's model store manifests without needing a running server.
+
+    The manifest files ARE the tags ('latest', '135m') — no extension, JSON
+    body listing layer sizes — so report the real disk footprint and the
+    name:tag the CLI accepts. (An older scan looked for *.json here and found
+    nothing; a newer one reported flat 0.0 GB, which the Add-service dialog
+    then hid as 'no local weight'.)
+    """
+    import json as _json
+    out = []
+    store = expand('~/.ollama/models/manifests')
+    if not os.path.isdir(store):
+        return out
+    for root, _, files in os.walk(store):
+        for tag in files:
+            mf = os.path.join(root, tag)
+            try:
+                with open(mf) as f:
+                    d = _json.load(f)
+                layers = d.get('layers') or []
+            except (OSError, ValueError):
+                continue
+            repo = os.path.basename(root)          # .../<registry>/<org>/<repo>/<tag-file>
+            size = sum(int(l.get('size') or 0) for l in layers)
+            size += int((d.get('config') or {}).get('size') or 0)
+            out.append({
+                'name': repo if tag == 'latest' else f'{repo}:{tag}',
+                'path': mf,
+                'size_gb': round(size / 1024 ** 3, 1),
+                'format': 'gguf',
+                'source': 'ollama_store',
+            })
+    return out
+
+
 def scan_all_model_dirs(cfg=None):
     """Unified scan of ALL known model locations across loaders.
 
@@ -428,20 +464,9 @@ def scan_all_model_dirs(cfg=None):
             })
 
     # 4) Ollama store (~/.ollama/models/manifests)
-    ollama_manifests_dir = expand('~/.ollama/models/manifests/registry.ollama.ai/library')
-    if os.path.isdir(ollama_manifests_dir):
-        for root, _, files in os.walk(ollama_manifests_dir):
-            for f in files:
-                if f.endswith('.json'):
-                    name = os.path.basename(os.path.dirname(root))
-                    _add({
-                        'name': name,
-                        'path': os.path.join(root, f),
-                        'size_gb': 0.0,
-                        'format': 'gguf',
-                        'source': 'ollama_store',
-                        'loaders': ['ollama'],
-                    })
+    for m in ollama_store_models():
+        m['loaders'] = ['ollama']
+        _add(m)
 
     return models
 
@@ -518,6 +543,9 @@ class Loader:
     param_schema = []   # [{name, label, type: int|float|select, default, min, max, step, options}]
     requires_model = True
     fixed_port = None   # loader runs on a fixed port (e.g. ollama 11434)
+    # Port the Add-service dialog pre-fills when the loader has no fixed port
+    # (matches build_service's `params.get('port') or <default>` fallback).
+    default_port = None
 
     # Performance presets: ordered, vendor-gated bundles of engine flags that
     # build_service bakes in at start (card dropdown 'Perf preset'). Ordered by

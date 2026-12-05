@@ -37,6 +37,8 @@ PAITON_MODELS = {
     'Qwen3.8 27B (3-bit W3A4)': {
         'slug': 'qwen38-w3a4',
         'dir': 'Qwen3.8-MXFP4-DFlash2',
+        # model-cache dir for this launcher's weights (differs from the slug).
+        'cache': 'qwen38-nvfp4',
         'launcher': 'run-3bit.sh',
         'type': 'flags',
         'gpus': 1,
@@ -148,6 +150,7 @@ PAITON_MODELS = {
 
 class PaitonLoader(Loader):
     key = 'paiton'
+    default_port = 8000
     # Launcher flags only exist for the two 'flags' type models, whose
     # launcher (models/Qwen3.8-MXFP4-DFlash2/launch-rocm10.py) has a real
     # tuning surface; run-3bit.sh/run-mxfp4.sh pass everything through
@@ -236,15 +239,41 @@ class PaitonLoader(Loader):
         repo = _repo()
         models = []
         for name, cfg in PAITON_MODELS.items():
+            # Report the real model-cache size: the Add Service dialog hides
+            # 0 GB entries (weights not on disk yet), so the flat 0.0 the
+            # catalog used to carry made every Paiton model invisible.
+            size_gb, cache_dir = self._cache_size(repo, cfg)
             models.append({
                 'name': name,
                 'slug': cfg['slug'],
-                'path': os.path.join(repo, 'models', cfg['dir']),
-                'size_gb': 0.0,
+                'path': cache_dir,
+                'size_gb': size_gb,
                 'format': 'paiton',
                 'source': 'paiton_repo',
             })
         return models
+
+    @staticmethod
+    def _cache_size(repo, cfg):
+        """(size_gb, dir) of a launcher's weights on disk. Weights land in
+        <repo>/model-cache/<cache|slug> (Inkling self-fetches to ~/.cache at
+        first start instead). (0.0, None) = not downloaded."""
+        cands = [os.path.join(repo, 'model-cache', cfg.get('cache') or cfg['slug'])]
+        if cfg['slug'].startswith('inkling'):
+            cands.append(expand('~/.cache/paiton-inkling-2-mini'))
+        for d in cands:
+            if not os.path.isdir(d):
+                continue
+            total = 0
+            for root, _, files in os.walk(d):
+                for fn in files:
+                    try:
+                        total += os.path.getsize(os.path.join(root, fn))
+                    except OSError:
+                        pass
+            if total:
+                return round(total / 1024 ** 3, 1), d
+        return 0.0, None
 
     def build_service(self, key, model, params):
         cfg = PAITON_MODELS.get(model)

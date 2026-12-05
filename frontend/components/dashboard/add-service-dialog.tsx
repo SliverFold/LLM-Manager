@@ -133,8 +133,10 @@ export function AddServiceDialog({ open, onOpenChange, onGenerated }: AddService
   const loaderModels = useMemo(() => {
     const list = dedupeModelOptions(
       // Only what's actually installed — catalog entries with no local
-      // weight (0 GB) don't show.
-      (models || []).filter((m) => m.loader === loaderKey && (m.size_gb || 0) > 0),
+      // weight (0 GB) don't show. Ollama store entries stay even when the
+      // size could not be read (the server being down is not a reason to
+      // hide a model that is on disk).
+      (models || []).filter((m) => m.loader === loaderKey && ((m.size_gb || 0) > 0 || loaderKey === 'ollama')),
       t,
     );
     // Strata's list is the engine's catalog rather than a folder scan, so the
@@ -157,9 +159,12 @@ export function AddServiceDialog({ open, onOpenChange, onGenerated }: AddService
       ? (models || []).filter((m) => m.loader === 'strata' && m.downloaded === false).length
       : 0;
 
-  // When the loader changes, pin the port for fixed-port loaders (ollama, LM Studio)
+  // When the loader changes, the port follows the backend: fixed-port loaders
+  // pin theirs (ollama 11434, LM Studio 45987); everything else resets to that
+  // loader's default_port. Without the reset, picking Ollama once left 11434
+  // in the field for every later loader, and services got created on it.
   useEffect(() => {
-    if (loader?.fixed_port) setPort(loader.fixed_port);
+    setPort(loader?.fixed_port || loader?.default_port || 8000);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaderKey]);
 
@@ -269,8 +274,10 @@ export function AddServiceDialog({ open, onOpenChange, onGenerated }: AddService
             )}
           </div>
 
-          {/* Model selection (only if the loader requires one) */}
-          {loader?.requires_model && (
+          {/* Model selection (if the loader requires one; Ollama's is
+              optional — the service is the server, the model is pulled on
+              first Start) */}
+          {(loader?.requires_model || loaderKey === 'ollama') && (
             <div className="space-y-2">
               <label className="text-sm font-medium">{t('asd.model')}</label>
               <select
@@ -305,6 +312,10 @@ export function AddServiceDialog({ open, onOpenChange, onGenerated }: AddService
                   </option>
                 ))}
               </select>
+
+              {loaderKey === 'ollama' && (
+                <p className="text-xs text-muted-foreground">{t('asd.ollamaModelHint')}</p>
+              )}
 
               {/* The size labels above are only as good as the check behind
                   them, so quote what was measured on this machine — including

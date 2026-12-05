@@ -7,7 +7,7 @@ import { getApiUrl } from '@/lib/api-config';
 import { SystemStats } from './system-stats';
 import { GPUSidebar } from './gpu-sidebar';
 import { Separator } from '@/components/ui/separator';
-import { Activity, Server, ExternalLink, RefreshCw, MessageSquare, Lightbulb, ArrowUp, /* ChevronLeft — sidebar collapse arrow, disabled 2026-12-05 */ } from 'lucide-react';
+import { Activity, Server, ExternalLink, RefreshCw, MessageSquare, Lightbulb, ArrowUp, ChevronLeft } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useLang } from '@/lib/i18n';
 import { GettingStartedContent } from './getting-started-card';
@@ -461,19 +461,17 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
 
     {/* Collapse arrow: straddles the sidebar's right border (288px), right
         next to the Getting Started button. Points left = push the sidebar
-        away; rides along as the edge moves, parked at the screen edge when
-        the sidebar is gone. — DISABLED 2026-12-05 (collapse removed; keep
-        for a possible return):
+        away; rides along as the edge moves, pinned to the screen edge
+        (left 0) when the sidebar is gone. */}
     <button
       type="button"
       onClick={onToggleCollapsed}
       title={collapsed ? t('ui.expandSidebar') : t('ui.collapseSidebar')}
       aria-label={collapsed ? t('ui.expandSidebar') : t('ui.collapseSidebar')}
-      className={`fixed top-[22px] z-40 flex h-7 w-7 items-center justify-center rounded-full border border-border/60 bg-card text-muted-foreground shadow-md transition-[left] duration-300 hover:text-foreground hover:border-border ${collapsed ? 'left-[4px]' : 'left-[304px]'}`}
+      className={`fixed top-[22px] z-40 flex h-7 w-7 items-center justify-center rounded-full border border-border/60 bg-card text-muted-foreground shadow-md transition-[left] duration-300 hover:text-foreground hover:border-border ${collapsed ? 'left-[0px]' : 'left-[304px]'}`}
     >
       <ChevronLeft className={`h-4 w-4 transition-transform duration-300 ${collapsed ? 'rotate-180' : ''}`} />
     </button>
-    */}
     </>
   );
 }

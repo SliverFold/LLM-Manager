@@ -293,6 +293,7 @@ def kv_per_token_bytes(text_config, kv_cache_dtype):
 
 class RadianceLoader(Loader):
     key = 'radiance'
+    default_port = 8000
     name = 'Radiance'
     requires_model = True
     # Flags/Options arms: every arm is a set of model-level radiance.yaml

@@ -18,6 +18,7 @@ export function CollapsibleCard({
   title,
   headerRight,
   statusBadges,
+  headerMiddle,
   expanded,
   onToggle,
   bare,
@@ -27,6 +28,10 @@ export function CollapsibleCard({
   title: ReactNode;
   headerRight?: ReactNode;
   statusBadges: ReactNode;
+  // Growing, non-wrapping slot between the title and the right-hand controls
+  // — for header content (a search field, say) that must take the leftover
+  // width instead of joining the badge wrap or dropping to a second line.
+  headerMiddle?: ReactNode;
   expanded: boolean;
   onToggle: () => void;
   // Render without card chrome (border/background/shadow) — for cards that
@@ -44,13 +49,20 @@ export function CollapsibleCard({
           <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
             {icon}
             <span className="break-words font-display font-bold text-foreground">{title}</span>
+            {headerMiddle ? (
+              <span className="flex min-w-0 flex-1 items-center gap-2">{headerMiddle}</span>
+            ) : null}
             {statusBadges ? (
               <span className="flex min-w-0 flex-wrap items-center gap-1.5">{statusBadges}</span>
             ) : null}
           </span>
           <span className="flex shrink-0 items-center gap-2">
             {headerRight}
-            <ChevronDown className={`h-4 w-4 text-muted-foreground transition-transform ${expanded ? 'rotate-180' : ''}`} />
+            {/* Bare cards hang inside a picker group that already carries its
+                own collapse chevron — the second one here is redundant. */}
+            {!bare && (
+              <ChevronDown className={`h-4 w-4 text-muted-foreground transition-transform ${expanded ? 'rotate-180' : ''}`} />
+            )}
           </span>
         </CardTitle>
       </CardHeader>

@@ -7,6 +7,7 @@ from .base import Loader, _run, expand, load_platform_config, scan_gguf_dirs, wr
 
 class LlamaCppLoader(Loader):
     key = 'llama_cpp'
+    default_port = 8010
     name = 'llama.cpp (llama-server)'
     requires_model = True
     param_schema = [

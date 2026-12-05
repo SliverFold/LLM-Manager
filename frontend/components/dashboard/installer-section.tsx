@@ -877,6 +877,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
     return '';
   };
   const pickInstaller = (key: string) => {
+    rememberPick(key);
     setOpenCards((prev) => {
       const next = new Set(prev);
       for (const g of [BACKEND_KEYS, FRONTEND_KEYS, SYSTEM_KEYS]) {
@@ -890,6 +891,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
     });
   };
   const collapseGroup = (group: Set<string>) => {
+    rememberPick(openKeyFor(group)); // even never-picked defaults survive the fold
     setOpenCards((prev) => {
       const next = new Set(prev);
       let changed = false;
@@ -904,6 +906,32 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
       next.delete(key);
       return next;
     });
+    rememberPick(key);
+  };
+
+  // Last picked installer per group. The collapsed picker bar shows it (so the
+  // group always names what it last showed), and the group's title/chevron
+  // re-open THAT card instead of dropping to the search dropdown.
+  const [lastPick, setLastPick] = useState<Record<string, string>>(() => {
+    try { return JSON.parse(localStorage.getItem('dashboard.installerLastPick') || '{}') as Record<string, string>; } catch { return {}; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('dashboard.installerLastPick', JSON.stringify(lastPick)); } catch {}
+  }, [lastPick]);
+  const groupOfKey = (key: string) =>
+    BACKEND_KEYS.has(key) ? 'backend' : FRONTEND_KEYS.has(key) ? 'frontend' : SYSTEM_KEYS.has(key) ? 'system' : '';
+  const rememberPick = (key: string) => {
+    const g = groupOfKey(key);
+    if (!g) return;
+    setLastPick((prev) => (prev[g] === key ? prev : { ...prev, [g]: key }));
+  };
+  const lastKeyFor = (group: 'backend' | 'frontend' | 'system') => lastPick[group] || '';
+  const expandGroup = (group: 'backend' | 'frontend' | 'system', groupKeys: Set<string>, from?: HTMLElement | null) => {
+    const last = lastKeyFor(group);
+    if (last && groupKeys.has(last)) { pickInstaller(last); return; }
+    // Nothing picked yet: opening the search dropdown is the best we can do.
+    const input = (from?.parentElement ?? null)?.querySelector('input') as HTMLInputElement | null;
+    input?.focus();
   };
 
   // Poll the detection status (venv changes what we check for vLLM).
@@ -4275,11 +4303,11 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
           <div className="flex min-h-[89px] items-center gap-3 pl-1 pr-4 py-3">
           <button
             type="button"
-            onClick={() => collapseGroup(BACKEND_KEYS)}
+            onClick={(e) => openKeyFor(BACKEND_KEYS) ? collapseGroup(BACKEND_KEYS) : expandGroup('backend', BACKEND_KEYS, e.currentTarget)}
             className="flex shrink-0 cursor-pointer items-center gap-3 rounded-md transition-opacity hover:opacity-75"
           >
             <Download className="h-5 w-5 shrink-0 text-primary" />
-            <span className="shrink-0 font-display font-bold text-foreground">{t('inst.backendTitle')}</span>
+            <span className="min-w-[10.5em] whitespace-nowrap shrink-0 font-display font-bold text-foreground">{t('inst.backendTitle')}</span>
           </button>
           <div className="min-w-0 flex-1">
             <ModelPicker
@@ -4309,7 +4337,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                 // safety valve: any future kind not covered above still shows
                 ...mediaBackends.filter((b) => !b.kind.includes('llm') && !['video', 'image', 'photo', 'audio'].includes(b.kind.split('/')[0])).map((b) => ({ key: b.slug, name: `${b.name} (${b.kind})`, ...inst(b.installed) })),
               ]}
-              value={openKeyFor(BACKEND_KEYS)}
+              value={openKeyFor(BACKEND_KEYS) || lastKeyFor('backend')}
               onChange={pickInstaller}
               width="w-full"
               placeholder={t('inst.pickInstaller')}
@@ -4319,7 +4347,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
           <PickerChevron
             open={!!openKeyFor(BACKEND_KEYS)}
             onCollapse={() => collapseGroup(BACKEND_KEYS)}
-            onExpandFrom={e => { const box = e.currentTarget.parentElement; (box?.querySelector('input') as HTMLInputElement | null)?.focus(); }}
+            onExpandFrom={e => expandGroup('backend', BACKEND_KEYS, e.currentTarget)}
           />
           </div>
           {openKeyFor(BACKEND_KEYS) && (
@@ -4332,11 +4360,11 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
           <div className="flex min-h-[89px] items-center gap-3 pl-1 pr-4 py-3">
           <button
             type="button"
-            onClick={() => collapseGroup(FRONTEND_KEYS)}
+            onClick={(e) => openKeyFor(FRONTEND_KEYS) ? collapseGroup(FRONTEND_KEYS) : expandGroup('frontend', FRONTEND_KEYS, e.currentTarget)}
             className="flex shrink-0 cursor-pointer items-center gap-3 rounded-md transition-opacity hover:opacity-75"
           >
             <Bot className="h-5 w-5 shrink-0 text-primary" />
-            <span className="shrink-0 font-display font-bold text-foreground">{t('inst.frontendTitle')}</span>
+            <span className="min-w-[10.5em] whitespace-nowrap shrink-0 font-display font-bold text-foreground">{t('inst.frontendTitle')}</span>
           </button>
           <div className="min-w-0 flex-1">
             <ModelPicker
@@ -4350,7 +4378,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                 { key: 'guidellm', name: 'Speed (GuideLLM)', header: t('inst.benchGroup'), ...inst(status?.guidellm?.installed) },
                 { key: 'intel', name: 'Brains & Tools (lm-eval)', ...inst(status?.intel?.installed) },
               ]}
-              value={openKeyFor(FRONTEND_KEYS)}
+              value={openKeyFor(FRONTEND_KEYS) || lastKeyFor('frontend')}
               onChange={pickInstaller}
               width="w-full"
               placeholder={t('inst.pickInstaller')}
@@ -4360,7 +4388,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
           <PickerChevron
             open={!!openKeyFor(FRONTEND_KEYS)}
             onCollapse={() => collapseGroup(FRONTEND_KEYS)}
-            onExpandFrom={e => { const box = e.currentTarget.parentElement; (box?.querySelector('input') as HTMLInputElement | null)?.focus(); }}
+            onExpandFrom={e => expandGroup('frontend', FRONTEND_KEYS, e.currentTarget)}
           />
           </div>
           {openKeyFor(FRONTEND_KEYS) && (
@@ -4373,11 +4401,11 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
           <div className="flex min-h-[89px] items-center gap-3 pl-1 pr-4 py-3">
           <button
             type="button"
-            onClick={() => collapseGroup(SYSTEM_KEYS)}
+            onClick={(e) => openKeyFor(SYSTEM_KEYS) ? collapseGroup(SYSTEM_KEYS) : expandGroup('system', SYSTEM_KEYS, e.currentTarget)}
             className="flex shrink-0 cursor-pointer items-center gap-3 rounded-md transition-opacity hover:opacity-75"
           >
             <Boxes className="h-5 w-5 shrink-0 text-primary" />
-            <span className="shrink-0 font-display font-bold text-foreground">{t('inst.systemTitle')}</span>
+            <span className="min-w-[10.5em] whitespace-nowrap shrink-0 font-display font-bold text-foreground">{t('inst.systemTitle')}</span>
           </button>
           <div className="min-w-0 flex-1">
             <ModelPicker
@@ -4388,7 +4416,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                 { key: 'modelmap', name: 'Model Map' },
                 ...(SHOW_MODEL_TOOLS ? [{ key: 'qwen', name: 'Qwen tools', ...inst(qwenToolsStatus?.installed, qwenToolsStatus?.version) }, { key: 'codex', name: 'Codex', ...inst(status?.codex?.installed, status?.codex?.version) }, { key: 'aider', name: 'Aider', ...inst(status?.aider?.installed, status?.aider?.version) }] : [])
               ]}
-              value={openKeyFor(SYSTEM_KEYS)}
+              value={openKeyFor(SYSTEM_KEYS) || lastKeyFor('system')}
               onChange={pickInstaller}
               width="w-full"
               placeholder={t('inst.pickInstaller')}
@@ -4398,7 +4426,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
           <PickerChevron
             open={!!openKeyFor(SYSTEM_KEYS)}
             onCollapse={() => collapseGroup(SYSTEM_KEYS)}
-            onExpandFrom={e => { const box = e.currentTarget.parentElement; (box?.querySelector('input') as HTMLInputElement | null)?.focus(); }}
+            onExpandFrom={e => expandGroup('system', SYSTEM_KEYS, e.currentTarget)}
           />
           </div>
           {openKeyFor(SYSTEM_KEYS) && (
@@ -4414,8 +4442,10 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
     : id === 'media' ? <MediaCurationCard />
     : null;
   const leftSeq = (() => {
-    const saved = (orderLeft || []).filter((id) => LEFT_IDS.includes(id));
-    return [...saved, ...LEFT_IDS.filter((id) => !saved.includes(id))];
+    // 'comfy' is pinned first (no reorder handle) — same rule as the service
+    // card above it. The rest render in the saved order.
+    const saved = (orderLeft || []).filter((id) => LEFT_IDS.includes(id) && id !== 'comfy');
+    return ['comfy', ...saved, ...LEFT_IDS.filter((id) => id !== 'comfy' && !saved.includes(id))];
   })();
 
   return (
@@ -4428,7 +4458,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
       <div className="flex flex-col gap-3">
         {/* Cards render in the page-saved order, each with the ↑ handle */}
         {leftSeq.map((id, idx) => (
-          <Orderable key={id} id={id} canMoveUp={idx > 0} onMoveUp={onMoveUpCard}>
+          <Orderable key={id} id={id} canMoveUp={idx > 0 && id !== 'comfy'} onMoveUp={onMoveUpCard}>
             {leftCard(id)}
           </Orderable>
         ))}

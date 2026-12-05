@@ -115,20 +115,22 @@ export function ServiceNamePicker({
   const tone = (status: ServiceInfo['status']) =>
     status === 'running' ? 'text-foreground' : 'text-muted-foreground/70';
 
+  // Same look as the other header dropdowns (~26px tall, text-xs, bordered
+  // bg-background box) but wide — 370px on a 429px card, leaving the far
+  // right corner to the absolutely-positioned expand chevron. The file
+  // name truncates; the dropdown lists every service in full.
   return (
-    <div className="relative w-full min-w-0" ref={ref}>
+    <div className="relative w-[370px] max-w-full min-w-0" ref={ref}>
       {/* Closed state: the card title IS the control. Click it and the list
-          of all services opens under the name. The button is w-full so the
-          whole top of the card is the click target, and the chevron sits at
-          the far right edge instead of hugging the text. */}
+          of all services opens under the name. */}
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         title={t('page.serviceLabel')}
-        className="-ml-1.5 flex w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-accent/60"
+        className="flex h-[26px] w-full min-w-0 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-left transition-colors hover:bg-accent/60"
       >
         <span className={`h-2 w-2 shrink-0 rounded-full ${dot(active?.status ?? 'stopped')}`} />
-        <span className={`shrink-0 text-sm font-bold font-display tracking-tight ${tone(active?.status ?? 'stopped')}`}>
+        <span className={`shrink-0 text-xs font-bold font-display tracking-tight ${tone(active?.status ?? 'stopped')}`}>
           {backendLabel(active) || active?.name || activeKey}
         </span>
         <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">
@@ -138,7 +140,7 @@ export function ServiceNamePicker({
           <span className="shrink-0 font-mono text-[11px] text-muted-foreground/80">:{active.port}</span>
         ) : null}
         <ChevronDown
-          className={`h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform ${open ? 'rotate-180' : ''}`}
+          className={`h-3 w-3 shrink-0 text-muted-foreground transition-transform ${open ? 'rotate-180' : ''}`}
         />
       </button>
 

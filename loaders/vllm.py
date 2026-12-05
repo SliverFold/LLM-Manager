@@ -170,6 +170,7 @@ def _detect_max_num_seqs(model):
 
 class VllmLoader(Loader):
     key = 'vllm'
+    default_port = 8000
     name = 'vLLM'
     requires_model = True
     param_schema = [

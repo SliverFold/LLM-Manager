@@ -511,6 +511,7 @@ def prepare_phase(log_file, port):
 
 class StrataLoader(Loader):
     key = 'strata'
+    default_port = 8080
     name = 'Strata'
     requires_model = True
     # Flags/Options arms. Everything the Strata entrypoint tunes at launch

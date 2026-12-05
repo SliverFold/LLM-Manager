@@ -309,15 +309,14 @@ export default function DashboardPage() {
         onPollSecondsChange={handlePollSecondsChange}
       />
 
-      {/* Sidebar collapse disabled 2026-12-05: the collapsed-branch classes
-          (ml-0 pl-[38px] pr-6 / max-w cap) are commented alongside. */}
-      <main className={`flex-1 pt-2 pb-6 overflow-y-auto transition-[margin] duration-300 ml-72 px-6 ${/* sidebarCollapsed ? 'ml-0 pl-[38px] pr-6' : */ ''}`}>
+      <main className={`flex-1 pt-2 pb-6 overflow-y-auto transition-[margin] duration-300 ${sidebarCollapsed ? 'ml-0 pl-11 pr-6' : 'ml-72 px-6'}`}>
         {/* No max-w/mx-auto: content starts at the same left edge as the
             sidebar's text (both px-6), at every window width. */}
-        {/* When the sidebar is collapsed, cap the content at its expanded
-            width (100vw - sidebar - padding) so the cards never stretch
-            across the whole screen; the freed space lands on the right. */}
-        <div className="space-y-3">{/* sidebarCollapsed ? 'max-w-[calc(100vw-21rem)]' : '' */}
+        {/* NO max-w cap when collapsed (user, 2026-12-05): capping the content
+            at its expanded width left a big opening on the far right — the
+            right edge is what must not move. Collapsed cards keep the same
+            right edge (pr-6); only their left edge shifts. */}
+        <div className="space-y-3">
           <section>
             {/* One top bar: the section title + Add service on the left, and
                 every page control on a single line to the right — the two
@@ -326,8 +325,8 @@ export default function DashboardPage() {
                 a second line below Hugging Face, costing a row of height.)
                 flex-wrap keeps the row usable on narrow screens, and Unload
                 all stays at the far right, away from the other controls. */}
-            {/* No per-row nudges: collapsed main already has pl-[38px] so the
-                title and cards line up just right of the parked corner arrow. */}
+            {/* No per-row nudges: collapsed main already has pl-11 so the
+                title and cards line up clear right of the parked arrow. */}
             <div className="flex flex-wrap items-center gap-2 mb-2">
               <Server className="h-5 w-5 text-primary" />
               <h2 className="text-xl font-display font-bold text-foreground">{t('page.modelServices')}</h2>

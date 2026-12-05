@@ -8,8 +8,8 @@
 // to the desktop Trash (restorable) or be revealed in the file manager.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ChevronLeft, ChevronRight, Film, FolderOpen,
-  Mic, Play, Plus, RefreshCw, Search, Trash2, X,
+  ChevronDown, ChevronLeft, ChevronRight, Film, FolderOpen,
+  Mic, Play, RefreshCw, Search, Trash2, X,
 } from 'lucide-react';
 import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
@@ -61,8 +61,12 @@ interface GalleryData {
   sequences: GallerySeq[];
 }
 
-const OPEN_KEY = 'dashbo…Open';
+const OPEN_KEY = 'dashboard.mediaCurationOpen';
+const SEQ_OPEN_KEY = 'dashboard.mediaSeqOpen';
+// The gallery query loads up to 300 files; the tile box renders them in
+// batches of 50 and extends as the box is scrolled (no 'load more' click).
 const PAGE = 300;
+const BATCH = 50;
 
 const fmtSize = (n: number) =>
   n >= 1e9 ? (n / 2 ** 30).toFixed(2) + ' GB'
@@ -89,7 +93,16 @@ export function MediaCurationCard() {
   const [app, setApp] = useState('');
   const [sort, setSort] = useState<'newest' | 'oldest' | 'largest'>('newest');
   const [q, setQ] = useState('');
-  const [shown, setShown] = useState(PAGE);
+  const [shown, setShown] = useState(BATCH);
+  // Frame Sequences section: its own fold inside the card (the sequence list
+  // grows with every frame dump; the tiles are the thing people browse).
+  const [seqOpen, setSeqOpen] = useState(() => {
+    try { return localStorage.getItem(SEQ_OPEN_KEY) !== '0'; } catch { return true; }
+  });
+  const toggleSeq = () => setSeqOpen((v) => !v);
+  useEffect(() => {
+    try { localStorage.setItem(SEQ_OPEN_KEY, seqOpen ? '1' : '0'); } catch {}
+  }, [seqOpen]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [view, setView] = useState<GalleryFile | null>(null);
   const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -115,7 +128,7 @@ export function MediaCurationCard() {
       const d = await r.json();
       if (!d.success) throw new Error(d.message || 'scan failed');
       setData(d);
-      setShown(PAGE);
+      setShown(BATCH);
     } catch (e) {
       setErr(String(e instanceof Error ? e.message : e));
     } finally {
@@ -213,38 +226,37 @@ export function MediaCurationCard() {
     <>
       <CollapsibleCard
         icon={<Film className="h-4 w-4 shrink-0 text-primary" />}
-        title={t('mc.title')}
-        statusBadges={
-          /* Search lives in the header between the title and the rescan
-             button, visible collapsed or expanded. stopPropagation keeps a
-             click in the field from toggling the card. */
+        /* min-w pins the search box's LEFT edge onto the installer cards'
+           search boxes (their header spends more on icon+title: 10.5em+12px
+           lands the search at the same x), and the search span's mr-3 pulls
+           its right edge back to theirs. The pl-2 shifts only the TITLE TEXT
+           (not the pinned box) so "Media Curation" lines up with the
+           installer titles above. em units track the font size; nowrap stops
+           titles ever folding. */
+        title={<span className="inline-block min-w-[calc(10.5em+12px)] pl-3 whitespace-nowrap">{t('mc.title')}</span>}
+        statusBadges={null}
+        headerMiddle={
+          /* Search box growing into the leftover width — same look as the
+             installer pickers' search bars. stopPropagation keeps clicks
+             from toggling the card. (Rescan moved to the sort row below,
+             per request — the collapsed header stays quiet.) */
           <span
-            className="flex min-w-[90px] flex-1 items-center gap-1.5 rounded-md border border-input px-2"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <Search className="h-3 w-3 shrink-0 text-muted-foreground" />
-            <input
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder={t('mc.search')}
-              className="h-6 min-w-0 flex-1 bg-transparent text-[11px] outline-none placeholder:text-muted-foreground"
-            />
-            {q && (
-              <button type="button" onClick={() => setQ('')} className="text-muted-foreground hover:text-foreground">
-                <X className="h-3 w-3" />
-              </button>
-            )}
-          </span>
-        }
-        headerRight={
-          <button
-            type="button"
-            onClick={(e) => { e.stopPropagation(); void load(true); }}
-            className="rounded-md p-1 text-muted-foreground transition-colors hover:text-foreground"
-            title={t('mc.rescan')}
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-          </button>
+            className="mr-3 flex min-w-[90px] flex-1 items-center gap-1.5 rounded-md border border-border bg-background px-2"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <Search className="h-3 w-3 shrink-0 text-muted-foreground" />
+              <input
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder={t('mc.search')}
+                className="h-6 min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-muted-foreground"
+              />
+              {q && (
+                <button type="button" onClick={() => setQ('')} className="text-muted-foreground hover:text-foreground">
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </span>
         }
         expanded={open}
         onToggle={toggle}
@@ -268,6 +280,16 @@ export function MediaCurationCard() {
             <option value="oldest">{t('mc.oldest')}</option>
             <option value="largest">{t('mc.largest')}</option>
           </select>
+          {/* Rescan lives next to the sort dropdown (not the collapsed
+              header any more). Spins while a scan runs. */}
+          <button
+            type="button"
+            onClick={() => void load(true)}
+            className="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:text-foreground"
+            title={t('mc.rescan')}
+          >
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+          </button>
         </div>
 
         {/* Count + per-app badges live under the filter chips (the header
@@ -300,11 +322,18 @@ export function MediaCurationCard() {
           </div>
         )}
 
-        {/* Frame sequences */}
+        {/* Frame sequences — collapsible section header (fold persisted) */}
         {seqs.length > 0 && (
           <div className="space-y-1">
-            <div className="text-[11px] font-medium text-muted-foreground">{t('mc.sequences')} <span className="opacity-70">— {t('mc.seqHint')}</span></div>
-            {seqs.map((s) => (
+            <button
+              type="button"
+              onClick={toggleSeq}
+              className="flex w-full cursor-pointer select-none items-center gap-1.5 text-left text-[11px] font-medium text-muted-foreground hover:text-foreground"
+            >
+              <ChevronDown className={`h-3.5 w-3.5 shrink-0 transition-transform ${seqOpen ? '' : '-rotate-90'}`} />
+              {t('mc.sequences')} <span className="opacity-70">— {t('mc.seqHint')} ({seqs.length})</span>
+            </button>
+            {seqOpen && seqs.map((s) => (
               <div key={s.path} className="group flex items-center gap-3 rounded-md border border-input/60 px-2 py-1.5 hover:bg-accent/40">
                 <button type="button" className="h-10 w-14 shrink-0 overflow-hidden rounded bg-black/30" onClick={() => {
                   setView({ path: s.sample, name: s.name, folder: s.folder, app: s.app, kind: s.kind, size: s.size, mtime: s.mtime, ext: s.ext });
@@ -343,6 +372,17 @@ export function MediaCurationCard() {
               <span>{t('mc.showing').replace('{{a}}', String(files.length)).replace('{{b}}', String(data.filtered))}</span>
             )}
           </div>
+          {/* Scroll box: renders BATCH tiles at a time, extends as you
+              scroll (the gallery query already loaded up to PAGE files) */}
+          <div
+            className="max-h-[29rem] overflow-y-auto pr-1"
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              if (el.scrollTop + el.clientHeight >= el.scrollHeight - 160) {
+                setShown((n) => Math.min(n + BATCH, files.length));
+              }
+            }}
+          >
           <div className="grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-2">
             {files.slice(0, shown).map((f) => (
               <div key={f.path} className="group relative aspect-square overflow-hidden rounded-md border border-input/60 bg-black/20">
@@ -374,10 +414,12 @@ export function MediaCurationCard() {
               </div>
             ))}
           </div>
+          </div>
           {shown < files.length && (
-            <div className="flex justify-center pt-1">
-              <Button size="sm" variant="outline" className="h-6 gap-1 px-3 text-[11px]" onClick={() => setShown((n) => n + PAGE)}>
-                <Plus className="h-3 w-3" /> {t('mc.loadMore')}
+            <div className="flex items-center justify-between pt-1 text-[11px] text-muted-foreground">
+              <span>{t('mc.showing').replace('{{a}}', String(shown)).replace('{{b}}', String(files.length))}</span>
+              <Button size="sm" variant="outline" className="h-6 px-3 text-[11px]" onClick={() => setShown((n) => Math.min(n + BATCH, files.length))}>
+                {t('mc.loadMore')}
               </Button>
             </div>
           )}
