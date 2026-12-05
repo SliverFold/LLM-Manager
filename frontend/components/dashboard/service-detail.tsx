@@ -1378,6 +1378,18 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
               {service.name}
             </span>
           )}
+          {/* The dead space between the picker and the chevron toggles too —
+              a click just left of the expand button should do what it looks
+              like it does. Invisible flex-1 hit zone; the chevron stays the
+              keyboard-reachable control (tabIndex -1 avoids a second tab stop). */}
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={toggleCollapsed}
+            title={collapsed ? t('ui.expandCard') : t('ui.collapseCard')}
+            aria-label={collapsed ? t('ui.expandCard') : t('ui.collapseCard')}
+            className="self-stretch -my-1 -ml-2 flex-1 cursor-pointer"
+          />
           {/* Expand chevron rides the same line as the picker but floats in
               the card's right padding (right:-8): the picker is 370px and
               the row only has 395, so inline placement would collide. */}
