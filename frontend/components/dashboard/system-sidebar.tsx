@@ -402,17 +402,19 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
         <SystemStats info={systemInfo} loading={loading} />
       </div>
 
+      {/* mt-auto: sit flush above the footer block (the footer itself no
+          longer absorbs the slack) so Restart hugs 'Refresh Speed'. */}
       <button
         onClick={restartManager}
         disabled={restarting}
-        className="mt-4 w-full flex items-center justify-center gap-2 rounded-lg border border-sidebar-border bg-sidebar-accent/50 px-3 py-2 text-xs font-medium text-sidebar-foreground hover:bg-sidebar-accent transition-colors disabled:opacity-50"
+        className="mt-auto w-full flex items-center justify-center gap-2 rounded-lg border border-sidebar-border bg-sidebar-accent/50 px-3 py-2 text-xs font-medium text-sidebar-foreground hover:bg-sidebar-accent transition-colors disabled:opacity-50"
         title="Restart the manager backend to reload config (services.json)"
       >
         <RefreshCw className={`h-3.5 w-3.5 text-primary ${restarting ? 'animate-spin' : ''}`} />
         {restarting ? t('sidebar.restarting') : t('sidebar.restartManager')}
       </button>
 
-      <div className="mt-auto pt-6 text-xs text-muted-foreground font-mono border-t border-sidebar-border">
+      <div className="pt-4 text-xs text-muted-foreground font-mono border-t border-sidebar-border">
         <p className="flex items-center gap-1.5">
           <span>{t('sidebar.lastUpdated')}</span>
           {onPollSecondsChange && (
