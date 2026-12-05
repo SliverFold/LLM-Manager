@@ -1,10 +1,19 @@
 {
     "hf_cache": "~/.cache/huggingface",
-    "paiton_repo": "~/paiton-vllm-plugin",
     "gguf_dirs": [
         "~/models/gguf"
     ],
     "extra_model_dirs": [],
+    "model_map_dirs": [
+        "~/Documents/Strata",
+        "~/paiton-vllm-plugin/model-cache",
+        "~/radiance/models",
+        "~/ComfyUI-Shared/models",
+        "~/vllm-models",
+        "~/minecraft-bot/models"
+    ],
+    "scan_drive_mounts": true,
+    "drive_scan_exclude": [],
     "port_base": 8000,
     "reserved_ports": [
         3000,
@@ -14,12 +23,5 @@
         8188
     ],
     "generated_scripts_dir": "scripts/generated",
-    "model_map_dirs": [
-        "~/Documents/Strata",
-        "~/paiton-vllm-plugin/model-cache",
-        "~/radiance/models",
-        "~/ComfyUI-Shared/models",
-        "~/vllm-models",
-        "~/minecraft-bot/models"
-    ]
+    "paiton_repo": "~/paiton-vllm-plugin"
 }

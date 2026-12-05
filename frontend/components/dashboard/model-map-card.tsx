@@ -208,6 +208,34 @@ export function ModelMapCard() {
     }
   }, []);
 
+  // Model scan locations: auto-discovered drive mounts (+ their scan toggle)
+  // and the configured dirs. Read from /api/models/scan-roots.
+  const [roots, setRoots] = useState<{
+    auto: boolean;
+    drives: { path: string; device: string; size_gb: number; free_gb: number; scanned: boolean }[];
+    gguf_dirs: string[];
+    model_map_dirs: string[];
+  } | null>(null);
+  const loadRoots = useCallback(async () => {
+    try {
+      const res = await fetch(getApiUrl('/api/models/scan-roots'));
+      const d = await res.json();
+      if (d?.success) setRoots(d);
+    } catch {
+      /* backend restarting */
+    }
+  }, []);
+  const patchRoots = useCallback(async (body: Record<string, unknown>) => {
+    try {
+      await fetch(getApiUrl('/api/models/scan-roots'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    } catch { /* ignore */ }
+    loadRoots();
+  }, [loadRoots]);
+
   // System data: docker images/containers/volumes, python venvs, OpenViking
   // memory, chat files. Loaded on mount (the backend serves the persisted
   // scan instantly) and re-polled every 2 min so the visible rows update
@@ -311,7 +339,8 @@ export function ModelMapCard() {
   useEffect(() => {
     load();
     loadScan();
-  }, [load, loadScan]);
+    loadRoots();
+  }, [load, loadScan, loadRoots]);
 
   // Poll while a scan is running.
   useEffect(() => {
@@ -680,6 +709,47 @@ export function ModelMapCard() {
           )}
         </div>
       </div>
+
+      {/* Model scan locations: auto-discovered drive mounts (+ per-drive
+          toggle) and the configured scan dirs. Drives appearing here get
+          walked by the model scans; downloads can target them too. */}
+      {roots && (roots.drives.length > 0 || roots.model_map_dirs.length > 0) && (
+        <div className="rounded-md border border-border/60">
+          <div className="w-full flex items-center gap-2 px-2.5 py-1.5 text-xs">
+            <span className="truncate flex-1 text-left">{t('map.rootsTitle')}</span>
+            <label className="flex items-center gap-1.5 text-muted-foreground cursor-pointer shrink-0">
+              <input
+                type="checkbox"
+                className="h-3 w-3 rounded border-input"
+                checked={roots.auto}
+                onChange={(e) => patchRoots({ auto: e.target.checked })}
+              />
+              {t('map.rootsAuto')}
+            </label>
+          </div>
+          <div className="px-2.5 pb-2 space-y-0.5">
+            {roots.drives.map((d) => (
+              <label key={d.path} className="flex items-center gap-2 text-xs py-0.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="h-3 w-3 rounded border-input"
+                  checked={d.scanned}
+                  onChange={(e) => patchRoots({ path: d.path, scanned: e.target.checked })}
+                />
+                <span className="flex-1 truncate text-muted-foreground" title={d.device}>{d.path}</span>
+                <span className="text-[10px] text-muted-foreground/70 tabular-nums shrink-0">
+                  {d.size_gb} GB · {d.free_gb} GB
+                </span>
+              </label>
+            ))}
+            {(roots.gguf_dirs.length > 0 || roots.model_map_dirs.length > 0) && (
+              <div className="text-[10px] text-muted-foreground/70 pt-1 leading-relaxed break-all">
+                {t('map.rootsConfigured')}: {[...roots.gguf_dirs, ...roots.model_map_dirs].join(', ')}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
       </CollapsibleCard>
 
       {/* Trashcan dialog: untrack only, or delete from the drive */}

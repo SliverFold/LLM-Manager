@@ -6631,7 +6631,7 @@ def models_map():
     dir) so per-repo folders roll up into their parent location. Models
     without a path (store-managed, catalog) go to 'store'.
     """
-    from loaders.base import load_platform_config, expand
+    from loaders.base import load_platform_config, expand, model_scan_drive_roots
     cfg = load_platform_config()
     roots = []
 
@@ -6646,7 +6646,8 @@ def models_map():
     for base in [cfg.get('hf_cache', '~/.cache/huggingface'),
                  '~/.lmstudio/models', '~/.ollama/models'] + \
                 list(cfg.get('gguf_dirs', [])) + list(cfg.get('extra_model_dirs', [])) + \
-                list(cfg.get('model_map_dirs', [])):
+                list(cfg.get('model_map_dirs', [])) + \
+                [d['path'] for d in model_scan_drive_roots(cfg)]:
         _add_root(base)
     try:
         for svc in load_services_config():
@@ -6926,6 +6927,7 @@ MODEL_SCAN_SKIP_DIRS = {
     '.npm', '.cargo', '.rustup', '.local', '.cache', '.npm-global',
     '.hermes', '.config', '.vscode', '.idea', '.flatpak', '.snap',
     'lost+found', '.docker', 'CMakeFiles', 'testdata', '.godot', '.internal',
+    'steamlibrary', 'steamapps', 'steam', '.steam',
 }
 MODEL_SCAN_SUFFIXES = ('.gguf', '.safetensors', '.bin', '.rad')
 # .bin is ambiguous (CMake ABI probes, LibreOffice helpers, test fixtures) —
@@ -6940,7 +6942,7 @@ def _model_scan_known_dirs():
     model scan detects (service model_paths, the paiton plugin's own model
     dir, etc.) — if the manager already maps a model, it isn't rogue.
     """
-    from loaders.base import load_platform_config, expand, scan_all_model_dirs
+    from loaders.base import load_platform_config, expand, scan_all_model_dirs, model_scan_drive_roots
     cfg = load_platform_config()
     known = [
         expand(cfg.get('hf_cache', '~/.cache/huggingface')),
@@ -6950,6 +6952,9 @@ def _model_scan_known_dirs():
     for base in cfg.get('gguf_dirs', []) + cfg.get('extra_model_dirs', []) + \
                 cfg.get('model_map_dirs', []):
         known.append(expand(base))
+    # Scanned drive mounts are mapped by the Model Map scan — their files
+    # aren't rogue.
+    known += [d['path'] for d in model_scan_drive_roots(cfg)]
     try:
         for m in scan_all_model_dirs(cfg):
             if m.get('path'):
@@ -6984,7 +6989,7 @@ def _model_scan_walk():
                     rp = os.path.realpath(p)
                 except OSError:
                     continue
-                if rp in known or d in MODEL_SCAN_SKIP_DIRS:
+                if rp in known or d.lower() in MODEL_SCAN_SKIP_DIRS:
                     continue
                 keep.append(d)
             dirnames[:] = keep
@@ -7072,6 +7077,54 @@ def model_scan_status():
     ignored = _model_ignore_load()
     st['rogue'] = [r for r in st['rogue'] if r.get('path') not in ignored]
     return jsonify(st)
+
+
+@app.route('/api/models/scan-roots')
+def model_scan_roots_api():
+    """Model scan roots: mounted physical drives (auto-discovered) + the
+    configured scan dirs, for the Model Map card's locations UI."""
+    from loaders.base import (load_platform_config, discovered_drive_roots,
+                              model_scan_drive_roots, gguf_scan_roots)
+    cfg = load_platform_config()
+    scanned = {d['path'] for d in model_scan_drive_roots(cfg)}
+    drives = [{**d, 'scanned': d['path'] in scanned} for d in discovered_drive_roots()]
+    return jsonify({
+        'success': True,
+        'auto': bool(cfg.get('scan_drive_mounts', True)),
+        'drives': drives,
+        'gguf_roots': gguf_scan_roots(cfg),
+        'gguf_dirs': list(cfg.get('gguf_dirs', [])) + list(cfg.get('extra_model_dirs', [])),
+        'model_map_dirs': list(cfg.get('model_map_dirs', [])),
+    })
+
+
+@app.route('/api/models/scan-roots', methods=['POST'])
+def model_scan_roots_update():
+    """Toggle whether mounted drives join the model scans.
+    Body: {auto: bool} for the global switch, or {path, scanned: bool} to
+    include/exclude one discovered drive mount."""
+    from loaders.base import (load_platform_config, discovered_drive_roots,
+                              PLATFORM_CONFIG_FILE)
+    body = request.get_json(silent=True) or {}
+    cfg = load_platform_config()
+    if 'auto' in body:
+        cfg['scan_drive_mounts'] = bool(body['auto'])
+    path = (body.get('path') or '').strip()
+    if path:
+        if path not in {d['path'] for d in discovered_drive_roots()}:
+            return jsonify({'success': False, 'message': 'not a discovered drive mount'}), 400
+        excl = [e for e in cfg.get('drive_scan_exclude', []) if e != path]
+        if not body.get('scanned', True):
+            excl.append(path)
+        cfg['drive_scan_exclude'] = excl
+    try:
+        tmp = PLATFORM_CONFIG_FILE + '.tmp'
+        with open(tmp, 'w') as f:
+            json.dump(cfg, f, indent=4)
+        os.replace(tmp, PLATFORM_CONFIG_FILE)
+    except OSError as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
+    return jsonify({'success': True})
 
 
 @app.route('/api/services/generate', methods=['POST'])

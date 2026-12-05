@@ -26,6 +26,11 @@ DEFAULT_PLATFORM_CONFIG = {
     # serve itself (Strata, ComfyUI, Radiance, paiton caches, …). Never
     # fed to the service picker.
     "model_map_dirs": [],
+    # Auto-scan the mount points of real physical drives (every mounted block
+    # device except the root filesystem). Drive mounts can be individually
+    # excluded in drive_scan_exclude (by mount point).
+    "scan_drive_mounts": True,
+    "drive_scan_exclude": [],
     # Base for auto-assigned service ports
     "port_base": 8000,
     # Never assign these ports
@@ -46,6 +51,102 @@ def load_platform_config():
         with open(PLATFORM_CONFIG_FILE, 'w') as f:
             json.dump(DEFAULT_PLATFORM_CONFIG, f, indent=4)
     return cfg
+
+
+# ---------------------------------------------------------------------------
+# Mounted-drive discovery — real physical drives join the model scans
+# ---------------------------------------------------------------------------
+
+_DRIVE_SCAN_FSTYPES = {'ext2', 'ext3', 'ext4', 'btrfs', 'xfs', 'f2fs',
+                       'vfat', 'exfat', 'ntfs', 'ntfs3', 'zfs', 'nilfs2'}
+_DRIVE_SCAN_MIN_GB = 20.0
+_drive_roots_cache = {'at': 0.0, 'roots': []}
+
+
+def _base_device(dev):
+    """Partition path -> whole-disk name (nvme0n1p2 -> nvme0n1, sda1 -> sda)."""
+    d = os.path.basename(str(dev).replace('/dev/mapper/', '').split('/')[-1])
+    if re.fullmatch(r'nvme\d+n\d+p\d+', d):
+        d = re.sub(r'p\d+$', '', d)
+    elif re.fullmatch(r'[a-z]+\d+', d):
+        d = re.sub(r'\d+$', '', d)
+    return d
+
+
+def discovered_drive_roots(max_age=60.0):
+    """Mount points of real physical drives (0.5.361).
+
+    One entry per mounted block device ≥ 20 GB with a real filesystem —
+    btrfs subvolume mounts of one device collapse to a single root (the
+    shortest mount path wins). The root filesystem is skipped: its models
+    come from the configured dirs, and walking all of '/' in the model
+    pickers would stall them. Returns [{path, device, size_gb, free_gb}],
+    cached for max_age seconds (mount tables change rarely).
+    """
+    import time
+    now = time.time()
+    if now - _drive_roots_cache['at'] < max_age:
+        return _drive_roots_cache['roots']
+    roots = []
+    try:
+        import psutil
+        parts = psutil.disk_partitions(all=False)
+        # The device hosting '/' is the OS drive — its subvolume mounts
+        # (/srv, /var/…) are not separate drives and its models come from
+        # the configured dirs; skip the whole device.
+        root_dev = ''
+        for p in parts:
+            if p.mountpoint == '/':
+                root_dev = _base_device(p.device)
+                break
+        best = {}
+        for p in parts:
+            fst = (p.fstype or '').lower()
+            if fst not in _DRIVE_SCAN_FSTYPES:
+                continue
+            mnt = p.mountpoint
+            if mnt == '/' or mnt.startswith(('/home', '/snap', '/proc', '/sys', '/dev', '/tmp')):
+                continue
+            dev = _base_device(p.device)
+            if not dev or dev.startswith('loop'):
+                continue
+            if dev == root_dev:
+                continue
+            try:
+                u = psutil.disk_usage(mnt)
+            except OSError:
+                continue
+            if u.total < _DRIVE_SCAN_MIN_GB * 1024 ** 3:
+                continue
+            cur = best.get(dev)
+            if cur is None or (len(mnt), -u.total) < (len(cur['path']), -cur['size_gb']):
+                best[dev] = {'path': mnt, 'device': dev,
+                             'size_gb': round(u.total / 1024 ** 3),
+                             'free_gb': round(u.free / 1024 ** 3)}
+        roots = sorted(best.values(), key=lambda d: d['path'])
+    except Exception:
+        roots = []
+    _drive_roots_cache['at'] = now
+    _drive_roots_cache['roots'] = roots
+    return roots
+
+
+def model_scan_drive_roots(cfg=None):
+    """Drive mount points that should be scanned (config-filtered)."""
+    cfg = cfg or load_platform_config()
+    if not cfg.get('scan_drive_mounts', True):
+        return []
+    excl = {os.path.normpath(e) for e in cfg.get('drive_scan_exclude', [])}
+    return [d for d in discovered_drive_roots() if d['path'] not in excl]
+
+
+def gguf_scan_roots(cfg=None):
+    """Every directory GGUF downloads + the GGUF picker treat as first-class:
+    configured gguf_dirs/extra_model_dirs plus scanned drive mounts."""
+    cfg = cfg or load_platform_config()
+    roots = [expand(b) for b in cfg.get('gguf_dirs', []) + cfg.get('extra_model_dirs', [])]
+    roots += [d['path'] for d in model_scan_drive_roots(cfg)]
+    return roots
 
 
 def _run(cmd, timeout=10):
@@ -146,11 +247,20 @@ def scan_hf_cache(cfg=None):
 
 
 def scan_gguf_dirs(cfg=None):
-    """Scan configured GGUF directories for .gguf files."""
+    """Scan configured GGUF directories + scanned drive mounts for .gguf files."""
     cfg = cfg or load_platform_config()
     models = []
-    for base in cfg.get('gguf_dirs', []) + cfg.get('extra_model_dirs', []):
-        for f in sorted(glob.glob(os.path.join(expand(base), '**', '*.gguf'), recursive=True)):
+    for base in gguf_scan_roots(cfg):
+        root = expand(base)
+        if not os.path.isdir(root):
+            continue
+        found = []
+        for dirpath, dirnames, filenames in os.walk(root, onerror=lambda e: None):
+            dirnames[:] = [d for d in dirnames if d.lower() not in MODEL_MAP_SKIP_DIRS]
+            for name in filenames:
+                if name.lower().endswith('.gguf'):
+                    found.append(os.path.join(dirpath, name))
+        for f in sorted(found):
             try:
                 size = os.path.getsize(f)
             except OSError:
@@ -172,6 +282,8 @@ MODEL_MAP_WEIGHT_EXTS = ('.gguf', '.safetensors', '.bin', '.rad', '.pt', '.torch
 MODEL_MAP_SKIP_DIRS = {
     'node_modules', '.git', '__pycache__', 'venv', '.venv', 'site-packages',
     '.npm', '.cache', 'lost+found',
+    # game libraries: enormous file counts, never hold model weights
+    'steamlibrary', 'steamapps', 'steam', '.steam',
 }
 # Basenames that carry no identity of their own — prefix with parent dir.
 _GENERIC_WEIGHT_PREFIXES = ('model', 'weights', 'pytorch_model', 'consolidated')
@@ -189,13 +301,14 @@ def scan_model_map_dirs(cfg=None):
     cfg = cfg or load_platform_config()
     models = []
     seen_paths = set()
-    for root_base in cfg.get('model_map_dirs', []):
+    drive_roots = [d['path'] for d in model_scan_drive_roots(cfg)]
+    for root_base in list(cfg.get('model_map_dirs', [])) + drive_roots:
         root = expand(root_base)
         if not os.path.isdir(root):
             continue
         shards = {}
         for dirpath, dirnames, filenames in os.walk(root, onerror=lambda e: None):
-            dirnames[:] = [d for d in dirnames if d not in MODEL_MAP_SKIP_DIRS]
+            dirnames[:] = [d for d in dirnames if d.lower() not in MODEL_MAP_SKIP_DIRS]
             for name in filenames:
                 ext = os.path.splitext(name)[1].lower()
                 if ext not in MODEL_MAP_WEIGHT_EXTS:

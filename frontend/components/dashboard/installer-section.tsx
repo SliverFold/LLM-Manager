@@ -740,6 +740,10 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
   const [ollamaModelDownloading, setOllamaModelDownloading] = useState(false);
   const [llamacppModelDeleting, setLlamacppModelDeleting] = useState(false);
   const [ollamaModelDeleting, setOllamaModelDeleting] = useState(false);
+  // GGUF download destinations: gguf_dirs + scanned drive mounts (from
+  // /api/models/scan-roots). Shown as a picker when a drive is mounted.
+  const [ggufDests, setGgufDests] = useState<string[]>([]);
+  const [ggufDest, setGgufDest] = useState('');
   const [uninstalling, setUninstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands'>(null);
   const [updating, setUpdating] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands'>(null);
   const [radianceInstalling, setRadianceInstalling] = useState(false);
@@ -916,19 +920,25 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
     let active = true;
     const load = async () => {
       try {
-        const [vres, lres, pres, cres, ores] = await Promise.all([
+        const [vres, lres, pres, cres, ores, rres] = await Promise.all([
           fetch(getApiUrl('/api/installer/vllm-models')),
           fetch(getApiUrl('/api/installer/lmstudio-models')),
           fetch(getApiUrl('/api/installer/paiton-models')),
           fetch(getApiUrl('/api/installer/llamacpp-models')),
           fetch(getApiUrl('/api/installer/ollama-models')),
+          fetch(getApiUrl('/api/models/scan-roots')),
         ]);
+        let rdata: any = null;
+        try { rdata = await rres.json(); } catch { rdata = null; }
+        if (active && rdata?.success && Array.isArray(rdata.gguf_roots)) {
+          setGgufDests(rdata.gguf_roots);
+          setGgufDest((cur) => (cur && rdata.gguf_roots.includes(cur) ? cur : rdata.gguf_roots[0] || ''));
+        }
         const vdata = await vres.json();
         const ldata = await lres.json();
         const pdata = await pres.json();
         const cdata = await cres.json();
         const odata = await ores.json();
-        if (!active) return;
         if (vdata.success) {
           setVllmModels(vdata.models);
           if (vdata.models.length) setVllmModel(vdata.models[0].slug);
@@ -1880,7 +1890,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
         const res = await fetch(getApiUrl('/api/installer/llamacpp-model'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ model: llamacppModel }),
+          body: JSON.stringify({ model: llamacppModel, ...(ggufDests.length > 1 && ggufDest ? { dest: ggufDest } : {}) }),
         });
         const data: { success: boolean; job?: string; message?: string } = await res.json();
         if (data.success && data.job) {
@@ -1897,7 +1907,7 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
         setLlamacppModelDownloading(false);
       }
     },
-    [t, llamacppModel]
+    [t, llamacppModel, ggufDests, ggufDest]
   );
 
   const startOllamaModel = useCallback(
@@ -2774,6 +2784,22 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
                   )}
                 </div>
                 <ModelSourceLink url={llamacppModels.find((m) => m.slug === llamacppModel)?.url || `https://huggingface.co/${llamacppModel}`} name={llamacppModel} />
+                {/* Drive picker: GGUF downloads can land on any scanned
+                    location (a mounted drive keeps big models off the OS disk). */}
+                {ggufDests.length > 1 && (
+                  <div className="flex items-center gap-2 pt-0.5">
+                    <label className="text-[11px] text-muted-foreground shrink-0">{t('inst.gDestLabel')}</label>
+                    <select
+                      value={ggufDest}
+                      onChange={(e) => setGgufDest(e.target.value)}
+                      className="h-6 flex-1 min-w-[200px] rounded-md border border-input bg-transparent px-2 text-[11px] text-foreground appearance-none cursor-pointer"
+                    >
+                      {ggufDests.map((r) => (
+                        <option key={r} value={r}>{r}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
         </CollapsibleCard>
         )}

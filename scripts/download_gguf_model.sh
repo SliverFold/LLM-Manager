@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # vllm-model-manager: download a GGUF model for the llama.cpp loader.
 #
-# Usage: download_gguf_model.sh <repo> <file> <slug>
+# Usage: download_gguf_model.sh <repo> <file> <slug> [dest_root]
 #   repo:  HF repo name (e.g. bartowski/Qwen4-35B-A3B-GGUF)
 #   file:  the specific GGUF file to download (e.g. Qwen4-35B-A3B-Q4_K_M.gguf)
 #   slug:  model slug (used as the download dir name)
+#   dest_root: optional scan root to download under (a mounted drive, e.g.
+#     /mnt/data) — defaults to ~/models/gguf. The manager validates it is a
+#     scanned model location before ever calling this.
 #
 # Same curated catalog as the LM Studio downloader — the file lands under
 # ~/models/gguf/<slug>/, which is the dir the manager's GGUF scan reads
@@ -18,8 +21,7 @@ log() { echo "[$(date '+%Y-%d %H:%M:%S')] $*"; }
 REPO="${1:?repo required}"
 FILE="${2:?file required}"
 SLUG="${3:?slug required}"
-
-MODELS_DIR="${HOME}/models/gguf"
+MODELS_DIR="${4:-${HOME}/models/gguf}"
 DEST="$MODELS_DIR/$SLUG"
 mkdir -p "$DEST"
 

@@ -2805,9 +2805,28 @@ def gguf_quant_tag(file_name):
     return m.group(1).upper() if m else ''
 
 
+def _validate_gguf_dest(dest):
+    """None if dest is a GGUF scan root (configured gguf_dirs or a scanned
+    drive mount) and writable; error string otherwise. Keeping the download
+    inside a scanned root is what makes the file instantly visible to every
+    GGUF loader's model dropdown — and it blocks arbitrary-path writes."""
+    from loaders.base import gguf_scan_roots
+    try:
+        d = os.path.realpath(os.path.expanduser(dest))
+        allowed = [os.path.realpath(os.path.expanduser(r)) for r in gguf_scan_roots()]
+    except (OSError, RuntimeError, TypeError):
+        return 'invalid download destination'
+    if d not in allowed:
+        return f'download destination must be a scanned model location ({", ".join(allowed)})'
+    if not os.path.isdir(d) or not os.access(d, os.W_OK | os.X_OK):
+        return f'download destination is not writable: {dest}'
+    return None
+
+
 def _start_model_job(kind, params):
     """Start a model download job for vLLM or LM Studio.
-    params: {model: slug}. Returns (job_id, error)."""
+    params: {model: slug, dest?: gguf scan root for llamacpp downloads}.
+    Returns (job_id, error)."""
     from model_catalog import VLLM_MODELS, LMSTUDIO_MODELS
     model = params.get('model')
     catalog = VLLM_MODELS if kind == 'vllm' else LMSTUDIO_MODELS
@@ -2825,6 +2844,14 @@ def _start_model_job(kind, params):
     else:
         script = 'download_gguf_model.sh' if kind == 'llamacpp' else 'download_lmstudio_model.sh'
     file_arg = gguf_quant_tag(entry.get('file', '')) if kind == 'ollama' else entry.get('file', '')
+    extra_args = []
+    if kind == 'llamacpp':
+        dest = (params.get('dest') or '').strip()
+        if dest:
+            err = _validate_gguf_dest(dest)
+            if err:
+                return None, err
+            extra_args = [dest]
     with JOBS_LOCK:
         active = _ACTIVE.get(f'{kind}-model')
         if active and JOBS.get(active, {}).get('status') == 'running':
@@ -2841,7 +2868,7 @@ def _start_model_job(kind, params):
         }
         _ACTIVE[f'{kind}-model'] = job_id
     LOG_DIR.mkdir(exist_ok=True)
-    cmd = ['bash', str(SCRIPTS_DIR / script), entry['repo'], file_arg, entry['slug']]
+    cmd = ['bash', str(SCRIPTS_DIR / script), entry['repo'], file_arg, entry['slug']] + extra_args
     t = threading.Thread(target=_job_worker, args=(job_id, log_file, cmd), daemon=True)
     t.start()
     return job_id, None
@@ -2899,6 +2926,24 @@ def check_model_download_status(models, kind='vllm'):
     lms_models_dir = os.path.expanduser('~/.lmstudio/models')
     paiton_cache = os.path.expanduser('~/paiton-vllm-plugin/model-cache')
     ollama_names = None  # `ollama list` output, fetched once per call
+
+    # For llama.cpp: ONE pruned walk of the GGUF roots per call, reused by
+    # every curated model. A per-model recursive glob across mounted drives
+    # (which can hold hundreds of GB) made this endpoint take minutes.
+    gguf_index: set = set()
+    gguf_dir_index: set = set()
+    if kind == 'llamacpp':
+        from loaders.base import gguf_scan_roots, MODEL_MAP_SKIP_DIRS
+        _gguf_roots = gguf_scan_roots() or [os.path.expanduser('~/models/gguf')]
+        for _root in _gguf_roots:
+            for dirpath, dirnames, filenames in os.walk(_root, topdown=True):
+                dirnames[:] = [d for d in dirnames
+                               if d.lower() not in MODEL_MAP_SKIP_DIRS and not d.startswith('.')]
+                for f in filenames:
+                    if f.lower().endswith(('.gguf', '.safetensors')):
+                        gguf_index.add(f)
+                for d in dirnames:
+                    gguf_dir_index.add(d)
     
     for m in models:
         repo = m.get('repo', '')
@@ -2962,18 +3007,20 @@ def check_model_download_status(models, kind='vllm'):
                 m['downloaded'] = found
                 m['download_pct'] = 100 if found else 0
         elif kind == 'llamacpp':
-            # llama.cpp scans gguf_dirs (~/models/gguf); the downloader puts
-            # the file at ~/models/gguf/<slug>/<file>. Look for the file name
-            # recursively (wildcards allowed, like the lmstudio check).
-            gguf_root = os.path.expanduser('~/models/gguf')
+            # llama.cpp scans gguf_dirs + scanned drive mounts; the downloader
+            # puts the file at <root>/<slug>/<file>. Match against the index
+            # built once above (wildcard file names fnmatch against it).
             file = m.get('file', '')
             found = False
-            if os.path.exists(gguf_root):
-                if file:
-                    found = bool(glob.glob(os.path.join(gguf_root, '**', file), recursive=True))
+            if file:
+                if any(ch in file for ch in '*?['):
+                    import fnmatch
+                    found = any(fnmatch.fnmatch(n, file) for n in gguf_index)
                 else:
-                    _org, _, repo_name = repo.partition('/')
-                    found = bool(repo_name) and bool(glob.glob(os.path.join(gguf_root, '**', repo_name), recursive=True))
+                    found = file in gguf_index
+            else:
+                _org, _, repo_name = repo.partition('/')
+                found = bool(repo_name) and repo_name in gguf_dir_index
             m['downloaded'] = found
             m['download_pct'] = 100 if found else 0
         elif kind == 'ollama':
@@ -4767,6 +4814,7 @@ def delete_downloaded_model(kind, params):
 
     targets = []
     base = ''
+    extra_roots = []
     if kind == 'vllm':
         # HF cache structure, same as check_model_download_status: the whole
         # models--{org}--{repo} dir (snapshots + refs).
@@ -4795,14 +4843,18 @@ def delete_downloaded_model(kind, params):
         targets = [os.path.join(paiton_cache, d) for d in entry['dirs'] if os.path.isdir(os.path.join(paiton_cache, d))]
     elif kind == 'llamacpp':
         import glob
-        gguf_root = os.path.expanduser('~/models/gguf')
-        base = gguf_root
+        from loaders.base import gguf_scan_roots
+        roots = gguf_scan_roots() or [os.path.expanduser('~/models/gguf')]
+        base = roots[0]
+        extra_roots = roots[1:]  # downloads may have been sent to a drive mount
         file = entry.get('file', '')
-        if file:
-            targets = glob.glob(os.path.join(gguf_root, '**', file), recursive=True)
-        slug_dir = os.path.join(gguf_root, entry.get('slug', ''))
-        if entry.get('slug') and os.path.isdir(slug_dir):
-            targets.append(slug_dir)
+        targets = []
+        for r in roots:
+            if file:
+                targets += glob.glob(os.path.join(r, '**', file), recursive=True)
+            slug_dir = os.path.join(r, entry.get('slug', ''))
+            if entry.get('slug') and os.path.isdir(slug_dir):
+                targets.append(slug_dir)
     elif kind == 'ollama':
         # Not a path delete: Ollama owns its blob store. Remove the pulled
         # hf.co manifest(s) via `ollama rm`, resolving the exact stored names
@@ -4888,11 +4940,12 @@ def delete_downloaded_model(kind, params):
     # in base, and the shared real file is left untouched (its owning backend
     # reports it and frees it when IT deletes the model).
     if base and targets:
-        root = os.path.realpath(base) + os.sep
+        roots_ok = [os.path.realpath(base) + os.sep] + \
+                   [os.path.realpath(r) + os.sep for r in extra_roots]
         media_kind = kind in MEDIA_MODELS
         outside = []
         for t in targets:
-            if os.path.realpath(t).startswith(root):
+            if any(os.path.realpath(t).startswith(r) for r in roots_ok):
                 continue
             if (media_kind and os.path.islink(t)
                     and os.path.abspath(t).startswith(os.path.abspath(base) + os.sep)):
