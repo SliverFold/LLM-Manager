@@ -19,6 +19,7 @@ import threading
 import time
 import re
 import urllib.request
+import urllib.error
 from datetime import datetime, date
 from pathlib import Path
 
@@ -100,6 +101,118 @@ def _gpu_metrics_rocm():
         print(f"rocm-smi metrics failed: {e}")
     return None
 
+def _hwmon_sensors(dev):
+    """amdgpu hwmon sensors of a drm card's device dir, keyed by sensor label
+    (lowercased): temps in milli-°C, freqs in Hz, powers in µW. Only entries
+    with a readable *_input are kept (power1_input is absent on gfx12xx —
+    power1_average is read separately below)."""
+    out = {}
+    try:
+        hws = list(Path(dev, 'hwmon').glob('hwmon*'))
+    except OSError:
+        return out
+    for hw in hws:
+        for lp in hw.glob('*_label'):
+            stem = lp.name[:-len('_label')]
+            inp = hw / (stem + '_input')
+            try:
+                raw = inp.read_text().strip()
+                if raw:
+                    out[lp.read_text().strip().lower()] = float(raw)
+            except (OSError, ValueError):
+                continue
+    return out
+
+
+def _amd_power_avg(dev):
+    """Average board power (W) for one drm card: hwmon powerN_average (µW).
+    gfx12xx (R9700/9070) leave power1_input empty but fill power1_average —
+    the same number rocm-smi's 'Average Graphics Package Power' reads."""
+    try:
+        for hw in Path(dev, 'hwmon').glob('hwmon*'):
+            for cap in hw.glob('power*_average'):
+                raw = cap.read_text().strip()
+                if raw:
+                    return float(raw) / 1e6
+    except (OSError, ValueError):
+        pass
+    return 0.0
+
+
+_GPU_NAMES_TTL = 3600.0
+_GPU_NAMES_CACHE = {'ts': 0.0, 'names': {}}
+
+
+def _gpu_names_cached():
+    """Card names change only at reboot — pay the rocm-smi cost once an hour
+    instead of once per 2s poll."""
+    now = time.time()
+    if not _GPU_NAMES_CACHE['names'] or now - _GPU_NAMES_CACHE['ts'] >= _GPU_NAMES_TTL:
+        _GPU_NAMES_CACHE['names'] = _gpu_names_rocm()
+        _GPU_NAMES_CACHE['ts'] = now
+    return _GPU_NAMES_CACHE['names']
+
+
+def _gpu_amd_sysfs():
+    """GPU metrics straight from amdgpu sysfs — microseconds, no subprocess.
+    This is the steady-state path: the dashboard polls /api/gpu every 2s and
+    the rocm-smi CLI cost ~250 ms + ~0.6 CPU-s per poll for the same numbers.
+    Returns [] when the kernel doesn't expose the files, so the caller falls
+    back to the rocm-smi CLI. Order: ascending cardN == PCI order ==
+    rocm-smi card order (what power_limit indexing relied on)."""
+    try:
+        cards = [p for p in Path('/sys/class/drm').iterdir()
+                 if p.name.startswith('card') and p.name[4:].isdigit()]
+    except OSError:
+        return []
+    names = _gpu_names_cached()
+    gpus = []
+    for c in sorted(cards, key=lambda p: int(p.name[4:])):
+        dev = c / 'device'
+        try:
+            busy = float((dev / 'gpu_busy_percent').read_text())
+            vram_used = float((dev / 'mem_info_vram_used').read_text())
+            vram_total = float((dev / 'mem_info_vram_total').read_text())
+        except (OSError, ValueError):
+            continue
+        s = _hwmon_sensors(dev)
+        # sclk = shader clock (freq1, matches KDE/rocm-smi 'sclk'); mclk is
+        # the memory BASE clock — double for the DDR effective rate, same
+        # convention as the rocm-smi path below.
+        clock_mhz = s.get('sclk', 0.0) / 1e6
+        mem_clock_mhz = s.get('mclk', 0.0) / 1e6 * 2
+        # Power limit: same hwmon sensor (power1_cap, µW), replacing the
+        # separate /sys/class/hwmon scan the rocm path needed.
+        power_limit = 0
+        try:
+            for hw in dev.glob('hwmon/hwmon*'):
+                for cap in hw.glob('power1_cap'):
+                    raw = cap.read_text().strip()
+                    if raw:
+                        power_limit = float(raw) / 1e6
+                        break
+        except (OSError, ValueError):
+            pass
+        idx = len(gpus)
+        gpus.append({
+            'index': idx,
+            # rocm-smi numbers cards from 0; sysfs cardN numbering may start
+            # at 1 — key the name by the same idx the UI uses.
+            'name': names.get(f'card{idx}', {}).get('Card Series', f'AMD GPU {idx}'),
+            'vendor': 'amd',
+            'utilization': busy,
+            'memory_used': vram_used / 1024 ** 2,
+            'memory_total': vram_total / 1024 ** 2,
+            'temperature': s.get('junction', 0.0) / 1000,   # hotspot
+            'memory_temperature': s.get('mem', 0.0) / 1000,  # VRAM
+            'power_draw': _amd_power_avg(dev),
+            'power_limit': power_limit,
+            'clock_mhz': clock_mhz,
+            'mem_clock_mhz': mem_clock_mhz
+        })
+    return gpus
+
+
 def _gpu_names_rocm():
     try:
         result = subprocess.run(
@@ -131,7 +244,11 @@ def _amd_power_caps():
         return []
 
 def get_gpu_info():
-    """Get GPU info (AMD rocm-smi first, nvidia-smi as fallback)"""
+    """Get GPU info — AMD via amdgpu sysfs first (µs, no subprocess), rocm-smi
+    CLI for kernels without the sysfs files, nvidia-smi as the NVIDIA path."""
+    gpus = _gpu_amd_sysfs()
+    if gpus:
+        return gpus
     metrics = _gpu_metrics_rocm()
     if metrics:
         names = _gpu_names_rocm()
@@ -222,8 +339,18 @@ def get_gpu_info():
         print(f"Failed to get GPU info: {e}")
         return []
 
-def get_process_gpu_usage(pid):
-    """Get GPU usage for a specific process (AMD: rocm-smi --showpids, nvidia-smi as fallback)"""
+_GPU_PIDS_TTL = 5.0
+_GPU_PIDS_CACHE = {'ts': 0.0, 'map': None}
+
+
+def _rocm_pid_vram(ttl=_GPU_PIDS_TTL):
+    """PID -> VRAM bytes for every GPU process (rocm-smi --showpids), cached
+    for a moment so one /api/services poll pays ONE subprocess however many
+    services it checks. None when the probe failed (caller may fall back)."""
+    now = time.time()
+    if now - _GPU_PIDS_CACHE['ts'] < ttl:
+        return _GPU_PIDS_CACHE['map']
+    m = None
     try:
         result = subprocess.run(
             [_rocm_smi(), '--showpids'],
@@ -232,16 +359,29 @@ def get_process_gpu_usage(pid):
             timeout=5
         )
         if result.returncode == 0:
+            m = {}
             for line in result.stdout.strip().split('\n'):
                 parts = [p.strip() for p in line.split('\t')]
-                if len(parts) >= 4 and parts[0] == str(pid):
+                if len(parts) >= 4 and parts[0].isdigit():
                     try:
-                        return float(parts[3]) / 1024 ** 2  # VRAM USED, bytes -> MB
+                        # A process can hold several contexts (KFD + render):
+                        # sum, don't overwrite.
+                        m[int(parts[0])] = m.get(int(parts[0]), 0) + int(parts[3])
                     except ValueError:
-                        return None
-            return 0
+                        pass
     except Exception as e:
         print(f"rocm-smi pids failed: {e}")
+    _GPU_PIDS_CACHE['ts'] = now
+    _GPU_PIDS_CACHE['map'] = m
+    return m
+
+
+def get_process_gpu_usage(pid):
+    """Get GPU usage for a specific process (AMD: cached rocm-smi --showpids
+    map, NVIDIA: nvidia-smi query)."""
+    m = _rocm_pid_vram()
+    if m is not None:
+        return m.get(pid, 0) / 1024 ** 2  # VRAM USED, bytes -> MB
     try:
         result = subprocess.run(
             ['nvidia-smi', '--query-compute-apps=pid,used_memory', '--format=csv,noheader,nounits'],
@@ -263,78 +403,124 @@ def get_process_gpu_usage(pid):
         print(f"Failed to get process GPU usage: {e}")
         return None
 
+_DOCKER_STATE = {}      # container name -> (ts, running, pid)
+_PROC_OBJECTS = {}      # service key -> psutil.Process (cpu% windows need a persistent object)
+
+
+def _docker_state(name, ttl=2.0):
+    """(running, pid) for a container — cached for a moment so the /api/services
+    poll and the metrics ticker don't each pay a docker exec per service."""
+    now = time.time()
+    ent = _DOCKER_STATE.get(name)
+    if ent and now - ent[0] < ttl:
+        return ent[1], ent[2]
+    running, pid = False, 0
+    try:
+        r = subprocess.run(
+            ['docker', 'ps', '--filter', f'name={name}', '--format', '{{.State}}'],
+            capture_output=True, text=True, timeout=10
+        )
+        if r.returncode == 0 and 'running' in r.stdout:
+            running = True
+            r2 = subprocess.run(
+                ['docker', 'inspect', name, '--format', '{{.State.Pid}}'],
+                capture_output=True, text=True, timeout=10
+            )
+            try:
+                pid = int(r2.stdout.strip() or 0)
+            except ValueError:
+                pid = 0
+    except (subprocess.SubprocessError, OSError):
+        pass
+    _DOCKER_STATE[name] = (now, running, pid)
+    return running, pid
+
+
+def _find_pid_psutil(pattern):
+    """pgrep -f equivalent without a subprocess per poll: regex over full
+    command lines, lowest pid wins (same as pgrep's first line)."""
+    try:
+        rx = re.compile(pattern)
+    except re.error:
+        return None
+    for p in psutil.process_iter(['pid', 'cmdline']):
+        try:
+            if p.pid == os.getpid():
+                continue
+            cmd = ' '.join(p.info['cmdline'] or [])
+            if cmd and rx.search(cmd):
+                return p.pid
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    return None
+
+
+def _port_health(port):
+    """Same verdict as `curl -s localhost:PORT/health` exit 0 — any HTTP
+    response counts — but in-process, no subprocess per poll."""
+    try:
+        with urllib.request.urlopen(f'http://localhost:{port}/health', timeout=2) as r:
+            return True
+    except urllib.error.HTTPError:
+        return True   # responded (even an error status) = port is alive
+    except Exception:
+        return False
+
+
 def check_service_status(service_key):
-    """Check service status"""
+    """Check service status — probes are process-internal + briefly cached so
+    a 2s dashboard poll costs milliseconds instead of a pgrep/curl/docker
+    subprocess and a 100 ms sleep per service."""
     service = SERVICES[service_key]
 
     try:
-        # Docker-container services (Paiton): check the container's state via docker ps,
-        # then use the container's PID for CPU/memory/GPU stats.
+        # Docker-container services (Paiton): container state via docker ps,
+        # then the container's PID for CPU/memory/GPU stats.
         container_name = service.get('container_name')
         if container_name:
-            r = subprocess.run(
-                ['docker', 'ps', '--filter', f'name={container_name}', '--format', '{{.State}}'],
-                capture_output=True, text=True, timeout=10
-            )
-            if r.returncode == 0 and 'running' in r.stdout:
-                r2 = subprocess.run(
-                    ['docker', 'inspect', container_name, '--format', '{{.State.Pid}}'],
-                    capture_output=True, text=True, timeout=10
-                )
-                try:
-                    pid = int(r2.stdout.strip() or 0)
-                except ValueError:
-                    pid = 0
-                if pid:
-                    proc = psutil.Process(pid)
-                    cpu_percent = proc.cpu_percent(interval=0.1)
-                    memory_info = proc.memory_info()
-                    memory_mb = memory_info.rss / 1024 / 1024
-                    port = service.get('port', service.get('default_params', {}).get('port', 8000))
-                    port_check = subprocess.run(
-                        ['curl', '-s', f'http://localhost:{port}/health'],
-                        capture_output=True, timeout=2
-                    )
-                    port_accessible = port_check.returncode == 0
-                    gpu_memory = get_process_gpu_usage(pid)
-                    return {
-                        'status': 'running',
-                        'pid': pid,
-                        'cpu_percent': cpu_percent,
-                        'memory_mb': memory_mb,
-                        'port_accessible': port_accessible,
-                        'gpu_memory_mb': gpu_memory,
-                        'uptime': datetime.fromtimestamp(proc.create_time()).strftime('%Y-%m-%d %H:%M:%S'),
-                        'uptime_seconds': int(time.time() - proc.create_time())
-                    }
+            running, pid = _docker_state(container_name)
+            if running and pid:
+                proc = psutil.Process(pid)
+                cpu_percent = proc.cpu_percent(None)
+                memory_info = proc.memory_info()
+                memory_mb = memory_info.rss / 1024 / 1024
+                port = service.get('port', service.get('default_params', {}).get('port', 8000))
+                port_accessible = _port_health(port)
+                gpu_memory = get_process_gpu_usage(pid)
+                return {
+                    'status': 'running',
+                    'pid': pid,
+                    'cpu_percent': cpu_percent,
+                    'memory_mb': memory_mb,
+                    'port_accessible': port_accessible,
+                    'gpu_memory_mb': gpu_memory,
+                    'uptime': datetime.fromtimestamp(proc.create_time()).strftime('%Y-%m-%d %H:%M:%S'),
+                    'uptime_seconds': int(time.time() - proc.create_time())
+                }
+            if running:
                 return {'status': 'running', 'port_accessible': False}
             return {'status': 'stopped'}
 
         # Process-based services: check if the process is running
-        result = subprocess.run(
-            ['pgrep', '-f', service['process_pattern']],
-            capture_output=True,
-            text=True
-        )
+        pid = _find_pid_psutil(service['process_pattern'])
 
-        if result.returncode == 0 and result.stdout.strip():
-            pid = int(result.stdout.strip().split('\n')[0])
-
+        if pid:
             # Get process info
             try:
-                proc = psutil.Process(pid)
-                cpu_percent = proc.cpu_percent(interval=0.1)
+                proc = _PROC_OBJECTS.get(service_key)
+                if not proc or proc.pid != pid:
+                    proc = psutil.Process(pid)
+                    _PROC_OBJECTS[service_key] = proc
+                # interval=None: % over the window since this object's previous
+                # call — no 100 ms sleep per service per poll. The first call
+                # reports the average since process start.
+                cpu_percent = proc.cpu_percent(None)
                 memory_info = proc.memory_info()
                 memory_mb = memory_info.rss / 1024 / 1024
 
                 # Check if the port is accessible
                 port = service.get('port', service.get('default_params', {}).get('port', 8000))
-                port_check = subprocess.run(
-                    ['curl', '-s', f'http://localhost:{port}/health'],
-                    capture_output=True,
-                    timeout=2
-                )
-                port_accessible = port_check.returncode == 0
+                port_accessible = _port_health(port)
 
                 # Get this process's GPU usage
                 gpu_memory = get_process_gpu_usage(pid)
@@ -350,8 +536,10 @@ def check_service_status(service_key):
                     'uptime_seconds': int(time.time() - proc.create_time())
                 }
             except psutil.NoSuchProcess:
+                _PROC_OBJECTS.pop(service_key, None)
                 return {'status': 'stopped'}
         else:
+            _PROC_OBJECTS.pop(service_key, None)
             return {'status': 'stopped'}
     except Exception as e:
         return {'status': 'error', 'message': str(e)}
@@ -4613,6 +4801,7 @@ def get_vllm_metrics(service_key):
 
 
 STRATA_STATE = {}
+_STRATA_SNAP_CACHE = {}   # port -> (ts, monitor snapshot)
 
 
 def _strata_bin():
@@ -4647,14 +4836,23 @@ def _strata_metrics(service_key, service):
     binp = _strata_bin()
     if not binp:
         raise RuntimeError('strata CLI not found — install Strata to get monitor metrics')
-    env = os.environ.copy()
-    env['STRATA_API_KEY'] = key
-    res = subprocess.run(
-        [binp, 'monitor', '--once', '--json',
-         '--credential-env', 'STRATA_API_KEY',
-         '--url', f'http://127.0.0.1:{port}', '--timeout', '3'],
-        capture_output=True, text=True, timeout=8, env=env)
-    snap = json.loads(res.stdout)
+    # Dedupe concurrent consumers (services poll + expanded card poll fire
+    # together): a <1s window reuses one monitor snapshot, while the 2s UI
+    # polls still fetch fresh data so catch-as-you-go completion accounting
+    # is unaffected.
+    _sn = _STRATA_SNAP_CACHE.get(port)
+    if _sn and time.time() - _sn[0] < 0.8:
+        snap = _sn[1]
+    else:
+        env = os.environ.copy()
+        env['STRATA_API_KEY'] = key
+        res = subprocess.run(
+            [binp, 'monitor', '--once', '--json',
+             '--credential-env', 'STRATA_API_KEY',
+             '--url', f'http://127.0.0.1:{port}', '--timeout', '3'],
+            capture_output=True, text=True, timeout=8, env=env)
+        snap = json.loads(res.stdout)
+        _STRATA_SNAP_CACHE[port] = (time.time(), snap)
     if not snap.get('ok'):
         raise RuntimeError(f"strata monitor: {snap.get('error') or 'snapshot not ok'}")
     s = snap['snapshot']
@@ -6577,9 +6775,21 @@ def get_system_info():
 
 # --- Loaders (hardware/loader-agnostic core) ---
 
+# Loader detection shells out (docker images, lms, ollama list...). Cache it
+# briefly; installer jobs (which change what's installed) key it away.
+_LOADERS_TTL = 15.0
+_LOADERS_CACHE = {'key': None, 'ts': 0.0, 'data': None}
+
 @app.route('/api/loaders')
 def get_loaders():
     """Detection status + capabilities of every registered model loader."""
+    with installer.JOBS_LOCK:
+        jkey = (len(installer.JOBS),
+                max((j.get('finished_at') or '' for j in installer.JOBS.values()), default=''))
+    now = time.time()
+    c = _LOADERS_CACHE
+    if c['key'] == jkey and c['data'] is not None and now - c['ts'] < _LOADERS_TTL:
+        return jsonify(c['data'])
     out = {}
     for loader in all_loaders():
         try:
@@ -6611,6 +6821,7 @@ def get_loaders():
             # leave it null and their UI ignores it.
             'capacity': d.get('capacity'),
         }
+    c['key'], c['ts'], c['data'] = jkey, now, out
     return jsonify(out)
 
 def _collect_all_models():
@@ -6681,10 +6892,30 @@ def _collect_all_models():
     return models
 
 
+# Model scanning walks several trees + probes runners (seconds of CPU). It
+# changes when files change or an installer job ends — the job key handles
+# the latter; the TTL bounds staleness of manual file moves.
+_MODELS_TTL = 15.0
+_MODELS_CACHE = {'key': None, 'ts': 0.0, 'data': None}
+
+def _models_cached():
+    """One process-wide model scan: /api/models AND the model map shared the
+    full disk+loader sweep per tab per poll without this."""
+    with installer.JOBS_LOCK:
+        jkey = (len(installer.JOBS),
+                max((j.get('finished_at') or '' for j in installer.JOBS.values()), default=''))
+    now = time.time()
+    c = _MODELS_CACHE
+    if c['key'] == jkey and c['data'] is not None and now - c['ts'] < _MODELS_TTL:
+        return c['data']
+    data = _collect_all_models()
+    c['key'], c['ts'], c['data'] = jkey, now, data
+    return data
+
 @app.route('/api/models')
 def get_models():
     """Flat list of all detected models (see _collect_all_models)."""
-    return jsonify(_collect_all_models())
+    return jsonify(_models_cached())
 
 
 # Models the user explicitly untracked from the Model Map ("trashcan").
@@ -7176,7 +7407,7 @@ def models_map():
     # Dedupe by (name, path), merging size + from_service across entries.
     dedup = {}
     order = []
-    for m in _collect_all_models():
+    for m in _models_cached():
         key = (m['name'], m.get('path') or '')
         if key not in dedup:
             dedup[key] = dict(m)
@@ -8198,8 +8429,18 @@ def _hf_token():
     return None
 
 
+_MEDIA_STATUS_TTL = 3.0
+_MEDIA_STATUS_CACHE = {'ts': 0.0, 'data': None}
+
 @app.route('/api/media/status')
 def media_status():
+    # Two pollers (comfyui card 4s, system sidebar 5s) each ran a full
+    # detect sweep (4x docker images + docker inspect/ps + comfy scan).
+    # One shared 3s snapshot feeds both.
+    c = _MEDIA_STATUS_CACHE
+    now = time.time()
+    if c['data'] is not None and now - c['ts'] < _MEDIA_STATUS_TTL:
+        return jsonify(c['data'])
     from installer import RADIANCE_MODELS
     running, present = _docker_container_state(MEDIA_RADIANCE_CONTAINER)
     model = None
@@ -8223,7 +8464,7 @@ def media_status():
     def _gpu_info(slug, det):
         info = installer.main_gpu_info(slug, det)
         return {'gpus': info.get('gpus') or {}, 'active': info.get('active')} if info else None
-    return jsonify({
+    payload = {
         'comfyui': {'running': cport is not None, 'port': cport or 8188,
                     'url': f"http://127.0.0.1:{cport or 8188}/",
                     'gpu': _gpu_info('comfyui', installer.detect_comfyui())},
@@ -8240,7 +8481,9 @@ def media_status():
         'paiton': paiton,
         'paiton_gpu': _gpu_info('paiton_docker', installer.detect_paiton_docker()),
         'backends': installer.media_backends_status(),
-    })
+    }
+    c['ts'], c['data'] = now, payload
+    return jsonify(payload)
 
 
 @app.route('/api/media/radiance/start', methods=['POST'])
@@ -8648,16 +8891,20 @@ def media_backend_logs():
 # --- Installer (vLLM + Hermes webapp) ---
 import installer
 
-@app.route('/api/installer/status')
-def get_installer_status():
-    """Detection state: system (GPU vendor, python, uv), vLLM, Hermes, ComfyUI, running jobs."""
-    venv = request.args.get('venv') or os.path.expanduser('~/vllm-venv')
-    comfy_dir = request.args.get('comfy_dir') or os.path.expanduser('~/ComfyUI-plain')
-    tools_venv = request.args.get('tools_venv') or os.path.expanduser('~/vllm-venv')
-    vcc_profile = request.args.get('vcc_profile') or ''
-    ov_profile = request.args.get('ov_profile') or ''
-    with installer.JOBS_LOCK:
-        jobs = [dict(j) for j in installer.JOBS.values()]
+# Detection (30+ tools, ~35 subprocesses) changes only when an installer job
+# ends — cache the snapshot and pay it once, not once per poll. Key includes
+# the job count + newest finished_at so a completed install invalidates
+# instantly; a running job bypasses the cache entirely (the card watching the
+# job must see status flip the moment it lands). Per-argument-set entries:
+# service-detail polls with no args, installer-section polls with its
+# venv/profile dropdowns — one shared slot thrashed between the two keys.
+_INSTALLER_STATUS_TTL = 30.0
+_INSTALLER_STATUS_CACHE = {}   # key -> (ts, data)
+
+def _installer_detect_snapshot(venv, comfy_dir, tools_venv, vcc_profile, ov_profile,
+                               guidellm_venv, intel_venv):
+    """All tool detections + GPU support matrix (the expensive part of
+    /api/installer/status — cached by the route)."""
     data = {
         'system': installer.detect_system(),
         'docker': installer.detect_docker(),
@@ -8678,13 +8925,12 @@ def get_installer_status():
         'lmstudio': installer.detect_lmstudio(),
         'llamacpp': installer.detect_llamacpp(),
         'ollama': installer.detect_ollama(),
-        'guidellm': installer.detect_guidellm(request.args.get('guidellm_venv') or '~/guidellm-venv'),
-        'intel': installer.detect_intel_venv(request.args.get('intel_venv') or '~/.eval-venv'),
+        'guidellm': installer.detect_guidellm(guidellm_venv),
+        'intel': installer.detect_intel_venv(intel_venv),
         'openviking': {**installer.detect_openviking(ov_profile),
                         'profiles': installer.detect_openviking_profiles()},
         'vcc': {**installer.detect_vcc(vcc_profile), 'profiles': installer.detect_vcc_profiles(),
                  'service_profiles': _service_profile_map()},
-        'jobs': jobs,
     }
     # Vendor chips for the main installer cards: support matrix + which stack
     # an installed tool actually runs on (installer.main_gpu_info).
@@ -8693,6 +8939,37 @@ def get_installer_status():
         info = installer.main_gpu_info(slug, data.get(slug))
         if info:
             data[slug].update(info)
+    return data
+
+@app.route('/api/installer/status')
+def get_installer_status():
+    """Detection state: system (GPU vendor, python, uv), vLLM, Hermes, ComfyUI, running jobs."""
+    venv = request.args.get('venv') or os.path.expanduser('~/vllm-venv')
+    comfy_dir = request.args.get('comfy_dir') or os.path.expanduser('~/ComfyUI-plain')
+    tools_venv = request.args.get('tools_venv') or os.path.expanduser('~/vllm-venv')
+    vcc_profile = request.args.get('vcc_profile') or ''
+    ov_profile = request.args.get('ov_profile') or ''
+    guidellm_venv = request.args.get('guidellm_venv') or '~/guidellm-venv'
+    intel_venv = request.args.get('intel_venv') or '~/.eval-venv'
+    with installer.JOBS_LOCK:
+        jobs = [dict(j) for j in installer.JOBS.values()]
+    key = (venv, comfy_dir, tools_venv, vcc_profile, ov_profile,
+           guidellm_venv, intel_venv,
+           len(jobs), max((j.get('finished_at') or '' for j in jobs), default=''))
+    now = time.time()
+    cache = _INSTALLER_STATUS_CACHE
+    hit = cache.get(key)
+    if (not any(j.get('status') == 'running' for j in jobs)
+            and hit and now - hit[0] < _INSTALLER_STATUS_TTL):
+        data = dict(hit[1])
+    else:
+        data = _installer_detect_snapshot(venv, comfy_dir, tools_venv, vcc_profile,
+                                          ov_profile, guidellm_venv, intel_venv)
+        if len(cache) > 6:  # long-lived tabs with edited dropdowns can't grow it forever
+            for old in sorted(cache, key=lambda k: cache[k][0])[:len(cache) - 6]:
+                cache.pop(old, None)
+        cache[key] = (now, dict(data))
+    data['jobs'] = jobs  # type: ignore[reportArgumentType]  # jobs is a list, not a detect dict
     return jsonify(data)
 
 @app.route('/api/installer/vllm', methods=['POST'])
@@ -9345,12 +9622,22 @@ def set_vcc_engine_endpoint():
     return jsonify({'success': True, 'engine': engine})
 
 
+_HPROF_TTL = 30.0
+_HPROF_CACHE = {'key': None, 'ts': 0.0, 'data': None}
+
 @app.route('/api/hermes/profiles', methods=['GET'])
 def hermes_profiles():
     """All Hermes profiles with size, session count, and whether a live
     service card still maps to it. Orphans = profile dirs left behind by
     removed cards / pre-reinstall installs (a fresh install wipes the
     service list but never the profiles)."""
+    with installer.JOBS_LOCK:
+        jkey = (len(installer.JOBS), len(SERVICES),
+                max((j.get('finished_at') or '' for j in installer.JOBS.values()), default=''))
+    now = time.time()
+    c = _HPROF_CACHE
+    if c['key'] == jkey and c['data'] is not None and now - c['ts'] < _HPROF_TTL:
+        return jsonify(c['data'])
     live = set()
     for k, s in list(SERVICES.items()):
         try:
@@ -9360,11 +9647,13 @@ def hermes_profiles():
         if p:
             live.add(p)
     profiles = installer.detect_orphan_profiles(live)
-    return jsonify({
+    data = {
         'profiles': profiles,
         'live_count': sum(1 for p in profiles if p['live']),
         'orphan_count': sum(1 for p in profiles if not p['live']),
-    })
+    }
+    c['key'], c['ts'], c['data'] = jkey, now, data
+    return jsonify(data)
 
 
 @app.route('/api/hermes/profiles/remove', methods=['POST'])
@@ -10157,4 +10446,12 @@ if __name__ == '__main__':
     threading.Thread(target=_ensure_shim, daemon=True,
                      name='shim-boot').start()
 
-    app.run(host=host, port=port, debug=False)
+    # Production WSGI server. Flask's built-in dev server is single-ish and
+    # drops connections under the dashboard's concurrent polling — the known
+    # "connection failed" flicker while a model loads. waitress is a plain
+    # dependency; dev mode (no waitress installed) still gets app.run.
+    try:
+        from waitress import serve
+        serve(app, host=host, port=port, threads=16)
+    except ImportError:
+        app.run(host=host, port=port, debug=False)

@@ -115,14 +115,12 @@ def detect_vllm(venv=None):
     out = {'installed': False, 'venv': str(venv_path), 'version': None, 'rocm_version': None, 'cuda_version': None, 'installed_at': None, 'detail': ''}
     if (venv_path / 'bin' / 'python').exists():
         # vLLM version + torch version (carries the +rocmX.Y.Z tag).
-        # The pip ROCm wheels bundle sysdeps (libnuma…) under
-        # _rocm_sdk_*/lib/rocm_sysdeps/lib, and this vLLM build preloads
-        # libtorch_cpu.so BEFORE torch sets up its own search path — so a
-        # bare `import vllm` dies on librocm_sysdeps_numa.so.1 even though
-        # vLLM is installed. Put that dir on the loader path for the probe
-        # (the serve path gets it in loaders/vllm.py; install_vllm.sh bakes
-        # it into rocm.env/activate).
-        probe = 'import vllm, torch; print(vllm.__version__); print(torch.__version__)'
+        # Read the pip metadata, do NOT import: `import vllm, torch` costs
+        # ~5 CPU-seconds of torch/vllm init just to print two strings (and
+        # the bare import dies on librocm_sysdeps_numa.so.1 anyway). pip
+        # records the full PEP 440 version including the +rocm local tag.
+        probe = ("from importlib.metadata import version\n"
+                 "print(version('vllm'))\nprint(version('torch'))")
         env = dict(os.environ)
         sysdirs = [str(d) for d in venv_path.glob('lib/python*/site-packages/_rocm_sdk_*/lib/rocm_sysdeps/lib')]
         if sysdirs:
