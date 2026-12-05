@@ -91,6 +91,24 @@ const KIND_TAG: Record<string, string> = {
   llm: 'cu.kindLlm',
 };
 
+// Capability chips (user palette): Photo = yellow, Video = purple,
+// Audio = orange. Unsupported stays a light tint of its hue; supported
+// goes bright (fill + ring + bold) — same lit/dim language as VENDOR_CHIP.
+const MEDIA_CHIP: Record<string, { on: string; off: string }> = {
+  image: {
+    on: 'border-yellow-300/70 bg-yellow-500/15 text-yellow-300 ring-1 ring-yellow-300/50 font-semibold',
+    off: 'border-yellow-500/25 bg-yellow-500/5 text-yellow-500/60',
+  },
+  video: {
+    on: 'border-violet-400/70 bg-violet-500/25 text-violet-300 ring-1 ring-violet-400/50 font-semibold',
+    off: 'border-violet-500/25 bg-violet-500/5 text-violet-500/60',
+  },
+  audio: {
+    on: 'border-orange-400/70 bg-orange-500/25 text-orange-300 ring-1 ring-orange-400/50 font-semibold',
+    off: 'border-orange-500/25 bg-orange-500/5 text-orange-500/60',
+  },
+};
+
 // One-line "what this is + what happens once loaded" per engine/backend
 // (i18n key per slug; hardware facts belong to the VendorChips row, not
 // the prose). Slugs without an entry fall back to the catalog 'note'.
@@ -335,6 +353,37 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
     : engine === 'radiance' ? (media?.radiance?.gpu ?? null)
     : engine === 'paiton' ? (media?.paiton_gpu ?? null)
     : (backendFor(engine) ? { gpus: backendFor(engine)!.gpus, active: backendFor(engine)!.active } : null);
+
+  // 'What can this app make?' chips (Photo/Video/Audio) — same pill language
+  // as the VendorChips hardware row above. Derivation is data-driven where
+  // the status already carries it: Paiton/Radiance take the union of their
+  // catalog model kinds, backend rows parse their catalog 'kind' string
+  // (may be multi, 'video/image/audio'). comfyui is static (node-graph
+  // studio: images, video, and audio via its output nodes); localai's card
+  // kind is 'llm' but its one-click gallery ships SD image + TTS/transcribe
+  // audio models, so it gets an explicit extra.
+  const caps: Record<string, boolean> = (() => {
+    const add = (kinds: string[], into: Record<string, boolean>) => {
+      for (const raw of kinds) {
+        const k = raw.trim() === 'music' ? 'audio' : raw.trim();
+        if (k === 'image' || k === 'video' || k === 'audio') into[k] = true;
+      }
+    };
+    const out: Record<string, boolean> = {};
+    if (engine === 'comfyui') {
+      add(['image', 'video', 'audio'], out);
+    } else if (engine === 'radiance') {
+      add(media?.radiance.models.map((m) => m.kind) ?? [], out);
+      if (!Object.keys(out).length) out.video = true; // catalog unreadable
+    } else if (engine === 'paiton') {
+      add(media?.paiton.map((m) => m.kind) ?? [], out);
+    } else {
+      const b = backendFor(engine);
+      if (b) add((b.kind || '').split('/'), out);
+      if (engine === 'localai') add(['image', 'audio'], out);
+    }
+    return out;
+  })();
 
   // 'What this backend does + what happens once loaded' (see ENGINE_DESC_KEY).
   const engineDesc = (b?: MediaBackendRow | null): string => {
@@ -593,6 +642,22 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
             <VendorChips gpus={gpuInfo.gpus} active={gpuInfo.active} />
           </div>
         )}
+        {/* What this app can create — Photo/Video/Audio chips under the
+            hardware badges, lit where the engine actually does it. */}
+        <div className="pt-1.5 flex items-center gap-1.5 flex-wrap">
+          {(['image', 'video', 'audio'] as const).map((k) => {
+            const c = MEDIA_CHIP[k];
+            const yes = !!caps[k];
+            return (
+              <span
+                key={k}
+                className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${yes ? c.on : c.off}`}
+              >
+                {t(KIND_TAG[k])} {yes ? '✓' : '✗'}
+              </span>
+            );
+          })}
+        </div>
         {/* Reading order under the badges: pick the hardware, then the
             one-line 'an LLM can drive all of this' hint, then what the
             engine does, then (in the body) its model picker. No
