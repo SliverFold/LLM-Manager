@@ -5,6 +5,7 @@ import { CardDescription } from '@/components/ui/card';
 import { CollapsibleCard } from '@/components/dashboard/collapsible-card';
 import { HoverNote } from '@/components/dashboard/hover-note';
 import { ModelMapCard } from '@/components/dashboard/model-map-card';
+import { MediaCurationCard } from '@/components/dashboard/media-curation-card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -4353,6 +4354,10 @@ export function InstallerSection({ activeServiceKey = '' }: { activeServiceKey?:
             <div className="pb-4">{loadedCard(SYSTEM_KEYS)}</div>
           )}
         </div>
+
+        {/* Media Curation — same width as the collapsed group rows, glued
+            underneath System Information; collapses on its own. */}
+        <MediaCurationCard />
 
       </div>
 

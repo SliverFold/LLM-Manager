@@ -1,0 +1,422 @@
+'use client';
+
+// ── Media Curation ─────────────────────────────────────────────────────────
+// Everything the media generators (ComfyUI + installed media backends + the
+// custom watch folders in platform config) produced, in one browsable card:
+// loose files as tiles, numbered frame-dumps as one collapsed row each.
+// Click → lightbox (image/video/audio), hover → select, and anything can go
+// to the desktop Trash (restorable) or be revealed in the file manager.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ChevronLeft, ChevronRight, Film, FolderOpen,
+  Mic, Play, Plus, RefreshCw, Search, Trash2, X,
+} from 'lucide-react';
+import { getApiUrl } from '@/lib/api-config';
+import { useLang } from '@/lib/i18n';
+import {
+  Dialog, DialogContent, DialogTitle,
+} from '@/components/ui/dialog';
+import { Button } from '@/components/ui/button';
+import { CollapsibleCard } from '@/components/dashboard/collapsible-card';
+
+interface GalleryFile {
+  path: string;
+  name: string;
+  folder: string;
+  app: string;
+  kind: 'image' | 'video' | 'audio';
+  size: number;
+  mtime: number;
+  ext: string;
+}
+
+interface GallerySeq {
+  path: string;
+  name: string;
+  folder: string;
+  app: string;
+  count: number;
+  size: number;
+  mtime: number;
+  kind: 'image' | 'video' | 'audio';
+  sample: string;
+  ext: string;
+}
+
+interface GalleryRoot {
+  app: string;
+  path: string;
+  files: number;
+  sequences: number;
+  size: number;
+}
+
+interface GalleryData {
+  success: boolean;
+  at: number;
+  roots: GalleryRoot[];
+  totals: { files: number; sequences: number; size: number };
+  filtered: number;
+  files: GalleryFile[];
+  sequences: GallerySeq[];
+}
+
+const OPEN_KEY = 'dashbo…Open';
+const PAGE = 300;
+
+const fmtSize = (n: number) =>
+  n >= 1e9 ? (n / 2 ** 30).toFixed(2) + ' GB'
+    : n >= 1e6 ? (n / 2 ** 20).toFixed(1) + ' MB'
+      : n >= 1e3 ? (n / 2 ** 10).toFixed(0) + ' KB' : n + ' B';
+
+const fmtDate = (t: number) => {
+  const d = new Date(t * 1000);
+  return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+};
+
+const thumbUrl = (path: string, mtime: number) =>
+  getApiUrl(`/api/media/gallery/thumb?path=${encodeURIComponent(path)}&t=${Math.floor(mtime)}`);
+const fileUrl = (path: string) =>
+  getApiUrl(`/api/media/gallery/file?path=${encodeURIComponent(path)}`);
+
+export function MediaCurationCard() {
+  const { t } = useLang();
+  const [open, setOpen] = useState(() => localStorage.getItem(OPEN_KEY) === '1');
+  const [data, setData] = useState<GalleryData | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState('');
+  const [type, setType] = useState<'all' | 'image' | 'video' | 'audio'>('all');
+  const [app, setApp] = useState('');
+  const [sort, setSort] = useState<'newest' | 'oldest' | 'largest'>('newest');
+  const [q, setQ] = useState('');
+  const [shown, setShown] = useState(PAGE);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [view, setView] = useState<GalleryFile | null>(null);
+  const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const toggle = () => setOpen((v) => {
+    localStorage.setItem(OPEN_KEY, v ? '0' : '1');
+    return !v;
+  });
+
+  const load = useCallback(async (refresh = false) => {
+    setLoading(true);
+    setErr('');
+    try {
+      const p = new URLSearchParams({
+        limit: String(PAGE),
+        sort,
+        ...(type !== 'all' ? { type } : {}),
+        ...(app ? { app } : {}),
+        ...(q ? { q } : {}),
+        ...(refresh ? { refresh: '1' } : {}),
+      });
+      const r = await fetch(getApiUrl(`/api/media/gallery?${p}`));
+      const d = await r.json();
+      if (!d.success) throw new Error(d.message || 'scan failed');
+      setData(d);
+      setShown(PAGE);
+    } catch (e) {
+      setErr(String(e instanceof Error ? e.message : e));
+    } finally {
+      setLoading(false);
+    }
+  }, [type, app, sort, q]);
+
+  useEffect(() => {
+    if (open && !data && !loading) void load(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  // Filters/sort re-query, debounced for the search box.
+  useEffect(() => {
+    if (!open) return;
+    if (debounce.current) clearTimeout(debounce.current);
+    debounce.current = setTimeout(() => void load(false), q ? 350 : 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [type, app, sort, q]);
+
+  const trash = async (paths: string[]) => {
+    try {
+      const r = await fetch(getApiUrl('/api/media/gallery/trash'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paths }),
+      });
+      const d = await r.json();
+      if (!d.success) throw new Error(d.message || 'trash failed');
+      setSelected((s) => {
+        const n = new Set(s);
+        paths.forEach((p) => n.delete(p));
+        return n;
+      });
+      if (view && paths.includes(view.path)) setView(null);
+      await load(false);
+    } catch (e) {
+      setErr(String(e instanceof Error ? e.message : e));
+    }
+  };
+
+  const reveal = async (path: string) => {
+    try {
+      const r = await fetch(getApiUrl('/api/media/gallery/reveal'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path }),
+      });
+      const d = await r.json();
+      if (!d.success) setErr(t('mc.revealFail') + ': ' + (d.message || ''));
+    } catch (e) {
+      setErr(String(e instanceof Error ? e.message : e));
+    }
+  };
+
+  const toggleSelect = (p: string) => setSelected((s) => {
+    const n = new Set(s);
+    if (n.has(p)) n.delete(p); else n.add(p);
+    return n;
+  });
+
+  const apps = useMemo(() => Array.from(new Set((data?.roots || []).map((r) => r.app))), [data]);
+  const files = data?.files || [];
+  const seqs = data?.sequences || [];
+  const lightboxList = useMemo(
+    () => files.filter((f) => f.kind !== 'audio' || true),
+    [files],
+  );
+  const viewIdx = view ? lightboxList.findIndex((f) => f.path === view.path) : -1;
+  const step = (d: number) => {
+    if (viewIdx === -1) return;
+    const n = lightboxList[viewIdx + d];
+    if (n) setView(n);
+  };
+  useEffect(() => {
+    if (!view) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowRight') step(1);
+      if (e.key === 'ArrowLeft') step(-1);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view]);
+
+  const chip = (active: boolean) =>
+    `rounded-md border px-2 py-0.5 text-[11px] transition-colors cursor-pointer ${
+      active ? 'border-primary text-primary bg-primary/10' : 'border-input text-muted-foreground hover:text-foreground'}`;
+
+  const totalLabel = data
+    ? t('mc.count').replace('{{m}}', String(data.totals.files)).replace('{{s}}', String(data.totals.sequences)).replace('{{g}}', (data.totals.size / 2 ** 30).toFixed(1))
+    : '';
+
+  return (
+    <>
+      <CollapsibleCard
+        icon={<Film className="h-4 w-4 shrink-0 text-primary" />}
+        title={t('mc.title')}
+        statusBadges={data ? (
+          <span className="flex flex-wrap items-center gap-1.5">
+            <span className="rounded-md border border-input px-2 py-0.5 text-[11px] text-muted-foreground">{totalLabel}</span>
+            {data.roots.map((r) => (
+              <span key={r.path} className="rounded-md border border-input px-2 py-0.5 text-[11px] text-muted-foreground" title={r.path}>
+                {r.app} {(r.size / 2 ** 30).toFixed(1)} GB
+              </span>
+            ))}
+          </span>
+        ) : null}
+        headerRight={
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); void load(true); }}
+            className="rounded-md p-1 text-muted-foreground transition-colors hover:text-foreground"
+            title={t('mc.rescan')}
+          >
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+        }
+        expanded={open}
+        onToggle={toggle}
+      >
+        {/* Filters row */}
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className={chip(type === 'all')} onClick={() => setType('all')}>{t('mc.all')}</button>
+          <button type="button" className={chip(type === 'image')} onClick={() => setType('image')}>{t('mc.images')}</button>
+          <button type="button" className={chip(type === 'video')} onClick={() => setType('video')}>{t('mc.videos')}</button>
+          <button type="button" className={chip(type === 'audio')} onClick={() => setType('audio')}>{t('mc.audio')}</button>
+          <button type="button" className={chip(app === '')} onClick={() => setApp('')}>{t('mc.apps')}</button>
+          {apps.map((a) => (
+            <button key={a} type="button" className={chip(app === a)} onClick={() => setApp(app === a ? '' : a)}>{a}</button>
+          ))}
+          <select
+            value={sort}
+            onChange={(e) => setSort(e.target.value as typeof sort)}
+            className="h-6 rounded-md border border-input bg-transparent px-2 text-[11px] cursor-pointer"
+          >
+            <option value="newest">{t('mc.newest')}</option>
+            <option value="oldest">{t('mc.oldest')}</option>
+            <option value="largest">{t('mc.largest')}</option>
+          </select>
+          <div className="flex min-w-[160px] flex-1 items-center gap-1.5 rounded-md border border-input px-2">
+            <Search className="h-3 w-3 shrink-0 text-muted-foreground" />
+            <input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder={t('mc.search')}
+              className="h-6 min-w-0 flex-1 bg-transparent text-[11px] outline-none placeholder:text-muted-foreground"
+            />
+            {q && (
+              <button type="button" onClick={() => setQ('')} className="text-muted-foreground hover:text-foreground">
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {(err || (loading && !data)) && (
+          <div className={`text-[11px] ${err ? 'text-destructive' : 'text-muted-foreground'}`}>
+            {err || t('mc.scanning')}
+          </div>
+        )}
+
+        {/* Selection bar */}
+        {selected.size > 0 && (
+          <div className="flex items-center gap-2 rounded-md border border-primary/40 bg-primary/5 px-2 py-1.5">
+            <span className="text-[11px]">{selected.size} {t('mc.selected')}</span>
+            <Button size="sm" variant="destructive" className="h-6 gap-1 px-2 text-[11px]" onClick={() => void trash(Array.from(selected))}>
+              <Trash2 className="h-3 w-3" /> {t('mc.toTrash')}
+            </Button>
+            <Button size="sm" variant="ghost" className="h-6 px-2 text-[11px]" onClick={() => setSelected(new Set())}>{t('mc.clear')}</Button>
+          </div>
+        )}
+
+        {/* Frame sequences */}
+        {seqs.length > 0 && (
+          <div className="space-y-1">
+            <div className="text-[11px] font-medium text-muted-foreground">{t('mc.sequences')} <span className="opacity-70">— {t('mc.seqHint')}</span></div>
+            {seqs.map((s) => (
+              <div key={s.path} className="group flex items-center gap-3 rounded-md border border-input/60 px-2 py-1.5 hover:bg-accent/40">
+                <button type="button" className="h-10 w-14 shrink-0 overflow-hidden rounded bg-black/30" onClick={() => {
+                  setView({ path: s.sample, name: s.name, folder: s.folder, app: s.app, kind: s.kind, size: s.size, mtime: s.mtime, ext: s.ext });
+                }}>
+                  {s.kind !== 'audio' ? (
+                    <img src={thumbUrl(s.sample, s.mtime)} alt={s.name} loading="lazy" className="h-full w-full object-cover"
+                      onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} />
+                  ) : <Mic className="mx-auto h-4 w-4 text-muted-foreground" />}
+                </button>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-xs">{s.name}</div>
+                  <div className="truncate text-[10px] text-muted-foreground">{s.folder} · {s.count} {s.kind === 'image' ? 'frames' : 'files'}</div>
+                </div>
+                <div className="shrink-0 text-right text-[10px] text-muted-foreground">
+                  <div>{fmtSize(s.size)}</div>
+                  <div>{fmtDate(s.mtime)}</div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+                  <button type="button" title={t('mc.openFolder')} className="rounded p-1 text-muted-foreground hover:text-foreground" onClick={() => void reveal(s.path)}>
+                    <FolderOpen className="h-3.5 w-3.5" />
+                  </button>
+                  <button type="button" title={t('mc.toTrash')} className="rounded p-1 text-muted-foreground hover:text-destructive" onClick={() => void trash([s.path])}>
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Files grid */}
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+            <span>{t('mc.files')}</span>
+            {data && data.filtered > files.length && (
+              <span>{t('mc.showing').replace('{{a}}', String(files.length)).replace('{{b}}', String(data.filtered))}</span>
+            )}
+          </div>
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-2">
+            {files.slice(0, shown).map((f) => (
+              <div key={f.path} className="group relative aspect-square overflow-hidden rounded-md border border-input/60 bg-black/20">
+                <button type="button" className="h-full w-full" onClick={() => setView(f)}>
+                  {f.kind !== 'audio' ? (
+                    <img src={thumbUrl(f.path, f.mtime)} alt={f.name} loading="lazy" className="h-full w-full object-cover"
+                      onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} />
+                  ) : (
+                    <span className="flex h-full w-full flex-col items-center justify-center gap-1 text-muted-foreground">
+                      <Mic className="h-6 w-6" />
+                      <span className="text-[9px] uppercase">{f.ext.slice(1)}</span>
+                    </span>
+                  )}
+                  {f.kind === 'video' && (
+                    <Play className="pointer-events-none absolute left-1/2 top-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2 text-white/85 drop-shadow" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); toggleSelect(f.path); }}
+                  className={`absolute left-1 top-1 h-4 w-4 rounded border text-[10px] leading-none transition-opacity ${
+                    selected.has(f.path) ? 'border-primary bg-primary text-primary-foreground opacity-100' : 'border-white/60 bg-black/40 opacity-0 group-hover:opacity-100'}`}
+                  title={t('mc.select')}
+                >{selected.has(f.path) ? '✓' : ''}</button>
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-1.5 pb-1 pt-4 opacity-0 transition-opacity group-hover:opacity-100">
+                  <div className="truncate text-[10px] text-white">{f.name}</div>
+                  <div className="text-[9px] text-white/70">{fmtSize(f.size)} · {fmtDate(f.mtime)}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+          {shown < files.length && (
+            <div className="flex justify-center pt-1">
+              <Button size="sm" variant="outline" className="h-6 gap-1 px-3 text-[11px]" onClick={() => setShown((n) => n + PAGE)}>
+                <Plus className="h-3 w-3" /> {t('mc.loadMore')}
+              </Button>
+            </div>
+          )}
+          {data && !loading && files.length === 0 && seqs.length === 0 && (
+            <div className="py-6 text-center text-[11px] text-muted-foreground">{t('mc.empty')}</div>
+          )}
+        </div>
+      </CollapsibleCard>
+
+      {/* Lightbox */}
+      <Dialog open={view !== null} onOpenChange={(o) => { if (!o) setView(null); }}>
+        <DialogContent className="max-w-5xl bg-background/95 backdrop-blur-xl border-border shadow-2xl">
+          <div className="flex items-center gap-2">
+            <DialogTitle className="min-w-0 flex-1 truncate text-sm">{view?.name}</DialogTitle>
+            {viewIdx > 0 && (
+              <Button size="sm" variant="ghost" className="h-6 px-2" onClick={() => step(-1)}><ChevronLeft className="h-4 w-4" /></Button>
+            )}
+            {viewIdx !== -1 && viewIdx < lightboxList.length - 1 && (
+              <Button size="sm" variant="ghost" className="h-6 px-2" onClick={() => step(1)}><ChevronRight className="h-4 w-4" /></Button>
+            )}
+          </div>
+          {view && (
+            <>
+              <div className="flex max-h-[62vh] min-w-0 items-center justify-center overflow-hidden rounded-lg bg-black/60">
+                {view.kind === 'image' && <img src={fileUrl(view.path)} alt={view.name} className="max-h-[62vh] w-auto max-w-full object-contain" />}
+                {view.kind === 'video' && <video src={fileUrl(view.path)} controls autoPlay className="max-h-[62vh] w-auto max-w-full" />}
+                {view.kind === 'audio' && (
+                  <div className="flex w-full max-w-xl flex-col items-center gap-4 p-6">
+                    <Mic className="h-12 w-12 text-muted-foreground" />
+                    <audio src={fileUrl(view.path)} controls className="w-full" />
+                  </div>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                <span className="truncate">{view.folder}</span>
+                <span>·</span><span>{fmtSize(view.size)}</span>
+                <span>·</span><span>{fmtDate(view.mtime)}</span>
+                <span>·</span><span>{view.app}</span>
+                <span className="flex-1" />
+                <Button size="sm" variant="outline" className="h-6 gap-1 px-2 text-[11px]" onClick={() => void reveal(view.path)}>
+                  <FolderOpen className="h-3 w-3" /> {t('mc.openFolder')}
+                </Button>
+                <Button size="sm" variant="destructive" className="h-6 gap-1 px-2 text-[11px]" onClick={() => void trash([view.path])}>
+                  <Trash2 className="h-3 w-3" /> {t('mc.toTrash')}
+                </Button>
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

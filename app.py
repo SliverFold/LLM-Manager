@@ -4,7 +4,7 @@ LLM Model Manager
 A web management system for managing and monitoring LLM model services
 """
 
-from flask import Flask, render_template, jsonify, request
+from flask import Flask, render_template, jsonify, request, send_file
 from flask_cors import CORS
 import subprocess
 import os
@@ -7127,6 +7127,88 @@ def model_scan_roots_update():
     return jsonify({'success': True})
 
 
+# ---------------------------------------------------------------------------
+# Media Curation — every file the media generators produced
+# ---------------------------------------------------------------------------
+
+@app.route('/api/media/gallery')
+def media_gallery():
+    """Grouped gallery index: loose files (paginated, newest first) +
+    frame-dump folders collapsed to one sequence row each. Query:
+    refresh=1, type=image|video|audio, app=<label>, q=<name search>,
+    sort=newest|oldest|largest, offset, limit."""
+    import media_gallery as mg
+    data = mg.scan_gallery(refresh=request.args.get('refresh') == '1')
+    files = data['files']
+    ftype = request.args.get('type')
+    app_ = request.args.get('app')
+    q = (request.args.get('q') or '').lower()
+    if ftype in ('image', 'video', 'audio'):
+        files = [f for f in files if f['kind'] == ftype]
+    if app_:
+        files = [f for f in files if f['app'] == app_]
+    if q:
+        files = [f for f in files if q in f['name'].lower() or q in f['folder'].lower()]
+    sort = request.args.get('sort', 'newest')
+    files = sorted(files, key=lambda f: f['size'] if sort == 'largest' else f['mtime'],
+                   reverse=sort != 'oldest')
+    offset = max(0, int(request.args.get('offset', 0)))
+    limit = min(1000, max(1, int(request.args.get('limit', 300))))
+    return jsonify({
+        'success': True,
+        'at': data['at'],
+        'roots': data['roots'],
+        'totals': data['totals'],
+        'filtered': len(files),
+        'files': files[offset:offset + limit],
+        'sequences': data['sequences'],
+    })
+
+
+@app.route('/api/media/gallery/thumb')
+def media_gallery_thumb():
+    import media_gallery as mg
+    p = request.args.get('path') or ''
+    tp = mg.thumb_for(p, mtime=request.args.get('t'))
+    if tp is None:
+        return '', 404
+    return send_file(tp, mimetype='image/jpeg')
+
+
+@app.route('/api/media/gallery/file')
+def media_gallery_file():
+    """Stream a gallery file into the lightbox (Range-aware via Flask)."""
+    import media_gallery as mg
+    rp = mg.under_root(request.args.get('path') or '')
+    if rp is None or not os.path.isfile(rp):
+        return '', 404
+    return send_file(rp, conditional=True)
+
+
+@app.route('/api/media/gallery/trash', methods=['POST'])
+def media_gallery_trash():
+    import media_gallery as mg
+    body = request.get_json(silent=True) or {}
+    paths = body.get('paths') or ([body['path']] if body.get('path') else [])
+    if not paths:
+        return jsonify({'success': False, 'message': 'no paths'}), 400
+    results, ok_n = [], 0
+    for p in paths:
+        ok, msg = mg.to_trash(p)
+        results.append({'path': p, 'ok': ok, 'message': msg})
+        ok_n += 1 if ok else 0
+    mg.scan_gallery(refresh=True)  # the index must forget what we trashed
+    return jsonify({'success': ok_n > 0, 'trashed': ok_n, 'results': results})
+
+
+@app.route('/api/media/gallery/reveal', methods=['POST'])
+def media_gallery_reveal():
+    import media_gallery as mg
+    body = request.get_json(silent=True) or {}
+    ok, msg = mg.reveal_folder(body.get('path') or '')
+    return jsonify({'success': ok, 'message': msg}), (200 if ok else 500)
+
+
 @app.route('/api/services/generate', methods=['POST'])
 def generate_service():
     """Generate a service entry + start/stop scripts from loader + model + params.
@@ -9498,5 +9580,14 @@ if __name__ == '__main__':
             print(f'media hub boot refresh failed: {e}', flush=True)
     threading.Thread(target=_hub_boot_refresh, daemon=True,
                      name='media-hub-boot').start()
+
+    # Drop month-old Media Curation thumbnails so that cache can't creep.
+    def _thumbs_gc():
+        try:
+            import media_gallery
+            media_gallery.thumbs_gc()
+        except Exception:
+            pass
+    threading.Thread(target=_thumbs_gc, daemon=True, name='thumbs-gc').start()
 
     app.run(host=host, port=port, debug=False)

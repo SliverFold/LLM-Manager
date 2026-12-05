@@ -1,0 +1,360 @@
+"""
+Media Curation backend — indexes everything the media generators produce.
+
+Sources (auto-detected):
+  * ComfyUI's shared output dir (~/ComfyUI-Shared/output) and any installed
+    ComfyUI checkout's output dir
+  * every INSTALLED media backend's output dir(s) (WanGP, Fugue, InvokeAI…)
+  * config/platform.json 'media_gallery_dirs' (custom watch folders)
+
+A folder full of numbered frames (a video render's intermediate dump) is
+collapsed into ONE 'sequence' entry so 12 GB of frame PNGs don't bury the
+finished pieces. Loose files become individual entries.
+
+Endpoints live in app.py; this module is pure logic (scan, thumbs, trash).
+"""
+
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import time
+
+IMAGE_EXTS = {'.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.tiff'}
+VIDEO_EXTS = {'.mp4', '.webm', '.mkv', '.mov', '.avi', '.m4v'}
+AUDIO_EXTS = {'.mp3', '.wav', '.flac', '.ogg', '.m4a', '.opus', '.aac'}
+MEDIA_EXTS = IMAGE_EXTS | VIDEO_EXTS | AUDIO_EXTS
+
+SKIP_DIRS = {'node_modules', '__pycache__', '.git', '.cache', '.thumbnails'}
+
+# A directory counts as a frame-dump sequence when it holds this many media
+# files and the vast majority carry a >=3-digit run (frame_00042, _00001_…).
+# 100+ keeps real generated sets (a 40-image story act) as tiles while
+# collapsing actual frame dumps (hundreds/thousands).
+SEQ_MIN_FILES = 100
+_SEQ_NUM = re.compile(r'\d{3,}')
+
+_SCAN_TTL = 60.0
+_scan_cache = {'at': 0.0, 'data': None}
+
+_THUMB_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), 'config', 'media-thumbs')
+
+
+def _kind(ext):
+    if ext in IMAGE_EXTS:
+        return 'image'
+    if ext in VIDEO_EXTS:
+        return 'video'
+    if ext in AUDIO_EXTS:
+        return 'audio'
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Roots
+# ---------------------------------------------------------------------------
+
+def gallery_roots():
+    """[(app_label, abs_path)] for every gallery source that exists."""
+    roots = []
+
+    def add(label, path):
+        p = os.path.realpath(os.path.expanduser(path))
+        if os.path.isdir(p) and all(p != r[1] for r in roots):
+            roots.append((label, p))
+
+    # ComfyUI — the shared output every launcher writes to, plus any
+    # per-checkout output dirs that exist.
+    add('ComfyUI', '~/ComfyUI-Shared/output')
+    for d in ('~/ComfyUI', '~/ComfyUI-plain'):
+        add('ComfyUI', d + '/output')
+
+    # Installed media backends — each keeps outputs a little differently;
+    # probe the usual spellings under its home dir.
+    try:
+        from installer import MEDIA_BACKENDS
+        for slug, meta in MEDIA_BACKENDS.items():
+            if meta.get('kind') == 'llm':
+                continue
+            home = os.path.expanduser(meta.get('dir') or f'~/{slug}')
+            if not os.path.isdir(home):
+                continue
+            for sub in ('output', 'outputs', 'Output', 'generated',
+                        'InvokeAI/output', 'ComfyUI/output'):
+                add(meta.get('name') or slug, os.path.join(home, sub))
+    except Exception:
+        pass
+
+    # Custom watch folders (platform config).
+    try:
+        from loaders.base import load_platform_config
+        cfg = load_platform_config()
+        for d in cfg.get('media_gallery_dirs', []):
+            add('Custom', d)
+    except Exception:
+        pass
+
+    return roots
+
+
+def under_root(path):
+    """realpath of path if it lives under a gallery root, else None."""
+    rp = os.path.realpath(os.path.expanduser(path))
+    for _, r in gallery_roots():
+        if rp == r or rp.startswith(r + os.sep):
+            return rp
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Scan
+# ---------------------------------------------------------------------------
+
+def _is_sequence(names):
+    if len(names) < SEQ_MIN_FILES:
+        return False
+    numbered = sum(1 for n in names if _SEQ_NUM.search(n))
+    return numbered >= len(names) * 0.8
+
+
+def scan_gallery(refresh=False):
+    """Index every root. Cached for _SCAN_TTL; returns the summary dict:
+    roots (per-app totals), files (loose media, newest first), sequences
+    (frame dumps collapsed per directory)."""
+    now = time.time()
+    if not refresh and _scan_cache['data'] is not None and now - _scan_cache['at'] < _SCAN_TTL:
+        return _scan_cache['data']
+
+    files = []      # loose media entries
+    sequences = []  # frame-dump directories, one entry each
+    roots_out = []
+
+    for label, root in gallery_roots():
+        n_files = n_seqs = 0
+        total = 0
+        rel_root = os.path.relpath(root, os.path.expanduser('~'))
+        for dirpath, dirnames, filenames in os.walk(root, topdown=True):
+            dirnames[:] = sorted(d for d in dirnames
+                                 if d not in SKIP_DIRS and not d.startswith('.'))
+            media = []
+            for fn in filenames:
+                ext = os.path.splitext(fn)[1].lower()
+                kind = _kind(ext)
+                if not kind:
+                    continue
+                fp = os.path.join(dirpath, fn)
+                try:
+                    st = os.stat(fp)
+                except OSError:
+                    continue
+                if st.st_size == 0:
+                    continue
+                media.append((fn, fp, kind, st))
+            if dirpath != root and media and _is_sequence([m[0] for m in media]):
+                size = sum(m[3].st_size for m in media)
+                latest = max(m[3].st_mtime for m in media)
+                names = sorted(m[0] for m in media)
+                # Middle frame makes a better representative than the first.
+                sample = [m for m in media if m[0] == names[len(names) // 2]][0]
+                rel = os.path.relpath(dirpath, root)
+                sequences.append({
+                    'path': dirpath,
+                    'name': os.path.basename(dirpath.rstrip(os.sep)),
+                    'folder': rel_root if rel == '.' else f'{rel_root}/{rel}',
+                    'app': label,
+                    'count': len(media),
+                    'size': size,
+                    'mtime': latest,
+                    'kind': _kind(os.path.splitext(sample[0])[1].lower()) or 'image',
+                    'sample': sample[1],
+                    'ext': os.path.splitext(sample[0])[1].lower(),
+                })
+                n_seqs += 1
+                total += size
+                dirnames[:] = []  # a frame dump's children are never gallery items
+                continue
+            for fn, fp, kind, st in media:
+                rel = os.path.relpath(dirpath, root)
+                files.append({
+                    'path': fp,
+                    'name': fn,
+                    'folder': rel_root if rel == '.' else f'{rel_root}/{rel}',
+                    'app': label,
+                    'kind': kind,
+                    'size': st.st_size,
+                    'mtime': st.st_mtime,
+                    'ext': os.path.splitext(fn)[1].lower(),
+                })
+                n_files += 1
+                total += st.st_size
+        roots_out.append({
+            'app': label, 'path': root,
+            'files': n_files, 'sequences': n_seqs, 'size': total,
+        })
+
+    files.sort(key=lambda f: f['mtime'], reverse=True)
+    sequences.sort(key=lambda s: s['mtime'], reverse=True)
+    data = {
+        'success': True,
+        'at': now,
+        'roots': roots_out,
+        'files': files,
+        'sequences': sequences,
+        'totals': {
+            'files': len(files),
+            'sequences': len(sequences),
+            'size': sum(f['size'] for f in files) + sum(s['size'] for s in sequences),
+        },
+    }
+    _scan_cache['at'] = now
+    _scan_cache['data'] = data
+    return data
+
+
+def find_entry(path):
+    """The scan entry (file or sequence) whose path matches, or None."""
+    rp = os.path.realpath(os.path.expanduser(path))
+    data = scan_gallery()
+    for coll in (data['sequences'], data['files']):
+        for e in coll:
+            if e['path'] == rp:
+                return e
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Thumbnails (ffmpeg — handles png/webp/gif AND video first-frames)
+# ---------------------------------------------------------------------------
+
+def thumb_for(path, mtime=None):
+    """Generate/return a cached thumbnail path for an image or video.
+    Audio and unknown types return None (the card shows an icon instead)."""
+    rp = under_root(path)
+    if rp is None or not os.path.isfile(rp):
+        return None
+    ext = os.path.splitext(rp)[1].lower()
+    kind = _kind(ext)
+    if kind not in ('image', 'video'):
+        return None
+    try:
+        mt = float(mtime) if mtime is not None else os.stat(rp).st_mtime
+    except (OSError, ValueError):
+        if mtime is None:
+            return None
+        mt = os.stat(rp).st_mtime if os.path.isfile(rp) else 0
+    key = hashlib.sha1(f'{rp}|{int(mt)}'.encode()).hexdigest()[:20]
+    out = os.path.join(_THUMB_DIR, key + '.jpg')
+    if os.path.isfile(out):
+        return out
+    os.makedirs(_THUMB_DIR, exist_ok=True)
+    tmp = out + '.tmp.jpg'
+    cmd = ['ffmpeg', '-y', '-loglevel', 'quiet', '-i', rp,
+           '-frames:v', '1', '-vf', "scale='min(400,iw)':-2", tmp]
+    try:
+        subprocess.run(cmd, timeout=12, capture_output=True)
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    if os.path.isfile(tmp) and os.path.getsize(tmp) > 0:
+        os.replace(tmp, out)
+        return out
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
+    return None
+
+
+def thumbs_gc(max_age_days=30):
+    """Drop cached thumbs older than max_age_days (called at startup)."""
+    try:
+        cutoff = time.time() - max_age_days * 86400
+        for fn in os.listdir(_THUMB_DIR):
+            fp = os.path.join(_THUMB_DIR, fn)
+            if os.path.isfile(fp) and os.stat(fp).st_mtime < cutoff:
+                os.remove(fp)
+    except (FileNotFoundError, OSError):
+        pass
+
+
+# ---------------------------------------------------------------------------
+# Trash (XDG Freedesktop — lands in the desktop Trash, restorable)
+# ---------------------------------------------------------------------------
+
+_TRASH_HOME = os.path.expanduser('~/.local/share/Trash')
+
+
+def _trash_dir_for(path):
+    """Same-volume trash if the path lives on another filesystem (external
+    drives get a .Trash-$uid there), else the home trash."""
+    try:
+        if os.stat(os.path.dirname(path) or '/').st_dev == os.stat(_TRASH_HOME).st_dev:
+            return _TRASH_HOME
+    except OSError:
+        return _TRASH_HOME
+    base = os.path.dirname(path)
+    while base != '/' and not os.path.isdir(base):
+        base = os.path.dirname(base)
+    uid = os.getuid()
+    tdir = os.path.join(base, f'.Trash-{uid}')
+    try:
+        os.makedirs(os.path.join(tdir, 'files'), exist_ok=True)
+        return tdir
+    except OSError:
+        return _TRASH_HOME
+
+
+def to_trash(path):
+    """Move a file or directory to the freedesktop Trash (with .trashinfo).
+    Returns (ok, message)."""
+    rp = under_root(path)
+    if rp is None or not os.path.exists(rp):
+        return False, 'not a gallery path (or already gone)'
+    name = os.path.basename(rp)
+    tdir = _trash_dir_for(rp)
+    files_dir = os.path.join(tdir, 'files')
+    info_dir = os.path.join(tdir, 'info')
+    os.makedirs(files_dir, exist_ok=True)
+    os.makedirs(info_dir, exist_ok=True)
+    dest = os.path.join(files_dir, name)
+    n = 1
+    while os.path.exists(dest):
+        dest = os.path.join(files_dir, f'{name}.{n}')
+        n += 1
+    info_name = os.path.basename(dest)
+    try:
+        shutil.move(rp, dest)
+    except (OSError, shutil.Error) as e:
+        return False, str(e)
+    try:
+        with open(os.path.join(info_dir, info_name + '.trashinfo'), 'w') as f:
+            f.write('[Trash Info]\n'
+                    f'Path={rp}\n'
+                    f'DeleteDate={time.strftime("%Y-%m-%dT%H:%M:%S")}\n')
+    except OSError:
+        pass  # still trashed, just not annotated
+    return True, dest
+
+
+def reveal_folder(path):
+    """Open the containing folder in the desktop file manager (best effort)."""
+    rp = under_root(path)
+    if rp is None:
+        return False, 'not a gallery path'
+    folder = rp if os.path.isdir(rp) else os.path.dirname(rp)
+    env = dict(os.environ)
+    if not env.get('DISPLAY') and not env.get('WAYLAND_DISPLAY'):
+        env.setdefault('DISPLAY', ':0')
+        runtime = f"/run/user/{os.getuid()}"
+        if os.path.isdir(os.path.join(runtime, 'wayland-0')):
+            env['WAYLAND_DISPLAY'] = 'wayland-0'
+            env['XDG_RUNTIME_DIR'] = runtime
+    for opener in (['xdg-open', folder], ['dolphin', folder], ['nautilus', folder]):
+        try:
+            subprocess.Popen(opener, env=env, start_new_session=True,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True, opener[0]
+        except OSError:
+            continue
+    return False, 'no file manager found (xdg-open/dolphin/nautilus)'

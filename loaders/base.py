@@ -31,6 +31,9 @@ DEFAULT_PLATFORM_CONFIG = {
     # excluded in drive_scan_exclude (by mount point).
     "scan_drive_mounts": True,
     "drive_scan_exclude": [],
+    # Extra folders the Media Curation card watches (beyond ComfyUI's output
+    # and every installed media backend's output dirs). Supports ~.
+    "media_gallery_dirs": [],
     # Base for auto-assigned service ports
     "port_base": 8000,
     # Never assign these ports
