@@ -28,6 +28,24 @@ _PROFILE_TTL_S = 300
 _VENDOR_BY_ID = {'0x1002': 'amd', '0x10de': 'nvidia', '0x8086': 'intel'}
 
 
+def _nominal_gib(x):
+    """Snap a measured GiB figure to the size the part is SOLD as.
+
+    Drivers and the kernel keep a slice for themselves, so raw reads always
+    undersell: rocm-smi says 31.86 for a 32 GB R9700, 15.92 for a 16 GB 9070,
+    and /proc/meminfo says 62.7 for a 64 GB box. Decimal (÷1e9) conversion is
+    worse — it inflates those same cards to 34.2/17.1, numbers that match no
+    sticker anywhere. So: take the binary figure and snap it up to the nearest
+    advertised size, as long as the measurement still explains ≥90% of it
+    (a 34.5 GiB reading is not a 40 GB card in disguise — report it raw).
+    """
+    for c in (1, 2, 3, 4, 6, 8, 10, 12, 16, 20, 24, 32, 40, 48, 56, 64,
+              80, 96, 128, 160, 192, 256, 320, 384, 512, 768, 1024):
+        if c >= x:
+            return float(c) if x >= 0.90 * c else round(x, 1)
+    return round(x, 1)
+
+
 def _amd_cards():
     """AMD cards in rocm-smi's own GPU[N] order: product name + VRAM.
 
@@ -44,9 +62,9 @@ def _amd_cards():
     for line in ((r.stdout or '').splitlines() if r else []):
         m = re.search(r'GPU\[(\d+)\]\s*:\s*VRAM Total Memory \(B\):\s*(\d+)', line)
         if m:
-            vram[int(m.group(1))] = int(m.group(2)) / 1e9
+            vram[int(m.group(1))] = int(m.group(2)) / 2**30
     return [{'index': i, 'vendor': 'amd', 'name': names.get(i, f'AMD GPU {i}'),
-             'vram_gb': round(vram[i], 1)}
+             'vram_gb': _nominal_gib(vram[i])}
             for i in sorted(vram) if vram[i] > 0]
 
 
@@ -65,7 +83,7 @@ def _nvidia_cards():
             continue
         if mib > 0:
             cards.append({'index': idx, 'vendor': 'nvidia', 'name': parts[1],
-                          'vram_gb': round(mib * 1024 ** 2 / 1e9, 1)})
+                          'vram_gb': _nominal_gib(mib / 1024)})
     return cards
 
 
@@ -102,7 +120,7 @@ def _pci_cards():
         except (OSError, ValueError):
             pass
         cards.append({'index': len(cards), 'vendor': vendor, 'name': '',
-                      'vram_gb': round(vram / 1e9, 1)})
+                      'vram_gb': _nominal_gib(vram / 2**30)})
     return cards
 
 
@@ -152,7 +170,9 @@ def host_profile(force=False):
         with open('/proc/meminfo') as fh:
             for line in fh:
                 if line.startswith('MemTotal:'):
-                    ram = int(line.split()[1]) / 1e6       # kB -> GB
+                    # kB -> GiB -> the size the RAM is sold as (the kernel
+                    # keeps a slice, so a 64 GB box reports ~62.7).
+                    ram = _nominal_gib(int(line.split()[1]) / 1048576)
                     break
     except (OSError, ValueError):
         errors.append('ram')
