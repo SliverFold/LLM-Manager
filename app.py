@@ -9723,6 +9723,12 @@ def paiton_models():
     """
     PAITON_MODELS = [
         # ── Managed: installed/served by install_paiton.sh ──
+        {'slug': 'qwen4-35b', 'name': 'Qwen4 35B-A3B (3-bit W3A8)', 'bits': '3-bit W3A8', 'size': '~41 GB',
+         'repo': 'EliovpAI/Qwen4-35B-A3B-W3A8-Paiton-RDNA4', 'kind': 'llm', 'family': 'Qwen4-35B-A3B',
+         'managed': True, 'note': 'NEW 2026-12-05 — 285 tok/s decode, 500K ctx, one R9700'},
+        {'slug': 'qwen4-35b-4bit', 'name': 'Qwen4 35B-A3B (4-bit W4A8)', 'bits': '4-bit W4A8', 'size': '~45 GB',
+         'repo': 'EliovpAI/Qwen4-35B-A3B-W4A8-Paiton-RDNA4', 'kind': 'llm', 'family': 'Qwen4-35B-A3B',
+         'managed': True, 'note': 'most accurate Qwen4 — 230 tok/s, 262K ctx'},
         {'slug': 'qwen38', 'name': 'Qwen3.8 27B (3-bit W3A4)', 'bits': '3-bit W3A4 + FP8 draft', 'size': '~45 GB',
          'repo': 'amd/Qwen3.8-27B-Quark-Qronos-INT4-W4A16', 'kind': 'llm', 'family': 'Qwen3.8 27B',
          'managed': True, 'note': 'Qronos release — superseded by MXFP4-DFlash2'},

@@ -15,8 +15,8 @@
 #
 # Usage: install_paiton.sh <model-slug> [port] [--download-only]
 #                        [--kv-cache auto|kv4|fp8] [--context TOKENS]
-#   model-slug: qwen38 | qwen38-mxfp4 | gpt-oss-20b | minicpm5-2b | ornith-1.5 |
-#               qwen3-coder-30b | qwen38-neo-coder
+#   model-slug: qwen4-35b | qwen4-35b-4bit | qwen38 | qwen38-mxfp4 | gpt-oss-20b |
+#               minicpm5-2b | ornith-1.5 | qwen3-coder-30b | qwen38-neo-coder
 #   port:       host port for the API (default per model)
 #   --download-only: pull the image + download the weights for the model, but do
 #               NOT start the container (for pre-downloading).
@@ -32,6 +32,10 @@ DOWNLOAD_ONLY="${3:-}"
 # Parse optional flags (KV cache + context) — only apply to qwen38/qwen38-mxfp4
 KV_CACHE=""
 CONTEXT=""
+# Global default for the launcher branches (Inkling, Qwen4): download_weights
+# also sets it, but those kinds never call it — under set -u an unbound
+# PAITON_BASE would kill the start.
+PAITON_BASE="${PAITON_BASE:-$HOME/paiton-vllm-plugin}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --kv-cache)  KV_CACHE="$2";  shift 2 ;;
@@ -43,6 +47,24 @@ done
 
 # --- Per-model config ---
 case "$MODEL" in
+  qwen4-35b)
+    # Qwen4-35B-A3B 3-bit W3A8 (fastest; ~41 GB weights self-fetch on first
+    # start into ~/paiton-models/qwen4-35b; 500K ctx, ~285 tok/s on one R9700).
+    IMAGE="ghcr.io/eliovp/paiton-vllm-plugin:qwen4-35b-a3b-rocm10-vllm029-20261205-r1"
+    PORT="${PORT:-8044}"
+    CONTAINER_NAME="paiton-qwen4-35b-$PORT"   # the launcher hardcodes this name
+    KIND="qwen4"
+    Q4_WEIGHTS="3bit"
+    ;;
+  qwen4-35b-4bit)
+    # Qwen4-35B-A3B 4-bit W4A8 (most accurate; ~45 GB weights, 262K ctx,
+    # ~230 tok/s). One image holds both weight sets.
+    IMAGE="ghcr.io/eliovp/paiton-vllm-plugin:qwen4-35b-a3b-rocm10-vllm029-20261205-r1"
+    PORT="${PORT:-8045}"
+    CONTAINER_NAME="paiton-qwen4-35b-$PORT"
+    KIND="qwen4"
+    Q4_WEIGHTS="4bit"
+    ;;
   qwen38)
     CONTAINER_NAME="paiton-qwen38"
     IMAGE="ghcr.io/eliovp/paiton-vllm-plugin:qwen38-rocm10-vllm029-20261107-r2"
@@ -100,7 +122,7 @@ case "$MODEL" in
     KIND="launcher"
     ;;
   *)
-    log "ERROR: unknown model slug '$MODEL' (expected qwen38, qwen38-mxfp4, gpt-oss-20b, minicpm5-2b, ornith-1.5, qwen3-coder-30b, qwen38-neo-coder, inkling-2-mini, or inkling-2-mini-w3)"
+    log "ERROR: unknown model slug '$MODEL' (expected qwen4-35b, qwen4-35b-4bit, qwen38, qwen38-mxfp4, gpt-oss-20b, minicpm5-2b, ornith-1.5, qwen3-coder-30b, qwen38-neo-coder, inkling-2-mini, or inkling-2-mini-w3)"
     exit 1
     ;;
 esac
@@ -202,6 +224,12 @@ download_weights() {
 if [ "$DOWNLOAD_ONLY" = "--download-only" ]; then
   if [ "$KIND" = "qwen38" ] || [ "$KIND" = "qwen38-mxfp4" ]; then
     download_weights
+  elif [ "$KIND" = "qwen4" ]; then
+    # The Qwen4 image downloads and checksums its own weights (3-bit or
+    # 4-bit set) into the cache dir; --download-only stops before serving.
+    log "Downloading Qwen4-35B-A3B $Q4_WEIGHTS weights via the image entrypoint…"
+    bash "$PAITON_BASE/models/Qwen4-35B-A3B/run-qwen4-35b.sh" \
+      --cache "${HOME}/paiton-models/qwen4-35b" --weights "$Q4_WEIGHTS" --download-only
   fi
   log "Download complete for $MODEL (image + weights). No container started."
   exit 0
@@ -259,6 +287,16 @@ if [ "$KIND" = "qwen38" ] || [ "$KIND" = "qwen38-mxfp4" ]; then
     [ -n "$CONTEXT" ]  && LAUNCH_ARGS+=(--context "$CONTEXT")
     bash "$PAITON_BASE/models/Qwen3.8-MXFP4-DFlash2/run-mxfp4.sh" "${LAUNCH_ARGS[@]}"
   fi
+elif [ "$KIND" = "qwen4" ]; then
+  # Qwen4-35B-A3B: delegate to the repo's run-qwen4-35b.sh — it finds the
+  # R9700 by PCI id, mounts the weight cache, self-downloads the pinned
+  # weights on first start, and hardcodes the container name
+  # paiton-qwen4-35b-<port>. The launcher runs docker run in the foreground,
+  # so background it with nohup (its stdout is the container log).
+  mkdir -p "${HOME}/paiton-models/qwen4-35b"
+  nohup bash "$PAITON_BASE/models/Qwen4-35B-A3B/run-qwen4-35b.sh" \
+    --gpu "$GPU_INDEX" --cache "${HOME}/paiton-models/qwen4-35b" \
+    --port "$PORT" --weights "$Q4_WEIGHTS" >> "/tmp/paiton-$MODEL-start.log" 2>&1 &
 elif [ "$KIND" = "launcher" ]; then
   # Inkling 2 Mini: delegate to the repo's own serve-docker.sh — it pins the
   # right image (PAITON_W3=1 switches to the 3-bit build), mounts its cache,

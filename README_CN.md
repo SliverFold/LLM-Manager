@@ -93,7 +93,7 @@ cd LLM-Manager
 - **OpenViking —— Hermes 记忆** —— Hermes 的长期记忆：OpenViking 服务器（端口 1934）、CPU 嵌入服务（bge-small-en-v1.5 GGUF 经 llama.cpp，端口 8091，零 VRAM）、Hermes 记忆插件以及 Hermes 记忆配置。全部以 systemd 用户服务运行，自动重启。
 - **ComfyUI** —— AI 图像/视频生成框架。安装后，ComfyUI 卡片（服务区域下方）有 **启动（Start）** / **停止（Stop）** 按钮：启动时弹出 GPU 选择器让你选择运行在哪张卡上，**打开 UI（Open UI）** 在新标签页中打开 Web 界面。
 - **LM Studio + Beledarian Suite** —— LM Studio 应用（任意 Linux 发行版）外加 Beledarian 工具箱（agentic AI 工具套件）。LM Studio 卡片还有 **下载 LM Studio 模型（Download an LM Studio model）** 下拉菜单 —— 从精选的 GGUF 模型列表（Qwen 3.5/3.8、Gemma 4 等）中选择 Q4 量化版本，一键下载。
-- **Paiton（发布模型）** —— 以 Docker 容器方式运行任何 Paiton 发布模型：从下拉菜单中选择（Qwen3.8 27B（3-bit W3A4 或 MXFP4）、GPT-OSS 20B、MiniCPM5 2B、Ornith 1.5 35B、Qwen3-Coder 30B、Qwen3.8 NEO CODER MAX），安装器会拉取固定的 Paiton vLLM 镜像并启动服务器。卡片上有一个 **下载（Download）** 按钮，可以拉取镜像并下载模型权重（不启动容器），模型下拉菜单会显示每个模型的量化位数和下载大小。需要 Docker 和 AMD GPU。
+- **Paiton（发布模型）** —— 以 Docker 容器方式运行任何 Paiton 发布模型：从下拉菜单中选择（Qwen4 35B-A3B（3-bit W3A8 或 4-bit W4A8）、Qwen3.8 27B（3-bit W3A4 或 MXFP4）、GPT-OSS 20B、MiniCPM5 2B、Ornith 1.5 35B、Qwen3-Coder 30B、Qwen3.8 NEO CODER MAX），安装器会拉取固定的 Paiton vLLM 镜像并启动服务器。卡片上有一个 **下载（Download）** 按钮，可以拉取镜像并下载模型权重（不启动容器），模型下拉菜单会显示每个模型的量化位数和下载大小。需要 Docker 和 AMD GPU。
 
 - **Hermes VCC —— 即时压缩** —— Hermes Agent 的确定性上下文压缩引擎（零 LLM 调用、毫秒级），可选择安装到哪个 profile，切换 **VCC engine** 开关后重启网关生效。
 - **Radiance（AMD 多卡）** —— 高吞吐推理引擎：一个模型以 tensor-parallel 方式跨多块 AMD GPU 运行，上下文最长 100 万 token。安装器拉取 Radiance Docker 镜像；卡片上的 **下载（Download）** 按钮从精选列表获取模型。需要 Docker 和 AMD GPU。
@@ -270,6 +270,7 @@ MIT —— 见 [LICENSE](LICENSE)。
 
 ## 更新日志
 
+- 0.5.371 (2026-12-05): **Qwen4 35B-A3B 上线 Paiton 与 Strata 下载卡片** —— 补齐 Qwen4 全后端覆盖(KoboldCpp、Llamafile、SGLang、TensorRT-LLM、Basalt、Radiance、vLLM、LM Studio 此前已有):Paiton 卡片现在以官方 `Qwen4-35B-A3B-rocm10-vllm029-20261205-r1` 发布领头 —— **3-bit W3A8**(~41 GB,285 tok/s 解码,500K 上下文,默认)与 **4-bit W4A8**(~45 GB,精度最高,262K 上下文),均排在下拉首项,并进入添加服务目录。权重由镜像自身在首次启动时校验下载到 `~/paiton-models/qwen4-35b`,服务经发布自带的 `run-qwen4-35b.sh` 启动器(`--weights 3bit|4bit` 切换),显存估算已识别新的上下文上限(499712 / 262144)。Strata 卡片镜像 **0.2.24 → 0.2.27**(首个发布带 Qwen4 引擎的 `rocm-gfx120x` 构建;0.2.26 跳过了 gfx120x),模型选择器新增五个 Qwen4 版本置顶:Strata 自有 **Compact / Balanced / Ultra** `.strata` v1.2 包,以及 Unsloth 的 **UD-Q4_K_XL / UD-IQ4_XS** GGUF —— 大小为容器自身的下载数学(已验证:gfx120x 试跑可启动 `qwen4-35b-a3b/Compact`,自动拉取 384 MB 的 `strata-q4-lite` 引擎,Compact 报 33.6 GB)。
 - 0.5.370 (2026-12-05): **顶栏新增"模型"下拉菜单** —— HuggingFace 按钮改为"模型":点击展开下拉,首项是 Hugging Face,下面列出入门弹窗里的全部来源(ModelScope、Civitai、Ollama、Kaggle、GitHub、NGC、LiblibAI、Tensor.Art),点击任意项在新标签页打开。另外:模型地图每个展开分区现在是短小的可滚动列表(最多约10行),不再把卡片撑出屏幕。
 - 0.5.369 (2026-12-05): **媒体策展:帧序列默认折叠** —— 帧序列列表(动辄十几组帧转储)现在默认折叠,标题行显示数量;开合选择会被记住(存储键已升版,每个浏览器都会先获得一次新默认值)。
 - 0.5.368 (2026-12-05): **模型地图:系统数据可折叠** —— Docker/venv/内存/聊天区块与其他分区一样带折叠箭头,默认折叠;标题行仍显示条目数与总大小,开合选择会被记住。

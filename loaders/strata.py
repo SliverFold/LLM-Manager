@@ -33,9 +33,11 @@ IMAGE = 'ghcr.io/niko1221/strata'
 # Pulling the wrong family starts the container and then fails Strata's own
 # engine check ("the engine in this image does not match this computer's
 # graphics card"), so the tag is resolved per host — see image_tag().
-# 0.2.24 is the newest release published for every family (checked against the
-# GHCR tag list); a 'latest-<family>' tag also exists for each.
-IMAGE_VERSION = '0.2.24'
+# 0.2.27 is the newest release published for every family (checked against the
+# GHCR tag list; 0.2.26 skipped gfx120x); a 'latest-<family>' tag also exists
+# for each. 0.2.27 adds the Qwen4-35B-A3B family (its strata-q4-lite engine +
+# the Compact/Balanced/Ultra .strata packs and Unsloth GGUF builds).
+IMAGE_VERSION = '0.2.27'
 IMAGE_FAMILIES = ('cuda13', 'cuda12', 'rocm-gfx120x', 'rocm-gfx110x', 'rocm-gfx1151', 'sycl')
 
 # Deliberate container defaults (see docs/strata-plan.md for the log evidence).
@@ -67,6 +69,16 @@ STRATA_SET_FLAGS = (
 # Sizes are download estimates. 'nvidia' marks NVIDIA-only builds (NVFP4):
 # listed for NVIDIA hosts, flagged in the picker, not runnable on AMD cards.
 STRATA_MODELS = {
+    # Qwen4-35B-A3B (newest family — needs image 0.2.27+): Strata's own
+    # .strata v1.2 packs (Compact/Balanced/Ultra) plus Unsloth GGUF builds.
+    # Sizes are the container's own download math (model + PLE table + MTP +
+    # Loop + engine): verified Compact probe reported 33.6 GB.
+    # VRAM: Compact: 12-16 GB cards; Balanced: 24 GB; Ultra: 32 GB+.
+    'Qwen4-35B-A3B Compact (Strata)': {'family': 'qwen4-35b-a3b', 'model': 'Compact', 'size': '~34 GB', 'bits': 'Strata v1.2', 'repo': 'strata-engine/Qwen4-35B-A3B-Strata'},
+    'Qwen4-35B-A3B Balanced (Strata)': {'family': 'qwen4-35b-a3b', 'model': 'Balanced', 'size': '~45 GB', 'bits': 'Strata v1.2', 'repo': 'strata-engine/Qwen4-35B-A3B-Strata'},
+    'Qwen4-35B-A3B Ultra (Strata)': {'family': 'qwen4-35b-a3b', 'model': 'Ultra', 'size': '~50 GB', 'bits': 'Strata v1.2', 'repo': 'strata-engine/Qwen4-35B-A3B-Strata'},
+    'Qwen4-35B-A3B UD-Q4_K_XL (Unsloth)': {'family': 'qwen4-35b-a3b', 'model': 'UD-Q4_K_XL', 'size': '~38 GB', 'bits': '4-bit Unsloth GGUF', 'repo': 'strata-engine/Qwen4-35B-A3B-Strata'},
+    'Qwen4-35B-A3B UD-IQ4_XS (Unsloth)': {'family': 'qwen4-35b-a3b', 'model': 'UD-IQ4_XS', 'size': '~34 GB', 'bits': '4-bit Unsloth GGUF', 'repo': 'strata-engine/Qwen4-35B-A3B-Strata'},
     # Qwen3.8-Flash-Next (ISTA-DASLab original packs)
     'Qwen3.8-Flash-Next Q2_0': {'family': 'qwen', 'model': 'Q2_0', 'size': '~66 GB', 'bits': '2-bit', 'repo': 'ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF'},
     'Qwen3.8-Flash-Next IQ2_XS': {'family': 'qwen', 'model': 'IQ2_XS', 'size': '~70 GB', 'bits': '2-bit', 'repo': 'ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF'},

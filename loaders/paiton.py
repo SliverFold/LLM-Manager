@@ -34,6 +34,30 @@ def _repo():
 #   type 'flags': launcher takes --name/--port flags (Qwen3.8 run-*.sh -> launch-rocm10.py).
 #   type 'env':   launcher reads PAITON_* env vars for port/container (serve-docker.sh).
 PAITON_MODELS = {
+    # Qwen4-35B-A3B (newest Paiton release): one image serves both weight
+    # sets; the launcher takes --gpu/--cache/--port/--weights and hardcodes
+    # the container name (paiton-qwen4-35b-<port>). Weights self-fetch into
+    # the home cache dir on first start — not the repo's model-cache.
+    'Qwen4-35B-A3B (3-bit W3A8)': {
+        'slug': 'qwen4-35b',
+        'dir': 'Qwen4-35B-A3B',
+        'launcher': 'run-qwen4-35b.sh',
+        'type': 'q4',
+        'weights_variant': '3bit',
+        'home_cache': '~/paiton-models/qwen4-35b',
+        'gpus': 1,
+        'context_max': 499712,
+    },
+    'Qwen4-35B-A3B (4-bit W4A8)': {
+        'slug': 'qwen4-35b-4bit',
+        'dir': 'Qwen4-35B-A3B',
+        'launcher': 'run-qwen4-35b.sh',
+        'type': 'q4',
+        'weights_variant': '4bit',
+        'home_cache': '~/paiton-models/qwen4-35b',
+        'gpus': 1,
+        'context_max': 262144,
+    },
     'Qwen3.8 27B (3-bit W3A4)': {
         'slug': 'qwen38-w3a4',
         'dir': 'Qwen3.8-MXFP4-DFlash2',
@@ -261,6 +285,10 @@ class PaitonLoader(Loader):
         cands = [os.path.join(repo, 'model-cache', cfg.get('cache') or cfg['slug'])]
         if cfg['slug'].startswith('inkling'):
             cands.append(expand('~/.cache/paiton-inkling-2-mini'))
+        if cfg.get('home_cache'):
+            # Qwen4 weights self-fetch into a home cache dir (the image's
+            # --cache mount), not the repo's model-cache.
+            cands.append(expand(cfg['home_cache']))
         for d in cands:
             if not os.path.isdir(d):
                 continue
@@ -316,7 +344,29 @@ class PaitonLoader(Loader):
         perf_exports = ''.join(f'export {k}="{v}"\n' for k, v in (_p_env or {}).items())
         perf_env_extra = ''.join(f' {k}={v}' for k, v in (_p_env or {}).items())
 
-        if cfg['type'] == 'flags':
+        if cfg['type'] == 'q4':
+            # Qwen4-35B-A3B: the launcher takes --gpu/--cache/--port/--weights
+            # (no --name, no env vars) and hardcodes the container name.
+            # Weights self-fetch into the home cache dir on first start.
+            container = f"paiton-qwen4-35b-{port}"
+            cache_dir = expand(cfg.get('home_cache', '~/paiton-models/qwen4-35b'))
+            q4_extra = f' --weights {cfg.get("weights_variant", "3bit")}'
+            context_max = cfg.get('context_max')
+            if mml is not None and context_max and mml <= context_max:
+                q4_extra += f' --max-model-len {int(mml)}'
+            if params.get('thinking') is False:
+                q4_extra += ' --thinking off'
+            q4_extra += perf_extra_flags
+            start = f"""#!/usr/bin/env bash
+set -euo pipefail
+ROOT="{repo}"
+{perf_exports}LOG="{log_file}"
+mkdir -p "$(dirname "$LOG")" '{cache_dir}'
+docker rm -f {container} 2>/dev/null || true
+nohup bash "{launcher}" --gpu {int(gpus[0])} --cache '{cache_dir}' --port {port}{q4_extra} >> "$LOG" 2>&1 &
+echo "paiton {model} starting on port {port} (log: $LOG)"
+"""
+        elif cfg['type'] == 'flags':
             # Qwen3.8: the launcher needs the PAITON_* checkpoint/cache dirs set,
             # and takes --name/--port flags (run-*.sh -> launch-rocm10.py --detach).
             # Weights env vars come from the catalog entry (3-bit and MXFP4 use

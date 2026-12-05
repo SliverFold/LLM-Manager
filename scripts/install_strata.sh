@@ -6,7 +6,7 @@
 set -euo pipefail
 
 IMAGE="ghcr.io/niko1221/strata"
-VERSION="0.2.24"
+VERSION="0.2.27"
 
 family() {
     # GHCR publishes one image per card family, all at the same version:

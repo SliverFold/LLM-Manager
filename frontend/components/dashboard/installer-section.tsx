@@ -666,7 +666,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
     const iv = setInterval(load, 60_000);
     return () => { cancelled = true; clearInterval(iv); };
   }, []);
-  const [paitonModel, setPaitonModel] = useState('qwen38');
+  const [paitonModel, setPaitonModel] = useState('qwen4-35b');
   const [strataInstalling, setStrataInstalling] = useState(false);
   // Strata update check (the card's Update button): the check result + the
   // in-flight states.
@@ -713,6 +713,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
     qwen: 'Qwen3.8-Flash-Next', swift: 'Swift 1.5', coder: 'Qwen3.8 Coder',
     unsloth: 'Qwen3.8 (Unsloth)', gyro: 'Qwen3.8 (Gyro)', nvfp4: 'Qwen3.8 NVFP4 (NVIDIA)',
     qwen36: 'Qwen3.6-35B', ornith: 'Ornith-1.5', 'hy4-flash': 'Hy4-Flash', 'inkling-2-mini': 'Inkling-2-Mini',
+    'qwen4-35b-a3b': 'Qwen4-35B-A3B',
   };
   useEffect(() => {
     fetch(getApiUrl('/api/installer/strata/models'))

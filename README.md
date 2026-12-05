@@ -220,7 +220,8 @@ The **Installers** section at the bottom of the page installs:
   curated list of GGUF models (Qwen 3.5/3.8, Gemma 4, and more) in Q4
   quantizations and download them with one click.
 - **Paiton (release models)** — serves any Paiton release model as a Docker
-  container: pick from a dropdown (Qwen3.8 27B in 3-bit W3A4 or MXFP4, GPT-OSS
+  container: pick from a dropdown (Qwen4 35B-A3B in 3-bit W3A8 or 4-bit W4A8,
+  Qwen3.8 27B in 3-bit W3A4 or MXFP4, GPT-OSS
   20B, MiniCPM5 2B, Ornith 1.5 35B, Qwen3-Coder 30B, Qwen3.8 NEO CODER MAX), and
   the installer pulls the pinned Paiton vLLM image and starts the server.
   The card has a **Download** button that pulls the image and downloads the
@@ -505,6 +506,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.371 (2026-12-05): **Qwen4 35B-A3B on the Paiton and Strata download cards** — completes the Qwen4 rollout (KoboldCpp, Llamafile, SGLang, TensorRT-LLM, Basalt, Radiance, vLLM, LM Studio already had it): Paiton's card now leads with the official `Qwen4-35B-A3B-rocm10-vllm029-20261205-r1` release — **3-bit W3A8** (~41 GB, 285 tok/s decode, 500K ctx, default) and **4-bit W4A8** (~45 GB, most accurate, 262K ctx), both first in the dropdown and in the loader catalog for Add-service. Weights self-fetch on first start (the release's own entrypoint fetches into `~/paiton-models/qwen4-35b`), serving goes through the release's own `run-qwen4-35b.sh` launcher with the `--weights 3bit|4bit` toggle, and the card's VRAM estimate understands the new context ceilings (499712 / 262144). Strata's card pins image **0.2.24 → 0.2.27** (the first release publishing a `rocm-gfx120x` build with the Qwen4 engine; 0.2.26 skipped gfx120x) and leads its model picker with five Qwen4 builds: Strata's own **Compact / Balanced / Ultra** `.strata` v1.2 packs plus Unsloth's **UD-Q4_K_XL / UD-IQ4_XS** GGUFs — sizes are the container's own download math (verified: a gfx120x probe starts `qwen4-35b-a3b/Compact`, auto-fetches the 384 MB `strata-q4-lite` engine and reports 33.6 GB for Compact).
 - 0.5.370 (2026-12-05): **'Models' dropdown in the header** — the HuggingFace button became 'Models': it opens a dropdown with Hugging Face first and every source from the Getting Started popout below (ModelScope, Civitai, Ollama, Kaggle, GitHub, NGC, LiblibAI, Tensor.Art); each opens in a new tab. Also: every expanded section in the Model Map is now a short scrollable list (max ~10 rows) instead of spilling the card off screen.
 - 0.5.369 (2026-12-05): **Media Curation: frame sequences collapsed by default** — the frame-sequence list (14+ entries of frame dumps) starts folded under its own header showing the count; your open/closed choice is remembered (storage key version-bumped so every browser picks up the new default once).
 - 0.5.368 (2026-12-05): **Model Map: System data collapsible** — the Docker/venv/memory/chat block gets a chevron header like the other sections, collapsed by default; the item count + total stay visible on the header row and your open/closed choice is remembered.
