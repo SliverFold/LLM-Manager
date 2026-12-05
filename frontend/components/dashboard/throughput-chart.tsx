@@ -45,6 +45,7 @@ interface CurrentMetrics {
   ttftMin?: number;
   ttftMax?: number;
   cacheHit?: number;
+  cacheAvg?: number;
   running?: number;
   waiting?: number;
 }
@@ -111,28 +112,8 @@ export function ThroughputChart({ serviceKey, isRunning, collapsedMinH = 0 }: Th
     return () => observer.disconnect();
   }, []);
 
-  // Period-average cache hit (cumulative cached/billed input since the
-  // totals reset, host-wide — same number the Total Generation card
-  // shows). Slow poll: it only moves when engines fold tokens.
-  const [totalsCacheAvg, setTotalsCacheAvg] = useState<number | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    const grab = async () => {
-      try {
-        const res = await fetch(getApiUrl('/api/totals'));
-        const d = await res.json();
-        if (!cancelled) {
-          setTotalsCacheAvg(typeof d.cache_hit_pct === 'number' ? d.cache_hit_pct : null);
-        }
-      } catch {
-        // ignore transient poll failures
-      }
-    };
-    grab();
-    const id = setInterval(grab, 30000);
-    return () => { cancelled = true; clearInterval(id); };
-  }, []);
-
+  // Period-average cache hit for THIS service (ledger folded since the
+  // totals reset) — arrives on the metrics payload as cache_hit_avg_pct.
   useEffect(() => {
     if (!isRunning) {
       setHistory([]);
@@ -160,6 +141,7 @@ export function ThroughputChart({ serviceKey, isRunning, collapsedMinH = 0 }: Th
               ttftMin: data.ttft_min_s ?? undefined,
               ttftMax: data.ttft_max_s ?? undefined,
               cacheHit: data.cache_hit_pct ?? undefined,
+              cacheAvg: data.cache_hit_avg_pct ?? undefined,
               running: data.requests_running,
               waiting: data.requests_waiting,
             });
@@ -417,9 +399,9 @@ export function ThroughputChart({ serviceKey, isRunning, collapsedMinH = 0 }: Th
               <span className="font-mono text-foreground">
                 {current.cacheHit !== undefined ? `${current.cacheHit.toFixed(1)}%` : '—'}
               </span>
-              {totalsCacheAvg != null ? (
+              {current.cacheAvg !== undefined && current.cacheAvg !== null ? (
                 <span className="text-muted-foreground" title={t('tc.cacheAvgHint')}>
-                  ({t('tc.cacheAvg')} {totalsCacheAvg.toFixed(1)}%)
+                  ({t('tc.cacheAvg')} {current.cacheAvg.toFixed(1)}%)
                 </span>
               ) : null}
             </div>

@@ -143,6 +143,9 @@ export interface VllmMetrics {
   ttft_min_s: number | null;
   ttft_max_s: number | null;
   cache_hit_pct: number | null;
+  // Period-average cache hit for this service (ledger since last reset);
+  // present on vLLM-family/Strata metrics once folded samples exist.
+  cache_hit_avg_pct?: number | null;
   requests_running: number;
   requests_waiting: number;
 }
@@ -242,6 +245,9 @@ export interface ServiceMetrics {
   ttft_min_s?: number | null;
   ttft_max_s?: number | null;
   cache_hit_pct?: number | null;
+  // Period-average cache hit for this service (ledger since last reset);
+  // present on vLLM-family/Strata metrics once folded samples exist.
+  cache_hit_avg_pct?: number | null;
   requests_running?: number;
   requests_waiting?: number;
   // ollama / lmstudio / llama_cpp:

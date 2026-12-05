@@ -4856,6 +4856,19 @@ def _ensure_strata_hermes_profile(service_key, service):
     return profile
 
 
+def _svc_cache_avg(service_key):
+    """Period-average prefix-cache hit rate for one service: its lifetime
+    folded cached/input from the totals ledger (both only count folds from
+    polls where the engine reported a cached counter). None when no such
+    fold exists yet."""
+    with TOTALS_LOCK:
+        s = (_load_totals().get('svc') or {}).get(service_key)
+    if not s:
+        return None
+    inp = int(s.get('input', 0))
+    return round(int(s.get('cached', 0)) / inp * 100, 1) if inp > 0 else None
+
+
 @app.route('/api/service/<service_key>/metrics')
 def get_service_metrics(service_key):
     """Unified live stats for any service — dispatches on the service's loader.
@@ -4879,6 +4892,7 @@ def get_service_metrics(service_key):
                                int(payload.get('prompt_tokens') or 0),
                                int(payload.get('generation_tokens') or 0),
                                payload.get('cached'))
+            payload['cache_hit_avg_pct'] = _svc_cache_avg(service_key)
             return jsonify({'success': True, 'loader': loader_key, **payload})
         if loader_key == 'strata':
             payload = _strata_metrics(service_key, service)
@@ -4886,6 +4900,7 @@ def get_service_metrics(service_key):
                                int(payload.get('prompt_tokens') or 0),
                                int(payload.get('generation_tokens') or 0),
                                payload.get('cached'))
+            payload['cache_hit_avg_pct'] = _svc_cache_avg(service_key)
             return jsonify({'success': True, **payload})
         if loader_key == 'ollama':
             port = service.get('default_params', {}).get('port', 11434)
@@ -5387,6 +5402,17 @@ def _accumulate_tokens(service_key, prompt_tokens, generation_tokens,
                 if cached_new is not None and d_in:
                     state['totals']['input_ca'] = int(
                         state['totals'].get('input_ca', 0)) + d_in
+                # Per-service lifetime counters (cleared only by the totals
+                # reset) so each service's throughput card can show its own
+                # period-average cache hit rate for cross-engine comparison.
+                if d_in or d_out or d_cached:
+                    svc = state.setdefault('svc', {}).setdefault(
+                        service_key, {'input': 0, 'output': 0, 'cached': 0})
+                    svc['output'] = int(svc.get('output', 0)) + d_out
+                    if cached_new is not None and d_in:
+                        svc['input'] = int(svc.get('input', 0)) + d_in
+                    if d_cached:
+                        svc['cached'] = int(svc.get('cached', 0)) + d_cached
                 state['baselines'][service_key] = new_base
         TOTALS_DIRTY = True
         _totals_maybe_flush()
@@ -5587,6 +5613,8 @@ def reset_totals():
             })
         state['totals'] = {'input': 0, 'output': 0, 'wh': 0.0,
                            'cached': 0, 'input_ca': 0}
+        # Per-service cache averages restart with the period too.
+        state['svc'] = {}
         # ComfyUI media counters: zero them, but KEEP the seen set — the
         # diffing plumbing, exactly like the per-service baselines above.
         # Dropping it would make the next scan re-baseline the (persisted)
