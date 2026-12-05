@@ -1323,7 +1323,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
         isRunning
           ? 'border-emerald-500/60 ring-1 ring-emerald-500/25'
           : 'border border-border/50'
-      }`}
+      } ${collapsed ? 'min-h-[89px] justify-center' : ''}`}
     >
       <CardHeader className="gap-1.5">
         <CardTitle className="flex items-center gap-2">
@@ -1413,10 +1413,17 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
           </Button>
           {/* Live context window — the number the engine actually serves
               with, so a wrong slider or a silently-clamped KV cache is
-              visible at a glance. */}
+              visible at a glance. Hidden while collapsed: the collapsed
+              card is pinned to 89px like every other collapsed card, and
+              the row must stay one line tall to fit. */}
+          {!collapsed && (
           <span className="text-[11px] text-muted-foreground whitespace-nowrap" title={t('sd.contextHint')}>
             {t('sd.context')}: <span className="font-mono text-foreground">{typeof service.context === 'number' ? service.context.toLocaleString('en-US') : '—'}</span>
           </span>
+          )}
+          {/* Remove is expansion-only — a destructive action shouldn't be
+              one stray click from the controls used while collapsed. */}
+          {!collapsed && (
           <Button
             size="sm"
             variant="ghost"
@@ -1427,6 +1434,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             <Trash2 className="h-3 w-3" />
             {t('sd.removeService')}
           </Button>
+          )}
         </div>
       </CardHeader>
 
