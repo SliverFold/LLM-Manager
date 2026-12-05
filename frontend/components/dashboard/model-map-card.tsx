@@ -153,9 +153,9 @@ function SysGroup({ title, rows, totalGb, open, onToggle, note, reveal }: {
 const MAP_EXP_KEY = 'llm-manager.model-map.expanded';
 // Pseudo-location key so the rogue section remembers open/closed too.
 const ROGUE_KEY = '__rogue__';
-// System data (docker / venvs / memory / chats) — always expanded; the
-// header row shows the "Scanning…" state, the files stay visible and
-// update in place.
+// Pseudo-key for the System data block (Docker / venvs / memory / chats) —
+// collapsed by default like everything else, open state remembered.
+const SYS_KEY = '__system__';
 
 export function ModelMapCard() {
   const { t } = useLang();
@@ -649,9 +649,20 @@ export function ModelMapCard() {
         </div>
       ) : null}
 
-      {/* System data: Docker, venvs, agent memory, chat files */}
+      {/* System data: Docker, venvs, agent memory, chat files — collapsible,
+          collapsed by default; the header keeps the count/scan readout. */}
       <div className="rounded-md border border-border/60">
-        <div className="w-full flex items-center gap-2 px-2 py-1 text-xs">
+        <button
+          type="button"
+          onClick={() => toggleSection(SYS_KEY)}
+          className="w-full flex items-center gap-2 px-2 py-1 text-xs hover:bg-muted/50 transition-colors"
+        >
+          <ChevronDown
+            size={12}
+            className={`text-muted-foreground shrink-0 transition-transform ${
+              expanded[SYS_KEY] ? '' : '-rotate-90'
+            }`}
+          />
           <span className="truncate flex-1 text-left">
             {t('map.sysTitle')}
           </span>
@@ -665,8 +676,9 @@ export function ModelMapCard() {
               {t('map.sysLoading')}
             </span>
           )}
-        </div>
-        <div className="px-2 pb-1.5 space-y-0.5">
+        </button>
+        {expanded[SYS_KEY] && (
+          <div className="px-2 pb-1.5 space-y-0.5">
           {!system ? (
             <div className="text-xs text-muted-foreground py-1.5 animate-pulse">
               · · ·
@@ -734,7 +746,8 @@ export function ModelMapCard() {
                 />
               </>
           )}
-        </div>
+          </div>
+        )}
       </div>
 
       {/* Model scan locations: auto-discovered drive mounts (+ per-drive
