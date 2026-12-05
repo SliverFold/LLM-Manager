@@ -3,7 +3,7 @@
  "release": "20261106",
  "license": "CC BY 4.0",
  "source": "https://livebench.ai/#/",
- "fetched": 1796349998,
+ "fetched": 1796436437,
  "models": [
   {
    "model": "gemini-4-neon",
@@ -202,6 +202,20 @@
    }
   },
   {
+   "model": "minimax-m4",
+   "overall": 73.0,
+   "cost": 0.538,
+   "cats": {
+    "long_agentic": 50.9,
+    "reasoning": 85.8,
+    "coding": 79.3,
+    "browser": 68.5,
+    "data_analysis": 78.8,
+    "research": 86.8,
+    "design": 77.3
+   }
+  },
+  {
    "model": "muse-wonder-1.0",
    "overall": 70.7,
    "cost": 2.457,
@@ -395,6 +409,20 @@
     "data_analysis": 78.2,
     "research": 88.5,
     "design": 65.7
+   }
+  },
+  {
+   "model": "qwen4-35b-a3b",
+   "overall": 61.1,
+   "cost": 0.052,
+   "cats": {
+    "long_agentic": 24.7,
+    "reasoning": 75.8,
+    "coding": 77.8,
+    "browser": 49.9,
+    "data_analysis": 74.2,
+    "research": 77.5,
+    "design": 71.1
    }
   },
   {
