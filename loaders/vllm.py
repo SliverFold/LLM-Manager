@@ -380,10 +380,20 @@ class VllmLoader(Loader):
             # topologies — RCCL falls back to the SHM transport) and SDMA.
             env_prefix = 'HIP_VISIBLE_DEVICES' if amd else 'CUDA_VISIBLE_DEVICES'
             amd_multi_env = 'NCCL_P2P_DISABLE=1 HSA_ENABLE_SDMA=0 ' if (amd and multi_gpu) else ''
+            # ROCm wheel sysdeps: if 'vllm' resolves into a venv whose pip
+            # ROCm SDK bundles sysdeps (libnuma…) under
+            # _rocm_sdk_*/lib/rocm_sysdeps/lib, put it on the loader path.
+            # vLLM's env_override preloads libtorch_cpu.so before torch
+            # arranges its own search path, and that standalone preload
+            # can't resolve the sysdeps otherwise (ImportError on
+            # librocm_sysdeps_numa.so.1). No-op for CUDA/non-venv layouts.
+            sysdeps = ('for d in "$(dirname "$(readlink -f "$(command -v vllm)")")"'
+                       '/../lib/python*/site-packages/_rocm_sdk_*/lib/rocm_sysdeps/lib; do '
+                       '[ -d "$d" ] && export LD_LIBRARY_PATH="$d${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"; done\n')
             start = f"""#!/usr/bin/env bash
 set -euo pipefail
 mkdir -p "$(dirname {log_file})"
-{amd_multi_env}{perf_env}{env_prefix}={devices} nohup vllm serve "{model}" \\
+{sysdeps}{amd_multi_env}{perf_env}{env_prefix}={devices} nohup vllm serve "{model}" \\
     {serve_flags} \\
     > {log_file} 2>&1 &
 echo "vllm {model} starting on port {port} (log: {log_file})"
