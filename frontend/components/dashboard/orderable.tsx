@@ -1,10 +1,13 @@
 'use client';
 
 /*
- * Orderable — thin reorder wrapper for the main-window cards. Renders a small
- * ↑ handle (same idea as the sidebar chat rows) in a right-aligned strip
- * ABOVE the card, then the card itself. The wrapper never restyles the card;
- * canMoveUp=false (first position) hides the handle entirely.
+ * Orderable — thin reorder wrapper for the main-window cards. The ↑ handle
+ * (same idea as the sidebar chat rows) floats INSIDE the card's top-left
+ * corner, just below the header icon — cards whose first body row sits flush
+ * left get a small left pad so nothing hides under it. canMoveUp=false (first
+ * position) hides the handle entirely. min-h on the card child keeps even a
+ * collapsed header-only card tall enough to hold the handle (89px = the
+ * Total Generation card's collapsed height — every collapsed card matches it).
  */
 import { ArrowUp } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -18,20 +21,21 @@ export function Orderable({ id, canMoveUp, onMoveUp, children }: {
 }) {
   const { t } = useLang();
   return (
-    <div className="flex flex-col" data-card-id={id}>
+    <div
+      className="relative [&>div:last-child]:pl-8 [&>div:last-child]:min-h-[89px]"
+      data-card-id={id}
+    >
       {canMoveUp && (
-        <div className="flex justify-end pb-1">
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={t('card.moveUp')}
-            title={t('card.moveUp')}
-            className="h-6 w-7 shrink-0 text-muted-foreground hover:text-foreground"
-            onClick={() => onMoveUp(id)}
-          >
-            <ArrowUp className="h-3.5 w-3.5" />
-          </Button>
-        </div>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={t('card.moveUp')}
+          title={t('card.moveUp')}
+          className="absolute left-1.5 top-[35px] z-20 h-6 w-6 text-muted-foreground hover:text-foreground"
+          onClick={() => onMoveUp(id)}
+        >
+          <ArrowUp className="h-3.5 w-3.5" />
+        </Button>
       )}
       {children}
     </div>

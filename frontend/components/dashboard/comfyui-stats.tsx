@@ -5,7 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Palette, PowerOff, FileText, Play, ExternalLink, Zap } from 'lucide-react';
+import { Palette, PowerOff, FileText, Play, ExternalLink, Zap, ChevronDown } from 'lucide-react';
 import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
 import { toast } from 'sonner';
@@ -222,6 +222,15 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
     return e || 'comfyui';
   });
   const [status, setStatus] = useState<ComfyUIStatus | null>(null);
+  // Collapse: the title row (engine picker, Running badge, Start/Logs/Stop)
+  // stays; hardware chips, GPU/model pickers, hints and stats hide —
+  // same pattern (and persistence habit) as the Total Generation card.
+  const [open, setOpen] = useState<boolean>(() => {
+    try { return (localStorage.getItem('dashboard.mediaGenOpen') ?? '1') === '1'; } catch { return true; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('dashboard.mediaGenOpen', open ? '1' : '0'); } catch {}
+  }, [open]);
   const [media, setMedia] = useState<MediaStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [stopping, setStopping] = useState(false);
@@ -632,7 +641,15 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
               </Button>
             )}
           </div>
+          <span
+            title={open ? t('ui.collapseCard') : t('ui.expandCard')}
+            className="shrink-0 p-1 text-muted-foreground cursor-pointer"
+            onClick={() => setOpen(v => !v)}
+          >
+            <ChevronDown className={`h-4 w-4 transition-transform ${open ? 'rotate-180' : ''}`} />
+          </span>
         </CardTitle>
+        {open && (<>
         {/* One row under the header buttons: hardware support chips on the
             LEFT (lit for the vendor this install uses), what this app can
             create (Photo/Video/Audio) on the RIGHT. Below them: pick the
@@ -685,8 +702,10 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
         {desc && (
           <p className="text-xs text-muted-foreground leading-snug pt-1.5">{desc}</p>
         )}
+        </>)}
       </CardHeader>
 
+      {open && (
       <CardContent>
         {engine === 'comfyui' && !status.running && (
           <div className="text-xs">
@@ -813,6 +832,7 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
           );
         })()}
       </CardContent>
+      )}
 
           </Card>
   );

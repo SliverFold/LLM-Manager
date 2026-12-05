@@ -411,7 +411,7 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
       <button
         onClick={restartManager}
         disabled={restarting}
-        className="mt-auto w-full flex items-center justify-center gap-2 rounded-lg border border-sidebar-border bg-sidebar-accent/50 px-3 py-2 text-xs font-medium text-sidebar-foreground hover:bg-sidebar-accent transition-colors disabled:opacity-50"
+        className="mt-auto w-full flex items-center justify-center gap-2 rounded-lg border border-sidebar-border bg-sidebar-accent/50 px-3 py-1 text-xs font-medium text-sidebar-foreground hover:bg-sidebar-accent transition-colors disabled:opacity-50"
         title="Restart the manager backend to reload config (services.json)"
       >
         <RefreshCw className={`h-3.5 w-3.5 text-primary ${restarting ? 'animate-spin' : ''}`} />
