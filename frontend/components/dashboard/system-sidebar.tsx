@@ -267,7 +267,7 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
       </div>
       {/* Getting started — full-area pop-out over the whole dashboard */}
       <Dialog open={gsOpen} onOpenChange={setGsOpen}>
-        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
+        <DialogContent className="max-h-[85vh] overflow-y-auto overscroll-contain sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Lightbulb className="h-4 w-4 text-primary" />
@@ -293,7 +293,9 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
               the chat list takes every pixel left over beside the header,
               GPU and System Monitor cards, so those are never pushed off
               screen, and tall lists scroll inside the list itself. */}
-          <div className="space-y-1.5 max-h-[calc(100dvh-34rem)] min-h-[10rem] overflow-y-auto pr-1">
+          {/* overscroll-contain: when the list hits its end, the wheel must NOT
+              chain out to the main page (right side jumping while scrolling here). */}
+          <div className="space-y-1.5 max-h-[calc(100dvh-34rem)] min-h-[10rem] overflow-y-auto overscroll-contain pr-1">
             {chatItems.map((item, idx) => item.kind === 'svc' ? (() => {
               const key = item.key;
               const svc = services[key];
@@ -391,7 +393,7 @@ export function SystemSidebar({ systemInfo, loading, gpus, gpusLoading, services
       {/* System monitor: the group gap and the header margin were cut so the
           device rows start higher and sit closer together — each row is
           already as short as its data allows (see gpu-sidebar / system-stats). */}
-      <div className="space-y-3 flex-1 overflow-y-auto pr-2">
+      <div className="space-y-3 flex-1 overflow-y-auto overscroll-contain pr-2">
         {/* sticky: the 'System Monitor' title stays pinned while the GPU /
             RAM / storage cards scroll under it (mb→pb so the bg covers the band). */}
         <div className="sticky top-0 z-10 bg-sidebar flex items-center gap-2 pb-1.5">
