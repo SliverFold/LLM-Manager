@@ -1323,7 +1323,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
         isRunning
           ? 'border-emerald-500/60 ring-1 ring-emerald-500/25'
           : 'border border-border/50'
-      } ${collapsed ? 'min-h-[89px] justify-center' : ''}`}
+      } ${collapsed ? 'min-h-[91px]' : ''}`}
     >
       <CardHeader className="gap-1.5">
         <CardTitle className="flex items-center gap-2">

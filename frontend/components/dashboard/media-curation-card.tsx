@@ -214,16 +214,28 @@ export function MediaCurationCard() {
       <CollapsibleCard
         icon={<Film className="h-4 w-4 shrink-0 text-primary" />}
         title={t('mc.title')}
-        statusBadges={data ? (
-          <span className="flex flex-wrap items-center gap-1.5">
-            <span className="rounded-md border border-input px-2 py-0.5 text-[11px] text-muted-foreground">{totalLabel}</span>
-            {data.roots.map((r) => (
-              <span key={r.path} className="rounded-md border border-input px-2 py-0.5 text-[11px] text-muted-foreground" title={r.path}>
-                {r.app} {(r.size / 2 ** 30).toFixed(1)} GB
-              </span>
-            ))}
+        statusBadges={
+          /* Search lives in the header between the title and the rescan
+             button, visible collapsed or expanded. stopPropagation keeps a
+             click in the field from toggling the card. */
+          <span
+            className="flex min-w-[90px] flex-1 items-center gap-1.5 rounded-md border border-input px-2"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <Search className="h-3 w-3 shrink-0 text-muted-foreground" />
+            <input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder={t('mc.search')}
+              className="h-6 min-w-0 flex-1 bg-transparent text-[11px] outline-none placeholder:text-muted-foreground"
+            />
+            {q && (
+              <button type="button" onClick={() => setQ('')} className="text-muted-foreground hover:text-foreground">
+                <X className="h-3 w-3" />
+              </button>
+            )}
           </span>
-        ) : null}
+        }
         headerRight={
           <button
             type="button"
@@ -256,21 +268,20 @@ export function MediaCurationCard() {
             <option value="oldest">{t('mc.oldest')}</option>
             <option value="largest">{t('mc.largest')}</option>
           </select>
-          <div className="flex min-w-[160px] flex-1 items-center gap-1.5 rounded-md border border-input px-2">
-            <Search className="h-3 w-3 shrink-0 text-muted-foreground" />
-            <input
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder={t('mc.search')}
-              className="h-6 min-w-0 flex-1 bg-transparent text-[11px] outline-none placeholder:text-muted-foreground"
-            />
-            {q && (
-              <button type="button" onClick={() => setQ('')} className="text-muted-foreground hover:text-foreground">
-                <X className="h-3 w-3" />
-              </button>
-            )}
-          </div>
         </div>
+
+        {/* Count + per-app badges live under the filter chips (the header
+            carries search instead, so it stays reachable collapsed). */}
+        {data && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="rounded-md border border-input px-2 py-0.5 text-[11px] text-muted-foreground">{totalLabel}</span>
+            {data.roots.map((r) => (
+              <span key={r.path} className="rounded-md border border-input px-2 py-0.5 text-[11px] text-muted-foreground" title={r.path}>
+                {r.app} {(r.size / 2 ** 30).toFixed(1)} GB
+              </span>
+            ))}
+          </div>
+        )}
 
         {(err || (loading && !data)) && (
           <div className={`text-[11px] ${err ? 'text-destructive' : 'text-muted-foreground'}`}>

@@ -563,7 +563,7 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
     // faint ring as a running service card, so the state reads at a glance.
     <Card className={`bg-card border ${running ? 'border-emerald-500/60 ring-1 ring-emerald-500/25' : 'border-border/50'}`}>
       <CardHeader>
-        <CardTitle className="flex items-center justify-between flex-wrap gap-x-2 gap-y-2">
+        <CardTitle className="relative flex items-center justify-between flex-wrap gap-x-2 gap-y-2 pr-8">
           <span className="flex items-center gap-2">
             <Palette className="h-4 w-4 text-primary" />
             {/* Engine switch: ComfyUI node graphs, Radiance media engines,
@@ -641,9 +641,12 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
               </Button>
             )}
           </div>
+          {/* The collapse chevron is absolutely positioned INSIDE the title
+              row — it never wraps onto its own line and stays pinned to the
+              row whether the card is collapsed or expanded. */}
           <span
             title={open ? t('ui.collapseCard') : t('ui.expandCard')}
-            className="shrink-0 p-1 text-muted-foreground cursor-pointer"
+            className="absolute right-0 top-1/2 -translate-y-1/2 p-1 text-muted-foreground cursor-pointer"
             onClick={() => setOpen(v => !v)}
           >
             <ChevronDown className={`h-4 w-4 transition-transform ${open ? 'rotate-180' : ''}`} />

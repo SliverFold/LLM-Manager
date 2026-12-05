@@ -37,15 +37,15 @@ export function CollapsibleCard({
   return (
     <Card className={`min-w-0 ${bare ? 'gap-0 border-0 bg-transparent py-0 shadow-none' : expanded ? '' : 'min-h-[88px]'}`}>
       <CardHeader
-        className={`cursor-pointer select-none ${expanded ? '' : 'flex-1 content-center'}`}
+        className="cursor-pointer select-none"
         onClick={onToggle}
       >
         <CardTitle className="flex items-center gap-2 justify-between">
-          <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
             {icon}
             <span className="break-words font-display font-bold text-foreground">{title}</span>
             {statusBadges ? (
-              <span className="flex flex-wrap items-center gap-1.5">{statusBadges}</span>
+              <span className="flex min-w-0 flex-wrap items-center gap-1.5">{statusBadges}</span>
             ) : null}
           </span>
           <span className="flex shrink-0 items-center gap-2">

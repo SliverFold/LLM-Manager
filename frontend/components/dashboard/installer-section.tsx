@@ -860,7 +860,18 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   // (backend/frontend/system) at a time, so several can be open at once.
   // Picking an entry opens that card (replacing any card in the same group);
   // the card's title row or the group's label/icon closes it.
-  const [openCards, setOpenCards] = useState<Set<string>>(() => new Set(['vllm']));
+  const [openCards, setOpenCards] = useState<Set<string>>(() => {
+    // Which installer card is open per group survives reloads — collapsing the
+    // Backend (or Frontend/System) card no longer re-expands on refresh.
+    try {
+      const raw = localStorage.getItem('dashboard.installerOpen');
+      if (raw !== null) return new Set(JSON.parse(raw) as string[]);
+    } catch {}
+    return new Set(['vllm']);
+  });
+  useEffect(() => {
+    try { localStorage.setItem('dashboard.installerOpen', JSON.stringify([...openCards])); } catch {}
+  }, [openCards]);
   const openKeyFor = (group: Set<string>) => {
     for (const k of group) if (openCards.has(k)) return k;
     return '';
@@ -4261,7 +4272,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   const LEFT_IDS = ['comfy', 'backend', 'frontend', 'system', 'media'];
   const backendPickerCard = (
         <div className="rounded-xl border bg-card shadow-sm">
-          <div className="flex items-center gap-3 pl-1 pr-4 py-3">
+          <div className="flex min-h-[89px] items-center gap-3 pl-1 pr-4 py-3">
           <button
             type="button"
             onClick={() => collapseGroup(BACKEND_KEYS)}
@@ -4318,7 +4329,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   );
   const frontendPickerCard = (
         <div className="rounded-xl border bg-card shadow-sm">
-          <div className="flex items-center gap-3 pl-1 pr-4 py-3">
+          <div className="flex min-h-[89px] items-center gap-3 pl-1 pr-4 py-3">
           <button
             type="button"
             onClick={() => collapseGroup(FRONTEND_KEYS)}
@@ -4330,14 +4341,14 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
           <div className="min-w-0 flex-1">
             <ModelPicker
               entries={[
-                { key: 'hermes', name: 'Hermes Agent + Web UI', desc: t('inst.chatAgentNote'), ...inst(status?.hermes?.installed, status?.hermes?.version) },
-                { key: 'vcc', name: 'Hermes VCC', indent: true, ...inst(status?.vcc?.installed, status?.vcc?.version) },
-                { key: 'openviking', name: 'OpenViking', desc: t('inst.ovPickerDesc'), ...inst(status?.openviking?.installed, status?.openviking?.server_version) },
-                { key: 'opencode', name: 'OpenCode', desc: t('inst.chatAgentNote'), ...inst(status?.opencode?.installed, status?.opencode?.version) },
-                { key: 'openclaw', name: 'OpenClaw', desc: t('inst.chatAgentNote'), ...inst(status?.openclaw?.installed, status?.openclaw?.version) },
-                { key: 'openhands', name: 'OpenHands Agent Canvas', desc: t('inst.chatAgentNote'), ...inst(status?.openhands?.installed, status?.openhands?.version) },
-                { key: 'guidellm', name: 'Speed (GuideLLM)', header: t('inst.benchGroup'), ...inst(status?.guidellm?.installed, status?.guidellm?.version) },
-                { key: 'intel', name: 'Brains & Tools (lm-eval)', ...inst(status?.intel?.installed, status?.intel?.version) },
+                { key: 'hermes', name: 'Hermes Agent + Web UI', desc: t('inst.chatAgentNote'), ...inst(status?.hermes?.installed) },
+                { key: 'vcc', name: 'Hermes VCC', indent: true, ...inst(status?.vcc?.installed) },
+                { key: 'openviking', name: 'OpenViking', desc: t('inst.ovPickerDesc'), ...inst(status?.openviking?.installed) },
+                { key: 'opencode', name: 'OpenCode', desc: t('inst.chatAgentNote'), ...inst(status?.opencode?.installed) },
+                { key: 'openclaw', name: 'OpenClaw', desc: t('inst.chatAgentNote'), ...inst(status?.openclaw?.installed) },
+                { key: 'openhands', name: 'OpenHands Agent Canvas', desc: t('inst.chatAgentNote'), ...inst(status?.openhands?.installed) },
+                { key: 'guidellm', name: 'Speed (GuideLLM)', header: t('inst.benchGroup'), ...inst(status?.guidellm?.installed) },
+                { key: 'intel', name: 'Brains & Tools (lm-eval)', ...inst(status?.intel?.installed) },
               ]}
               value={openKeyFor(FRONTEND_KEYS)}
               onChange={pickInstaller}
@@ -4359,7 +4370,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   );
   const systemPickerCard = (
         <div className="rounded-xl border bg-card shadow-sm">
-          <div className="flex items-center gap-3 pl-1 pr-4 py-3">
+          <div className="flex min-h-[89px] items-center gap-3 pl-1 pr-4 py-3">
           <button
             type="button"
             onClick={() => collapseGroup(SYSTEM_KEYS)}

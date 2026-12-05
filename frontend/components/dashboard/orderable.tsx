@@ -8,8 +8,14 @@
  * position) hides the handle entirely. min-h on the card child keeps even a
  * collapsed header-only card tall enough to hold the handle (89px = the
  * Total Generation card's collapsed height — every collapsed card matches
- * it) and its content centered on the y-axis, so a collapsed card's header
- * floats in the middle instead of hugging the top with dead space below.
+ * it). COLLAPSE/EXPAND MOVEMENT RULE: a collapsed card's header content is
+ * centered inside a header zone that is exactly as tall as the collapsed box
+ * (89px), and the SAME zone height is kept when expanded — expansion grows
+ * the card DOWNWARD only, titles/search fields/chevrons never move. For
+ * shadcn cards (py-2 + grid header) that zone is min-h-[73px] +
+ * content-center on the card header; custom-root cards set the matching
+ * min-h on their own header row (picker headers: 89px, throughput: 65px +
+ * 8px mb inside a py-2 root).
  */
 import { ArrowUp } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -24,7 +30,7 @@ export function Orderable({ id, canMoveUp, onMoveUp, children }: {
   const { t } = useLang();
   return (
     <div
-      className="relative [&>div:last-child]:pl-8 [&>div:last-child]:min-h-[89px] [&>div:last-child]:flex [&>div:last-child]:flex-col [&>div:last-child]:justify-center [&>div:last-child>[data-slot=card-header]]:pl-1"
+      className="relative [&>div:last-child]:pl-8 [&>div:last-child]:min-h-[89px] [&>div:last-child]:flex [&>div:last-child]:flex-col [&>div:last-child>[data-slot=card-header]]:pl-1 [&>div:last-child>[data-slot=card-header]]:relative [&>div:last-child>[data-slot=card-header]]:min-h-[73px] [&>div:last-child>[data-slot=card-header]]:content-center"
       data-card-id={id}
     >
       {canMoveUp && (
