@@ -31,18 +31,18 @@ export default function DashboardPage() {
   // there is no localStorage, so an initializer that reads it would make
   // the first client render differ from the SSR markup (hydration
   // mismatch) and leave the active button stuck on the SSR default.
-  // Left sidebar collapse — RE-ENABLED 2026-12-05 (was commented out for a
-  // moment; user wanted it back with fixed geometry). Hydrated after mount
-  // (SSR-safe) and persisted.
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  useEffect(() => {
-    try { setSidebarCollapsed(localStorage.getItem('dashboard.sidebarCollapsed') === '1'); } catch {}
-  }, []);
-  const toggleSidebar = () =>
-    setSidebarCollapsed((v) => {
-      try { localStorage.setItem('dashboard.sidebarCollapsed', v ? '0' : '1'); } catch {}
-      return !v;
-    });
+  // Left sidebar collapse — DISABLED AGAIN 2026-12-05 (user: "I'm seeing the
+  // collapsible left sidebar again" — was briefly re-enabled in dd8bbe1).
+  // Keep the code; comment it out until we decide.
+  // const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  // useEffect(() => {
+  //   try { setSidebarCollapsed(localStorage.getItem('dashboard.sidebarCollapsed') === '1'); } catch {}
+  // }, []);
+  // const toggleSidebar = () =>
+  //   setSidebarCollapsed((v) => {
+  //     try { localStorage.setItem('dashboard.sidebarCollapsed', v ? '0' : '1'); } catch {}
+  //     return !v;
+  //   });
 
   const [pollSeconds, setPollSeconds] = useState(2);
   useEffect(() => {
@@ -298,8 +298,8 @@ export default function DashboardPage() {
   return (
     <div className="min-h-screen bg-background flex">
       <SystemSidebar
-        collapsed={sidebarCollapsed}
-        onToggleCollapsed={toggleSidebar}
+        // collapsed={sidebarCollapsed}
+        // onToggleCollapsed={toggleSidebar}
         systemInfo={systemInfo}
         loading={systemLoading}
         gpus={gpus}
@@ -309,7 +309,7 @@ export default function DashboardPage() {
         onPollSecondsChange={handlePollSecondsChange}
       />
 
-      <main className={`flex-1 pt-2 pb-6 overflow-y-auto transition-[margin] duration-300 ${sidebarCollapsed ? 'ml-0 pl-11 pr-6' : 'ml-72 px-6'}`}>
+      <main className={`flex-1 pt-2 pb-6 overflow-y-auto transition-[margin] duration-300 ${/* sidebarCollapsed ? 'ml-0 pl-11 pr-6' : */ 'ml-72 px-6'}`}>
         {/* No max-w/mx-auto: content starts at the same left edge as the
             sidebar's text (both px-6), at every window width. */}
         {/* NO max-w cap when collapsed (user, 2026-12-05): capping the content

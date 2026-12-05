@@ -553,6 +553,12 @@ export function TotalsCard() {
                         : ''
                     }`}
               </span>
+              {cloudQuote.effIn != null && cloudQuote.cacheHitPct != null ? (
+                <span className="text-muted-foreground whitespace-nowrap" title={t('tot.cloudCacheHint')}>
+                  {t('tot.cacheAvg')}{' '}
+                  <span className="font-mono text-foreground">{cloudQuote.cacheHitPct.toFixed(1)}%</span>
+                </span>
+              ) : null}
             </div>
             <div className="mt-0.5 flex items-center gap-3">
               <span className="text-muted-foreground">{t('tot.cloudTotal')}</span>

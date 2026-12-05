@@ -459,10 +459,8 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
 
     </aside>
 
-    {/* Collapse arrow: straddles the sidebar's right border (288px), right
-        next to the Getting Started button. Points left = push the sidebar
-        away; rides along as the edge moves, pinned to the screen edge
-        (left 0) when the sidebar is gone. */}
+    {/* Collapse arrow — DISABLED (see page.tsx note); kept for a possible
+        return. {/* kept commented:
     <button
       type="button"
       onClick={onToggleCollapsed}
@@ -472,6 +470,7 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
     >
       <ChevronLeft className={`h-4 w-4 transition-transform duration-300 ${collapsed ? 'rotate-180' : ''}`} />
     </button>
+    */}
     </>
   );
 }
