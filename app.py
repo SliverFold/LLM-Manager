@@ -3371,6 +3371,56 @@ def _openclaw_point_at(service_key, service):
         time.sleep(0.5)
 
 
+def _openhands_point_at(service_key, service):
+    """Seed + activate an 'llm-manager' LLM profile in Agent Canvas pointing
+    at this service card (POST /api/profiles + /activate on the agent-server).
+    Run on every canvas launch/chat-click so the first-run wizard never asks
+    for a key and a wizard save can't strand the deployment unconfigured."""
+    key_file = Path.home() / '.openhands' / 'agent-canvas' / 'api-key.txt'
+    sess_key = None
+    for _ in range(24):  # key file appears only after the canvas first boot
+        if key_file.exists():
+            sess_key = key_file.read_text().strip()
+            break
+        time.sleep(2.5)
+    if not sess_key:
+        return
+    api_port = service.get('default_params', {}).get('port') or service.get('port') or 8000
+    shim_port = (service.get('metrics_shim_port') or service.get('shim_port')
+                 or (int(api_port) + 1000))
+    if _shim_enabled_for(service) and _port_listening(shim_port):
+        api_port = shim_port
+    card_key = service.get('api_key') or ''
+    model_id = None
+    try:  # live /v1/models: Strata serves its own lowercased id, not the card name
+        import urllib.request
+        req = urllib.request.Request(f'http://127.0.0.1:{api_port}/v1/models',
+                                     headers={'Authorization': f'Bearer {card_key}'})
+        model_id = json.loads(urllib.request.urlopen(req, timeout=10).read())['data'][0]['id']
+    except Exception:
+        model_id = _service_model_id(service_key, service)
+    if not model_id:
+        return
+    body = json.dumps({'llm': {'model': f'openai/{model_id}',
+                               'base_url': f'http://127.0.0.1:{api_port}/v1',
+                               'api_key': card_key,
+                               'max_input_tokens': 32768, 'max_output_tokens': 4096,
+                               'stream': False},
+                       'include_secrets': True}).encode()
+    import urllib.request
+    def post(path):
+        req = urllib.request.Request(f'http://127.0.0.1:18000{path}', data=b'{}' if path.endswith('activate') else body,
+                                     method='POST',
+                                     headers={'X-Session-API-Key': sess_key,
+                                              'Content-Type': 'application/json'})
+        return urllib.request.urlopen(req, timeout=15).status
+    try:
+        post('/api/profiles/llm-manager')
+        post('/api/profiles/llm-manager/activate')
+    except Exception:
+        pass  # canvas may not expose profile endpoints on older versions
+
+
 def _start_harness(kind, service_key, service):
     """Ensure the harness web UI answers and return its URL. Raises with a
     user-readable message when the harness is missing or won't come up."""
@@ -3406,6 +3456,7 @@ def _start_harness(kind, service_key, service):
                 if os.path.exists(reg):
                     subprocess.Popen(['bash', reg, 'openhands', '30'],
                                      start_new_session=True)
+                _openhands_point_at(service_key, service)
                 return 'http://127.0.0.1:8123'
             time.sleep(0.5)
         # First uvx boot downloads the whole SDK — minutes, not seconds. The
