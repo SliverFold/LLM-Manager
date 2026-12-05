@@ -339,7 +339,7 @@ def get_gpu_info():
         print(f"Failed to get GPU info: {e}")
         return []
 
-_GPU_PIDS_TTL = 5.0
+_GPU_PIDS_TTL = 10.0
 _GPU_PIDS_CACHE = {'ts': 0.0, 'map': None}
 
 
@@ -406,6 +406,41 @@ def get_process_gpu_usage(pid):
 _DOCKER_STATE = {}      # container name -> (ts, running, pid)
 _PROC_OBJECTS = {}      # service key -> psutil.Process (cpu% windows need a persistent object)
 
+# One /proc cmdline snapshot serves every _find_pid_psutil call inside its
+# TTL window. A full process_iter with cmdline reads costs ~20-30 ms, and a
+# single poll cycle used to pay it 4-6 times (once per process-pattern
+# service, per status caller, per _card_share_counts refresh) — the snapshot
+# makes the whole cycle pay it at most once.
+_PROC_SNAP = {'ts': 0.0, 'entries': None}
+_PROC_SNAP_TTL = 1.0
+_PROC_SNAP_LOCK = threading.Lock()
+
+
+def _proc_snapshot():
+    """[(pid, cmdline)] for every live process, rebuilt at most once per
+    _PROC_SNAP_TTL seconds (thread-safe: concurrent waitress workers share
+    one rebuild)."""
+    now = time.time()
+    ent = _PROC_SNAP['entries']
+    if ent is not None and now - _PROC_SNAP['ts'] < _PROC_SNAP_TTL:
+        return ent
+    with _PROC_SNAP_LOCK:
+        now = time.time()
+        ent = _PROC_SNAP['entries']
+        if ent is not None and now - _PROC_SNAP['ts'] < _PROC_SNAP_TTL:
+            return ent
+        entries = []
+        for p in psutil.process_iter(['pid', 'cmdline']):
+            try:
+                cmd = ' '.join(p.info['cmdline'] or [])
+                if cmd:
+                    entries.append((p.pid, cmd))
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+        _PROC_SNAP['ts'] = now
+        _PROC_SNAP['entries'] = entries
+        return entries
+
 
 def _docker_state(name, ttl=2.0):
     """(running, pid) for a container — cached for a moment so the /api/services
@@ -437,21 +472,18 @@ def _docker_state(name, ttl=2.0):
 
 
 def _find_pid_psutil(pattern):
-    """pgrep -f equivalent without a subprocess per poll: regex over full
-    command lines, lowest pid wins (same as pgrep's first line)."""
+    """pgrep -f equivalent without a subprocess per poll: regex over the
+    shared /proc cmdline snapshot, lowest pid wins (same as pgrep's first line)."""
     try:
         rx = re.compile(pattern)
     except re.error:
         return None
-    for p in psutil.process_iter(['pid', 'cmdline']):
-        try:
-            if p.pid == os.getpid():
-                continue
-            cmd = ' '.join(p.info['cmdline'] or [])
-            if cmd and rx.search(cmd):
-                return p.pid
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
+    me = os.getpid()
+    for pid, cmd in _proc_snapshot():
+        if pid == me:
             continue
+        if rx.search(cmd):
+            return pid
     return None
 
 
@@ -467,7 +499,25 @@ def _port_health(port):
         return False
 
 
-def check_service_status(service_key):
+# Status verdicts are computed by at least three callers per poll cycle
+# (the /api/services route, get_service_power, the totals poller, and
+# _card_share_counts). One ~1s verdict cache turns those into one probe set
+# per cycle; the UI already polls at 2s, so freshness is unchanged.
+# State-change decisions (start/stop guards, launch refusals) pass force.
+_SERVICE_STATUS_CACHE = {}   # key -> (ts, verdict)
+_SERVICE_STATUS_TTL = 1.0
+
+
+def check_service_status(service_key, force=False):
+    ent = _SERVICE_STATUS_CACHE.get(service_key)
+    if not force and ent and time.time() - ent[0] < _SERVICE_STATUS_TTL:
+        return ent[1]
+    verdict = _check_service_status_uncached(service_key)
+    _SERVICE_STATUS_CACHE[service_key] = (time.time(), verdict)
+    return verdict
+
+
+def _check_service_status_uncached(service_key):
     """Check service status — probes are process-internal + briefly cached so
     a 2s dashboard poll costs milliseconds instead of a pgrep/curl/docker
     subprocess and a 100 ms sleep per service."""
@@ -1610,7 +1660,7 @@ def estimate_max_context():
     sk = data.get('service_key')
     if sk and sk in SERVICES and used_by_card:
         try:
-            if check_service_status(sk).get('status') == 'running':
+            if check_service_status(sk, force=True).get('status') == 'running':
                 running_gpus = {int(g) for g in ((SERVICES[sk].get('default_params') or {}).get('gpus') or [])}
         except Exception:
             running_gpus = set()
@@ -2848,7 +2898,7 @@ def start_service(service_key):
     service = SERVICES[service_key]
 
     # Check if it is already running
-    status = check_service_status(service_key)
+    status = check_service_status(service_key, force=True)
     if status['status'] == 'running':
         return jsonify({'success': False, 'message': 'Service already running'})
 
@@ -3155,7 +3205,7 @@ def stop_service(service_key):
     _stop_harness(service_key)
 
     # Check if it is running
-    status = check_service_status(service_key)
+    status = check_service_status(service_key, force=True)
     if status['status'] != 'running':
         return jsonify({'success': False, 'message': 'Service is not running'})
 
@@ -3243,7 +3293,7 @@ def remove_service(service_key):
     service = SERVICES[service_key]
 
     # Stop the service first (if running)
-    status = check_service_status(service_key)
+    status = check_service_status(service_key, force=True)
     if status.get('status') == 'running':
         try:
             subprocess.run(['bash', service['stop_script']], capture_output=True, text=True, timeout=30)
@@ -3290,7 +3340,7 @@ def stop_all():
     """
     results = {}
     for key, service in SERVICES.items():
-        status = check_service_status(key)
+        status = check_service_status(key, force=True)
         if status.get('status') == 'running':
             try:
                 result = subprocess.run(
@@ -5590,9 +5640,11 @@ def _cpu_busy_cores(max_age=2.0):
     return cores
 
 
-def _docker_cpu_cores(container, max_age=2.5):
+def _docker_cpu_cores(container, max_age=5.0):
     """CPU cores used by one docker container, from one cached
-    `docker stats --no-stream` pass (all containers in a single call)."""
+    `docker stats --no-stream` pass (all containers in a single call).
+    5s staleness is invisible for its only job — estimating a service's
+    share of CPU package watts over the 5s power-integration gap."""
     if not container:
         return None
     now = time.time()
