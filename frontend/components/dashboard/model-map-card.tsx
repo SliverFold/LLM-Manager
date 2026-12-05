@@ -196,9 +196,10 @@ export function ModelMapCard() {
   }, [expanded]);
   const toggleSection = (key: string) => {
     touched.current = true;
-    // Rogue defaults OPEN, locations default CLOSED — toggle the effective
-    // state, not the raw flag (raw !undefined would be a no-op for rogue).
-    const open = key === ROGUE_KEY ? expanded[key] !== false : !!expanded[key];
+    // Every section — locations and rogue alike — defaults CLOSED; the
+    // user's opens are remembered (toggle the effective state, not the
+    // raw flag, so an untouched section toggles to open).
+    const open = !!expanded[key];
     setExpanded((e) => ({ ...e, [key]: !open }));
   };
 
@@ -402,9 +403,9 @@ export function ModelMapCard() {
     return { groups: gs, totalModels: map.total_models, totalGb: map.total_gb };
   }, [map, t]);
 
-  // The rogue section defaults OPEN (it's the reason people look for it);
-  // any other location defaults closed.
-  const rogueOpen = expanded[ROGUE_KEY] !== false;
+  // Every section defaults CLOSED; opens are remembered per browser +
+  // settings store (see MAP_EXP_KEY).
+  const rogueOpen = expanded[ROGUE_KEY] === true;
   const maxGb = Math.max(...groups.map((g) => g.totalGb), 1);
   const rogue = scan?.rogue || [];
   const rogueTotalGb = rogue.reduce((s, f) => s + (f.size_gb || 0), 0);
