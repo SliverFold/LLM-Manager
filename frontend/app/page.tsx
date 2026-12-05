@@ -17,7 +17,7 @@ import { InstallerSection } from '@/components/dashboard/installer-section';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
 import { Toaster } from '@/components/ui/sonner';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Server, PowerOff, Plus, Brain } from 'lucide-react';
 import { toast } from 'sonner';
 import { getApiUrl } from '@/lib/api-config';
@@ -31,6 +31,19 @@ export default function DashboardPage() {
   // there is no localStorage, so an initializer that reads it would make
   // the first client render differ from the SSR markup (hydration
   // mismatch) and leave the active button stuck on the SSR default.
+  // Left sidebar collapse — DISABLED 2026-12-05 (arrow removed from the
+  // sidebar; keeping the machinery commented in case we bring it back).
+  // Hydrated after mount (SSR-safe) and persisted.
+  // const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  // useEffect(() => {
+  //   try { setSidebarCollapsed(localStorage.getItem('dashboard.sidebarCollapsed') === '1'); } catch {}
+  // }, []);
+  // const toggleSidebar = () =>
+  //   setSidebarCollapsed((v) => {
+  //     try { localStorage.setItem('dashboard.sidebarCollapsed', v ? '0' : '1'); } catch {}
+  //     return !v;
+  //   });
+
   const [pollSeconds, setPollSeconds] = useState(2);
   useEffect(() => {
     try {
@@ -52,11 +65,16 @@ export default function DashboardPage() {
   const { data: services, isLoading: servicesLoading, error: servicesError } = useServices(pollSeconds * 1000);
   const { data: gpus, isLoading: gpusLoading, error: gpusError } = useGPU(pollSeconds * 1000);
   const { data: systemInfo, isLoading: systemLoading, error: systemError } = useSystemInfo(pollSeconds * 1000);
+
+
   const { t } = useLang();
 
   // Main-window card order (config/card_order.json via /api/card-order).
   // The service card is intentionally absent — it never moves.
-  const CARD_LEFT_DEFAULT = ['comfy', 'backend', 'frontend', 'system', 'media'];
+  // 'comfy' is deliberately NOT part of the reorderable set — the Media
+  // Generation card is pinned to the top of the left column (the installer
+  // section always renders it first, without a handle).
+  const CARD_LEFT_DEFAULT = ['backend', 'frontend', 'system', 'media'];
   const CARD_RIGHT_DEFAULT = ['totals', 'throughput', 'benchmark', 'livebench'];
   const mergeOrder = (saved: string[] | undefined, dflt: string[]) => {
     const s = Array.isArray(saved) ? saved.filter((id) => dflt.includes(id)) : [];
@@ -70,7 +88,7 @@ export default function DashboardPage() {
     fetch(getApiUrl('/api/card-order'))
       .then((r) => r.json())
       .then((d) => setCardOrder({
-        left: mergeOrder(d?.order?.left, CARD_LEFT_DEFAULT),
+        left: mergeOrder(d?.order?.left, CARD_LEFT_DEFAULT).filter((id) => id !== 'comfy'),
         right: mergeOrder(d?.order?.right, CARD_RIGHT_DEFAULT),
       }))
       .catch(() => {});
@@ -220,8 +238,63 @@ export default function DashboardPage() {
   }
   const selectedService = services?.[effectiveKey];
 
+  // Cross-column height matching: the service card (left column) and the
+  // Total Generation card (right column) share a top edge, but the collapsed
+  // service card is much shorter, so the two columns staircase out of
+  // alignment. Measure the right column's first card live (ResizeObserver —
+  // its height changes with archives, cloud comparison, collapse) and pass
+  // it to the service card as a collapsed-state min-height, but only while
+  // the grid is actually two columns (lg+).
+  const leftColRef = useRef<HTMLDivElement>(null);
+  const rightColRef = useRef<HTMLDivElement>(null);
+  const [svcCollapsedMinH, setSvcCollapsedMinH] = useState(0);
+  useEffect(() => {
+    const measure = () => {
+      const left = leftColRef.current;
+      const right = rightColRef.current;
+      if (!left || !right) { setSvcCollapsedMinH(0); return; }
+      const lr = left.getBoundingClientRect();
+      const rr = right.getBoundingClientRect();
+      const sideBySide = rr.left >= lr.right - 1; // two-column grid (lg+)
+      const first = right.firstElementChild as HTMLElement | null;
+      // Match the right card's HEADER zone, not its full height: expanding
+      // that card (Totals, Throughput…) must not stretch the collapsed
+      // service card into empty space. The header zone keeps the same height
+      // collapsed and expanded, and header + py-2 (16px) equals the right
+      // card's full collapsed height — so the two cards still align at top.
+      const hdr = first ? first.querySelector('[data-slot=card-header]') as HTMLElement | null : null;
+      // A collapsed card carries its collapsed box height as an INLINE
+      // minHeight (the collapse wiring sets it), while an expanded card has
+      // no inline minHeight and a much taller rect. Derive the header zone
+      // from whichever is stable: the inline minHeight collapses to
+      // (header + 16px), so subtract it; otherwise read the header rect.
+      // Measuring the live rect instead let expanding the right column's
+      // first card (Total Generation / Generation Throughput) inflate the
+      // collapsed service card's min-height — it visibly stretched open.
+      const inlineMinH = first ? parseFloat(first.style.minHeight) || 0 : 0;
+      const h = sideBySide && first
+        ? (inlineMinH ? Math.round(inlineMinH - 16)
+          : Math.round(hdr ? hdr.getBoundingClientRect().height : first.getBoundingClientRect().height))
+        : 0;
+      setSvcCollapsedMinH((prev) => (prev === h ? prev : h));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    if (rightColRef.current) ro.observe(rightColRef.current);
+    const first = rightColRef.current?.firstElementChild;
+    if (first) ro.observe(first);
+    window.addEventListener('resize', measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [services, selectedService, cardOrder]);
+
   return (
     <div className="min-h-screen bg-background flex">
+      {/* collapsed / onToggleCollapsed props commented out below: sidebar
+          collapse disabled 2026-12-05 (state + arrow in system-sidebar.tsx). */}
       <SystemSidebar
         systemInfo={systemInfo}
         loading={systemLoading}
@@ -232,8 +305,15 @@ export default function DashboardPage() {
         onPollSecondsChange={handlePollSecondsChange}
       />
 
-      <main className="flex-1 ml-72 pt-2 px-6 pb-6 overflow-y-auto">
-        <div className="max-w-7xl mx-auto space-y-3">
+      {/* Sidebar collapse disabled 2026-12-05: the collapsed-branch classes
+          (ml-0 pl-[38px] pr-6 / max-w cap) are commented alongside. */}
+      <main className={`flex-1 pt-2 pb-6 overflow-y-auto transition-[margin] duration-300 ml-72 px-6 ${/* sidebarCollapsed ? 'ml-0 pl-[38px] pr-6' : */ ''}`}>
+        {/* No max-w/mx-auto: content starts at the same left edge as the
+            sidebar's text (both px-6), at every window width. */}
+        {/* When the sidebar is collapsed, cap the content at its expanded
+            width (100vw - sidebar - padding) so the cards never stretch
+            across the whole screen; the freed space lands on the right. */}
+        <div className="space-y-3">{/* sidebarCollapsed ? 'max-w-[calc(100vw-21rem)]' : '' */}
           <section>
             {/* One top bar: the section title + Add service on the left, and
                 every page control on a single line to the right — the two
@@ -242,6 +322,8 @@ export default function DashboardPage() {
                 a second line below Hugging Face, costing a row of height.)
                 flex-wrap keeps the row usable on narrow screens, and Unload
                 all stays at the far right, away from the other controls. */}
+            {/* No per-row nudges: collapsed main already has pl-[38px] so the
+                title and cards line up just right of the parked corner arrow. */}
             <div className="flex flex-wrap items-center gap-2 mb-2">
               <Server className="h-5 w-5 text-primary" />
               <h2 className="text-xl font-display font-bold text-foreground">{t('page.modelServices')}</h2>
@@ -298,7 +380,7 @@ export default function DashboardPage() {
                     immediately under the top bar. */}
                 {/* Layout: (ServiceDetail + ComfyUI Start + installer pickers) left, (TotalsCard + ThroughputChart) right */}
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 items-start">
-                  <div className="flex flex-col gap-3">
+                  <div ref={leftColRef} className="flex flex-col gap-3">
                     {services && selectedService ? (
                       <ServiceDetail
                         // Remount per service so nothing from the previous
@@ -312,6 +394,7 @@ export default function DashboardPage() {
                         onRemoved={handleServiceRemoved}
                         services={services}
                         onServiceChange={setSelectedKey}
+                        collapsedMinH={svcCollapsedMinH}
                       />
                     ) : null}
                     {/* ComfyUI/media-gen card now lives INSIDE InstallerSection's
@@ -323,7 +406,7 @@ export default function DashboardPage() {
                       onViewComfyuiLogs={handleViewComfyuiLogs}
                     />
                   </div>
-                  <div className="flex flex-col gap-3">
+                  <div ref={rightColRef} className="flex flex-col gap-3">
                     {services && selectedService ? null : (
                       <div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">
                         {t('page.noServices')}
@@ -343,6 +426,7 @@ export default function DashboardPage() {
                           <ThroughputChart
                             serviceKey={effectiveKey}
                             isRunning={selectedService!.status === 'running'}
+                            collapsedMinH={svcCollapsedMinH}
                           />
                         );
                         else if (id === 'benchmark' && hasSvc) node = (
