@@ -8,6 +8,7 @@ from flask import Flask, render_template, jsonify, request, send_file
 from flask_cors import CORS
 import subprocess
 import os
+import sys
 import atexit
 import glob
 import shutil
@@ -548,6 +549,9 @@ def get_services():
             'gpus': default_params.get('gpus', service.get('gpus', [])),
             'default_params': default_params,
             'loader': service.get('loader'),
+            # Throughput-card shim: effective on/off for this card (defaults
+            # True for the silent loaders), visible even while stopped.
+            'metrics_shim': _shim_enabled_for(service),
             # Which chat harness this card's Chat button opens (Hermes default).
             'chat_harness': service.get('chat_harness') or 'hermes',
             'model': service.get('model'),
@@ -3335,7 +3339,7 @@ def _start_harness(kind, service_key, service):
     if kind == 'openhands':
         # Agent Canvas keeps LLM settings per conversation in its own UI, so
         # one shared instance serves every service. Default port 8000 would
-        # collide with the big brain, so pin it to 8123.
+        # collide with the vLLM :8000 service, so pin it to 8123.
         p = _harness_procs.get('__openhands__')
         if not (p and p.poll() is None) and not _port_listening(8123):
             p = subprocess.Popen([binp, '-p', '8123'], start_new_session=True,
@@ -3374,13 +3378,27 @@ def _start_harness(kind, service_key, service):
         # per-service config dir pointing OpenCode at THIS service's
         # OpenAI-compatible endpoint (opencode.json in cwd is honoured).
         port = 4711 + (sorted(SERVICES).index(service_key) if service_key in SERVICES else 0)
+        cfg = Path.home() / '.llm-manager' / 'harness' / 'opencode' / service_key
+        # OpenCode sessions must anchor to a working directory; the picker it
+        # shows otherwise confuses chat-only users. Land straight in a new
+        # session in this service's scratch dir instead.
+        # NOTE: the 1.19.x web UI ignores /new-session?directory= deep links —
+        # it opens its own project picker. serve already runs with cwd=cfg, so
+        # the scratch dir is the natural pick there.
         if _port_listening(port):
             return f'http://127.0.0.1:{port}'
         p = _harness_procs.get(service_key)
         if not (p and p.poll() is None):
-            cfg = Path.home() / '.llm-manager' / 'harness' / 'opencode' / service_key
             cfg.mkdir(parents=True, exist_ok=True)
             api_port = service.get('default_params', {}).get('port') or service.get('port') or 8000
+            # Metric-silent cards with the shim on: point OpenCode at the SHIM
+            # port so this chat's traffic lands on the Throughput card. The
+            # shim streams straight through to the engine, so behavior is
+            # unchanged; fall back to the engine port if no shim is listening.
+            shim_port = (service.get('metrics_shim_port') or service.get('shim_port')
+                         or (int(api_port) + 1000))
+            if _shim_enabled_for(service) and _port_listening(shim_port):
+                api_port = shim_port
             model_id = _service_model_id(service_key, service)
             conf = {
                 '$schema': 'https://opencode.ai/config.json',
@@ -3442,7 +3460,7 @@ def get_hermes_webapp_link():
 
     Optional ?service=<service_key> param (preferred, used by the per-service
     chat buttons) resolves the right profile from the service's loader — big ->
-    default, lmstudio -> small-brain, strata_* -> a per-service profile that is
+    default, lmstudio -> its :45987 profile, strata_* -> a per-service profile that is
     created on first use and bound to that service's model/port/key.
     """
     profile = request.args.get('profile', '')
@@ -4431,11 +4449,13 @@ def _llama_cpp_metrics(service_key, service):
     # is delta(cached)/delta(prompt) over the last 15 min so it drifts slowly
     # instead of jumping. The gauges replace the log-derived busy-slot guess
     # with exact running/queued counts.
+    out['cache_reported'] = False
     try:
         port = (service.get('port')
                 or service.get('default_params', {}).get('port') or 8010)
         with urllib.request.urlopen(f'http://127.0.0.1:{port}/metrics', timeout=1.5) as r:
             pdata, _ = _parse_prom(r.read().decode())
+        out['cache_reported'] = True  # --metrics live: cache buckets named
         prompt_c = pdata.get('llamacpp:prompt_tokens_total')
         cached_c = pdata.get('llamacpp:prompt_tokens_cached_total')
         gen_c = pdata.get('llamacpp:tokens_predicted_total')
@@ -4648,7 +4668,7 @@ def _hermes_profile_for_service(service_key, service=None):
     """Map a manager service key to the Hermes profile whose chat talks to that
     service's model (the manager's per-service chat buttons open a Hermes Webapp
     tab bound to the right profile). Each service card gets its OWN profile —
-    no shared 'small-brain':
+    no shared llama.cpp profile:
       paiton_qwen3_8_27b_big_brain -> '' (the active/default profile — Qwen3.8-27B on :8000)
       lmstudio_<model>             -> the model's full GGUF file name, slugified
                                      (e.g. qwen3-5-9b-q4_k_m) — one profile per card
@@ -4707,6 +4727,20 @@ def _service_model_id(service_key, service):
             cfg = RADIANCE_MODELS.get(service.get('model', ''))
             if cfg:
                 return cfg['file'].rsplit('.', 1)[0]
+        except Exception:
+            pass
+    # Strata serves under its own lowercased id (e.g. qwen3.8-flash-next-iq3_s),
+    # not the card display name — ask the running server what it actually loaded.
+    if service.get('loader') == 'strata':
+        try:
+            import requests
+            port = service.get('default_params', {}).get('port') or service.get('port') or 8080
+            r = requests.get(f'http://127.0.0.1:{port}/v1/models',
+                             headers={'Authorization': f"Bearer {service.get('api_key','')}"},
+                             timeout=3)
+            data = (r.json() or {}).get('data') or []
+            if data and data[0].get('id'):
+                return data[0]['id']
         except Exception:
             pass
     return service.get('model', '')
@@ -4869,6 +4903,170 @@ def _svc_cache_avg(service_key):
     return round(int(s.get('cached', 0)) / inp * 100, 1) if inp > 0 else None
 
 
+# ---------------------------------------------------------------------------
+# metrics shim — universal throughput capture for backends silent about
+# their own metrics (see shim.py). One shim process, enrolled per service;
+# cards opt in with metrics_shim: true (default ON for lmstudio/ollama,
+# OFF for loaders with native telemetry — vllm/paiton/radiance/strata/
+# llama_cpp all report cache buckets natively). Externally-launched engines
+# (the LM Studio runtime owns its port) can't be port-swapped: the shim
+# listens on port+1000 and clients must route through it — the payload
+# carries shim_hint so the gap is visible, not guessed.
+SHIM_ADMIN_PORT = 9010
+SHIM_LOCK = threading.Lock()
+
+
+def _shim_enabled_for(service):
+    flag = service.get('metrics_shim')
+    if flag is None:
+        return (service.get('loader') or '') in ('lmstudio', 'ollama')
+    return bool(flag)
+
+
+def _shim_targets():
+    out = []
+    seen_up = {}   # upstream endpoint -> shim key (cards sharing one engine
+                   # port share one listener; stats look up by port)
+    used_ports = set()
+    for key, svc in SERVICES.items():
+        if not _shim_enabled_for(svc):
+            continue
+        port = int(svc.get('port') or svc.get('default_params', {}).get('port') or 0)
+        if not port:
+            continue
+        up = (svc.get('shim_upstream_host', '127.0.0.1'), port)
+        if up in seen_up:
+            continue
+        public = int(svc.get('shim_port') or port + 1000)
+        while public in used_ports:
+            public += 1
+        used_ports.add(public)
+        seen_up[up] = key
+        out.append({'key': key, 'public_port': public,
+                    'upstream_host': up[0], 'upstream_port': port})
+    return out
+
+
+def _shim_stats():
+    try:
+        with urllib.request.urlopen(f'http://127.0.0.1:{SHIM_ADMIN_PORT}/stats',
+                                    timeout=1.0) as r:
+            return json.loads(r.read().decode())
+    except Exception:
+        return None
+
+
+def _ensure_shim():
+    """(Re)start the shim so it matches current card config. Boot + lazy."""
+    with SHIM_LOCK:
+        targets = _shim_targets()
+        pid = None
+        pid_path = REPO_DIR / 'shim.pid'
+        try:
+            pid = int(pid_path.read_text().strip())
+        except Exception:
+            pass
+        alive = _shim_stats()
+        if targets:
+            cfg_path = REPO_DIR / 'config' / 'shim_config.json'
+            cfg_path.parent.mkdir(parents=True, exist_ok=True)
+            cfg_path.write_text(json.dumps(targets))
+            want = {t['key'] for t in targets}
+            if alive is None or set(alive) != want:
+                if pid:
+                    try:
+                        os.kill(pid, signal.SIGTERM)
+                        for _ in range(12):
+                            time.sleep(0.25)
+                            try:
+                                os.kill(pid, 0)
+                            except ProcessLookupError:
+                                break
+                        else:
+                            os.kill(pid, signal.SIGKILL)
+                            time.sleep(0.3)
+                    except Exception:
+                        pass
+                log = os.path.expanduser('~/logs/metrics_shim.log')
+                os.makedirs(os.path.dirname(log), exist_ok=True)
+                subprocess.Popen(
+                    [sys.executable, str(REPO_DIR / 'shim.py'),
+                     '--config', str(cfg_path), '--admin', str(SHIM_ADMIN_PORT)],
+                    stdout=open(log, 'a'), stderr=subprocess.STDOUT,
+                    start_new_session=True)
+                for _ in range(20):
+                    if _shim_stats() is not None:
+                        break
+                    time.sleep(0.25)
+        elif pid and alive is not None:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except Exception:
+                pass
+
+
+def _shim_stats_for(service_key):
+    stats = _shim_stats()
+    if not stats:
+        return None
+    if service_key in stats:
+        return stats[service_key]
+    # Cards sharing one engine port share one shim listener — find it by
+    # upstream port instead of by owning key.
+    svc = SERVICES.get(service_key) or {}
+    port = int(svc.get('port') or svc.get('default_params', {}).get('port') or 0)
+    for st in stats.values():
+        if (st.get('shim') or {}).get('upstream') == str(port):
+            return st
+    return None
+
+
+def _merge_shim(payload, st, timings=False):
+    """Overlay shim-measured stats on a loader's metrics payload. Only keys
+    the shim actually observed are copied. With timings=False the loader's
+    own tok/s/TTFT stay primary (lmstudio); with timings=True the shim fills
+    them only where the loader is silent."""
+    keys = ['prompt_tokens', 'generation_tokens', 'total_requests',
+            'cache_hit_pct', 'cache_hit_avg_pct', 'cache_read',
+            'prefill_avg', 'prefill_min', 'prefill_max']
+    if timings:
+        keys += ['ttft_min_s', 'ttft_avg_s', 'ttft_max_s']
+    for k in keys:
+        if st.get(k) is not None:
+            payload[k] = st[k]
+    if st.get('prefill_last') is not None \
+            and payload.get('live_prefill') in (None, 0):
+        payload['live_prefill'] = st['prefill_last']
+    if timings:
+        for k in ('live_tokens_per_sec', 'avg_tokens_per_sec'):
+            if st.get(k) is not None and payload.get(k) in (None, 0):
+                payload[k] = st[k]
+    elif st.get('avg_tokens_per_sec') is not None \
+            and 'avg_tokens_per_sec' not in payload:
+        payload['avg_tokens_per_sec'] = st['avg_tokens_per_sec']
+    payload['sources'] = st.get('sources') or {}
+
+
+@app.route('/api/service/<service_key>/shim', methods=['POST'])
+def set_service_shim(service_key):
+    """Throughput-card toggle: enrol/withdraw a service from the metrics
+    shim. Persists to the service config and restarts the shim so listeners
+    match. Cards sharing an engine port share one listener — the toggle
+    applies to the clicked card's flag; the listener stays up if ANY card on
+    that port is enabled."""
+    if service_key not in SERVICES:
+        return jsonify({'success': False, 'message': 'unknown service'}), 404
+    data = request.get_json(silent=True) or {}
+    on = bool(data.get('on'))
+    SERVICES[service_key]['metrics_shim'] = on
+    save_services_config()
+    try:
+        _ensure_shim()
+    except Exception:
+        pass
+    return jsonify({'success': True, 'on': on})
+
+
 @app.route('/api/service/<service_key>/metrics')
 def get_service_metrics(service_key):
     """Unified live stats for any service — dispatches on the service's loader.
@@ -4893,6 +5091,7 @@ def get_service_metrics(service_key):
                                int(payload.get('generation_tokens') or 0),
                                payload.get('cached'))
             payload['cache_hit_avg_pct'] = _svc_cache_avg(service_key)
+            payload['cache_reported'] = True
             return jsonify({'success': True, 'loader': loader_key, **payload})
         if loader_key == 'strata':
             payload = _strata_metrics(service_key, service)
@@ -4901,12 +5100,45 @@ def get_service_metrics(service_key):
                                int(payload.get('generation_tokens') or 0),
                                payload.get('cached'))
             payload['cache_hit_avg_pct'] = _svc_cache_avg(service_key)
+            payload['cache_reported'] = True
             return jsonify({'success': True, **payload})
         if loader_key == 'ollama':
             port = service.get('default_params', {}).get('port', 11434)
-            return jsonify({'success': True, **_ollama_metrics(port)})
+            payload = dict(_ollama_metrics(port))
+            st = _shim_stats_for(service_key)
+            if st is None and _shim_enabled_for(service):
+                _ensure_shim()
+                st = _shim_stats_for(service_key)
+            if st:
+                _merge_shim(payload, st, timings=True)
+                payload['cache_reported'] = bool(st.get('cache_reported'))
+            else:
+                payload['cache_reported'] = False
+            payload['shim_on'] = _shim_enabled_for(service)
+            return jsonify({'success': True, **payload})
         if loader_key == 'lmstudio':
-            return jsonify({'success': True, **_lmstudio_metrics(service)})
+            payload = _lmstudio_metrics(service)
+            # Shim overlay: LM Studio's own collector already measures
+            # tok/s and TTFT; the shim adds what LM Studio never reports —
+            # token totals and cache buckets (only when the engine's own
+            # usage names them — silent means labeled, never averaged in).
+            shim = _shim_stats_for(service_key)
+            if shim is None:
+                _ensure_shim()
+                shim = _shim_stats_for(service_key)
+            if shim:
+                _merge_shim(payload, shim)
+                payload['cache_reported'] = bool(shim.get('cache_reported'))
+            else:
+                payload['cache_reported'] = False
+            pub = int(service.get('shim_port')
+                      or (int(service.get('port')
+                              or service.get('default_params', {}).get('port')
+                              or 45987) + 1000))
+            payload['shim_hint'] = (f'route client traffic through '
+                                    f':{pub} for shim capture')
+            payload['shim_on'] = _shim_enabled_for(service)
+            return jsonify({'success': True, **payload})
         if loader_key == 'llama_cpp':
             return jsonify({'success': True, **_llama_cpp_metrics(service_key, service)})
         return jsonify({'success': True, 'loader': loader_key,
@@ -6008,6 +6240,12 @@ def get_service_chat(service_key):
         return jsonify({'success': False, 'message': 'Service not found'}), 404
     service = SERVICES[service_key]
     port = service.get('default_params', {}).get('port', 8000)
+    # Metric-silent card with the shim on: chat through the SHIM port so this
+    # chat's tokens show up on the Throughput card. Transparent proxy, so the
+    # chat behaves identically; engine port if no shim is listening.
+    shim_port = service.get('metrics_shim_port') or service.get('shim_port') or (int(port) + 1000)
+    if _shim_enabled_for(service) and _port_listening(shim_port):
+        port = shim_port
     name = service.get('name', service_key)
     loader = service.get('loader', '')
     return render_template('chat.html', port=port, name=name, loader=loader,
@@ -7424,8 +7662,8 @@ def generate_service():
     SERVICES[key] = result['service']
     save_services_config()
     # Baseline: paiton/vllm/lmstudio services get a bound Hermes chat profile at
-    # creation time (lmstudio -> the small-brain profile on :45987; the default
-    # profile for the big brain is untouched). Strata is experimental and uses its
+    # creation time (lmstudio -> its own :45987 profile; the default
+    # profile used by the vLLM :8000 service is untouched). Strata is experimental and uses its
     # own per-family/model profile derivation. Creation failure never blocks
     # service creation — the chat button creates the profile on first use as a
     # fallback.
@@ -9760,5 +9998,11 @@ if __name__ == '__main__':
         except Exception:
             pass
     threading.Thread(target=_thumbs_gc, daemon=True, name='thumbs-gc').start()
+
+    # Metrics shim: universal throughput capture for backends with no
+    # native telemetry (enrolled cards; see shim.py). Background thread —
+    # the web UI must not wait on it.
+    threading.Thread(target=_ensure_shim, daemon=True,
+                     name='shim-boot').start()
 
     app.run(host=host, port=port, debug=False)

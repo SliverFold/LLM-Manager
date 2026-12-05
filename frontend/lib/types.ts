@@ -245,6 +245,12 @@ export interface ServiceMetrics {
   ttft_min_s?: number | null;
   ttft_max_s?: number | null;
   cache_hit_pct?: number | null;
+  // False when the backend never names a cache bucket: the card shows
+  // "not reported" and the value is excluded from every average.
+  cache_reported?: boolean;
+  shim_on?: boolean;
+  shim_hint?: string;
+  sources?: Record<string, string>;
   // Period-average cache hit for this service (ledger since last reset);
   // present on vLLM-family/Strata metrics once folded samples exist.
   cache_hit_avg_pct?: number | null;

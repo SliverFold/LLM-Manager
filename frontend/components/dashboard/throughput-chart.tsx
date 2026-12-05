@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { getApiUrl } from '@/lib/api-config';
 import { getSettings, saveSettings } from '@/lib/dashboard-settings';
-import { Activity, Zap, Clock, Layers, List, Cpu, HardDrive, ChevronDown } from 'lucide-react';
+import { Activity, Zap, Clock, Layers, List, Cpu, HardDrive, ChevronDown, ToggleLeft, ToggleRight } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { ServiceMetrics } from '@/lib/types';
 import { useLang } from '@/lib/i18n';
@@ -46,6 +46,7 @@ interface CurrentMetrics {
   ttftMax?: number;
   cacheHit?: number;
   cacheAvg?: number;
+  cacheReported?: boolean;
   running?: number;
   waiting?: number;
 }
@@ -75,6 +76,45 @@ export function ThroughputChart({ serviceKey, isRunning, collapsedMinH = 0 }: Th
   const [history, setHistory] = useState<DataPoint[]>([]);
   const [current, setCurrent] = useState<CurrentMetrics>({});
   const [metrics, setMetrics] = useState<ServiceMetrics | null>(null);
+  // Service-config view (loader + persisted shim flag) — present even when
+  // the service is stopped and /metrics returns nothing.
+  const [svcFlag, setSvcFlag] = useState<{ loader?: string; shim?: boolean } | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    fetch(getApiUrl('/api/services'))
+      .then((r) => r.json())
+      .then((all) => {
+        if (!live) return;
+        const s = all?.[serviceKey];
+        if (s) setSvcFlag({ loader: s.loader ?? undefined, shim: !!s.metrics_shim });
+      })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [serviceKey]);
+
+  // Metrics-shim toggle (silent backends only). stopPropagation: the header
+  // row itself expands/collapses the card.
+  const shimLoader = metrics?.loader ?? svcFlag?.loader;
+  const shimOn = metrics?.shim_on ?? svcFlag?.shim ?? false;
+  const shimToggle = shimLoader === 'lmstudio' || shimLoader === 'ollama';
+  async function toggleShim() {
+    const on = !shimOn;
+    try {
+      const res = await fetch(getApiUrl(`/api/service/${serviceKey}/shim`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ on }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setSvcFlag((f) => ({ ...(f ?? {}), shim: on }));
+        if (metrics) setMetrics({ ...metrics, shim_on: on });
+      }
+    } catch {
+      /* dashboard offline — leave state as-is */
+    }
+  }
   const [power, setPower] = useState<PowerData | null>(null);
   const [cpuSetupOpen, setCpuSetupOpen] = useState(false);
   const [cpuCmdCopied, setCpuCmdCopied] = useState(false);
@@ -142,6 +182,7 @@ export function ThroughputChart({ serviceKey, isRunning, collapsedMinH = 0 }: Th
               ttftMax: data.ttft_max_s ?? undefined,
               cacheHit: data.cache_hit_pct ?? undefined,
               cacheAvg: data.cache_hit_avg_pct ?? undefined,
+              cacheReported: data.cache_reported ?? undefined,
               running: data.requests_running,
               waiting: data.requests_waiting,
             });
@@ -272,6 +313,17 @@ export function ThroughputChart({ serviceKey, isRunning, collapsedMinH = 0 }: Th
               ? t('tc.modelsLoaded', { n: metrics.loaded_models.length })
               : '—'}
         </span>
+        {shimToggle && (
+          <button
+            type="button"
+            aria-label={t('tc.shimTip')}
+            title={t('tc.shimTip') + (metrics?.shim_hint ? ` (${metrics.shim_hint})` : '')}
+            onClick={(e) => { e.stopPropagation(); void toggleShim(); }}
+            className={`shrink-0 p-1 transition-colors ${shimOn ? 'text-emerald-500' : 'text-muted-foreground hover:text-foreground'}`}
+          >
+            {shimOn ? <ToggleRight className="h-5 w-5" /> : <ToggleLeft className="h-5 w-5" />}
+          </button>
+        )}
         <span
           title={expanded ? t('ui.collapseCard') : t('ui.expandCard')}
           className="shrink-0 p-1 text-muted-foreground"
@@ -397,7 +449,11 @@ export function ThroughputChart({ serviceKey, isRunning, collapsedMinH = 0 }: Th
               <Layers className="h-3.5 w-3.5 text-violet-500" />
               <span className="text-muted-foreground">{t('tc.cacheHit')}</span>
               <span className="font-mono text-foreground">
-                {current.cacheHit !== undefined ? `${current.cacheHit.toFixed(1)}%` : '—'}
+                {current.cacheHit !== undefined
+                  ? `${current.cacheHit.toFixed(1)}%`
+                  : current.cacheReported === false
+                    ? t('tc.cacheNotReported')
+                    : '—'}
               </span>
               {current.cacheAvg !== undefined && current.cacheAvg !== null ? (
                 <span className="text-muted-foreground" title={t('tc.cacheAvgHint')}>

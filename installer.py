@@ -1422,7 +1422,7 @@ def detect_orphan_profiles(live_names):
     out = []
     # 'default' is the root profile (~/.hermes itself, not under profiles/) —
     # `hermes profile list` counts it, so the card must too or the total
-    # reads one short. It is the big-brain service's chat profile and can
+    # reads one short. It is the vLLM :8000 service's chat profile and can
     # never be an orphan or deleted from the card. Root-home size is NOT
     # scanned: ~/.hermes holds caches/backups, so a size there would be
     # misleading and slow; session count still reads fine.

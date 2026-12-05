@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# vllm-model-manager: stop the small brain (9B, 9070)
+# vllm-model-manager: stop the :8001 endpoint (legacy 9070 card)
 # NOTE: we do NOT `docker rm` here — the container is kept (stopped) so the next
 # start reuses it and the in-container torch.compile cache survives (~45s saved
 # per start). The container holds no VRAM while stopped.

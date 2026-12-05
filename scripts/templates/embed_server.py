@@ -11,7 +11,7 @@ v2 (2026-11-22, rebuilt after the Nov-16 setup kept dying):
   (the old lazy load was the main failure mode).
 - Served under a systemd user service with Restart=always, so a crash is
   recovered automatically instead of silently killing OpenViking ingestion.
-- Port 8091 (the old 8001 collided with the small-brain vLLM endpoint).
+- Port 8091 (the old 8001 collided with the llama.cpp GGUF endpoint).
 
 Pooling: if the GGUF declares MEAN/CLS pooling, llama-cpp returns a single
 vector; if NONE, we mean-pool the token vectors ourselves and L2-normalize.

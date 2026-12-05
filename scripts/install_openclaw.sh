@@ -64,4 +64,9 @@ else
   exit 1
 fi
 bash "$(dirname "$0")/register_ov_mcp.sh" openclaw || true
+# Loopback-only gateway: skip the Control UI token prompt so Chat goes straight in.
+# (gateway.auth.mode:"none" is OpenClaw's explicit no-auth mode for trusted local
+# setups; the gateway binds to loopback, so nothing remote can reach it.)
+"$HOME/.npm-global/bin/openclaw" config set gateway.auth.mode none >/dev/null 2>&1 \
+  || openclaw config set gateway.auth.mode none >/dev/null 2>&1 || true
 log "Done — pick OpenClaw on a service card's Chat row to attach it (Gateway + Control UI on :18789)."

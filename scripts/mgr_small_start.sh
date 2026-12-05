@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# vllm-model-manager: start the small brain (Qwen3-14B NVFP4, 9070, port 8001).
+# vllm-model-manager: start the :8001 endpoint (Qwen3-14B NVFP4, 9070) [legacy].
 # Coexists with the main model (R9700, port 8000) — separate GPUs, no port conflict.
 #
 # Warm start: if a stopped `qwen-small` container exists with the SAME image + command,

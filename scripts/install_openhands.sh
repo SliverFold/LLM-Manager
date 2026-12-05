@@ -3,7 +3,7 @@
 #
 # Agent Canvas is the OpenHands web frontend + agent server stack
 # (browser canvas on :8000 by default; the manager relocates it so it never
-# collides with the big-brain service). Prerequisites: Node 24+ and uv.
+# collides with the vLLM :8000 service). Prerequisites: Node 24+ and uv.
 #
 # SECURITY NOTE: the default local backend runs agents directly on this
 # machine (full filesystem access). Hermes remains the recommended default.

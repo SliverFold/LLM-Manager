@@ -41,7 +41,7 @@ Two corrections to the earlier "Path A / Path B" framing:
 ```
 Machine 1: Linux (CachyOS) — R9700 (gfx1201, 32GB) + 9070 (16GB)
 ├─ Paiton Qwen3.8 27B (3-bit W3A4)  (Qwen3.8 27B on R9700, :8000)  ← native ROCm, UNTOUCHED
-├─ 9070  (image/sound gen + small brain LM Studio Q2)
+├─ 9070  (image/sound gen + llama.cpp Qwen3.8-27B IQ3 GGUF)
 └─ Manager dashboard (native Linux)  ← current setup, UNTOUCHED
 
 Machine 2: Windows (RTX 4080, 12GB, NVIDIA)

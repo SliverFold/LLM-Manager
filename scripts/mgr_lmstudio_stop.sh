@@ -11,7 +11,7 @@ LMS=~/.lmstudio/bin/lms
 
 # Kill the llama-server backend process (serves the model on a random port).
 # This is separate from the LM Studio server and is NOT killed by `lms server stop`.
-# Match the model path to avoid killing other llama-server processes (e.g. small brain).
+# Match the model path to avoid killing other llama-server processes (e.g. other llama.cpp cards).
 LLAMA_PIDS=$(pgrep -f "llama-server.*\.lmstudio/models" 2>/dev/null || true)
 if [ -n "$LLAMA_PIDS" ]; then
     echo "$LLAMA_PIDS" | xargs kill 2>/dev/null || true

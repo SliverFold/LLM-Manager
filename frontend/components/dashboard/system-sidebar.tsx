@@ -140,7 +140,7 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
 
   // Open a model's chat in a Hermes Webapp tab (one-use launch ticket).
   // The backend resolves the service key to the right Hermes profile
-  // (big -> default, lmstudio -> small-brain, strata_* -> a per-service
+  // (big -> default, lmstudio -> llama.cpp-on-9070, strata_* -> a per-service
   // profile bound to that service's model/port/key — created on first use).
   const openModelChat = async (key: string) => {
     const win = window.open('about:blank', '_blank');

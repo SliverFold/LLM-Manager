@@ -23,7 +23,7 @@
 #   pp = pipeline-parallel (one handoff at the stage boundary — faster prefill)
 #   Usage: PARALLEL_MODE=pp ./mgr_dual_start.sh
 #
-# CUTOVER: stop Qwen3.8 3-bit W3A4 (8000) + small brain (8001) first, and move the
+# CUTOVER: stop Qwen3.8 3-bit W3A4 (:8000) + the :8001 endpoint first, and move the
 # display to the R9700 (the 9070 needs its full ~16GB for the dual model).
 set -euo pipefail
 PARALLEL_MODE="${PARALLEL_MODE:-tp}"

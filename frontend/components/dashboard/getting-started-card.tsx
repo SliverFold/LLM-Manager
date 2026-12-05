@@ -95,7 +95,7 @@ const MODEL_ROUTES: { backend: string; note: string; file: string }[] = [
   },
   {
     backend: 'Paiton',
-    note: 'the release-model runner for big-brain class models',
+    note: 'the release-model runner for large 20B+ class models',
     file: 'Paiton release models (W3A4 / MXFP4 packs)',
   },
   {
