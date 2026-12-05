@@ -78,6 +78,8 @@ interface IntelModel { key: string; model?: string; brains?: IntelRun; tools?: I
 interface RefModel {
   id: string; vendor: string; label: string;
   scores: Record<string, number>;
+  // LiveBench v1 per-category subscores (official release table).
+  sub?: Record<string, number>;
   source?: string;
 }
 interface ScoresData {
@@ -269,6 +271,19 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
   // suite's previous run (run-vs-run mode).
   type RunKind = 'brains' | 'livebench' | 'tools';
   const KIND_ORDER: RunKind[] = ['brains', 'livebench', 'tools'];
+  const HOME_GROUP: Record<string, RunKind> = {
+    // Which comparison section a selected test's overall score belongs to.
+    // A cloud reference must never sprinkle its overall into every group.
+    IFEval: 'brains', GSM8K: 'brains', 'MMLU-Pro': 'brains',
+    LiveBench: 'livebench', TOOLS: 'tools',
+  };
+  // Official LiveBench v1 category subscores (ref "sub") mapped onto the row
+  // labels local livebench runs use ('Math', 'Data_Analysis', ...).
+  const LB_SUBS: [string, string][] = [
+    ['Reasoning', 'Reasoning'], ['Mathematics', 'Math'], ['Coding', 'Coding'],
+    ['Agentic Coding', 'Agentic Coding'], ['Data Analysis', 'Data_Analysis'],
+    ['Language', 'Language'], ['IF', 'Instruction_following'],
+  ];
   const KIND_LABEL: Record<RunKind, string> = {
     brains: 'bc.kindBrains', livebench: 'bc.kindLiveBench', tools: 'bc.kindTools',
   };
@@ -372,9 +387,28 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
       for (const s of ra?.scores ?? []) labels.push(s.label);
       for (const s of rb?.scores ?? []) if (!labels.includes(s.label)) labels.push(s.label);
       // A cloud reference only ever has the selected test — it fills that
-      // row's cell instead of getting its own block.
-      if ((aCloud != null || bCloud != null) && !labels.includes(metric)) labels.push(metric);
+      // row's cell instead of getting its own block, and the test belongs to
+      // exactly ONE section (its overall already shows there; repeating it at
+      // the bottom of the other sections is noise).
+      if ((aCloud != null || bCloud != null) && HOME_GROUP[metric] === k &&
+          !labels.includes(metric)) labels.push(metric);
+      // LiveBench additionally carries published per-category subscores for
+      // the cloud references (official v1 release table) — surface them as
+      // rows so a cloud side is more than one overall number.
+      if (k === 'livebench' && metric === 'LiveBench' &&
+          (A.kind === 'cloud' ? A.refm.sub
+           : B?.kind === 'cloud' ? B.refm.sub : undefined)) {
+        for (const [, row] of LB_SUBS) if (!labels.includes(row)) labels.push(row);
+      }
       if (!labels.length) continue;
+      const cloudVal = (s: RefModel, lb: string): number | null => {
+        if (lb === metric) return s.scores[metric] ?? null;
+        if (metric === 'LiveBench') {
+          const key = LB_SUBS.find(([, row]) => row === lb)?.[0];
+          return (key != null ? s.sub?.[key] : undefined) ?? null;
+        }
+        return null;
+      };
       out.push({
         key: k, label: t(KIND_LABEL[k]),
         aMeta: ra ? metaOf(ra) : aCloud != null ? t('bc.cloudRef') : undefined,
@@ -382,8 +416,10 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
         aTip: ra ? ctxTip(ra.ctx) : undefined, bTip: rb ? ctxTip(rb.ctx) : undefined,
         rows: labels.map((lb) => ({
           label: lb,
-          a: ra?.scores.find((s) => s.label === lb)?.value ?? (lb === metric ? aCloud ?? null : null),
-          b: rb?.scores.find((s) => s.label === lb)?.value ?? (lb === metric ? bCloud ?? null : null),
+          a: ra?.scores.find((s) => s.label === lb)?.value
+             ?? (A.kind === 'cloud' ? cloudVal(A.refm, lb) : null),
+          b: rb?.scores.find((s) => s.label === lb)?.value
+             ?? (B && B.kind === 'cloud' ? cloudVal(B.refm, lb) : null),
         })),
       });
     }
@@ -404,7 +440,9 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
       'IFEval': 'bc.tipIfeval', 'GSM8K': 'bc.tipGsm8k',
       'MMLU-Pro': 'bc.tipMmupro', 'LiveBench': 'bc.tipLivebench',
       'Reasoning': 'bc.tipLbReasoning', 'Math': 'bc.tipLbMath',
-      'Data_analysis': 'bc.tipLbData', 'Instruction_following': 'bc.tipLbIf',
+      'Data_Analysis': 'bc.tipLbData', 'Data_analysis': 'bc.tipLbData',
+      'Instruction_following': 'bc.tipLbIf',
+      'Coding': 'bc.tipLbIf', 'Agentic Coding': 'bc.tipLbIf',
       'Language': 'bc.tipLbLang',
     }[label] ?? 'bc.tipSimple');
 

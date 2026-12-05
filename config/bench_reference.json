@@ -1,79 +1,401 @@
 {
   "as_of": "Dec 2026",
-  "note": "Published leaderboard scores for cloud models on the same tests the Brains suite runs locally (IFEval prompt-strict, GSM8K, MMLU-Pro) plus LiveBench (2026-06-25 release, overall score). Different leaderboards use different harnesses and prompt formats, so treat these as ballpark comparisons, not controlled A/B. Only tiers that appear in the frontend cloud dropdown and have at least one published score are listed; edit freely.",
-  "tasks": ["IFEval", "GSM8K", "MMLU-Pro", "LiveBench"],
+  "note": "Published leaderboard scores for cloud models on the same tests the Brains suite runs locally (IFEval prompt-strict, GSM8K, MMLU-Pro) plus LiveBench (2026-06-25 release, overall score; per-category subscores in each entry's \"sub\": Reasoning, Coding, Agentic Coding, Mathematics, Data Analysis, Language, IF - from the official livebench.ai v1 release table). Different leaderboards use different harnesses and prompt formats, so treat these as ballpark comparisons, not controlled A/B. Only tiers that appear in the frontend cloud dropdown and have at least one published score are listed; edit freely.",
+  "tasks": [
+    "IFEval",
+    "GSM8K",
+    "MMLU-Pro",
+    "LiveBench"
+  ],
   "models": [
-    { "id": "gpt5", "vendor": "OpenAI", "label": "GPT-5",
-      "scores": { "IFEval": 87.5, "GSM8K": 97.2, "MMLU-Pro": 86.5 },
-      "source": "IFEval: HELM Nov-2025; GSM8K: AGI-Eval; MMLU-Pro: Vals Nov-2026" },
-    { "id": "gpt5-mini", "vendor": "OpenAI", "label": "GPT-5 Mini",
-      "scores": { "IFEval": 92.7, "MMLU-Pro": 83.5 },
-      "source": "HELM Nov-2025" },
-    { "id": "gpt6-astra", "vendor": "OpenAI", "label": "GPT-6 Astra",
-      "scores": { "LiveBench": 82.2 },
-      "source": "LiveBench 2026-06-25 (overall, Max Effort)" },
-    { "id": "gpt61-sol", "vendor": "OpenAI", "label": "GPT-6.1 Sol",
-      "scores": { "LiveBench": 81.6 },
-      "source": "LiveBench 2026-06-25 (overall, Max Effort)" },
-    { "id": "claude-fable52", "vendor": "Anthropic", "label": "Claude Fable 5.2",
-      "scores": { "MMLU-Pro": 93.2 },
-      "source": "Vals Dec-2026" },
-    { "id": "claude-fable51", "vendor": "Anthropic", "label": "Claude Fable 5.1",
-      "scores": { "LiveBench": 83.4 },
-      "source": "LiveBench 2026-06-25 (overall, Max Effort; #1 on that board)" },
-    { "id": "claude55-opus", "vendor": "Anthropic", "label": "Claude 5.5 Opus Thinking",
-      "scores": { "LiveBench": 83.2 },
-      "source": "LiveBench 2026-06-25 (overall, Max Effort)" },
-    { "id": "gemini4-carbon", "vendor": "Google Gemini", "label": "Gemini 4 Carbon",
-      "scores": { "MMLU-Pro": 93.5 },
-      "source": "Kaggle Benchmarks Nov-2026" },
-    { "id": "gemini31-pro", "vendor": "Google Gemini", "label": "Gemini 3.1 Pro",
-      "scores": { "IFEval": 87.7, "GSM8K": 97.5, "MMLU-Pro": 91.3, "LiveBench": 77.0 },
-      "source": "IFEval/GSM8K: HELM + AGI-Eval ('Gemini 3 Pro'); MMLU-Pro: Kaggle; LiveBench: 2026-06-25 ('Gemini 3.1 Pro Preview High')" },
-    { "id": "gemini37-flash", "vendor": "Google Gemini", "label": "Gemini 3.7 Flash",
-      "scores": { "LiveBench": 78.8 },
-      "source": "LiveBench 2026-06-25 (overall, High)" },
-    { "id": "gemini38-flash", "vendor": "Google Gemini", "label": "Gemini 3.8 Flash",
-      "scores": { "GSM8K": 97.7, "MMLU-Pro": 90.2, "LiveBench": 75.8 },
-      "source": "GSM8K: AGI-Eval ('Gemini 3 Flash'); MMLU-Pro: Vals; LiveBench: 2026-06-25 (High)" },
-    { "id": "gemini35-flashlite", "vendor": "Google Gemini", "label": "Gemini 3.5 Flash-Lite",
-      "scores": { "MMLU-Pro": 85.8 },
-      "source": "Vals Nov-2026" },
-    { "id": "qwen38-max", "vendor": "Qwen (Alibaba)", "label": "Qwen3.8 Max",
-      "scores": { "MMLU-Pro": 88.6, "LiveBench": 78.5 },
-      "source": "Vals Nov-2026; LiveBench 2026-06-25" },
-    { "id": "qwen38-flash", "vendor": "Qwen (Alibaba)", "label": "Qwen3.8 Flash",
-      "scores": { "MMLU-Pro": 84.3, "LiveBench": 75.3 },
-      "source": "TensorFeed 'Qwen3.8 27B' Nov-2026; LiveBench 2026-06-25 ('Qwen3.8 27B', open)" },
-    { "id": "qwen38-flash-next", "vendor": "Qwen (Alibaba)", "label": "Qwen 3.8 Flash Next",
-      "scores": { "LiveBench": 76.2 },
-      "source": "LiveBench 2026-06-25 (open; same family the Strata service runs quantized)" },
-    { "id": "ds-v4-pro", "vendor": "DeepSeek", "label": "DeepSeek V4 Pro",
-      "scores": { "IFEval": 93.1, "GSM8K": 95.1, "MMLU-Pro": 87.0, "LiveBench": 77.4 },
-      "source": "IFEval: benchgap (estimate); GSM8K: PricePerToken Oct-2026; MMLU-Pro: Vals; LiveBench: 2026-06-25 ('V4 Pro 0813')" },
-    { "id": "ds-v41-flash", "vendor": "DeepSeek", "label": "DeepSeek V4.1 Flash",
-      "scores": { "LiveBench": 81.1 },
-      "source": "LiveBench 2026-06-25 (overall; best cost-per-task on that board)" },
-    { "id": "ds-r1", "vendor": "DeepSeek", "label": "DeepSeek R1",
-      "scores": { "IFEval": 78.4, "GSM8K": 96.2, "MMLU-Pro": 79.3 },
-      "source": "IFEval/MMLU-Pro: HELM (R1 0528); GSM8K: PricePerToken" },
-    { "id": "ds-v3", "vendor": "DeepSeek", "label": "DeepSeek V3",
-      "scores": { "IFEval": 83.2, "GSM8K": 96.8, "MMLU-Pro": 72.3 },
-      "source": "IFEval: HELM; GSM8K: AGI-Eval; MMLU-Pro: HELM (other boards report up to 88)" },
-    { "id": "kimi-k3", "vendor": "Moonshot", "label": "Kimi K3",
-      "scores": { "LiveBench": 79.2 },
-      "source": "LiveBench 2026-06-25 (open)" },
-    { "id": "glm-53", "vendor": "Zhipu", "label": "GLM-5.3",
-      "scores": { "LiveBench": 76.1 },
-      "source": "LiveBench 2026-06-25 (open)" },
-    { "id": "grok43", "vendor": "xAI", "label": "Grok 4.3",
-      "scores": { "MMLU-Pro": 85.8, "LiveBench": 62.3 },
-      "source": "Vals Apr-2026; LiveBench 2026-06-25" },
-    { "id": "grok46", "vendor": "xAI", "label": "Grok 4.6",
-      "scores": { "LiveBench": 78.0 },
-      "source": "LiveBench 2026-06-25 (xHigh)" },
-    { "id": "grok3-mini", "vendor": "xAI", "label": "Grok 3 Mini",
-      "scores": { "IFEval": 95.1, "MMLU-Pro": 79.9 },
-      "source": "HELM Nov-2025" }
+    {
+      "id": "gpt5",
+      "vendor": "OpenAI",
+      "label": "GPT-5",
+      "scores": {
+        "IFEval": 87.5,
+        "GSM8K": 97.2,
+        "MMLU-Pro": 86.5
+      },
+      "source": "IFEval: HELM Nov-2025; GSM8K: AGI-Eval; MMLU-Pro: Vals Nov-2026"
+    },
+    {
+      "id": "gpt5-mini",
+      "vendor": "OpenAI",
+      "label": "GPT-5 Mini",
+      "scores": {
+        "IFEval": 92.7,
+        "MMLU-Pro": 83.5
+      },
+      "source": "HELM Nov-2025"
+    },
+    {
+      "id": "gpt6-astra",
+      "vendor": "OpenAI",
+      "label": "GPT-6 Astra",
+      "sub": {
+        "Reasoning": 92.7,
+        "Coding": 80.4,
+        "Agentic Coding": 57.3,
+        "Mathematics": 96.8,
+        "Data Analysis": 83.0,
+        "Language": 89.4,
+        "IF": 75.6
+      },
+      "scores": {
+        "LiveBench": 82.2
+      },
+      "source": "LiveBench 2026-06-25 (overall, Max Effort)"
+    },
+    {
+      "id": "gpt61-sol",
+      "vendor": "OpenAI",
+      "label": "GPT-6.1 Sol",
+      "sub": {
+        "Reasoning": 92.6,
+        "Coding": 80.4,
+        "Agentic Coding": 54.5,
+        "Mathematics": 96.8,
+        "Data Analysis": 82.7,
+        "Language": 90.1,
+        "IF": 74.2
+      },
+      "scores": {
+        "LiveBench": 81.6
+      },
+      "source": "LiveBench 2026-06-25 (overall, Max Effort)"
+    },
+    {
+      "id": "claude-fable52",
+      "vendor": "Anthropic",
+      "label": "Claude Fable 5.2",
+      "scores": {
+        "MMLU-Pro": 93.2
+      },
+      "source": "Vals Dec-2026"
+    },
+    {
+      "id": "claude-fable51",
+      "vendor": "Anthropic",
+      "label": "Claude Fable 5.1",
+      "sub": {
+        "Reasoning": 91.7,
+        "Coding": 86.4,
+        "Agentic Coding": 66.1,
+        "Mathematics": 97.0,
+        "Data Analysis": 80.3,
+        "Language": 89.5,
+        "IF": 73.0
+      },
+      "scores": {
+        "LiveBench": 83.4
+      },
+      "source": "LiveBench 2026-06-25 (overall, Max Effort; #1 on that board)"
+    },
+    {
+      "id": "claude55-opus",
+      "vendor": "Anthropic",
+      "label": "Claude 5.5 Opus Thinking",
+      "sub": {
+        "Reasoning": 92.2,
+        "Coding": 89.3,
+        "Agentic Coding": 71.7,
+        "Mathematics": 97.1,
+        "Data Analysis": 80.3,
+        "Language": 86.3,
+        "IF": 65.7
+      },
+      "scores": {
+        "LiveBench": 83.2
+      },
+      "source": "LiveBench 2026-06-25 (overall, Max Effort)"
+    },
+    {
+      "id": "gemini4-carbon",
+      "vendor": "Google Gemini",
+      "label": "Gemini 4 Carbon",
+      "scores": {
+        "MMLU-Pro": 93.5
+      },
+      "source": "Kaggle Benchmarks Nov-2026"
+    },
+    {
+      "id": "gemini31-pro",
+      "vendor": "Google Gemini",
+      "label": "Gemini 3.1 Pro",
+      "sub": {
+        "Reasoning": 84.0,
+        "Coding": 76.5,
+        "Agentic Coding": 44.1,
+        "Mathematics": 91.0,
+        "Data Analysis": 78.5,
+        "Language": 85.4,
+        "IF": 79.1
+      },
+      "scores": {
+        "IFEval": 87.7,
+        "GSM8K": 97.5,
+        "MMLU-Pro": 91.3,
+        "LiveBench": 77.0
+      },
+      "source": "IFEval/GSM8K: HELM + AGI-Eval ('Gemini 3 Pro'); MMLU-Pro: Kaggle; LiveBench: 2026-06-25 ('Gemini 3.1 Pro Preview High')"
+    },
+    {
+      "id": "gemini37-flash",
+      "vendor": "Google Gemini",
+      "label": "Gemini 3.7 Flash",
+      "sub": {
+        "Reasoning": 87.8,
+        "Coding": 78.9,
+        "Agentic Coding": 58.3,
+        "Mathematics": 93.5,
+        "Data Analysis": 68.0,
+        "Language": 85.5,
+        "IF": 79.9
+      },
+      "scores": {
+        "LiveBench": 78.8
+      },
+      "source": "LiveBench 2026-06-25 (overall, High)"
+    },
+    {
+      "id": "gemini38-flash",
+      "vendor": "Google Gemini",
+      "label": "Gemini 3.8 Flash",
+      "sub": {
+        "Reasoning": 89.3,
+        "Coding": 72.5,
+        "Agentic Coding": 54.2,
+        "Mathematics": 91.6,
+        "Data Analysis": 54.0,
+        "Language": 87.8,
+        "IF": 81.4
+      },
+      "scores": {
+        "GSM8K": 97.7,
+        "MMLU-Pro": 90.2,
+        "LiveBench": 75.8
+      },
+      "source": "GSM8K: AGI-Eval ('Gemini 3 Flash'); MMLU-Pro: Vals; LiveBench: 2026-06-25 (High)"
+    },
+    {
+      "id": "gemini35-flashlite",
+      "vendor": "Google Gemini",
+      "label": "Gemini 3.5 Flash-Lite",
+      "sub": {
+        "Reasoning": 60.2,
+        "Coding": 76.1,
+        "Agentic Coding": 45.3,
+        "Mathematics": 73.7,
+        "Data Analysis": 53.2,
+        "Language": 71.8,
+        "IF": 67.2
+      },
+      "scores": {
+        "MMLU-Pro": 85.8,
+        "LiveBench": 63.9
+      },
+      "source": "Vals Nov-2026"
+    },
+    {
+      "id": "qwen38-max",
+      "vendor": "Qwen (Alibaba)",
+      "label": "Qwen3.8 Max",
+      "sub": {
+        "Reasoning": 88.2,
+        "Coding": 72.9,
+        "Agentic Coding": 64.6,
+        "Mathematics": 91.3,
+        "Data Analysis": 78.4,
+        "Language": 79.7,
+        "IF": 74.1
+      },
+      "scores": {
+        "MMLU-Pro": 88.6,
+        "LiveBench": 78.5
+      },
+      "source": "Vals Nov-2026; LiveBench 2026-06-25"
+    },
+    {
+      "id": "qwen38-flash",
+      "vendor": "Qwen (Alibaba)",
+      "label": "Qwen3.8 Flash",
+      "sub": {
+        "Reasoning": 80.0,
+        "Coding": 75.7,
+        "Agentic Coding": 61.4,
+        "Mathematics": 86.2,
+        "Data Analysis": 76.6,
+        "Language": 74.3,
+        "IF": 72.7
+      },
+      "scores": {
+        "MMLU-Pro": 84.3,
+        "LiveBench": 75.3
+      },
+      "source": "TensorFeed 'Qwen3.8 27B' Nov-2026; LiveBench 2026-06-25 ('Qwen3.8 27B', open)"
+    },
+    {
+      "id": "qwen38-flash-next",
+      "vendor": "Qwen (Alibaba)",
+      "label": "Qwen 3.8 Flash Next",
+      "sub": {
+        "Reasoning": 87.4,
+        "Coding": 72.6,
+        "Agentic Coding": 61.6,
+        "Mathematics": 85.8,
+        "Data Analysis": 74.2,
+        "Language": 74.6,
+        "IF": 77.1
+      },
+      "scores": {
+        "LiveBench": 76.2
+      },
+      "source": "LiveBench 2026-06-25 (open; same family the Strata service runs quantized)"
+    },
+    {
+      "id": "ds-v4-pro",
+      "vendor": "DeepSeek",
+      "label": "DeepSeek V4 Pro",
+      "sub": {
+        "Reasoning": 85.8,
+        "Coding": 77.2,
+        "Agentic Coding": 54.9,
+        "Mathematics": 95.1,
+        "Data Analysis": 79.2,
+        "Language": 82.1,
+        "IF": 67.7
+      },
+      "scores": {
+        "IFEval": 93.1,
+        "GSM8K": 95.1,
+        "MMLU-Pro": 87.0,
+        "LiveBench": 77.4
+      },
+      "source": "IFEval: benchgap (estimate); GSM8K: PricePerToken Oct-2026; MMLU-Pro: Vals; LiveBench: 2026-06-25 ('V4 Pro 0813')"
+    },
+    {
+      "id": "ds-v41-flash",
+      "vendor": "DeepSeek",
+      "label": "DeepSeek V4.1 Flash",
+      "sub": {
+        "Reasoning": 86.7,
+        "Coding": 80.0,
+        "Agentic Coding": 77.3,
+        "Mathematics": 93.3,
+        "Data Analysis": 79.3,
+        "Language": 81.2,
+        "IF": 70.0
+      },
+      "scores": {
+        "LiveBench": 81.1
+      },
+      "source": "LiveBench 2026-06-25 (overall; best cost-per-task on that board)"
+    },
+    {
+      "id": "ds-r1",
+      "vendor": "DeepSeek",
+      "label": "DeepSeek R1",
+      "scores": {
+        "IFEval": 78.4,
+        "GSM8K": 96.2,
+        "MMLU-Pro": 79.3
+      },
+      "source": "IFEval/MMLU-Pro: HELM (R1 0528); GSM8K: PricePerToken"
+    },
+    {
+      "id": "ds-v3",
+      "vendor": "DeepSeek",
+      "label": "DeepSeek V3",
+      "scores": {
+        "IFEval": 83.2,
+        "GSM8K": 96.8,
+        "MMLU-Pro": 72.3
+      },
+      "source": "IFEval: HELM; GSM8K: AGI-Eval; MMLU-Pro: HELM (other boards report up to 88)"
+    },
+    {
+      "id": "kimi-k3",
+      "vendor": "Moonshot",
+      "label": "Kimi K3",
+      "sub": {
+        "Reasoning": 90.7,
+        "Coding": 81.4,
+        "Agentic Coding": 62.2,
+        "Mathematics": 84.4,
+        "Data Analysis": 78.7,
+        "Language": 85.5,
+        "IF": 71.4
+      },
+      "scores": {
+        "LiveBench": 79.2
+      },
+      "source": "LiveBench 2026-06-25 (open)"
+    },
+    {
+      "id": "glm-53",
+      "vendor": "Zhipu",
+      "label": "GLM-5.3",
+      "sub": {
+        "Reasoning": 85.8,
+        "Coding": 79.0,
+        "Agentic Coding": 60.9,
+        "Mathematics": 87.9,
+        "Data Analysis": 70.2,
+        "Language": 79.9,
+        "IF": 69.3
+      },
+      "scores": {
+        "LiveBench": 76.1
+      },
+      "source": "LiveBench 2026-06-25 (open)"
+    },
+    {
+      "id": "grok43",
+      "vendor": "xAI",
+      "label": "Grok 4.3",
+      "sub": {
+        "Reasoning": 70.8,
+        "Coding": 69.9,
+        "Agentic Coding": 18.5,
+        "Mathematics": 84.3,
+        "Data Analysis": 55.8,
+        "Language": 73.6,
+        "IF": 62.8
+      },
+      "scores": {
+        "MMLU-Pro": 85.8,
+        "LiveBench": 62.3
+      },
+      "source": "Vals Apr-2026; LiveBench 2026-06-25"
+    },
+    {
+      "id": "grok46",
+      "vendor": "xAI",
+      "label": "Grok 4.6",
+      "sub": {
+        "Reasoning": 90.5,
+        "Coding": 76.8,
+        "Agentic Coding": 57.0,
+        "Mathematics": 92.6,
+        "Data Analysis": 73.9,
+        "Language": 83.7,
+        "IF": 71.9
+      },
+      "scores": {
+        "LiveBench": 78.0
+      },
+      "source": "LiveBench 2026-06-25 (xHigh)"
+    },
+    {
+      "id": "grok3-mini",
+      "vendor": "xAI",
+      "label": "Grok 3 Mini",
+      "scores": {
+        "IFEval": 95.1,
+        "MMLU-Pro": 79.9
+      },
+      "source": "HELM Nov-2025"
+    }
   ]
 }
