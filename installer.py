@@ -1685,6 +1685,12 @@ def _start_install_like_job(kind, params, operation):
     LOG_DIR.mkdir(exist_ok=True)
     cmd = _build_install_cmd(kind, params)
     if cmd is None:
+        # Roll the placeholder back: a job left 'running' here would block
+        # every future install/update of this kind until the backend restarts.
+        with JOBS_LOCK:
+            JOBS.pop(job_id, None)
+            if _ACTIVE.get(kind) == job_id:
+                _ACTIVE.pop(kind, None)
         return None, f'unknown kind: {kind}'
     t = threading.Thread(target=_job_worker, args=(job_id, log_file, cmd), daemon=True)
     t.start()
@@ -1839,12 +1845,22 @@ def _ua_record(kind, name, status, note=''):
                                       'status': status, 'note': note})
 
 
-def _wait_for_job(job_id, poll=2.0):
+def _wait_for_job(job_id, poll=2.0, timeout=5400.0):
+    # Watchdog: a wedged installer (curl without --max-time, interactive
+    # prompt) used to pin the whole Update All sweep at 'running' forever —
+    # cancel_update_all only stops BETWEEN tools. 90 min is far past any real
+    # install (biggest observed: ollama's 1 GB ROCm pull in ~17 min).
+    deadline = time.time() + timeout
     while True:
         with JOBS_LOCK:
             st = JOBS.get(job_id, {}).get('status')
         if st in ('done', 'failed', 'cancelled'):
             return st
+        if st is None:
+            return 'failed'
+        if time.time() > deadline:
+            cancel_job(job_id)
+            return 'timeout'
         time.sleep(poll)
 
 
@@ -2008,7 +2024,13 @@ def check_strata_update():
         'release_pending': False,
         'message': '',
     }
-    # 1) Latest GitHub release (tag, name, date, notes)
+    # 1) Latest GitHub release (tag, name, date, notes). api.github.com is
+    #    aggressively rate-limited from residential IPs (403) and this check
+    #    used to hard-fail the whole card on that. The GHCR tag list below is
+    #    what actually decides the update, so on API failure fall back to the
+    #    auth-free /releases/latest redirect (urllib follows the 302 to
+    #    /releases/tag/<TAG>) — tag/name still available, just no notes.
+    rel = None
     try:
         req = urllib.request.Request(
             'https://api.github.com/repos/Niko1221/Strata/releases/latest',
@@ -2016,9 +2038,20 @@ def check_strata_update():
         with urllib.request.urlopen(req, timeout=15) as r:
             rel = json.load(r)
     except Exception as e:
-        out['success'] = False
-        out['message'] = f'GitHub check failed: {e}'
-        return out
+        try:
+            req = urllib.request.Request(
+                'https://github.com/Niko1221/Strata/releases/latest',
+                headers={'User-Agent': 'vllm-model-manager'})
+            with urllib.request.urlopen(req, timeout=15) as r:
+                tag = r.geturl().rstrip('/').rsplit('/', 1)[-1]
+            if tag:
+                rel = {'tag_name': tag, 'name': tag}
+        except Exception:
+            pass
+        if rel is None:
+            out['success'] = False
+            out['message'] = f'GitHub check failed: {e}'
+            return out
     rel_tag = rel.get('tag_name') or ''
     rel_num = _strata_version_num(rel_tag)
     out['latest'] = {
