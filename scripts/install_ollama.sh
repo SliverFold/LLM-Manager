@@ -45,6 +45,27 @@ URL="https://ollama.com/download/ollama-linux-amd64.tgz"
 TARBALL="$(mktemp -d)/ollama-linux-amd64.tgz"
 trap 'rm -rf "$(dirname "$TARBALL")"' EXIT
 
+# --- update gate: skip the ~1 GB download when we're already on the latest ---
+# ollama.com 307s to the real asset; following the redirect chain gives the
+# release tag. Compare against any installed ollama (target dir first, then
+# PATH) and do nothing when they match.
+EXISTING=""
+for cand in "$DIR/bin/ollama" "$HOME/.local/bin/ollama" "$(command -v ollama || true)"; do
+  [ -n "$cand" ] && [ -x "$cand" ] && { EXISTING="$cand"; break; }
+done
+if [ -n "$EXISTING" ]; then
+  CURV="$("$EXISTING" -v 2>&1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+[0-9a-zA-Z.-]*' | head -1 || true)"
+  LATEST_TAG="$(curl -fsIL --max-time 25 "$URL" 2>/dev/null | tr -d '\r' | awk 'tolower($1)=="location:"{last=$2} END{print last}' | sed -E 's#.*/releases/download/([^/]+)/.*#\1#')"
+  if [ -n "$CURV" ] && [ -n "$LATEST_TAG" ] && [ "v$CURV" = "$LATEST_TAG" ]; then
+    log "ollama $CURV already the latest release ($LATEST_TAG) — nothing to install"
+    mkdir -p "$DIR"
+    echo "ollama version is $CURV" > "$DIR/.version"
+    [ -e "$HOME/.local/bin/ollama" ] || ln -sf "$EXISTING" "$HOME/.local/bin/ollama"
+    exit 0
+  fi
+  log "ollama $CURV installed, latest $LATEST_TAG — updating"
+fi
+
 log "downloading $URL (latest release, ~1 GB with the ROCm+CUDA libs)"
 curl -fSL --retry 3 -o "$TARBALL" "$URL"
 

@@ -24,9 +24,16 @@ fi
 uv pip install -p "$VENV/bin/python" \
   --extra-index-url https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match torch \
   || { log "ERROR: CPU torch install failed"; exit 1; }
-uv pip install -p "$VENV/bin/python" "lm-eval[ifeval,api]==$LM_EVAL_VERSION" \
+# lm-eval's metadata caps datasets<4.0, but IFEval needs datasets>=4 features
+# (see commit 5068843 — datasets 3.x cannot build IFEval's 'Json' feature).
+# uv resolves transitively and refuses the combo outright, so override the
+# transitive cap; datasets 4.x is what actually works with lm-eval here.
+OVR="$(mktemp)"
+echo 'datasets>=4,<5' > "$OVR"
+uv pip install -p "$VENV/bin/python" --override "$OVR" "lm-eval[ifeval,api]==$LM_EVAL_VERSION" \
   "transformers<5" "datasets>=4,<5" "huggingface-hub>=0.34,<1" \
   || { log "ERROR: lm-eval install failed"; exit 1; }
+rm -f "$OVR"
 # extras/pins, all learned the hard way:
 #  - 'api' (tenacity + openai client) is what local-chat-completions needs
 #    ('openai' is not a real extra);

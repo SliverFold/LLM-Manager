@@ -334,6 +334,13 @@ fi
 
 # --- 7. Smoke test (assert the vendor build — ROCm on AMD, CUDA on NVIDIA) ---
 log "Verifying install…"
+# ROCm wheels keep their sysdeps libs (librocm_sysdeps_numa.so.1, …) inside the
+# venv; a bare import dies with an ImportError unless rocm.env's LD_LIBRARY_PATH
+# is sourced first. Without this the smoke test fails EVERY update although the
+# install itself succeeded (and the card shows a false 'failed').
+if [ "$VENDOR" = "amd" ] && [ -f "$VENV/rocm.env" ]; then
+  . "$VENV/rocm.env"
+fi
 if [ "$VENDOR" = "amd" ]; then
   "$VENV/bin/python" - <<'EOF'
 import vllm, torch

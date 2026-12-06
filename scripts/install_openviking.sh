@@ -222,11 +222,24 @@ export PATH="$HOME/.local/bin:$PROFILE_HOME/bin:$PROFILE_HOME/hermes-agent/.herm
 command -v hermes >/dev/null 2>&1 || { log "ERROR: hermes not found — install Hermes first"; exit 1; }
 
 # 7a. openviking plugin (install also sets memory.provider: openviking)
-if hermes plugins list 2>/dev/null | grep -q 'openviking'; then
-  log "Hermes openviking plugin already installed"
+# 'plugins list' doesn't always show it (disabled / failed-load states), and
+# 'plugins install' then dies with "Plugin 'openviking' already exists", which
+# killed the whole update job even though the server itself updated fine.
+# Refresh in place instead of failing.
+if hermes plugins list 2>/dev/null | grep -qi 'openviking'; then
+  log "Hermes openviking plugin already installed — refreshing from upstream…"
+  hermes plugins update openviking || log "WARNING: plugin refresh failed — keeping the existing plugin"
 else
-  log "Installing Hermes openviking plugin …"
-  hermes plugins install openviking --enable --yes-deps
+  log "Installing Hermes openviking plugin…"
+  _pout="$(hermes plugins install openviking --enable --yes-deps 2>&1 || true)"
+  printf '%s\n' "$_pout" | sed 's/^/  /'
+  if printf '%s' "$_pout" | grep -qi 'already exists'; then
+    log "Plugin present but not listed — refreshing via 'hermes plugins update'…"
+    hermes plugins update openviking || log "WARNING: plugin refresh failed — keeping the existing plugin"
+  elif printf '%s' "$_pout" | grep -qiE '\berror\b'; then
+    log "ERROR: openviking plugin install failed"
+    exit 1
+  fi
 fi
 
 # 7b. memory provider (verify — the install sets it; fallback if absent)

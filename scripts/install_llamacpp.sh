@@ -107,14 +107,18 @@ fi
 
 # --- 3. configure + build ---
 mkdir -p "$DIR/build"
-FLAGS="-DCMAKE_BUILD_TYPE=Release -DLLAMA_BUILD_TESTS=OFF -DCMAKE_INSTALL_RPATH=\"$DIR/install/lib\""
+# NOTE: keep these as an array — a quoted string here used to pass
+# -DCMAKE_INSTALL_RPATH=\"/path\" WITH literal quote chars to cmake, which
+# baked a useless RPATH into every binary (llama-server then died on
+# libllama-server-impl.so unless LD_LIBRARY_PATH was set by hand).
+FLAGS=(-DCMAKE_BUILD_TYPE=Release -DLLAMA_BUILD_TESTS=OFF "-DCMAKE_INSTALL_RPATH=$DIR/install/lib")
 case "$VENDOR" in
-  amd)    FLAGS="$FLAGS -DGGML_HIP=ON -DHIP_HIPXX_ARCHITECTURES=\"$AMD_ARCHS\"" ;;
-  nvidia) FLAGS="$FLAGS -DGGML_CUDA=ON" ;;
+  amd)    FLAGS+=(-DGGML_HIP=ON "-DHIP_HIPXX_ARCHITECTURES=$AMD_ARCHS") ;;
+  nvidia) FLAGS+=(-DGGML_CUDA=ON) ;;
   cpu)    log "WARNING: no GPU vendor detected — building CPU-only" ;;
 esac
-log "cmake $FLAGS"
-cmake -S "$DIR" -B "$DIR/build" $FLAGS
+log "cmake ${FLAGS[*]}"
+cmake -S "$DIR" -B "$DIR/build" "${FLAGS[@]}"
 log "building with -j$(nproc) (this takes a while)"
 cmake --build "$DIR/build" -j"$(nproc)" --config Release
 
@@ -146,13 +150,15 @@ else
 fi
 case "$VENDOR" in
   amd)
-    if ! "$DIR/install/bin/llama-server" --version 2>/dev/null | grep -qi "hip"; then
-      log "WARNING: build does not report HIP support — GPU offload may be CPU-fallback only"
+    # Modern llama-server --version no longer prints the backend list; check
+    # for the built backend library instead.
+    if ! ls "$DIR/install/lib" 2>/dev/null | grep -qi 'ggml-hip'; then
+      log "WARNING: build has no ggml-hip library — GPU offload may be CPU-fallback only"
     fi
     ;;
   nvidia)
-    if ! "$DIR/install/bin/llama-server" --version 2>/dev/null | grep -qi "cuda"; then
-      log "WARNING: build does not report CUDA support — GPU offload may be CPU-fallback only"
+    if ! ls "$DIR/install/lib" 2>/dev/null | grep -qi 'ggml-cuda'; then
+      log "WARNING: build has no ggml-cuda library — GPU offload may be CPU-fallback only"
     fi
     ;;
 esac
