@@ -16,7 +16,12 @@ if [ -d "$COMFY_DIR" ] && [ -d "$COMFY_DIR/.git" ]; then
   log "ComfyUI checkout exists — updating (git pull)…"
   git -C "$COMFY_DIR" pull || log "WARNING: git pull failed (continuing with the existing checkout)"
 elif [ -d "$COMFY_DIR" ]; then
-  log "ComfyUI dir exists (not a git checkout) — using it as-is"
+  if [ -f "$COMFY_DIR/requirements.txt" ] && [ -f "$COMFY_DIR/main.py" ]; then
+    log "ComfyUI dir exists (not a git checkout) — using it as-is"
+  else
+    log "ERROR: $COMFY_DIR exists but holds no ComfyUI (no main.py / requirements.txt) — refusing to pip-install into it. Remove the dir or pick another path."
+    exit 1
+  fi
 else
   log "Cloning ComfyUI from GitHub…"
   git clone https://github.com/comfyanonymous/ComfyUI "$COMFY_DIR"

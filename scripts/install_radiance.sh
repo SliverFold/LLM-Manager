@@ -37,10 +37,23 @@ if [[ "${1:-}" == "--download" ]]; then
         echo "Model ${FILE} already present — skipping download."
     else
         echo "Downloading ${REPO}/${FILE} -> ${MODELS_DIR} ..."
-        # The ~/.local/bin/hf CLI has a broken shebang; call huggingface_hub
-        # through the system python (HF token in ~/.huggingface/token).
-        env -u VIRTUAL_ENV /usr/bin/python3.14 -m huggingface_hub.cli.hf download \
-            "$REPO" "$FILE" --local-dir "$MODELS_DIR"
+        # The ~/.local/bin/hf CLI may have a broken shebang; call
+        # huggingface_hub through any python that actually has it (HF token
+        # in ~/.huggingface/token). Probe instead of hard-coding an
+        # interpreter path.
+        HFPY=""
+        for cand in hf python3 python3.14 python3.13 python3.12; do
+          CB="$(command -v "$cand" || true)"
+          [ -n "$CB" ] || continue
+          if [ "$cand" = hf ] || env -u VIRTUAL_ENV "$CB" -c 'import huggingface_hub.cli.hf' >/dev/null 2>&1; then
+            HFPY="$CB"; break
+          fi
+        done
+        [ -n "$HFPY" ] || { echo "ERROR: no python with huggingface_hub found — install it (pip install huggingface_hub) first."; exit 1; }
+        case "$HFPY" in
+          */hf) env -u VIRTUAL_ENV "$HFPY" download "$REPO" "$FILE" --local-dir "$MODELS_DIR" ;;
+          *)    env -u VIRTUAL_ENV "$HFPY" -m huggingface_hub.cli.hf download "$REPO" "$FILE" --local-dir "$MODELS_DIR" ;;
+        esac
     fi
 fi
 

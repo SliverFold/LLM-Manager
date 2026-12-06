@@ -48,28 +48,36 @@ source "$(dirname "${BASH_SOURCE[0]}")/media_vendor.sh"
 VENDOR="$(detect_gpu_vendor)"
 case "$VENDOR" in nvidia) WANT=cuda ;; cpu) WANT=cpu ;; *) WANT=vulkan ;; esac
 if ! ls "$DIR"/fugue-helper* >/dev/null 2>&1; then
-  HELPER_URL="$(curl -fsSL 'https://api.github.com/repos/bmaltais/fugue/releases?per_page=3' \
-    | python3 -c "
-import json,sys,re
-want=re.compile(r'helper.*(${WANT})', re.I)
-for rel in json.load(sys.stdin):
-    for a in rel.get('assets', []):
-        if want.search(a['name']) and a['name'].endswith(('.tar.gz', '.tar.zst', '.AppImage')):
-            print(a['browser_download_url']); sys.exit()
-" 2>/dev/null || true)"
+  # No api.github.com here — it rate-limits residential IPs with empty/429
+  # bodies that used to crash this lookup. Scrape the release tag from the
+  # HTML releases page (covers pre-releases, which /releases/latest skips),
+  # then read that release's asset list.
+  TAG="$(curl -fsSL 'https://github.com/bmaltais/fugue/releases' 2>/dev/null \
+        | grep -oE '/bmaltais/fugue/releases/tag/[^"?]+' | head -1 | sed 's#.*/tag/##' || true)"
+  [ -n "$TAG" ] || TAG="$(latest_gh_tag bmaltais/fugue)"
+  case "$TAG" in */*|'') TAG="" ;; esac   # landed on /releases → no tagged release
+  HELPER_URL=""
+  if [ -n "$TAG" ]; then
+    HELPER_URL="$(curl -fsSL "https://github.com/bmaltais/fugue/releases/expanded_assets/$TAG" 2>/dev/null \
+      | grep -oE 'https://github\.com/[^"]*helper[^"]*\.(tar\.gz|tar\.zst|AppImage)' \
+      | grep -i -- "$WANT" | head -1 || true)"
+  fi
   if [ -n "$HELPER_URL" ]; then
     log "Fetching $VENDOR generation helper: $HELPER_URL"
     curl -fsSL -o "$DIR/.helper.tar" "$HELPER_URL" && {
       case "$HELPER_URL" in
         *.tar.zst) tar --zstd -xf "$DIR/.helper.tar" -C "$DIR" ;;
         *.tar.gz)  tar -xzf "$DIR/.helper.tar" -C "$DIR" ;;
-        *)         cp "$DIR/.helper.tar" "$DIR/fugue-helper$(dirname "$HELPER_URL" | xargs basename | sed 's/.*\.\([a-z]*\)$/\.\1/')" ;;
+        *)         HB="$(basename "$HELPER_URL")"
+                   cp "$DIR/.helper.tar" "$DIR/fugue-helper.${HB##*.}" ;;
       esac
       chmod +x "$DIR"/fugue-helper* 2>/dev/null || true
     } || log "WARNING: helper download failed — Fugue will run without GPU generation"
-  else
-    log "NOTE: no $WANT helper asset in recent Fugue releases — the AppImage may"
+  elif [ -n "$TAG" ]; then
+    log "NOTE: no $WANT helper asset in $TAG — the AppImage may"
     log "still generate on CPU, or see the project's docs/helper.md."
+  else
+    log "NOTE: could not resolve a tagged Fugue release (only pre-releases? network?) — skipping the helper lookup."
   fi
 fi
 log "Done — desktop app; launch it from the media card (no web UI port)."

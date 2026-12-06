@@ -38,11 +38,9 @@ case "$VENDOR" in
     exit 1
     ;;
   amd)
-    ROCM_VER="$(torch_rocm_ver)"
     log "AMD GPU detected — installing ROCm torch first, then the rest of the"
     log "requirements without letting pip re-pull CUDA torch builds."
-    "$DIR/.venv/bin/pip" install torch torchvision torchaudio \
-      --index-url "https://download.pytorch.org/whl/rocm${ROCM_VER}"
+    rocm_torch_install "$DIR/.venv/bin/python"
     grep -viE '^(torch|torchvision|torchaudio|triton)([=<> ]|$)' "$DIR/requirements.txt" > "$DIR/.reqs-nontorch.txt"
     "$DIR/.venv/bin/pip" install -r "$DIR/.reqs-nontorch.txt"
     ;;

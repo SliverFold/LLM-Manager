@@ -18,7 +18,7 @@ family() {
     # Pulling the wrong family starts the container and then fails Strata's own
     # engine check, so the family is decided before the pull.
     if command -v rocm-smi >/dev/null 2>&1 || [ -e /dev/kfd ]; then
-        gfx="$( (rocminfo 2>/dev/null || /opt/rocm/bin/rocminfo 2>/dev/null) \
+        gfx="$( (rocminfo 2>/dev/null || /opt/rocm/bin/rocminfo 2>/dev/null || true) \
                 | sed -n 's/.*gfx\([0-9a-f]\{3,4\}\).*/\1/p' | head -1)"
         case "$gfx" in
             120*) echo rocm-gfx120x ;;

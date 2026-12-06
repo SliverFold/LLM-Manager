@@ -28,32 +28,26 @@ if [ -z "$UV" ]; then
 fi
 
 source "$(dirname "${BASH_SOURCE[0]}")/media_vendor.sh"
-EXTRA=()
 VENDOR="$(detect_gpu_vendor)"
-if [ "$VENDOR" = amd ]; then
-  ROCM_VER="$(torch_rocm_ver)"
-  log "AMD GPU detected — overriding torch with ROCm $ROCM_VER wheels (best effort)."
-  cat > "$DIR/.gpu-overrides.txt" <<EOF
-torch==2.8.0+rocm${ROCM_VER}
-torchaudio==2.8.0+rocm${ROCM_VER}
-torchvision==0.23.0+rocm${ROCM_VER}
-EOF
-  EXTRA=(--override "$DIR/.gpu-overrides.txt"
-         --extra-index-url "https://download.pytorch.org/whl/rocm${ROCM_VER}")
-elif [ "$VENDOR" = intel ]; then
-  log "Intel GPU detected — overriding torch with XPU wheels (Arc; upstream tests"
-  log "XPU on Arc iGPUs, discrete Arc expected but untested upstream)."
-  cat > "$DIR/.gpu-overrides.txt" <<EOF
-torch==2.8.0+xpu
-torchaudio==2.8.0+xpu
-torchvision==0.23.0+xpu
-EOF
-  EXTRA=(--override "$DIR/.gpu-overrides.txt"
-         --extra-index-url "https://download.pytorch.org/whl/xpu")
-fi
 
 log "uv sync (several GB of wheels)…"
-(cd "$DIR" && "$UV" sync "${EXTRA[@]+"${EXTRA[@]}"}")
+(cd "$DIR" && "$UV" sync)
+
+# pyproject pins CUDA torch on linux. uv sync has NO --override flag (that
+# belongs to uv pip compile), and the old .gpu-overrides.txt was never read —
+# so the resolved CUDA trio is replaced after the fact instead.
+if [ "$VENDOR" = amd ]; then
+  log "AMD GPU detected — replacing torch with ROCm $(torch_rocm_ver) wheels (best effort)."
+  rocm_torch_install "$DIR/.venv/bin/python" || \
+    log "WARNING: ROCm torch replace failed — ACE-Step may fall back to CPU."
+elif [ "$VENDOR" = intel ]; then
+  log "Intel GPU detected — replacing torch with XPU wheels (Arc; upstream tests"
+  log "XPU on Arc iGPUs, discrete Arc expected but untested upstream)."
+  "$UV" pip install -p "$DIR/.venv" \
+    torch==2.8.0+xpu torchaudio==2.8.0+xpu torchvision==0.23.0+xpu \
+    --index-url https://download.pytorch.org/whl/xpu || \
+    log "WARNING: XPU torch replace failed — ACE-Step may fall back to CPU."
+fi
 
 log "Verifying…"
 [ -x "$DIR/.venv/bin/acestep" ] || { log "ERROR: .venv/bin/acestep missing after uv sync"; exit 1; }

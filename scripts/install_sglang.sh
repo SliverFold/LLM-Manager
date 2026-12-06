@@ -27,11 +27,10 @@ VENDOR="$(detect_gpu_vendor)"
 EXTRA=()
 case "$VENDOR" in
   amd)
-    log "AMD GPU detected — installing ROCm torch first (needs ROCm 7.14+ for Radeon)."
-    ROCM_VER="$(torch_rocm_ver)"
-    "$UV" pip install -p "$DIR/.venv" torch torchvision torchaudio \
-      --index-url "https://download.pytorch.org/whl/rocm${ROCM_VER}"
-    EXTRA=(--torch-backend=rocm)
+    log "AMD GPU detected — installing the ROCm torch build for this machine."
+    rocm_torch_install "$DIR/.venv/bin/python" || \
+      log "WARNING: ROCm torch install failed — SGLang will fall back to CPU."
+    EXTRA=()
     ;;
   nvidia)
     log "NVIDIA GPU detected — CUDA wheels from PyPI."
@@ -51,6 +50,13 @@ esac
 log "Installing sglang[all] (large: pulls torch + flash-attn bits)…"
 "$UV" pip install -p "$DIR/.venv" "${EXTRA[@]}" "sglang[all]" || \
   log "WARNING: sglang[all] install failed — on AMD the ROCm build may need the official docker image instead (see docs.sglang.io)."
+
+# The warning above lets a broken install pass as 'updated'. Verify the
+# package is actually importable before calling it done.
+"$DIR/.venv/bin/python" -c "import sglang" >/dev/null 2>&1 || {
+  log "ERROR: sglang is not importable in $DIR/.venv — the install did not succeed. On AMD, the supported path is the official docker image (docs.sglang.io) rather than local wheels."
+  exit 1
+}
 
 mkdir -p "$DIR/models"
 log "SGLang ready at $DIR — models go in $DIR/models, server: sglang serve --model-path <dir>."

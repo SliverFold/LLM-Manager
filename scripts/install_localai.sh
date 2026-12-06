@@ -19,7 +19,7 @@ log "Latest release: $TAG"
 
 if [ -x "$DIR/local-ai" ]; then
   CUR="$("$DIR/local-ai" --version 2>/dev/null | grep -oE 'v?[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)"
-  if [ "v${CUR#v}" = "$TAG" ]; then
+  if [ -n "$CUR" ] && [ "${CUR#v}" = "${TAG#v}" ]; then
     log "Already at $TAG — nothing to do."
     exit 0
   fi

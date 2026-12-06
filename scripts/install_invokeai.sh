@@ -34,8 +34,11 @@ BACKEND=()
 VENDOR="$(detect_gpu_vendor)"
 case "$VENDOR" in
   amd)
-    log "AMD GPU detected — using ROCm torch (uv --torch-backend=rocm)."
-    BACKEND=(--torch-backend=rocm)
+    log "AMD GPU detected — installing the ROCm torch build first. uv's"
+    log "--torch-backend enum has no value for modern ROCm, so the trio is"
+    log "pre-seeded into the venv and invokeai's install finds it satisfied."
+    rocm_torch_install "$DIR/.venv/bin/python"
+    BACKEND=()
     ;;
   nvidia)
     log "NVIDIA GPU detected — uv picks the CUDA torch build (auto)."
