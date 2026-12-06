@@ -25,8 +25,8 @@ if ! echo "$CAPS" | grep -Eq '^12\.'; then
 fi
 
 log "Resolving latest basalt release…"
-TAG="$(curl -fsL https://api.github.com/repos/jesdga95/basalt/releases/latest |
-      python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])')"
+TAG="$(latest_gh_tag jesdga95/basalt)"
+[ -n "$TAG" ] || { log "ERROR: cannot resolve latest basalt release"; exit 1; }
 log "Latest: $TAG"
 
 TMP="$(mktemp -d)"

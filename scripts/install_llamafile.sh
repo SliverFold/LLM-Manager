@@ -15,8 +15,9 @@ DIR="$(eval echo "$DIR")"
 mkdir -p "$DIR"
 
 log "Resolving latest llamafile release…"
-TAG="$(curl -fsL https://api.github.com/repos/mozilla-ai/llamafile/releases/latest |
-      python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])')"
+source "$(dirname "${BASH_SOURCE[0]}")/media_vendor.sh"
+TAG="$(latest_gh_tag mozilla-ai/llamafile)"
+[ -n "$TAG" ] || { log "ERROR: cannot resolve latest llamafile release"; exit 1; }
 log "Latest: $TAG"
 
 log "Downloading llamafile-$TAG…"

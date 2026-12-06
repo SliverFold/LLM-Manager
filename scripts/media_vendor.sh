@@ -19,6 +19,16 @@ detect_gpu_vendor() {
   echo cpu
 }
 
+# Latest release tag for owner/repo WITHOUT api.github.com — the API is
+# aggressively rate-limited from residential IPs and returns empty/429 bodies
+# that crashed every json.load() consumer. The HTML /releases/latest redirect
+# needs no auth and has no such limit; it 302s to /releases/tag/<TAG>.
+latest_gh_tag() {
+  curl -sI --max-time 25 "https://github.com/$1/releases/latest" 2>/dev/null \
+    | tr -d '\r' | awk 'tolower($1)=="location:"{last=$2} END{print last}' \
+    | sed -E 's#.*/tag/##' || true
+}
+
 # ROCm series (major.minor) for the PyTorch wheel index, clamped to the
 # indexes PyTorch actually publishes. /opt/rocm may be unversioned (e.g.
 # ROCm 10.2 via distro packages), so read .info/version too.

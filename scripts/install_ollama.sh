@@ -41,40 +41,53 @@ log "=== Ollama installer (target: $DIR) ==="
 command -v curl >/dev/null 2>&1 || { log "ERROR: curl not found"; exit 1; }
 command -v tar  >/dev/null 2>&1 || { log "ERROR: tar not found"; exit 1; }
 
-URL="https://ollama.com/download/ollama-linux-amd64.tgz"
-TARBALL="$(mktemp -d)/ollama-linux-amd64.tgz"
-trap 'rm -rf "$(dirname "$TARBALL")"' EXIT
+# As of v0.40.x ollama publishes Linux assets as .tar.zst and splits the ROCm
+# libraries into their own tarball. ollama.com's legacy
+# /download/ollama-linux-amd64.tgz redirect still points at the long-deleted
+# .tgz and 404s on GitHub — even the vendor URL is broken, so resolve the tag
+# from GitHub's /releases/latest redirect (plain 302, no API/auth, not
+# rate-limited) and fetch the real assets.
+BASE_REPO="https://github.com/ollama/ollama"
+TAG="$(curl -sI --max-time 25 "$BASE_REPO/releases/latest" 2>/dev/null | tr -d '\r' | awk 'tolower($1)=="location:"{last=$2} END{print last}' | sed -E 's#.*/tag/##' || true)"
 
-# --- update gate: skip the ~1 GB download when we're already on the latest ---
-# ollama.com 307s to the real asset; following the redirect chain gives the
-# release tag. Compare against any installed ollama (target dir first, then
-# PATH) and do nothing when they match.
+command -v zstd >/dev/null 2>&1 || { log "ERROR: zstd not found — needed to unpack ollama's .tar.zst assets"; exit 1; }
+
+# --- update gate: skip the download when we're already on the latest ---
 EXISTING=""
 for cand in "$DIR/bin/ollama" "$HOME/.local/bin/ollama" "$(command -v ollama || true)"; do
   [ -n "$cand" ] && [ -x "$cand" ] && { EXISTING="$cand"; break; }
 done
 if [ -n "$EXISTING" ]; then
   CURV="$("$EXISTING" -v 2>&1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+[0-9a-zA-Z.-]*' | head -1 || true)"
-  # '|| true' is load-bearing: with pipefail a transient curl failure (proxy
-  # 404s, TLS blips) here used to abort the whole script silently before any
-  # log line — an empty LATEST_TAG just falls through to the normal download.
-  LATEST_TAG="$(curl -fsIL --max-time 25 "$URL" 2>/dev/null | tr -d '\r' | awk 'tolower($1)=="location:"{last=$2} END{print last}' | sed -E 's#.*/releases/download/([^/]+)/.*#\1#' || true)"
-  if [ -n "$CURV" ] && [ -n "$LATEST_TAG" ] && [ "v$CURV" = "$LATEST_TAG" ]; then
-    log "ollama $CURV already the latest release ($LATEST_TAG) — nothing to install"
+  if [ -n "$CURV" ] && [ -n "$TAG" ] && [ "v$CURV" = "$TAG" ]; then
+    log "ollama $CURV already the latest release ($TAG) — nothing to install"
     mkdir -p "$DIR"
     echo "ollama version is $CURV" > "$DIR/.version"
     [ -e "$HOME/.local/bin/ollama" ] || ln -sf "$EXISTING" "$HOME/.local/bin/ollama"
     exit 0
   fi
-  log "ollama $CURV installed, latest $LATEST_TAG — updating"
+  [ -n "$TAG" ] && log "ollama $CURV installed, latest $TAG — updating"
 fi
+[ -n "$TAG" ] || { log "ERROR: cannot resolve latest ollama release tag"; exit 1; }
 
-log "downloading $URL (latest release, ~1 GB with the ROCm+CUDA libs)"
-curl -fSL --retry 3 -o "$TARBALL" "$URL"
+TMPD="$(mktemp -d)"
+trap 'rm -rf "$TMPD"' EXIT
 
-log "extracting into $DIR"
+log "downloading ollama $TAG (ollama-linux-amd64.tar.zst)"
+curl -fSL --retry 3 -o "$TMPD/base.tar.zst" \
+  "$BASE_REPO/releases/download/$TAG/ollama-linux-amd64.tar.zst"
 mkdir -p "$DIR"
-tar -xzf "$TARBALL" -C "$DIR"
+tar --zstd -xf "$TMPD/base.tar.zst" -C "$DIR"
+
+# ROCm runtime libs (this host is AMD) — best effort: note, don't fail, if the
+# asset is missing for this tag; CPU inference still works without them.
+if curl -fSL --retry 3 -o "$TMPD/rocm.tar.zst" \
+     "$BASE_REPO/releases/download/$TAG/ollama-linux-amd64-rocm.tar.zst"; then
+  tar --zstd -xf "$TMPD/rocm.tar.zst" -C "$DIR"
+  log "ROCm libs unpacked"
+else
+  log "NOTE: ROCm asset unavailable for $TAG — GPU inference libs may be missing"
+fi
 
 # The official layout is bin/ + lib/ at the tgz top level; be defensive about
 # a wrapper directory by locating the binary.

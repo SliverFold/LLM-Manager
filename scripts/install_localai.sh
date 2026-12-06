@@ -12,7 +12,9 @@ DIR="$(eval echo "$DIR")"
 mkdir -p "$DIR"
 
 log "Resolving the latest LocalAI release…"
-TAG="$(curl -fsSL https://api.github.com/repos/mudler/LocalAI/releases/latest | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])')"
+source "$(dirname "${BASH_SOURCE[0]}")/media_vendor.sh"
+TAG="$(latest_gh_tag mudler/LocalAI)"
+[ -n "$TAG" ] || { log "ERROR: cannot resolve latest LocalAI release"; exit 1; }
 log "Latest release: $TAG"
 
 if [ -x "$DIR/local-ai" ]; then

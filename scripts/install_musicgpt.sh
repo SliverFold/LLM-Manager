@@ -11,7 +11,9 @@ DIR="$(eval echo "$DIR")"
 mkdir -p "$DIR"
 
 log "Resolving the latest MusicGPT release…"
-TAG="$(curl -fsSL https://api.github.com/repos/gabotechs/MusicGPT/releases/latest | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])')"
+source "$(dirname "${BASH_SOURCE[0]}")/media_vendor.sh"
+TAG="$(latest_gh_tag gabotechs/MusicGPT)"
+[ -n "$TAG" ] || { log "ERROR: cannot resolve latest MusicGPT release"; exit 1; }
 log "Latest release: $TAG"
 
 if [ -x "$DIR/musicgpt" ]; then
