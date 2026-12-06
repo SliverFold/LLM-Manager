@@ -33,8 +33,11 @@ if ! bash "$DIR/.install.sh" --appimage --no-desktop --dir "$DIR"; then
 fi
 
 log "Verifying…"
-ls "$DIR"/fugue "$DIR"/Fugue*.AppImage >/dev/null 2>&1 || {
-  log "ERROR: no Fugue AppImage landed in $DIR"; exit 1; }
+# Upstream's installer names the AppImage 'fugue' (older builds used
+# Fugue-*.AppImage) — require EITHER, not both: 'ls a b*' exits non-zero when
+# one glob misses, which falsely failed the job after a perfect install.
+if ! { [ -x "$DIR/fugue" ] || ls "$DIR"/Fugue*.AppImage >/dev/null 2>&1; }; then
+  log "ERROR: no Fugue AppImage landed in $DIR"; exit 1; fi
 chmod +x "$DIR"/fugue "$DIR"/Fugue*.AppImage 2>/dev/null || true
 
 # The AppImage itself carries no generation helper (CUDA for NVIDIA, Vulkan

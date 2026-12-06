@@ -55,7 +55,10 @@ for cand in "$DIR/bin/ollama" "$HOME/.local/bin/ollama" "$(command -v ollama || 
 done
 if [ -n "$EXISTING" ]; then
   CURV="$("$EXISTING" -v 2>&1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+[0-9a-zA-Z.-]*' | head -1 || true)"
-  LATEST_TAG="$(curl -fsIL --max-time 25 "$URL" 2>/dev/null | tr -d '\r' | awk 'tolower($1)=="location:"{last=$2} END{print last}' | sed -E 's#.*/releases/download/([^/]+)/.*#\1#')"
+  # '|| true' is load-bearing: with pipefail a transient curl failure (proxy
+  # 404s, TLS blips) here used to abort the whole script silently before any
+  # log line — an empty LATEST_TAG just falls through to the normal download.
+  LATEST_TAG="$(curl -fsIL --max-time 25 "$URL" 2>/dev/null | tr -d '\r' | awk 'tolower($1)=="location:"{last=$2} END{print last}' | sed -E 's#.*/releases/download/([^/]+)/.*#\1#' || true)"
   if [ -n "$CURV" ] && [ -n "$LATEST_TAG" ] && [ "v$CURV" = "$LATEST_TAG" ]; then
     log "ollama $CURV already the latest release ($LATEST_TAG) — nothing to install"
     mkdir -p "$DIR"
