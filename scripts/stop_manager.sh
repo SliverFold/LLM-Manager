@@ -1,6 +1,6 @@
 #!/bin/bash
 
-PID_FILE="/root/logs/model_manager.pid"
+PID_FILE="${HOME}/logs/manager.pid"
 
 if [ -f "$PID_FILE" ]; then
     PID=$(cat "$PID_FILE")
@@ -20,13 +20,13 @@ if [ -f "$PID_FILE" ]; then
     fi
 else
     # Try to find it by process name
-    if pgrep -f "python3 app.py" > /dev/null; then
+    if pgrep -f "LLM-Manager/app.py" > /dev/null; then
         echo "Stopping the manager..."
-        pkill -f "python3 app.py"
+        pkill -f "LLM-Manager/app.py"
         sleep 2
-        if pgrep -f "python3 app.py" > /dev/null; then
+        if pgrep -f "LLM-Manager/app.py" > /dev/null; then
             echo "Force killing..."
-            pkill -9 -f "python3 app.py"
+            pkill -9 -f "LLM-Manager/app.py"
         fi
         echo "Service stopped"
     else
