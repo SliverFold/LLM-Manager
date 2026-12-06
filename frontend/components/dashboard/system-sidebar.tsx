@@ -11,6 +11,7 @@ import { Activity, Server, ExternalLink, RefreshCw, MessageSquare, Lightbulb, Ar
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useLang } from '@/lib/i18n';
 import { GettingStartedContent } from './getting-started-card';
+import { pollMs } from '@/hooks/use-dashboard-data';
 
 interface SystemSidebarProps {
   // Left-sidebar collapse: the whole aside slides off-screen; the toggle
@@ -76,9 +77,9 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
       } catch {}
     };
     poll();
-    const id = setInterval(poll, 5000);
+    const id = setInterval(poll, pollMs(pollSeconds, 2.5));
     return () => { cancelled = true; clearInterval(id); };
-  }, []);
+  }, [pollSeconds]);
   const mediaRows: { key: string; label: string; url: string; port: number | null; running: boolean; ui: boolean; llm?: boolean }[] = (() => {
     if (!mediaStatus) return [];
     const rows: { key: string; label: string; url: string; port: number | null; running: boolean; ui: boolean; llm?: boolean }[] = [];

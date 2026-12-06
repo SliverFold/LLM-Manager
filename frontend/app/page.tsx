@@ -391,6 +391,7 @@ export default function DashboardPage() {
                         services={services}
                         onServiceChange={setSelectedKey}
                         collapsedMinH={svcCollapsedMinH}
+                        pollSeconds={pollSeconds}
                       />
                     ) : null}
                     {/* ComfyUI/media-gen card now lives INSIDE InstallerSection's
@@ -400,6 +401,7 @@ export default function DashboardPage() {
                       orderLeft={cardOrder.left}
                       onMoveUpCard={(id) => moveUpCard('left', id)}
                       onViewComfyuiLogs={handleViewComfyuiLogs}
+                      pollSeconds={pollSeconds}
                     />
                   </div>
                   <div ref={rightColRef} className="flex flex-col gap-3">
@@ -417,16 +419,17 @@ export default function DashboardPage() {
                       return cardOrder.right.map((id) => {
                         const hasSvc = !!services && !!selectedService;
                         let node: React.ReactNode = null;
-                        if (id === 'totals' && hasSvc) node = <TotalsCard />;
+                        if (id === 'totals' && hasSvc) node = <TotalsCard pollSeconds={pollSeconds} />;
                         else if (id === 'throughput' && hasSvc) node = (
                           <ThroughputChart
                             serviceKey={effectiveKey}
                             isRunning={selectedService!.status === 'running'}
                             collapsedMinH={svcCollapsedMinH}
+                            pollSeconds={pollSeconds}
                           />
                         );
                         else if (id === 'benchmark' && hasSvc) node = (
-                          <BenchmarkScoresCard activeServiceKey={effectiveKey} />
+                          <BenchmarkScoresCard activeServiceKey={effectiveKey} pollSeconds={pollSeconds} />
                         );
                         else if (id === 'livebench') node = <LiveBenchCard />;
                         if (!node) return null;
@@ -452,6 +455,7 @@ export default function DashboardPage() {
         serviceName={logsState.serviceName}
         isOpen={logsState.isOpen}
         onClose={handleCloseLogs}
+        pollSeconds={pollSeconds}
       />
 
       <AddServiceDialog

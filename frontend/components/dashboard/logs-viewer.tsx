@@ -5,15 +5,17 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
+import { pollMs } from '@/hooks/use-dashboard-data';
 
 interface LogsViewerProps {
   logUrl: string | null;
   serviceName: string;
   isOpen: boolean;
   onClose: () => void;
+  pollSeconds?: number;
 }
 
-export function LogsViewer({ logUrl, serviceName, isOpen, onClose }: LogsViewerProps) {
+export function LogsViewer({ logUrl, serviceName, isOpen, onClose, pollSeconds }: LogsViewerProps) {
   const { t } = useLang();
   const [logs, setLogs] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -37,16 +39,17 @@ export function LogsViewer({ logUrl, serviceName, isOpen, onClose }: LogsViewerP
       });
   }, [logUrl, t]);
 
-  // Open: fetch immediately, then poll every 3 s while the dialog is open so
+  // Open: fetch immediately, then poll (scaled off the refresh dial: 1.5x,
+  // so the default dial shows it at its old 3 s) while the dialog is open —
   // a running service (vLLM, ComfyUI, …) streams new log lines live.
   useEffect(() => {
     if (!isOpen || !logUrl) return;
     stickRef.current = true;
     setIsLoading(true);
     fetchLogs().finally(() => setIsLoading(false));
-    const iv = setInterval(fetchLogs, 3000);
+    const iv = setInterval(fetchLogs, pollMs(pollSeconds, 1.5));
     return () => clearInterval(iv);
-  }, [isOpen, logUrl, fetchLogs]);
+  }, [isOpen, logUrl, fetchLogs, pollSeconds]);
 
   // Auto-pin to the bottom while the tail grows — skipped when the user has
   // scrolled up (stickRef cleared in onScroll below).

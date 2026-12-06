@@ -9,6 +9,7 @@ import type { ServiceMetrics } from '@/lib/types';
 import { useLang } from '@/lib/i18n';
 import { CURRENCIES, currencySymbol, parseDecimal } from '@/lib/currency';
 import { useCurrency } from '@/lib/use-currency';
+import { pollMs } from '@/hooks/use-dashboard-data';
 
 interface DataPoint {
   liveRate: number;
@@ -57,6 +58,8 @@ interface ThroughputChartProps {
   // Collapsed height of the right column's other cards (measured in page):
   // keeps this card from sitting shorter than its neighbours when folded.
   collapsedMinH?: number;
+  /** Dashboard refresh dial (seconds) — scales the metrics + power polls. */
+  pollSeconds?: number;
 }
 
 const MAX_POINTS = 60; // ~2 minutes at 2s polling
@@ -70,9 +73,10 @@ const MAX_POINTS = 60; // ~2 minutes at 2s polling
 // backend shapes into the same payload.
 const VLLM_COMPATIBLE = new Set(['vllm', 'lmstudio', 'paiton', 'radiance', 'llama_cpp', 'strata']);
 
-export function ThroughputChart({ serviceKey, isRunning, collapsedMinH = 0 }: ThroughputChartProps) {
+export function ThroughputChart({ serviceKey, isRunning, collapsedMinH = 0, pollSeconds }: ThroughputChartProps) {
   const { t } = useLang();
   const { currency, setCurrency } = useCurrency();
+  const refreshMs = pollMs(pollSeconds);
   const [history, setHistory] = useState<DataPoint[]>([]);
   const [current, setCurrent] = useState<CurrentMetrics>({});
   const [metrics, setMetrics] = useState<ServiceMetrics | null>(null);
@@ -197,12 +201,12 @@ export function ThroughputChart({ serviceKey, isRunning, collapsedMinH = 0 }: Th
       }
     };
     poll();
-    const id = setInterval(poll, 2000);
+    const id = setInterval(poll, refreshMs);
     return () => {
       cancelled = true;
       clearInterval(id);
     };
-  }, [isRunning, serviceKey]);
+  }, [isRunning, serviceKey, refreshMs]);
 
   // Reset the chart when the service key changes
   useEffect(() => {
@@ -225,7 +229,7 @@ export function ThroughputChart({ serviceKey, isRunning, collapsedMinH = 0 }: Th
       }
     };
     poll();
-    const id = setInterval(poll, 2000);
+    const id = setInterval(poll, refreshMs);
     // Background tabs throttle setInterval to ~1/min, so a dashboard sitting
     // in another tab shows stale (usually idle-low) wattage until you look at
     // it. Poll again the moment the tab becomes visible so the numbers are
@@ -239,7 +243,7 @@ export function ThroughputChart({ serviceKey, isRunning, collapsedMinH = 0 }: Th
       clearInterval(id);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [serviceKey]);
+  }, [serviceKey, refreshMs]);
 
   // The $/kWh rate's durable home is the backend (dashboard settings);
   // localStorage can be wiped between launches by some browsers.

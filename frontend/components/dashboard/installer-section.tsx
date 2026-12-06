@@ -13,6 +13,7 @@ import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { toast } from 'sonner';
 import { getApiUrl } from '@/lib/api-config';
+import { pollMs } from '@/hooks/use-dashboard-data';
 import { useLang } from '@/lib/i18n';
 import { Cpu, Bot, Download, RefreshCw, ExternalLink, CheckCircle2, AlertCircle, Trash2, XCircle, Image as ImageIcon, Sparkles, Brain, ChevronDown, Search, Zap, Gauge, Terminal, Boxes, FileText, Copy, Palette, Link2 } from 'lucide-react';
 
@@ -629,11 +630,12 @@ const MEDIA_SLUGS = ['invokeai', 'wangp', 'fugue', 'localai', 'acestep', 'diffrh
 const FRONTEND_KEYS = new Set(['hermes', 'openviking', 'vcc', 'guidellm', 'intel', 'opencode', 'openclaw', 'openhands']);
 const SYSTEM_KEYS = new Set(['hermesProfiles', 'modelmap', 'qwen', 'codex', 'aider']);
 
-export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMoveUpCard = () => {}, onViewComfyuiLogs = () => {} }: {
+export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMoveUpCard = () => {}, onViewComfyuiLogs = () => {}, pollSeconds }: {
   activeServiceKey?: string;
   orderLeft?: string[];
   onMoveUpCard?: (id: string) => void;
   onViewComfyuiLogs?: (engine: string, slug?: string) => void;
+  pollSeconds?: number;
 }) {
   const { t } = useLang();
   const [status, setStatus] = useState<InstallerStatus | null>(null);
@@ -948,12 +950,12 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
       }
     };
     poll();
-    const id = setInterval(poll, 5000);
+    const id = setInterval(poll, pollMs(pollSeconds, 2.5));
     return () => {
       active = false;
       clearInterval(id);
     };
-  }, [venv, comfyDir, qwenVenv, vccProfile, ovProfile]);
+  }, [venv, comfyDir, qwenVenv, vccProfile, ovProfile, pollSeconds]);
 
   // Preselect the hermes default profile for VCC + OpenViking on first load
   // (never overrides a profile the user picked).
@@ -1705,9 +1707,9 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   }, []);
   useEffect(() => {
     refreshMedia();
-    const iv = setInterval(refreshMedia, 15_000);
+    const iv = setInterval(refreshMedia, pollMs(pollSeconds, 7.5));
     return () => { clearInterval(iv); };
-  }, [refreshMedia]);
+  }, [refreshMedia, pollSeconds]);
   useEffect(() => {
     for (const s of MEDIA_SLUGS) if (openCards.has(s) && !mediaModels[s]) refreshMediaModels(s);
   }, [openCards, mediaModels, refreshMediaModels]);
@@ -4436,7 +4438,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
         </div>
   );
   const leftCard = (id: string) =>
-    id === 'comfy' ? <ComfyUIStats onViewLogs={onViewComfyuiLogs} />
+    id === 'comfy' ? <ComfyUIStats onViewLogs={onViewComfyuiLogs} pollSeconds={pollSeconds} />
     : id === 'backend' ? backendPickerCard
     : id === 'frontend' ? frontendPickerCard
     : id === 'system' ? systemPickerCard

@@ -33,6 +33,13 @@ const fetcher = async (url: string) => {
 // (page.tsx), so a single slow endpoint will never flash it.
 const POLL_OPTS = { dedupingInterval: 500 };
 
+// The dashboard-wide refresh dial (sidebar 1/2/3 buttons). Everything that
+// polls on a timer should scale off this so "3s" genuinely means "3x lazier
+// board", not just a slower clock. Default matches the dial's default (2s).
+export const DEFAULT_POLL_SECONDS = 2;
+export const pollMs = (pollSeconds: number | undefined, mult = 1) =>
+  ((pollSeconds && [1, 2, 3].includes(pollSeconds) ? pollSeconds : DEFAULT_POLL_SECONDS) * mult) * 1000;
+
 export function useServices(refreshInterval = 2000) {
   return useSWR<ServicesMap>(getApiUrl('/api/services'), fetcher, {
     refreshInterval,

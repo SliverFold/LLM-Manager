@@ -16,6 +16,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useLang } from '@/lib/i18n';
 import { currencySymbol } from '@/lib/currency';
 import { useCurrency } from '@/lib/use-currency';
+import { pollMs } from '@/hooks/use-dashboard-data';
 
 interface TotalsData {
   success?: boolean;
@@ -71,7 +72,7 @@ function fmtTokens(n: number): string {
 // them), plus energy and total cost (cost uses the same $/kWh setting as the
 // power section of the throughput card). The backend accumulates deltas via
 // its 5 s background poller — see /api/totals in app.py.
-export function TotalsCard() {
+export function TotalsCard({ pollSeconds }: { pollSeconds?: number }) {
   const { t } = useLang();
   const { currency } = useCurrency();
   const [data, setData] = useState<TotalsData | null>(null);
@@ -130,9 +131,9 @@ export function TotalsCard() {
       }
     };
     poll();
-    const id = setInterval(poll, 10_000);
+    const id = setInterval(poll, pollMs(pollSeconds, 5));
     return () => { cancelled = true; clearInterval(id); };
-  }, []);
+  }, [pollSeconds]);
 
   // The $/kWh rate's durable home is the backend (dashboard settings);
   // localStorage can be wiped between launches by some browsers.

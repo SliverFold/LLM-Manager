@@ -12,7 +12,7 @@ import {
 } from '@/components/ui/dialog';
 import type { ServiceInfo, GPUInfo } from '@/lib/types';
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { useLoaders, useSystemInfo } from '@/hooks/use-dashboard-data';
+import { useLoaders, useSystemInfo, pollMs } from '@/hooks/use-dashboard-data';
 import { toast } from 'sonner';
 import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
@@ -102,6 +102,8 @@ interface ServiceDetailProps {
    *  the grid gap, applied while collapsed so both columns' first row ends
    *  at the same line. 0/undefined = natural height. */
   collapsedMinH?: number;
+  /** Dashboard refresh dial (seconds) — scales this card's own feeds. */
+  pollSeconds?: number;
 }
 
 const formatUptime = (secs: number) => {
@@ -113,11 +115,14 @@ const formatUptime = (secs: number) => {
   return `${m}m`;
 };
 
-export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewLogs, onRemoved, services, onServiceChange, collapsedMinH }: ServiceDetailProps) {
+export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewLogs, onRemoved, services, onServiceChange, collapsedMinH, pollSeconds }: ServiceDetailProps) {
   const { data: loaders } = useLoaders();
   // Measured hardware (RAM, per-card memory, CPU) — read-only, see
-  // loaders/hardware.py. Used by the Strata fit block below.
-  const { data: system } = useSystemInfo();
+  // loaders/hardware.py. Used by the Strata fit block below. Scaled off the
+  // refresh dial: an unscaled useSystemInfo() here shares the /api/system SWR
+  // key with the page and would silently pin that feed to the 2s default no
+  // matter what the dial says.
+  const { data: system } = useSystemInfo(pollMs(pollSeconds));
   const { t } = useLang();
   const [isLoading, setIsLoading] = useState(false);
   const [hermesContext, setHermesContext] = useState<number | null>(null);

@@ -18,6 +18,7 @@ import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
 import { CollapsibleCard } from './collapsible-card';
 import { HoverNote } from './hover-note';
+import { pollMs } from '@/hooks/use-dashboard-data';
 
 interface IntelScore { label: string; value: number }
 // Hardware + launch-options snapshot baked into a run when it starts (the
@@ -128,7 +129,7 @@ export type { RunCtx };
 // compares its newest run against the previous one (different perf presets,
 // CUDA/ROCm versions, ...). Bench rows are shared: the same benchmark sits on
 // the same row in both columns so scores read straight across.
-export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: string }) {
+export function BenchmarkScoresCard({ activeServiceKey, pollSeconds }: { activeServiceKey?: string; pollSeconds?: number }) {
   const { t } = useLang();
   const [data, setData] = useState<ScoresData | null>(null);
   const [metric, setMetric] = useState<string>(() => {
@@ -193,9 +194,9 @@ export function BenchmarkScoresCard({ activeServiceKey }: { activeServiceKey?: s
       }
     };
     poll();
-    const iv = setInterval(poll, 30_000);
+    const iv = setInterval(poll, pollMs(pollSeconds, 15));
     return () => { cancelled = true; clearInterval(iv); };
-  }, []);
+  }, [pollSeconds]);
 
   useEffect(() => { setHoverId(null); setPinId(null); setXStart(0); }, [metric]);
 

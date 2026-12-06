@@ -11,6 +11,7 @@ import { useLang } from '@/lib/i18n';
 import { toast } from 'sonner';
 import type { GPUInfo } from '@/lib/types';
 import { VendorChips, type VendorState } from '@/components/dashboard/installer-section';
+import { pollMs } from '@/hooks/use-dashboard-data';
 
 interface ComfyUIDevice {
   name: string;
@@ -212,7 +213,7 @@ function EngineCounters({ o, port }: { o?: { images: number; videos: number; aud
   );
 }
 
-export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug?: string) => void }) {
+export function ComfyUIStats({ onViewLogs, pollSeconds }: { onViewLogs: (engine: string, slug?: string) => void; pollSeconds?: number }) {
   const { t } = useLang();
   // One card, three engines (the header dropdown switches between them).
   // The choice rides in localStorage so it survives reloads.
@@ -278,8 +279,8 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
     };
     poll();
     pollMedia();
-    const id = setInterval(poll, 2000);
-    const mid = setInterval(pollMedia, 4000);
+    const id = setInterval(poll, pollMs(pollSeconds));
+    const mid = setInterval(pollMedia, pollMs(pollSeconds, 2));
     const ticker = setInterval(() => {
       if (latestGenRef.current == null || !baseRef.current) {
         setSmoothGenS(null);
@@ -293,7 +294,7 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
       clearInterval(mid);
       clearInterval(ticker);
     };
-  }, []);
+  }, [pollSeconds]);
 
   // Sensible defaults once the media catalog arrives: first downloaded
   // Radiance model, first Paiton launcher.
@@ -315,9 +316,9 @@ export function ComfyUIStats({ onViewLogs }: { onViewLogs: (engine: string, slug
       .then((data) => { if (!cancelled && Array.isArray(data)) setGpus(data); })
       .catch(() => {});
     load();
-    const id = setInterval(load, 15000);
+    const id = setInterval(load, pollMs(pollSeconds, 7.5));
     return () => { cancelled = true; clearInterval(id); };
-  }, [engine]);
+  }, [engine, pollSeconds]);
 
   // Default to the GPU with the most free VRAM whenever the list arrives
   // and nothing is picked yet (or the picked card disappeared).
