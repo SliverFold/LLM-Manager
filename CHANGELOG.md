@@ -27,6 +27,41 @@ Notable changes to LLM-Manager. Newest first.
   helper (scripts/media_vendor.sh) resolves via the auth-free HTML
   `/releases/latest` redirect instead (`82468b2`).
 
+### Fixed — ROCm torch selection (this machine runs ROCm 10.2.1)
+- `torch_rocm_ver()` no longer clamps modern ROCm to "7.0"; it reports the
+  real major.minor, and a new `torch_rocm_index()` routes ROCm ≥ 8 to AMD's
+  own wheel index (`stable.repo.amd.com/rocm/whl-next`), since
+  download.pytorch.org only publishes ≤ rocm7.14 builds — which lack the
+  gfx1201 kernels this GPU needs (`84e95aa`).
+- New shared `rocm_torch_install()` seeds the torch trio with the correct
+  per-GPU `torch[device-gfxNNNN]` kernels extra and uv's
+  `ignore-error-codes` config (the AMD index 403s bare listings) — the same
+  pattern install_vllm.sh already used (`84e95aa`).
+- InvokeAI: dropped `uv --torch-backend=rocm` — that value does not exist in
+  uv's enum, so every AMD install died on the flag itself (`84e95aa`).
+- ACE-Step: `uv sync` has no `--override` flag (that belongs to uv pip
+  compile) and the generated `.gpu-overrides.txt` was never read — the GPU
+  torch replace is now done post-sync and actually works (`84e95aa`).
+- SGLang: same backend-flag fix; plus an import gate so a failed
+  `sglang[all]` install no longer reports "updated" (`84e95aa`).
+- DiffRhythm: ROCm trio installed through `rocm_torch_install` instead of
+  the lagging public PyTorch index (`84e95aa`).
+
+### Fixed — media script robustness sweep
+- Fugue: helper lookup used `api.github.com` (rate-limits residential IPs
+  with empty/429 bodies); now scrapes the release tag from the HTML releases
+  page + `expanded_assets`, the corrupted AppImage filename `sed` is fixed,
+  and "no such asset" is distinguished from "can't resolve a release"
+  (`84e95aa`).
+- Strata: `set -e` killed the gfx probe when `rocminfo` was absent — added
+  `|| true` inside the subshell (`84e95aa`).
+- LocalAI: an empty `local-ai --version` output counted as "already current"
+  and skipped real updates (`84e95aa`).
+- ComfyUI: an existing dir that holds no ComfyUI is now refused instead of
+  pip-installing into an arbitrary folder (`84e95aa`).
+- Radiance: HF download probes for a python that actually has
+  `huggingface_hub` instead of hard-coding `/usr/bin/python3.14` (`84e95aa`).
+
 ### Fixed — backend job engine (installer.py)
 - Strata card check hard-failed on a GitHub API 403 even though the GHCR tag
   list (what decides the update) never needed the API; now falls back to the
