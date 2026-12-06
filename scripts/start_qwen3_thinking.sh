@@ -7,7 +7,7 @@ conda activate base
 MODEL_PATH="/root/models/Qwen3-Next-80B-A3B-Thinking-FP8"
 LOG_FILE="/root/logs/vllm_qwen3_thinking.log"
 PORT=8001
-API_KEY="2db484b2456c8427ed2641c144dd1c95e703b9345869f8964af8a9bc0395736d"
+API_KEY="${QWEN3_API_KEY:?set QWEN3_API_KEY in the environment before starting (the old hard-coded key leaked into the public repo — rotate it)}"
 
 # Check the model directory exists
 if [ ! -d "$MODEL_PATH" ]; then

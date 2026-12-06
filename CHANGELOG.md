@@ -4,6 +4,19 @@ Notable changes to LLM-Manager. Newest first.
 
 ## [2026-12-05]
 
+### Fixed — start/stop & benchmark script audit
+- `mgr_dual_start.sh`: the TP mode's `--speculative-config` JSON reached vLLM
+  wrapped in literal single quotes (string-var expansion), so the spec-decode
+  arg was malformed JSON; `SPEC_CONFIG`/`PP_ENV` are now real arrays.
+- `start_qwen3*.sh`: hard-coded vLLM api-key removed from the public repo
+  (it remains in git history — rotate it); the scripts now require
+  `QWEN3_API_KEY` in the environment.
+- `run_benchmark.sh`: a benchmark report that failed JSON-redaction stayed
+  world-readable with a live api_key (chmod was inside the failing try) and
+  the warning was swallowed by `2>/dev/null`; chmod now runs unconditionally.
+- `uninstall_strata.sh`: failed hard under `set -e` on hosts without docker
+  (bare `docker ps` in a for-list); guarded.
+
 ### Added
 - Refresh speed dial (1s / 2s / 3s) now genuinely governs every timed feed on
   the dashboard — polling cadence, GPU/system stats, charts, throughput and

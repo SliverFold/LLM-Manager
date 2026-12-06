@@ -70,7 +70,7 @@ if [ -f "$OUT" ]; then
   log "report saved: $OUT"
   # The report embeds the backend config, api_key included — redact it and
   # lock the file down before anything else reads it.
-  python3 - "$OUT" <<'PYEOF' 2>/dev/null || true
+  python3 - "$OUT" <<'PYEOF' || true
 import json, os, sys
 p = sys.argv[1]
 try:
@@ -79,10 +79,12 @@ try:
     if isinstance(be, dict) and be.get('api_key'):
         be['api_key'] = '***redacted***'
         json.dump(d, open(p, 'w'))
-    os.chmod(p, 0o600)
 except Exception as e:
     print(f"redaction skipped: {e}")
 PYEOF
+  # chmod outside the redaction try: an unparseable report must never sit
+  # world-readable with a live api_key in it.
+  chmod 600 "$OUT" 2>/dev/null || true
 else
   log "ERROR: no report file produced"
 fi

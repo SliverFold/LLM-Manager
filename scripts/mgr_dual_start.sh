@@ -46,18 +46,18 @@ if [ "$PARALLEL_MODE" = "pp" ]; then
   # does NOT implement SupportsPP; the text-only Qwen3_5ForCausalLM does). It also drops MTP
   # (the MTP draft class lacks SupportsPP, and PP + spec-decode is an upstream vLLM incompat).
   EXTRA_FLAGS="--language-model-only"
-  PP_ENV="-e VLLM_PP_LAYER_PARTITION=$PP_PARTITION"
+  PP_ENV=(-e "VLLM_PP_LAYER_PARTITION=$PP_PARTITION")
   # PP is the long-context mode: raise the context ceiling (KV is split across both ranks).
   MAX_MODEL_LEN="${PP_MAX_MODEL_LEN:-155000}"
   # No MTP in PP (the MTP draft class lacks SupportsPP).
-  SPEC_CONFIG=""
+  SPEC_CONFIG=()
 else
   PARALLEL_FLAG="--tensor-parallel-size 2"
   MODE_LABEL="tensor-parallel"
   EXTRA_FLAGS=""
-  PP_ENV=""
+  PP_ENV=()
   MAX_MODEL_LEN=32768
-  SPEC_CONFIG="--speculative-config '{\"method\":\"mtp\",\"num_speculative_tokens\":2}'"
+  SPEC_CONFIG=(--speculative-config '{"method":"mtp","num_speculative_tokens":2}')
 fi
 
 log "=== mgr_dual_start.sh invoked ==="
@@ -94,7 +94,7 @@ docker run -d --name vllm-qwen38 \
   -e NCCL_DEBUG=INFO \
   -e VLLM_NO_USAGE_STATS=1 \
   -e HF_HOME="/root/.cache/huggingface" \
-  $PP_ENV \
+  "${PP_ENV[@]}" \
   -v /home/j/.cache/huggingface:/root/.cache/huggingface:ro \
   beledarian/vllm-rocm10.1-rccl-nohostcall:2.27.7 \
   vllm serve unsloth/Qwen3.8-27B-NVFP4 \
@@ -110,7 +110,7 @@ docker run -d --name vllm-qwen38 \
     --reasoning-parser qwen3 \
     --enable-auto-tool-choice \
     --tool-call-parser qwen3_coder \
-    $SPEC_CONFIG \
+    "${SPEC_CONFIG[@]}" \
     2>&1 | tee -a "$LOG"
 log "docker run exit: ${PIPESTATUS[0]}"
 pkill -f "docker logs -f vllm-qwen38" 2>/dev/null || true

@@ -7,7 +7,7 @@ set -euo pipefail
 echo "=== Strata uninstall $(date) ==="
 
 # 1) Stop + remove containers (2-minute grace so the model unloads cleanly)
-for c in $(docker ps -a --filter "name=strata-" --format '{{.Names}}'); do
+for c in $(docker ps -a --filter "name=strata-" --format '{{.Names}}' 2>/dev/null || true); do
     echo "stopping container $c"
     docker stop --time 120 "$c" 2>/dev/null || true
     docker rm "$c" 2>/dev/null || true

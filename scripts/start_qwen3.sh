@@ -7,7 +7,7 @@ conda activate base
 MODEL_PATH="/root/models/Qwen3-Next-80B-A3B-Instruct"
 LOG_FILE="/root/logs/vllm_qwen3.log"
 PORT=8000
-API_KEY="2db484b2456c8427ed2641c144dd1c95e703b9345869f8964af8a9bc0395736d"
+API_KEY="${QWEN3_API_KEY:?set QWEN3_API_KEY in the environment before starting (the old hard-coded key leaked into the public repo — rotate it)}"
 
 # Check if a Qwen3 service is already running
 if pgrep -f "vllm serve.*Qwen3-Next-80B" > /dev/null; then
