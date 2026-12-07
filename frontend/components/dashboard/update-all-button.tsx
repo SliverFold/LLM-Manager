@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { DownloadCloud, Loader2 } from 'lucide-react';
 import { useLang } from '@/lib/i18n';
 import { toast } from 'sonner';
+import { announceMenuOpen, onCloseOtherMenus } from './menu-coordinator';
 
 // Update All (header button, left of the style pickers): one click updates
 // every INSTALLED tool — each through its own card's Update path, one at a
@@ -29,6 +30,11 @@ export function UpdateAllButton() {
   const [state, setState] = useState<UaState | null>(null);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  // Only one top-right popout at a time (this dialog also auto-opens on
+  // progress events, which could otherwise land on top of the updater dialog).
+  useEffect(() => { if (open) announceMenuOpen('update-all-dialog'); }, [open]);
+  useEffect(() => onCloseOtherMenus('update-all-dialog', () => setOpen(false)), []);
 
   const fetchState = useCallback(async () => {
     try {

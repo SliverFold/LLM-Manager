@@ -1,12 +1,13 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { getApiUrl } from '@/lib/api-config';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { AlertCircle, CheckCircle2, RefreshCw } from 'lucide-react';
 import { useLang } from '@/lib/i18n';
 import { toast } from 'sonner';
+import { announceMenuOpen, onCloseOtherMenus } from './menu-coordinator';
 
 // LLM Manager updater (check GitHub for updates) — button + confirmation
 // dialog. Rendered in the single top header row, next to the style pickers,
@@ -27,6 +28,10 @@ export function UpdaterButton() {
   const [updateCheck, setUpdateCheck] = useState<UpdateCheck | null>(null);
   const [checking, setChecking] = useState(false);
   const [updating, setUpdating] = useState(false);
+
+  // Only one top-right popout at a time (Update-All progress auto-opens).
+  useEffect(() => { if (updateCheck !== null) announceMenuOpen('updater-dialog'); }, [updateCheck]);
+  useEffect(() => onCloseOtherMenus('updater-dialog', () => setUpdateCheck(null)), []);
 
   const checkForUpdates = async () => {
     setChecking(true);

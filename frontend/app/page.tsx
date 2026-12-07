@@ -464,7 +464,7 @@ export default function DashboardPage() {
         onGenerated={() => {}}
       />
 
-      <Toaster position="top-right" />
+      <Toaster position="top-right" offset={{ top: '90px', right: '16px' }} />
     </div>
   );
 }

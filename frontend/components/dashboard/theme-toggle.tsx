@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, Loader2, Moon, Monitor, Palette, Sparkles, Sun } from 'lucide-react';
 import { useLang } from '@/lib/i18n';
 import { getApiUrl } from '@/lib/api-config';
+import { announceMenuOpen, onCloseOtherMenus } from './menu-coordinator';
 
 type ManagerMode = 'light' | 'dark' | 'system';
 interface HermesSkin { name: string; description: string }
@@ -112,6 +113,9 @@ export function ThemeToggle() {
     return () => document.removeEventListener('mousedown', onDown);
   }, []);
 
+  // Never share the corner with another header popout.
+  useEffect(() => onCloseOtherMenus('theme', () => { setManagerOpen(false); setHermesOpen(false); }), []);
+
   const chooseManager = (mode: ManagerMode) => {
     setManagerMode(mode);
     try { localStorage.setItem(STORAGE_KEY, mode); } catch { /* ignore */ }
@@ -184,7 +188,7 @@ export function ThemeToggle() {
       <div ref={managerRef} className="relative">
         <button
           type="button"
-          onClick={() => setManagerOpen(v => !v)}
+          onClick={() => { if (!managerOpen) announceMenuOpen('theme'); setHermesOpen(false); setManagerOpen(v => !v); }}
           title={t('theme.managerStyle')}
           className="flex items-center gap-1 rounded-full border border-border bg-card px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
         >
@@ -218,7 +222,7 @@ export function ThemeToggle() {
       <div ref={hermesRef} className="relative">
         <button
           type="button"
-          onClick={() => setHermesOpen(v => !v)}
+          onClick={() => { if (!hermesOpen) announceMenuOpen('theme'); setManagerOpen(false); setHermesOpen(v => !v); }}
           disabled={applying}
           title={t('theme.hermesStyle')}
           className="flex items-center gap-1 rounded-full border border-border bg-card px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-60"

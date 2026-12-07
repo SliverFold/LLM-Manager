@@ -19,6 +19,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Brain, ChevronDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useLang } from '@/lib/i18n';
+import { announceMenuOpen, onCloseOtherMenus } from './menu-coordinator';
 
 // Header dropdown: 'Models' button opens the source list; each entry opens in
 // a new tab. Hugging Face stays first (it was the old one-click destination).
@@ -41,12 +42,15 @@ export function ModelsMenu() {
     };
   }, [open]);
 
+  // Never share the corner with another header popout.
+  useEffect(() => onCloseOtherMenus('models', () => setOpen(false)), []);
+
   return (
     <div ref={ref} className="relative">
       <Button
         size="sm"
         variant="outline"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => { if (!open) announceMenuOpen('models'); setOpen(!open); }}
         title={t('page.models')}
         className="h-7 gap-1 px-2 text-[11px]"
       >

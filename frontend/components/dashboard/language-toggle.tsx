@@ -1,8 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Globe, Check } from 'lucide-react';
 import { LANGS, useLang } from '@/lib/i18n';
+import { announceMenuOpen, onCloseOtherMenus } from './menu-coordinator';
 
 // Language picker for the top header row. The chosen language is persisted
 // in localStorage (by the LanguageProvider) and applied to every UI string
@@ -13,10 +14,13 @@ export function LanguageToggle() {
   const [open, setOpen] = useState(false);
   const current = LANGS.find((l) => l.code === lang) ?? LANGS[0];
 
+  // Never share the corner with another header popout.
+  useEffect(() => onCloseOtherMenus('language', () => setOpen(false)), []);
+
   return (
     <div className="relative">
       <button
-        onClick={() => setOpen(!open)}
+        onClick={() => { if (!open) announceMenuOpen('language'); setOpen(!open); }}
         className="flex items-center gap-1 rounded-full border border-border bg-card px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
         title="Language"
       >
