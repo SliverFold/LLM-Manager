@@ -13531,6 +13531,19 @@ def restart_hermes_gateway():
     except Exception as e:
         return jsonify({'success': False, 'message': f'Failed to restart gateway: {e}'}), 500
 
+
+# Benchmark & Auto-Tuning Center (/api/benchcenter/*): its own package; it
+# reads/writes service settings only through these objects and starts/stops
+# engines through the endpoints above.
+import benchcenter.api as _benchcenter_api  # noqa: E402
+_benchcenter_api.init_app(app, {
+    'services': SERVICES,
+    'save_services': lambda: save_services_config(),
+    'installer': installer,
+    'basalt_tools': basalt_tools,
+    'service_gpu_vendor': _service_gpu_vendor,
+})
+
 if __name__ == '__main__':
     # Start the service
     if pc.IS_WINDOWS and not sys.flags.utf8_mode:

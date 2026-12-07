@@ -13,6 +13,7 @@ import { Orderable } from '@/components/dashboard/orderable';
 import { LogsViewer } from '@/components/dashboard/logs-viewer';
 import { AddServiceDialog } from '@/components/dashboard/add-service-dialog';
 import { UpdateAllButton } from '@/components/dashboard/update-all-button';
+import { BenchmarkCenterButton } from '@/components/dashboard/benchmark-center';
 import { AlertsButton } from '@/components/dashboard/alerts-button';
 import { SettingsButton } from '@/components/dashboard/settings-button';
 import { ModelsMenu } from '@/components/dashboard/models-menu';
@@ -369,6 +370,8 @@ export default function DashboardPage() {
                   {t('page.addService')}
                 </Button>
               <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                <BenchmarkCenterButton />
+                <BenchmarkCenterButton />
                 <UpdateAllButton />
                 <AlertsButton />
                 <SettingsButton />
