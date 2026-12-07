@@ -458,7 +458,7 @@ export function ThroughputChart({ serviceKey, isRunning, collapsedMinH = 0, poll
                 {current.cacheHit !== undefined
                   ? `${current.cacheHit.toFixed(1)}%`
                   : current.cacheReported === false
-                    ? `${t('tc.cacheNotReported')}${current.cacheAssumption ? ` (assuming ${current.cacheAssumption}%)` : ''}`
+                    ? <>{t('tc.cacheNotReported')}{current.cacheAssumption ? <span className="text-muted-foreground"> (assuming {current.cacheAssumption}%)</span> : null}</>
                     : '—'}
               </span>
               {current.cacheAvg !== undefined && current.cacheAvg !== null ? (
