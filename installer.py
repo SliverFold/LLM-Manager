@@ -4577,6 +4577,8 @@ MEDIA_MODELS = {
 def media_models_dir(slug, params=None):
     """Where a media backend keeps its models (created on demand)."""
     d = os.path.expanduser((params or {}).get('dir') or MEDIA_BACKENDS[slug]['dir'])
+    if pc.IS_WINDOWS:
+        d = os.path.normpath(d)  # '~/basalt' -> C:\Users\me\basalt, not C:\Users\me/basalt
     sub = {'invokeai': 'models', 'wangp': 'ckpt', 'acestep': 'checkpoints',
            'diffrhythm': 'checkpoints', 'localai': '', 'musicgpt': '',
            'fugue': '', 'sglang': 'models', 'tensorrt': 'models',
@@ -5433,6 +5435,53 @@ def start_media_download_job(params):
         _ACTIVE[key] = job_id
     LOG_DIR.mkdir(exist_ok=True)
     t = threading.Thread(target=_job_worker, args=(job_id, log_file, cmd, job_cwd), daemon=True)
+    t.start()
+    return job_id, None
+
+
+def start_basalt_bench_job(params):
+    """Run basalt-bench on one downloaded Basalt catalog model with its saved
+    options. params: {model (catalog slug), suite: quick|full, gpu}.
+    Returns (job_id, error)."""
+    import basalt_tools
+    det = detect_media_backend('basalt')
+    if not det['installed']:
+        return None, 'Basalt is not installed'
+    exe = basalt_tools.bench_exe(det['dir'])
+    if not exe:
+        return None, 'basalt-bench not found in the Basalt folder (reinstall Basalt)'
+    model = params.get('model') or ''
+    pack = media_model_launch_path('basalt', model)
+    if not pack or not os.path.exists(pack):
+        return None, 'download the model first'
+    suite = params.get('suite') or 'quick'
+    if suite not in basalt_tools.SUITES:
+        return None, 'suite must be quick or full'
+    gpu = params.get('gpu')
+    gpu = gpu if isinstance(gpu, int) and not isinstance(gpu, bool) and gpu >= 0 else 0
+    busy = basalt_tools.running_basalt_pids()
+    if busy:
+        return None, (f'Basalt is running (pid {", ".join(map(str, busy))}): stop it first, '
+                      'the benchmark needs the GPU to itself')
+    pack_name = os.path.basename(pack)
+    opts = basalt_tools.load_options(det['dir'], pack_name)
+    out = basalt_tools.new_result_path(pack_name)
+    req = {'exe': str(exe), 'model': pack, 'model_name': pack_name, 'options': opts,
+           'suite': suite, 'gpu': gpu}
+    cmd = [sys.executable, str(SCRIPTS_DIR / 'basalt_bench_run.py'), str(out), json.dumps(req)]
+    with JOBS_LOCK:
+        key = 'basalt_bench'
+        active = _ACTIVE.get(key)
+        if active and JOBS.get(active, {}).get('status') == 'running':
+            return None, f'a Basalt benchmark is already running (job {active})'
+        ts = int(time.time())
+        job_id = f'basalt_bench-{ts}'
+        log_file = LOG_DIR / f'basalt_bench_{ts}.log'
+        JOBS[job_id] = {'kind': key, 'status': 'running', 'log_file': str(log_file),
+                        'started_at': datetime.now().isoformat(), 'result': out.stem}
+        _ACTIVE[key] = job_id
+    LOG_DIR.mkdir(exist_ok=True)
+    t = threading.Thread(target=_job_worker, args=(job_id, log_file, cmd), daemon=True)
     t.start()
     return job_id, None
 

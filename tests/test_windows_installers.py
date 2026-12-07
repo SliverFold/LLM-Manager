@@ -118,17 +118,45 @@ def test_basalt_detected_from_exe(tmp_path, monkeypatch):
     assert installer.detect_media_backend('basalt')['installed']
 
 
-def test_basalt_start_keeps_user_tuning(tmp_path):
+def test_basalt_start_uses_saved_options(tmp_path):
     import json
     import app
+    import basalt_tools
+    pack = 'C:/m/Qwen4-35B-A3B-NVFP4.basalt'
+    basalt_tools.save_options(tmp_path, 'Qwen4-35B-A3B-NVFP4.basalt', {'kv': 'q4_0', 'spec': '12'})
+    cmd, cwd, _env = app._media_backend_cmd('basalt', tmp_path, 8085, pack)
+    assert cmd[0].endswith('basalt.exe') and cmd[1:3] == ['serve', '--config']
+    assert '--python' not in cmd  # no venv in tmp_path
+    conf = json.loads((tmp_path / 'basalt_config.json').read_text())
+    assert conf['server'] == dict(port=8085)
+    assert conf['models'] == [dict(model=pack, kv='q4_0', spec=12, alias='Qwen4-35B-A3B')]
+
+
+def test_basalt_first_start_imports_copied_config(tmp_path):
+    import json
+    import app
+    import basalt_tools
     (tmp_path / 'basalt_config.json').write_text(json.dumps(dict(
         server=dict(host='127.0.0.1', port=8081),
-        models=[dict(alias='Old', model='C:/m/old.basalt', kv='q4_0', spec=12)])))
-    cmd, cwd, _env = app._media_backend_cmd('basalt', tmp_path, 8085, 'C:/m/new.basalt')
-    assert cmd[0].endswith('basalt.exe') and cmd[1:3] == ['serve', '--config']
-    conf = json.loads((tmp_path / 'basalt_config.json').read_text())
-    assert conf['server'] == dict(host='127.0.0.1', port=8085)
-    assert conf['models'] == [dict(model='C:/m/new.basalt', kv='q4_0', spec=12)]
+        models=[dict(alias='Old', model='D:/x/Qwen4-35B-A3B-NVFP4.basalt', gpu='0',
+                     kv='q4_0', spec=12, **{'pool-workers': 10})])))
+    (tmp_path / '.venv' / 'Scripts').mkdir(parents=True)
+    (tmp_path / '.venv' / 'Scripts' / 'python.exe').write_bytes(b'')
+    cmd, _cwd, _env = app._media_backend_cmd('basalt', tmp_path, 8085, 'C:/m/Qwen4-35B-A3B-NVFP4.basalt')
+    assert cmd[-2] == '--python' and cmd[-1].endswith('python.exe')
+    # gpu is the manager's (the card's GPU pick), so it is not imported
+    assert basalt_tools.load_options(tmp_path, 'Qwen4-35B-A3B-NVFP4.basalt') == {
+        'kv': 'q4_0', 'spec': 12, 'pool-workers': 10}
+
+
+def test_job_log_is_read_without_tail(tmp_path):
+    import installer
+    log = tmp_path / 'job.log'
+    log.write_text(''.join(f'line {i}\n' for i in range(300)))
+    with installer.JOBS_LOCK:
+        installer.JOBS['t-log'] = dict(kind='t', status='done', log_file=str(log))
+    txt, job = installer.tail_job_log('t-log', lines=5)
+    assert job and txt == ''.join(f'line {i}\n' for i in range(295, 300))
 
 
 def test_basalt_dry_run():

@@ -9,6 +9,7 @@ import { MediaCurationCard } from './media-curation-card';
 import { CloudCard } from './cloud-card';
 import { Orderable } from '@/components/dashboard/orderable';
 import { ComfyUIStats } from '@/components/dashboard/comfyui-stats';
+import { BasaltTuning } from '@/components/dashboard/basalt-tuning';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { CustomSelect } from '@/components/ui/custom-select';
@@ -3589,6 +3590,12 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                 </div>
               )}
               <ModelSourceLink url={sel?.url} name={sel?.name} />
+              {s === 'basalt' && b.installed && sel?.downloaded && (
+                <BasaltTuning
+                  model={sel.slug}
+                  onJob={(job) => { setLogJobType('install'); setLogJob(job); setLogText(''); setLogStatus('running'); }}
+                />
+              )}
             </CollapsibleCard>
           );
         })}

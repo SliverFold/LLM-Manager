@@ -18,7 +18,7 @@ if ($RemoveModels) {
     Remove-Item $Dir -Recurse -Force
     Write-Output "removed $Dir (with models)"
 } else {
-    Get-ChildItem $Dir -Force | Where-Object { $_.Name -notin @('models', 'basalt_config.json') } |
-        Remove-Item -Recurse -Force
-    Write-Output "removed Basalt program files from $Dir (models\ and basalt_config.json kept)"
+    $keep = @('models', 'basalt_config.json', 'basalt_models.json')
+    Get-ChildItem $Dir -Force | Where-Object { $_.Name -notin $keep } | Remove-Item -Recurse -Force
+    Write-Output "removed Basalt program files from $Dir (models\ and the settings files kept)"
 }

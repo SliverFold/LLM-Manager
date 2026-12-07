@@ -55,6 +55,33 @@ try {
 } finally {
     Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }
-$ver = & (Join-Path $Dir 'bin\basalt.exe') --version 2>&1 | Select-Object -First 1
+# basalt serve runs a Python server (serve\) that needs its own packages; on
+# Windows the default python3 is the Microsoft Store stub, so the manager
+# passes --python <Dir>\.venv\Scripts\python.exe on Start.
+# Native tools write notes to stderr: with 'Stop' PowerShell 5.1 would turn
+# them into errors, so exit codes are checked instead.
+$ErrorActionPreference = 'Continue'
+$py = $null
+if (Get-Command py -ErrorAction SilentlyContinue) {
+    foreach ($v in '3.12', '3.13', '3.11') {
+        & py "-$v" --version *> $null
+        if ($LASTEXITCODE -eq 0) { $py = @('py', "-$v"); break }
+    }
+}
+if (-not $py -and (Get-Command python -ErrorAction SilentlyContinue)) { $py = @('python') }
+if (-not $py) { Write-Error 'no Python 3.11+ found (install Python 3.12 from python.org)'; exit 1 }
+$pyExe = $py[0]
+$pyArgs = @($py | Select-Object -Skip 1)
+$venvPy = Join-Path $Dir '.venv\Scripts\python.exe'
+if (-not (Test-Path $venvPy)) {
+    Write-Output "creating the server venv with $($py -join ' ')"
+    & $pyExe @pyArgs -m venv (Join-Path $Dir '.venv')
+    if ($LASTEXITCODE -ne 0) { Write-Error 'venv creation failed'; exit 1 }
+}
+Write-Output 'installing the server packages (requirements.txt)'
+& $venvPy -m pip install -q -r (Join-Path $Dir 'requirements.txt') 2>&1 | ForEach-Object { "$_" }
+if ($LASTEXITCODE -ne 0) { Write-Error 'pip install -r requirements.txt failed'; exit 1 }
+
+$ver = (& (Join-Path $Dir 'bin\basalt.exe') --version 2>&1 | Select-Object -First 1) -as [string]
 Write-Output "Basalt $($rel.tag_name) installed at $Dir ($ver)"
 Write-Output "Put .basalt packs in $(Join-Path $Dir 'models'); the manager writes basalt_config.json on Start."

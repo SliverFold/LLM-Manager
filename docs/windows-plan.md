@@ -58,8 +58,21 @@ compute capability 12.x and unpacks the latest `basalt-*-windows-x64.zip`
 into `%USERPROFILE%\basalt`; uninstall keeps `models\` unless asked.
 Start keeps the user's options in `basalt_config.json` (only model and port
 are set), and only a Basalt started with that config counts as the
-manager's. Catalog model downloads use the manager's own Python. Dry run
-only; no real install or start yet.
+manager's. Catalog model downloads use the manager's own Python. The
+installer also makes `<dir>\.venv` with Basalt's requirements.txt (the
+`serve` Python server; Start passes `--python`, as the default python3 is
+the Microsoft Store stub).
+Basalt card (`basalt_tools.py`, `basalt-tuning.tsx`): per-model engine
+options saved in `<dir>\basalt_models.json` and used by Start and the
+benchmark; "Run with these settings" runs `basalt-bench -o json` as a job
+(`scripts/basalt_bench_run.py`), saves each run with its options under
+`%USERPROFILE%\logs\basalt-bench`, and "Use" copies a run's options back.
+On Windows, Start adds/refreshes the `llm-manager-basalt` provider in
+`~/.config/opencode/opencode.json` (shape copied from the user's own local
+provider, backup `.llm-manager.bak`; files with comments are left alone).
+Checked: save in the browser, a benchmark job end to end (stopped on a
+placeholder model). Not yet run with a real model.
+Fixed on the way: job and service logs used `tail` (missing on Windows).
 Stage 6: `scripts/smoke_test.py` starts the backend on a spare port and
 queries 11 read-only routes (passes on Windows and Linux). Linux regression
 check in a `python:3.12-slim` container against `main` (540cdc4): pytest
