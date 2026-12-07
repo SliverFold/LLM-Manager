@@ -368,7 +368,23 @@ class LMStudioLoader(Loader):
         # --identifier: serve the model under a descriptive name (displayName
         # + quantization, Paiton style) so the API and the Hermes model
         # picker show the full file details.
-        load_cmd = f'lms load "{model}" --context-length {ctx} --parallel 1{ident_flag} -y 2>&1 || echo "Model load failed"\n' if model else ''
+        #
+        # The load runs detached, not in the foreground. `lms load` does not
+        # return until the weights are resident — minutes for a 27B split across
+        # two cards — so in the foreground it also holds the HTTP Start request
+        # open for that whole time (app.py runs the script with a blocking
+        # subprocess.run, timeout=300: a longer load gets killed
+        # mid-weight-copy, and if the manager restarts meanwhile the in-flight
+        # request dies with it and the UI shows a JSON-parse error instead of a
+        # real message). setsid + redirected output means the script exits
+        # immediately, the pipe app.py is reading gets its EOF, and the model
+        # keeps loading on its own; the status poller reports it going from
+        # loading to running, and failures land in the card's log.
+        load_cmd = (
+            f'setsid bash -c \'lms load "{model}" --context-length {ctx} --parallel 1{ident_flag} -y'
+            f' || echo "Model load failed"\' >> {log_file} 2>&1 < /dev/null &\n'
+            f'echo "LM Studio load started in the background (see {log_file})"\n'
+        ) if model else ''
         # Pin the model to this service's GPU(s) by writing LM Studio's
         # per-backend GPU split config (~/.lmstudio/.internal/hardware-config.json
         # — the same file the GUI's per-backend GPU settings write): disable
@@ -449,6 +465,13 @@ if [ -n "{model}" ] && lms ps 2>/dev/null | grep -q "{model}"; then
   echo "LM Studio model already loaded"
   exit 0
 fi
+# Fast path 2: a backgrounded load that has not finished yet. Start clicked
+# again while weights are still copying must not queue a second load, and must
+# not reach the daemon restart below (that would unload the load in flight).
+if [ -n "{model}" ] && pgrep -f "lms load .*{model}" >/dev/null 2>&1; then
+  echo "LM Studio load already in progress (see {log_file})"
+  exit 0
+fi
 # The daemon caches the GPU config at startup, so restart it after writing
 # (this unloads any models currently loaded in LM Studio).
 lms server stop 2>/dev/null || true
@@ -469,7 +492,11 @@ lms server stop 2>/dev/null || true
 # This is separate from the LM Studio server and is NOT killed by
 # `lms server stop`. Anchored to the model filename so stopping one card
 # can't kill another card's backend (they share one server on :45987).
-LLAMA_PIDS=$(pgrep -f "llama-server.*\\.lmstudio/models.*{(full_filename or model or '').replace('.', '\\\\.')}\"" 2>/dev/null || true)
+# Quote balance matters here: one opening and one closing quote, nothing else.
+# A duplicated closing quote left bash reading the remainder of the script as
+# one string, so the script died with `syntax error near unexpected token '('`
+# on the last echo and Stop did nothing at all (LM Studio kept serving).
+LLAMA_PIDS=$(pgrep -f "llama-server.*\\.lmstudio/models.*{(full_filename or model or '').replace('.', '\\\\.')}" 2>/dev/null || true)
 if [ -n "$LLAMA_PIDS" ]; then
     echo "$LLAMA_PIDS" | xargs kill 2>/dev/null || true
 fi
