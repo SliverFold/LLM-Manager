@@ -91,6 +91,21 @@ class RotateNeeded(Exception):
     pass
 
 
+def server_running(lms):
+    """True only when an LM Studio API server is ALREADY up. `lms server
+    status` never spawns anything. The collector must not let `lms log
+    stream` auto-launch llmster on reconnect: an llmster spawned by the
+    collector races the manager's start script for port 45987 and multiplies
+    daemons on every unload ('port in use', dead servers). There is nothing
+    to stream while no server runs anyway — sleep instead."""
+    try:
+        r = subprocess.run([lms, "server", "status"], capture_output=True,
+                           text=True, timeout=10)
+        return "running on port" in (r.stdout or "")
+    except Exception:
+        return False
+
+
 def main():
     os.makedirs(LOG_DIR, exist_ok=True)
     while True:
@@ -98,6 +113,9 @@ def main():
         if not lms:
             print("[collector] lms CLI not found yet — retrying in 30s", flush=True)
             time.sleep(30)
+            continue
+        if not server_running(lms):
+            time.sleep(5)
             continue
         cmd = [lms, "log", "stream", "--json", "--stats", "--source", "model"]
         try:

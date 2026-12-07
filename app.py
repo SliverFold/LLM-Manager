@@ -2998,6 +2998,13 @@ def start_service(service_key):
     if _port_in_use(port):
         if service.get('container_name'):
             cleared = _clear_stale_container(service, port, service_key)
+        elif (service.get('loader') or '') == 'lmstudio':
+            # An LM Studio server on the port is owned by the llmster daemon,
+            # not by a tracked service PID. The start script handles it: it
+            # reuses that server (fast path) or cycles the daemon. Never reject
+            # the start here — that dead-ended every relaunch with 'port in
+            # use' while the daemon sat ownerless.
+            cleared = True
         else:
             cleared = _clear_stale_native_process(service, port)
         if not cleared:

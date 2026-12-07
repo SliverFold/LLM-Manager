@@ -183,6 +183,36 @@ class LMStudioLoader(Loader):
                 return f'{base}.gguf'
         return None
 
+    def _lms_load_key(self, model):
+        """What `lms load` actually accepts: a registered model key / variant
+        id ('qwen3.8-27b@iq3_xxs'), or a filesystem path. Cards created from
+        the file picker store the bare GGUF filename, and `lms load` fails on
+        those with 'Model not found' (every relaunch after a card recreate).
+        Resolve filename → key with the same displayName+quant derivation
+        _model_full_filename uses; return the input unchanged when it is not
+        a filename or nothing matches."""
+        if not model or not str(model).lower().endswith('.gguf'):
+            return model
+        try:
+            r = _run(['lms', 'ls', '--json'], timeout=15)
+            entries = json.loads(r.stdout or '[]') if r else []
+        except (ValueError, TypeError):
+            return model
+        want = str(model).lower()
+        for e in entries:
+            if e.get('type') != 'llm':
+                continue
+            key = e.get('modelKey') or e.get('path')
+            if not key:
+                continue
+            display = e.get('displayName') or key
+            quant = (e.get('quantization') or {}).get('name') or ''
+            base = display.replace(' ', '-')
+            derived = f'{base}-{quant}.gguf' if quant else f'{base}.gguf'
+            if derived.lower() == want:
+                return key
+        return model
+
     @staticmethod
     def _gpu_count():
         """Number of GPUs on this machine (rocm-smi or nvidia-smi)."""
@@ -351,6 +381,9 @@ class LMStudioLoader(Loader):
         ctx = int(params.get('context_length') or 102400)
         gpus = params.get('gpus') or []
         kv_cache_quant = params.get('kv_cache_quant') or 'auto'
+        # Cards may store the bare GGUF filename; `lms load` only takes
+        # registered keys/variant ids — resolve before anything embeds it.
+        model = self._lms_load_key(model) or model
         identifier = self._model_identifier(model) if model else None
         full_filename = self._model_full_filename(model) if model else None
         ident_flag = f' --identifier "{identifier}"' if identifier else ''
@@ -412,7 +445,10 @@ class LMStudioLoader(Loader):
             split_value = {'strategy': strategy, 'disabledGpus': others, 'priority': prio, 'customRatio': []}
             gpu_config_block = f'''# Pin the model to GPU(s) {wanted} with split strategy "{strategy}"
 # (LM Studio's per-backend GPU split config — normally set in the GUI).
-python3 - "$HOME/.lmstudio/.internal/hardware-config.json" <<'PYEOF'
+# The writer prints 'yes' only when the on-disk config actually changed: the
+# daemon caches this file at startup, so a daemon restart is needed only then
+# (a restart unloads loaded models AND races the metrics collector — see below).
+GPU_CHANGED=$(python3 - "$HOME/.lmstudio/.internal/hardware-config.json" <<'PYEOF'
 import json, os, sys
 path = sys.argv[1]
 d = {{"json": [], "meta": {{"values": ["map"]}}}}
@@ -426,6 +462,9 @@ d.setdefault("meta", {{"values": ["map"]}})
 wanted = {wanted}
 others = {others}
 split_value = {split_value}
+changed = "no"
+if not d["json"]:
+    changed = "yes"
 for entry in d["json"]:
     if not (isinstance(entry, list) and len(entry) == 2):
         continue
@@ -435,12 +474,17 @@ for entry in d["json"]:
     fields = cfg.setdefault("fields", [])
     for f in fields:
         if isinstance(f, dict) and f.get("key") == "load.gpuSplitConfig":
-            f["value"] = split_value
+            if f.get("value") != split_value:
+                f["value"] = split_value
+                changed = "yes"
             break
     else:
         fields.append({{"key": "load.gpuSplitConfig", "value": split_value}})
+        changed = "yes"
 json.dump(d, open(path, "w"), indent=2)
+print(changed)
 PYEOF
+)
 '''
         # Start the headless daemon, server, and load the model.
         start = f"""#!/usr/bin/env bash
@@ -461,7 +505,11 @@ fi
 [ -n "$RT" ] && lms runtime select "$RT" 2>/dev/null || true
 {gpu_config_block}
 # Fast path: the model is already loaded.
-if [ -n "{model}" ] && lms ps 2>/dev/null | grep -q "{model}"; then
+# NOTE: never `lms ... | grep -q` under pipefail — grep -q exits at the first
+# match, the node lms CLI then dies on EPIPE, and the pipeline fails even when
+# the text matched. Capture output and pattern-match in bash instead.
+PS_OUT=$(lms ps 2>/dev/null || true)
+if [ -n "{model}" ] && [[ "$PS_OUT" == *"{model}"* ]]; then
   echo "LM Studio model already loaded"
   exit 0
 fi
@@ -472,16 +520,47 @@ if [ -n "{model}" ] && pgrep -f "lms load .*{model}" >/dev/null 2>&1; then
   echo "LM Studio load already in progress (see {log_file})"
   exit 0
 fi
-# The daemon caches the GPU config at startup, so restart it after writing
-# (this unloads any models currently loaded in LM Studio).
+# Fast path 3: an API server is already listening on this port (e.g. a
+# previous card's server, or one left running after unload). Reuse it when the
+# GPU config on disk was already current and CORS is on — starting a second
+# server on the same port fails with 'port in use'.
+ST=$(lms server status 2>/dev/null || true)
+HDRS=$(curl -sI -m 5 -H "Origin: http://127.0.0.1:3000" "http://127.0.0.1:{port}/v1/models" 2>/dev/null || true)
+if [ "$GPU_CHANGED" != yes ] && [[ "$ST" == *"running on port {port}"* ]] && [[ "${{HDRS@L}}" == *"access-control"* ]]; then
+  echo "LM Studio server already running on port {port} (reused; no daemon restart)"
+  {load_cmd}
+  exit 0
+fi
+# GPU config changed (or no live server yet): restart the daemon so it loads
+# the new config at startup (this unloads any models currently loaded).
 lms server stop 2>/dev/null || true
 lms daemon down 2>/dev/null || true
-sleep 2
-# Start the headless daemon (no GUI)
-lms daemon up
-# Start the server (with CORS enabled so the browser can connect)
-lms server start -p {port} --cors > {log_file} 2>&1
-echo "LM Studio server starting on port {port}"
+# Wait for the daemon to actually exit — a lingering llmster holds the port
+# and a second one would fight it for it.
+for _i in $(seq 1 10); do pgrep -x llmster >/dev/null || break; sleep 1; done
+# The metrics collector no longer respawns llmster itself (it waits for a
+# running server), so exactly one daemon comes up here.
+lms daemon up 2>/dev/null || true
+SERVER_UP=no
+for _i in $(seq 1 40); do
+  ST=$(lms server status 2>/dev/null || true)
+  if [[ "$ST" == *"running on port {port}"* ]] || curl -sf -m 2 "http://127.0.0.1:{port}/v1/models" >/dev/null 2>&1; then
+    SERVER_UP=yes
+    break
+  fi
+  # Only try to start a server while the port is still unclaimed (a bound
+  # port = llmster's own auto-start is still coming up — starting another
+  # one just fails with 'port in use').
+  if ! curl -s -o /dev/null -m 2 "http://127.0.0.1:{port}/" >/dev/null 2>&1; then
+    lms server start -p {port} --cors >> {log_file} 2>&1 || true
+  fi
+  sleep 1
+done
+if [ "$SERVER_UP" != yes ]; then
+  echo "LM Studio server did not come up on port {port} (see {log_file})" >&2
+  exit 1
+fi
+echo "LM Studio server running on port {port}"
 {load_cmd}
 """
         stop = f"""#!/usr/bin/env bash
