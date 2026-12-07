@@ -2677,6 +2677,70 @@ def _clear_stale_container(service, port, service_key=None):
     return not _port_in_use(port)
 
 
+def _concurrent_load_warnings(service_key, gpus, service):
+    """Advise (never block) when another card is mid-load on a card this start
+    wants.
+
+    Every VRAM pre-flight here sizes a launch against *live* free VRAM, and a
+    model whose weights are still being copied has not committed its allocation
+    yet — so while one card is loading, the cards read as empty and a second
+    card on the same GPU gets a clean estimate and a green light. What actually
+    happens then is the failure this is meant to make visible: the second load
+    stalls at "Loading the model…" for minutes and never finishes, or the engine
+    dies at reservation once it tries to claim memory that is already being
+    filled (Strata IQ3_S on both cards started 40 s after an LM Studio 260k-context
+    9B on GPU 0 is the recorded case). Two such loads are usually one too many.
+
+    It stays a warning, not a veto: the first load may still fail and free the
+    card, the sizes may genuinely both fit, or the user may be aiming this card
+    at the second GPU on purpose. A card that is already *serving* is not warned
+    about — its VRAM is committed, so the claim guard already budgets it.
+    """
+    try:
+        want = {int(g) for g in (gpus or [])}
+    except (TypeError, ValueError):
+        return []
+    out = []
+    for other_key, other in SERVICES.items():
+        if other_key == service_key:
+            continue
+        try:
+            others = {int(g) for g in ((other.get('default_params') or {}).get('gpus') or [])}
+        except (TypeError, ValueError):
+            others = set()
+        # No explicit pin means the loader picks the card(s), so it can land on
+        # any of the ones this start is claiming.
+        overlap = (want & others) if others else want
+        if not overlap:
+            continue
+        port = int(other.get('port')
+                   or (other.get('default_params') or {}).get('port') or 0)
+        serving = bool(port) and _port_health(port)
+        try:
+            st = check_service_status(other_key, force=True)
+        except Exception:
+            continue
+        if st.get('status') != 'running':
+            continue
+        # Port answering + a process that has been up for a while = loaded and
+        # serving. A live card whose port has not come up yet, or whose engine
+        # process only just appeared, is still copying weights. The uptime rule
+        # matters for LM Studio: llmster answers on the shared API port long
+        # before the model is resident.
+        up = st.get('uptime_seconds')
+        if serving and (up is None or up > 180):
+            continue
+        name = other.get('name') or other_key
+        cards = ', '.join(f'GPU {g}' for g in sorted(overlap))
+        out.append(
+            f'{name} is still loading on {cards}. Its weights are not in VRAM yet, '
+            f'so the free-VRAM check could not count it: a second card on the same '
+            f'GPU now usually costs one of the two. Wait for {name} to finish, or '
+            f'start this one on a different GPU.'
+        )
+    return out
+
+
 def _llama_cpp_context_guard(service, gpus, data, service_key=None, own_cards=None):
     """Advise (never block) when the saved context can't fit the card llama.cpp
     will actually load onto.
@@ -2943,6 +3007,10 @@ def start_service(service_key):
     # can't fit — the engine segfaults in the GPU driver instead of reporting
     # OOM, which otherwise just looks like "it stopped after a second".
     vram_warnings = []
+    # Another card mid-load on the same GPU: its VRAM is not committed yet, so
+    # every live-VRAM check below (and the claim trim) reads the card as empty.
+    # Say so before launching rather than after one of the two loads fails.
+    vram_warnings += _concurrent_load_warnings(service_key, gpus, service)
     if (service.get('loader') or 'vllm') == 'llama_cpp':
         vram_warnings += _llama_cpp_context_guard(service, gpus, data, service_key, own_cards)
 
