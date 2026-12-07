@@ -581,10 +581,25 @@ if [ -n "$LLAMA_PIDS" ]; then
 fi
 # Shut down the headless daemon (or close the GUI app in GUI mode)
 lms daemon down 2>/dev/null || true
-# Also kill the GUI app if it's still running (GUI mode fallback)
+# Also shut the GUI app down if it's still running (GUI mode fallback).
+# TERM, wait, then KILL: kill -9 on the AppImage while it is mid-shutdown is
+# what turned the journal into a SIGSEGV/SIGBUS coredump storm (Dec 7 stop:
+# systemd logged 229 lm-studio + 19 AppImage + 5 llmster left-over processes
+# and a burst of dumps), and it can leave LM Studio's config/state files
+# half-written — which is the kind of thing that makes yesterday's working card
+# fail to load after a reboot.
 GUI_PIDS=$(ps aux | grep "lm-studio --run-as-service" | grep -v grep | awk '{{print $2}}' || true)
 if [ -n "$GUI_PIDS" ]; then
-    echo "$GUI_PIDS" | xargs kill -9 2>/dev/null || true
+    echo "$GUI_PIDS" | xargs kill 2>/dev/null || true
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        STILL=$(pgrep -f "lm-studio --run-as-service" 2>/dev/null || true)
+        [ -z "$STILL" ] && break
+        sleep 1
+    done
+    STILL=$(pgrep -f "lm-studio --run-as-service" 2>/dev/null || true)
+    if [ -n "$STILL" ]; then
+        echo "$STILL" | xargs kill -9 2>/dev/null || true
+    fi
 fi
 echo "LM Studio stopped (server + daemon + backend)"
 """
