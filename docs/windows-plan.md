@@ -36,6 +36,12 @@ Docker Desktop (`--gpus device=N`, port on 127.0.0.1, Windows HF cache
 mounted, `--pull never`). The `docker run` arguments were checked on a real
 container with a stand-in image; a real vLLM start needs
 `docker pull vllm/vllm-openai:latest` (~10 GB) and a free GPU.
+5 done for llama.cpp (official release zip: CUDA build matched to the
+driver, else Vulkan; `%USERPROFILE%\llama.cpp\bin` on the user PATH), Ollama
+and LM Studio (winget install/upgrade/uninstall). Every other installer card
+answers "not available on Windows yet"; cancelling a job kills its process
+tree. Checked with dry runs; no real install was run. ComfyUI still needs its
+start path ported (`.venv/bin/python`) before an installer makes sense.
 
 0. **Platform layer** (`platform_compat.py`): `IS_WINDOWS`, process find/kill
    via psutil, detached spawn flags, `run_script()` (`.ps1` via PowerShell,

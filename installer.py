@@ -20,8 +20,36 @@ import yaml
 from datetime import datetime
 from pathlib import Path
 
+import platform_compat as pc
+
 SCRIPTS_DIR = Path(__file__).parent / 'scripts'
 LOG_DIR = Path.home() / 'logs'
+
+# Windows: PowerShell installers for the tools that have a native Windows
+# build. Every other kind answers "not available on Windows yet".
+WIN_SCRIPTS_DIR = SCRIPTS_DIR / 'windows'
+WIN_WINGET_APPS = {
+    'ollama': ('Ollama.Ollama', 'Ollama', 'https://ollama.com/download/windows'),
+    'lmstudio': ('ElementLabs.LMStudio', 'LM Studio', 'https://lmstudio.ai/download'),
+}
+
+
+def _windows_job_cmd(kind, params, operation):
+    """Command for an install/update/uninstall job on Windows, or None."""
+    if kind == 'llamacpp':
+        d = os.path.expanduser(params.get('dir') or '~/llama.cpp')
+        script = 'uninstall_llamacpp.ps1' if operation == 'uninstall' else 'install_llamacpp.ps1'
+        return pc.script_argv(str(WIN_SCRIPTS_DIR / script)) + ['-Dir', d]
+    if kind in WIN_WINGET_APPS:
+        pkg, name, url = WIN_WINGET_APPS[kind]
+        cmd = pc.script_argv(str(WIN_SCRIPTS_DIR / 'install_winget.ps1')) + [
+            '-Id', pkg, '-Name', name, '-FallbackUrl', url]
+        return cmd + (['-Uninstall'] if operation == 'uninstall' else [])
+    return None
+
+
+def _windows_unsupported(kind):
+    return f'{kind}: not available on Windows yet (Windows installers: llama.cpp, Ollama, LM Studio)'
 
 JOBS = {}          # job_id -> {kind, status, log_file, exit_code, started_at, finished_at}
 JOBS_LOCK = threading.Lock()
@@ -1004,6 +1032,8 @@ def detect_lmstudio():
     lms = shutil.which('lms')
     if not lms and (home / '.lmstudio' / 'bin' / 'lms').exists():
         lms = str(home / '.lmstudio' / 'bin' / 'lms')
+    if not lms and (home / '.lmstudio' / 'bin' / 'lms.exe').exists():
+        lms = str(home / '.lmstudio' / 'bin' / 'lms.exe')
     if not lms:
         for cand in (
             home / 'Applications' / 'LM-Studio.AppImage',
@@ -1019,10 +1049,11 @@ def detect_lmstudio():
         out['installed'] = True
         out['lms'] = lms
         out['installed_at'] = _iso_mtime(lms)
-        out['detail'] = 'lms CLI' if lms.endswith('/lms') or lms == 'lms' else 'AppImage / app dir'
+        is_cli = lms.endswith('/lms') or lms == 'lms' or lms.lower().endswith('lms.exe')
+        out['detail'] = 'lms CLI' if is_cli else 'AppImage / app dir'
         # CLI commit (changes with each app update). Only run it when lms is
         # actually a CLI — an AppImage path would launch the app, not print a version.
-        if lms.endswith('/lms') or lms == 'lms':
+        if is_cli:
             try:
                 _, vtxt = _run([lms, '--version'], timeout=10)
                 m = re.search(r'commit:\s*([0-9a-f]{6,})', vtxt or '', re.I)
@@ -1052,6 +1083,7 @@ def detect_llamacpp():
         home / 'llama.cpp' / 'install' / 'bin' / 'llama-server',
         home / 'llama.cpp' / 'build' / 'bin' / 'llama-server',
         Path('/usr/local/bin/llama-server'),
+        home / 'llama.cpp' / 'bin' / 'llama-server.exe',   # Windows installer
     ]
     binary = None
     for c in cands:
@@ -1090,6 +1122,9 @@ def detect_ollama():
         home / '.local' / 'bin' / 'ollama',
         home / 'ollama' / 'bin' / 'ollama',
         Path('/usr/local/bin/ollama'),
+        # Windows (winget / OllamaSetup.exe): a per-user install, visible
+        # before the backend's PATH picks it up
+        Path(os.environ.get('LOCALAPPDATA', home)) / 'Programs' / 'Ollama' / 'ollama.exe',
     ]
     binary = None
     for c in cands:
@@ -1531,6 +1566,25 @@ def cancel_job(job_id):
         job['cancel_requested'] = True
     if not pid:
         return 'job process has not started yet'
+    if pc.IS_WINDOWS:
+        # No process groups: kill the job's process tree (PowerShell + winget/downloads).
+        import psutil
+        try:
+            root = psutil.Process(pid)
+            procs = root.children(recursive=True) + [root]
+        except psutil.NoSuchProcess:
+            return 'job process already exited'
+        for p in procs:
+            try:
+                p.kill()
+            except psutil.Error:
+                pass
+        try:
+            with open(log_file, 'a') as lf:
+                lf.write(f'\n=== cancelled by user {datetime.now():%Y-%m-%d %H:%M:%S} ===\n')
+        except OSError:
+            pass
+        return None
     try:
         pgid = os.getpgid(pid)
     except OSError:
@@ -1588,6 +1642,8 @@ def _build_install_cmd(kind, params):
                mode + metrics collector) / installs the app.
       OpenViking re-pips the packages (upgrade) + ensures the services.
     """
+    if pc.IS_WINDOWS:
+        return _windows_job_cmd(kind, params, 'install')
     if kind == 'vllm':
         venv = os.path.expanduser(params.get('venv') or '~/vllm-venv')
         channel = params.get('channel') or 'nightly'
@@ -1706,7 +1762,7 @@ def _start_install_like_job(kind, params, operation):
             JOBS.pop(job_id, None)
             if _ACTIVE.get(kind) == job_id:
                 _ACTIVE.pop(kind, None)
-        return None, f'unknown kind: {kind}'
+        return None, _windows_unsupported(kind) if pc.IS_WINDOWS else f'unknown kind: {kind}'
     t = threading.Thread(target=_job_worker, args=(job_id, log_file, cmd), daemon=True)
     t.start()
     return job_id, None
@@ -3018,7 +3074,16 @@ def start_uninstall_job(kind, params):
         }
         _ACTIVE[kind] = job_id
     LOG_DIR.mkdir(exist_ok=True)
-    if kind == 'vllm':
+    cmd = None
+    if pc.IS_WINDOWS:
+        cmd = _windows_job_cmd(kind, params, 'uninstall')
+        if cmd is None:
+            with JOBS_LOCK:  # roll back the placeholder (it would block this kind)
+                JOBS.pop(job_id, None)
+                if _ACTIVE.get(kind) == job_id:
+                    _ACTIVE.pop(kind, None)
+            return None, _windows_unsupported(kind)
+    elif kind == 'vllm':
         venv = os.path.expanduser(params.get('venv') or '~/vllm-venv')
         remove_venv = 'true' if params.get('remove_venv') else 'false'
         cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_vllm.sh'), venv, remove_venv]

@@ -212,6 +212,11 @@ def _extra_path():
     base = os.environ.get('PATH', '/usr/bin:/bin')
     extras = ['/usr/local/bin', expand('~/.lmstudio/bin'), expand('~/.local/bin'),
               expand('~/.cargo/bin'), '/opt/rocm/bin']
+    if IS_WINDOWS:
+        # Where scripts\windows\ installers put things; a fresh install's
+        # user-PATH change only reaches processes started after it.
+        extras = [expand('~/llama.cpp/bin'), expand('~/.lmstudio/bin'),
+                  os.path.join(os.environ.get('LOCALAPPDATA', expand('~')), 'Programs', 'Ollama')]
     parts = base.split(os.pathsep)
     for e in extras:
         if e not in parts:
