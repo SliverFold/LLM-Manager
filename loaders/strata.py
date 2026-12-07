@@ -235,27 +235,46 @@ def host_family():
     return None
 
 
+def tag_key(tag):
+    """Sort key for a Strata tag: '0.2.28-rocm-gfx120x' -> (0, 2, 28).
+
+    Non-numeric tags ('latest-<family>') sort below every release, so a pin
+    comparison never mistakes them for an upgrade.
+    """
+    m = re.match(r'^(\d+)\.(\d+)\.(\d+)', tag or '')
+    return tuple(int(x) for x in m.groups()) if m else (0, 0, 0)
+
+
+def installed_tags():
+    r = _run(['docker', 'images', IMAGE, '--format', '{{.Tag}}'], timeout=10)
+    return [t.strip() for t in ((r.stdout or '').splitlines() if r else []) if t.strip()]
+
+
 def image_tag():
-    """Image tag to run here: the pinned version + this computer's family.
+    """Image tag to run here: newest image pulled for this computer's family.
+
+    The IMAGE_VERSION pin is a floor, not the answer: the Update flow pulls a new
+    image, and a card that kept starting the pinned tag would run an engine the
+    Update button has already replaced (installed image and started image drift
+    apart, and the newer image's fixes never reach the service). When nothing is
+    pulled for the family yet, start the pinned tag and let Docker pull it.
 
     When the family cannot be told (no rocminfo, no nvidia-smi), fall back to the
     newest Strata image already pulled for this vendor: it demonstrably runs on
     this machine, which beats guessing a family that fails the engine check.
     """
     fam = host_family()
+    tags = installed_tags()
     if fam:
+        mine = [t for t in tags
+                if family_of_tag(t) == fam and tag_key(t) >= tag_key(IMAGE_VERSION)]
+        if mine:
+            return sorted(mine, key=tag_key, reverse=True)[0]
         return f'{IMAGE_VERSION}-{fam}'
     backend = host_backend()
-    r = _run(['docker', 'images', IMAGE, '--format', '{{.Tag}}'], timeout=10)
-    tags = [t.strip() for t in ((r.stdout or '').splitlines() if r else []) if t.strip()]
-
-    def _key(tag):
-        m = re.match(r'^(\d+)\.(\d+)\.(\d+)', tag)
-        return tuple(int(x) for x in m.groups()) if m else (0, 0, 0)
-
     cands = [t for t in tags
              if family_of_tag(t) and (not backend or family_backend(family_of_tag(t)) == backend)]
-    cands.sort(key=_key, reverse=True)
+    cands.sort(key=tag_key, reverse=True)
     return cands[0] if cands else None
 
 
@@ -575,7 +594,9 @@ class StrataLoader(Loader):
             # container.
             fam = host_family()
             mine = [t for t in tags if family_of_tag(t) == fam] if fam else []
-            cur = (mine or tags)[0]
+            # Newest first, so the version shown on the card is the tag
+            # image_tag() will actually start (docker lists in pull order).
+            cur = sorted(mine or tags, key=tag_key, reverse=True)[0]
             out['installed'] = True
             out['version'] = cur
             out['detail'] = f'image {IMAGE}:{cur}'

@@ -433,12 +433,16 @@ docker run -d --name mgr_{key} \\
 {model_mount}    {image} vllm serve "{model}" \\
         {serve_flags} \\
     > {log_file} 2>&1
+pkill -f "docker logs -f mgr_{key}" 2>/dev/null || true
+nohup docker logs -f mgr_{key} >> {log_file} 2>&1 &
 echo "vllm {model} starting on port {port} (log: {log_file})"
 """
         stop = f"""#!/usr/bin/env bash
 set -euo pipefail
 pkill -f "^vllm serve.*{model.replace('/', '\\\\/')}" 2>/dev/null || true
+docker stop --time 60 mgr_{key} 2>/dev/null || true
 docker rm -f mgr_{key} 2>/dev/null || true
+pkill -f "docker logs -f mgr_{key}" 2>/dev/null || true
 echo "vllm {key} stopped"
 """
         start_path, stop_path = write_scripts(start, stop, key)

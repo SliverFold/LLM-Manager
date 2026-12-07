@@ -537,6 +537,7 @@ mkdir -p "$(dirname "$LOG")"
 docker rm -f {container} 2>/dev/null || true
 API_KEY="$(cat "{key_file}")"
 {run_block}
+pkill -f "docker logs -f {container}" 2>/dev/null || true
 nohup docker logs -f {container} >> "$LOG" 2>&1 &
 echo "radiance {model} starting on port {port} (log: $LOG)"
 """
@@ -545,6 +546,7 @@ echo "radiance {model} starting on port {port} (log: $LOG)"
 set -euo pipefail
 docker stop --time 60 {container} 2>/dev/null || true
 docker rm {container} 2>/dev/null || true
+pkill -f "docker logs -f {container}" 2>/dev/null || true
 echo "radiance {model} stopped"
 """
 

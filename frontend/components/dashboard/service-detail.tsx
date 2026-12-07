@@ -1070,6 +1070,10 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
       const result = await readJson<{ success: boolean; message?: string; error?: string; warnings?: string[] }>(response);
       if (result.success) {
         toast.success(t('sd.startSuccess'));
+        // A 27B on two consumer cards does not answer for a minute or two (and a
+        // cold compile-cache start can take ten). Without this the card looks
+        // hung and the next click is Stop, which kills a load that was fine.
+        toast.info(t('sd.startSlowNote'), { duration: 12000 });
         // The launch went through, but the VRAM pre-flight may have trimmed the
         // card's %VRAM claim or flagged a context that cannot fit the card.
         // Show it — a service that dies a minute into loading otherwise looks

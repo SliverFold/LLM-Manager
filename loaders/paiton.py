@@ -432,7 +432,7 @@ echo "paiton {model} starting on port {port} (log: $LOG)"
 
         stop = f"""#!/usr/bin/env bash
 set -euo pipefail
-docker stop {container} 2>/dev/null || true
+docker stop --time 60 {container} 2>/dev/null || true
 docker rm -f {container} 2>/dev/null || true
 pkill -f "docker logs -f {container}" 2>/dev/null || true
 echo "paiton {model} stopped"

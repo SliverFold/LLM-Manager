@@ -27,6 +27,33 @@ Notable changes to LLM-Manager. Newest first.
   down, an orphaned `docker logs -f` tail, and "stopped earlier and was never
   cleared" on the next Start. One `stop_grace = 60` feeds both the
   `--stop-timeout` and the `docker stop` call (`4cc2ffe`).
+- vLLM (docker) cards shipped **no log capture at all**: the start script never
+  redirected the `docker run`, and the stop script `pkill`ed the `docker run`
+  client (leaving the container up and the `docker logs -f` tail orphaned), so
+  the log drawer was empty for the one card whose startup you most need to read.
+  The run is now tailed to the card's log file (reaped on Stop like every other
+  card), and Stop stops the **container** (`docker stop --time 120` — vLLM
+  flushes its KV-cache prefix store on SIGTERM) with a `pkill` fallback for a
+  container started outside the manager. The CUDA/ROCm compose example and the
+  hand-written run-vllm-docker script got the same treatment.
+- Stop hygiene on the other docker cards: radiance's and ollama's `pkill`
+  matched the **manager's own Flask process** (`pkill -f app.py`) and orphaned
+  the container; strata's `pkill` targeted `strata_anthropic_gateway`, a module
+  name that no longer exists in the image (the process is `strata-gateway`), so
+  a container started outside the manager could never be stopped. All three now
+  stop by container name first, with a command-only `pkill` fallback, and
+  radiance's stop honours its 120 s engine drain.
+- Strata ran an **old image the moment an update failed**: the version pin was
+  0.2.27 and the tag search took the newest installed tag, so a pulled-but-
+  broken 0.2.26 (bad ROCm runner — it fails in the engine before the gateway
+  logs anything) would be started next, and a failed Update's own retry used the
+  pin, not what this computer resolved to. 0.2.27 is now a floor and the
+  fallback for `latest`/`current` is the newest tag that `image_tag()` will
+  actually run; the Update dialog's "current version" reads the resolved tag.
+- Start now shows a second toast — "Some models take several minutes to load" —
+  in all 9 locales, next to the existing "Starting service…". The backend's
+  Start request blocks until the engine answers `/v1/models`, so a 27B across
+  two cards is silent for minutes; a 3-minute timer now says so up front.
 - Manager restarts took the models with them: the backend unit had systemd's
   default `KillMode=control-group`, so a restart SIGTERMs — then SIGKILLs —
   every serving process in the cgroup (journal: `stop-sigterm timed out.
