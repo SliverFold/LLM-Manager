@@ -14,7 +14,7 @@ import type { ServiceInfo, GPUInfo } from '@/lib/types';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useLoaders, useSystemInfo, pollMs } from '@/hooks/use-dashboard-data';
 import { toast } from 'sonner';
-import { getApiUrl } from '@/lib/api-config';
+import { getApiUrl, readJson } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
 import { ServiceNamePicker } from '@/components/dashboard/service-picker';
 import { VENDOR_CHIP } from '@/components/dashboard/installer-section';
@@ -1064,7 +1064,10 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({}),
       });
-      const result = await response.json();
+      // readJson, not response.json(): a launch keeps this request open while the
+      // backend regenerates the script and runs it, so a proxy/backend hiccup
+      // during that window used to land in the toast as "… is not valid JSON".
+      const result = await readJson<{ success: boolean; message?: string; error?: string; warnings?: string[] }>(response);
       if (result.success) {
         toast.success(t('sd.startSuccess'));
         // The launch went through, but the VRAM pre-flight may have trimmed the
@@ -1075,7 +1078,11 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
           toast.warning(w, { duration: 12000 });
         }
       } else {
-        toast.error(t('sd.startFailed', { msg: result.message }));
+        // The backend reports a script failure as {message, error(stderr)}: show
+        // both, otherwise the toast just says "Failed to start service" and the
+        // real reason (the script's stderr) is invisible.
+        const detail = [result.message, result.error].filter(Boolean).join(': ');
+        toast.error(t('sd.startFailed', { msg: detail || t('page.unknownError') }));
       }
     } catch (error) {
       toast.error(t('sd.startFailed', { msg: error instanceof Error ? error.message : t('page.unknownError') }));
@@ -1088,9 +1095,9 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     setIsLoading(true);
     try {
       const response = await fetch(getApiUrl(`/api/service/${serviceKey}/stop`), { method: 'POST' });
-      const result = await response.json();
+      const result = await readJson<{ success: boolean; message?: string; error?: string }>(response);
       if (result.success) toast.success(t('sd.stopSuccess'));
-      else toast.error(t('sd.stopFailed', { msg: result.message }));
+      else toast.error(t('sd.stopFailed', { msg: [result.message, result.error].filter(Boolean).join(': ') || t('page.unknownError') }));
     } catch (error) {
       toast.error(t('sd.stopFailed', { msg: error instanceof Error ? error.message : t('page.unknownError') }));
     } finally {
@@ -1107,12 +1114,12 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     setIsLoading(true);
     try {
       const response = await fetch(getApiUrl(`/api/service/${serviceKey}/remove`), { method: 'POST' });
-      const result = await response.json();
+      const result = await readJson<{ success: boolean; message?: string }>(response);
       if (result.success) {
         toast.success(t('sd.removeSuccess'));
         onRemoved?.(serviceKey);
       } else {
-        toast.error(t('sd.removeFailed', { msg: result.message }));
+        toast.error(t('sd.removeFailed', { msg: result.message || t('page.unknownError') }));
       }
     } catch (error) {
       toast.error(t('sd.removeFailed', { msg: error instanceof Error ? error.message : t('page.unknownError') }));
