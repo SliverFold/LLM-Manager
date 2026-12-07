@@ -2,6 +2,50 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+## [2026-12-06]
+
+### Fixed — launcher audit (all 8 cards, offline)
+- LM Studio **Stop did nothing at all**: the generated stop script closed the
+  pgrep pattern's quote twice, so bash read the rest of the file as one string
+  and exited 2 with `syntax error near unexpected token '('`. Every Stop
+  answered "Failed to stop service" and the server kept serving (`1d95d9d`).
+- LM Studio **Start blocked on the model load**: `lms load` ran in the
+  foreground of a script app.py runs with a 300 s budget, so a 27B across two
+  cards was killed mid weight-copy ("Start timed out") while the request sat
+  open for minutes. The load is detached (`setsid`, output to the card log),
+  and a Start clicked during a load no longer queues a second load or tears the
+  daemon down under the first (`1d95d9d`).
+- The "json error" toast on launch: the launcher actions called `res.json()`
+  blindly. The browser reaches Flask through the Next.js :3000 proxy, so a
+  dropped or restarted request surfaced a JSON *syntax* error ("Unexpected
+  token '<' … is not valid JSON") that read like a broken config file.
+  `readJson()` says what actually happened; script failures show message +
+  stderr instead of the bare "Failed to start service" (`7a6494a`).
+- Strata Stop: `docker stop --time 120` exceeded the stop route's 90 s budget,
+  so Python killed the `docker stop` client mid-grace — "Stop timed out:
+  container is still alive after 2 minutes" for a container that was shutting
+  down, an orphaned `docker logs -f` tail, and "stopped earlier and was never
+  cleared" on the next Start. One `stop_grace = 60` feeds both the
+  `--stop-timeout` and the `docker stop` call (`4cc2ffe`).
+- Manager restarts took the models with them: the backend unit had systemd's
+  default `KillMode=control-group`, so a restart SIGTERMs — then SIGKILLs —
+  every serving process in the cgroup (journal: `stop-sigterm timed out.
+  Killing.` behind an lm-studio core-dump storm). `KillMode=process` +
+  `TimeoutStopSec=15`; the metrics shim is unaffected (`_ensure_shim()` finds
+  it via its pid file) (`3520445`).
+
+### Added
+- Starting a card while another card on the same GPU is **still loading** now
+  warns in the toast. Every VRAM pre-flight budgets against live free VRAM, and
+  a model that is still copying weights has not committed its allocation yet —
+  so both cards get a clean estimate and one of the two loads stalls or dies at
+  reservation. Advice, never a veto (`d7b3fed`).
+
+Verified without touching a running service: `bash -n` over every generated
+script, `py_compile` over the loaders, `tsc --noEmit` for the UI, the affected
+cards' scripts regenerated and diffed, and the new guard exercised against
+stubs (7 cases, including the recorded Strata-under-LM-Studio collision).
+
 ## [2026-12-05]
 
 ### Fixed — start/stop & benchmark script audit
