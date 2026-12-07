@@ -537,12 +537,21 @@ def _check_service_status_uncached(service_key):
                 port = service.get('port', service.get('default_params', {}).get('port', 8000))
                 port_accessible = _port_health(port)
                 gpu_memory = get_process_gpu_usage(pid)
+                # Same rule as the process path below: a running container is
+                # not a loaded model — the engine inside can be up with an
+                # empty /v1/models (a load that died on VRAM, or one still
+                # copying weights) and the card would otherwise read 'running'
+                # while chat answered nothing at all.
+                served = (_engine_model_count(port, service.get('api_key', ''))
+                          if port_accessible else None)
                 return {
                     'status': 'running',
                     'pid': pid,
                     'cpu_percent': cpu_percent,
                     'memory_mb': memory_mb,
                     'port_accessible': port_accessible,
+                    'models_served': served,
+                    'model_loaded': (served > 0) if served is not None else None,
                     'gpu_memory_mb': gpu_memory,
                     'uptime': datetime.fromtimestamp(proc.create_time()).strftime('%Y-%m-%d %H:%M:%S'),
                     'uptime_seconds': int(time.time() - proc.create_time())
@@ -572,8 +581,18 @@ def _check_service_status_uncached(service_key):
                 port = service.get('port', service.get('default_params', {}).get('port', 8000))
                 port_accessible = _port_health(port)
 
-                # Get this process's GPU usage
-                gpu_memory = get_process_gpu_usage(pid)
+                # A live process and a usable model are different things. Every
+                # loader here keeps its HTTP server up even when no model is
+                # loaded — LM Studio does it after a failed load ('unable to
+                # allocate ROCm0 buffer', 'Model not found', 'V Cache
+                # Quantization requires flash attention'), and the card read
+                # green while each chat request came back empty. Ask the API
+                # what it actually serves so the UI and the chat page can say
+                # "server up, nothing loaded" instead of going silent.
+                # (Dec 7: after a reboot three cards failed their loads on VRAM
+                # and all three still reported 'running'.)
+                served = (_engine_model_count(port, service.get('api_key', ''))
+                          if port_accessible else None)
 
                 return {
                     'status': 'running',
@@ -581,6 +600,8 @@ def _check_service_status_uncached(service_key):
                     'cpu_percent': cpu_percent,
                     'memory_mb': memory_mb,
                     'port_accessible': port_accessible,
+                    'models_served': served,
+                    'model_loaded': (served > 0) if served is not None else None,
                     'gpu_memory_mb': gpu_memory,
                     'uptime': datetime.fromtimestamp(proc.create_time()).strftime('%Y-%m-%d %H:%M:%S'),
                     'uptime_seconds': int(time.time() - proc.create_time())
@@ -3905,6 +3926,26 @@ def get_hermes_webapp_link():
                 profile = _ensure_hermes_profile(service_key, service)
         except Exception as e:
             return jsonify({'success': False, 'message': f'Could not prepare the chat profile: {e}'}), 500
+        # A Hermes tab pointed at a server with nothing behind it reproduces
+        # exactly the Dec 7 symptom: the card looks fine, the tab opens, and the
+        # reply never arrives (no error, just silence). Pre-flight the engine so
+        # the UI can say why instead: the engine port must be listening AND must
+        # report at least one loaded model. ?force=1 opens the tab anyway
+        # (history browsing), and an unknown model count (auth-only engines such
+        # as the Strata desktop app) is never treated as a failure.
+        if not request.args.get('force'):
+            eport = int(service.get('default_params', {}).get('port')
+                        or service.get('port') or 0)
+            if eport and not _port_listening(eport):
+                return jsonify({'success': False, 'chat_profile': profile,
+                                'message': f'Nothing is listening on port {eport} — start this '
+                                           f'service before opening a chat (force=1 to open anyway).'}), 503
+            served = _engine_model_count(eport, service.get('api_key', '')) if eport else None
+            if served == 0:
+                return jsonify({'success': False, 'chat_profile': profile,
+                                'message': f'The engine on port {eport} is up but has NO model '
+                                           f'loaded, so a chat here can never answer. Open the card '
+                                           f'log and reload the model (force=1 to open anyway).'}), 503
     try:
         env = os.environ.copy()
         env['PATH'] = env.get('PATH', '') + os.pathsep + os.path.expanduser('~/.hermes/hermes-agent/.hermes/bin')
@@ -5525,6 +5566,73 @@ def _shim_stats_for(service_key):
     return None
 
 
+def _service_api_port(service_key, service):
+    """The port a chat client (web chat, OpenClaw, Agent Canvas, OpenCode)
+    should be pointed at: the metrics shim's listener when the shim is
+    genuinely serving this card, otherwise the engine port itself.
+
+    The previous test everywhere was "is something listening on engine_port +
+    1000", which is not safe. The shim is spawned detached
+    (start_new_session=True) and was only ever killed by the pid written in
+    shim.pid, so one can outlive a manager restart and keep holding 46987 +
+    9010 while the engine behind it is gone — and a shim whose bind failed used
+    to sit there doing nothing. Handing that port to a chat client produces a
+    connection that answers with *nothing*: no error the user can act on, just
+    silence, while every card still looks healthy. So both ends have to be up
+    before the shim is used: the shim's own /stats must list this card, its
+    listener must actually be bound, and the engine port behind it must be
+    answering. (Dec 7: chat through 46987 never answered while llmster on
+    45987 had no model loaded at all.)"""
+    port = int(service.get('default_params', {}).get('port')
+               or service.get('port') or 8000)
+    if not _shim_enabled_for(service):
+        return port
+    st = _shim_stats_for(service_key)
+    if not st:
+        return port          # nothing answering /stats: nothing to proxy through
+    shim_port = int((st.get('shim') or {}).get('public_port') or 0)
+    if not shim_port:
+        shim_port = int(service.get('metrics_shim_port')
+                        or service.get('shim_port') or (port + 1000))
+    if not _port_listening(shim_port) or not _port_listening(port):
+        return port
+    return shim_port
+
+
+_MODEL_COUNT_CACHE = {}   # port -> (monotonic_ts, count)
+
+
+def _engine_model_count(port, api_key=''):
+    """How many models the OpenAI server on `port` currently serves, or None
+    when it did not answer. A live engine process is not a loaded model: LM
+    Studio keeps llmster/llama-server up after a failed load ('unable to
+    allocate ROCm0 buffer', 'Model not found'), and the card then reads green
+    while /v1/models comes back empty and every chat request gets nothing.
+    (Dec 7: three cards failed their load this way after a reboot and all
+    looked 'running'.)
+
+    Cached per port for a few seconds: the status poller runs over every
+    running card, and a busy engine can take its time answering — the dashboard
+    must not pay a 2 s timeout per card every cycle just to learn something
+    that changes once per model load."""
+    hit = _MODEL_COUNT_CACHE.get(port)
+    if hit is not None and time.monotonic() - hit[0] < 4.0:
+        return hit[1]
+    count = None
+    try:
+        req = urllib.request.Request(f'http://127.0.0.1:{port}/v1/models')
+        if api_key:
+            req.add_header('Authorization', f'Bearer {api_key}')
+        with urllib.request.urlopen(req, timeout=2) as r:
+            data = json.loads(r.read().decode())
+        models = data.get('data')
+        count = len(models) if isinstance(models, list) else 0
+    except Exception:
+        count = None
+    _MODEL_COUNT_CACHE[port] = (time.monotonic(), count)
+    return count
+
+
 def _merge_shim(payload, st, timings=False):
     """Overlay shim-measured stats on a loader's metrics payload. Only keys
     the shim actually observed are copied. With timings=False the loader's
@@ -6798,17 +6906,29 @@ def get_service_chat(service_key):
     if service_key not in SERVICES:
         return jsonify({'success': False, 'message': 'Service not found'}), 404
     service = SERVICES[service_key]
-    port = service.get('default_params', {}).get('port', 8000)
     # Metric-silent card with the shim on: chat through the SHIM port so this
     # chat's tokens show up on the Throughput card. Transparent proxy, so the
-    # chat behaves identically; engine port if no shim is listening.
-    shim_port = service.get('metrics_shim_port') or service.get('shim_port') or (int(port) + 1000)
-    if _shim_enabled_for(service) and _port_listening(shim_port):
-        port = shim_port
+    # chat behaves identically — but only while the shim is demonstrably
+    # serving this card (its /stats lists it, its listener is bound, and the
+    # engine port behind it answers). "Something is listening on port+1000"
+    # was not enough: a detached shim that outlived its pidfile kept 46987
+    # pointed at an engine that no longer existed, and the chat page got a
+    # connection with no answer in it. _service_api_port falls back to the
+    # engine port, where the failure at least says what is wrong.
+    port = _service_api_port(service_key, service)
     name = service.get('name', service_key)
     loader = service.get('loader', '')
+    # Tell the page whether the server it is about to talk to actually has a
+    # model in it, so a failed load shows up as a message instead of an empty
+    # transcript.
+    engine_port = int(service.get('default_params', {}).get('port')
+                      or service.get('port') or 8000)
+    served = _engine_model_count(engine_port, service.get('api_key', ''))
     return render_template('chat.html', port=port, name=name, loader=loader,
-                           api_key=service.get('api_key', ''))
+                           api_key=service.get('api_key', ''),
+                           engine_port=engine_port,
+                           models_served=served,
+                           log_file=service.get('log_file', ''))
 
 def _system_disks():
     """Every real block drive on the machine, mounted or not, with its mount
