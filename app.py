@@ -3665,11 +3665,7 @@ def _openclaw_point_at(service_key, service):
     model_id = _service_model_id(service_key, service)
     if not model_id:
         return
-    api_port = service.get('default_params', {}).get('port') or service.get('port') or 8000
-    shim_port = (service.get('metrics_shim_port') or service.get('shim_port')
-                 or (int(api_port) + 1000))
-    if _shim_enabled_for(service) and _port_listening(shim_port):
-        api_port = shim_port
+    api_port = _service_api_port(service_key, service)
     want_provider = {
         'baseUrl': f'http://127.0.0.1:{api_port}/v1',
         'api': 'openai-completions',
@@ -3719,11 +3715,9 @@ def _openhands_point_at(service_key, service):
         time.sleep(2.5)
     if not sess_key:
         return
-    api_port = service.get('default_params', {}).get('port') or service.get('port') or 8000
-    shim_port = (service.get('metrics_shim_port') or service.get('shim_port')
-                 or (int(api_port) + 1000))
-    if _shim_enabled_for(service) and _port_listening(shim_port):
-        api_port = shim_port
+    # Engine port, or the metrics shim in front of it when the shim is really
+    # serving this card (see _service_api_port).
+    api_port = _service_api_port(service_key, service)
     card_key = service.get('api_key') or ''
     model_id = None
     try:  # live /v1/models: Strata serves its own lowercased id, not the card name
@@ -3830,15 +3824,10 @@ def _start_harness(kind, service_key, service):
         p = _harness_procs.get(service_key)
         if not (p and p.poll() is None):
             cfg.mkdir(parents=True, exist_ok=True)
-            api_port = service.get('default_params', {}).get('port') or service.get('port') or 8000
-            # Metric-silent cards with the shim on: point OpenCode at the SHIM
-            # port so this chat's traffic lands on the Throughput card. The
-            # shim streams straight through to the engine, so behavior is
-            # unchanged; fall back to the engine port if no shim is listening.
-            shim_port = (service.get('metrics_shim_port') or service.get('shim_port')
-                         or (int(api_port) + 1000))
-            if _shim_enabled_for(service) and _port_listening(shim_port):
-                api_port = shim_port
+            # Engine port, or the metrics shim in front of it when the shim is
+            # really serving this card (see _service_api_port) — a shim that is
+            # only listening turns the harness silent instead of informative.
+            api_port = _service_api_port(service_key, service)
             model_id = _service_model_id(service_key, service)
             conf = {
                 '$schema': 'https://opencode.ai/config.json',
@@ -5458,6 +5447,11 @@ def _svc_cache_avg(service_key):
 # listens on port+1000 and clients must route through it — the payload
 # carries shim_hint so the gap is visible, not guessed.
 SHIM_ADMIN_PORT = 9010
+# Wall-clock time of the last shim spawn from this process, so a shim that
+# cannot bind (ports still held, or a foreign holder we will not kill) does not
+# get respawned once per status poll — each doomed spawn fought the previous
+# one for 9010 and the log filled with EADDRINUSE.
+_SHIM_LAST_SPAWN = 0.0
 SHIM_LOCK = threading.Lock()
 
 
@@ -5503,6 +5497,7 @@ def _shim_stats():
 
 def _ensure_shim():
     """(Re)start the shim so it matches current card config. Boot + lazy."""
+    global _SHIM_LAST_SPAWN
     with SHIM_LOCK:
         targets = _shim_targets()
         pid = None
@@ -5518,6 +5513,14 @@ def _ensure_shim():
             cfg_path.write_text(json.dumps(targets))
             want = {t['key'] for t in targets}
             if alive is None or set(alive) != want:
+                if alive is None and time.time() - _SHIM_LAST_SPAWN < 6.0:
+                    # We just spawned one and it is not answering /stats yet.
+                    # Retrying on the next poll instead of hammering: each
+                    # extra spawn fights the previous one for 9010 and logs
+                    # EADDRINUSE, and a shim that could not bind now (Dec 7:
+                    # 46987 + 9010 were held by the shim from before the
+                    # reboot) cannot bind on attempt two either.
+                    return
                 if pid:
                     try:
                         os.kill(pid, signal.SIGTERM)
@@ -5532,17 +5535,76 @@ def _ensure_shim():
                             time.sleep(0.3)
                     except Exception:
                         pass
+                # The pidfile only ever names the LAST shim the manager
+                # started, so it cannot find a shim that outlived a backend
+                # restart — they are spawned with start_new_session=True, so a
+                # unit stop leaves them running (the journal says exactly that:
+                # "Unit process 1127 (python) remains running after unit
+                # stopped"). Such a shim keeps the admin port and the public
+                # listeners, and every newer shim then dies with EADDRINUSE
+                # (twice in ~/logs/metrics_shim.log) while chat clients stay
+                # pointed at the old one and its dead upstream. Reap by PORT,
+                # not by pidfile: kill whatever is LISTENing on the ports this
+                # shim needs — but only processes that are themselves shim.py,
+                # never an engine that legitimately owns its port.
+                for p in [SHIM_ADMIN_PORT] + [t['public_port'] for t in targets]:
+                    for holder in _port_holder_pids(p):
+                        if holder == pid:
+                            continue
+                        try:
+                            cmd = psutil.Process(holder).cmdline()
+                        except Exception:
+                            continue
+                        if not any('shim.py' in str(c) for c in cmd):
+                            continue
+                        try:
+                            os.kill(holder, signal.SIGTERM)
+                        except Exception:
+                            pass
+                time.sleep(0.6)
+                _SHIM_LAST_SPAWN = time.time()
                 log = os.path.expanduser('~/logs/metrics_shim.log')
                 os.makedirs(os.path.dirname(log), exist_ok=True)
                 subprocess.Popen(
                     [sys.executable, str(REPO_DIR / 'shim.py'),
-                     '--config', str(cfg_path), '--admin', str(SHIM_ADMIN_PORT)],
+                     '--config', str(cfg_path), '--admin', str(SHIM_ADMIN_PORT),
+                     '--pidfile', str(REPO_DIR / 'shim.pid')],
                     stdout=open(log, 'a'), stderr=subprocess.STDOUT,
                     start_new_session=True)
                 for _ in range(20):
                     if _shim_stats() is not None:
                         break
                     time.sleep(0.25)
+            else:
+                # /stats says the shim is exactly right for the current cards.
+                # But is it OURS? Today shim.pid contained 1127 — a process
+                # that had been dead for days — while a shim from before the
+                # reboot answered on 9010 and owned 46987. Every other path
+                # (Stop, restart, the reap above) finds the shim through that
+                # file, so a stale file means the real holder can never be
+                # killed and no future spawn can get its ports. Re-adopt it:
+                # write the pid of whoever is actually listening.
+                tracked = False
+                if pid:
+                    try:
+                        os.kill(pid, 0)
+                        tracked = True
+                    except Exception:
+                        tracked = False
+                if not tracked:
+                    for holder in _port_holder_pids(SHIM_ADMIN_PORT):
+                        try:
+                            cmd = psutil.Process(holder).cmdline()
+                        except Exception:
+                            continue
+                        if any('shim.py' in str(c) for c in cmd):
+                            try:
+                                pid_path.write_text(str(holder))
+                                print(f'shim: pidfile was stale ({pid}), re-adopted the '
+                                      f'shim holding {SHIM_ADMIN_PORT} ({holder})', flush=True)
+                            except Exception:
+                                pass
+                            break
         elif pid and alive is not None:
             try:
                 os.kill(pid, signal.SIGTERM)
