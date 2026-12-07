@@ -3367,10 +3367,41 @@ def stop_service(service_key):
                         break
                     time.sleep(2)
                 else:
+                    # Graceful stop expired and the engine is still there. The
+                    # old code only told the user to run `docker kill`
+                    # themselves — which is exactly what a Stop button is for,
+                    # and it matters: a container left running keeps the whole
+                    # engine loaded on the GPU. Dec 7: this card's stop hit the
+                    # deadline at 13:40, and its engine still held 29.5 GB on
+                    # GPU0 and 13.9 GB on GPU1 afterwards; every model load on
+                    # the manager's own cards then died on 'unable to allocate
+                    # ROCm0 buffer'. Escalate to SIGKILL ourselves. The
+                    # container is left stopped, not removed, so Start still
+                    # works.
+                    subprocess.run(['docker', 'kill', cname],
+                                   capture_output=True, timeout=30)
+                    killed_deadline = time.time() + 15
+                    while time.time() < killed_deadline:
+                        try:
+                            chk = subprocess.run(
+                                ['docker', 'ps', '--filter', f'name={cname}',
+                                 '--format', '{{.Names}}'],
+                                capture_output=True, text=True, timeout=10)
+                        except Exception:
+                            chk = None
+                        if chk is not None and chk.returncode == 0 and not chk.stdout.strip():
+                            break
+                        time.sleep(1)
+                    else:
+                        return jsonify({
+                            'success': False,
+                            'message': (f'Stop timed out: container "{cname}" ignored both stop and '
+                                        f'kill — kill it with: docker kill {cname}')
+                        })
                     return jsonify({
-                        'success': False,
-                        'message': (f'Stop timed out: container "{cname}" is still alive after '
-                                    f'2 minutes — kill it with: docker kill {cname}')
+                        'success': True,
+                        'message': ('Service stopped (SIGKILL after the graceful '
+                                    'stop deadline — the engine was not shutting down)'),
                     })
             return jsonify({'success': True, 'message': 'Service stopped', 'output': result.stdout})
         else:
