@@ -40,8 +40,11 @@ container with a stand-in image; a real vLLM start needs
 driver, else Vulkan; `%USERPROFILE%\llama.cpp\bin` on the user PATH), Ollama
 and LM Studio (winget install/upgrade/uninstall). Every other installer card
 answers "not available on Windows yet"; cancelling a job kills its process
-tree. Checked with dry runs; no real install was run. ComfyUI still needs its
-start path ported (`.venv/bin/python`) before an installer makes sense.
+tree. Checked with dry runs; no real install was run.
+ComfyUI: start/stop/logs from the dashboard work on Windows (checked with a
+stand-in checkout), and `scripts\windows\install_comfyui.ps1` clones it,
+makes the venv and installs PyTorch from the CUDA index (cu128) before
+requirements.txt - PyPI's Windows torch is CPU-only. Dry run only.
 
 0. **Platform layer** (`platform_compat.py`): `IS_WINDOWS`, process find/kill
    via psutil, detached spawn flags, `run_script()` (`.ps1` via PowerShell,

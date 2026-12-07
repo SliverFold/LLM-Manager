@@ -86,8 +86,9 @@ interfaces). `windows\manager.ps1 status|start|stop|restart` controls it,
 `windows\uninstall.ps1` removes the tasks, logs are in
 `%USERPROFILE%\logs\llm-manager-*.log`. Works today: GPU/system monitor
 (NVIDIA), llama.cpp and Ollama services, vLLM through Docker Desktop
-(`docker pull vllm/vllm-openai:latest` first), and the llama.cpp, Ollama and
-LM Studio installers (Ollama and LM Studio through winget). Status and plan:
+(`docker pull vllm/vllm-openai:latest` first), ComfyUI start/stop, and the
+llama.cpp, Ollama, LM Studio (both through winget) and ComfyUI installers.
+Status and plan:
 [docs/windows-plan.md](docs/windows-plan.md).
 
 ---

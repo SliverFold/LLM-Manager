@@ -24,7 +24,27 @@ def _syntax_errors(path):
     return int(r.stdout.strip())
 
 
-@pytest.mark.parametrize('name', ['install_llamacpp.ps1', 'uninstall_llamacpp.ps1', 'install_winget.ps1'])
+def test_comfyui_dry_run(tmp_path):
+    r = subprocess.run(pc.script_argv(os.path.join(WIN, 'install_comfyui.ps1'))
+                       + ['-Dir', str(tmp_path / 'ComfyUI'), '-DryRun'],
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert 'python: ' in r.stdout and 'Python 3.' in r.stdout
+    if pc.IS_WINDOWS and subprocess.run(['where', 'nvidia-smi'], capture_output=True).returncode == 0:
+        assert 'download.pytorch.org/whl/cu128' in r.stdout
+    assert not (tmp_path / 'ComfyUI').exists()
+
+
+def test_comfyui_commands():
+    import installer
+    cmd = installer._build_install_cmd('comfyui', dict(dir='C:/x/Comfy'))
+    assert cmd[-3].endswith('install_comfyui.ps1') and cmd[-1] == 'C:/x/Comfy'
+    un = installer._windows_job_cmd('comfyui', dict(dir='C:/x/Comfy', remove_checkout=True), 'uninstall')
+    assert un[-3] == '-Dir' and un[-1] == '-RemoveCheckout'
+
+
+@pytest.mark.parametrize('name', ['install_llamacpp.ps1', 'uninstall_llamacpp.ps1', 'install_winget.ps1',
+                                  'install_comfyui.ps1', 'uninstall_comfyui.ps1'])
 def test_scripts_parse(name):
     assert _syntax_errors(os.path.join(WIN, name)) == 0
 

@@ -79,6 +79,20 @@ def windows_disks():
     return out
 
 
+def venv_python(venv_dir):
+    """The python of a venv: <venv>/bin/python, or <venv>\\Scripts\\python.exe on Windows."""
+    if IS_WINDOWS:
+        return os.path.join(str(venv_dir), 'Scripts', 'python.exe')
+    return os.path.join(str(venv_dir), 'bin', 'python')
+
+
+def tail_lines(path, lines):
+    """Last `lines` lines of a text file (the `tail -n` the Linux code shells out to)."""
+    from collections import deque
+    with open(path, encoding='utf-8', errors='replace') as f:
+        return ''.join(deque(f, maxlen=max(1, int(lines))))
+
+
 def uid_gid():
     """(uid, gid) of this process; (None, None) on Windows."""
     if IS_WINDOWS:

@@ -36,6 +36,12 @@ WIN_WINGET_APPS = {
 
 def _windows_job_cmd(kind, params, operation):
     """Command for an install/update/uninstall job on Windows, or None."""
+    if kind == 'comfyui':
+        d = os.path.expanduser(params.get('dir') or '~/ComfyUI-plain')
+        if operation == 'uninstall':
+            cmd = pc.script_argv(str(WIN_SCRIPTS_DIR / 'uninstall_comfyui.ps1')) + ['-Dir', d]
+            return cmd + (['-RemoveCheckout'] if params.get('remove_checkout') else [])
+        return pc.script_argv(str(WIN_SCRIPTS_DIR / 'install_comfyui.ps1')) + ['-Dir', d]
     if kind == 'llamacpp':
         d = os.path.expanduser(params.get('dir') or '~/llama.cpp')
         script = 'uninstall_llamacpp.ps1' if operation == 'uninstall' else 'install_llamacpp.ps1'
@@ -49,7 +55,7 @@ def _windows_job_cmd(kind, params, operation):
 
 
 def _windows_unsupported(kind):
-    return f'{kind}: not available on Windows yet (Windows installers: llama.cpp, Ollama, LM Studio)'
+    return f'{kind}: not available on Windows yet (Windows installers: llama.cpp, Ollama, LM Studio, ComfyUI)'
 
 JOBS = {}          # job_id -> {kind, status, log_file, exit_code, started_at, finished_at}
 JOBS_LOCK = threading.Lock()
@@ -996,7 +1002,7 @@ def detect_comfyui(venv=None):
     out = {'installed': False, 'dir': str(comfy_dir), 'version': None, 'installed_at': None, 'detail': ''}
     if comfy_dir.exists() and (comfy_dir / 'main.py').exists():
         out['installed'] = True
-        if (comfy_dir / '.venv' / 'bin' / 'python').exists():
+        if Path(pc.venv_python(comfy_dir / '.venv')).exists():
             out['detail'] = 'venv ready'
         else:
             out['detail'] = 'checkout present, no venv yet'

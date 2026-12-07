@@ -8471,7 +8471,7 @@ def start_comfyui():
     comfy_dir = Path(os.path.expanduser(body.get('dir') or '~/ComfyUI-plain'))
     if not (comfy_dir / 'main.py').exists():
         return jsonify({'success': False, 'message': f'No ComfyUI checkout at {comfy_dir} — install it first'}), 400
-    venv_python = comfy_dir / '.venv' / 'bin' / 'python'
+    venv_python = Path(pc.venv_python(comfy_dir / '.venv'))
     if not venv_python.exists():
         return jsonify({'success': False, 'message': f'No venv at {comfy_dir} — install ComfyUI first'}), 400
 
@@ -8505,9 +8505,9 @@ def start_comfyui():
     try:
         with open(log_file, 'ab') as lf:
             proc = subprocess.Popen(
-                cmd, stdout=lf, stderr=subprocess.STDOUT,
+                cmd, stdout=lf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                 env=env, cwd=str(comfy_dir),
-                start_new_session=True,  # detached — survives backend restarts
+                **pc.detached_kwargs(),  # detached — survives backend restarts
             )
     except Exception as e:
         return jsonify({'success': False, 'message': f'Failed to launch ComfyUI: {e}'}), 500
@@ -8522,6 +8522,8 @@ def get_comfyui_logs():
     lines = request.args.get('lines', 200, type=int)
     try:
         if os.path.exists(log_file):
+            if pc.IS_WINDOWS:  # no tail
+                return jsonify({'success': True, 'logs': pc.tail_lines(log_file, lines)})
             result = subprocess.run(
                 ['tail', '-n', str(lines), log_file],
                 capture_output=True,
