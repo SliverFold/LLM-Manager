@@ -84,7 +84,10 @@ else
     exit 1
   fi
   log "latest release tag:"
-  TAG="$(git ls-remote --tags "$REPO" 'b[0-9]*' | awk -F/ '{print $2}' | grep -oE 'b[0-9]+$' | sort -t b -k 2 -n | tail -1 || true)"
+  # Whole-line match only: grep -oE would also emit fragments of CI tags
+  # like master-12b5900 (-> "b5900"), which sort above the real b-tags and
+  # then fail rev-parse (see the update path below).
+  TAG="$(git ls-remote --tags "$REPO" 'refs/tags/b[0-9]*' | awk -F/ '{print $2}' | grep -E '^b[0-9]+$' | sort -V | tail -1 || true)"
   if [ -n "$TAG" ]; then
     log "cloning $TAG (shallow)"
     git clone --depth 1 --branch "$TAG" "$REPO" "$DIR"
@@ -96,7 +99,12 @@ fi
 
 # Update in place: if HEAD is not the newest tag, check it out + rebuild.
 CUR="$(git -C "$DIR" describe --tags --always 2>/dev/null || true)"
-LATEST="$(git -C "$DIR" tag 2>/dev/null | grep -oE 'b[0-9]+$' | sort -t b -k 2 -n | tail -1 || true)"
+# Whole-line match + version sort. The old `grep -oE 'b[0-9]+$' |
+# sort -t b -k 2 -n` matched fragments of CI tags (master-<sha> -> "b764743"):
+# numerically larger than any real b-tag, but not a real ref, so rev-parse
+# failed and the script silently reported "already current" without ever
+# advancing the checkout.
+LATEST="$(git -C "$DIR" tag 2>/dev/null | grep -E '^b[0-9]+$' | sort -V | tail -1 || true)"
 if [ -n "$LATEST" ] && [ "$CUR" != "$LATEST" ] && git -C "$DIR" rev-parse --verify -q "refs/tags/$LATEST" >/dev/null 2>&1; then
   log "updating $CUR -> $LATEST"
   git -C "$DIR" checkout -q "$LATEST"

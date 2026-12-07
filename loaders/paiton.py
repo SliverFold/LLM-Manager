@@ -84,13 +84,19 @@ PAITON_MODELS = {
     'Qwen3.8 27B (MXFP4)': {
         'slug': 'qwen38-mxfp4',
         'dir': 'Qwen3.8-MXFP4-DFlash2',
+        # r6+ (Dec 2026) launchers on main serve the 3-bit weights only and
+        # refuse run-mxfp4.sh outright: the MXFP4 rows run on image r5 with
+        # the launcher checked out at its tag. A git worktree keeps the r5
+        # launcher beside main (other Paiton cards keep using main's);
+        # weights/cache still resolve under the main repo root ($ROOT).
+        'worktree': '.worktrees/qwen38-r5',
         'launcher': 'run-mxfp4.sh',
         'type': 'flags',
         'gpus': 1,
         'weights': {
             'PAITON_TARGET_DIR': 'model-cache/qwen38-mxfp4',
             'PAITON_DRAFT_DIR': 'model-cache/qwen38-dflash2',
-            'PAITON_CACHE_DIR': 'runtime-cache/qwen38-rocm10-20261107',
+            'PAITON_CACHE_DIR': 'runtime-cache/qwen38-rocm10-20261123-r5',
         },
         # The launcher's 65k preset switches to the long-context mode
         # automatically when --context is above 65,536. MXFP4 long mode is
@@ -315,7 +321,9 @@ class PaitonLoader(Loader):
         container = cfg.get('fixed_container') or key
         log_file = f'/home/{os.getlogin()}/logs/paiton_{key}.log'
         os.makedirs(os.path.dirname(log_file), exist_ok=True)
-        launcher = os.path.join(repo, 'models', cfg['dir'], cfg['launcher'])
+        # Optional 'worktree': launcher lives in a linked worktree of the repo
+        # (e.g. the r5 tag for the MXFP4 row) instead of the main checkout.
+        launcher = os.path.join(repo, cfg.get('worktree', ''), 'models', cfg['dir'], cfg['launcher'])
         # KV cache selection (passed as a --kv-cache flag to the launcher for the
         # Qwen3.8 models).
         kv_cache = params.get('kv_cache') or 'fp8'
