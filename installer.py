@@ -54,6 +54,10 @@ def _windows_job_cmd(kind, params, operation):
     return None
 
 
+# Kinds _windows_job_cmd can install; the dashboard hides the other cards.
+WIN_INSTALLER_KINDS = ('comfyui', 'llamacpp', *WIN_WINGET_APPS)
+
+
 def _windows_unsupported(kind):
     return f'{kind}: not available on Windows yet (Windows installers: llama.cpp, Ollama, LM Studio, ComfyUI)'
 

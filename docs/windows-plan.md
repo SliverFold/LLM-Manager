@@ -45,6 +45,10 @@ ComfyUI: start/stop/logs from the dashboard work on Windows (checked with a
 stand-in checkout), and `scripts\windows\install_comfyui.ps1` clones it,
 makes the venv and installs PyTorch from the CUDA index (cu128) before
 requirements.txt - PyPI's Windows torch is CPU-only. Dry run only.
+UI: `/api/installer/status` returns `windows_kinds` on Windows and the
+dashboard lists only those installers (Backend: LM Studio, llama.cpp, Ollama,
+ComfyUI; System: Hermes Profiles, Model Map); the Frontend card is hidden.
+Checked in the browser.
 
 0. **Platform layer** (`platform_compat.py`): `IS_WINDOWS`, process find/kill
    via psutil, detached spawn flags, `run_script()` (`.ps1` via PowerShell,

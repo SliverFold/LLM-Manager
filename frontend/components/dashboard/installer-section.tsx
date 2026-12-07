@@ -207,7 +207,12 @@ interface InstallerStatus {
     service_profiles?: Record<string, string>;
   };
   jobs: { kind: string; status: string; log_file: string; started_at: string }[];
+  // Windows only: installer kinds that work there; other cards are hidden.
+  windows_kinds?: string[];
 }
+
+// Picker entries that configure rather than install, so they work everywhere.
+const CONFIG_KEYS = new Set(['hermesProfiles', 'modelmap']);
 
 // The Paiton release models available in the paiton-vllm-plugin repo. The slug
 // is passed to the backend's install_paiton.sh; the name is the dropdown label.
@@ -875,8 +880,11 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   useEffect(() => {
     try { localStorage.setItem('dashboard.installerOpen', JSON.stringify([...openCards])); } catch {}
   }, [openCards]);
+  // On Windows only the kinds the backend lists have an installer there.
+  const winKinds = status?.windows_kinds ? new Set(status.windows_kinds) : null;
+  const allowedKey = (k: string) => !winKinds || winKinds.has(k) || CONFIG_KEYS.has(k);
   const openKeyFor = (group: Set<string>) => {
-    for (const k of group) if (openCards.has(k)) return k;
+    for (const k of group) if (openCards.has(k) && allowedKey(k)) return k;
     return '';
   };
   const pickInstaller = (key: string) => {
@@ -928,7 +936,10 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
     if (!g) return;
     setLastPick((prev) => (prev[g] === key ? prev : { ...prev, [g]: key }));
   };
-  const lastKeyFor = (group: 'backend' | 'frontend' | 'system') => lastPick[group] || '';
+  const lastKeyFor = (group: 'backend' | 'frontend' | 'system') => {
+    const k = lastPick[group] || '';
+    return allowedKey(k) ? k : '';
+  };
   const expandGroup = (group: 'backend' | 'frontend' | 'system', groupKeys: Set<string>, from?: HTMLElement | null) => {
     const last = lastKeyFor(group);
     if (last && groupKeys.has(last)) { pickInstaller(last); return; }
@@ -4339,7 +4350,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                 ...mediaBackends.filter((b) => !b.kind.includes('llm') && b.kind.split('/')[0] === 'audio').map((b) => ({ key: b.slug, name: `${b.name} (${b.kind})`, ...inst(b.installed) })),
                 // safety valve: any future kind not covered above still shows
                 ...mediaBackends.filter((b) => !b.kind.includes('llm') && !['video', 'image', 'photo', 'audio'].includes(b.kind.split('/')[0])).map((b) => ({ key: b.slug, name: `${b.name} (${b.kind})`, ...inst(b.installed) })),
-              ]}
+              ].filter((e) => allowedKey(e.key))}
               value={openKeyFor(BACKEND_KEYS) || lastKeyFor('backend')}
               onChange={pickInstaller}
               width="w-full"
@@ -4380,7 +4391,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                 { key: 'openhands', name: 'OpenHands Agent Canvas', desc: t('inst.chatAgentNote'), ...inst(status?.openhands?.installed) },
                 { key: 'guidellm', name: 'Speed (GuideLLM)', header: t('inst.benchGroup'), ...inst(status?.guidellm?.installed) },
                 { key: 'intel', name: 'Brains & Tools (lm-eval)', ...inst(status?.intel?.installed) },
-              ]}
+              ].filter((e) => allowedKey(e.key))}
               value={openKeyFor(FRONTEND_KEYS) || lastKeyFor('frontend')}
               onChange={pickInstaller}
               width="w-full"
@@ -4418,7 +4429,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                 { key: 'hermesProfiles', name: 'Hermes Profiles' },
                 { key: 'modelmap', name: 'Model Map' },
                 ...(SHOW_MODEL_TOOLS ? [{ key: 'qwen', name: 'Qwen tools', ...inst(qwenToolsStatus?.installed, qwenToolsStatus?.version) }, { key: 'codex', name: 'Codex', ...inst(status?.codex?.installed, status?.codex?.version) }, { key: 'aider', name: 'Aider', ...inst(status?.aider?.installed, status?.aider?.version) }] : [])
-              ]}
+              ].filter((e) => allowedKey(e.key))}
               value={openKeyFor(SYSTEM_KEYS) || lastKeyFor('system')}
               onChange={pickInstaller}
               width="w-full"
@@ -4448,7 +4459,9 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
     // 'comfy' is pinned first (no reorder handle) — same rule as the service
     // card above it. The rest render in the saved order.
     const saved = (orderLeft || []).filter((id) => LEFT_IDS.includes(id) && id !== 'comfy');
-    return ['comfy', ...saved, ...LEFT_IDS.filter((id) => id !== 'comfy' && !saved.includes(id))];
+    const seq = ['comfy', ...saved, ...LEFT_IDS.filter((id) => id !== 'comfy' && !saved.includes(id))];
+    // Windows has no installer for any Frontend entry, so that card goes.
+    return winKinds ? seq.filter((id) => id !== 'frontend') : seq;
   })();
 
   return (

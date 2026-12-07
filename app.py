@@ -9179,6 +9179,8 @@ def get_installer_status():
                 cache.pop(old, None)
         cache[key] = (now, dict(data))
     data['jobs'] = jobs  # type: ignore[reportArgumentType]  # jobs is a list, not a detect dict
+    if pc.IS_WINDOWS:  # the dashboard shows only these installer cards
+        data['windows_kinds'] = list(installer.WIN_INSTALLER_KINDS)  # type: ignore[reportArgumentType]
     return jsonify(data)
 
 @app.route('/api/installer/vllm', methods=['POST'])
