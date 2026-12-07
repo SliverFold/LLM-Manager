@@ -5266,6 +5266,14 @@ def _hermes_profile_for_service(service_key, service=None):
         return 'vllm-' + service_key[len('vllm_'):].replace('_', '-')
     if service_key.startswith('radiance_'):
         return 'radiance-' + service_key[len('radiance_'):].replace('_', '-')
+    if service_key.startswith('llama_cpp_'):
+        # Dec 7: without this branch a llama.cpp card and an LM Studio card that
+        # point at the SAME .gguf both fall through to _profile_slug(model) and
+        # land on one shared profile (qwen3-8-27b-ud-iq3_xxs). Whichever card
+        # was opened last overwrote model.base_url for both, so the LM Studio
+        # chat was silently talking to the llama.cpp port 8004 — a stopped
+        # engine — and Hermes never answered. One profile per card, always.
+        return 'llama-cpp-' + _profile_slug(model or service_key[len('llama_cpp_'):])
     # Fallback: slugify the model display name or the service key.
     if model:
         return _profile_slug(model)
@@ -5277,6 +5285,32 @@ def _service_model_id(service_key, service):
     model.default). For LM Studio that is the descriptive identifier the loader
     serves under (e.g. 'Qwen3.5 9B (Q4_K_M)'), not the model key."""
     if service.get('loader') == 'lmstudio':
+        # Live truth first: llmster serves the model under its own identifier,
+        # and the identifier from `lms ls` (or worse, the bare .gguf file name)
+        # can be stale when the model was re-imported or the library path moved.
+        # A Hermes profile whose model.default does not match what the server
+        # serves produces a chat that never answers, with no visible error.
+        port = service.get('default_params', {}).get('port') or service.get('port')
+        if port:
+            try:
+                import requests
+                r = requests.get(f'http://127.0.0.1:{port}/v1/models',
+                                 headers={'Authorization': f"Bearer {service.get('api_key','')}"},
+                                 timeout=3)
+                data = (r.json() or {}).get('data') or []
+                # Only accept a live id that is recognisably THIS card's model —
+                # two LM Studio cards share one engine on :45987, so the single
+                # loaded model may belong to the other card and must not be
+                # adopted here (that would bind the chat to the wrong model).
+                def _norm(s):
+                    return re.sub(r'[^a-z0-9]', '', (s or '').lower())
+                want = _norm(service.get('model', ''))
+                for cand in [m.get('id') for m in data if m.get('id')]:
+                    c = _norm(cand)
+                    if c and want and (c in want or want in c):
+                        return cand
+            except Exception:
+                pass
         try:
             from loaders.lmstudio import LMStudioLoader
             ident = LMStudioLoader()._model_identifier(service.get('model', ''))
@@ -5355,7 +5389,11 @@ def _ensure_hermes_profile(service_key, service):
                            capture_output=True, text=True, timeout=60, env=env)
         if r.returncode != 0:
             raise RuntimeError(f'hermes profile create failed: {(r.stdout + r.stderr).strip()[:300]}')
-    port = service.get('default_params', {}).get('port')
+    # Bind the profile to the port a chat client can actually talk to (the shim
+    # listener only when the shim is live for this card, else the engine port).
+    # Hermes used to hard-wire engine_port + 1000-era assumptions elsewhere; a
+    # profile pointed at a dead listener produces a chat that never answers.
+    port = _service_api_port(service_key, service)
     api_key = service.get('api_key', '')
     model_id = _service_model_id(service_key, service)
     # For LM Studio: pin the context_length to the service's saved value
@@ -5421,7 +5459,10 @@ def _ensure_strata_hermes_profile(service_key, service):
                        capture_output=True, text=True, timeout=60, env=env)
     if r.returncode != 0:
         raise RuntimeError(f'hermes profile create failed: {(r.stdout + r.stderr).strip()[:300]}')
-    port = service.get('default_params', {}).get('port')
+    # Health-gated like every other chat client: only hand Hermes the shim
+    # listener when the shim is genuinely serving this card (see
+    # _service_api_port); otherwise use the engine port itself.
+    port = _service_api_port(service_key, service)
     api_key = service.get('api_key', '')
     # NOTE: model.context_length is pinned to 0 (not omitted) — 0 = "use whatever
     # the model reports" (auto-detect from the live /v1/models). A static value
