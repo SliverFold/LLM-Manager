@@ -4644,6 +4644,15 @@ def _lmstudio_requests_window(seconds=900):
     return recs
 
 
+# LM Studio never reports prefix-cache hits (its stats object has no cache
+# counter), but cached tokens are loaded from the KV cache, not prefilled —
+# counting them inflates the prefill rate by the cache-hit ratio (96% hits
+# turned a real ~2K tok/s into ~52K on the vLLM path). Assume a cache-hit
+# rate for this backend and count only the fresh part of each prompt.
+# Per-card override: default_params.cache_hit_assumption (0 disables).
+LMSTUDIO_CACHE_HIT_ASSUMPTION = 0.97
+
+
 def _lmstudio_metrics(service):
     """LM Studio live stats — pulled straight from LM Studio's own developer-
     mode interfaces (no proxy, no CSV):
@@ -4709,11 +4718,22 @@ def _lmstudio_metrics(service):
                r['stats'].get('timeToFirstTokenSec') or 0) for r in outputs]
         pf = [(n, s) for n, s in pf if n > 0 and s > 0.005]
         if pf:
+            # Cache-hit assumption: only the fresh (non-cached) part of each
+            # prompt was actually prefilled, so scale token counts by
+            # (1 - assumption). Per-card override via default_params.
+            try:
+                assumption = float((service.get('default_params') or {}).get(
+                    'cache_hit_assumption', LMSTUDIO_CACHE_HIT_ASSUMPTION))
+            except (TypeError, ValueError):
+                assumption = LMSTUDIO_CACHE_HIT_ASSUMPTION
+            fresh = min(max(assumption, 0.0), 1.0)
+            fresh = 1.0 - fresh
             pf_tok = sum(n for n, _s in pf)
             pf_s = sum(s for _n, s in pf)
             if pf_tok >= 3000 and pf_s >= 0.5:
-                out['prefill_avg'] = round(pf_tok / pf_s, 1)
-            out['live_prefill'] = round(pf[-1][0] / pf[-1][1], 1) if generating else 0.0
+                out['prefill_avg'] = round(pf_tok * fresh / pf_s, 1)
+            out['live_prefill'] = (round(pf[-1][0] * fresh / pf[-1][1], 1)
+                                   if generating else 0.0)
         out['total_requests'] = len(outputs)
     elif generating:
         out['live_tokens_per_sec'] = 0.0
