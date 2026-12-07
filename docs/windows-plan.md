@@ -49,6 +49,15 @@ UI: `/api/installer/status` returns `windows_kinds` on Windows and the
 dashboard lists only those installers (Backend: LM Studio, llama.cpp, Ollama,
 ComfyUI; System: Hermes Profiles, Model Map); the Frontend card is hidden.
 Checked in the browser.
+Stage 6: `scripts/smoke_test.py` starts the backend on a spare port and
+queries 11 read-only routes (passes on Windows and Linux). Linux regression
+check in a `python:3.12-slim` container against `main` (540cdc4): pytest
+passes (Windows-only tests skip), smoke passes on both, and the generated
+start/stop scripts (vLLM x2, llama.cpp x2, Ollama, LM Studio), their
+services.json entries and the install commands of 19 installer kinds are
+identical to `main` apart from the repo path. The container has no systemd
+or Docker, so `systemctl`/`docker` were stubbed (main fails there the same
+way without them). Not run on a real Linux host with a GPU.
 
 0. **Platform layer** (`platform_compat.py`): `IS_WINDOWS`, process find/kill
    via psutil, detached spawn flags, `run_script()` (`.ps1` via PowerShell,
