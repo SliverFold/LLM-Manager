@@ -31,6 +31,11 @@ refuses on Windows for now: its start script is ~100 lines of bash.
 3 done: `windows\setup.ps1` / `uninstall.ps1` / `manager.ps1` /
 `launcher.ps1`, `frontend\build.ps1`; dashboard restart, self-update,
 autostart toggle and manager logs work on Windows (tested end to end).
+4 done except a live model run: vLLM services run `vllm/vllm-openai` in
+Docker Desktop (`--gpus device=N`, port on 127.0.0.1, Windows HF cache
+mounted, `--pull never`). The `docker run` arguments were checked on a real
+container with a stand-in image; a real vLLM start needs
+`docker pull vllm/vllm-openai:latest` (~10 GB) and a free GPU.
 
 0. **Platform layer** (`platform_compat.py`): `IS_WINDOWS`, process find/kill
    via psutil, detached spawn flags, `run_script()` (`.ps1` via PowerShell,

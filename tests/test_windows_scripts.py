@@ -88,6 +88,44 @@ def test_ollama_scripts(tmp_path, monkeypatch):
     assert re.search(svc['process_pattern'], r'C:\Ollama\ollama.exe serve')
 
 
+def _vllm_service(tmp_path, monkeypatch, model, params=None):
+    from loaders import base, vllm
+    monkeypatch.setattr(base, '_scripts_dir', lambda cfg=None: str(tmp_path))
+    monkeypatch.setattr(vllm.VllmLoader, '_docker_images', lambda self: [])
+    return vllm.VllmLoader().build_service('vtest', model, dict(port=8123, **(params or {})))['service']
+
+
+def test_vllm_docker_scripts(tmp_path, monkeypatch):
+    svc = _vllm_service(tmp_path, monkeypatch, 'Qwen/Qwen3-0.6B',
+                        dict(perf_preset=['graphs-full'], max_model_len=8192))
+    start = open(svc['start_script']).read()
+    assert svc['container_name'] == 'mgr_vtest'
+    assert "'127.0.0.1:8123:8123'" in start and "'--pull', 'never'" in start
+    assert "'vllm/vllm-openai:latest', '--model', 'Qwen/Qwen3-0.6B'" in start
+    # the JSON flag keeps its quotes through PowerShell 5.1 (as \")
+    assert '\'{\\"cudagraph_mode\\": \\"FULL\\"}\'' in start
+    assert '--network=host' not in start
+    assert _ps_syntax_errors(svc['start_script']) == 0
+    assert _ps_syntax_errors(svc['stop_script']) == 0
+
+
+def test_vllm_local_model_dir_is_mounted(tmp_path, monkeypatch):
+    mdir = tmp_path / 'My Model'
+    mdir.mkdir()
+    start = open(_vllm_service(tmp_path, monkeypatch, str(mdir))['start_script']).read()
+    assert f"'{mdir}:/models/My_Model:ro'" in start
+    assert "'--model', '/models/My_Model'" in start
+
+
+def test_vllm_json_arg_reaches_native_exe(tmp_path):
+    # What PowerShell 5.1 hands a native exe for a ps_native_arg literal.
+    script = tmp_path / 'a.ps1'
+    arg = '{"cudagraph_mode": "FULL"}'
+    script.write_text(f'& python -c "import sys; print(sys.argv[1])" {pc.ps_native_arg(arg)}\n')
+    r = pc.run_script(str(script), timeout=60)
+    assert r.stdout.strip() == arg, r.stdout + r.stderr
+
+
 def test_llama_cpp_scripts(tmp_path, monkeypatch):
     from loaders import base
     from loaders.llama_cpp import LlamaCppLoader

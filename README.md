@@ -85,7 +85,8 @@ scheduled tasks; `-NoAutostart` skips that, `-Lan` listens on all
 interfaces). `windows\manager.ps1 status|start|stop|restart` controls it,
 `windows\uninstall.ps1` removes the tasks, logs are in
 `%USERPROFILE%\logs\llm-manager-*.log`. Works today: GPU/system monitor
-(NVIDIA), llama.cpp and Ollama services. Status and plan:
+(NVIDIA), llama.cpp and Ollama services, vLLM through Docker Desktop
+(`docker pull vllm/vllm-openai:latest` first). Status and plan:
 [docs/windows-plan.md](docs/windows-plan.md).
 
 ---

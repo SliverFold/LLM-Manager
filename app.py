@@ -468,6 +468,10 @@ def _docker_state(name, ttl=2.0):
                 pid = int(r2.stdout.strip() or 0)
             except ValueError:
                 pid = 0
+            if pc.IS_WINDOWS:
+                # Docker Desktop: that pid lives in its Linux VM - on the
+                # Windows side it would name some unrelated process.
+                pid = 0
     except (subprocess.SubprocessError, OSError):
         pass
     _DOCKER_STATE[name] = (now, running, pid)
@@ -551,7 +555,9 @@ def _check_service_status_uncached(service_key):
                     'uptime_seconds': int(time.time() - proc.create_time())
                 }
             if running:
-                return {'status': 'running', 'port_accessible': False}
+                port = service.get('port', service.get('default_params', {}).get('port', 8000))
+                return {'status': 'running',
+                        'port_accessible': _port_health(port) if pc.IS_WINDOWS else False}
             return {'status': 'stopped'}
 
         # Process-based services: check if the process is running
@@ -2464,6 +2470,16 @@ def _get_gpu_vram_gb(gpu_index):
                     _VRAM_TOTALS_TS[g] = time.monotonic()
     except Exception:
         pass
+    if gpu_index not in _VRAM_TOTALS_GB:
+        # No rocm-smi (NVIDIA, Windows): the GPU monitor's total, in MB.
+        try:
+            for g in get_gpu_info() or []:
+                gb = (g.get('memory_total') or 0) / 1024
+                if gb >= 1.0:
+                    _VRAM_TOTALS_GB[int(g['index'])] = gb
+                    _VRAM_TOTALS_TS[int(g['index'])] = time.monotonic()
+        except Exception:
+            pass
 
     # Default: 16 GB (common for 9070) — fallback only, never cached
     return _VRAM_TOTALS_GB.get(gpu_index, 16.0)
@@ -3351,6 +3367,14 @@ def remove_service(service_key):
             pc.run_script(service['stop_script'], timeout=30)
         except Exception as e:
             return jsonify({'success': False, 'message': f'Failed to stop service before removing: {e}'})
+    elif service.get('container_name') and service.get('generated'):
+        # An exited container (e.g. a failed start) is not "running" but still
+        # holds the name; without this it outlives the card.
+        try:
+            subprocess.run(['docker', 'rm', '-f', service['container_name']],
+                           capture_output=True, timeout=30)
+        except Exception:
+            pass
 
     # Delete generated start/stop scripts (only for generated services; hand-written
     # services use scripts in ~/Desktop/AI that the user may want to keep)

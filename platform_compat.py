@@ -199,6 +199,13 @@ def ps_quote(s):
     return "'" + str(s).replace("'", "''") + "'"
 
 
+def ps_native_arg(s):
+    """A PowerShell literal for one argument of a native exe. Windows
+    PowerShell 5.1 drops bare double quotes inside native arguments, so they
+    go in as \\" (JSON flags like --compilation-config need them)."""
+    return ps_quote(str(s).replace('"', '\\"'))
+
+
 def ps1_start(exe, arg_line, env, log_file, pid_file, message, pre='', post=''):
     """PowerShell start script: launch exe hidden, stderr+stdout to logs, save the pid.
 
