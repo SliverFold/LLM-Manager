@@ -243,6 +243,52 @@ def _amd_power_caps():
     except OSError:
         return []
 
+# nvidia-smi --query-gpu field sets, tried in order. One unsupported field
+# makes nvidia-smi reject the WHOLE --query-gpu string and print nothing, which
+# used to empty /api/gpu with no explanation: the fork anddom03/LLM-Manager hit
+# exactly that on Windows, where that driver refuses 'clocks.graphics' while
+# 'clocks.gr' works, and power.limit is likewise unavailable with power
+# reporting off. So: ask for everything, then retry without the optional
+# columns, so a card still paints with partial metrics instead of vanishing.
+_NV_FIELDS = ['index', 'name', 'utilization.gpu', 'memory.used', 'memory.total',
+              'temperature.gpu', 'power.draw', 'power.limit', 'clocks.gr', 'clocks.mem']
+_NV_FIELDS_MIN = ['index', 'name', 'utilization.gpu', 'memory.used', 'memory.total',
+                  'temperature.gpu']
+
+
+def _nv_num(parts, i):
+    """Column i of an nvidia-smi CSV row as a float; 0.0 when the column is
+    missing from a reduced query or the driver answered '[N/A]' / '[Not Supported]'."""
+    if i >= len(parts):
+        return 0.0
+    v = parts[i]
+    if v in ('', '[N/A]') or v.startswith('['):
+        return 0.0
+    try:
+        return float(v)
+    except ValueError:
+        return 0.0
+
+
+def _nvidia_csv(fields):
+    """nvidia-smi CSV rows for these query fields, or None when the query was
+    refused / nvidia-smi is not installed (the caller then tries the reduced
+    field set)."""
+    try:
+        result = subprocess.run(
+            ['nvidia-smi', '--query-gpu=' + ','.join(fields),
+             '--format=csv,noheader,nounits'],
+            capture_output=True,
+            text=True,
+            timeout=5
+        )
+    except Exception:
+        return None
+    if result.returncode != 0 or not result.stdout.strip():
+        return None
+    return [ln for ln in result.stdout.strip().split('\n') if ln.strip()]
+
+
 def get_gpu_info():
     """Get GPU info — AMD via amdgpu sysfs first (µs, no subprocess), rocm-smi
     CLI for kernels without the sysfs files, nvidia-smi as the NVIDIA path."""
@@ -300,44 +346,35 @@ def get_gpu_info():
             })
         if gpus:
             return gpus
-    try:
-        result = subprocess.run(
-            ['nvidia-smi', '--query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit,clocks.graphics,clocks.mem',
-             '--format=csv,noheader,nounits'],
-            capture_output=True,
-            text=True,
-            timeout=5
-        )
-
-        if result.returncode != 0:
-            return []
-
+    for fields in (_NV_FIELDS, _NV_FIELDS_MIN):
+        rows = _nvidia_csv(fields)
+        if rows is None:
+            continue
         gpus = []
-        for line in result.stdout.strip().split('\n'):
-            if line.strip():
-                parts = [p.strip() for p in line.split(',')]
-                if len(parts) >= 10:
-                    gpus.append({
-                        'index': int(parts[0]),
-                        'name': parts[1],
-                        'vendor': 'nvidia',
-                        'utilization': float(parts[2]) if parts[2] != '[N/A]' else 0,
-                        'memory_used': float(parts[3]) if parts[3] != '[N/A]' else 0,
-                        'memory_total': float(parts[4]) if parts[4] != '[N/A]' else 0,
-                        # temperature.gpu is the EDGE sensor on NVIDIA (the
-                        # junction/hotspot is not exposed — hidden entirely on
-                        # the RTX 50 series), so the UI labels it "Edge".
-                        'temperature': float(parts[5]) if parts[5] != '[N/A]' else 0,
-                        'memory_temperature': 0,  # no separate VRAM sensor on NVIDIA
-                        'power_draw': float(parts[6]) if parts[6] != '[N/A]' else 0,
-                        'power_limit': float(parts[7]) if parts[7] != '[N/A]' else 0,
-                        'clock_mhz': float(parts[8]) if parts[8] != '[N/A]' else 0,
-                        'mem_clock_mhz': float(parts[9]) if parts[9] != '[N/A]' else 0
-                    })
-        return gpus
-    except Exception as e:
-        print(f"Failed to get GPU info: {e}")
-        return []
+        for line in rows:
+            parts = [p.strip() for p in line.split(',')]
+            if len(parts) < 5:
+                continue
+            gpus.append({
+                'index': int(parts[0]),
+                'name': parts[1],
+                'vendor': 'nvidia',
+                'utilization': _nv_num(parts, 2),
+                'memory_used': _nv_num(parts, 3),
+                'memory_total': _nv_num(parts, 4),
+                # temperature.gpu is the EDGE sensor on NVIDIA (the
+                # junction/hotspot is not exposed — hidden entirely on
+                # the RTX 50 series), so the UI labels it "Edge".
+                'temperature': _nv_num(parts, 5),
+                'memory_temperature': 0,  # no separate VRAM sensor on NVIDIA
+                'power_draw': _nv_num(parts, 6),
+                'power_limit': _nv_num(parts, 7),
+                'clock_mhz': _nv_num(parts, 8),
+                'mem_clock_mhz': _nv_num(parts, 9),
+            })
+        if gpus:
+            return gpus
+    return []
 
 _GPU_PIDS_TTL = 10.0
 _GPU_PIDS_CACHE = {'ts': 0.0, 'map': None}
@@ -2489,6 +2526,21 @@ def _get_gpu_vram_gb(gpu_index):
                     _VRAM_TOTALS_TS[g] = time.monotonic()
     except Exception:
         pass
+
+    if gpu_index not in _VRAM_TOTALS_GB:
+        # No rocm-smi (an NVIDIA box, or a kernel without it): the GPU monitor
+        # already knows the card total. Without this every NVIDIA card silently
+        # got the 16 GB default below — a 12 GB RTX 4080 was given 4 GB of
+        # phantom VRAM in every context/fit estimate (found by the fork
+        # anddom03/LLM-Manager while porting to Windows).
+        try:
+            for g in get_gpu_info() or []:
+                gb = (g.get('memory_total') or 0) / 1024  # nounits => MiB
+                if gb >= 1.0:
+                    _VRAM_TOTALS_GB[int(g['index'])] = gb
+                    _VRAM_TOTALS_TS[int(g['index'])] = time.monotonic()
+        except Exception:
+            pass
 
     # Default: 16 GB (common for 9070) — fallback only, never cached
     return _VRAM_TOTALS_GB.get(gpu_index, 16.0)
