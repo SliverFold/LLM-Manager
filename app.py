@@ -3918,12 +3918,15 @@ def restart_manager():
     backend being killed by its own restart.
     """
     try:
-        subprocess.Popen(
-            ['systemctl', '--user', 'restart', 'vllm-manager-backend'],
-            start_new_session=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        if pc.IS_WINDOWS:
+            pc.restart_manager_windows('backend')
+        else:
+            subprocess.Popen(
+                ['systemctl', '--user', 'restart', 'vllm-manager-backend'],
+                start_new_session=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
         return jsonify({'success': True, 'message': 'Manager backend restarting. The UI will reconnect in a few seconds.'})
     except Exception as e:
         return jsonify({'success': False, 'message': f'Failed to restart manager: {e}'}), 500
@@ -4160,20 +4163,26 @@ def updater_apply():
     version = _bump_version()
     # Rebuild + redeploy the frontend (build.sh restarts the frontend service).
     try:
-        r = subprocess.run(['bash', 'build.sh'], cwd=str(REPO_DIR / 'frontend'),
-                           capture_output=True, text=True, timeout=600)
+        if pc.IS_WINDOWS:
+            r = pc.run_script(str(REPO_DIR / 'frontend' / 'build.ps1'), timeout=600)
+        else:
+            r = subprocess.run(['bash', 'build.sh'], cwd=str(REPO_DIR / 'frontend'),
+                               capture_output=True, text=True, timeout=600)
         build_out = (r.stdout + r.stderr).strip()
     except Exception as e:
         build_out = str(e)
     # Restart the backend service so it loads the new code. Detached: the
     # restart kills this process, so the response must already be on its way.
     try:
-        subprocess.Popen(
-            ['systemctl', '--user', 'restart', 'vllm-manager-backend'],
-            start_new_session=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        if pc.IS_WINDOWS:
+            pc.restart_manager_windows('backend')
+        else:
+            subprocess.Popen(
+                ['systemctl', '--user', 'restart', 'vllm-manager-backend'],
+                start_new_session=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
     except Exception:
         pass
     return jsonify({'success': True, 'message': 'Update applied — the UI is reloading.', 'version': version, 'build': build_out[-500:]})
@@ -4235,6 +4244,17 @@ def get_manager_logs():
         return jsonify({'success': False,
                         'message': f"Unknown unit (choose {' or '.join(MANAGER_LOG_UNITS)})"}), 400
     lines = min(max(request.args.get('lines', 300, type=int) or 300, 20), 2000)
+    if pc.IS_WINDOWS:
+        component = 'frontend' if 'frontend' in unit else 'backend'
+        path = pc.manager_log_path(component)
+        try:
+            with open(path, encoding='utf-8', errors='replace') as f:
+                tail = deque(f, maxlen=lines)
+        except FileNotFoundError:
+            return jsonify({'success': False, 'message':
+                            f'No log at {path} - the manager was not started by windows\\launcher.ps1.'})
+        return jsonify({'success': True,
+                        'logs': ''.join(tail).strip() or 'No log entries yet for this unit.'})
     if shutil.which('journalctl') is None:
         return jsonify({'success': False, 'message':
                         'The manager log lives in the systemd user journal (journalctl), '
@@ -8194,6 +8214,13 @@ MANAGER_UNITS = ['vllm-manager-backend', 'vllm-manager-frontend']
 @app.route('/api/autostart')
 def get_autostart():
     out = {}
+    if pc.IS_WINDOWS:
+        states = pc.win_task_states()
+        ports = {'vllm-manager-backend': 9000, 'vllm-manager-frontend': 3000}
+        for u in MANAGER_UNITS:
+            out[u] = {'enabled': u in states and states[u] != 'Disabled',
+                      'active': _port_in_use(ports[u])}
+        return jsonify(out)
     for u in MANAGER_UNITS:
         enabled = subprocess.run(['systemctl', '--user', 'is-enabled', f'{u}.service'],
                                 capture_output=True, text=True, timeout=10)
@@ -8209,6 +8236,9 @@ def get_autostart():
 def set_autostart():
     data = request.get_json(silent=True) or {}
     enabled = bool(data.get('enabled'))
+    if pc.IS_WINDOWS:
+        ok, output = pc.set_win_tasks_enabled(enabled)
+        return jsonify({'success': ok, 'output': output})
     verb = 'enable' if enabled else 'disable'
     r = subprocess.run(['systemctl', '--user', verb] + [f'{u}.service' for u in MANAGER_UNITS],
                        capture_output=True, text=True, timeout=15)

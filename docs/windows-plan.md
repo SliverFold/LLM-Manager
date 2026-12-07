@@ -28,6 +28,9 @@ Python 3.12, Node 24, Docker Desktop (WSL2), native CUDA `llama-server`.
 Status: 0, 1 done; 2 done for llama.cpp (tested through the API) and Ollama
 (scripts generated and syntax-checked, Ollama not installed here). LM Studio
 refuses on Windows for now: its start script is ~100 lines of bash.
+3 done: `windows\setup.ps1` / `uninstall.ps1` / `manager.ps1` /
+`launcher.ps1`, `frontend\build.ps1`; dashboard restart, self-update,
+autostart toggle and manager logs work on Windows (tested end to end).
 
 0. **Platform layer** (`platform_compat.py`): `IS_WINDOWS`, process find/kill
    via psutil, detached spawn flags, `run_script()` (`.ps1` via PowerShell,

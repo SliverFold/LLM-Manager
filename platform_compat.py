@@ -11,6 +11,11 @@ import sys
 import psutil
 
 IS_WINDOWS = sys.platform == 'win32'
+REPO_DIR = os.path.dirname(os.path.abspath(__file__))
+
+# systemd unit -> Windows scheduled task (windows\setup.ps1 registers them).
+WIN_TASKS = {'vllm-manager-backend': 'LLM-Manager Backend',
+             'vllm-manager-frontend': 'LLM-Manager Frontend'}
 
 
 def cpu_name():
@@ -84,8 +89,10 @@ def uid_gid():
 def detached_kwargs():
     """Popen kwargs for a child that must outlive the request/backend."""
     if IS_WINDOWS:
+        # Not DETACHED_PROCESS: PowerShell started without a console exits
+        # at once without running its script. A hidden console works.
         return {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP
-                | subprocess.DETACHED_PROCESS}
+                | subprocess.CREATE_NO_WINDOW}
     return {'start_new_session': True}
 
 
@@ -94,6 +101,43 @@ def script_argv(path):
     if str(path).lower().endswith('.ps1'):
         return ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(path)]
     return ['bash', str(path)]
+
+
+def manager_log_path(component):
+    """Windows: the log windows\\launcher.ps1 writes for 'backend' / 'frontend'."""
+    return os.path.join(os.path.expanduser('~'), 'logs', f'llm-manager-{component}.log')
+
+
+def restart_manager_windows(component='backend', delay=1):
+    """Restart a manager component through windows\\manager.ps1, detached: when
+    the component is the backend, the script kills this very process."""
+    argv = script_argv(os.path.join(REPO_DIR, 'windows', 'manager.ps1')) + [
+        'restart', '-Component', component, '-DelaySeconds', str(delay),
+        '-BindHost', os.environ.get('HOST') or '127.0.0.1']
+    subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, **detached_kwargs())
+
+
+def _powershell(command, timeout=30):
+    return subprocess.run(['powershell', '-NoProfile', '-Command', command],
+                          capture_output=True, text=True, timeout=timeout)
+
+
+def win_task_states():
+    """{unit: 'Ready'|'Running'|'Disabled'|...} for the installed manager tasks."""
+    names = ','.join(ps_quote(n) for n in WIN_TASKS.values())
+    r = _powershell(f'Get-ScheduledTask -TaskName {names} -ErrorAction SilentlyContinue | '
+                    'ForEach-Object { $_.TaskName + [char]124 + $_.State }')
+    by_task = dict(line.split('|', 1) for line in r.stdout.splitlines() if '|' in line)
+    return dict((unit, by_task[t].strip()) for unit, t in WIN_TASKS.items() if t in by_task)
+
+
+def set_win_tasks_enabled(enabled):
+    """Turn logon start of the manager tasks on/off; returns (ok, output)."""
+    verb = 'Enable-ScheduledTask' if enabled else 'Disable-ScheduledTask'
+    names = ','.join(ps_quote(n) for n in WIN_TASKS.values())
+    r = _powershell(f'foreach ($n in @({names})) {{ {verb} -TaskName $n -ErrorAction Stop | Out-Null }}')
+    return r.returncode == 0, (r.stdout + r.stderr).strip()
 
 
 def run_script(path, timeout, env=None):

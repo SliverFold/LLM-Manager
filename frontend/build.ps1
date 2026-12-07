@@ -1,0 +1,47 @@
+# Windows version of build.sh: build the Next.js frontend, copy the static
+# assets into the standalone tree (without them the UI is a white screen),
+# restart the frontend and check that the page and its assets load.
+#   .\frontend\build.ps1            build + restart + check
+#   .\frontend\build.ps1 -NoRestart build only (used by windows\setup.ps1)
+param([switch]$NoRestart)
+$ErrorActionPreference = 'Stop'
+Set-Location $PSScriptRoot
+$manager = Join-Path (Split-Path $PSScriptRoot -Parent) 'windows\manager.ps1'
+
+# The running server keeps native modules in .next\standalone loaded, and
+# Windows won't overwrite loaded files: stop it before building.
+if (-not $NoRestart) { & $manager stop -Component frontend }
+
+Write-Output '==> next build'
+& npx next build
+if ($LASTEXITCODE -ne 0) { throw "next build failed (exit $LASTEXITCODE)" }
+
+Write-Output '==> copying static assets into the standalone tree'
+$sa = '.next\standalone'
+Remove-Item -Recurse -Force "$sa\.next\static", "$sa\public" -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force -Path "$sa\.next" | Out-Null
+Copy-Item -Recurse '.next\static' "$sa\.next\static"
+if (Test-Path 'public') { Copy-Item -Recurse 'public' "$sa\public" }
+
+if ($NoRestart) { Write-Output 'OK'; exit 0 }
+
+Write-Output '==> starting frontend'
+& $manager start -Component frontend
+$page = $null
+for ($i = 0; $i -lt 30 -and -not $page; $i++) {
+    Start-Sleep -Seconds 1
+    try { $page = Invoke-WebRequest 'http://127.0.0.1:3000/' -UseBasicParsing -TimeoutSec 5 } catch { }
+}
+if (-not $page) { throw 'FAILED: frontend did not answer on http://127.0.0.1:3000/' }
+
+# White-screen detector: 200 on the page but 404 on its own JS/CSS.
+$bad = 0
+$chunks = [regex]::Matches($page.Content, '/_next/static/[^"]+\.(js|css)') |
+    ForEach-Object { $_.Value } | Sort-Object -Unique | Select-Object -First 25
+foreach ($c in $chunks) {
+    try { Invoke-WebRequest "http://127.0.0.1:3000$c" -UseBasicParsing -TimeoutSec 10 | Out-Null }
+    catch { $bad++; Write-Output "  missing asset: $c" }
+}
+if ($bad -gt 0) { throw "FAILED: $bad asset(s) not loading (white-screen state)" }
+Write-Output '==> frontend HTTP 200, all assets OK'
+Write-Output 'OK'

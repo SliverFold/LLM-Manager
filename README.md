@@ -70,6 +70,24 @@ graphics are supported on selected backends (limited; see the Intel note under
 [Supported backends](#supported-backends)). Nothing else — vLLM,
 Hermes, and ComfyUI can all be installed from the UI itself (see below).
 
+### Windows (this fork, work in progress)
+
+Needs Python 3.10+, Node.js 18+ and git on PATH; no administrator rights.
+
+```powershell
+git clone https://github.com/anddom03/LLM-Manager.git
+cd LLM-Manager
+powershell -ExecutionPolicy Bypass -File windows\setup.ps1
+```
+
+Then open **http://127.0.0.1:3000**. The manager starts at logon (two
+scheduled tasks; `-NoAutostart` skips that, `-Lan` listens on all
+interfaces). `windows\manager.ps1 status|start|stop|restart` controls it,
+`windows\uninstall.ps1` removes the tasks, logs are in
+`%USERPROFILE%\logs\llm-manager-*.log`. Works today: GPU/system monitor
+(NVIDIA), llama.cpp and Ollama services. Status and plan:
+[docs/windows-plan.md](docs/windows-plan.md).
+
 ---
 
 ## What you can do

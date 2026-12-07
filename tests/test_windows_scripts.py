@@ -22,6 +22,34 @@ def _ps_syntax_errors(path):
     return int(r.stdout.strip())
 
 
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+@pytest.mark.parametrize('script', ['windows/setup.ps1', 'windows/uninstall.ps1',
+                                    'windows/manager.ps1', 'windows/launcher.ps1',
+                                    'frontend/build.ps1'])
+def test_install_scripts_parse(script):
+    assert _ps_syntax_errors(os.path.join(REPO, script)) == 0
+
+
+def test_manager_status_runs():
+    r = subprocess.run(pc.script_argv(os.path.join(REPO, 'windows', 'manager.ps1')) + ['status'],
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert 'backend' in r.stdout and 'frontend' in r.stdout
+
+
+def test_detached_powershell_runs_its_script(tmp_path):
+    # DETACHED_PROCESS made PowerShell exit without running the script.
+    marker = tmp_path / 'ran.txt'
+    script = tmp_path / 's.ps1'
+    script.write_text(f'Set-Content -Path {pc.ps_quote(marker)} -Value ok\n')
+    p = subprocess.Popen(pc.script_argv(str(script)), stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **pc.detached_kwargs())
+    p.wait(timeout=60)
+    assert marker.exists()
+
+
 def test_start_stop_cycle(tmp_path):
     ping = os.path.join(os.environ['SystemRoot'], 'System32', 'PING.EXE')
     pidf = str(tmp_path / 'svc.pid')
