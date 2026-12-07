@@ -5262,8 +5262,8 @@ def tail_job_log(job_id, lines=200):
         return None, None
     lf = Path(job['log_file'])
     if lf.exists():
-        _, txt = _run(['tail', '-n', str(lines), str(lf)], timeout=5)
-        return txt, job
+        from loaders.base import tail_file  # local import: keep loaders out of installer's module-level imports
+        return tail_file(lf, lines), job
     return '', job
 
 

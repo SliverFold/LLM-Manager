@@ -171,6 +171,38 @@ def expand(p):
     return os.path.expanduser(p)
 
 
+_TAIL_CHUNK = 64 * 1024
+TAIL_MAX_BYTES = 512 * 1024
+
+
+def tail_file(path, lines, max_bytes=TAIL_MAX_BYTES):
+    """The last `lines` lines of a log file, read directly instead of shelling
+    out to `tail` — `tail` is not a Windows command, and it is a spawned
+    process per log poll for no gain.
+
+    Reads backwards from the end in chunks and stops as soon as enough
+    newlines are in hand, so a 500 MB vLLM log costs the same as a small one;
+    `max_bytes` bounds the work for a log with almost no newlines (a progress
+    bar that only writes \\r is the classic case). Returns '' if unreadable.
+    """
+    try:
+        with open(path, 'rb') as f:
+            f.seek(0, os.SEEK_END)
+            pos = f.tell()
+            want = max(1, int(lines))
+            data = b''
+            while pos > 0 and data.count(b'\n') < want + 1 and len(data) < max_bytes:
+                step = min(_TAIL_CHUNK, max_bytes - len(data), pos)
+                if step <= 0:
+                    break
+                pos -= step
+                f.seek(pos)
+                data = f.read(step) + data
+        return ''.join(data.decode('utf-8', errors='replace').splitlines(keepends=True)[-want:])
+    except OSError:
+        return ''
+
+
 def _scripts_dir(cfg=None):
     """Resolve the generated-scripts directory.
 

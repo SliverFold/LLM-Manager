@@ -24,7 +24,7 @@ from datetime import datetime, date
 from pathlib import Path
 
 from loaders import all_loaders, get_loader
-from loaders.base import next_free_port, make_service_key, _scripts_dir
+from loaders.base import next_free_port, make_service_key, _scripts_dir, tail_file
 from loaders.hardware import host_profile
 
 app = Flask(__name__, static_folder='static', template_folder='templates')
@@ -4291,13 +4291,7 @@ def get_logs(service_key):
 
     try:
         if log_file and os.path.exists(log_file):
-            result = subprocess.run(
-                ['tail', '-n', str(lines), log_file],
-                capture_output=True,
-                text=True,
-                timeout=5
-            )
-            return jsonify({'success': True, 'logs': result.stdout})
+            return jsonify({'success': True, 'logs': tail_file(log_file, lines)})
         else:
             return jsonify({'success': False, 'message': 'Log file does not exist'})
     except Exception as e:
@@ -8824,13 +8818,7 @@ def get_comfyui_logs():
     lines = request.args.get('lines', 200, type=int)
     try:
         if os.path.exists(log_file):
-            result = subprocess.run(
-                ['tail', '-n', str(lines), log_file],
-                capture_output=True,
-                text=True,
-                timeout=5
-            )
-            return jsonify({'success': True, 'logs': result.stdout})
+            return jsonify({'success': True, 'logs': tail_file(log_file, lines)})
         else:
             return jsonify({'success': False, 'message': 'No log file yet — launch ComfyUI via the Start button on the ComfyUI card (or ~/Desktop/AI/comfyui-9070.sh / -9700.sh); output is captured there'})
     except Exception as e:
@@ -9092,9 +9080,7 @@ def media_logs():
         log_file = Path.home() / 'logs' / f'{engine}.log'
         lines = request.args.get('lines', 300, type=int)
         try:
-            r = subprocess.run(['tail', '-n', str(lines), str(log_file)],
-                               capture_output=True, text=True, timeout=10)
-            return jsonify({'success': True, 'logs': r.stdout})
+            return jsonify({'success': True, 'logs': tail_file(str(log_file), lines)})
         except Exception as e:
             return jsonify({'success': False, 'message': str(e), 'logs': ''})
     else:
@@ -9389,9 +9375,7 @@ def media_backend_logs():
     lines = request.args.get('lines', 300, type=int)
     try:
         if log_file.exists():
-            r = subprocess.run(['tail', '-n', str(lines), str(log_file)],
-                               capture_output=True, text=True, timeout=10)
-            return jsonify({'success': True, 'logs': r.stdout})
+            return jsonify({'success': True, 'logs': tail_file(str(log_file), lines)})
         return jsonify({'success': True, 'logs': ''})
     except Exception as e:
         return jsonify({'success': False, 'message': str(e), 'logs': ''})
