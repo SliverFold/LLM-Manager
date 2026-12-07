@@ -13,6 +13,14 @@ Notable changes to LLM-Manager. Newest first.
   clamped line count, `journalctl`-missing falls back to a clear message).
   Labels localized in all nine languages (`gs.logs*`).
 
+### Fixed — updater payloads can't explode
+- Both update checks (the manager's own updater and the Paiton plugin card)
+  returned `git log HEAD..origin/main` and `git diff --stat` **in full**: a repo
+  far behind produced a 133 KB JSON blob that the card parsed and rendered whole
+  to show a screenful. Lists are now capped at the newest 200 lines with an
+  explicit "… N more (run `git log HEAD..origin/main` for all)" line — verified
+  by simulating a 5,000-commit jump: 290 KB → 13 KB.
+
 ### Changed — journal hygiene
 - The totals poller ran every 5 s and printed a line every cycle: 65% of the
   backend journal (≈430k lines/month) of noise burying real errors. It now logs

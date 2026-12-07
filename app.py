@@ -4153,8 +4153,10 @@ def updater_check():
         'remote_commit': remote[:8],
         'behind': int(behind or 0),
         'ahead': int(ahead or 0),
-        'commits': commits.splitlines(),
-        'diffstat': diffstat.splitlines(),
+        # Capped: a big pending jump makes these lists enormous (a 133 KB check
+        # payload was measured), and the card shows a screenful anyway.
+        'commits': installer.cap_update_list(commits.splitlines()),
+        'diffstat': installer.cap_update_list(diffstat.splitlines()),
         'version': _manager_version(),
     })
 

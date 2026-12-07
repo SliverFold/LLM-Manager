@@ -703,6 +703,21 @@ def _git_in(repo, args, timeout=30):
         return False, str(e)
 
 
+# An updater payload is rendered in a card, not paged: a repo far behind can make
+# `git log` + `git diff --stat` return tens of thousands of lines (measured 133 KB
+# for one check), which the browser then parses and the card renders in full.
+# Keep the newest entries and say the list was cut.
+MAX_UPDATE_LIST_ITEMS = 200
+
+
+def cap_update_list(lines):
+    lines = lines or []
+    if len(lines) <= MAX_UPDATE_LIST_ITEMS:
+        return lines
+    return lines[:MAX_UPDATE_LIST_ITEMS] + [
+        f'… {len(lines) - MAX_UPDATE_LIST_ITEMS} more (run `git log HEAD..origin/main` for all)']
+
+
 def check_paiton_update():
     """Check for newer Paiton upstream: compare the local paiton-vllm-plugin
     checkout against origin/main on GitHub (same pattern as the manager's own
@@ -751,10 +766,10 @@ def check_paiton_update():
         return out
     ok, commits = _git_in(repo, ['log', '--pretty=format:%h %s', 'HEAD..origin/main'])
     if ok:
-        out['commits'] = commits.splitlines()
+        out['commits'] = cap_update_list(commits.splitlines())
     ok, diffstat = _git_in(repo, ['diff', '--stat', 'HEAD..origin/main'])
     if ok:
-        out['diffstat'] = diffstat.splitlines()
+        out['diffstat'] = cap_update_list(diffstat.splitlines())
     ok, behind = _git_in(repo, ['rev-list', '--count', 'HEAD..origin/main'])
     ok_ahead, ahead = _git_in(repo, ['rev-list', '--count', 'origin/main..HEAD'])
     out['behind'] = int(behind or 0)
