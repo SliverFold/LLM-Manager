@@ -101,7 +101,7 @@ class OllamaLoader(Loader):
 
     def build_service(self, key, model, params):
         port = self.fixed_port
-        log_file = f'/home/{os.getlogin()}/logs/ollama.log'
+        log_file = os.path.expanduser(f'~/logs/ollama.log')
         os.makedirs(os.path.dirname(log_file), exist_ok=True)
         home = expand('~')
         # Flags/Options arms: ollama is tuned through server env vars (per-model

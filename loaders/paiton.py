@@ -319,7 +319,7 @@ class PaitonLoader(Loader):
         # Container name: the service key (unique per service), unless the launcher
         # hardcodes it (NEO).
         container = cfg.get('fixed_container') or key
-        log_file = f'/home/{os.getlogin()}/logs/paiton_{key}.log'
+        log_file = os.path.expanduser(f'~/logs/paiton_{key}.log')
         os.makedirs(os.path.dirname(log_file), exist_ok=True)
         # Optional 'worktree': launcher lives in a linked worktree of the repo
         # (e.g. the r5 tag for the MXFP4 row) instead of the main checkout.

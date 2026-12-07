@@ -5616,6 +5616,13 @@ def _shim_stats():
 def _ensure_shim():
     """(Re)start the shim so it matches current card config. Boot + lazy."""
     global _SHIM_LAST_SPAWN
+    if os.environ.get('LLM_MANAGER_NO_SHIM'):
+        # Second-instance guard: _ensure_shim reaps by PORT and rewrites
+        # config/shim_config.json, so a backend started on a spare port (smoke
+        # test, dev run, CI) would SIGTERM the shim the LIVE backend owns and
+        # repoint chat clients at its own upstreams. Opt out with
+        # LLM_MANAGER_NO_SHIM=1 when running another instance.
+        return
     with SHIM_LOCK:
         targets = _shim_targets()
         pid = None

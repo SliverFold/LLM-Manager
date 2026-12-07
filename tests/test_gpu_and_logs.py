@@ -170,6 +170,32 @@ def test_vram_total():
         os.rmdir(empty_bin)
 
 
+# --------------------------------------------------------------------------
+# 4. log paths follow HOME, not os.getlogin()
+# --------------------------------------------------------------------------
+def test_log_paths():
+    print('log paths:')
+    saved_home = os.environ.get('HOME') or os.path.expanduser('~')
+    old_getlogin = os.getlogin
+    # A second instance / service without a controlling terminal cannot call
+    # getlogin() at all; the loaders must not depend on it.
+    def boom():
+        raise OSError(25, 'Inappropriate ioctl for device')
+    os.getlogin = boom
+    os.environ['HOME'] = '/tmp/llm_mgr_fakehome'
+    try:
+        from loaders.ollama import OllamaLoader
+        svc = OllamaLoader().build_service('probe_key', 'qwen3:8b', {})
+        check('ollama log follows HOME, no getlogin() needed',
+              svc['service'].get('log_file') == '/tmp/llm_mgr_fakehome/logs/ollama.log',
+              str(svc['service'].get('log_file')))
+    except OSError as e:
+        check('ollama log follows HOME, no getlogin() needed', False, f'{e}')
+    finally:
+        os.getlogin = old_getlogin
+        os.environ['HOME'] = saved_home
+
+
 def main():
     import tempfile
     tmp = tempfile.mkdtemp(prefix='llm_mgr_tests_')
@@ -177,6 +203,7 @@ def main():
     test_nv_num()
     test_nvidia_retry(tmp)
     test_vram_total()
+    test_log_paths()
     print('FAIL' if FAILS else 'ALL PASS', f'({len(FAILS)} failed)')
     return 1 if FAILS else 0
 
