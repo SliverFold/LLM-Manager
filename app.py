@@ -4697,6 +4697,23 @@ def _lmstudio_metrics(service):
             out['ttft_max_s'] = round(max(ttfts), 2)
         last_tps = outputs[-1]['stats'].get('tokensPerSecond') or 0
         out['live_tokens_per_sec'] = round(last_tps, 1) if generating else 0.0
+        # Prefill speed: per-request promptTokensCount / timeToFirstTokenSec
+        # (TTFT is dominated by prompt processing), token-weighted Σtokens/ΣTTFT
+        # over the 15-min window — same shape as the llama.cpp card's
+        # Σtokens/Σprompt-eval-time. 'Avg' only once the window holds a real
+        # amount of prompt work (same 3000-token/500ms guard) so a single tiny
+        # request can't produce a noisy headline number; 'Live' is the most
+        # recent completed request's rate while generating, 0 when idle —
+        # mirroring live_tokens_per_sec.
+        pf = [(r['stats'].get('promptTokensCount') or 0,
+               r['stats'].get('timeToFirstTokenSec') or 0) for r in outputs]
+        pf = [(n, s) for n, s in pf if n > 0 and s > 0.005]
+        if pf:
+            pf_tok = sum(n for n, _s in pf)
+            pf_s = sum(s for _n, s in pf)
+            if pf_tok >= 3000 and pf_s >= 0.5:
+                out['prefill_avg'] = round(pf_tok / pf_s, 1)
+            out['live_prefill'] = round(pf[-1][0] / pf[-1][1], 1) if generating else 0.0
         out['total_requests'] = len(outputs)
     elif generating:
         out['live_tokens_per_sec'] = 0.0
@@ -5776,6 +5793,46 @@ def _docker_cpu_cores(container, max_age=5.0):
     return st['cpus'].get(container)
 
 
+_PROC_CPU_CACHE: dict = {}  # pattern -> {'ts': float, 'jiffies': int}
+
+
+def _proc_cpu_cores(pattern):
+    """CPU cores used by host processes matching pattern — for non-container
+    services (LM Studio, llama.cpp) whose draw docker stats can't see. Sums
+    utime+stime deltas of /proc/<pid>/stat between polls, converted to cores
+    (100 jiffies = 1 core-second). None until a delta exists."""
+    if not pattern:
+        return None
+    try:
+        rx = re.compile(pattern)
+    except re.error:
+        return None
+    me = os.getpid()
+    jiffies = 0
+    found = False
+    for pid, cmd in _proc_snapshot():
+        if pid == me or not rx.search(cmd):
+            continue
+        found = True
+        try:
+            with open(f'/proc/{pid}/stat') as f:
+                rest = f.read().rsplit(')', 1)[1].split()
+            jiffies += int(rest[11]) + int(rest[12])  # utime + stime
+        except (OSError, ValueError, IndexError):
+            continue
+    if not found:
+        _PROC_CPU_CACHE.pop(pattern, None)
+        return None
+    now = time.time()
+    st = _PROC_CPU_CACHE.get(pattern)
+    _PROC_CPU_CACHE[pattern] = {'ts': now, 'jiffies': jiffies}
+    if st and now > st['ts']:
+        d = jiffies - st['jiffies']
+        if d >= 0:
+            return max(0.05, d / 100.0 / (now - st['ts']))
+    return None
+
+
 def _load_power_state():
     if POWER_STATE_FILE.exists():
         try:
@@ -5823,13 +5880,16 @@ def get_service_power(service_key):
     gpu_watts = sum(p['watts'] for p in per_gpu)
     # CPU package power (RAPL): the package's whole-machine draw is
     # measured; the service's slice is estimated from its share of the
-    # CPU time actually being spent (containers via docker stats;
-    # non-container services get no slice). Session Wh and the energy
-    # totals now charge GPU + CPU slice together.
+    # CPU time actually being spent (containers via docker stats; host
+    # processes like LM Studio/llama.cpp via /proc jiffies deltas on their
+    # process_pattern; services with neither get no slice). Session Wh and
+    # the energy totals now charge GPU + CPU slice together.
     cpu_pkg, cpu_note = _read_cpu_package_watts()
     cpu_share = None
     if running and cpu_pkg is not None:
         cores_used = _docker_cpu_cores(service.get('container_name'))
+        if cores_used is None:
+            cores_used = _proc_cpu_cores(service.get('process_pattern'))
         busy = _cpu_busy_cores()
         if cores_used is not None and busy:
             cpu_share = round(cpu_pkg * min(1.0, cores_used / busy), 1)

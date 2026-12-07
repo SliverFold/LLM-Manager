@@ -101,7 +101,9 @@ def server_running(lms):
     try:
         r = subprocess.run([lms, "server", "status"], capture_output=True,
                            text=True, timeout=10)
-        return "running on port" in (r.stdout or "")
+        # The lms CLI may print the status line on stderr instead of stdout
+        # (varies by version) — check both or we never see a running server.
+        return "running on port" in ((r.stdout or "") + (r.stderr or ""))
     except Exception:
         return False
 
