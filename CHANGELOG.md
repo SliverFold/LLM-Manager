@@ -4,6 +4,21 @@ Notable changes to LLM-Manager. Newest first.
 
 ## [2026-12-06]
 
+### Added — the manager's own log in the UI
+- **Logs button at the bottom of "Getting started"** opens the manager's own
+  log (the systemd user journal — the units write no file and the app configures
+  no log handler), with a Backend / Web UI switch and live tailing, so
+  "why did a start fail" no longer needs a terminal. New endpoint
+  `/api/manager/logs?unit=backend|frontend&lines=…` (fixed unit allowlist,
+  clamped line count, `journalctl`-missing falls back to a clear message).
+  Labels localized in all nine languages (`gs.logs*`).
+
+### Changed — journal hygiene
+- The totals poller ran every 5 s and printed a line every cycle: 65% of the
+  backend journal (≈430k lines/month) of noise burying real errors. It now logs
+  only when the running-service count changes, and repeats an error only when
+  the message changes.
+
 ### Fixed — launcher audit (all 8 cards, offline)
 - LM Studio **Stop did nothing at all**: the generated stop script closed the
   pgrep pattern's quote twice, so bash read the rest of the file as one string

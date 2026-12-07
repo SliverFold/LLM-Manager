@@ -1,9 +1,15 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import { FileText } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { useLang } from '@/lib/i18n';
+import { LogsViewer } from '@/components/dashboard/logs-viewer';
 
 // English-only by design (like the Radiance installer description): this is
-// documentation-style content, not UI chrome, so it is not localized.
+// documentation-style content, not UI chrome, so it is not localized. The one
+// exception is the Logs button at the bottom — that IS chrome, so its labels
+// come from i18n (gs.logs*).
 //
 // Rendered inside the "Getting Started" pop-out box in the sidebar (next to
 // the LLM Manager title). No card chrome here: the pop-out provides the frame.
@@ -103,6 +109,9 @@ const MODEL_ROUTES: { backend: string; note: string; file: string }[] = [
 ];
 
 export function GettingStartedContent() {
+  const { t } = useLang();
+  const [logsOpen, setLogsOpen] = useState(false);
+  const [logUnit, setLogUnit] = useState<'backend' | 'frontend'>('backend');
   return (
     <div className="space-y-4 text-sm">
       {/* ---------- hardware support ---------- */}
@@ -190,6 +199,31 @@ export function GettingStartedContent() {
           </ul>
         </div>
       </div>
+
+      {/* ---------- the manager's own log (chrome, so localized) ---------- */}
+      <div className="border-t border-border pt-3 flex flex-wrap items-center gap-2">
+        <Button variant="outline" size="sm" onClick={() => setLogsOpen(true)}>
+          <FileText className="size-3.5" />
+          {t('gs.logs')}
+        </Button>
+        <span className="text-[11px] leading-relaxed text-muted-foreground">{t('gs.logsHint')}</span>
+      </div>
+
+      <LogsViewer
+        logUrl={`/api/manager/logs?unit=${logUnit}&lines=400`}
+        serviceName={t(logUnit === 'backend' ? 'gs.logsBackend' : 'gs.logsFrontend')}
+        isOpen={logsOpen}
+        onClose={() => setLogsOpen(false)}
+        pollSeconds={5}
+        actions={
+          <>
+            <Button variant={logUnit === 'backend' ? 'secondary' : 'ghost'} size="sm"
+                    onClick={() => setLogUnit('backend')}>{t('gs.logsBackend')}</Button>
+            <Button variant={logUnit === 'frontend' ? 'secondary' : 'ghost'} size="sm"
+                    onClick={() => setLogUnit('frontend')}>{t('gs.logsFrontend')}</Button>
+          </>
+        }
+      />
     </div>
   );
 }

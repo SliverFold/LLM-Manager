@@ -4233,6 +4233,36 @@ def get_logs(service_key):
     except Exception as e:
         return jsonify({'success': False, 'message': str(e)})
 
+# The manager's own log = its systemd user journal (the units install no
+# stdout redirect and the app writes no log file). Keys are the button's
+# choices; the unit names are a fixed allowlist, never user input.
+MANAGER_LOG_UNITS = {'backend': 'vllm-manager-backend', 'frontend': 'vllm-manager-frontend'}
+
+@app.route('/api/manager/logs')
+def get_manager_logs():
+    """Tail the manager's own log (backend or frontend unit) for the
+    'Getting started' → Logs button."""
+    unit = MANAGER_LOG_UNITS.get(request.args.get('unit', 'backend'))
+    if not unit:
+        return jsonify({'success': False,
+                        'message': f"Unknown unit (choose {' or '.join(MANAGER_LOG_UNITS)})"}), 400
+    lines = min(max(request.args.get('lines', 300, type=int) or 300, 20), 2000)
+    if shutil.which('journalctl') is None:
+        return jsonify({'success': False, 'message':
+                        'The manager log lives in the systemd user journal (journalctl), '
+                        'which is not available on this system.'})
+    try:
+        result = subprocess.run(
+            ['journalctl', '--user', '-u', unit, '--no-pager', '-o', 'short-iso', '-n', str(lines)],
+            capture_output=True, text=True, timeout=10)
+        if result.returncode != 0:
+            return jsonify({'success': False,
+                            'message': (result.stderr or result.stdout or 'journalctl failed').strip()})
+        return jsonify({'success': True,
+                        'logs': result.stdout.strip() or 'No log entries yet for this unit.'})
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)})
+
 def _vllm_metrics_payload(service_key, auth_key=None):
     """Build the vLLM metrics payload (dict) for a running service. Returns (payload, error).
 
@@ -6648,12 +6678,22 @@ def _totals_background_poller():
     pass runs immediately, so a backend restart banks the catch-up delta
     right away. Daemon thread: dies with the backend process."""
     print(f'totals poller: sampling running services every {TOTALS_POLL_INTERVAL}s', flush=True)
+    last_n, last_err = -1, None
     while True:
         try:
             n = _totals_poll_once()
-            print(f'totals poller: sampled {n} running service(s)', flush=True)
+            # Journal hygiene: this cycle runs every 5 s, so an unconditional
+            # line is ~430k lines/month of noise that buries real errors (it
+            # was 65% of the backend journal). Log only on state change.
+            if n != last_n:
+                print(f'totals poller: sampling {n} running service(s)', flush=True)
+                last_n = n
+            last_err = None
         except Exception as e:
-            print(f'totals poller: {e}', flush=True)
+            err = str(e)
+            if err != last_err:  # a persistent failure would otherwise repeat every 5 s
+                print(f'totals poller: {e}', flush=True)
+                last_err = err
         time.sleep(TOTALS_POLL_INTERVAL)
 
 @app.route('/api/service/<service_key>/chat')

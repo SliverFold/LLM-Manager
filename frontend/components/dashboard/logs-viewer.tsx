@@ -1,7 +1,7 @@
 'use client';
 
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Skeleton } from '@/components/ui/skeleton';
 import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
@@ -13,9 +13,11 @@ interface LogsViewerProps {
   isOpen: boolean;
   onClose: () => void;
   pollSeconds?: number;
+  // Optional controls next to the title (e.g. the manager log's unit switch).
+  actions?: ReactNode;
 }
 
-export function LogsViewer({ logUrl, serviceName, isOpen, onClose, pollSeconds }: LogsViewerProps) {
+export function LogsViewer({ logUrl, serviceName, isOpen, onClose, pollSeconds, actions }: LogsViewerProps) {
   const { t } = useLang();
   const [logs, setLogs] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -70,7 +72,10 @@ export function LogsViewer({ logUrl, serviceName, isOpen, onClose, pollSeconds }
     <Dialog open={isOpen} onOpenChange={onClose}>
       <DialogContent className="max-w-4xl max-h-[80vh] bg-background/95 backdrop-blur-xl border-border shadow-2xl">
         <DialogHeader>
-          <DialogTitle className="font-display">{t('lv.logsTitle', { name: serviceName })}</DialogTitle>
+          <div className="flex flex-wrap items-center justify-between gap-2 pr-8">
+            <DialogTitle className="font-display">{t('lv.logsTitle', { name: serviceName })}</DialogTitle>
+            {actions ? <div className="flex items-center gap-1">{actions}</div> : null}
+          </div>
         </DialogHeader>
         <div ref={scrollRef} onScroll={onScroll} className="mt-4 min-w-0 overflow-x-auto bg-black/50 rounded-lg p-4 max-h-[60vh] overflow-y-auto border border-border/50 custom-scrollbar">
           {isLoading ? (
