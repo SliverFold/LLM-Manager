@@ -1,0 +1,51 @@
+# Windows support — plan (fork anddom03/LLM-Manager)
+
+Scope: this fork only. Unlike `docs/windows-port-scope.md` (upstream's scoping
+note, 2026-11-27), the Linux code may be changed in place: shared code gets
+`IS_WINDOWS` branches through one platform module, as long as Linux keeps
+behaving exactly as before.
+
+Target machine: Windows 11, RTX 5070 12 GB (Blackwell, driver 610.88),
+Python 3.12, Node 24, Docker Desktop (WSL2), native CUDA `llama-server`.
+
+## Findings (checked 2026-12-07 by running the backend on Windows)
+
+| Area | State on Windows |
+|---|---|
+| `pip install -r requirements.txt`, backend start | works |
+| `/api/services`, `/api/models`, `/api/loaders` | work (llama.cpp detected) |
+| `/api/gpu` | empty: `nvidia-smi` rejects the `clocks.graphics` field, so the whole query fails (`clocks.gr` works) |
+| `/api/system` | CPU name, MHz, temperature empty, `disks: []` (read from `/proc`, `/sys`) |
+| Start/stop of models | broken: everything runs `bash script.sh`; on Windows `bash` is WSL's bash (here: the docker-desktop distro) |
+| Generated scripts | `.sh` with `nohup`, `pkill`, `pgrep` |
+| Restart / self-update | `systemctl --user` (16 call sites) |
+| Process lookup | `pgrep`/`pkill`, `/proc` scans; `os.getuid()` raises on Windows |
+| Installers | `installer.py` + 40+ `scripts/*.sh` |
+| Paths | mixed separators (`C:\Users\x/.cache/...`) |
+
+## Stages
+
+Status: 0, 1 done; 2 done for llama.cpp (tested through the API) and Ollama
+(scripts generated and syntax-checked, Ollama not installed here). LM Studio
+refuses on Windows for now: its start script is ~100 lines of bash.
+
+0. **Platform layer** (`platform_compat.py`): `IS_WINDOWS`, process find/kill
+   via psutil, detached spawn flags, `run_script()` (`.ps1` via PowerShell,
+   `.sh` via bash), CPU name, safe uid.
+1. **Dashboard**: `nvidia-smi` field fix, CPU name/MHz, drives from psutil on
+   Windows, temperature shown as unavailable when Windows doesn't expose it.
+2. **Start/stop of models**: Windows branch of `write_scripts` emitting `.ps1`
+   (`Start-Process` + log + PID file, `Stop-Process`); llama.cpp first, then
+   Ollama and LM Studio.
+3. **Autostart/restart without systemd**: Task Scheduler at logon (no admin,
+   runs in the user session); `windows/setup.ps1`, `windows/uninstall.ps1`,
+   `frontend/build.ps1`; restart/self-update through the platform layer.
+4. **vLLM via Docker Desktop**: `vllm/vllm-openai` with `--gpus all` (needs a
+   CUDA 12.8+ image for Blackwell). Fallback: Ubuntu in WSL.
+5. **PowerShell installers** for llama.cpp, Ollama, LM Studio, ComfyUI.
+   Paiton, Radiance, Strata and Intel/ROCm paths report "not available".
+6. **Tests**: unit tests of the platform layer and Windows loader branches,
+   a smoke script (start backend, query API), Linux regression check.
+
+Out of scope: Paiton, Radiance, Strata, dual AMD cards, `rocm-smi` metrics,
+CPU package power (`powercap`).

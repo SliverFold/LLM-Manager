@@ -144,6 +144,9 @@ def _cpu_info():
                     break
     except OSError:
         pass
+    if not cpu['model']:  # Windows: no /proc/cpuinfo
+        from platform_compat import cpu_name
+        cpu['model'] = cpu_name()
     return cpu
 
 
@@ -175,7 +178,11 @@ def host_profile(force=False):
                     ram = _nominal_gib(int(line.split()[1]) / 1048576)
                     break
     except (OSError, ValueError):
-        errors.append('ram')
+        try:  # Windows: no /proc/meminfo
+            from platform_compat import ram_total_gib
+            ram = _nominal_gib(ram_total_gib())
+        except Exception:
+            errors.append('ram')
 
     cards, method = [], ''
     if which('rocm-smi'):

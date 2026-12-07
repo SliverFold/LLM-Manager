@@ -6,6 +6,8 @@ import re
 import subprocess
 import shutil
 
+from platform_compat import IS_WINDOWS
+
 # ---------------------------------------------------------------------------
 # Platform config (machine-specific knobs, auto-created with sane defaults)
 # ---------------------------------------------------------------------------
@@ -168,7 +170,8 @@ def _run(cmd, timeout=10):
 
 
 def expand(p):
-    return os.path.expanduser(p)
+    p = os.path.expanduser(p)
+    return os.path.normpath(p) if IS_WINDOWS else p  # '~/x' -> C:\Users\me\x, not C:\Users\me/x
 
 
 def _scripts_dir(cfg=None):
@@ -184,6 +187,18 @@ def _scripts_dir(cfg=None):
         repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         d = os.path.join(repo_root, d)
     return d
+
+
+def logs_dir():
+    """Where generated services write their logs."""
+    if IS_WINDOWS:
+        return os.path.join(os.path.expanduser('~'), 'logs')
+    return f'/home/{os.getlogin()}/logs'
+
+
+def pid_file(key, cfg=None):
+    """PID file a Windows start script writes and its stop script reads."""
+    return os.path.join(_scripts_dir(cfg), f'mgr_{key}.pid')
 
 
 def _extra_path():
@@ -515,12 +530,13 @@ def write_scripts(start_content, stop_content, key, cfg=None):
     cfg = cfg or load_platform_config()
     d = _scripts_dir(cfg)
     os.makedirs(d, exist_ok=True)
-    start_path = os.path.join(d, f'mgr_{key}_start.sh')
-    stop_path = os.path.join(d, f'mgr_{key}_stop.sh')
+    ext = '.ps1' if IS_WINDOWS else '.sh'
+    start_path = os.path.join(d, f'mgr_{key}_start{ext}')
+    stop_path = os.path.join(d, f'mgr_{key}_stop{ext}')
 
     def _with_path_header(content):
         lines = content.splitlines(keepends=True)
-        if lines and lines[0].startswith('#!'):
+        if lines and lines[0].startswith('#!') and not IS_WINDOWS:
             lines.insert(1, f'export PATH="{_extra_path()}:$PATH"\n')
         return ''.join(lines)
 

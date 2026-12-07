@@ -375,6 +375,11 @@ class LMStudioLoader(Loader):
             pass
 
     def build_service(self, key, model, params):
+        from platform_compat import IS_WINDOWS
+        if IS_WINDOWS:
+            # The start script (runtime pick, daemon restart, GPU split) is
+            # bash-only; fail here instead of writing a .ps1 full of bash.
+            raise NotImplementedError('LM Studio services are not supported on Windows yet')
         port = self.fixed_port
         log_file = expand(f'~/logs/lmstudio.log')
         os.makedirs(os.path.dirname(log_file), exist_ok=True)

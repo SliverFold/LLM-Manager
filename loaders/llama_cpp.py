@@ -2,7 +2,10 @@
 import os
 import shutil
 import subprocess
-from .base import Loader, _run, expand, load_platform_config, scan_gguf_dirs, write_scripts, which
+import re
+from platform_compat import IS_WINDOWS, ps1_start, ps1_stop
+from .base import (Loader, _run, expand, load_platform_config, logs_dir, pid_file,
+                   scan_gguf_dirs, write_scripts, which)
 
 
 class LlamaCppLoader(Loader):
@@ -126,7 +129,7 @@ class LlamaCppLoader(Loader):
         if native_win and ctx > native_win:
             rope_flags = f' --rope-scaling yarn --yarn-orig-ctx {native_win}'
         kv_flags = '' if kv == 'f16' else f'    --cache-type-k {kv} \\\n    --cache-type-v {kv} \\\n'
-        log_file = f'/home/{os.getlogin()}/logs/llamacpp_{key}.log'
+        log_file = os.path.join(logs_dir(), f'llamacpp_{key}.log')
         os.makedirs(os.path.dirname(log_file), exist_ok=True)
         # model may be a path or a bare name (resolve against gguf_dirs)
         model_path = model if os.path.isabs(model) or os.path.exists(model) else self._resolve(model)
@@ -221,8 +224,25 @@ class LlamaCppLoader(Loader):
             except Exception:
                 _has_metrics = False
         metrics_flag = ' --metrics' if _has_metrics else ''
+        process_pattern = f'llama-server -m {model_path_re}'
 
-        if which('llama-server'):
+        if IS_WINDOWS:
+            if not _bin:
+                raise FileNotFoundError('llama-server.exe is not on PATH — install llama.cpp first')
+            kv_args = '' if kv == 'f16' else f' --cache-type-k {kv} --cache-type-v {kv}'
+            # 127.0.0.1, not 0.0.0.0: binding all interfaces pops the Windows
+            # firewall dialog behind a hidden window.
+            arg_line = (f'-m "{model_path}" --port {port} --host 127.0.0.1 -c {ctx} '
+                        f'--gpu-layers {ngl}{rope_flags}{extra_flags}{perf_flags}{metrics_flag}{kv_args}')
+            env = dict(p_env)
+            env[gpu_env] = hip
+            pidf = pid_file(key)
+            start = ps1_start(_bin, arg_line, env, log_file, pidf,
+                              f'llama-server {model_base} starting on port {port} (log: {log_file})')
+            stop = ps1_stop(pidf, 'llama-server.exe', model_path, f'llama-server {key} stopped')
+            # psutil gives the exe's full path and unquoted args.
+            process_pattern = r'llama-server(?:\.exe)? -m ' + re.escape(model_path)
+        elif which('llama-server'):
             start = f"""#!/usr/bin/env bash
 set -euo pipefail
 {lib_export}{perf_exports}mkdir -p "$(dirname {log_file})"
@@ -261,7 +281,8 @@ docker run -d --name mgr_{key} \\
 {kv_flags}    > {log_file} 2>&1
 echo "llama-server {model_base} starting on port {port} (log: {log_file})"
 """
-        stop = f"""#!/usr/bin/env bash
+        if not IS_WINDOWS:
+            stop = f"""#!/usr/bin/env bash
 set -euo pipefail
 pkill -f "^llama-server -m {model_path_re}" 2>/dev/null || true
 docker rm -f mgr_{key} 2>/dev/null || true
@@ -272,7 +293,7 @@ echo "llama-server {key} stopped"
             'name': f'{model_base} (llama.cpp)',
             'start_script': start_path,
             'stop_script': stop_path,
-            'process_pattern': f'llama-server -m {model_path_re}',
+            'process_pattern': process_pattern,
             'log_file': log_file,
             'loader': self.key,
             'generated': True,

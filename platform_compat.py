@@ -1,0 +1,196 @@
+"""Linux/Windows differences in one place.
+
+The manager was written for Linux (systemd, /proc, /sys, bash). Code that
+reads the machine or spawns processes asks this module instead of assuming
+Linux, so the Linux behaviour stays the same and Windows gets its own branch.
+"""
+import os
+import subprocess
+import sys
+
+import psutil
+
+IS_WINDOWS = sys.platform == 'win32'
+
+
+def cpu_name():
+    """CPU model string, or '' when it can't be read."""
+    if IS_WINDOWS:
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                                r'HARDWARE\DESCRIPTION\System\CentralProcessor\0') as k:
+                return str(winreg.QueryValueEx(k, 'ProcessorNameString')[0]).strip()
+        except OSError:
+            return ''
+    try:
+        with open('/proc/cpuinfo') as f:
+            for line in f:
+                if line.startswith('model name'):
+                    return line.split(':', 1)[1].strip()
+    except OSError:
+        pass
+    return ''
+
+
+def cpu_mhz():
+    """Current CPU clock in MHz (Windows reports the base clock), 0.0 if unknown."""
+    try:
+        f = psutil.cpu_freq()
+        return float(f.current) if f else 0.0
+    except Exception:
+        return 0.0
+
+
+def ram_total_gib():
+    return psutil.virtual_memory().total / 1024 ** 3
+
+
+def root_path():
+    """The system drive's root: '/' on Linux, e.g. 'C:\\' on Windows."""
+    if IS_WINDOWS:
+        return os.environ.get('SystemDrive', 'C:') + '\\'
+    return '/'
+
+
+def windows_disks():
+    """Fixed drives on Windows, in the shape app._system_disks() returns."""
+    out = []
+    for p in psutil.disk_partitions(all=False):
+        if 'cdrom' in p.opts or not p.fstype:
+            continue
+        try:
+            u = psutil.disk_usage(p.mountpoint)
+        except (OSError, PermissionError):
+            continue
+        dev = p.device.rstrip('\\')
+        out.append({'device': dev, 'model': '', 'label': dev,
+                    'size_gb': round(u.total / 1024 ** 3, 1),
+                    'mount': p.mountpoint, 'fstype': p.fstype,
+                    'used_gb': round(u.used / 1024 ** 3, 1),
+                    'total_gb': round(u.total / 1024 ** 3, 1),
+                    'percent': round(u.percent, 1)})
+    out.sort(key=lambda d: -(d['size_gb'] or 0))
+    return out
+
+
+def uid_gid():
+    """(uid, gid) of this process; (None, None) on Windows."""
+    if IS_WINDOWS:
+        return None, None
+    return os.getuid(), os.getgid()
+
+
+def detached_kwargs():
+    """Popen kwargs for a child that must outlive the request/backend."""
+    if IS_WINDOWS:
+        return {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP
+                | subprocess.DETACHED_PROCESS}
+    return {'start_new_session': True}
+
+
+def script_argv(path):
+    """Command that runs a start/stop script: PowerShell for .ps1, bash otherwise."""
+    if str(path).lower().endswith('.ps1'):
+        return ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(path)]
+    return ['bash', str(path)]
+
+
+def run_script(path, timeout, env=None):
+    """Run a start/stop script; returns CompletedProcess with text stdout/stderr.
+
+    Linux: same as subprocess.run(['bash', path], capture_output=True, text=True).
+    Windows: output goes to temp files, not pipes. A server the script starts
+    with Start-Process inherits the script's std handles; with pipes, run()
+    would wait until that server exits.
+    """
+    argv = script_argv(path)
+    if not IS_WINDOWS:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=timeout, env=env)
+    import tempfile
+    with tempfile.TemporaryFile(mode='w+', encoding='utf-8', errors='replace') as out, \
+            tempfile.TemporaryFile(mode='w+', encoding='utf-8', errors='replace') as err:
+        rc = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                            timeout=timeout, env=env).returncode
+        out.seek(0)
+        err.seek(0)
+        return subprocess.CompletedProcess(argv, rc, out.read(), err.read())
+
+
+def pids_matching(pattern):
+    """`pgrep -f pattern`: pids whose command line matches the regex (not ours)."""
+    if not IS_WINDOWS:
+        r = subprocess.run(['pgrep', '-f', pattern], capture_output=True, text=True, timeout=10)
+        return [int(p) for p in r.stdout.split() if int(p) != os.getpid()]
+    import re
+    try:
+        rx = re.compile(pattern)
+    except re.error:
+        return []
+    out = []
+    for p in psutil.process_iter(['pid', 'cmdline']):
+        try:
+            cmd = ' '.join(p.info['cmdline'] or [])
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+        if p.pid != os.getpid() and cmd and rx.search(cmd):
+            out.append(p.pid)
+    return out
+
+
+def kill_matching(pattern):
+    """`pkill -9 -f pattern`."""
+    if not IS_WINDOWS:
+        subprocess.run(['pkill', '-9', '-f', pattern], capture_output=True, text=True)
+        return
+    for pid in pids_matching(pattern):
+        try:
+            psutil.Process(pid).kill()
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            pass
+
+
+def ps_quote(s):
+    """A PowerShell single-quoted string literal."""
+    return "'" + str(s).replace("'", "''") + "'"
+
+
+def ps1_start(exe, arg_line, env, log_file, pid_file, message, pre='', post=''):
+    """PowerShell start script: launch exe hidden, stderr+stdout to logs, save the pid.
+
+    arg_line is the whole argument string (paths inside it double-quoted):
+    Windows PowerShell 5.1 joins an -ArgumentList array without quoting.
+    pre/post: extra PowerShell run before the launch / after the pid is saved.
+    """
+    lines = ["$ErrorActionPreference = 'Stop'"]
+    if pre:
+        lines.append(pre.rstrip('\n'))
+    lines += [f'$env:{k} = {ps_quote(v)}' for k, v in env.items()]
+    lines += [
+        f'$log = {ps_quote(log_file)}',
+        'New-Item -ItemType Directory -Force -Path (Split-Path $log) | Out-Null',
+        f'$p = Start-Process -FilePath {ps_quote(exe)} -ArgumentList {ps_quote(arg_line)} '
+        '-RedirectStandardError $log -RedirectStandardOutput "$log.out" -WindowStyle Hidden -PassThru',
+        f'Set-Content -Path {ps_quote(pid_file)} -Value $p.Id',
+    ]
+    if post:
+        lines.append(post.rstrip('\n'))
+    lines.append(f'Write-Output {ps_quote(message)}')
+    return '\n'.join(lines) + '\n'
+
+
+def ps1_stop(pid_file, image_name, cmd_contains, message):
+    """PowerShell stop script: kill the saved pid, then any image_name process
+    whose command line contains cmd_contains (a server started by hand)."""
+    lines = [
+        f'$pidFile = {ps_quote(pid_file)}',
+        'if (Test-Path $pidFile) {',
+        '    Stop-Process -Id ([int](Get-Content $pidFile)) -Force -ErrorAction SilentlyContinue',
+        '    Remove-Item $pidFile -ErrorAction SilentlyContinue',
+        '}',
+        f"Get-CimInstance Win32_Process -Filter \"Name='{image_name}'\" |",
+        f'    Where-Object {{ $_.CommandLine -and $_.CommandLine.Contains({ps_quote(cmd_contains)}) }} |',
+        '    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }',
+        f'Write-Output {ps_quote(message)}',
+    ]
+    return '\n'.join(lines) + '\n'

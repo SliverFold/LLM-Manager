@@ -1,0 +1,83 @@
+"""Windows start/stop scripts: generation, PowerShell syntax, and a real start/stop
+cycle on a harmless process (ping). Skipped on Linux."""
+import os
+import subprocess
+import sys
+import time
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import platform_compat as pc
+
+pytestmark = pytest.mark.skipif(not pc.IS_WINDOWS, reason='Windows only')
+
+
+def _ps_syntax_errors(path):
+    cmd = ('$e = $null; [System.Management.Automation.Language.Parser]::ParseFile('
+           f'{pc.ps_quote(path)}, [ref]$null, [ref]$e) | Out-Null; $e.Count')
+    r = subprocess.run(['powershell', '-NoProfile', '-Command', cmd],
+                       capture_output=True, text=True, timeout=60)
+    return int(r.stdout.strip())
+
+
+def test_start_stop_cycle(tmp_path):
+    ping = os.path.join(os.environ['SystemRoot'], 'System32', 'PING.EXE')
+    pidf = str(tmp_path / 'svc.pid')
+    log = str(tmp_path / 'logs dir' / 'svc.log')
+    start = tmp_path / 'start.ps1'
+    stop = tmp_path / 'stop.ps1'
+    start.write_text(pc.ps1_start(ping, '-n 120 127.0.0.42', dict(MGR_TEST='1'), log, pidf, 'started'))
+    stop.write_text(pc.ps1_stop(pidf, 'PING.EXE', '127.0.0.42', 'stopped'))
+
+    t = time.time()
+    r = pc.run_script(str(start), timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert time.time() - t < 20          # does not wait for the server
+    assert 'started' in r.stdout
+    assert pc.pids_matching(r'PING(?:\.EXE)? -n 120 127\.0\.0\.42')
+    assert os.path.exists(log)
+
+    r = pc.run_script(str(stop), timeout=60)
+    assert r.returncode == 0, r.stderr
+    time.sleep(1)
+    assert not pc.pids_matching(r'PING(?:\.EXE)? -n 120 127\.0\.0\.42')
+    assert not os.path.exists(pidf)
+
+
+def test_ollama_scripts(tmp_path, monkeypatch):
+    from loaders import base, ollama
+    monkeypatch.setattr(base, '_scripts_dir', lambda cfg=None: str(tmp_path))
+    monkeypatch.setattr(ollama, 'which', lambda name: r'C:\Ollama\ollama.exe' if name == 'ollama' else None)
+    out = ollama.OllamaLoader().build_service('ollama', 'qwen3:4b', {})
+    svc = out['service']
+    start = open(svc['start_script']).read()
+    assert "pull 'qwen3:4b'" in start and "-ArgumentList 'serve'" in start
+    assert _ps_syntax_errors(svc['start_script']) == 0
+    assert _ps_syntax_errors(svc['stop_script']) == 0
+    import re
+    assert re.search(svc['process_pattern'], r'C:\Ollama\ollama.exe serve')
+
+
+def test_llama_cpp_scripts(tmp_path, monkeypatch):
+    from loaders import base
+    from loaders.llama_cpp import LlamaCppLoader
+    if not base.which('llama-server'):
+        pytest.skip('llama-server not installed')
+    monkeypatch.setattr(base, '_scripts_dir', lambda cfg=None: str(tmp_path))
+    model = tmp_path / "my models (it's)" / 'Tiny-Q4.gguf'
+    model.parent.mkdir()
+    model.write_bytes(b'GGUF')
+    out = LlamaCppLoader().build_service('tiny', str(model), {'port': 8099})
+    svc = out['service']
+    assert svc['start_script'].endswith('.ps1') and svc['stop_script'].endswith('.ps1')
+    start = open(svc['start_script']).read()
+    assert '-m "' + str(model).replace("'", "''") + '"' in start
+    assert "$env:CUDA_VISIBLE_DEVICES = '0'" in start
+    assert _ps_syntax_errors(svc['start_script']) == 0
+    assert _ps_syntax_errors(svc['stop_script']) == 0
+    # the status regex matches what psutil reports for the launched server
+    import re
+    cmd = r'C:\llama\llama-server.exe -m ' + str(model) + ' --port 8099'
+    assert re.search(svc['process_pattern'], cmd)

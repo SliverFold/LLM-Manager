@@ -3,7 +3,8 @@ import os
 import re
 import shutil
 import urllib.request
-from .base import Loader, _run, expand, write_scripts, which
+from platform_compat import IS_WINDOWS, ps1_start, ps1_stop, ps_quote
+from .base import Loader, _run, expand, logs_dir, pid_file, write_scripts, which
 
 
 class OllamaLoader(Loader):
@@ -101,7 +102,7 @@ class OllamaLoader(Loader):
 
     def build_service(self, key, model, params):
         port = self.fixed_port
-        log_file = f'/home/{os.getlogin()}/logs/ollama.log'
+        log_file = os.path.join(logs_dir(), 'ollama.log')
         os.makedirs(os.path.dirname(log_file), exist_ok=True)
         home = expand('~')
         # Flags/Options arms: ollama is tuned through server env vars (per-model
@@ -115,7 +116,24 @@ class OllamaLoader(Loader):
         exports = ''.join(f'export {k}="{v}"\n' for k, v in (_p_env or {}).items())
         perf_dk = ''.join(f'    -e {k}="{v}"\\\n' for k, v in (_p_env or {}).items())
 
-        if which('ollama'):
+        process_pattern = 'ollama serve|ollama/ollama'
+        if IS_WINDOWS:
+            exe = which('ollama')
+            if not exe:
+                raise FileNotFoundError('ollama.exe is not on PATH — install Ollama first')
+            api = f'http://localhost:{port}/api/version'
+            # The Ollama tray app usually serves already; then only pull.
+            up = (f"function Test-Up {{ try {{ Invoke-WebRequest {ps_quote(api)} "
+                  "-UseBasicParsing -TimeoutSec 2 | Out-Null; $true } catch { $false } }\n")
+            pull = (f'& {ps_quote(exe)} pull {ps_quote(model)}\n' if model else '')
+            pre = up + f"if (Test-Up) {{\n{pull}    Write-Output 'ollama already running'\n    exit 0\n}}\n"
+            post = ('for ($i = 0; $i -lt 30 -and -not (Test-Up); $i++) { Start-Sleep 1 }\n' + pull)
+            pidf = pid_file(key)
+            start = ps1_start(exe, 'serve', _p_env or {}, log_file, pidf,
+                              f'ollama starting on port {port} (log: {log_file})', pre=pre, post=post)
+            stop = ps1_stop(pidf, 'ollama.exe', ' serve', 'ollama stopped')
+            process_pattern = r'ollama(?:\.exe)?"? serve'
+        elif which('ollama'):
             pull = f'ollama pull "{model}" || true\n' if model else ''
             start = f"""#!/usr/bin/env bash
 set -euo pipefail
@@ -142,7 +160,8 @@ docker run -d --name ollama-server --network host \
 {perf_dk}    ollama/ollama > {log_file} 2>&1
 {pull}echo "ollama starting on port {port} (log: {log_file})"
 """
-        stop = f"""#!/usr/bin/env bash
+        if not IS_WINDOWS:
+            stop = f"""#!/usr/bin/env bash
 set -euo pipefail
 pkill -f "^ollama serve" 2>/dev/null || true
 docker rm -f ollama-server 2>/dev/null || true
@@ -153,7 +172,7 @@ echo "ollama stopped"
             'name': f'Ollama (port {port})' + (f' + {model}' if model else ''),
             'start_script': start_path,
             'stop_script': stop_path,
-            'process_pattern': 'ollama serve|ollama/ollama',
+            'process_pattern': process_pattern,
             'log_file': log_file,
             'loader': self.key,
             'generated': True,

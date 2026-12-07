@@ -26,6 +26,7 @@ from pathlib import Path
 from loaders import all_loaders, get_loader
 from loaders.base import next_free_port, make_service_key, _scripts_dir
 from loaders.hardware import host_profile
+import platform_compat as pc
 
 app = Flask(__name__, static_folder='static', template_folder='templates')
 CORS(app)
@@ -90,6 +91,8 @@ def _rocm_smi():
 
 def _gpu_metrics_rocm():
     """AMD: combined rocm-smi JSON (util/temp/power/VRAM). Returns dict card -> metrics or None."""
+    if pc.IS_WINDOWS:  # no rocm-smi on Windows; skip the per-poll error print
+        return None
     try:
         result = subprocess.run(
             [_rocm_smi(), '--showuse', '--showtemp', '--showpower', '--showmeminfo', 'vram', '--showclocks', '--json'],
@@ -302,7 +305,7 @@ def get_gpu_info():
             return gpus
     try:
         result = subprocess.run(
-            ['nvidia-smi', '--query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit,clocks.graphics,clocks.mem',
+            ['nvidia-smi', '--query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit,clocks.gr,clocks.mem',
              '--format=csv,noheader,nounits'],
             capture_output=True,
             text=True,
@@ -1161,15 +1164,8 @@ RESET_PARAM_KEYS = (
 )
 
 def _cpu_name():
-    """The machine's CPU model string from /proc/cpuinfo ('model name')."""
-    try:
-        with open('/proc/cpuinfo') as f:
-            for line in f:
-                if line.startswith('model name'):
-                    return line.split(':', 1)[1].strip()
-    except OSError:
-        pass
-    return None
+    """The machine's CPU model string (/proc/cpuinfo, or the registry on Windows)."""
+    return pc.cpu_name() or None
 
 def _bench_run_ctx(service, tokenizer_dir=None):
     """Hardware + launch-options snapshot baked into the benchmark's preset
@@ -2516,8 +2512,7 @@ def _own_stale_holder(service):
     if not pattern:
         return False
     try:
-        r = subprocess.run(['pgrep', '-f', pattern], capture_output=True, text=True, timeout=10)
-        return any(int(pid) != os.getpid() for pid in (r.stdout or '').split())
+        return bool(pc.pids_matching(pattern))
     except Exception:
         return False
 
@@ -3248,13 +3243,7 @@ echo "Starting service, log: {log_file}"
             env['PORT'] = str(port)
             if service.get('loader') == 'paiton' and not service.get('generated'):
                 env['KV_CACHE'] = kv_cache
-            result = subprocess.run(
-                ['bash', start_script],
-                capture_output=True,
-                text=True,
-                timeout=300,
-                env=env
-            )
+            result = pc.run_script(start_script, timeout=300, env=env)
 
             if result.returncode == 0:
                 return jsonify({'success': True, 'message': 'Service started', 'output': result.stdout,
@@ -3289,12 +3278,7 @@ def stop_service(service_key):
         # `docker stop --time 60` and block until the container actually
         # exits — the old 30s timeout aborted legitimate long stops and
         # reported "Stop timed out" while the container was still alive.
-        result = subprocess.run(
-            ['bash', service['stop_script']],
-            capture_output=True,
-            text=True,
-            timeout=90
-        )
+        result = pc.run_script(service['stop_script'], timeout=90)
 
         if result.returncode == 0:
             # A stop click is the classic "about to shut down the machine"
@@ -3312,16 +3296,9 @@ def stop_service(service_key):
                 pattern = service.get('process_pattern')
                 if pattern:
                     for _ in range(20):
-                        alive = subprocess.run(
-                            ['pgrep', '-f', pattern],
-                            capture_output=True, text=True
-                        ).stdout.strip()
-                        if not alive:
+                        if not pc.pids_matching(pattern):
                             break
-                        subprocess.run(
-                            ['pkill', '-9', '-f', pattern],
-                            capture_output=True, text=True
-                        )
+                        pc.kill_matching(pattern)
                         time.sleep(1)
             else:
                 # The docker stop script is SUPPOSED to block until the
@@ -3371,7 +3348,7 @@ def remove_service(service_key):
     status = check_service_status(service_key, force=True)
     if status.get('status') == 'running':
         try:
-            subprocess.run(['bash', service['stop_script']], capture_output=True, text=True, timeout=30)
+            pc.run_script(service['stop_script'], timeout=30)
         except Exception as e:
             return jsonify({'success': False, 'message': f'Failed to stop service before removing: {e}'})
 
@@ -3386,6 +3363,13 @@ def remove_service(service_key):
                     deleted_scripts.append(script)
                 except Exception:
                     pass
+        # Windows start scripts leave a pid file next to the scripts.
+        pid_path = os.path.join(_scripts_dir(), f'mgr_{service_key}.pid')
+        if os.path.exists(pid_path):
+            try:
+                os.remove(pid_path)
+            except OSError:
+                pass
 
     # Remove from the in-memory registry + persist to services.json
     del SERVICES[service_key]
@@ -3418,12 +3402,7 @@ def stop_all():
         status = check_service_status(key, force=True)
         if status.get('status') == 'running':
             try:
-                result = subprocess.run(
-                    ['bash', service['stop_script']],
-                    capture_output=True,
-                    text=True,
-                    timeout=30
-                )
+                result = pc.run_script(service['stop_script'], timeout=30)
                 ok = result.returncode == 0
                 results[key] = {'success': ok, 'message': 'stopped' if ok else result.stderr}
             except Exception as e:
@@ -6733,6 +6712,8 @@ def _system_disks():
     dedups the many subvolume mounts a btrfs box shows for one device. Each
     drive: label (model, else device), size_gb, mount (canonical mountpoint,
     None = not mounted), fstype, and used/total/percent for mounted ones."""
+    if pc.IS_WINDOWS:
+        return pc.windows_disks()
     drives = {}
     try:
         for dev in sorted(glob.glob('/sys/class/block/*')):
@@ -6836,7 +6817,7 @@ def get_system_info():
         # dashboard's 1/2/3s refresh buttons feel like a fixed ~3s.
         cpu_percent = psutil.cpu_percent(interval=None)
         memory = psutil.virtual_memory()
-        disk = psutil.disk_usage('/')
+        disk = psutil.disk_usage(pc.root_path())
 
         # CPU name + live clock from /proc/cpuinfo
         cpu_name = ''
@@ -6853,6 +6834,9 @@ def get_system_info():
                             pass
         except Exception:
             pass
+        if pc.IS_WINDOWS:  # no /proc/cpuinfo
+            cpu_name = pc.cpu_name()
+            cpu_mhz = pc.cpu_mhz()
 
         # CPU temperature: k10temp hwmon (millidegrees), fallback = first non-wifi thermal zone
         cpu_temp = 0.0
