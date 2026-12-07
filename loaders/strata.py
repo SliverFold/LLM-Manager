@@ -736,12 +736,23 @@ class StrataLoader(Loader):
         # Build the docker run lines as a list: every line except the last ends
         # with a continuation backslash (a blank line after a backslash would
         # terminate the command and drop the image argument).
+        # Stop grace lives in one place so the two places that need it agree.
+        # app.py runs the stop script with subprocess.run(timeout=90) and then
+        # polls `docker ps` for up to 120 s more; a grace longer than that 90 s
+        # budget (it used to be 120) means Python kills the `docker stop` client
+        # while the container is still draining. The card then reports "Stop
+        # timed out: container is still alive after 2 minutes" although the
+        # container was shutting down, the stop log tail is orphaned, and the
+        # next Start has to log "A server of this preset stopped earlier and was
+        # never cleared; clearing it before the start". 60 s is what radiance
+        # uses and fits inside the budget with room for the teardown itself.
+        stop_grace = 60
         run_lines = [
             f'docker run -d --name {container} \\',
             f'  "${{DEVICE_ARGS[@]}}" \\',
             f'  "${{GROUP_ARGS[@]}}" \\',
             f'  -p 127.0.0.1:{port}:8080 \\',
-            f'  --ulimit memlock=-1:-1 --shm-size 2g --stop-timeout 120 \\',
+            f'  --ulimit memlock=-1:-1 --shm-size 2g --stop-timeout {stop_grace} \\',
             f'  -v {volume}:/data \\',
             # A pack the app already downloaded and verified gets mounted, not
             # fetched again (host_model_dir): read-only, with MODEL_PATH naming
@@ -801,7 +812,7 @@ echo "strata {model} starting on port {port} (log: $LOG)"
 
         stop = f"""#!/usr/bin/env bash
 set -euo pipefail
-docker stop --time 120 {container} 2>/dev/null || true
+docker stop --time {stop_grace} {container} 2>/dev/null || true
 docker rm {container} 2>/dev/null || true
 pkill -f "docker logs -f -t {container}" 2>/dev/null || true
 echo "strata {model} stopped"
