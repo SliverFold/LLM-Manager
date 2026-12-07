@@ -5,7 +5,7 @@ Notable changes to LLM-Manager. Newest first.
 ## [2026-12-06]
 
 ### Added — the manager's own log in the UI
-- **Logs button at the bottom of "Getting started"** opens the manager's own
+- **Logs button in the sidebar header, under the LLM Manager icon** opens the manager's own
   log (the systemd user journal — the units write no file and the app configures
   no log handler), with a Backend / Web UI switch and live tailing, so
   "why did a start fail" no longer needs a terminal. New endpoint

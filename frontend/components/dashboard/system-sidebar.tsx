@@ -7,10 +7,11 @@ import { getApiUrl } from '@/lib/api-config';
 import { SystemStats } from './system-stats';
 import { GPUSidebar } from './gpu-sidebar';
 import { Separator } from '@/components/ui/separator';
-import { Activity, Server, ExternalLink, RefreshCw, MessageSquare, Lightbulb, ArrowUp, ChevronLeft } from 'lucide-react';
+import { Activity, Server, ExternalLink, RefreshCw, MessageSquare, Lightbulb, FileText, ArrowUp, ChevronLeft } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useLang } from '@/lib/i18n';
 import { GettingStartedContent } from './getting-started-card';
+import { LogsViewer } from './logs-viewer';
 import { pollMs } from '@/hooks/use-dashboard-data';
 
 interface SystemSidebarProps {
@@ -43,6 +44,10 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
   const { t } = useLang();
   // Getting started: full-area pop-out (Dialog), not locked to the sidebar.
   const [gsOpen, setGsOpen] = useState(false);
+  // The manager's own log (systemd user journal via /api/manager/logs), opened
+  // from the button under 'Getting Started'. Reuses the service LogsViewer.
+  const [mgrLogsOpen, setMgrLogsOpen] = useState(false);
+  const [mgrLogUnit, setMgrLogUnit] = useState<'backend' | 'frontend'>('backend');
 
   // Chat-list order is the user's. The source of truth is the BACKEND
   // (config/chat_order.json) so it survives reboots/ephemeral browser profiles
@@ -251,12 +256,25 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
     <aside className={`w-72 fixed left-0 top-0 bottom-0 bg-sidebar border-r border-sidebar-border px-6 pt-4 pb-6 flex flex-col z-30 transition-transform duration-300 ${collapsed ? '-translate-x-[288px]' : 'translate-x-0'}`}>
       <div className="mb-4">
         <div className="flex items-center gap-3">
-          <div className="relative flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10">
-            <Server className="h-6 w-6 text-primary" />
-            <span className="absolute right-0 top-0 flex h-3 w-3">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-secondary opacity-75" />
-              <span className="relative inline-flex rounded-full h-3 w-3 bg-secondary" />
-            </span>
+          {/* Icon column rides with the manager's own log button underneath it
+              (user-directed spot: under the icon, beside the title). */}
+          <div className="flex flex-col items-start gap-1.5">
+            <div className="relative flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10">
+              <Server className="h-6 w-6 text-primary" />
+              <span className="absolute right-0 top-0 flex h-3 w-3">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-secondary opacity-75" />
+                <span className="relative inline-flex rounded-full h-3 w-3 bg-secondary" />
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMgrLogsOpen(true)}
+              title={t('gs.logsHint')}
+              className="flex h-6 items-center gap-1.5 rounded-md border border-border/60 bg-card/50 px-2 text-[10px] font-semibold text-muted-foreground transition-colors hover:border-border hover:text-foreground"
+            >
+              <FileText className="h-3 w-3" />
+              {t('gs.logs')}
+            </button>
           </div>
           <div>
             <h1 className="font-display font-bold text-lg leading-tight tracking-tight">
@@ -286,6 +304,27 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
           <GettingStartedContent />
         </DialogContent>
       </Dialog>
+
+      {/* Manager's own log — backend unit or web-ui unit, live-tailed */}
+      <LogsViewer
+        logUrl={`/api/manager/logs?unit=${mgrLogUnit}&lines=400`}
+        serviceName={t(mgrLogUnit === 'backend' ? 'gs.logsBackend' : 'gs.logsFrontend')}
+        isOpen={mgrLogsOpen}
+        onClose={() => setMgrLogsOpen(false)}
+        pollSeconds={5}
+        actions={
+          <>
+            <button type="button" onClick={() => setMgrLogUnit('backend')}
+                    className={`flex h-7 items-center gap-1.5 rounded-md border px-2 text-[10px] font-semibold transition-colors ${mgrLogUnit === 'backend' ? 'border-primary/40 bg-primary/10 text-foreground' : 'border-border/60 bg-card/50 text-muted-foreground hover:border-border hover:text-foreground'}`}>
+              {t('gs.logsBackend')}
+            </button>
+            <button type="button" onClick={() => setMgrLogUnit('frontend')}
+                    className={`flex h-7 items-center gap-1.5 rounded-md border px-2 text-[10px] font-semibold transition-colors ${mgrLogUnit === 'frontend' ? 'border-primary/40 bg-primary/10 text-foreground' : 'border-border/60 bg-card/50 text-muted-foreground hover:border-border hover:text-foreground'}`}>
+              {t('gs.logsFrontend')}
+            </button>
+          </>
+        }
+      />
 
       <Separator className="bg-sidebar-border mb-4" />
 

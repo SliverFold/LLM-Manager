@@ -506,7 +506,10 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
-- 0.5.374 (2026-12-06): **'Logs' button under 'Getting started'** — the manager's own log (systemd user
+- 0.5.375 (2026-12-06): the **'Logs' button moved out of the 'Getting started' panel** into the sidebar
+  header, tucked under the LLM Manager icon, so the manager's log is one click from anywhere instead of
+  buried two clicks deep in a help panel.
+- 0.5.374 (2026-12-06): **'Logs' button in the sidebar header**, under the LLM Manager icon — the manager's own log (systemd user
   journal) in the dashboard, with a Backend / Web UI switch and live tailing, so "why did that start fail"
   no longer needs a terminal; new `/api/manager/logs` endpoint (fixed unit allowlist, clamped line count).
   The totals poller stopped printing a line every 5 s (65% of the backend journal) and now logs on state
