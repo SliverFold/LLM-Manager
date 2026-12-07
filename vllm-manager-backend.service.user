@@ -12,6 +12,18 @@ Environment="PATH=/opt/rocm/bin:/usr/bin:/bin"
 ExecStart=@REPO@/.venv/bin/python @REPO@/app.py
 Restart=always
 RestartSec=10
+# KillMode=process on purpose. The backend is a supervisor: every Start it does
+# leaves the serving process (llmster/lms, llama-server, docker log tails, the
+# shim) as a child of this unit, so those processes live in this unit's cgroup.
+# With systemd's default KillMode=control-group a manager restart/reload
+# SIGTERMs — and after the stop timeout SIGKILLs — every serving process too:
+# seen as "stop-sigterm timed out. Killing." with lm-studio core dumps, model
+# servers dying mid weight-copy, and an in-flight Start request dying with the
+# backend (the UI then shows a JSON-parse error instead of a real message).
+# Only the Flask process itself should be signalled; the models it started keep
+# running and the next backend reads their state from the ports/pid files.
+KillMode=process
+TimeoutStopSec=15
 
 [Install]
 WantedBy=default.target

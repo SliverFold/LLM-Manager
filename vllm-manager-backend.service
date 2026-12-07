@@ -12,6 +12,12 @@ Environment="PYTHONUNBUFFERED=1"
 ExecStart=/root/miniconda3/bin/python3 /root/vllm-model-manager/app.py
 Restart=always
 RestartSec=10
+# See vllm-manager-backend.service.user: the backend supervises the model
+# servers it starts, so a restart must signal only Flask itself. With the
+# default control-group kill the serving processes — and any in-flight Start
+# request — go down with the manager.
+KillMode=process
+TimeoutStopSec=15
 
 [Install]
 WantedBy=multi-user.target
