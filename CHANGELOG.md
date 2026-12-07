@@ -27,29 +27,26 @@ Notable changes to LLM-Manager. Newest first.
   down, an orphaned `docker logs -f` tail, and "stopped earlier and was never
   cleared" on the next Start. One `stop_grace = 60` feeds both the
   `--stop-timeout` and the `docker stop` call (`4cc2ffe`).
-- vLLM (docker) cards shipped **no log capture at all**: the start script never
-  redirected the `docker run`, and the stop script `pkill`ed the `docker run`
-  client (leaving the container up and the `docker logs -f` tail orphaned), so
-  the log drawer was empty for the one card whose startup you most need to read.
-  The run is now tailed to the card's log file (reaped on Stop like every other
-  card), and Stop stops the **container** (`docker stop --time 120` — vLLM
-  flushes its KV-cache prefix store on SIGTERM) with a `pkill` fallback for a
-  container started outside the manager. The CUDA/ROCm compose example and the
-  hand-written run-vllm-docker script got the same treatment.
-- Stop hygiene on the other docker cards: radiance's and ollama's `pkill`
-  matched the **manager's own Flask process** (`pkill -f app.py`) and orphaned
-  the container; strata's `pkill` targeted `strata_anthropic_gateway`, a module
-  name that no longer exists in the image (the process is `strata-gateway`), so
-  a container started outside the manager could never be stopped. All three now
-  stop by container name first, with a command-only `pkill` fallback, and
-  radiance's stop honours its 120 s engine drain.
-- Strata ran an **old image the moment an update failed**: the version pin was
-  0.2.27 and the tag search took the newest installed tag, so a pulled-but-
-  broken 0.2.26 (bad ROCm runner — it fails in the engine before the gateway
-  logs anything) would be started next, and a failed Update's own retry used the
-  pin, not what this computer resolved to. 0.2.27 is now a floor and the
-  fallback for `latest`/`current` is the newest tag that `image_tag()` will
-  actually run; the Update dialog's "current version" reads the resolved tag.
+- vLLM (docker) cards shipped **no log capture at all**: `docker run -d` prints
+  nothing, and nothing tailed the container, so the log drawer stayed empty for
+  the one card whose startup you most need to read. Start now re-arms
+  `docker logs -f mgr_<card>` into the card's log file (stale tails killed
+  first). Stop went from `docker rm -f` — which SIGKILLs the container with no
+  drain — to `docker stop --time 60` first (inside the stop route's 90 s
+  budget), with `docker rm -f` as the cleanup.
+- Radiance and Paiton left their `docker logs -f` tail running on Stop, and
+  re-armed another one on every Start: the card log filled with duplicate lines
+  and the tails accumulated until they tripped `docker ps` rate limits. Both now
+  kill the previous tail before arming a new one, and on Stop. Paiton's stop
+  also got an explicit 60 s grace instead of Docker's 10 s default.
+- Strata ran an **old image the moment an update landed**: `image_tag()` returned
+  the pinned `IMAGE_VERSION` whenever it could tell this machine's GPU family, so
+  the Update flow's newly pulled image was never started (installed image and
+  running image drifted, and the newer image's fixes never reached the card).
+  The pin is now a floor and the answer is the newest installed tag for this
+  family (`image_tag()` → `0.2.28-rocm-gfx120x` here, verified live); the card's
+  "current version" read the first tag docker happened to list (pull order) and
+  now sorts newest-first.
 - Start now shows a second toast — "Some models take several minutes to load" —
   in all 9 locales, next to the existing "Starting service…". The backend's
   Start request blocks until the engine answers `/v1/models`, so a 27B across
