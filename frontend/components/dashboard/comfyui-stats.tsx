@@ -52,6 +52,7 @@ interface PaitonModel {
   port: number;
   note: string;
   url: string;
+  experimental?: boolean;
 }
 // Media backend engines (InvokeAI/WanGP/Fugue/LocalAI/ACE-Step/DiffRhythm/
 // MusicGPT): installed via the Backend Installers cards, started from here,
@@ -73,7 +74,7 @@ interface MediaBackendRow {
   outputs?: { images: number; videos: number; audio: number };
 }
 interface MediaStatus {
-  radiance: { running: boolean; model: string | null; port: number; url: string; models: RadianceModel[]; gpu?: VendorState | null };
+  radiance: { running: boolean; model: string | null; port: number; url: string; models: RadianceModel[]; gpu?: VendorState | null; experimental?: boolean };
   paiton: PaitonModel[];
   paiton_gpu?: VendorState | null;
   comfyui?: { running: boolean; port: number | null; url: string; gpu?: VendorState | null };
@@ -401,6 +402,15 @@ export function ComfyUIStats({ onViewLogs, pollSeconds }: { onViewLogs: (engine:
     return t(ENGINE_DESC_KEY[engine] || '') || '';
   };
 
+  // Radiance and Paiton media are experimental: Start/Stop, logs and VRAM
+  // arbitration work, but the images ship no UI we host and their media comes
+  // back in the response, so the gallery stays empty and generating means
+  // bring-your-own client. The backend sends the flag so it can retire the
+  // badge per engine without a frontend change; default true while loading.
+  const experimental = engine === 'radiance' ? (media?.radiance?.experimental ?? true)
+                       : engine === 'paiton'   ? (media?.paiton?.[0]?.experimental ?? true)
+                       : false;
+
   // The header badge / green border follow whichever engine is showing.
   const running =
     engine === 'comfyui' ? !!status?.running
@@ -623,8 +633,8 @@ export function ComfyUIStats({ onViewLogs, pollSeconds }: { onViewLogs: (engine:
               className="h-6 w-[94px] rounded-md border border-border bg-background px-2 text-[11px] font-medium focus:outline-none focus:ring-1 focus:ring-ring"
             >
               <option value="comfyui">{t('cu.engine_comfyui')}</option>
-              <option value="radiance">{t('cu.engine_radiance')}</option>
-              <option value="paiton">{t('cu.engine_paiton')}</option>
+              <option value="radiance" title={t('cu.experimentalNote')}>{t('cu.engine_radiance')}</option>
+              <option value="paiton" title={t('cu.experimentalNote')}>{t('cu.engine_paiton')}</option>
               {/* Only installed backends appear here — start them from the
                   Backend Installers cards first. */}
               {media?.backends?.filter((b) => b.installed).map((b) => (
@@ -647,6 +657,14 @@ export function ComfyUIStats({ onViewLogs, pollSeconds }: { onViewLogs: (engine:
                 <ExternalLink className="h-3 w-3" />
                 {t('cu.openUi')}
               </Button>
+            )}
+          {/* Experimental engines get an honest pill before anyone presses
+              Start: launcher only, no generate UI, results not saved. */}
+            {experimental && (
+              <Badge variant="secondary" title={t('cu.experimentalNote')}
+                     className="ml-auto bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                {t('cu.experimentalBadge')}
+              </Badge>
             )}
           {/* No-web-UI backends are labeled up front so Start's behavior
               is obvious: Fugue pops a desktop AppImage window, TensorRT
@@ -710,6 +728,11 @@ export function ComfyUIStats({ onViewLogs, pollSeconds }: { onViewLogs: (engine:
         </p>
         {desc && (
           <p className="text-xs text-muted-foreground leading-snug pt-1.5">{desc}</p>
+        )}
+        {experimental && (
+          <p className="text-xs text-amber-600/90 dark:text-amber-400/90 leading-snug pt-1.5">
+            {t('cu.experimentalNote')}
+          </p>
         )}
         </>)}
       </CardHeader>

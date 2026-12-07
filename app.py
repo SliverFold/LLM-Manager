@@ -9011,7 +9011,12 @@ def media_status():
         prun, _ = _docker_container_state(spec['container'])
         paiton.append({'slug': slug, 'name': spec['name'], 'kind': spec['kind'],
                        'running': prun, 'port': spec['port'], 'note': spec['note'],
-                       'url': spec['url']})
+                       'url': spec['url'],
+                       # Experimental: we launch the container and arbitrate VRAM,
+                       # but these images ship no UI we host and return media in
+                       # the response, so nothing lands in the gallery. The flag
+                       # drives the UI badge; flip it here when that changes.
+                       'experimental': True})
     cport, _ = _find_comfyui_server()
     # Hardware chips for the three classic engines (the backend rows already
     # carry gpus/active from media_backends_status): same support matrix +
@@ -9027,6 +9032,7 @@ def media_status():
         'radiance': {
             'running': running, 'model': model, 'port': MEDIA_RADIANCE_PORT,
             'url': f"http://127.0.0.1:{MEDIA_RADIANCE_PORT}/",
+            'experimental': True,  # see the paiton note above
             'gpu': _gpu_info('radiance', installer.detect_radiance()),
             'models': [
                 {'name': n, 'kind': c['kind'], 'size': c['size'], 'tp': c['tp'],

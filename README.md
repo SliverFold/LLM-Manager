@@ -506,6 +506,13 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.376 (2026-12-07): **the Radiance and Paiton media engines are labeled 'Experimental'** — an amber pill
+  beside the engine picker, a plain line under the description ('Start, Stop and logs work, but this engine has
+  no interface inside the manager — generation goes through its own API and results come back in the response,
+  not the gallery. Expect rough edges.'), the same text as a tooltip on the two dropdown entries, and an
+  'Experimental' tag on their sidebar rows. ComfyUI and the installed media backends keep their old labels: they
+  ship their own UIs and are proven on this box. The flag is served by `/api/media/status`, so retiring it per
+  engine is a backend one-liner. Labels in all nine languages.
 - 0.5.375 (2026-12-06): the **'Logs' button moved out of the 'Getting started' panel** into the sidebar
   header, tucked under the LLM Manager icon, so the manager's log is one click from anywhere instead of
   buried two clicks deep in a help panel.

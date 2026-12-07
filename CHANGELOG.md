@@ -2,6 +2,19 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+## [2026-12-07]
+
+### Added — honest labeling for the media engines
+- **Radiance and Paiton media engines carry an 'Experimental' label.** The Media Generation card shows an
+  amber pill beside the engine picker plus a visible note under the description: Start/Stop/logs and VRAM
+  arbitration work, but neither image ships a UI the manager hosts and their media comes back in the API
+  response, so the gallery stays empty and generating means bring-your-own client. The dropdown entries carry
+  the same text as a tooltip and their sidebar rows are tagged 'Experimental'. The flag is served by
+  `/api/media/status` (`radiance.experimental`, `paiton[].experimental`), so it retires per engine from the
+  backend. ComfyUI and the installed media backends keep their existing labels — they ship their own
+  interfaces and are proven on this host. Localized in all nine languages
+  (`cu.experimentalBadge` / `cu.experimentalNote`).
+
 ## [2026-12-06]
 
 ### Added — the manager's own log in the UI
