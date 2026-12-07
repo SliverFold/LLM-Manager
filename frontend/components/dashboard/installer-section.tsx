@@ -889,7 +889,19 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
     try { localStorage.setItem('dashboard.installerOpen', JSON.stringify([...openCards])); } catch {}
   }, [openCards]);
   // On Windows only the kinds the backend lists have an installer there.
-  const winKinds = status?.windows_kinds ? new Set(status.windows_kinds) : null;
+  // Remembered across reloads: the first status after a backend restart can
+  // take seconds, and the Linux-only cards must not flash up meanwhile.
+  const [savedWinKinds, setSavedWinKinds] = useState<string[] | null>(() => {
+    try { return JSON.parse(localStorage.getItem('dashboard.windowsKinds') || 'null') as string[] | null; } catch { return null; }
+  });
+  const statusWinKinds = status ? (status.windows_kinds ?? null) : undefined;
+  const statusWinKey = statusWinKinds === undefined ? undefined : JSON.stringify(statusWinKinds);
+  useEffect(() => {
+    if (statusWinKey === undefined) return;  // no status yet: keep the saved list
+    setSavedWinKinds(JSON.parse(statusWinKey) as string[] | null);
+    try { localStorage.setItem('dashboard.windowsKinds', statusWinKey); } catch {}
+  }, [statusWinKey]);
+  const winKinds = savedWinKinds ? new Set(savedWinKinds) : null;
   const allowedKey = (k: string) => !winKinds || winKinds.has(k) || CONFIG_KEYS.has(k);
   const openKeyFor = (group: Set<string>) => {
     for (const k of group) if (openCards.has(k) && allowedKey(k)) return k;

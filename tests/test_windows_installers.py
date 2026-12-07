@@ -44,7 +44,8 @@ def test_comfyui_commands():
 
 
 @pytest.mark.parametrize('name', ['install_llamacpp.ps1', 'uninstall_llamacpp.ps1', 'install_winget.ps1',
-                                  'install_comfyui.ps1', 'uninstall_comfyui.ps1'])
+                                  'install_comfyui.ps1', 'uninstall_comfyui.ps1',
+                                  'install_basalt.ps1', 'uninstall_basalt.ps1'])
 def test_scripts_parse(name):
     assert _syntax_errors(os.path.join(WIN, name)) == 0
 
@@ -96,6 +97,49 @@ def test_llamacpp_dry_run_picks_a_build():
         pytest.skip('GitHub API unreachable or rate-limited')
     assert r.returncode == 0, r.stderr
     assert 'build: llama-' in r.stdout and '-x64.zip' in r.stdout
+
+
+def test_basalt_commands_and_card():
+    import installer
+    cmd = installer._build_install_cmd('basalt', dict(dir='C:/x/basalt'))
+    assert cmd[-3].endswith('install_basalt.ps1') and cmd[-1] == 'C:/x/basalt'
+    un = installer._windows_job_cmd('basalt', dict(dir='C:/x/basalt', remove_models=True), 'uninstall')
+    assert un[-4].endswith('uninstall_basalt.ps1') and un[-1] == '-RemoveModels'
+    assert 'basalt' in installer.WIN_INSTALLER_KINDS
+    assert installer.MEDIA_PROCESS_TELL['basalt'] == ('basalt_config.json',)
+
+
+def test_basalt_detected_from_exe(tmp_path, monkeypatch):
+    import installer
+    monkeypatch.setitem(installer.MEDIA_BACKENDS['basalt'], 'dir', str(tmp_path))
+    assert not installer.detect_media_backend('basalt')['installed']
+    (tmp_path / 'bin').mkdir()
+    (tmp_path / 'bin' / 'basalt.exe').write_bytes(b'')
+    assert installer.detect_media_backend('basalt')['installed']
+
+
+def test_basalt_start_keeps_user_tuning(tmp_path):
+    import json
+    import app
+    (tmp_path / 'basalt_config.json').write_text(json.dumps(dict(
+        server=dict(host='127.0.0.1', port=8081),
+        models=[dict(alias='Old', model='C:/m/old.basalt', kv='q4_0', spec=12)])))
+    cmd, cwd, _env = app._media_backend_cmd('basalt', tmp_path, 8085, 'C:/m/new.basalt')
+    assert cmd[0].endswith('basalt.exe') and cmd[1:3] == ['serve', '--config']
+    conf = json.loads((tmp_path / 'basalt_config.json').read_text())
+    assert conf['server'] == dict(host='127.0.0.1', port=8085)
+    assert conf['models'] == [dict(model='C:/m/new.basalt', kv='q4_0', spec=12)]
+
+
+def test_basalt_dry_run():
+    r = subprocess.run(pc.script_argv(os.path.join(WIN, 'install_basalt.ps1')) + ['-DryRun'],
+                       capture_output=True, text=True, timeout=120)
+    if 'nvidia-smi was not found' in r.stderr or 'compute capability 12' in r.stderr:
+        pytest.skip('no Blackwell GPU here')
+    if 'api.github.com' in r.stderr or 'rate limit' in r.stderr.lower():
+        pytest.skip('GitHub API unreachable or rate-limited')
+    assert r.returncode == 0, r.stderr
+    assert 'asset: basalt-' in r.stdout and '-windows-x64.zip' in r.stdout
 
 
 def test_winget_dry_run():

@@ -11668,13 +11668,27 @@ def _media_backend_cmd(slug, d, port, model=None):
         if not pack:
             packs = sorted(Path(installer.media_models_dir(slug)).glob('*.basalt'))
             pack = str(packs[0]) if packs else ''
-        exe = d / 'bin' / 'basalt'
+        exe_name = 'basalt.exe' if pc.IS_WINDOWS else 'basalt'
+        exe = d / 'bin' / exe_name
         if not exe.exists():
-            exe = d / 'basalt'
+            exe = d / exe_name
         cfg = d / 'basalt_config.json'
-        cfg.write_text(json.dumps(
-            {'version': 2, 'models': [{'model': pack}],
-             'server': {'port': port}}, indent=2))
+        conf = {'version': 2, 'models': [{'model': pack}], 'server': {'port': port}}
+        if pc.IS_WINDOWS and cfg.exists():
+            # Keep the user's tuning in basalt_config.json (kv, max-context,
+            # RAM/VRAM reserves, spec...): only the model and port are ours.
+            try:
+                old = json.loads(cfg.read_text(encoding='utf-8-sig'))
+                m = dict((old.get('models') or [{}])[0])
+                if m.get('model') != pack:
+                    m.pop('alias', None)  # named after the previous model
+                m['model'] = pack
+                srv = dict(old.get('server') or {})
+                srv['port'] = port
+                conf = {**old, 'models': [m], 'server': srv}
+            except (ValueError, OSError, AttributeError, TypeError):
+                pass
+        cfg.write_text(json.dumps(conf, indent=2))
         return ([str(exe), 'serve', '--config', str(cfg)], str(d), {})
     return None
 
@@ -11776,7 +11790,7 @@ def media_backend_start():
     try:
         with open(log_file, 'ab') as lf:
             proc = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT,
-                                    env=env, cwd=cwd, start_new_session=True)
+                                    env=env, cwd=cwd, **pc.detached_kwargs())
     except Exception as e:
         return jsonify({'success': False, 'message': f'Failed to launch {spec["name"]}: {e}'}), 500
     installer.LAUNCHED_MEDIA_PIDS[slug] = proc.pid

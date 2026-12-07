@@ -16,7 +16,7 @@ import shutil
 import subprocess
 import sys
 
-PY = '/usr/bin/python3.14'
+PY = sys.executable if os.name == 'nt' else '/usr/bin/python3.14'
 
 
 def main():

@@ -53,6 +53,13 @@ UI: `/api/installer/status` returns `windows_kinds` on Windows and the
 dashboard lists only those installers (Backend: LM Studio, llama.cpp, Ollama,
 ComfyUI; System: Hermes Profiles, Model Map); the Frontend card is hidden.
 Checked in the browser.
+Basalt (NVIDIA Blackwell only): `scripts\windows\install_basalt.ps1` checks
+compute capability 12.x and unpacks the latest `basalt-*-windows-x64.zip`
+into `%USERPROFILE%\basalt`; uninstall keeps `models\` unless asked.
+Start keeps the user's options in `basalt_config.json` (only model and port
+are set), and only a Basalt started with that config counts as the
+manager's. Catalog model downloads use the manager's own Python. Dry run
+only; no real install or start yet.
 Stage 6: `scripts/smoke_test.py` starts the backend on a spare port and
 queries 11 read-only routes (passes on Windows and Linux). Linux regression
 check in a `python:3.12-slim` container against `main` (540cdc4): pytest

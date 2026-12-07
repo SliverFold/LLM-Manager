@@ -47,6 +47,12 @@ def _windows_job_cmd(kind, params, operation):
         d = os.path.expanduser(params.get('dir') or '~/llama.cpp')
         script = 'uninstall_llamacpp.ps1' if operation == 'uninstall' else 'install_llamacpp.ps1'
         return pc.script_argv(str(WIN_SCRIPTS_DIR / script)) + ['-Dir', d]
+    if kind == 'basalt':
+        d = os.path.expanduser(params.get('dir') or MEDIA_BACKENDS['basalt']['dir'])
+        if operation == 'uninstall':
+            cmd = pc.script_argv(str(WIN_SCRIPTS_DIR / 'uninstall_basalt.ps1')) + ['-Dir', d]
+            return cmd + (['-RemoveModels'] if params.get('remove_models') else [])
+        return pc.script_argv(str(WIN_SCRIPTS_DIR / 'install_basalt.ps1')) + ['-Dir', d]
     if kind in WIN_WINGET_APPS:
         pkg, name, url = WIN_WINGET_APPS[kind]
         cmd = pc.script_argv(str(WIN_SCRIPTS_DIR / 'install_winget.ps1')) + [
@@ -56,11 +62,12 @@ def _windows_job_cmd(kind, params, operation):
 
 
 # Kinds _windows_job_cmd can install; the dashboard hides the other cards.
-WIN_INSTALLER_KINDS = ('comfyui', 'llamacpp', *WIN_WINGET_APPS)
+WIN_INSTALLER_KINDS = ('comfyui', 'llamacpp', 'basalt', *WIN_WINGET_APPS)
 
 
 def _windows_unsupported(kind):
-    return f'{kind}: not available on Windows yet (Windows installers: llama.cpp, Ollama, LM Studio, ComfyUI)'
+    return (f'{kind}: not available on Windows yet '
+            '(Windows installers: llama.cpp, Ollama, LM Studio, ComfyUI, Basalt)')
 
 JOBS = {}          # job_id -> {kind, status, log_file, exit_code, started_at, finished_at}
 JOBS_LOCK = threading.Lock()
@@ -4905,9 +4912,10 @@ def detect_media_backend(slug):
             cand = d / 'koboldcpp-nocuda'
         tell = cand
     if slug == 'basalt':
-        cand = d / 'bin' / 'basalt'
+        exe = 'basalt.exe' if pc.IS_WINDOWS else 'basalt'
+        cand = d / 'bin' / exe
         if not cand.exists():
-            cand = d / 'basalt'
+            cand = d / exe
         tell = cand
     if slug == 'fugue':
         cand = d / 'fugue'
@@ -5204,6 +5212,11 @@ MEDIA_PROCESS_TELL = {
     'llamafile': ('llamafile',),
     'basalt': ('basalt serve',),
 }
+if pc.IS_WINDOWS:
+    # cmdline reads '...\basalt.exe serve', and a Basalt the user runs by
+    # hand must not count as (or be stopped as) the manager's: match the
+    # config file only the manager's start passes.
+    MEDIA_PROCESS_TELL['basalt'] = ('basalt_config.json',)
 
 
 # PIDs started by /api/media/backend/start — authoritative for no-port
@@ -5403,7 +5416,8 @@ def start_media_download_job(params):
     else:
         models_dir = media_models_dir(slug)
         os.makedirs(models_dir, exist_ok=True)
-        cmd = ['/usr/bin/python3.14', str(SCRIPTS_DIR / 'download_media_model.py'),
+        cmd = [sys.executable if pc.IS_WINDOWS else '/usr/bin/python3.14',
+               str(SCRIPTS_DIR / 'download_media_model.py'),
                models_dir, json.dumps(cfg['files'])]
         job_cwd = None
     with JOBS_LOCK:
