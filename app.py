@@ -4665,6 +4665,18 @@ def _lmstudio_metrics(service):
            'requests_running': 0, 'requests_waiting': 0}
     generating = False
 
+    # Cache-hit assumption (see LMSTUDIO_CACHE_HIT_ASSUMPTION): published so
+    # the card can label its "not reported" cache row with the assumption
+    # behind the prefill numbers. 0 disables the note.
+    try:
+        assumption = float((service.get('default_params') or {}).get(
+            'cache_hit_assumption', LMSTUDIO_CACHE_HIT_ASSUMPTION))
+    except (TypeError, ValueError):
+        assumption = LMSTUDIO_CACHE_HIT_ASSUMPTION
+    assumption = min(max(assumption, 0.0), 1.0)
+    if assumption > 0:
+        out['cache_assumption_pct'] = round(assumption * 100)
+
     ps = _lmstudio_ps_json()
     if ps is not None:
         models, running, waiting = _lmstudio_normalize_ps(ps)
@@ -4721,13 +4733,7 @@ def _lmstudio_metrics(service):
             # Cache-hit assumption: only the fresh (non-cached) part of each
             # prompt was actually prefilled, so scale token counts by
             # (1 - assumption). Per-card override via default_params.
-            try:
-                assumption = float((service.get('default_params') or {}).get(
-                    'cache_hit_assumption', LMSTUDIO_CACHE_HIT_ASSUMPTION))
-            except (TypeError, ValueError):
-                assumption = LMSTUDIO_CACHE_HIT_ASSUMPTION
-            fresh = min(max(assumption, 0.0), 1.0)
-            fresh = 1.0 - fresh
+            fresh = 1.0 - assumption
             pf_tok = sum(n for n, _s in pf)
             pf_s = sum(s for _n, s in pf)
             if pf_tok >= 3000 and pf_s >= 0.5:

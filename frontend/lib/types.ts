@@ -248,6 +248,10 @@ export interface ServiceMetrics {
   // False when the backend never names a cache bucket: the card shows
   // "not reported" and the value is excluded from every average.
   cache_reported?: boolean;
+  // Cache-hit rate the backend ASSUMES for prefill math when the engine
+  // reports nothing (LM Studio). Shown next to "not reported" so the
+  // assumption behind the prefill numbers is visible.
+  cache_assumption_pct?: number | null;
   shim_on?: boolean;
   shim_hint?: string;
   sources?: Record<string, string>;
