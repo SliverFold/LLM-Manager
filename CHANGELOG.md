@@ -10,9 +10,12 @@ Notable changes to LLM-Manager. Newest first.
   `config/backups/stack-<ts>-<tag>.tar.gz` — a manifest records version, host and
   file list. A fresh snapshot is taken automatically once per day on boot
   (newest 14 auto snapshots kept on rotation; manual ones never pruned).
-- Header buttons (next to **Update All**): **Backup** downloads a fresh
-  snapshot; **Restore** picks a
-  `stack-*.tar.gz` and re-applies it. Restore is guarded three ways: the current
+- Header button (next to **Update All**): a single **Backup** button opens one
+  dialog that does both jobs — **Create backup** downloads a fresh snapshot;
+  **Saved snapshots** lists the on-disk archives (auto + manual + guards), each
+  with its own **Restore**; a "Restore from a file…" link takes a `stack-*.tar.gz`
+  from another machine. The button tooltip explains what it covers and points at
+  the updater's Roll back for bad updates. Restore is guarded three ways: the current
   state is snapshotted as a `pre-restore` guard first, the archive's `manifest.json`
   is metadata and never re-extracted, and the archive's
   `services.json` must parse before anything is touched, and only whitelisted
