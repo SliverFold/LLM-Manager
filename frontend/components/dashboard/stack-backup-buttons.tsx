@@ -81,16 +81,32 @@ export function StackBackupButtons() {
     }
   };
 
+  const getBootTime = async (): Promise<number | undefined> => {
+    try {
+      const res = await fetch(getApiUrl('/api/system'), { signal: AbortSignal.timeout(2000) });
+      if (res.ok) return (await res.json()).boot_time;
+    } catch {
+      // backend down
+    }
+    return undefined;
+  };
+
   // The backend restarts itself after a restore (services.json is read only at
   // import) — decide by "backend came back", not by this POST's outcome, then
   // reload so the UI shows the restored state.
-  const finishRestore = async () => {
+  const finishRestore = async (prevBoot?: number) => {
+    // The backend restarts ~1s after responding — the OLD process keeps
+    // answering in that window, so 'any 200' can reload us right before it
+    // dies. Wait for a process with a NEW boot_time instead.
     const start = Date.now();
     while (Date.now() - start < 30000) {
       await new Promise(r => setTimeout(r, 1000));
       try {
-        const res = await fetch(getApiUrl('/api/system'));
-        if (res.ok) break;
+        const res = await fetch(getApiUrl('/api/system'), { signal: AbortSignal.timeout(2000) });
+        if (res.ok) {
+          const d = await res.json().catch(() => ({}));
+          if (d.boot_time === undefined || prevBoot === undefined || d.boot_time !== prevBoot) break;
+        }
       } catch {
         // backend still down
       }
@@ -102,7 +118,8 @@ export function StackBackupButtons() {
 
   const restoreSnapshot = async (name: string) => {
     if (restoring) return;
-    if (!window.confirm(t('page.restoreConfirm').replace('{name}', prettySnapshot(name)))) return;
+    if (!window.confirm(t('page.restoreConfirm', { name: prettySnapshot(name) }))) return;
+    const prevBoot = await getBootTime();
     setRestoring(true);
     try {
       const res = await fetch(getApiUrl('/api/backup/restore'), {
@@ -119,14 +136,15 @@ export function StackBackupButtons() {
     } catch {
       // the self-restart may race the reply — the wait loop decides
     }
-    await finishRestore();
+    await finishRestore(prevBoot);
   };
 
   const onRestoreFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || restoring) return;
-    if (!window.confirm(t('page.restoreConfirm').replace('{name}', file.name))) return;
+    if (!window.confirm(t('page.restoreConfirm', { name: file.name }))) return;
+    const prevBoot = await getBootTime();
     setRestoring(true);
     try {
       const fd = new FormData();
@@ -141,7 +159,7 @@ export function StackBackupButtons() {
     } catch {
       // the self-restart may race the reply — the wait loop decides
     }
-    await finishRestore();
+    await finishRestore(prevBoot);
   };
 
   const busy = backingUp || restoring;

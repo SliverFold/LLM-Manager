@@ -79,12 +79,27 @@ export function UpdaterButton() {
     const sha = tgt.sha.slice(0, 8);
     if (!confirm(t('sidebar.rollbackConfirm', { sha, version: tgt.version || '?' }))) return;
     setRollingBack(true);
+    const getBoot = async (): Promise<number | undefined> => {
+      try {
+        const r = await fetch(getApiUrl('/api/system'), { signal: AbortSignal.timeout(2000) });
+        if (r.ok) return (await r.json()).boot_time;
+      } catch { /* backend down */ }
+      return undefined;
+    };
+    const prevBoot = await getBoot();
     const waitBackend = async () => {
-      // The rollback restarts the backend at the end; poll until it answers.
-      for (let i = 0; i < 60; i++) {
+      // The rollback rebuilds the frontend, then restarts the backend. Poll
+      // /api/system (present in EVERY version — rollback-info would 404 on an
+      // older checkout, which is exactly what a rollback can leave us on), and
+      // only accept a process with a NEW boot_time so we never reload against
+      // the old one that is still answering for a moment.
+      for (let i = 0; i < 90; i++) {
         try {
-          const r = await fetch(getApiUrl('/api/updater/rollback-info'), { signal: AbortSignal.timeout(1500) });
-          if (r.ok) break;
+          const r = await fetch(getApiUrl('/api/system'), { signal: AbortSignal.timeout(1500) });
+          if (r.ok) {
+            const d = await r.json().catch(() => ({} as any));
+            if (d.boot_time === undefined || prevBoot === undefined || d.boot_time !== prevBoot) break;
+          }
         } catch { /* still down */ }
         await new Promise(r => setTimeout(r, 1000));
       }

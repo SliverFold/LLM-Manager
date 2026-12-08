@@ -49,6 +49,25 @@ Notable changes to LLM-Manager. Newest first.
   at the Roll back button (parked in localStorage across the update's reload),
   so the escape hatch is discoverable exactly when it matters.
 
+### Fixed — post-feature audit pass (backup/restore + rollback)
+- Restore validation now REJECTS symlink/hardlink archive members up front.
+  Previously they sailed past the path allowlist and `filter='data'` aborted
+  mid-extraction — leaving a half-applied restore. Now nothing is touched
+  unless the whole archive passes.
+- Restore/rollback wait loops handshake on a new `boot_time` field in
+  `/api/system`: the UI reloads only when a process with a NEW start stamp
+  answers, never the old backend that keeps replying for a second after
+  scheduling its own restart.
+- The rollback wait loop polled `/api/updater/rollback-info`, which does not
+  exist in the older code a rollback lands on — a 404 loop burning the full
+  60 s timeout. It polls `/api/system` (present in every version) now.
+- `make_stack_backup` gives same-second snapshots distinct names
+  (`...-manual-2.tar.gz`) instead of clobbering an archive being served.
+- Proven under attack: traversal members, bogus/traversal names, garbage
+  uploads, symlink members (including at allow-listed paths) all rejected
+  before any write; a poisoned `services.json` restore was undone byte-exact
+  by the automatic `pre-restore` guard.
+
 ### Added — Inkling 2 Small (594B MoE) in the model catalog
 - **Inkling 2 Small** (Thinking Machines Lab, 594B-param MoE) added to the installer
   model picker:

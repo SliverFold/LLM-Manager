@@ -28,6 +28,10 @@ from loaders.base import next_free_port, make_service_key, _scripts_dir, tail_fi
 from loaders.hardware import host_profile
 
 app = Flask(__name__, static_folder='static', template_folder='templates')
+
+# Process start stamp — served on /api/system so the UI can tell when the
+# backend has ACTUALLY come back after a self-restart (restore/rollback),
+# instead of racing the old process that is still answering for a moment.
 CORS(app)
 
 # Per-service state for computing live token rates (rolling window of samples)
@@ -4075,6 +4079,7 @@ import tarfile
 import tempfile
 import io
 
+BOOT_TIME = time.time()
 BACKUP_DIR = Path(__file__).resolve().parent / 'config' / 'backups'
 BACKUP_KEEP_AUTO = 14           # rolling auto snapshots kept on disk
 BACKUP_MAX_AGE_S = 24 * 3600    # a snapshot fresher than this counts as "recent"
@@ -4105,6 +4110,10 @@ def make_stack_backup(tag='manual'):
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
     ts = datetime.now().strftime('%Y%m%dT%H%M%S')
     out = BACKUP_DIR / f'stack-{ts}-{tag}.tar.gz'
+    n = 2
+    while out.exists():  # two snapshots in one clock second must not clobber
+        out = BACKUP_DIR / f'stack-{ts}-{tag}-{n}.tar.gz'
+        n += 1
     names = [str(p.relative_to(root)) for p in _backup_targets()]
     with tarfile.open(out, 'w:gz') as tf:
         for p in _backup_targets():
@@ -4176,9 +4185,14 @@ def list_stack_backups():
 # an archive (symlinks, ../ tricks, absolute paths) rejects the whole restore.
 def _check_backup_members(tf):
     for m in tf.getmembers():
-        if m.isdir() or m.issym() or m.islnk():
+        if m.isdir():
             continue
         n = m.name
+        # Symlinks/hardlinks have no place in a snapshot and would make
+        # filter='data' abort mid-extraction (partial restore) — reject the
+        # whole archive up front instead.
+        if m.issym() or m.islnk():
+            return False, m.name
         if n in ('manifest.json', 'VERSION') or n.startswith('config/'):
             if '..' not in n.split('/'):
                 continue
@@ -7635,6 +7649,7 @@ def get_system_info():
             pass
 
         return jsonify({
+            'boot_time': BOOT_TIME,
             'cpu_percent': cpu_percent,
             'cpu_name': cpu_name,
             'cpu_mhz': cpu_mhz,
