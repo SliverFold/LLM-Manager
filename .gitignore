@@ -39,6 +39,7 @@ logs/
 
 # Config (keep example)
 config/services.json
+config/windows-ports.json
 config/power_usage.json
 config/totals.json
 config/totals.json.tmp

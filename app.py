@@ -26,6 +26,7 @@ from pathlib import Path
 from loaders import all_loaders, get_loader
 from loaders.base import next_free_port, make_service_key, _scripts_dir, tail_file
 from loaders.hardware import host_profile
+import platform_compat as pc
 
 app = Flask(__name__, static_folder='static', template_folder='templates')
 
@@ -197,6 +198,8 @@ def _rocm_smi():
 
 def _gpu_metrics_rocm():
     """AMD: combined rocm-smi JSON (util/temp/power/VRAM). Returns dict card -> metrics or None."""
+    if pc.IS_WINDOWS:  # no rocm-smi on Windows; skip the per-poll error print
+        return None
     try:
         result = subprocess.run(
             [_rocm_smi(), '--showuse', '--showtemp', '--showpower', '--showmeminfo', 'vram', '--showclocks', '--json'],
@@ -609,6 +612,10 @@ def _docker_state(name, ttl=2.0):
                 pid = int(r2.stdout.strip() or 0)
             except ValueError:
                 pid = 0
+            if pc.IS_WINDOWS:
+                # Docker Desktop: that pid lives in its Linux VM - on the
+                # Windows side it would name some unrelated process.
+                pid = 0
     except (subprocess.SubprocessError, OSError):
         pass
     _DOCKER_STATE[name] = (now, running, pid)
@@ -701,7 +708,9 @@ def _check_service_status_uncached(service_key):
                     'uptime_seconds': int(time.time() - proc.create_time())
                 }
             if running:
-                return {'status': 'running', 'port_accessible': False}
+                port = service.get('port', service.get('default_params', {}).get('port', 8000))
+                return {'status': 'running',
+                        'port_accessible': _port_health(port) if pc.IS_WINDOWS else False}
             return {'status': 'stopped'}
 
         # Process-based services: check if the process is running
@@ -1326,15 +1335,8 @@ RESET_PARAM_KEYS = (
 )
 
 def _cpu_name():
-    """The machine's CPU model string from /proc/cpuinfo ('model name')."""
-    try:
-        with open('/proc/cpuinfo') as f:
-            for line in f:
-                if line.startswith('model name'):
-                    return line.split(':', 1)[1].strip()
-    except OSError:
-        pass
-    return None
+    """The machine's CPU model string (/proc/cpuinfo, or the registry on Windows)."""
+    return pc.cpu_name() or None
 
 def _bench_run_ctx(service, tokenizer_dir=None):
     """Hardware + launch-options snapshot baked into the benchmark's preset
@@ -2633,10 +2635,10 @@ def _get_gpu_vram_gb(gpu_index):
                     _VRAM_TOTALS_TS[g] = time.monotonic()
     except Exception:
         pass
-
     if gpu_index not in _VRAM_TOTALS_GB:
-        # No rocm-smi (an NVIDIA box, or a kernel without it): the GPU monitor
-        # already knows the card total. Without this every NVIDIA card silently
+        # No rocm-smi (an NVIDIA box, a Windows box, or a kernel without it):
+        # the GPU monitor already knows the card total. Without this every
+        # NVIDIA card silently
         # got the 16 GB default below — a 12 GB RTX 4080 was given 4 GB of
         # phantom VRAM in every context/fit estimate (found by the fork
         # anddom03/LLM-Manager while porting to Windows).
@@ -2696,8 +2698,7 @@ def _own_stale_holder(service):
     if not pattern:
         return False
     try:
-        r = subprocess.run(['pgrep', '-f', pattern], capture_output=True, text=True, timeout=10)
-        return any(int(pid) != os.getpid() for pid in (r.stdout or '').split())
+        return bool(pc.pids_matching(pattern))
     except Exception:
         return False
 
@@ -3428,13 +3429,7 @@ echo "Starting service, log: {log_file}"
             env['PORT'] = str(port)
             if service.get('loader') == 'paiton' and not service.get('generated'):
                 env['KV_CACHE'] = kv_cache
-            result = subprocess.run(
-                ['bash', start_script],
-                capture_output=True,
-                text=True,
-                timeout=300,
-                env=env
-            )
+            result = pc.run_script(start_script, timeout=300, env=env)
 
             if result.returncode == 0:
                 return jsonify({'success': True, 'message': 'Service started', 'output': result.stdout,
@@ -3469,12 +3464,7 @@ def stop_service(service_key):
         # `docker stop --time 60` and block until the container actually
         # exits — the old 30s timeout aborted legitimate long stops and
         # reported "Stop timed out" while the container was still alive.
-        result = subprocess.run(
-            ['bash', service['stop_script']],
-            capture_output=True,
-            text=True,
-            timeout=90
-        )
+        result = pc.run_script(service['stop_script'], timeout=90)
 
         if result.returncode == 0:
             # A stop click is the classic "about to shut down the machine"
@@ -3492,16 +3482,9 @@ def stop_service(service_key):
                 pattern = service.get('process_pattern')
                 if pattern:
                     for _ in range(20):
-                        alive = subprocess.run(
-                            ['pgrep', '-f', pattern],
-                            capture_output=True, text=True
-                        ).stdout.strip()
-                        if not alive:
+                        if not pc.pids_matching(pattern):
                             break
-                        subprocess.run(
-                            ['pkill', '-9', '-f', pattern],
-                            capture_output=True, text=True
-                        )
+                        pc.kill_matching(pattern)
                         time.sleep(1)
             else:
                 # The docker stop script is SUPPOSED to block until the
@@ -3582,9 +3565,17 @@ def remove_service(service_key):
     status = check_service_status(service_key, force=True)
     if status.get('status') == 'running':
         try:
-            subprocess.run(['bash', service['stop_script']], capture_output=True, text=True, timeout=30)
+            pc.run_script(service['stop_script'], timeout=30)
         except Exception as e:
             return jsonify({'success': False, 'message': f'Failed to stop service before removing: {e}'})
+    elif service.get('container_name') and service.get('generated'):
+        # An exited container (e.g. a failed start) is not "running" but still
+        # holds the name; without this it outlives the card.
+        try:
+            subprocess.run(['docker', 'rm', '-f', service['container_name']],
+                           capture_output=True, timeout=30)
+        except Exception:
+            pass
 
     # Delete generated start/stop scripts (only for generated services; hand-written
     # services use scripts in ~/Desktop/AI that the user may want to keep)
@@ -3597,6 +3588,13 @@ def remove_service(service_key):
                     deleted_scripts.append(script)
                 except Exception:
                     pass
+        # Windows start scripts leave a pid file next to the scripts.
+        pid_path = os.path.join(_scripts_dir(), f'mgr_{service_key}.pid')
+        if os.path.exists(pid_path):
+            try:
+                os.remove(pid_path)
+            except OSError:
+                pass
 
     # Remove from the in-memory registry + persist to services.json
     del SERVICES[service_key]
@@ -3629,12 +3627,7 @@ def stop_all():
         status = check_service_status(key, force=True)
         if status.get('status') == 'running':
             try:
-                result = subprocess.run(
-                    ['bash', service['stop_script']],
-                    capture_output=True,
-                    text=True,
-                    timeout=30
-                )
+                result = pc.run_script(service['stop_script'], timeout=30)
                 ok = result.returncode == 0
                 results[key] = {'success': ok, 'message': 'stopped' if ok else result.stderr}
             except Exception as e:
@@ -4159,12 +4152,15 @@ def restart_manager():
     backend being killed by its own restart.
     """
     try:
-        subprocess.Popen(
-            ['systemctl', '--user', 'restart', 'vllm-manager-backend'],
-            start_new_session=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        if pc.IS_WINDOWS:
+            pc.restart_manager_windows('backend')
+        else:
+            subprocess.Popen(
+                ['systemctl', '--user', 'restart', 'vllm-manager-backend'],
+                start_new_session=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
         return jsonify({'success': True, 'message': 'Manager backend restarting. The UI will reconnect in a few seconds.'})
     except Exception as e:
         return jsonify({'success': False, 'message': f'Failed to restart manager: {e}'}), 500
@@ -4617,20 +4613,26 @@ def updater_apply():
     version = _bump_version()
     # Rebuild + redeploy the frontend (build.sh restarts the frontend service).
     try:
-        r = subprocess.run(['bash', 'build.sh'], cwd=str(REPO_DIR / 'frontend'),
-                           capture_output=True, text=True, timeout=600)
+        if pc.IS_WINDOWS:
+            r = pc.run_script(str(REPO_DIR / 'frontend' / 'build.ps1'), timeout=600)
+        else:
+            r = subprocess.run(['bash', 'build.sh'], cwd=str(REPO_DIR / 'frontend'),
+                               capture_output=True, text=True, timeout=600)
         build_out = (r.stdout + r.stderr).strip()
     except Exception as e:
         build_out = str(e)
     # Restart the backend service so it loads the new code. Detached: the
     # restart kills this process, so the response must already be on its way.
     try:
-        subprocess.Popen(
-            ['systemctl', '--user', 'restart', 'vllm-manager-backend'],
-            start_new_session=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        if pc.IS_WINDOWS:
+            pc.restart_manager_windows('backend')
+        else:
+            subprocess.Popen(
+                ['systemctl', '--user', 'restart', 'vllm-manager-backend'],
+                start_new_session=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
     except Exception:
         pass
     return jsonify({'success': True, 'message': 'Update applied — the UI is reloading.', 'version': version, 'build': build_out[-500:]})
@@ -4800,6 +4802,17 @@ def get_manager_logs():
         return jsonify({'success': False,
                         'message': f"Unknown unit (choose {' or '.join(MANAGER_LOG_UNITS)})"}), 400
     lines = min(max(request.args.get('lines', 300, type=int) or 300, 20), 2000)
+    if pc.IS_WINDOWS:
+        component = 'frontend' if 'frontend' in unit else 'backend'
+        path = pc.manager_log_path(component)
+        try:
+            with open(path, encoding='utf-8', errors='replace') as f:
+                tail = deque(f, maxlen=lines)
+        except FileNotFoundError:
+            return jsonify({'success': False, 'message':
+                            f'No log at {path} - the manager was not started by windows\\launcher.ps1.'})
+        return jsonify({'success': True,
+                        'logs': ''.join(tail).strip() or 'No log entries yet for this unit.'})
     if shutil.which('journalctl') is None:
         return jsonify({'success': False, 'message':
                         'The manager log lives in the systemd user journal (journalctl), '
@@ -7570,6 +7583,8 @@ def _system_disks():
     dedups the many subvolume mounts a btrfs box shows for one device. Each
     drive: label (model, else device), size_gb, mount (canonical mountpoint,
     None = not mounted), fstype, and used/total/percent for mounted ones."""
+    if pc.IS_WINDOWS:
+        return pc.windows_disks()
     drives = {}
     try:
         for dev in sorted(glob.glob('/sys/class/block/*')):
@@ -7673,7 +7688,7 @@ def get_system_info():
         # dashboard's 1/2/3s refresh buttons feel like a fixed ~3s.
         cpu_percent = psutil.cpu_percent(interval=None)
         memory = psutil.virtual_memory()
-        disk = psutil.disk_usage('/')
+        disk = psutil.disk_usage(pc.root_path())
 
         # CPU name + live clock from /proc/cpuinfo
         cpu_name = ''
@@ -7690,6 +7705,9 @@ def get_system_info():
                             pass
         except Exception:
             pass
+        if pc.IS_WINDOWS:  # no /proc/cpuinfo
+            cpu_name = pc.cpu_name()
+            cpu_mhz = pc.cpu_mhz()
 
         # CPU temperature: k10temp hwmon (millidegrees), fallback = first non-wifi thermal zone
         cpu_temp = 0.0
@@ -9048,6 +9066,15 @@ MANAGER_UNITS = ['vllm-manager-backend', 'vllm-manager-frontend']
 @app.route('/api/autostart')
 def get_autostart():
     out = {}
+    if pc.IS_WINDOWS:
+        states = pc.win_task_states()
+        backend_port, frontend_port = pc.windows_manager_ports()
+        ports = {'vllm-manager-backend': int(os.environ.get('PORT', backend_port)),
+                 'vllm-manager-frontend': frontend_port}
+        for u in MANAGER_UNITS:
+            out[u] = {'enabled': u in states and states[u] != 'Disabled',
+                      'active': _port_in_use(ports[u])}
+        return jsonify(out)
     for u in MANAGER_UNITS:
         enabled = subprocess.run(['systemctl', '--user', 'is-enabled', f'{u}.service'],
                                 capture_output=True, text=True, timeout=10)
@@ -9063,6 +9090,9 @@ def get_autostart():
 def set_autostart():
     data = request.get_json(silent=True) or {}
     enabled = bool(data.get('enabled'))
+    if pc.IS_WINDOWS:
+        ok, output = pc.set_win_tasks_enabled(enabled)
+        return jsonify({'success': ok, 'output': output})
     verb = 'enable' if enabled else 'disable'
     r = subprocess.run(['systemctl', '--user', verb] + [f'{u}.service' for u in MANAGER_UNITS],
                        capture_output=True, text=True, timeout=15)
@@ -9271,7 +9301,7 @@ def start_comfyui():
     comfy_dir = Path(os.path.expanduser(body.get('dir') or '~/ComfyUI-plain'))
     if not (comfy_dir / 'main.py').exists():
         return jsonify({'success': False, 'message': f'No ComfyUI checkout at {comfy_dir} — install it first'}), 400
-    venv_python = comfy_dir / '.venv' / 'bin' / 'python'
+    venv_python = Path(pc.venv_python(comfy_dir / '.venv'))
     if not venv_python.exists():
         return jsonify({'success': False, 'message': f'No venv at {comfy_dir} — install ComfyUI first'}), 400
 
@@ -9305,9 +9335,9 @@ def start_comfyui():
     try:
         with open(log_file, 'ab') as lf:
             proc = subprocess.Popen(
-                cmd, stdout=lf, stderr=subprocess.STDOUT,
+                cmd, stdout=lf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                 env=env, cwd=str(comfy_dir),
-                start_new_session=True,  # detached — survives backend restarts
+                **pc.detached_kwargs(),  # detached — survives backend restarts
             )
     except Exception as e:
         return jsonify({'success': False, 'message': f'Failed to launch ComfyUI: {e}'}), 500
@@ -9991,6 +10021,8 @@ def get_installer_status():
                 cache.pop(old, None)
         cache[key] = (now, dict(data))
     data['jobs'] = jobs  # type: ignore[reportArgumentType]  # jobs is a list, not a detect dict
+    if pc.IS_WINDOWS:  # the dashboard shows only these installer cards
+        data['windows_kinds'] = list(installer.WIN_INSTALLER_KINDS)  # type: ignore[reportArgumentType]
     return jsonify(data)
 
 @app.route('/api/installer/vllm', methods=['POST'])
@@ -11427,8 +11459,11 @@ def restart_hermes_gateway():
 
 if __name__ == '__main__':
     # Start the service
-    port = int(os.environ.get('PORT', 9000))
-    host = os.environ.get('HOST', '127.0.0.1')
+    default_port = pc.windows_manager_ports()[0] if pc.IS_WINDOWS else 9000
+    port = int(os.environ.get('PORT', default_port))
+    # Windows: the service is expected to serve the LAN (token gate). Linux:
+    # loopback by default; set HOST to open up (see config/security.env).
+    host = os.environ.get('HOST', '0.0.0.0' if pc.IS_WINDOWS else '127.0.0.1')
 
     print("=" * 60)
     print("🚀 LLM Model Manager")
