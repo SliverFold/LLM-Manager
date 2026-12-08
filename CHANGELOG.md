@@ -2,6 +2,22 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+## [2026-12-08]
+
+### Added — Amazon Ergo (1.1T MoE) in the model catalog
+- **Amazon Ergo** (Amazon's first open-weights model since Nova, released at re:Invent
+  Dec 2026; 1.1T-parameter MoE, 55B active, 1M context) is now downloadable from the
+  installer's model picker:
+  - vLLM card: `Amazon-FMR/Ergo` (MXFP4, ~626 GB), `-mxfp8` (~1.17 TB), `-bf16` (~2.22 TB).
+    Needs vLLM nightly / the `vllm/vllm-openai:amazon-fmr-ergo` image.
+  - LM Studio / llama.cpp / Ollama GGUF card: `ggml-org/Ergo-GGUF` (MXFP4, ~622 GB),
+    `Firworks/Ergo-IQ2_S-GGUF` (~361 GB), and `HumanjavaEnterprises/Ergo-upstream-GGUF`
+    (IQ2_XXS one-card build, ~285 GB — sized for one 96 GB GPU + 256 GB system RAM).
+    llama.cpp needs a build with PR #33485 (merged to master).
+- It is the first catalog model that is deliberately NOT 4-bit-friendly: even 4-bit
+  Ergo is 626 GB. The GGUF quants bottom out at ~2-bit for large-workstation rigs.
+  All repos and split-shard file names verified live on Hugging Face.
+
 ## [2026-12-07]
 
 ### Fixed — three media backends that never started, and Open UI's wrong target
