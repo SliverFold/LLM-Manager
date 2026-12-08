@@ -35,6 +35,19 @@ export function UpdaterButton() {
   const [rollback, setRollback] = useState<RollbackInfo | null>(null);
   const [rollingBack, setRollingBack] = useState(false);
 
+  // After an update installs, the page reloads — the rollback hint is parked
+  // in localStorage so it shows once, after the reload, while the user is
+  // still deciding whether the new version behaves.
+  useEffect(() => {
+    try {
+      if (localStorage.getItem('mgr.rollbackHint') === '1') {
+        localStorage.removeItem('mgr.rollbackHint');
+        toast.info(t('sidebar.rollbackHint'), { duration: 10000 });
+      }
+    } catch { /* private mode etc. — hint is a nicety, not core */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Only one top-right popout at a time (Update-All progress auto-opens).
   useEffect(() => { if (updateCheck !== null) announceMenuOpen('updater-dialog'); }, [updateCheck]);
   useEffect(() => onCloseOtherMenus('updater-dialog', () => setUpdateCheck(null)), []);
@@ -101,6 +114,7 @@ export function UpdaterButton() {
       const data: { success: boolean; message?: string } = await res.json();
       if (data.success) {
         toast.success(data.message || t('sidebar.updated'));
+        try { localStorage.setItem('mgr.rollbackHint', '1'); } catch { /* nicety */ }
         // The backend restarts itself (and the frontend was rebuilt) — the page
         // reloads itself shortly; give the toast a moment to show.
         setTimeout(() => window.location.reload(), 3000);
@@ -110,6 +124,7 @@ export function UpdaterButton() {
     } catch (e: any) {
       // The backend restarts itself mid-update, so a dropped response is expected —
       // the page reload will confirm the result.
+      try { localStorage.setItem('mgr.rollbackHint', '1'); } catch { /* nicety */ }
       setTimeout(() => window.location.reload(), 3000);
     } finally {
       setUpdating(false);

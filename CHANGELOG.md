@@ -42,6 +42,9 @@ Notable changes to LLM-Manager. Newest first.
   migrations break the older code, the paired pre-update snapshot undoes those
   too via Restore.
 - Endpoints: `GET /api/updater/rollback-info`, `POST /api/updater/rollback`.
+- After an update installs, the next page load shows a one-time toast pointing
+  at the Roll back button (parked in localStorage across the update's reload),
+  so the escape hatch is discoverable exactly when it matters.
 
 ### Added — Inkling 2 Small (594B MoE) in the model catalog
 - **Inkling 2 Small** (Thinking Machines Lab, 594B-param MoE) added to the installer
