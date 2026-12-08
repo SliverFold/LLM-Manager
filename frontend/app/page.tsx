@@ -1,5 +1,7 @@
 'use client';
 
+import '@/lib/token-catcher';
+
 import { useServices, useGPU, useSystemInfo } from '@/hooks/use-dashboard-data';
 import { SystemSidebar } from '@/components/dashboard/system-sidebar';
 import { ServiceDetail } from '@/components/dashboard/service-detail';
@@ -14,6 +16,7 @@ import { LanguageToggle } from '@/components/dashboard/language-toggle';
 import { ThemeToggle } from '@/components/dashboard/theme-toggle';
 import { UpdaterButton } from '@/components/dashboard/updater-button';
 import { UpdateAllButton } from '@/components/dashboard/update-all-button';
+import { StackBackupButtons } from '@/components/dashboard/stack-backup-buttons';
 import { ModelsMenu } from '@/components/dashboard/models-menu';
 import { InstallerSection } from '@/components/dashboard/installer-section';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -343,6 +346,7 @@ export default function DashboardPage() {
               </Button>
               <div className="ml-auto flex flex-wrap items-center gap-1.5">
                 <UpdateAllButton />
+                <StackBackupButtons />
                 <ThemeToggle />
                 <LanguageToggle />
                 <UpdaterButton />

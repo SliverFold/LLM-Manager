@@ -75,7 +75,7 @@ Hermes, and ComfyUI can all be installed from the UI itself (see below).
 Needs Python 3.10+, Node.js 18+ and git on PATH; no administrator rights.
 
 ```powershell
-git clone https://github.com/anddom03/LLM-Manager.git
+git clone https://github.com/SliverFold/LLM-Manager.git
 cd LLM-Manager
 powershell -ExecutionPolicy Bypass -File windows\setup.ps1
 ```
@@ -357,6 +357,34 @@ extra integration (model scanning, chat, etc.).
 > Ollama, and the model tools (Codex CLI, Aider, Qwen tools).
 
 ---
+
+## Security
+
+Out of the box the Manager is **local-only**: the dashboard (:3000) and the
+API (:9000) bind to `127.0.0.1`, so only this machine can reach them. There
+is no login because there is nothing exposed to log in to.
+
+To reach it from other machines on your network:
+
+1. `cp config/security.env.example config/security.env`
+2. Set `MANAGER_TOKEN=<long random string>` (`openssl rand -hex 24`) and
+   `HOSTNAME=0.0.0.0` — then `systemctl --user daemon-reload` and restart
+   both Manager services.
+3. On the other machine open `http://<this-machine>:3000/?token=<token>`
+   **once** — the browser remembers the token and sends it on every request
+   afterwards.
+
+The API keeps its loopback bind even then: LAN traffic goes through the
+dashboard's proxy, and the token gates every call. What this protects you
+from: other machines on your network (without the token), drive-by requests
+from web pages opened in your browser (Origin + Sec-Fetch-Site checks on
+every request, not just writes), DNS-rebinding tricks (a local request must
+address the Manager by a local name or IP, never a domain), token guessing
+(after 8 bad tokens from an address in a minute, further attempts wait it
+out), and oversized-upload abuse (32 MB body cap). The model servers
+themselves (vLLM, llama.cpp…) still answer openly on the ports you gave
+them — that is what makes them usable from your other tools; keep those on
+a network you trust.
 
 ## Troubleshooting
 

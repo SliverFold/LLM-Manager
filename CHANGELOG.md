@@ -2,6 +2,156 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+## [2026-12-08]
+
+### Fixed — security re-audit pass (bypasses found in my own gate, closed)
+A second adversarial pass on the just-shipped gate found three real holes
+and one latent XSS sink, all confirmed by live probes before fixing:
+- **Cross-origin GETs sailed through** — the Origin wall only covered
+  mutating methods, so a rebinding-style or blind cross-site GET (even an
+  <img> tag) could trigger side-effect GETs like /api/backup (a probe
+  physically created a snapshot). Origin is now checked on EVERY /api call,
+  and any browser request carrying Sec-Fetch-Site: cross-site is refused
+  outright — curl/urllib send neither header, so CLI and scripts are
+  untouched.
+- **DNS rebinding was unguarded** — a local-looking request addressed to
+  evil.example:9000 (rebound to 127.0.0.1) got the localhost exemption.
+  Local callers must now address the Manager by a loopback name, an RFC1918
+  literal, or the :3000 dashboard port; a domain Host is refused.
+- **Token guessing had no cost** — per-address counter: >8 failed token
+  attempts in 60s returns 429; a correct token resets the counter and works
+  immediately, so no legitimate user can be locked out.
+- **Latent XSS in two popup handlers** (chat/Web-UI failure paths built
+  failure popups with innerHTML + server-provided strings; an XSS there
+  could read the localStorage token). Replaced with textContent DOM
+  construction.
+- Re-verified the whole battery on the hardened build: 403 for evil-Origin
+  GET, blind cross-site GET (no snapshot created), domain Host, LAN
+  no-token direct AND proxied, wrong token; 200 for CLI direct, CLI POST,
+  same-origin browser GET/POST through the proxy, token via header;
+  throttle proven (403×8 then 429, correct token unaffected); fresh local
+  dashboard + Update dialog + Roll back point intact.
+
+### Added — Security: local-first bind + LAN token
+- **Both services now bind to 127.0.0.1 by default** (`:9000` API, `:3000`
+  dashboard) — the code default AND the systemd unit templates. Nothing on
+  the network can reach a stock Manager at all.
+- **`MANAGER_TOKEN`** (via `config/security.env`, auto-loaded by both units;
+  `.example` in repo, real file gitignored): when set, every request that
+  comes through the dashboard proxy must carry the token — the Next.js
+  middleware stamps all proxied `/api` calls with `X-Manager-Proxy: 1`, so
+  LAN visitors can no longer ride the proxy in without it. One browser visit
+  to `http://<host>:3000/?token=<token>` seeds it into localStorage and it is
+  sent on every request from then on. Loopback CLI/scripts/self-calls need no
+  token. Token comparison is constant-time.
+- **Drive-by request protection**: mutating `/api` calls from a browser must
+  carry an Origin matching the dashboard (same host, port 3000). CORS is no
+  longer `*` — restricted to the dashboard origins. A malicious web page can
+  no longer POST start/stop/restore at a localhost Manager.
+- **32 MB request body cap** (`MAX_CONTENT_LENGTH`) with a clean 413 —
+  restores and any other upload can't be used to exhaust memory/disk.
+- Removed the dead `/api/[...path]` route handler: the `next.config` rewrite
+  shadows it, and its JSON-only proxy would silently corrupt binary downloads
+  (backup tar.gz) and multipart uploads if it ever became live.
+- README gains a Security section (LAN enable steps + honest note that model
+  servers still listen openly on their own ports by design).
+- Verified by attack battery: LAN without token 403 (direct AND via proxy),
+  wrong token 403, header/query token 200, evil-Origin POST 403 (direct and
+  proxied), 33 MB upload 413, CORS absent for foreign origins; browser E2E:
+  token seeded + stripped + survives reload; fresh local user unaffected.
+
+### Added — Whole-stack backup / restore
+- The Manager now snapshots its own settings (every `config/*.json` state file,
+  the loader-generated service scripts, and the pinned VERSION) into
+  `config/backups/stack-<ts>-<tag>.tar.gz` — a manifest records version, host and
+  file list. A fresh snapshot is taken automatically once per day on boot
+  (newest 14 auto snapshots kept on rotation; manual ones never pruned).
+- Header button (next to **Update All**): a single **Backup** button opens one
+  dialog that does both jobs — **Create backup** downloads a fresh snapshot;
+  **Saved snapshots** lists the on-disk archives (auto + manual + guards), each
+  with its own **Restore**; a "Restore from a file…" link takes a `stack-*.tar.gz`
+  from another machine. The button tooltip explains what it covers and points at
+  the updater's Roll back for bad updates. Restore is guarded three ways: the current
+  state is snapshotted as a `pre-restore` guard first, the archive's `manifest.json`
+  is metadata and never re-extracted, and the archive's
+  `services.json` must parse before anything is touched, and only whitelisted
+  relative paths are extracted (`filter='data'` blocks traversal/absolute paths).
+  The backend restarts itself after a restore so the restored services.json takes
+  effect. Endpoints: `GET /api/backup`, `GET /api/backups`,
+  `POST /api/backup/restore` ({name} or multipart file upload).
+- This is the safety net for the security hardening round: config-level accidents
+  are now one Restore click from being undone (models/backends stay out — the
+  installer cards own those).
+- The pre-existing totals/power ledger prune (20-file budget in the same
+  `config/backups/` dir, run every 30 min) now skips `stack-*` archives —
+  without the skip it silently deleted fresh stack snapshots within minutes.
+
+### Added — Update rollback (one click back to the previous version)
+- Before an update is applied, the updater records the running commit and
+  version in `config/update_history.json` (a settings file — it rides in every
+  stack backup) and takes a paired `stack-*-pre-update` settings snapshot
+  (newest 5 kept).
+- The updater dialog grows a **Roll back** row: the code resets to the
+  pre-update commit, the frontend rebuilds, and the backend restarts — while
+  **current settings are deliberately kept** (`git reset --hard`'s collateral
+  reverts under `config/` are undone from a fresh `pre-rollback` snapshot;
+  VERSION follows the code). Repeated rollbacks step back update by update,
+  and a later update fast-forwards forward again — safe because the updater is
+  the only thing that ever moves this checkout. If an update's config
+  migrations break the older code, the paired pre-update snapshot undoes those
+  too via Restore.
+- Endpoints: `GET /api/updater/rollback-info`, `POST /api/updater/rollback`.
+- After an update installs, the next page load shows a one-time toast pointing
+  at the Roll back button (parked in localStorage across the update's reload),
+  so the escape hatch is discoverable exactly when it matters.
+
+### Fixed — post-feature audit pass (backup/restore + rollback)
+- Restore validation now REJECTS symlink/hardlink archive members up front.
+  Previously they sailed past the path allowlist and `filter='data'` aborted
+  mid-extraction — leaving a half-applied restore. Now nothing is touched
+  unless the whole archive passes.
+- Restore/rollback wait loops handshake on a new `boot_time` field in
+  `/api/system`: the UI reloads only when a process with a NEW start stamp
+  answers, never the old backend that keeps replying for a second after
+  scheduling its own restart.
+- The rollback wait loop polled `/api/updater/rollback-info`, which does not
+  exist in the older code a rollback lands on — a 404 loop burning the full
+  60 s timeout. It polls `/api/system` (present in every version) now.
+- `make_stack_backup` gives same-second snapshots distinct names
+  (`...-manual-2.tar.gz`) instead of clobbering an archive being served.
+- Proven under attack: traversal members, bogus/traversal names, garbage
+  uploads, symlink members (including at allow-listed paths) all rejected
+  before any write; a poisoned `services.json` restore was undone byte-exact
+  by the automatic `pre-restore` guard.
+
+### Added — Inkling 2 Small (594B MoE) in the model catalog
+- **Inkling 2 Small** (Thinking Machines Lab, 594B-param MoE) added to the installer
+  model picker:
+  - vLLM card: `thinkingmachines/Inkling-2-Small` (NVFP4, ~305 GB) and
+    `Inkling-2-Small-MXFP8` (~611 GB), full-repo snapshot downloads.
+  - llama.cpp / LM Studio cards: `inkling2-small-q4kxl` (`*UD-Q4_K_XL-*.gguf`,
+    9 shards, 354 GB), `inkling2-small-iq3xxs` (`*UD-IQ3_XXS-*.gguf`, 6 shards,
+    226 GB) from unsloth, and `inkling2-small-iq2xxs` (bartowski, 5 shards,
+    166 GB). Sharded quants live in per-quant subdirs; the hf CLI's `--include`
+    matches full repo paths, so these globs carry a leading `*` (verified against
+    the live HF trees: flat prefix globs match zero files). Vision needs the
+    `mmproj-*.gguf` sidecar manually.
+  - Fixed `inkling2-mini` size label (~13 GB → ~17 GB; actual file is 16.6 GB).
+
+### Added — Amazon Ergo (1.1T MoE) in the model catalog
+- **Amazon Ergo** (Amazon's first open-weights model since Nova, released at re:Invent
+  Dec 2026; 1.1T-parameter MoE, 55B active, 1M context) is now downloadable from the
+  installer's model picker:
+  - vLLM card: `Amazon-FMR/Ergo` (MXFP4, ~626 GB), `-mxfp8` (~1.17 TB), `-bf16` (~2.22 TB).
+    Needs vLLM nightly / the `vllm/vllm-openai:amazon-fmr-ergo` image.
+  - LM Studio / llama.cpp / Ollama GGUF card: `ggml-org/Ergo-GGUF` (MXFP4, ~622 GB),
+    `Firworks/Ergo-IQ2_S-GGUF` (~361 GB), and `HumanjavaEnterprises/Ergo-upstream-GGUF`
+    (IQ2_XXS one-card build, ~285 GB — sized for one 96 GB GPU + 256 GB system RAM).
+    llama.cpp needs a build with PR #33485 (merged to master).
+- It is the first catalog model that is deliberately NOT 4-bit-friendly: even 4-bit
+  Ergo is 626 GB. The GGUF quants bottom out at ~2-bit for large-workstation rigs.
+  All repos and split-shard file names verified live on Hugging Face.
+
 ## [2026-12-07]
 
 ### Fixed — three media backends that never started, and Open UI's wrong target

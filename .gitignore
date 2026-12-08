@@ -75,3 +75,9 @@ scripts/generated/
 # Media Curation thumbnail cache (regenerated on demand)
 config/media-thumbs/
 shim.pid
+
+# local security env (token) — never commit
+config/security.env
+
+# per-machine updater rollback state
+config/update_history.json

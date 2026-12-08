@@ -5,8 +5,13 @@ After=network.target
 [Service]
 Type=simple
 WorkingDirectory=@REPO@
-Environment="HOST=0.0.0.0"
+# Local-first: the API binds to loopback by default. For LAN access set
+# HOST=0.0.0.0 (or a specific interface IP) in config/security.env AND
+# define MANAGER_TOKEN there — the backend refuses non-local callers
+# without a token even if HOST is opened. See README (Security).
+Environment="HOST=127.0.0.1"
 Environment="PORT=9000"
+EnvironmentFile=-@REPO@/config/security.env
 Environment="PYTHONUNBUFFERED=1"
 Environment="PATH=/opt/rocm/bin:/usr/bin:/bin"
 ExecStart=@REPO@/.venv/bin/python @REPO@/app.py

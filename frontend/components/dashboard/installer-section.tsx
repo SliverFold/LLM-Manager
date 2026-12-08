@@ -2075,8 +2075,16 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
     const fail = (msg: string) => {
       if (win) {
         win.document.title = 'Web UI failed';
-        win.document.body.innerHTML =
-          '<div style="font-family:sans-serif;padding:2rem;max-width:40rem"><h2>Could not open Web UI</h2><p>' + msg + '</p></div>';
+        // Build DOM nodes with textContent — never innerHTML with a
+        // server-provided message (an error string is not HTML-safe).
+        const box = win.document.createElement('div');
+        box.setAttribute('style', 'font-family:sans-serif;padding:2rem;max-width:40rem');
+        const h = win.document.createElement('h2');
+        h.textContent = 'Could not open Web UI';
+        const p = win.document.createElement('p');
+        p.textContent = msg;
+        box.append(h, p);
+        win.document.body.replaceChildren(box);
         win.focus();
       } else {
         alert('Could not open Web UI: ' + msg);

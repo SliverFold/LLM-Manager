@@ -29,7 +29,114 @@ from loaders.hardware import host_profile
 import platform_compat as pc
 
 app = Flask(__name__, static_folder='static', template_folder='templates')
-CORS(app)
+
+# ── Security gates ──────────────────────────────────────────────────────────
+# Local-first. The dashboard browser talks to us ONLY through the Next.js
+# (:3000) proxy, which stamps every request with X-Manager-Proxy: 1. So:
+#   * MANAGER_TOKEN unset  -> loopback only (proxy, CLI, self-calls). Any
+#     non-local caller is refused, even if HOST was opened by mistake.
+#   * MANAGER_TOKEN set    -> proxied traffic must carry the token
+#     (X-Manager-Token header or ?token=...); the browser gets it once via
+#     http://<host>:3000/?token=<token>. Direct loopback CLI keeps working
+#     without it. Bind stays a second wall: HOST defaults to 127.0.0.1.
+# Mutating requests from a browser must carry an Origin matching the
+# dashboard (CORS alone does NOT stop drive-by POSTs to localhost).
+MANAGER_TOKEN = os.environ.get('MANAGER_TOKEN', '').strip()
+app.config['MAX_CONTENT_LENGTH'] = 32 * 1024 * 1024  # no giant-upload DoS
+
+def _origin_ok(origin):
+    """Browser Origin must be the dashboard itself: same host as we are
+    addressed as, or a loopback name, and on the dashboard port (3000)."""
+    if not origin:
+        return True  # CLI/SDK never send Origin
+    import urllib.parse as _up
+    o = _up.urlsplit(origin)
+    if o.port != 3000 or o.scheme not in ('http', 'https'):
+        return False
+    me = _up.urlsplit('//' + (request.host or '')).hostname or ''
+    return o.hostname in ('localhost', '127.0.0.1', '::1') or o.hostname == me
+
+CORS(app, origins=['http://localhost:3000', 'http://127.0.0.1:3000',
+                   'http://[::1]:3000'])
+
+_RFC1918 = re.compile(r'(?:(?:192\.168|10)\.\d{1,3}\.\d{1,3}|'
+                     r'172\.(?:1[6-9]|2\d|3[01])\.\d{1,3})\.\d{1,3}$')
+_token_fails = {}          # ip -> (count, window_start)
+_token_fails_lock = threading.Lock()
+
+def _host_ok_local():
+    """A local caller must address us by a loopback name, a LAN IP literal,
+    or the dashboard port (the :3000 proxy forwards the browser's Host).
+    Real users never hit :9000 under a domain name — DNS rebinding does."""
+    me = urllib.parse.urlsplit('//' + (request.host or '')).hostname or ''
+    if not me:
+        return True  # pre-HTTP/1.1 client with no Host header
+    if me in ('localhost', '127.0.0.1', '::1') or _RFC1918.fullmatch(me):
+        return True
+    return (request.host or '').endswith(':3000')
+
+def _token_throttled(remote):
+    with _token_fails_lock:
+        now = time.time()
+        n, start = _token_fails.get(remote, (0, now))
+        if now - start > 60:
+            n, start = 0, now
+        n += 1
+        _token_fails[remote] = (n, start)
+        return n > 8
+
+@app.before_request
+def _security_gate():
+    if not request.path.startswith('/api/'):
+        return None
+    # Browser-only headers: curl/urllib never send Origin or Sec-Fetch-*,
+    # so these walls reject drive-by abuse without touching CLI/scripts.
+    if request.headers.get('Sec-Fetch-Site', '') == 'cross-site':
+        # blind <img>/<iframe>/form hits from other sites (no Origin sent)
+        return jsonify({'success': False, 'message':
+            'blocked: cross-site browser request'}), 403
+    if not _origin_ok(request.headers.get('Origin', '')):
+        # covers GETs too — a cross-origin fetch carries Origin even when
+        # the body is unreadable, stopping rebinding-style blind reads/writes
+        return jsonify({'success': False, 'message':
+            'blocked: browser Origin is not the Manager dashboard'}), 403
+    proxied = request.headers.get('X-Manager-Proxy') == '1'
+    remote = (request.remote_addr or '').removeprefix('::ffff:')
+    local = remote in ('127.0.0.1', '::1')
+    if local and not _host_ok_local():
+        return jsonify({'success': False, 'message':
+            'blocked: request Host is not a local address '
+            '(DNS-rebinding protection)'}), 403
+    if MANAGER_TOKEN:
+        import hmac
+        supplied = request.headers.get('X-Manager-Token') or request.args.get('token') or ''
+        if hmac.compare_digest(supplied, MANAGER_TOKEN):
+            _token_fails.pop(remote, None)
+            return None
+        if not proxied and local:
+            return None  # local CLI/scripts/self-calls need no token
+        if _token_throttled(remote):
+            return jsonify({'success': False,
+                            'message': 'too many bad tokens — wait a minute'}), 429
+        return jsonify({'success': False, 'message':
+            'Manager token required — open the dashboard once as '
+            'http://<host>:3000/?token=<MANAGER_TOKEN>'}), 403
+    # No token configured: serve localhost (proxy or direct). A non-local
+    # caller can only reach us if HOST was opened — refuse it explicitly.
+    if local:
+        return None
+    return jsonify({'success': False, 'message':
+        'This Manager has no MANAGER_TOKEN set, so it only serves localhost. '
+        'Set MANAGER_TOKEN (see README) to allow LAN access.'}), 403
+
+@app.errorhandler(413)
+def _upload_too_large(e):
+    return jsonify({'success': False,
+                    'message': 'upload too large (32 MB limit)'}), 413
+
+# Process start stamp — served on /api/system so the UI can tell when the
+# backend has ACTUALLY come back after a self-restart (restore/rollback),
+# instead of racing the old process that is still answering for a moment.
 
 # Per-service state for computing live token rates (rolling window of samples)
 from collections import deque
@@ -2529,19 +2636,9 @@ def _get_gpu_vram_gb(gpu_index):
     except Exception:
         pass
     if gpu_index not in _VRAM_TOTALS_GB:
-        # No rocm-smi (NVIDIA, Windows): the GPU monitor's total, in MB.
-        try:
-            for g in get_gpu_info() or []:
-                gb = (g.get('memory_total') or 0) / 1024
-                if gb >= 1.0:
-                    _VRAM_TOTALS_GB[int(g['index'])] = gb
-                    _VRAM_TOTALS_TS[int(g['index'])] = time.monotonic()
-        except Exception:
-            pass
-
-    if gpu_index not in _VRAM_TOTALS_GB:
-        # No rocm-smi (an NVIDIA box, or a kernel without it): the GPU monitor
-        # already knows the card total. Without this every NVIDIA card silently
+        # No rocm-smi (an NVIDIA box, a Windows box, or a kernel without it):
+        # the GPU monitor already knows the card total. Without this every
+        # NVIDIA card silently
         # got the 16 GB default below — a 12 GB RTX 4080 was given 4 GB of
         # phantom VRAM in every context/fit estimate (found by the fork
         # anddom03/LLM-Manager while porting to Windows).
@@ -4069,6 +4166,203 @@ def restart_manager():
         return jsonify({'success': False, 'message': f'Failed to restart manager: {e}'}), 500
 
 
+# --- Whole-stack backup / restore ---
+# The stack's mutable state is: config JSON files (not the backups dir itself,
+# not the media-thumbs cache) + the loader-generated per-service scripts + the
+# pinned VERSION file. Models, backends and venvs are deliberately NOT in a
+# snapshot — they are re-installable from the installer cards, and including
+# them would make backups gigabytes. A snapshot is the restore point for
+# config-level accidents (bad services.json edit, wiped config, moving the
+# Manager's settings to a machine that already has the backends installed).
+import tarfile
+import tempfile
+import io
+
+BOOT_TIME = time.time()
+BACKUP_DIR = Path(__file__).resolve().parent / 'config' / 'backups'
+BACKUP_KEEP_AUTO = 14           # rolling auto snapshots kept on disk
+BACKUP_MAX_AGE_S = 24 * 3600    # a snapshot fresher than this counts as "recent"
+
+def _backup_targets():
+    """Every file a stack snapshot covers, as absolute paths."""
+    root = Path(__file__).resolve().parent
+    files = [p for p in sorted((root / 'config').glob('*.json'))
+             if p.name != 'shim_test_config.json']
+    gen = root / 'scripts' / 'generated'
+    if gen.is_dir():
+        files += [p for p in sorted(gen.iterdir()) if p.is_file()]
+    ver = root / 'VERSION'
+    if ver.exists():
+        files.append(ver)
+    return files
+
+def _backup_manifest(tag, names):
+    host = os.uname().nodename if hasattr(os, 'uname') else ''
+    return json.dumps({'created': datetime.now().isoformat(timespec='seconds'),
+                       'tag': tag, 'host': host,
+                       'version': _manager_version(), 'files': names},
+                      indent=1).encode()
+
+def make_stack_backup(tag='manual'):
+    """Tar+gzip the stack's state into config/backups/. Returns the archive path."""
+    root = Path(__file__).resolve().parent
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now().strftime('%Y%m%dT%H%M%S')
+    out = BACKUP_DIR / f'stack-{ts}-{tag}.tar.gz'
+    n = 2
+    while out.exists():  # two snapshots in one clock second must not clobber
+        out = BACKUP_DIR / f'stack-{ts}-{tag}-{n}.tar.gz'
+        n += 1
+    names = [str(p.relative_to(root)) for p in _backup_targets()]
+    with tarfile.open(out, 'w:gz') as tf:
+        for p in _backup_targets():
+            # Read bytes into memory first: the totals/power pollers rewrite
+            # these files every few seconds, and a file that changes size
+            # mid-add aborts the whole tar. Bytes also guarantee a consistent
+            # snapshot of each file.
+            arc = str(p.relative_to(root))
+            data = p.read_bytes()
+            info = tarfile.TarInfo(arc)
+            info.size = len(data)
+            info.mtime = int(p.stat().st_mtime)
+            tf.addfile(info, io.BytesIO(data))
+        mdata = _backup_manifest(tag, names)
+        info = tarfile.TarInfo('manifest.json')
+        info.size = len(mdata)
+        tf.addfile(info, io.BytesIO(mdata))
+        return out
+
+def _prune_stack_backups():
+    """Keep only the newest BACKUP_KEEP_AUTO auto snapshots (manual ones are
+    the user's artifacts and never auto-pruned)."""
+    autos = sorted(BACKUP_DIR.glob('stack-*-auto.tar.gz'))
+    for old in autos[:-BACKUP_KEEP_AUTO]:
+        try:
+            old.unlink()
+        except OSError:
+            pass
+    for old in sorted(BACKUP_DIR.glob('stack-*-pre-update.tar.gz'))[:-5]:
+        try:
+            old.unlink()
+        except OSError:
+            pass
+
+def _maybe_auto_backup():
+    """Rolling safety net: one snapshot per day on rotation (keep 14)."""
+    try:
+        if BACKUP_DIR.is_dir():
+            fresh = [p for p in BACKUP_DIR.glob('stack-*.tar.gz')
+                     if time.time() - p.stat().st_mtime < BACKUP_MAX_AGE_S]
+            if fresh:
+                return
+        make_stack_backup('auto')
+        _prune_stack_backups()
+    except Exception as e:
+        # Never fatal, but never invisible either — lands in the manager journal.
+        print(f"stack auto-backup failed: {e}", flush=True)
+
+@app.route('/api/backup')
+def download_stack_backup():
+    """Fresh whole-stack snapshot, served as a file download."""
+    try:
+        out = make_stack_backup('manual')
+        return send_file(out, as_attachment=True, download_name=out.name)
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+@app.route('/api/backups')
+def list_stack_backups():
+    items = []
+    if BACKUP_DIR.is_dir():
+        for p in sorted(BACKUP_DIR.glob('stack-*.tar.gz'), reverse=True):
+            st = p.stat()
+            items.append({'name': p.name, 'size': st.st_size,
+                          'created': int(st.st_mtime)})
+    return jsonify({'success': True, 'backups': items})
+
+# Restore only ever accepts paths a snapshot itself produces; anything else in
+# an archive (symlinks, ../ tricks, absolute paths) rejects the whole restore.
+def _check_backup_members(tf):
+    for m in tf.getmembers():
+        if m.isdir():
+            continue
+        n = m.name
+        # Symlinks/hardlinks have no place in a snapshot and would make
+        # filter='data' abort mid-extraction (partial restore) — reject the
+        # whole archive up front instead.
+        if m.issym() or m.islnk():
+            return False, m.name
+        if n in ('manifest.json', 'VERSION') or n.startswith('config/'):
+            if '..' not in n.split('/'):
+                continue
+        if n.startswith('scripts/generated/') and '..' not in n.split('/'):
+            continue
+        return False, n
+    return True, ''
+
+@app.route('/api/backup/restore', methods=['POST'])
+def restore_stack_backup():
+    """Restore config + generated scripts from a stack archive — either an
+    uploaded file (multipart 'file') or a saved snapshot ({'name': ...}).
+
+    The current state is snapshotted first (tag 'pre-restore') so a bad
+    restore is itself undoable. services.json in the archive must parse before
+    anything is touched. The backend restarts right after responding so the
+    restored services.json takes effect (it is read only at import).
+    """
+    root = Path(__file__).resolve().parent
+    tmp = None
+    try:
+        f = request.files.get('file')
+        if f:
+            fd, tmp = tempfile.mkstemp(suffix='.tar.gz')
+            os.close(fd)
+            f.save(tmp)
+            src = Path(tmp)
+        else:
+            name = (request.get_json(silent=True) or {}).get('name', '')
+            src = (BACKUP_DIR / name).resolve()
+            if not name.startswith('stack-') or src.parent != BACKUP_DIR.resolve() or not src.is_file():
+                return jsonify({'success': False, 'message': 'No such snapshot.'}), 404
+        with tarfile.open(src, 'r:gz') as tf:
+            ok, bad = _check_backup_members(tf)
+            if not ok:
+                return jsonify({'success': False,
+                                'message': f'Archive contains unexpected path: {bad}'}), 400
+            try:
+                with tf.extractfile('config/services.json') as fh:
+                    json.load(fh)
+            except KeyError:
+                return jsonify({'success': False,
+                                'message': 'Archive has no config/services.json.'}), 400
+            except ValueError:
+                return jsonify({'success': False,
+                                'message': 'Archive services.json is not valid JSON.'}), 400
+            guard = make_stack_backup('pre-restore')
+            # filter='data' blocks traversal/absolute-path members as a second
+            # net on top of _check_backup_members. The manifest is metadata,
+            # not stack state — extract the rest, keep the repo root clean.
+            members = [m for m in tf.getmembers() if m.name != 'manifest.json']
+            tf.extractall(str(root), members=members, filter='data')
+        def _restart_after_restore():
+            time.sleep(1.0)
+            subprocess.Popen(['systemctl', '--user', 'restart', 'vllm-manager-backend'],
+                             start_new_session=True,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        threading.Thread(target=_restart_after_restore, daemon=True,
+                         name='restore-restart').start()
+        return jsonify({'success': True, 'guard': guard.name,
+                        'message': 'Stack restored. Manager backend restarting to apply it.'})
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
+    finally:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
 # --- LLM Manager self-updater (GitHub) ---
 REPO_DIR = Path(__file__).resolve().parent
 VERSION_FILE = REPO_DIR / 'VERSION'
@@ -4290,6 +4584,25 @@ def updater_check():
 def updater_apply():
     """Apply updates: git pull --ff-only, rebuild + redeploy the frontend,
     then restart the backend service (detached — it kills this process)."""
+    # Record the commit currently running as the rollback point (the updater
+    # is the only thing that moves this checkout, so "the commit before the
+    # last pull" is exactly the last-good code state). Settings are snapshotted
+    # too: if an update's migrations write config the old code can't read, the
+    # paired stack-*-pre-update snapshot restores it.
+    ok_head, head_sha = _git(['rev-parse', 'HEAD'])
+    if ok_head and head_sha:
+        try:
+            hist = _load_update_history()
+            hist.append({'sha': head_sha, 'version': _manager_version(),
+                         'date': datetime.now().isoformat(timespec='seconds')})
+            _save_update_history(hist)
+        except Exception as e:
+            print(f'update-history record failed: {e}', flush=True)
+    try:
+        make_stack_backup('pre-update')
+        _prune_stack_backups()
+    except Exception as e:
+        print(f'pre-update stack snapshot failed: {e}', flush=True)
     # Discard any local (uncommitted) version bump so the pull can't conflict
     # with it; we re-bump after the pull.
     _git(['checkout', '--', 'VERSION'])
@@ -4323,6 +4636,120 @@ def updater_apply():
     except Exception:
         pass
     return jsonify({'success': True, 'message': 'Update applied — the UI is reloading.', 'version': version, 'build': build_out[-500:]})
+
+# --- Updater rollback ---------------------------------------------------------
+# The updater only ever fast-forwards this checkout, so the pre-pull commit is
+# a safe rollback target: git reset --hard back to it, and the next update
+# fast-forwards forward again. The history lives in config/ (a settings file,
+# so it rides in every stack backup); its own entries are re-restored by the
+# rollback's settings-restore step, then trimmed to points strictly older than
+# the target so repeated rollbacks step back update by update.
+UPDATE_HISTORY_FILE = Path(__file__).resolve().parent / 'config' / 'update_history.json'
+
+def _load_update_history():
+    try:
+        data = json.loads(UPDATE_HISTORY_FILE.read_text())
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+def _save_update_history(hist):
+    try:
+        UPDATE_HISTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
+        UPDATE_HISTORY_FILE.write_text(json.dumps(hist[-10:], indent=2))
+    except Exception as e:
+        print(f'update-history save failed: {e}', flush=True)
+
+def _rollback_target():
+    """Newest recorded pre-update commit that isn't the current HEAD."""
+    ok, head = _git(['rev-parse', 'HEAD'])
+    if not ok:
+        return None
+    for h in reversed(_load_update_history()):
+        sha = h.get('sha') or ''
+        if sha and sha != head:
+            return h
+    return None
+
+@app.route('/api/updater/rollback-info')
+def updater_rollback_info():
+    ok, head = _git(['rev-parse', 'HEAD'])
+    target = _rollback_target()
+    return jsonify({
+        'success': True,
+        'available': bool(target),
+        'target': target,
+        'commit': (head or '')[:8],
+        'version': _manager_version(),
+    })
+
+@app.route('/api/updater/rollback', methods=['POST'])
+def updater_rollback():
+    """Roll the code back to the commit recorded before the last update.
+
+    Current settings are deliberately KEPT (a pre-rollback stack snapshot is
+    taken first, and reset --hard's collateral damage under config/ is undone
+    from it afterwards) — the usual reason to roll back is bad code, not bad
+    settings. If an update's config migrations break the older code, a
+    stack-*-pre-update snapshot restores those too."""
+    target = _rollback_target()
+    if not target:
+        return jsonify({'success': False,
+                        'message': 'No recorded pre-update commit to roll back to.'}), 400
+    sha = target['sha']
+    ok, _ = _git(['cat-file', '-e', sha + '^{commit}'])
+    if not ok:
+        return jsonify({'success': False,
+                        'message': 'The recorded commit is no longer in this checkout.'}), 400
+    ok, _ = _git(['merge-base', '--is-ancestor', sha, 'HEAD'])
+    if not ok:
+        return jsonify({'success': False,
+                        'message': 'The recorded commit is not an ancestor of HEAD.'}), 400
+    try:
+        snap_path = make_stack_backup('pre-rollback')
+    except Exception as e:
+        return jsonify({'success': False,
+                        'message': f'Could not snapshot settings first: {e}'}), 500
+    ok, out = _git(['reset', '--hard', sha], timeout=60)
+    if not ok:
+        return jsonify({'success': False, 'message': f'git reset failed: {out[:300]}'}), 500
+    # reset --hard also reverted runtime state under config/ — put the
+    # current settings back from the snapshot taken a second ago (VERSION is
+    # left at the rolled-back commit's value so the footer matches the code).
+    try:
+        with tarfile.open(snap_path, 'r:gz') as tf:
+            members = [m for m in tf.getmembers()
+                       if m.isfile() and m.name not in ('manifest.json', 'VERSION')]
+            tf.extractall(REPO_DIR, members=members, filter='data')
+    except Exception as e:
+        print(f'rollback settings restore failed: {e}', flush=True)
+    # Trim history to points strictly older than the new HEAD.
+    trimmed = []
+    for h in _load_update_history():
+        ok_a, _ = _git(['merge-base', '--is-ancestor', h.get('sha') or '', sha])
+        if ok_a:
+            trimmed.append(h)
+    _save_update_history(trimmed)
+    # Rebuild + redeploy the frontend, then restart the backend detached —
+    # same shape as updater_apply (the restart kills this process).
+    try:
+        r = subprocess.run(['bash', 'build.sh'], cwd=str(REPO_DIR / 'frontend'),
+                           capture_output=True, text=True, timeout=600)
+        build_out = (r.stdout + r.stderr).strip()
+    except Exception as e:
+        build_out = str(e)
+    try:
+        subprocess.Popen(
+            ['systemctl', '--user', 'restart', 'vllm-manager-backend'],
+            start_new_session=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except Exception:
+        pass
+    return jsonify({'success': True, 'message': 'Rolled back — the UI is reloading.',
+                    'to_version': target.get('version'), 'to_commit': sha[:8],
+                    'build': build_out[-500:]})
 
 def _resolve_log_file(service):
     """Resolve a service's log file, with loader-specific fallbacks.
@@ -6683,6 +7110,8 @@ def reset_totals():
             except OSError:
                 pass
         for old in sorted(bdir.glob('*-*'))[:-20]:   # keep the newest 20
+            if old.name.startswith('stack-'):       # stack archives: own retention
+                continue
             old.unlink(missing_ok=True)
     except Exception:
         pass
@@ -7073,6 +7502,11 @@ def _ledger_snapshot(force=False):
             if Path(src).exists():
                 shutil.copy2(src, bdir / f'{Path(src).stem}-{stamp}{Path(src).suffix}')
         for old in sorted(bdir.glob('*-*'))[:-20]:
+            # Never touch whole-stack archives — they have their own retention
+            # (_prune_stack_backups) and would otherwise fall off the end of
+            # this 20-file budget within a day or two of snapshots.
+            if old.name.startswith('stack-'):
+                continue
             old.unlink(missing_ok=True)
     except Exception as e:
         print(f'ledger snapshot failed: {e}', flush=True)
@@ -7336,6 +7770,7 @@ def get_system_info():
             pass
 
         return jsonify({
+            'boot_time': BOOT_TIME,
             'cpu_percent': cpu_percent,
             'cpu_name': cpu_name,
             'cpu_mhz': cpu_mhz,
@@ -10286,6 +10721,7 @@ def hermes_profiles_remove():
         return jsonify({'success': False, 'message': 'invalid profile name'}), 400
     home = Path.home() / '.hermes' / 'profiles' / name
     if not home.is_dir():
+        _HPROF_CACHE['data'] = None  # list was stale (profile already gone)
         return jsonify({'success': False, 'message': 'profile not found'}), 404
     env = _hermes_env()
     env['HERMES_HOME'] = str(Path.home() / '.hermes')  # pin: profiles live under the root home
@@ -10293,7 +10729,9 @@ def hermes_profiles_remove():
         subprocess.run(['hermes', 'profile', 'delete', name, '-y'],
                        capture_output=True, text=True, timeout=60, env=env)
     except Exception as e:
+        _HPROF_CACHE['data'] = None  # state may have changed mid-delete
         return jsonify({'success': False, 'message': f'delete failed: {e}'}), 500
+    _HPROF_CACHE['data'] = None  # force the UI's re-scan to see this deletion
     if home.is_dir():
         return jsonify({'success': False, 'message': f'profile {name} still on disk after delete'}), 500
     return jsonify({'success': True, 'message': f'Profile {name} removed'})
@@ -11023,7 +11461,9 @@ if __name__ == '__main__':
     # Start the service
     default_port = pc.windows_manager_ports()[0] if pc.IS_WINDOWS else 9000
     port = int(os.environ.get('PORT', default_port))
-    host = os.environ.get('HOST', '0.0.0.0')
+    # Windows: the service is expected to serve the LAN (token gate). Linux:
+    # loopback by default; set HOST to open up (see config/security.env).
+    host = os.environ.get('HOST', '0.0.0.0' if pc.IS_WINDOWS else '127.0.0.1')
 
     print("=" * 60)
     print("🚀 LLM Model Manager")
@@ -11064,6 +11504,11 @@ if __name__ == '__main__':
     # the web UI must not wait on it.
     threading.Thread(target=_ensure_shim, daemon=True,
                      name='shim-boot').start()
+
+    # Rolling stack snapshot: one per day on rotation (config/backups/).
+    # Background thread — boot must not wait on disk I/O.
+    threading.Thread(target=_maybe_auto_backup, daemon=True,
+                     name='stack-backup').start()
 
     # Production WSGI server. Flask's built-in dev server is single-ish and
     # drops connections under the dashboard's concurrent polling — the known
