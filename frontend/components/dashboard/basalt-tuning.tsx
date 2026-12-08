@@ -26,6 +26,8 @@ export function BasaltTuning({ model, onJob }: { model: string; onJob: (job: str
   const [results, setResults] = useState<BenchRow[]>([]);
   const [suite, setSuite] = useState('quick');
   const [busy, setBusy] = useState(false);
+  const [openCodeSupported, setOpenCodeSupported] = useState(false);
+  const [registering, setRegistering] = useState(false);
 
   const asForm = (o: Record<string, string | number>) =>
     Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [k, String(v)]));
@@ -36,6 +38,7 @@ export function BasaltTuning({ model, onJob }: { model: string; onJob: (job: str
       const d = await r.json();
       if (d.success) {
         setSchema(d.schema); setFile(d.model_file);
+        setOpenCodeSupported(d.opencode_supported === true);
         setForm(asForm(d.options)); setSaved(asForm(d.options));
       }
     } catch { /* backend restarting: next render retries */ }
@@ -77,6 +80,22 @@ export function BasaltTuning({ model, onJob }: { model: string; onJob: (job: str
       if (d.success) { onJob(d.job); setTimeout(loadResults, 5000); }
       else toast.error(d.message || 'Benchmark did not start');
     } finally { setBusy(false); }
+  };
+  const registerOpenCode = async () => {
+    setRegistering(true);
+    try {
+      const r = await fetch(getApiUrl('/api/basalt/opencode'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model }),
+      });
+      const d = await r.json();
+      if (r.ok && d.success) toast.success(d.message);
+      else toast.error(d.message || 'OpenCode registration failed');
+    } catch {
+      toast.error('OpenCode registration failed');
+    } finally {
+      setRegistering(false);
+    }
   };
   const useRun = async (row: BenchRow) => {
     const r = await fetch(getApiUrl('/api/basalt/bench/apply'), {
@@ -141,6 +160,14 @@ export function BasaltTuning({ model, onJob }: { model: string; onJob: (job: str
       <p className="text-[11px] text-muted-foreground">
         The benchmark starts its own engine on GPU 0: stop every Basalt first. max-context is sized by the benchmark.
       </p>
+      {openCodeSupported && (
+        <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
+          <Button size="sm" variant="outline" className="h-7 px-2 text-[11px]" disabled={registering} onClick={registerOpenCode}>
+            Add model to OpenCode
+          </Button>
+          <span className="text-[11px] text-muted-foreground">Backs up and updates your OpenCode configuration.</span>
+        </div>
+      )}
       {mine.length > 0 && (
         <div className="overflow-x-auto">
           <table className="w-full text-[11px]">

@@ -3,6 +3,8 @@ import json
 import os
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import basalt_tools as bt
@@ -99,5 +101,6 @@ def test_opencode_leaves_commented_config_alone(tmp_path, monkeypatch):
     cfg = tmp_path / 'opencode.json'
     cfg.write_text('{\n  // mine\n  "provider": {}\n}')
     monkeypatch.setenv('OPENCODE_CONFIG', str(cfg))
-    assert 'not changed' in bt.register_opencode('m', 'M', 8085, {})
+    with pytest.raises(ValueError, match='not changed'):
+        bt.register_opencode('m', 'M', 8085, {})
     assert '// mine' in cfg.read_text()

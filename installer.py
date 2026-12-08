@@ -4544,7 +4544,7 @@ MEDIA_MODELS = {
     'basalt': {
         'qwen4-35b-a3b': {
             'name': 'Qwen4 35B-A3B NVFP4', 'family': 'Qwen4-35B-A3B', 'kind': 'llm',
-            'size': '46.2 GB',
+            'size': '34.4 GB',
             'note': 'NVFP4 MoE pack — needs a Blackwell (RTX 50xx) card',
             'files': [['jesdga/Qwen4-35B-A3B-Basalt', 'Qwen4-35B-A3B-NVFP4.basalt',
                        'Qwen4-35B-A3B-NVFP4.basalt']],

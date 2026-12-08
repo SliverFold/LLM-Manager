@@ -6,6 +6,8 @@ The flag names are Basalt's own (`--kv q4_0` on the command line is "kv": "q4_0"
 in a config entry), so the same dict feeds the server config and basalt-bench.
 """
 import json
+import shutil
+import tempfile
 import os
 import re
 import time
@@ -239,20 +241,20 @@ def register_opencode(model_id, display, port, opts):
     is backed up before a change. Returns a short message for the toast."""
     path = opencode_config_path()
     if not path.exists():
-        return 'OpenCode: no config file, skipped'
+        raise ValueError('OpenCode: no config file, skipped')
     raw = path.read_text(encoding='utf-8-sig')
     try:
         data = json.loads(raw)
     except ValueError:
-        return 'OpenCode: config has comments or is not plain JSON, not changed'
+        raise ValueError('OpenCode: config has comments or is not plain JSON, not changed')
     if not isinstance(data, dict):
-        return 'OpenCode: unexpected config, not changed'
+        raise ValueError('OpenCode: unexpected config, not changed')
     if 'providers' in data and 'provider' in data:
-        return 'OpenCode: config has both provider and providers, not changed'
+        raise ValueError('OpenCode: config has both provider and providers, not changed')
     key = 'providers' if 'providers' in data else 'provider'
     providers = data.setdefault(key, {})
     if not isinstance(providers, dict):
-        return 'OpenCode: unexpected provider section, not changed'
+        raise ValueError('OpenCode: unexpected provider section, not changed')
     tpl = _local_template(providers)
     if tpl:
         pkg_key, pkg, settings_key = tpl
@@ -273,6 +275,18 @@ def register_opencode(model_id, display, port, opts):
         return f'OpenCode: {OPENCODE_PROVIDER}/{model_id} already set'
     providers[OPENCODE_PROVIDER] = entry
     backup = path.with_name(path.name + '.llm-manager.bak')
-    backup.write_text(raw, encoding='utf-8')
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding='utf-8')
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False) as output:
+        staged = Path(output.name)
+        try:
+            json.dump(data, output, indent=2, ensure_ascii=False)
+        except BaseException:
+            output.close()
+            staged.unlink(missing_ok=True)
+            raise
+    try:
+        shutil.copy2(path, backup)
+        shutil.copymode(path, staged)
+        staged.replace(path)
+    finally:
+        staged.unlink(missing_ok=True)
     return f'OpenCode: added {OPENCODE_PROVIDER}/{model_id} (backup {backup.name})'

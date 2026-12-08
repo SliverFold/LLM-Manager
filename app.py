@@ -11814,15 +11814,6 @@ def media_backend_start():
     installer.LAUNCHED_MEDIA_PIDS[slug] = proc.pid
     installer.MEDIA_RUN_SINCE[slug] = time.time()
     msg = f'{spec["name"]} starting on GPU {gpu} (pid {proc.pid}) — give it a few seconds'
-    if slug == 'basalt' and pc.IS_WINDOWS and model:
-        pack_name = Path(model).name
-        _ms, cat = _basalt_catalog_entry(pack_name)
-        try:
-            msg += '. ' + basalt_tools.register_opencode(
-                _basalt_alias(pack_name), (cat or {}).get('name') or pack_name, port,
-                basalt_tools.load_options(d, pack_name))
-        except Exception as e:  # never fail a start over the OpenCode file
-            msg += f'. OpenCode: not updated ({e})'
     return jsonify({'success': True, 'pid': proc.pid, 'gpu': gpu,
                     'url': f"http://127.0.0.1:{port}/" if port else None,
                     'message': msg})
@@ -11847,7 +11838,8 @@ def basalt_options_get():
         return jsonify({'success': False, 'message': err}), 400
     return jsonify({'success': True, 'model_file': pack_name,
                     'options': basalt_tools.load_options(d, pack_name),
-                    'schema': basalt_tools.OPTION_SCHEMA})
+                    'schema': basalt_tools.OPTION_SCHEMA,
+                    'opencode_supported': pc.IS_WINDOWS})
 
 
 @app.route('/api/basalt/options', methods=['POST'])
@@ -11862,6 +11854,28 @@ def basalt_options_set():
         return jsonify({'success': False, 'message': err}), 400
     return jsonify({'success': True, 'options': saved,
                     'message': 'Saved: used at the next Start and benchmark'})
+
+
+@app.route('/api/basalt/opencode', methods=['POST'])
+def basalt_opencode_register():
+    if not pc.IS_WINDOWS:
+        return jsonify({'success': False, 'message': 'OpenCode registration is available on Windows'}), 400
+    body = request.get_json(silent=True) or {}
+    d, pack_name, err = _basalt_pack(body.get('model'))
+    if err:
+        return jsonify({'success': False, 'message': err}), 400
+    if not (Path(installer.media_models_dir('basalt')) / pack_name).is_file():
+        return jsonify({'success': False, 'message': 'Download the Basalt model first'}), 400
+    _model_slug, catalog = _basalt_catalog_entry(pack_name)
+    try:
+        message = basalt_tools.register_opencode(
+            _basalt_alias(pack_name), (catalog or {}).get('name') or pack_name,
+            installer.MEDIA_BACKENDS['basalt']['port'], basalt_tools.load_options(d, pack_name))
+    except ValueError as exc:
+        return jsonify({'success': False, 'message': str(exc)}), 400
+    except OSError as exc:
+        return jsonify({'success': False, 'message': f'OpenCode config could not be updated: {exc}'}), 500
+    return jsonify({'success': True, 'message': message})
 
 
 @app.route('/api/basalt/bench', methods=['POST'])

@@ -67,9 +67,9 @@ options saved in `<dir>\basalt_models.json` and used by Start and the
 benchmark; "Run with these settings" runs `basalt-bench -o json` as a job
 (`scripts/basalt_bench_run.py`), saves each run with its options under
 `%USERPROFILE%\logs\basalt-bench`, and "Use" copies a run's options back.
-On Windows, Start adds/refreshes the `llm-manager-basalt` provider in
-`~/.config/opencode/opencode.json` (shape copied from the user's own local
-provider, backup `.llm-manager.bak`; files with comments are left alone).
+On Windows, **Add model to OpenCode** on the Basalt card explicitly adds or
+refreshes the manager's provider in the user's OpenCode configuration.
+The action backs up the file first and requires plain JSON.
 Checked: save in the browser, a benchmark job end to end (stopped on a
 placeholder model). Not yet run with a real model.
 Fixed on the way: job and service logs used `tail` (missing on Windows).
