@@ -4,6 +4,29 @@ Notable changes to LLM-Manager. Newest first.
 
 ## [2026-12-08]
 
+### Added — Whole-stack backup / restore
+- The Manager now snapshots its own settings (every `config/*.json` state file,
+  the loader-generated service scripts, and the pinned VERSION) into
+  `config/backups/stack-<ts>-<tag>.tar.gz` — a manifest records version, host and
+  file list. A fresh snapshot is taken automatically once per day on boot
+  (newest 14 auto snapshots kept on rotation; manual ones never pruned).
+- Header buttons (next to **Update All**): **Backup** downloads a fresh
+  snapshot; **Restore** picks a
+  `stack-*.tar.gz` and re-applies it. Restore is guarded three ways: the current
+  state is snapshotted as a `pre-restore` guard first, the archive's `manifest.json`
+  is metadata and never re-extracted, and the archive's
+  `services.json` must parse before anything is touched, and only whitelisted
+  relative paths are extracted (`filter='data'` blocks traversal/absolute paths).
+  The backend restarts itself after a restore so the restored services.json takes
+  effect. Endpoints: `GET /api/backup`, `GET /api/backups`,
+  `POST /api/backup/restore` ({name} or multipart file upload).
+- This is the safety net for the security hardening round: config-level accidents
+  are now one Restore click from being undone (models/backends stay out — the
+  installer cards own those).
+- The pre-existing totals/power ledger prune (20-file budget in the same
+  `config/backups/` dir, run every 30 min) now skips `stack-*` archives —
+  without the skip it silently deleted fresh stack snapshots within minutes.
+
 ### Added — Inkling 2 Small (594B MoE) in the model catalog
 - **Inkling 2 Small** (Thinking Machines Lab, 594B-param MoE) added to the installer
   model picker:
