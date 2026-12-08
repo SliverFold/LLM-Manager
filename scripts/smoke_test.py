@@ -8,6 +8,7 @@ Works on Linux and Windows. Exits 0 when every route answers 200 with JSON.
 import argparse
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -33,9 +34,19 @@ def main():
     ap.add_argument('--port', type=int, default=9123)
     ap.add_argument('--timeout', type=int, default=60)
     args = ap.parse_args()
+    if not 1 <= args.port <= 65535:
+        ap.error('--port must be between 1 and 65535')
+    try:
+        connection = socket.create_connection(('127.0.0.1', args.port), timeout=1)
+    except OSError:
+        pass
+    else:
+        connection.close()
+        ap.error(f'port {args.port} already has a listener')
     base = f'http://127.0.0.1:{args.port}'
     log = tempfile.NamedTemporaryFile(prefix='llm-manager-smoke-', suffix='.log', delete=False)
-    env = dict(os.environ, PORT=str(args.port), HOST='127.0.0.1', PYTHONUNBUFFERED='1')
+    env = dict(os.environ, PORT=str(args.port), HOST='127.0.0.1', PYTHONUNBUFFERED='1',
+               PYTHONIOENCODING='utf-8', LLM_MANAGER_NO_SHIM='1')
     proc = subprocess.Popen([sys.executable, os.path.join(REPO, 'app.py')], cwd=REPO,
                             env=env, stdout=log, stderr=subprocess.STDOUT)
     failed = []
@@ -75,6 +86,7 @@ def main():
             proc.wait(timeout=15)
         except subprocess.TimeoutExpired:
             proc.kill()
+            proc.wait()
         log.close()
     if failed:
         print('SMOKE FAILED: ' + ', '.join(failed))

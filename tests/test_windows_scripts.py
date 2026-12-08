@@ -26,7 +26,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 @pytest.mark.parametrize('script', ['windows/setup.ps1', 'windows/uninstall.ps1',
-                                    'windows/manager.ps1', 'windows/launcher.ps1',
+                                    'windows/manager.ps1', 'windows/launcher.ps1', 'windows/ports.ps1',
                                     'frontend/build.ps1'])
 def test_install_scripts_parse(script):
     assert _ps_syntax_errors(os.path.join(REPO, script)) == 0

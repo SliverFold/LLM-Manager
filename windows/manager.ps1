@@ -18,7 +18,7 @@ $targets = @{
     backend  = Join-Path $repo 'app.py'
     frontend = Join-Path $repo 'frontend\.next\standalone\server.js'
 }
-$ports = @{ backend = 9000; frontend = 3000 }
+. (Join-Path $PSScriptRoot 'ports.ps1')
 
 function Get-Task($c) {
     Get-ScheduledTask -TaskName $taskNames[$c] -ErrorAction SilentlyContinue

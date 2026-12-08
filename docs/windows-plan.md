@@ -79,3 +79,6 @@ way without them). Not run on a real Linux host with a GPU.
 
 Out of scope: Paiton, Radiance, Strata, dual AMD cards, `rocm-smi` metrics,
 CPU package power (`powercap`).
+
+For custom manager ports, create `config/windows-ports.json` with `{"backend": 9100, "frontend": 3100}`. Omitted keys default to 9000 and 3000. Put the file in place before setup,
+or restart the backend and rebuild the frontend after changing the file.

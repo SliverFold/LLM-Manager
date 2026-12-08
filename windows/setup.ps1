@@ -7,6 +7,8 @@
 # No administrator rights needed: the tasks run as you, in your session.
 param([switch]$Lan, [switch]$NoAutostart)
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'ports.ps1')
+$frontendUrl = "http://127.0.0.1:$($ports.frontend)"
 $repo = Split-Path $PSScriptRoot -Parent
 Set-Location $repo
 $bind = if ($Lan) { '0.0.0.0' } else { '127.0.0.1' }
@@ -49,10 +51,10 @@ Write-Output '[4/4] Start'
 $ok = $false
 for ($i = 0; $i -lt 60 -and -not $ok; $i++) {
     Start-Sleep -Seconds 1
-    try { Invoke-WebRequest 'http://127.0.0.1:3000/' -UseBasicParsing -TimeoutSec 5 | Out-Null; $ok = $true } catch { }
+    try { Invoke-WebRequest "$frontendUrl/" -UseBasicParsing -TimeoutSec 5 | Out-Null; $ok = $true } catch { }
 }
 & $manager status
-if (-not $ok) { throw "The UI did not answer on http://127.0.0.1:3000 - see $env:USERPROFILE\logs\llm-manager-*.log" }
+if (-not $ok) { throw "The UI did not answer on $frontendUrl - see $env:USERPROFILE\logs\llm-manager-*.log" }
 Write-Output ''
-Write-Output 'Done. UI: http://127.0.0.1:3000  (backend :9000)'
+Write-Output "Done. UI: $frontendUrl  (backend :$($ports.backend))"
 Write-Output "Logs: $env:USERPROFILE\logs\llm-manager-backend.log, llm-manager-frontend.log"

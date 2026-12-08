@@ -8633,7 +8633,9 @@ def get_autostart():
     out = {}
     if pc.IS_WINDOWS:
         states = pc.win_task_states()
-        ports = {'vllm-manager-backend': 9000, 'vllm-manager-frontend': 3000}
+        backend_port, frontend_port = pc.windows_manager_ports()
+        ports = {'vllm-manager-backend': int(os.environ.get('PORT', backend_port)),
+                 'vllm-manager-frontend': frontend_port}
         for u in MANAGER_UNITS:
             out[u] = {'enabled': u in states and states[u] != 'Disabled',
                       'active': _port_in_use(ports[u])}
@@ -11019,7 +11021,8 @@ def restart_hermes_gateway():
 
 if __name__ == '__main__':
     # Start the service
-    port = int(os.environ.get('PORT', 9000))
+    default_port = pc.windows_manager_ports()[0] if pc.IS_WINDOWS else 9000
+    port = int(os.environ.get('PORT', default_port))
     host = os.environ.get('HOST', '0.0.0.0')
 
     print("=" * 60)

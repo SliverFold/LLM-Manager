@@ -7,6 +7,7 @@ param(
     [string]$BindHost = '127.0.0.1'
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'ports.ps1')
 $repo = Split-Path $PSScriptRoot -Parent
 $logDir = Join-Path $env:USERPROFILE 'logs'
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
@@ -18,7 +19,7 @@ while ($true) {
     if (Test-Path $log) { Move-Item -Force $log "$log.1" }
     if ($Component -eq 'backend') {
         $env:HOST = $BindHost
-        $env:PORT = '9000'
+        $env:PORT = [string]$ports.backend
         $env:PYTHONUNBUFFERED = '1'
         $env:PYTHONIOENCODING = 'utf-8'
         $exe = Join-Path $repo '.venv\Scripts\python.exe'
@@ -26,7 +27,7 @@ while ($true) {
         $workDir = $repo
     } else {
         $env:NODE_ENV = 'production'
-        $env:PORT = '3000'
+        $env:PORT = [string]$ports.frontend
         $env:HOSTNAME = $BindHost
         $exe = (Get-Command node).Source
         $workDir = Join-Path $repo 'frontend\.next\standalone'

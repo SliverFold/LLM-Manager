@@ -4,6 +4,7 @@ The manager was written for Linux (systemd, /proc, /sys, bash). Code that
 reads the machine or spawns processes asks this module instead of assuming
 Linux, so the Linux behaviour stays the same and Windows gets its own branch.
 """
+import json
 import os
 import subprocess
 import sys
@@ -16,6 +17,23 @@ REPO_DIR = os.path.dirname(os.path.abspath(__file__))
 # systemd unit -> Windows scheduled task (windows\setup.ps1 registers them).
 WIN_TASKS = {'vllm-manager-backend': 'LLM-Manager Backend',
              'vllm-manager-frontend': 'LLM-Manager Frontend'}
+
+
+def windows_manager_ports():
+    path = os.path.join(REPO_DIR, 'config', 'windows-ports.json')
+    try:
+        with open(path, encoding='utf-8-sig') as config:
+            ports = json.load(config)
+    except FileNotFoundError:
+        ports = {}
+    if not isinstance(ports, dict):
+        raise ValueError(f'{path} must contain a JSON object')
+    backend, frontend = ports.get('backend', 9000), ports.get('frontend', 3000)
+    if any(type(port) is not int or not 1 <= port <= 65535 for port in (backend, frontend)):
+        raise ValueError(f'{path} ports must be integers between 1 and 65535')
+    if backend == frontend:
+        raise ValueError(f'{path} backend and frontend ports must differ')
+    return backend, frontend
 
 
 def cpu_name():

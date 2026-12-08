@@ -7,14 +7,24 @@ param([switch]$NoRestart)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $manager = Join-Path (Split-Path $PSScriptRoot -Parent) 'windows\manager.ps1'
+. (Join-Path (Split-Path $manager -Parent) 'ports.ps1')
+$frontendUrl = "http://127.0.0.1:$($ports.frontend)"
 
 # The running server keeps native modules in .next\standalone loaded, and
 # Windows won't overwrite loaded files: stop it before building.
 if (-not $NoRestart) { & $manager stop -Component frontend }
 
 Write-Output '==> next build'
-& npx next build
-if ($LASTEXITCODE -ne 0) { throw "next build failed (exit $LASTEXITCODE)" }
+$previousApiUrl = $env:API_URL
+try {
+    if (-not $env:API_URL -and -not $env:NEXT_PUBLIC_API_URL) {
+        $env:API_URL = "http://127.0.0.1:$($ports.backend)"
+    }
+    & npx next build
+    if ($LASTEXITCODE -ne 0) { throw "next build failed (exit $LASTEXITCODE)" }
+} finally {
+    $env:API_URL = $previousApiUrl
+}
 
 Write-Output '==> copying static assets into the standalone tree'
 $sa = '.next\standalone'
@@ -30,16 +40,16 @@ Write-Output '==> starting frontend'
 $page = $null
 for ($i = 0; $i -lt 30 -and -not $page; $i++) {
     Start-Sleep -Seconds 1
-    try { $page = Invoke-WebRequest 'http://127.0.0.1:3000/' -UseBasicParsing -TimeoutSec 5 } catch { }
+    try { $page = Invoke-WebRequest "$frontendUrl/" -UseBasicParsing -TimeoutSec 5 } catch { }
 }
-if (-not $page) { throw 'FAILED: frontend did not answer on http://127.0.0.1:3000/' }
+if (-not $page) { throw "FAILED: frontend did not answer on $frontendUrl/" }
 
 # White-screen detector: 200 on the page but 404 on its own JS/CSS.
 $bad = 0
 $chunks = [regex]::Matches($page.Content, '/_next/static/[^"]+\.(js|css)') |
     ForEach-Object { $_.Value } | Sort-Object -Unique | Select-Object -First 25
 foreach ($c in $chunks) {
-    try { Invoke-WebRequest "http://127.0.0.1:3000$c" -UseBasicParsing -TimeoutSec 10 | Out-Null }
+    try { Invoke-WebRequest "$frontendUrl$c" -UseBasicParsing -TimeoutSec 10 | Out-Null }
     catch { $bad++; Write-Output "  missing asset: $c" }
 }
 if ($bad -gt 0) { throw "FAILED: $bad asset(s) not loading (white-screen state)" }

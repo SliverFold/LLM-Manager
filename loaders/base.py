@@ -221,13 +221,6 @@ def _scripts_dir(cfg=None):
     return d
 
 
-def logs_dir():
-    """Where generated services write their logs."""
-    if IS_WINDOWS:
-        return os.path.join(os.path.expanduser('~'), 'logs')
-    return f'/home/{os.getlogin()}/logs'
-
-
 def pid_file(key, cfg=None):
     """PID file a Windows start script writes and its stop script reads."""
     return os.path.join(_scripts_dir(cfg), f'mgr_{key}.pid')
