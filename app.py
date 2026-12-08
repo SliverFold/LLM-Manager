@@ -4133,6 +4133,11 @@ def _prune_stack_backups():
             old.unlink()
         except OSError:
             pass
+    for old in sorted(BACKUP_DIR.glob('stack-*-pre-update.tar.gz'))[:-5]:
+        try:
+            old.unlink()
+        except OSError:
+            pass
 
 def _maybe_auto_backup():
     """Rolling safety net: one snapshot per day on rotation (keep 14)."""
@@ -4466,6 +4471,25 @@ def updater_check():
 def updater_apply():
     """Apply updates: git pull --ff-only, rebuild + redeploy the frontend,
     then restart the backend service (detached — it kills this process)."""
+    # Record the commit currently running as the rollback point (the updater
+    # is the only thing that moves this checkout, so "the commit before the
+    # last pull" is exactly the last-good code state). Settings are snapshotted
+    # too: if an update's migrations write config the old code can't read, the
+    # paired stack-*-pre-update snapshot restores it.
+    ok_head, head_sha = _git(['rev-parse', 'HEAD'])
+    if ok_head and head_sha:
+        try:
+            hist = _load_update_history()
+            hist.append({'sha': head_sha, 'version': _manager_version(),
+                         'date': datetime.now().isoformat(timespec='seconds')})
+            _save_update_history(hist)
+        except Exception as e:
+            print(f'update-history record failed: {e}', flush=True)
+    try:
+        make_stack_backup('pre-update')
+        _prune_stack_backups()
+    except Exception as e:
+        print(f'pre-update stack snapshot failed: {e}', flush=True)
     # Discard any local (uncommitted) version bump so the pull can't conflict
     # with it; we re-bump after the pull.
     _git(['checkout', '--', 'VERSION'])
@@ -4493,6 +4517,120 @@ def updater_apply():
     except Exception:
         pass
     return jsonify({'success': True, 'message': 'Update applied — the UI is reloading.', 'version': version, 'build': build_out[-500:]})
+
+# --- Updater rollback ---------------------------------------------------------
+# The updater only ever fast-forwards this checkout, so the pre-pull commit is
+# a safe rollback target: git reset --hard back to it, and the next update
+# fast-forwards forward again. The history lives in config/ (a settings file,
+# so it rides in every stack backup); its own entries are re-restored by the
+# rollback's settings-restore step, then trimmed to points strictly older than
+# the target so repeated rollbacks step back update by update.
+UPDATE_HISTORY_FILE = Path(__file__).resolve().parent / 'config' / 'update_history.json'
+
+def _load_update_history():
+    try:
+        data = json.loads(UPDATE_HISTORY_FILE.read_text())
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+def _save_update_history(hist):
+    try:
+        UPDATE_HISTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
+        UPDATE_HISTORY_FILE.write_text(json.dumps(hist[-10:], indent=2))
+    except Exception as e:
+        print(f'update-history save failed: {e}', flush=True)
+
+def _rollback_target():
+    """Newest recorded pre-update commit that isn't the current HEAD."""
+    ok, head = _git(['rev-parse', 'HEAD'])
+    if not ok:
+        return None
+    for h in reversed(_load_update_history()):
+        sha = h.get('sha') or ''
+        if sha and sha != head:
+            return h
+    return None
+
+@app.route('/api/updater/rollback-info')
+def updater_rollback_info():
+    ok, head = _git(['rev-parse', 'HEAD'])
+    target = _rollback_target()
+    return jsonify({
+        'success': True,
+        'available': bool(target),
+        'target': target,
+        'commit': (head or '')[:8],
+        'version': _manager_version(),
+    })
+
+@app.route('/api/updater/rollback', methods=['POST'])
+def updater_rollback():
+    """Roll the code back to the commit recorded before the last update.
+
+    Current settings are deliberately KEPT (a pre-rollback stack snapshot is
+    taken first, and reset --hard's collateral damage under config/ is undone
+    from it afterwards) — the usual reason to roll back is bad code, not bad
+    settings. If an update's config migrations break the older code, a
+    stack-*-pre-update snapshot restores those too."""
+    target = _rollback_target()
+    if not target:
+        return jsonify({'success': False,
+                        'message': 'No recorded pre-update commit to roll back to.'}), 400
+    sha = target['sha']
+    ok, _ = _git(['cat-file', '-e', sha + '^{commit}'])
+    if not ok:
+        return jsonify({'success': False,
+                        'message': 'The recorded commit is no longer in this checkout.'}), 400
+    ok, _ = _git(['merge-base', '--is-ancestor', sha, 'HEAD'])
+    if not ok:
+        return jsonify({'success': False,
+                        'message': 'The recorded commit is not an ancestor of HEAD.'}), 400
+    try:
+        snap_path = make_stack_backup('pre-rollback')
+    except Exception as e:
+        return jsonify({'success': False,
+                        'message': f'Could not snapshot settings first: {e}'}), 500
+    ok, out = _git(['reset', '--hard', sha], timeout=60)
+    if not ok:
+        return jsonify({'success': False, 'message': f'git reset failed: {out[:300]}'}), 500
+    # reset --hard also reverted runtime state under config/ — put the
+    # current settings back from the snapshot taken a second ago (VERSION is
+    # left at the rolled-back commit's value so the footer matches the code).
+    try:
+        with tarfile.open(snap_path, 'r:gz') as tf:
+            members = [m for m in tf.getmembers()
+                       if m.isfile() and m.name not in ('manifest.json', 'VERSION')]
+            tf.extractall(REPO_DIR, members=members, filter='data')
+    except Exception as e:
+        print(f'rollback settings restore failed: {e}', flush=True)
+    # Trim history to points strictly older than the new HEAD.
+    trimmed = []
+    for h in _load_update_history():
+        ok_a, _ = _git(['merge-base', '--is-ancestor', h.get('sha') or '', sha])
+        if ok_a:
+            trimmed.append(h)
+    _save_update_history(trimmed)
+    # Rebuild + redeploy the frontend, then restart the backend detached —
+    # same shape as updater_apply (the restart kills this process).
+    try:
+        r = subprocess.run(['bash', 'build.sh'], cwd=str(REPO_DIR / 'frontend'),
+                           capture_output=True, text=True, timeout=600)
+        build_out = (r.stdout + r.stderr).strip()
+    except Exception as e:
+        build_out = str(e)
+    try:
+        subprocess.Popen(
+            ['systemctl', '--user', 'restart', 'vllm-manager-backend'],
+            start_new_session=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except Exception:
+        pass
+    return jsonify({'success': True, 'message': 'Rolled back — the UI is reloading.',
+                    'to_version': target.get('version'), 'to_commit': sha[:8],
+                    'build': build_out[-500:]})
 
 def _resolve_log_file(service):
     """Resolve a service's log file, with loader-specific fallbacks.

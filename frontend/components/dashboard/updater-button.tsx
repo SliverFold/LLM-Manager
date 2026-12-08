@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { getApiUrl } from '@/lib/api-config';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { AlertCircle, CheckCircle2, RefreshCw } from 'lucide-react';
+import { AlertCircle, CheckCircle2, RefreshCw, Undo2 } from 'lucide-react';
 import { useLang } from '@/lib/i18n';
 import { toast } from 'sonner';
 import { announceMenuOpen, onCloseOtherMenus } from './menu-coordinator';
@@ -25,9 +25,15 @@ export function UpdaterButton() {
     commits?: string[];
     diffstat?: string[];
   }
+  interface RollbackInfo {
+    available: boolean;
+    target?: { sha: string; version?: string; date?: string };
+  }
   const [updateCheck, setUpdateCheck] = useState<UpdateCheck | null>(null);
   const [checking, setChecking] = useState(false);
   const [updating, setUpdating] = useState(false);
+  const [rollback, setRollback] = useState<RollbackInfo | null>(null);
+  const [rollingBack, setRollingBack] = useState(false);
 
   // Only one top-right popout at a time (Update-All progress auto-opens).
   useEffect(() => { if (updateCheck !== null) announceMenuOpen('updater-dialog'); }, [updateCheck]);
@@ -40,6 +46,10 @@ export function UpdaterButton() {
       const data: { success: boolean; message?: string } & UpdateCheck = await res.json();
       if (data.success) {
         setUpdateCheck(data);
+        fetch(getApiUrl('/api/updater/rollback-info'))
+          .then(r => r.json())
+          .then(d => { if (d.success) setRollback(d); })
+          .catch(() => {});
       } else {
         toast.error(data.message || t('sidebar.checkFailed'));
       }
@@ -47,6 +57,40 @@ export function UpdaterButton() {
       toast.error(t('sidebar.checkFailed', { msg: e?.message || String(e) }));
     } finally {
       setChecking(false);
+    }
+  };
+
+  const rollbackNow = async () => {
+    const tgt = rollback?.target;
+    if (!tgt) return;
+    const sha = tgt.sha.slice(0, 8);
+    if (!confirm(t('sidebar.rollbackConfirm', { sha, version: tgt.version || '?' }))) return;
+    setRollingBack(true);
+    const waitBackend = async () => {
+      // The rollback restarts the backend at the end; poll until it answers.
+      for (let i = 0; i < 60; i++) {
+        try {
+          const r = await fetch(getApiUrl('/api/updater/rollback-info'), { signal: AbortSignal.timeout(1500) });
+          if (r.ok) break;
+        } catch { /* still down */ }
+        await new Promise(r => setTimeout(r, 1000));
+      }
+    };
+    try {
+      const res = await fetch(getApiUrl('/api/updater/rollback'), { method: 'POST' });
+      const data: { success: boolean; message?: string } = await res.json();
+      if (data.success) {
+        toast.success(data.message || t('sidebar.rolledBack'));
+        await waitBackend();
+      } else {
+        toast.error(data.message || t('sidebar.rollbackFailed', { msg: data.message || '?' }));
+      }
+    } catch (e: any) {
+      // Backend restarts itself mid-rollback; a dropped response is expected.
+      await waitBackend();
+    } finally {
+      setRollingBack(false);
+      window.location.reload();
     }
   };
 
@@ -150,6 +194,27 @@ export function UpdaterButton() {
                 </div>
               </div>
             )
+          )}
+          {rollback?.available && rollback.target && (
+            <div className="mt-3 flex items-center gap-2 border-t border-border/50 pt-3">
+              <span className="text-xs text-muted-foreground font-mono">
+                {t('sidebar.rollbackPoint', {
+                  sha: rollback.target.sha.slice(0, 8),
+                  version: rollback.target.version || '?',
+                  date: (rollback.target.date || '').slice(0, 10),
+                })}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                className="ml-auto shrink-0"
+                onClick={rollbackNow}
+                disabled={rollingBack || updating}
+              >
+                <Undo2 className={`h-3 w-3 mr-1 ${rollingBack ? 'animate-spin' : ''}`} />
+                {rollingBack ? t('sidebar.rollingBack') : t('sidebar.rollback')}
+              </Button>
+            </div>
           )}
         </DialogContent>
       </Dialog>

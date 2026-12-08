@@ -27,6 +27,22 @@ Notable changes to LLM-Manager. Newest first.
   `config/backups/` dir, run every 30 min) now skips `stack-*` archives —
   without the skip it silently deleted fresh stack snapshots within minutes.
 
+### Added — Update rollback (one click back to the previous version)
+- Before an update is applied, the updater records the running commit and
+  version in `config/update_history.json` (a settings file — it rides in every
+  stack backup) and takes a paired `stack-*-pre-update` settings snapshot
+  (newest 5 kept).
+- The updater dialog grows a **Roll back** row: the code resets to the
+  pre-update commit, the frontend rebuilds, and the backend restarts — while
+  **current settings are deliberately kept** (`git reset --hard`'s collateral
+  reverts under `config/` are undone from a fresh `pre-rollback` snapshot;
+  VERSION follows the code). Repeated rollbacks step back update by update,
+  and a later update fast-forwards forward again — safe because the updater is
+  the only thing that ever moves this checkout. If an update's config
+  migrations break the older code, the paired pre-update snapshot undoes those
+  too via Restore.
+- Endpoints: `GET /api/updater/rollback-info`, `POST /api/updater/rollback`.
+
 ### Added — Inkling 2 Small (594B MoE) in the model catalog
 - **Inkling 2 Small** (Thinking Machines Lab, 594B-param MoE) added to the installer
   model picker:
