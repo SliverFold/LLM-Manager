@@ -85,18 +85,18 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
     const id = setInterval(poll, pollMs(pollSeconds, 2.5));
     return () => { cancelled = true; clearInterval(id); };
   }, [pollSeconds]);
-  const mediaRows: { key: string; label: string; url: string; port: number | null; running: boolean; ui: boolean; llm?: boolean }[] = (() => {
+  const mediaRows: { key: string; label: string; url: string; port: number | null; running: boolean; ui: boolean; llm?: boolean; experimental?: boolean }[] = (() => {
     if (!mediaStatus) return [];
-    const rows: { key: string; label: string; url: string; port: number | null; running: boolean; ui: boolean; llm?: boolean }[] = [];
+    const rows: { key: string; label: string; url: string; port: number | null; running: boolean; ui: boolean; llm?: boolean; experimental?: boolean }[] = [];
     const c = mediaStatus.comfyui;
     if (c) rows.push({ key: 'comfyui', label: 'ComfyUI', url: c.url, port: c.port, running: !!c.running, ui: true });
     const r = mediaStatus.radiance;
-    if (r) rows.push({ key: 'radiance', label: r.model ? `Radiance · ${r.model}` : 'Radiance', url: r.url, port: r.port, running: !!r.running, ui: true });
+    if (r) rows.push({ key: 'radiance', label: r.model ? `Radiance · ${r.model}` : 'Radiance', url: r.url, port: r.port, running: !!r.running, ui: true, experimental: r.experimental !== false });
     const prun: any[] = (mediaStatus.paiton || []).filter((p: any) => p.running);
-    for (const p of prun) rows.push({ key: `paiton-${p.slug}`, label: 'Paiton', url: `http://127.0.0.1:${p.port}/`, port: p.port, running: true, ui: true });
+    for (const p of prun) rows.push({ key: `paiton-${p.slug}`, label: 'Paiton', url: `http://127.0.0.1:${p.port}/`, port: p.port, running: true, ui: true, experimental: p.experimental !== false });
     if (!prun.length && mediaStatus.paiton?.[0]) {
       const p = mediaStatus.paiton[0];
-      rows.push({ key: `paiton-${p.slug}`, label: 'Paiton', url: '', port: p.port, running: false, ui: true });
+      rows.push({ key: `paiton-${p.slug}`, label: 'Paiton', url: '', port: p.port, running: false, ui: true, experimental: p.experimental !== false });
     }
     // Media backends (InvokeAI/WanGP/LocalAI/ACE-Step/MusicGPT/...): one
     // row per INSTALLED backend — the button exists as soon as the
@@ -109,6 +109,7 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
       // green chat treatment; media engines stay amber. Running rows open
       // the local UI port (spec url is the project website, not the UI).
       rows.push({ key: `backend-${b.slug}`, label: b.name, port: b.port, running: !!b.running, ui: !!b.ui, llm: !!b.llm,
+                  experimental: !!b.experimental,
                   url: b.ui && b.port ? `http://127.0.0.1:${b.port}/` : '' });
     }
     return rows;
@@ -423,7 +424,8 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
                   r.llm ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
                         : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
                 }`}>
-                  {t(r.llm ? 'sidebar.llmTag' : 'sidebar.mediaTag')}
+                  {t(r.experimental ? 'cu.experimentalBadge'
+                         : r.llm ? 'sidebar.llmTag' : 'sidebar.mediaTag')}
                 </span>
                 <span className="flex-1 min-w-0 truncate text-left">{r.label}</span>
                 <span className="flex items-center gap-1.5 font-mono shrink-0">

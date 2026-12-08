@@ -676,7 +676,7 @@ class StrataLoader(Loader):
         gpu_env = ','.join(str(i) for i in range(len(gpus))) if nvidia else gpu_spec
         container = key
         volume = f'strata-data-{key}'
-        log_file = f'/home/{os.getlogin()}/logs/strata_{key}.log'
+        log_file = os.path.expanduser(f'~/logs/strata_{key}.log')
         os.makedirs(os.path.dirname(log_file), exist_ok=True)
 
         # Per-service API key: written once at generation time (the start script

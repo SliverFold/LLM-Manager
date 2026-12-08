@@ -24,7 +24,7 @@ from datetime import datetime, date
 from pathlib import Path
 
 from loaders import all_loaders, get_loader
-from loaders.base import next_free_port, make_service_key, _scripts_dir
+from loaders.base import next_free_port, make_service_key, _scripts_dir, tail_file
 from loaders.hardware import host_profile
 import platform_compat as pc
 
@@ -246,6 +246,52 @@ def _amd_power_caps():
     except OSError:
         return []
 
+# nvidia-smi --query-gpu field sets, tried in order. One unsupported field
+# makes nvidia-smi reject the WHOLE --query-gpu string and print nothing, which
+# used to empty /api/gpu with no explanation: the fork anddom03/LLM-Manager hit
+# exactly that on Windows, where that driver refuses 'clocks.graphics' while
+# 'clocks.gr' works, and power.limit is likewise unavailable with power
+# reporting off. So: ask for everything, then retry without the optional
+# columns, so a card still paints with partial metrics instead of vanishing.
+_NV_FIELDS = ['index', 'name', 'utilization.gpu', 'memory.used', 'memory.total',
+              'temperature.gpu', 'power.draw', 'power.limit', 'clocks.gr', 'clocks.mem']
+_NV_FIELDS_MIN = ['index', 'name', 'utilization.gpu', 'memory.used', 'memory.total',
+                  'temperature.gpu']
+
+
+def _nv_num(parts, i):
+    """Column i of an nvidia-smi CSV row as a float; 0.0 when the column is
+    missing from a reduced query or the driver answered '[N/A]' / '[Not Supported]'."""
+    if i >= len(parts):
+        return 0.0
+    v = parts[i]
+    if v in ('', '[N/A]') or v.startswith('['):
+        return 0.0
+    try:
+        return float(v)
+    except ValueError:
+        return 0.0
+
+
+def _nvidia_csv(fields):
+    """nvidia-smi CSV rows for these query fields, or None when the query was
+    refused / nvidia-smi is not installed (the caller then tries the reduced
+    field set)."""
+    try:
+        result = subprocess.run(
+            ['nvidia-smi', '--query-gpu=' + ','.join(fields),
+             '--format=csv,noheader,nounits'],
+            capture_output=True,
+            text=True,
+            timeout=5
+        )
+    except Exception:
+        return None
+    if result.returncode != 0 or not result.stdout.strip():
+        return None
+    return [ln for ln in result.stdout.strip().split('\n') if ln.strip()]
+
+
 def get_gpu_info():
     """Get GPU info — AMD via amdgpu sysfs first (µs, no subprocess), rocm-smi
     CLI for kernels without the sysfs files, nvidia-smi as the NVIDIA path."""
@@ -303,44 +349,35 @@ def get_gpu_info():
             })
         if gpus:
             return gpus
-    try:
-        result = subprocess.run(
-            ['nvidia-smi', '--query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit,clocks.gr,clocks.mem',
-             '--format=csv,noheader,nounits'],
-            capture_output=True,
-            text=True,
-            timeout=5
-        )
-
-        if result.returncode != 0:
-            return []
-
+    for fields in (_NV_FIELDS, _NV_FIELDS_MIN):
+        rows = _nvidia_csv(fields)
+        if rows is None:
+            continue
         gpus = []
-        for line in result.stdout.strip().split('\n'):
-            if line.strip():
-                parts = [p.strip() for p in line.split(',')]
-                if len(parts) >= 10:
-                    gpus.append({
-                        'index': int(parts[0]),
-                        'name': parts[1],
-                        'vendor': 'nvidia',
-                        'utilization': float(parts[2]) if parts[2] != '[N/A]' else 0,
-                        'memory_used': float(parts[3]) if parts[3] != '[N/A]' else 0,
-                        'memory_total': float(parts[4]) if parts[4] != '[N/A]' else 0,
-                        # temperature.gpu is the EDGE sensor on NVIDIA (the
-                        # junction/hotspot is not exposed — hidden entirely on
-                        # the RTX 50 series), so the UI labels it "Edge".
-                        'temperature': float(parts[5]) if parts[5] != '[N/A]' else 0,
-                        'memory_temperature': 0,  # no separate VRAM sensor on NVIDIA
-                        'power_draw': float(parts[6]) if parts[6] != '[N/A]' else 0,
-                        'power_limit': float(parts[7]) if parts[7] != '[N/A]' else 0,
-                        'clock_mhz': float(parts[8]) if parts[8] != '[N/A]' else 0,
-                        'mem_clock_mhz': float(parts[9]) if parts[9] != '[N/A]' else 0
-                    })
-        return gpus
-    except Exception as e:
-        print(f"Failed to get GPU info: {e}")
-        return []
+        for line in rows:
+            parts = [p.strip() for p in line.split(',')]
+            if len(parts) < 5:
+                continue
+            gpus.append({
+                'index': int(parts[0]),
+                'name': parts[1],
+                'vendor': 'nvidia',
+                'utilization': _nv_num(parts, 2),
+                'memory_used': _nv_num(parts, 3),
+                'memory_total': _nv_num(parts, 4),
+                # temperature.gpu is the EDGE sensor on NVIDIA (the
+                # junction/hotspot is not exposed — hidden entirely on
+                # the RTX 50 series), so the UI labels it "Edge".
+                'temperature': _nv_num(parts, 5),
+                'memory_temperature': 0,  # no separate VRAM sensor on NVIDIA
+                'power_draw': _nv_num(parts, 6),
+                'power_limit': _nv_num(parts, 7),
+                'clock_mhz': _nv_num(parts, 8),
+                'mem_clock_mhz': _nv_num(parts, 9),
+            })
+        if gpus:
+            return gpus
+    return []
 
 _GPU_PIDS_TTL = 10.0
 _GPU_PIDS_CACHE = {'ts': 0.0, 'map': None}
@@ -544,12 +581,21 @@ def _check_service_status_uncached(service_key):
                 port = service.get('port', service.get('default_params', {}).get('port', 8000))
                 port_accessible = _port_health(port)
                 gpu_memory = get_process_gpu_usage(pid)
+                # Same rule as the process path below: a running container is
+                # not a loaded model — the engine inside can be up with an
+                # empty /v1/models (a load that died on VRAM, or one still
+                # copying weights) and the card would otherwise read 'running'
+                # while chat answered nothing at all.
+                served = (_engine_model_count(port, service.get('api_key', ''))
+                          if port_accessible else None)
                 return {
                     'status': 'running',
                     'pid': pid,
                     'cpu_percent': cpu_percent,
                     'memory_mb': memory_mb,
                     'port_accessible': port_accessible,
+                    'models_served': served,
+                    'model_loaded': (served > 0) if served is not None else None,
                     'gpu_memory_mb': gpu_memory,
                     'uptime': datetime.fromtimestamp(proc.create_time()).strftime('%Y-%m-%d %H:%M:%S'),
                     'uptime_seconds': int(time.time() - proc.create_time())
@@ -581,8 +627,18 @@ def _check_service_status_uncached(service_key):
                 port = service.get('port', service.get('default_params', {}).get('port', 8000))
                 port_accessible = _port_health(port)
 
-                # Get this process's GPU usage
-                gpu_memory = get_process_gpu_usage(pid)
+                # A live process and a usable model are different things. Every
+                # loader here keeps its HTTP server up even when no model is
+                # loaded — LM Studio does it after a failed load ('unable to
+                # allocate ROCm0 buffer', 'Model not found', 'V Cache
+                # Quantization requires flash attention'), and the card read
+                # green while each chat request came back empty. Ask the API
+                # what it actually serves so the UI and the chat page can say
+                # "server up, nothing loaded" instead of going silent.
+                # (Dec 7: after a reboot three cards failed their loads on VRAM
+                # and all three still reported 'running'.)
+                served = (_engine_model_count(port, service.get('api_key', ''))
+                          if port_accessible else None)
 
                 return {
                     'status': 'running',
@@ -590,6 +646,8 @@ def _check_service_status_uncached(service_key):
                     'cpu_percent': cpu_percent,
                     'memory_mb': memory_mb,
                     'port_accessible': port_accessible,
+                    'models_served': served,
+                    'model_loaded': (served > 0) if served is not None else None,
                     'gpu_memory_mb': gpu_memory,
                     'uptime': datetime.fromtimestamp(proc.create_time()).strftime('%Y-%m-%d %H:%M:%S'),
                     'uptime_seconds': int(time.time() - proc.create_time())
@@ -2481,6 +2539,21 @@ def _get_gpu_vram_gb(gpu_index):
         except Exception:
             pass
 
+    if gpu_index not in _VRAM_TOTALS_GB:
+        # No rocm-smi (an NVIDIA box, or a kernel without it): the GPU monitor
+        # already knows the card total. Without this every NVIDIA card silently
+        # got the 16 GB default below — a 12 GB RTX 4080 was given 4 GB of
+        # phantom VRAM in every context/fit estimate (found by the fork
+        # anddom03/LLM-Manager while porting to Windows).
+        try:
+            for g in get_gpu_info() or []:
+                gb = (g.get('memory_total') or 0) / 1024  # nounits => MiB
+                if gb >= 1.0:
+                    _VRAM_TOTALS_GB[int(g['index'])] = gb
+                    _VRAM_TOTALS_TS[int(g['index'])] = time.monotonic()
+        except Exception:
+            pass
+
     # Default: 16 GB (common for 9070) — fallback only, never cached
     return _VRAM_TOTALS_GB.get(gpu_index, 16.0)
 
@@ -3339,10 +3412,41 @@ def stop_service(service_key):
                         break
                     time.sleep(2)
                 else:
+                    # Graceful stop expired and the engine is still there. The
+                    # old code only told the user to run `docker kill`
+                    # themselves — which is exactly what a Stop button is for,
+                    # and it matters: a container left running keeps the whole
+                    # engine loaded on the GPU. Dec 7: this card's stop hit the
+                    # deadline at 13:40, and its engine still held 29.5 GB on
+                    # GPU0 and 13.9 GB on GPU1 afterwards; every model load on
+                    # the manager's own cards then died on 'unable to allocate
+                    # ROCm0 buffer'. Escalate to SIGKILL ourselves. The
+                    # container is left stopped, not removed, so Start still
+                    # works.
+                    subprocess.run(['docker', 'kill', cname],
+                                   capture_output=True, timeout=30)
+                    killed_deadline = time.time() + 15
+                    while time.time() < killed_deadline:
+                        try:
+                            chk = subprocess.run(
+                                ['docker', 'ps', '--filter', f'name={cname}',
+                                 '--format', '{{.Names}}'],
+                                capture_output=True, text=True, timeout=10)
+                        except Exception:
+                            chk = None
+                        if chk is not None and chk.returncode == 0 and not chk.stdout.strip():
+                            break
+                        time.sleep(1)
+                    else:
+                        return jsonify({
+                            'success': False,
+                            'message': (f'Stop timed out: container "{cname}" ignored both stop and '
+                                        f'kill — kill it with: docker kill {cname}')
+                        })
                     return jsonify({
-                        'success': False,
-                        'message': (f'Stop timed out: container "{cname}" is still alive after '
-                                    f'2 minutes — kill it with: docker kill {cname}')
+                        'success': True,
+                        'message': ('Service stopped (SIGKILL after the graceful '
+                                    'stop deadline — the engine was not shutting down)'),
                     })
             return jsonify({'success': True, 'message': 'Service stopped', 'output': result.stdout})
         else:
@@ -3647,11 +3751,7 @@ def _openclaw_point_at(service_key, service):
     model_id = _service_model_id(service_key, service)
     if not model_id:
         return
-    api_port = service.get('default_params', {}).get('port') or service.get('port') or 8000
-    shim_port = (service.get('metrics_shim_port') or service.get('shim_port')
-                 or (int(api_port) + 1000))
-    if _shim_enabled_for(service) and _port_listening(shim_port):
-        api_port = shim_port
+    api_port = _service_api_port(service_key, service)
     want_provider = {
         'baseUrl': f'http://127.0.0.1:{api_port}/v1',
         'api': 'openai-completions',
@@ -3701,11 +3801,9 @@ def _openhands_point_at(service_key, service):
         time.sleep(2.5)
     if not sess_key:
         return
-    api_port = service.get('default_params', {}).get('port') or service.get('port') or 8000
-    shim_port = (service.get('metrics_shim_port') or service.get('shim_port')
-                 or (int(api_port) + 1000))
-    if _shim_enabled_for(service) and _port_listening(shim_port):
-        api_port = shim_port
+    # Engine port, or the metrics shim in front of it when the shim is really
+    # serving this card (see _service_api_port).
+    api_port = _service_api_port(service_key, service)
     card_key = service.get('api_key') or ''
     model_id = None
     try:  # live /v1/models: Strata serves its own lowercased id, not the card name
@@ -3812,15 +3910,10 @@ def _start_harness(kind, service_key, service):
         p = _harness_procs.get(service_key)
         if not (p and p.poll() is None):
             cfg.mkdir(parents=True, exist_ok=True)
-            api_port = service.get('default_params', {}).get('port') or service.get('port') or 8000
-            # Metric-silent cards with the shim on: point OpenCode at the SHIM
-            # port so this chat's traffic lands on the Throughput card. The
-            # shim streams straight through to the engine, so behavior is
-            # unchanged; fall back to the engine port if no shim is listening.
-            shim_port = (service.get('metrics_shim_port') or service.get('shim_port')
-                         or (int(api_port) + 1000))
-            if _shim_enabled_for(service) and _port_listening(shim_port):
-                api_port = shim_port
+            # Engine port, or the metrics shim in front of it when the shim is
+            # really serving this card (see _service_api_port) — a shim that is
+            # only listening turns the harness silent instead of informative.
+            api_port = _service_api_port(service_key, service)
             model_id = _service_model_id(service_key, service)
             conf = {
                 '$schema': 'https://opencode.ai/config.json',
@@ -3908,6 +4001,26 @@ def get_hermes_webapp_link():
                 profile = _ensure_hermes_profile(service_key, service)
         except Exception as e:
             return jsonify({'success': False, 'message': f'Could not prepare the chat profile: {e}'}), 500
+        # A Hermes tab pointed at a server with nothing behind it reproduces
+        # exactly the Dec 7 symptom: the card looks fine, the tab opens, and the
+        # reply never arrives (no error, just silence). Pre-flight the engine so
+        # the UI can say why instead: the engine port must be listening AND must
+        # report at least one loaded model. ?force=1 opens the tab anyway
+        # (history browsing), and an unknown model count (auth-only engines such
+        # as the Strata desktop app) is never treated as a failure.
+        if not request.args.get('force'):
+            eport = int(service.get('default_params', {}).get('port')
+                        or service.get('port') or 0)
+            if eport and not _port_listening(eport):
+                return jsonify({'success': False, 'chat_profile': profile,
+                                'message': f'Nothing is listening on port {eport} — start this '
+                                           f'service before opening a chat (force=1 to open anyway).'}), 503
+            served = _engine_model_count(eport, service.get('api_key', '')) if eport else None
+            if served == 0:
+                return jsonify({'success': False, 'chat_profile': profile,
+                                'message': f'The engine on port {eport} is up but has NO model '
+                                           f'loaded, so a chat here can never answer. Open the card '
+                                           f'log and reload the model (force=1 to open anyway).'}), 503
     try:
         env = os.environ.copy()
         env['PATH'] = env.get('PATH', '') + os.pathsep + os.path.expanduser('~/.hermes/hermes-agent/.hermes/bin')
@@ -4242,13 +4355,7 @@ def get_logs(service_key):
 
     try:
         if log_file and os.path.exists(log_file):
-            result = subprocess.run(
-                ['tail', '-n', str(lines), log_file],
-                capture_output=True,
-                text=True,
-                timeout=5
-            )
-            return jsonify({'success': True, 'logs': result.stdout})
+            return jsonify({'success': True, 'logs': tail_file(log_file, lines)})
         else:
             return jsonify({'success': False, 'message': 'Log file does not exist'})
     except Exception as e:
@@ -4667,6 +4774,15 @@ def _lmstudio_requests_window(seconds=900):
     return recs
 
 
+# LM Studio never reports prefix-cache hits (its stats object has no cache
+# counter), but cached tokens are loaded from the KV cache, not prefilled —
+# counting them inflates the prefill rate by the cache-hit ratio (96% hits
+# turned a real ~2K tok/s into ~52K on the vLLM path). Assume a cache-hit
+# rate for this backend and count only the fresh part of each prompt.
+# Per-card override: default_params.cache_hit_assumption (0 disables).
+LMSTUDIO_CACHE_HIT_ASSUMPTION = 0.97
+
+
 def _lmstudio_metrics(service):
     """LM Studio live stats — pulled straight from LM Studio's own developer-
     mode interfaces (no proxy, no CSV):
@@ -4678,6 +4794,18 @@ def _lmstudio_metrics(service):
     out = {'loader': 'lmstudio', 'loaded_models': [],
            'requests_running': 0, 'requests_waiting': 0}
     generating = False
+
+    # Cache-hit assumption (see LMSTUDIO_CACHE_HIT_ASSUMPTION): published so
+    # the card can label its "not reported" cache row with the assumption
+    # behind the prefill numbers. 0 disables the note.
+    try:
+        assumption = float((service.get('default_params') or {}).get(
+            'cache_hit_assumption', LMSTUDIO_CACHE_HIT_ASSUMPTION))
+    except (TypeError, ValueError):
+        assumption = LMSTUDIO_CACHE_HIT_ASSUMPTION
+    assumption = min(max(assumption, 0.0), 1.0)
+    if assumption > 0:
+        out['cache_assumption_pct'] = round(assumption * 100)
 
     ps = _lmstudio_ps_json()
     if ps is not None:
@@ -4720,6 +4848,28 @@ def _lmstudio_metrics(service):
             out['ttft_max_s'] = round(max(ttfts), 2)
         last_tps = outputs[-1]['stats'].get('tokensPerSecond') or 0
         out['live_tokens_per_sec'] = round(last_tps, 1) if generating else 0.0
+        # Prefill speed: per-request promptTokensCount / timeToFirstTokenSec
+        # (TTFT is dominated by prompt processing), token-weighted Σtokens/ΣTTFT
+        # over the 15-min window — same shape as the llama.cpp card's
+        # Σtokens/Σprompt-eval-time. 'Avg' only once the window holds a real
+        # amount of prompt work (same 3000-token/500ms guard) so a single tiny
+        # request can't produce a noisy headline number; 'Live' is the most
+        # recent completed request's rate while generating, 0 when idle —
+        # mirroring live_tokens_per_sec.
+        pf = [(r['stats'].get('promptTokensCount') or 0,
+               r['stats'].get('timeToFirstTokenSec') or 0) for r in outputs]
+        pf = [(n, s) for n, s in pf if n > 0 and s > 0.005]
+        if pf:
+            # Cache-hit assumption: only the fresh (non-cached) part of each
+            # prompt was actually prefilled, so scale token counts by
+            # (1 - assumption). Per-card override via default_params.
+            fresh = 1.0 - assumption
+            pf_tok = sum(n for n, _s in pf)
+            pf_s = sum(s for _n, s in pf)
+            if pf_tok >= 3000 and pf_s >= 0.5:
+                out['prefill_avg'] = round(pf_tok * fresh / pf_s, 1)
+            out['live_prefill'] = (round(pf[-1][0] * fresh / pf[-1][1], 1)
+                                   if generating else 0.0)
         out['total_requests'] = len(outputs)
     elif generating:
         out['live_tokens_per_sec'] = 0.0
@@ -5185,6 +5335,14 @@ def _hermes_profile_for_service(service_key, service=None):
         return 'vllm-' + service_key[len('vllm_'):].replace('_', '-')
     if service_key.startswith('radiance_'):
         return 'radiance-' + service_key[len('radiance_'):].replace('_', '-')
+    if service_key.startswith('llama_cpp_'):
+        # Dec 7: without this branch a llama.cpp card and an LM Studio card that
+        # point at the SAME .gguf both fall through to _profile_slug(model) and
+        # land on one shared profile (qwen3-8-27b-ud-iq3_xxs). Whichever card
+        # was opened last overwrote model.base_url for both, so the LM Studio
+        # chat was silently talking to the llama.cpp port 8004 — a stopped
+        # engine — and Hermes never answered. One profile per card, always.
+        return 'llama-cpp-' + _profile_slug(model or service_key[len('llama_cpp_'):])
     # Fallback: slugify the model display name or the service key.
     if model:
         return _profile_slug(model)
@@ -5196,6 +5354,32 @@ def _service_model_id(service_key, service):
     model.default). For LM Studio that is the descriptive identifier the loader
     serves under (e.g. 'Qwen3.5 9B (Q4_K_M)'), not the model key."""
     if service.get('loader') == 'lmstudio':
+        # Live truth first: llmster serves the model under its own identifier,
+        # and the identifier from `lms ls` (or worse, the bare .gguf file name)
+        # can be stale when the model was re-imported or the library path moved.
+        # A Hermes profile whose model.default does not match what the server
+        # serves produces a chat that never answers, with no visible error.
+        port = service.get('default_params', {}).get('port') or service.get('port')
+        if port:
+            try:
+                import requests
+                r = requests.get(f'http://127.0.0.1:{port}/v1/models',
+                                 headers={'Authorization': f"Bearer {service.get('api_key','')}"},
+                                 timeout=3)
+                data = (r.json() or {}).get('data') or []
+                # Only accept a live id that is recognisably THIS card's model —
+                # two LM Studio cards share one engine on :45987, so the single
+                # loaded model may belong to the other card and must not be
+                # adopted here (that would bind the chat to the wrong model).
+                def _norm(s):
+                    return re.sub(r'[^a-z0-9]', '', (s or '').lower())
+                want = _norm(service.get('model', ''))
+                for cand in [m.get('id') for m in data if m.get('id')]:
+                    c = _norm(cand)
+                    if c and want and (c in want or want in c):
+                        return cand
+            except Exception:
+                pass
         try:
             from loaders.lmstudio import LMStudioLoader
             ident = LMStudioLoader()._model_identifier(service.get('model', ''))
@@ -5274,7 +5458,11 @@ def _ensure_hermes_profile(service_key, service):
                            capture_output=True, text=True, timeout=60, env=env)
         if r.returncode != 0:
             raise RuntimeError(f'hermes profile create failed: {(r.stdout + r.stderr).strip()[:300]}')
-    port = service.get('default_params', {}).get('port')
+    # Bind the profile to the port a chat client can actually talk to (the shim
+    # listener only when the shim is live for this card, else the engine port).
+    # Hermes used to hard-wire engine_port + 1000-era assumptions elsewhere; a
+    # profile pointed at a dead listener produces a chat that never answers.
+    port = _service_api_port(service_key, service)
     api_key = service.get('api_key', '')
     model_id = _service_model_id(service_key, service)
     # For LM Studio: pin the context_length to the service's saved value
@@ -5340,7 +5528,10 @@ def _ensure_strata_hermes_profile(service_key, service):
                        capture_output=True, text=True, timeout=60, env=env)
     if r.returncode != 0:
         raise RuntimeError(f'hermes profile create failed: {(r.stdout + r.stderr).strip()[:300]}')
-    port = service.get('default_params', {}).get('port')
+    # Health-gated like every other chat client: only hand Hermes the shim
+    # listener when the shim is genuinely serving this card (see
+    # _service_api_port); otherwise use the engine port itself.
+    port = _service_api_port(service_key, service)
     api_key = service.get('api_key', '')
     # NOTE: model.context_length is pinned to 0 (not omitted) — 0 = "use whatever
     # the model reports" (auto-detect from the live /v1/models). A static value
@@ -5397,6 +5588,11 @@ def _svc_cache_avg(service_key):
 # listens on port+1000 and clients must route through it — the payload
 # carries shim_hint so the gap is visible, not guessed.
 SHIM_ADMIN_PORT = 9010
+# Wall-clock time of the last shim spawn from this process, so a shim that
+# cannot bind (ports still held, or a foreign holder we will not kill) does not
+# get respawned once per status poll — each doomed spawn fought the previous
+# one for 9010 and the log filled with EADDRINUSE.
+_SHIM_LAST_SPAWN = 0.0
 SHIM_LOCK = threading.Lock()
 
 
@@ -5442,6 +5638,14 @@ def _shim_stats():
 
 def _ensure_shim():
     """(Re)start the shim so it matches current card config. Boot + lazy."""
+    global _SHIM_LAST_SPAWN
+    if os.environ.get('LLM_MANAGER_NO_SHIM'):
+        # Second-instance guard: _ensure_shim reaps by PORT and rewrites
+        # config/shim_config.json, so a backend started on a spare port (smoke
+        # test, dev run, CI) would SIGTERM the shim the LIVE backend owns and
+        # repoint chat clients at its own upstreams. Opt out with
+        # LLM_MANAGER_NO_SHIM=1 when running another instance.
+        return
     with SHIM_LOCK:
         targets = _shim_targets()
         pid = None
@@ -5457,6 +5661,14 @@ def _ensure_shim():
             cfg_path.write_text(json.dumps(targets))
             want = {t['key'] for t in targets}
             if alive is None or set(alive) != want:
+                if alive is None and time.time() - _SHIM_LAST_SPAWN < 6.0:
+                    # We just spawned one and it is not answering /stats yet.
+                    # Retrying on the next poll instead of hammering: each
+                    # extra spawn fights the previous one for 9010 and logs
+                    # EADDRINUSE, and a shim that could not bind now (Dec 7:
+                    # 46987 + 9010 were held by the shim from before the
+                    # reboot) cannot bind on attempt two either.
+                    return
                 if pid:
                     try:
                         os.kill(pid, signal.SIGTERM)
@@ -5471,17 +5683,76 @@ def _ensure_shim():
                             time.sleep(0.3)
                     except Exception:
                         pass
+                # The pidfile only ever names the LAST shim the manager
+                # started, so it cannot find a shim that outlived a backend
+                # restart — they are spawned with start_new_session=True, so a
+                # unit stop leaves them running (the journal says exactly that:
+                # "Unit process 1127 (python) remains running after unit
+                # stopped"). Such a shim keeps the admin port and the public
+                # listeners, and every newer shim then dies with EADDRINUSE
+                # (twice in ~/logs/metrics_shim.log) while chat clients stay
+                # pointed at the old one and its dead upstream. Reap by PORT,
+                # not by pidfile: kill whatever is LISTENing on the ports this
+                # shim needs — but only processes that are themselves shim.py,
+                # never an engine that legitimately owns its port.
+                for p in [SHIM_ADMIN_PORT] + [t['public_port'] for t in targets]:
+                    for holder in _port_holder_pids(p):
+                        if holder == pid:
+                            continue
+                        try:
+                            cmd = psutil.Process(holder).cmdline()
+                        except Exception:
+                            continue
+                        if not any('shim.py' in str(c) for c in cmd):
+                            continue
+                        try:
+                            os.kill(holder, signal.SIGTERM)
+                        except Exception:
+                            pass
+                time.sleep(0.6)
+                _SHIM_LAST_SPAWN = time.time()
                 log = os.path.expanduser('~/logs/metrics_shim.log')
                 os.makedirs(os.path.dirname(log), exist_ok=True)
                 subprocess.Popen(
                     [sys.executable, str(REPO_DIR / 'shim.py'),
-                     '--config', str(cfg_path), '--admin', str(SHIM_ADMIN_PORT)],
+                     '--config', str(cfg_path), '--admin', str(SHIM_ADMIN_PORT),
+                     '--pidfile', str(REPO_DIR / 'shim.pid')],
                     stdout=open(log, 'a'), stderr=subprocess.STDOUT,
                     start_new_session=True)
                 for _ in range(20):
                     if _shim_stats() is not None:
                         break
                     time.sleep(0.25)
+            else:
+                # /stats says the shim is exactly right for the current cards.
+                # But is it OURS? Today shim.pid contained 1127 — a process
+                # that had been dead for days — while a shim from before the
+                # reboot answered on 9010 and owned 46987. Every other path
+                # (Stop, restart, the reap above) finds the shim through that
+                # file, so a stale file means the real holder can never be
+                # killed and no future spawn can get its ports. Re-adopt it:
+                # write the pid of whoever is actually listening.
+                tracked = False
+                if pid:
+                    try:
+                        os.kill(pid, 0)
+                        tracked = True
+                    except Exception:
+                        tracked = False
+                if not tracked:
+                    for holder in _port_holder_pids(SHIM_ADMIN_PORT):
+                        try:
+                            cmd = psutil.Process(holder).cmdline()
+                        except Exception:
+                            continue
+                        if any('shim.py' in str(c) for c in cmd):
+                            try:
+                                pid_path.write_text(str(holder))
+                                print(f'shim: pidfile was stale ({pid}), re-adopted the '
+                                      f'shim holding {SHIM_ADMIN_PORT} ({holder})', flush=True)
+                            except Exception:
+                                pass
+                            break
         elif pid and alive is not None:
             try:
                 os.kill(pid, signal.SIGTERM)
@@ -5503,6 +5774,73 @@ def _shim_stats_for(service_key):
         if (st.get('shim') or {}).get('upstream') == str(port):
             return st
     return None
+
+
+def _service_api_port(service_key, service):
+    """The port a chat client (web chat, OpenClaw, Agent Canvas, OpenCode)
+    should be pointed at: the metrics shim's listener when the shim is
+    genuinely serving this card, otherwise the engine port itself.
+
+    The previous test everywhere was "is something listening on engine_port +
+    1000", which is not safe. The shim is spawned detached
+    (start_new_session=True) and was only ever killed by the pid written in
+    shim.pid, so one can outlive a manager restart and keep holding 46987 +
+    9010 while the engine behind it is gone — and a shim whose bind failed used
+    to sit there doing nothing. Handing that port to a chat client produces a
+    connection that answers with *nothing*: no error the user can act on, just
+    silence, while every card still looks healthy. So both ends have to be up
+    before the shim is used: the shim's own /stats must list this card, its
+    listener must actually be bound, and the engine port behind it must be
+    answering. (Dec 7: chat through 46987 never answered while llmster on
+    45987 had no model loaded at all.)"""
+    port = int(service.get('default_params', {}).get('port')
+               or service.get('port') or 8000)
+    if not _shim_enabled_for(service):
+        return port
+    st = _shim_stats_for(service_key)
+    if not st:
+        return port          # nothing answering /stats: nothing to proxy through
+    shim_port = int((st.get('shim') or {}).get('public_port') or 0)
+    if not shim_port:
+        shim_port = int(service.get('metrics_shim_port')
+                        or service.get('shim_port') or (port + 1000))
+    if not _port_listening(shim_port) or not _port_listening(port):
+        return port
+    return shim_port
+
+
+_MODEL_COUNT_CACHE = {}   # port -> (monotonic_ts, count)
+
+
+def _engine_model_count(port, api_key=''):
+    """How many models the OpenAI server on `port` currently serves, or None
+    when it did not answer. A live engine process is not a loaded model: LM
+    Studio keeps llmster/llama-server up after a failed load ('unable to
+    allocate ROCm0 buffer', 'Model not found'), and the card then reads green
+    while /v1/models comes back empty and every chat request gets nothing.
+    (Dec 7: three cards failed their load this way after a reboot and all
+    looked 'running'.)
+
+    Cached per port for a few seconds: the status poller runs over every
+    running card, and a busy engine can take its time answering — the dashboard
+    must not pay a 2 s timeout per card every cycle just to learn something
+    that changes once per model load."""
+    hit = _MODEL_COUNT_CACHE.get(port)
+    if hit is not None and time.monotonic() - hit[0] < 4.0:
+        return hit[1]
+    count = None
+    try:
+        req = urllib.request.Request(f'http://127.0.0.1:{port}/v1/models')
+        if api_key:
+            req.add_header('Authorization', f'Bearer {api_key}')
+        with urllib.request.urlopen(req, timeout=2) as r:
+            data = json.loads(r.read().decode())
+        models = data.get('data')
+        count = len(models) if isinstance(models, list) else 0
+    except Exception:
+        count = None
+    _MODEL_COUNT_CACHE[port] = (time.monotonic(), count)
+    return count
 
 
 def _merge_shim(payload, st, timings=False):
@@ -5799,6 +6137,46 @@ def _docker_cpu_cores(container, max_age=5.0):
     return st['cpus'].get(container)
 
 
+_PROC_CPU_CACHE: dict = {}  # pattern -> {'ts': float, 'jiffies': int}
+
+
+def _proc_cpu_cores(pattern):
+    """CPU cores used by host processes matching pattern — for non-container
+    services (LM Studio, llama.cpp) whose draw docker stats can't see. Sums
+    utime+stime deltas of /proc/<pid>/stat between polls, converted to cores
+    (100 jiffies = 1 core-second). None until a delta exists."""
+    if not pattern:
+        return None
+    try:
+        rx = re.compile(pattern)
+    except re.error:
+        return None
+    me = os.getpid()
+    jiffies = 0
+    found = False
+    for pid, cmd in _proc_snapshot():
+        if pid == me or not rx.search(cmd):
+            continue
+        found = True
+        try:
+            with open(f'/proc/{pid}/stat') as f:
+                rest = f.read().rsplit(')', 1)[1].split()
+            jiffies += int(rest[11]) + int(rest[12])  # utime + stime
+        except (OSError, ValueError, IndexError):
+            continue
+    if not found:
+        _PROC_CPU_CACHE.pop(pattern, None)
+        return None
+    now = time.time()
+    st = _PROC_CPU_CACHE.get(pattern)
+    _PROC_CPU_CACHE[pattern] = {'ts': now, 'jiffies': jiffies}
+    if st and now > st['ts']:
+        d = jiffies - st['jiffies']
+        if d >= 0:
+            return max(0.05, d / 100.0 / (now - st['ts']))
+    return None
+
+
 def _load_power_state():
     if POWER_STATE_FILE.exists():
         try:
@@ -5846,13 +6224,16 @@ def get_service_power(service_key):
     gpu_watts = sum(p['watts'] for p in per_gpu)
     # CPU package power (RAPL): the package's whole-machine draw is
     # measured; the service's slice is estimated from its share of the
-    # CPU time actually being spent (containers via docker stats;
-    # non-container services get no slice). Session Wh and the energy
-    # totals now charge GPU + CPU slice together.
+    # CPU time actually being spent (containers via docker stats; host
+    # processes like LM Studio/llama.cpp via /proc jiffies deltas on their
+    # process_pattern; services with neither get no slice). Session Wh and
+    # the energy totals now charge GPU + CPU slice together.
     cpu_pkg, cpu_note = _read_cpu_package_watts()
     cpu_share = None
     if running and cpu_pkg is not None:
         cores_used = _docker_cpu_cores(service.get('container_name'))
+        if cores_used is None:
+            cores_used = _proc_cpu_cores(service.get('process_pattern'))
         busy = _cpu_busy_cores()
         if cores_used is not None and busy:
             cpu_share = round(cpu_pkg * min(1.0, cores_used / busy), 1)
@@ -6735,17 +7116,29 @@ def get_service_chat(service_key):
     if service_key not in SERVICES:
         return jsonify({'success': False, 'message': 'Service not found'}), 404
     service = SERVICES[service_key]
-    port = service.get('default_params', {}).get('port', 8000)
     # Metric-silent card with the shim on: chat through the SHIM port so this
     # chat's tokens show up on the Throughput card. Transparent proxy, so the
-    # chat behaves identically; engine port if no shim is listening.
-    shim_port = service.get('metrics_shim_port') or service.get('shim_port') or (int(port) + 1000)
-    if _shim_enabled_for(service) and _port_listening(shim_port):
-        port = shim_port
+    # chat behaves identically — but only while the shim is demonstrably
+    # serving this card (its /stats lists it, its listener is bound, and the
+    # engine port behind it answers). "Something is listening on port+1000"
+    # was not enough: a detached shim that outlived its pidfile kept 46987
+    # pointed at an engine that no longer existed, and the chat page got a
+    # connection with no answer in it. _service_api_port falls back to the
+    # engine port, where the failure at least says what is wrong.
+    port = _service_api_port(service_key, service)
     name = service.get('name', service_key)
     loader = service.get('loader', '')
+    # Tell the page whether the server it is about to talk to actually has a
+    # model in it, so a failed load shows up as a message instead of an empty
+    # transcript.
+    engine_port = int(service.get('default_params', {}).get('port')
+                      or service.get('port') or 8000)
+    served = _engine_model_count(engine_port, service.get('api_key', ''))
     return render_template('chat.html', port=port, name=name, loader=loader,
-                           api_key=service.get('api_key', ''))
+                           api_key=service.get('api_key', ''),
+                           engine_port=engine_port,
+                           models_served=served,
+                           log_file=service.get('log_file', ''))
 
 def _system_disks():
     """Every real block drive on the machine, mounted or not, with its mount
@@ -8522,15 +8915,7 @@ def get_comfyui_logs():
     lines = request.args.get('lines', 200, type=int)
     try:
         if os.path.exists(log_file):
-            if pc.IS_WINDOWS:  # no tail
-                return jsonify({'success': True, 'logs': pc.tail_lines(log_file, lines)})
-            result = subprocess.run(
-                ['tail', '-n', str(lines), log_file],
-                capture_output=True,
-                text=True,
-                timeout=5
-            )
-            return jsonify({'success': True, 'logs': result.stdout})
+            return jsonify({'success': True, 'logs': tail_file(log_file, lines)})
         else:
             return jsonify({'success': False, 'message': 'No log file yet — launch ComfyUI via the Start button on the ComfyUI card (or ~/Desktop/AI/comfyui-9070.sh / -9700.sh); output is captured there'})
     except Exception as e:
@@ -8664,7 +9049,12 @@ def media_status():
         prun, _ = _docker_container_state(spec['container'])
         paiton.append({'slug': slug, 'name': spec['name'], 'kind': spec['kind'],
                        'running': prun, 'port': spec['port'], 'note': spec['note'],
-                       'url': spec['url']})
+                       'url': spec['url'],
+                       # Experimental: we launch the container and arbitrate VRAM,
+                       # but these images ship no UI we host and return media in
+                       # the response, so nothing lands in the gallery. The flag
+                       # drives the UI badge; flip it here when that changes.
+                       'experimental': True})
     cport, _ = _find_comfyui_server()
     # Hardware chips for the three classic engines (the backend rows already
     # carry gpus/active from media_backends_status): same support matrix +
@@ -8680,6 +9070,7 @@ def media_status():
         'radiance': {
             'running': running, 'model': model, 'port': MEDIA_RADIANCE_PORT,
             'url': f"http://127.0.0.1:{MEDIA_RADIANCE_PORT}/",
+            'experimental': True,  # see the paiton note above
             'gpu': _gpu_info('radiance', installer.detect_radiance()),
             'models': [
                 {'name': n, 'kind': c['kind'], 'size': c['size'], 'tp': c['tp'],
@@ -8792,9 +9183,7 @@ def media_logs():
         log_file = Path.home() / 'logs' / f'{engine}.log'
         lines = request.args.get('lines', 300, type=int)
         try:
-            r = subprocess.run(['tail', '-n', str(lines), str(log_file)],
-                               capture_output=True, text=True, timeout=10)
-            return jsonify({'success': True, 'logs': r.stdout})
+            return jsonify({'success': True, 'logs': tail_file(str(log_file), lines)})
         except Exception as e:
             return jsonify({'success': False, 'message': str(e), 'logs': ''})
     else:
@@ -8882,7 +9271,11 @@ def _media_backend_cmd(slug, d, port, model=None):
     if slug == 'musicgpt':
         # MusicGPT's inference engine only has a CUDA backend — --gpu is
         # NVIDIA-only; AMD/Intel runs stay on CPU (ORT-cuda would fail).
-        args = [str(d / 'musicgpt'), '-p', str(port)]
+        # MusicGPT has NO -p: its positional is the PROMPT, so '-p 8642' died
+        # with "unexpected argument '-p' found" (burned, user launch test).
+        # The web UI flags are --ui-port and --ui-no-open (without the latter
+        # it tries to spawn a browser inside the manager's session).
+        args = [str(d / 'musicgpt'), '--ui-port', str(port), '--ui-no-open']
         if _gpu_is_nvidia():
             args.append('--gpu')
         return (args, str(d), {})
@@ -8900,16 +9293,28 @@ def _media_backend_cmd(slug, d, port, model=None):
         args = [str(appimg)]
         if appimg.suffix == '.AppImage' and not Path('/dev/fuse').exists():
             args.append('--appimage-extract-and-run')
-        # Fugue's generation helper (CUDA/Vulkan tarball) sits next to the
-        # AppImage when the installer fetched one; the app finds it via env.
-        helpers = sorted(d.glob('fugue-helper*')) or sorted(
-            p for p in d.rglob('fugue-helper*') if p.is_file() and p.stat().st_mode & 0o111)
-        if not helpers:
-            # upstream's own installer unpacks the helper to this standard dir
-            std = Path.home() / '.local' / 'share' / 'fugue' / 'helper'
-            if std.is_dir():
-                helpers = sorted(p for p in std.glob('fugue-helper*')
-                                 if p.is_file() and p.stat().st_mode & 0o111)
+        # Fugue's generation helper (CUDA/Vulkan tarball) must be an EXECUTABLE
+        # FILE. The old glob('fugue-helper*') matched the extracted tarball
+        # DIRECTORY, so Fugue execve()'d a directory — EACCES — and reported
+        # "The Fugue helper could not be started: execve: Permission denied.
+        # Install fugue (it has fugue-helper-vulkan)" (burned, user launch test).
+        # Upstream unpacks it to ~/.local/share/fugue/helper; our installer also
+        # leaves an extracted fugue-helper-<backend>-<arch>/ dir beside the
+        # AppImage, with the binary inside it. Both are searched; the last
+        # match wins, so the XDG location (upstream's own) takes priority.
+        helpers = []
+        for dd in (d, Path.home() / '.local' / 'share' / 'fugue' / 'helper'):
+            if not dd.is_dir():
+                continue
+            for p in sorted(dd.iterdir()):
+                if not p.name.startswith('fugue-helper'):
+                    continue
+                if p.is_dir():
+                    inner = p / p.name  # .../fugue-helper-vulkan-x86_64-linux/fugue-helper-vulkan
+                    if inner.is_file() and inner.stat().st_mode & 0o111:
+                        helpers.append(inner)
+                elif p.is_file() and p.stat().st_mode & 0o111:
+                    helpers.append(p)
         if helpers:
             env['FUGUE_HELPER'] = str(helpers[-1])
         return (args, str(d), env)
@@ -8936,7 +9341,9 @@ def _media_backend_cmd(slug, d, port, model=None):
         return (args + ['--model', model or '', '--port', str(port)],
                 str(d), {})
     if slug == 'llamafile':
-        return ([str(d / 'llamafile'), '-m', model or '', '-p', str(port),
+        # llama.cpp spells -p as the PROMPT, not the port: '-p 8090' died with
+        # "invalid argument: -p" (burned, user launch test). Port is --port.
+        return ([str(d / 'llamafile'), '-m', model or '', '--port', str(port),
                  '-ngl', '999', '--host', '127.0.0.1'], str(d), {})
     if slug == 'basalt':
         pack = model
@@ -9089,9 +9496,7 @@ def media_backend_logs():
     lines = request.args.get('lines', 300, type=int)
     try:
         if log_file.exists():
-            r = subprocess.run(['tail', '-n', str(lines), str(log_file)],
-                               capture_output=True, text=True, timeout=10)
-            return jsonify({'success': True, 'logs': r.stdout})
+            return jsonify({'success': True, 'logs': tail_file(str(log_file), lines)})
         return jsonify({'success': True, 'logs': ''})
     except Exception as e:
         return jsonify({'success': False, 'message': str(e), 'logs': ''})

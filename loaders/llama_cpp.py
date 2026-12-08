@@ -4,7 +4,7 @@ import shutil
 import subprocess
 import re
 from platform_compat import IS_WINDOWS, ps1_start, ps1_stop
-from .base import (Loader, _run, expand, load_platform_config, logs_dir, pid_file,
+from .base import (Loader, _run, expand, load_platform_config, pid_file,
                    scan_gguf_dirs, write_scripts, which)
 
 
@@ -129,7 +129,7 @@ class LlamaCppLoader(Loader):
         if native_win and ctx > native_win:
             rope_flags = f' --rope-scaling yarn --yarn-orig-ctx {native_win}'
         kv_flags = '' if kv == 'f16' else f'    --cache-type-k {kv} \\\n    --cache-type-v {kv} \\\n'
-        log_file = os.path.join(logs_dir(), f'llamacpp_{key}.log')
+        log_file = os.path.expanduser(f'~/logs/llamacpp_{key}.log')
         os.makedirs(os.path.dirname(log_file), exist_ok=True)
         # model may be a path or a bare name (resolve against gguf_dirs)
         model_path = model if os.path.isabs(model) or os.path.exists(model) else self._resolve(model)

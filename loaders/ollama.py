@@ -4,7 +4,7 @@ import re
 import shutil
 import urllib.request
 from platform_compat import IS_WINDOWS, ps1_start, ps1_stop, ps_quote
-from .base import Loader, _run, expand, logs_dir, pid_file, write_scripts, which
+from .base import Loader, _run, expand, pid_file, write_scripts, which
 
 
 class OllamaLoader(Loader):
@@ -102,7 +102,7 @@ class OllamaLoader(Loader):
 
     def build_service(self, key, model, params):
         port = self.fixed_port
-        log_file = os.path.join(logs_dir(), 'ollama.log')
+        log_file = os.path.expanduser('~/logs/ollama.log')
         os.makedirs(os.path.dirname(log_file), exist_ok=True)
         home = expand('~')
         # Flags/Options arms: ollama is tuned through server env vars (per-model

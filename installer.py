@@ -3793,6 +3793,11 @@ MEDIA_BACKENDS = {
         'name': 'Llamafile', 'kind': 'llm', 'llm': True,
         'url': 'https://github.com/mozilla-ai/llamafile',
         'dir': '~/llamafile', 'port': 8090, 'ui': True,
+        # The universal llamafile is an APE binary: without a binfmt APE handler
+        # the kernel hands its MZ header to Wine (the user saw a Wine/.NET install
+        # prompt, then nothing). Native-asset download is the real fix; labeled
+        # Experimental until then.
+        'experimental': True,
         'note': 'Single-file llama.cpp bundle (all GPU backends included). '
                 'Web UI on :8090.',
     },
@@ -4716,6 +4721,7 @@ def media_backends_status():
             'gpus': spec.get('gpus', {}),
             'active': media_backend_active(slug, det['installed']),
             'llm': bool(spec.get('llm', False)),
+            'experimental': bool(spec.get('experimental', False)),
             'running': _media_backend_running(slug),
             'startable': slug != 'diffrhythm',
             # Model download/adopt lives on the backend's installer card;
@@ -5337,8 +5343,8 @@ def tail_job_log(job_id, lines=200):
         return None, None
     lf = Path(job['log_file'])
     if lf.exists():
-        _, txt = _run(['tail', '-n', str(lines), str(lf)], timeout=5)
-        return txt, job
+        from loaders.base import tail_file  # local import: keep loaders out of installer's module-level imports
+        return tail_file(lf, lines), job
     return '', job
 
 

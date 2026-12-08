@@ -387,7 +387,7 @@ class RadianceLoader(Loader):
         gpus = params.get('gpus') or [0]
         container = key
         models_dir = os.path.expanduser('~/radiance/models')
-        log_file = f'/home/{os.getlogin()}/logs/radiance_{key}.log'
+        log_file = os.path.expanduser(f'~/logs/radiance_{key}.log')
         os.makedirs(os.path.dirname(log_file), exist_ok=True)
 
         # Per-service API key: written once at generation time (the start script

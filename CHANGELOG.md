@@ -2,6 +2,37 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+## [2026-12-07]
+
+### Fixed — three media backends that never started, and Open UI's wrong target
+- **MusicGPT could not start.** The manager passed `-p <port>`, which MusicGPT reads as its prompt positional
+  ('unexpected argument -p found'). It now starts the web UI with `--ui-port` and `--ui-no-open`.
+- **Llamafile could not start** for the same reason: llama.cpp spells `-p` as the prompt, so the port flag is
+  `--port`. Llamafile is also labeled **Experimental** now — the universal llamafile is an APE binary, and
+  without a binfmt APE handler the kernel hands its MZ header to Wine (a Wine/.NET prompt appeared, then
+  nothing ran).
+- **Fugue's generation helper could not be exec'd.** `FUGUE_HELPER` pointed at the extracted tarball
+  *directory*, so Fugue reported 'execve: Permission denied. Install fugue (it has fugue-helper-vulkan)' even
+  though the helper was installed. The helper is now resolved to an executable file (upstream's
+  `~/.local/share/fugue/helper` first, then the extracted directory beside the AppImage), and that stray
+  directory no longer sits in the app folder where it can be mistaken for the binary.
+- **Open UI on the media card opened the project's website instead of the running app** for installed
+  backends (KoboldCpp opened GitHub, LocalAI opened localai.io) — the installer's `url` is the homepage. It
+  now opens the local UI port, exactly like the sidebar's button; the homepage remains only for backends with
+  no web UI.
+
+
+### Added — honest labeling for the media engines
+- **Radiance and Paiton media engines carry an 'Experimental' label.** The Media Generation card shows an
+  amber pill beside the engine picker plus a visible note under the description: Start/Stop/logs and VRAM
+  arbitration work, but neither image ships a UI the manager hosts and their media comes back in the API
+  response, so the gallery stays empty and generating means bring-your-own client. The dropdown entries carry
+  the same text as a tooltip and their sidebar rows are tagged 'Experimental'. The flag is served by
+  `/api/media/status` (`radiance.experimental`, `paiton[].experimental`), so it retires per engine from the
+  backend. ComfyUI and the installed media backends keep their existing labels — they ship their own
+  interfaces and are proven on this host. Localized in all nine languages
+  (`cu.experimentalBadge` / `cu.experimentalNote`).
+
 ## [2026-12-06]
 
 ### Added — the manager's own log in the UI

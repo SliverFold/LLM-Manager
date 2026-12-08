@@ -65,6 +65,15 @@
     }
     footer button:disabled { opacity: 0.5; cursor: not-allowed; }
     .typing { color: var(--muted); font-size: 13px; align-self: flex-start; padding: 4px 0; }
+    /* Engine up but nothing loaded in it: say so in words. Going silent is
+       how the failed-load case reads as "the chat is broken". */
+    .banner {
+      margin: 0 0 12px; padding: 10px 12px; border-radius: 8px;
+      border: 1px solid #b8860b; background: rgba(184, 134, 11, 0.12);
+      color: var(--fg); font-size: 13px; line-height: 1.5;
+    }
+    .banner code { font-size: 12px; }
+    .msg.thinking div:last-child { color: var(--muted); font-style: italic; }
   </style>
 </head>
 <body>
@@ -73,6 +82,24 @@
     <span class="model" id="model-name">loading model…</span>
     <span class="status" id="status"></span>
   </header>
+  <!-- Rendered by the manager: the server on this port answered /v1/models
+       with an empty list, so the model never made it into VRAM. The process is
+       up, the port is up, and every request still gets nothing back — which is
+       why a failed load looks like a broken chat. (Dec 7: three cards failed
+       their loads after a reboot on VRAM/flash-attention errors and every card
+       in the dashboard still read "running".) -->
+  <div class="banner" id="banner" style="display:none">
+    {% if models_served == 0 %}
+      <b>No model is loaded on port {{ engine_port }}.</b>
+      The server answers, but its model list is empty, so a message here can
+      never get an answer back. This is a failed (or still running) model load,
+      not a chat problem: Stop the card, then Start it, and watch
+      <code>{{ log_file or '~/logs/<loader>.log' }}</code>. The two usual
+      reasons are the GPU still holding VRAM for another card, and a backend
+      option the model refuses (KV-cache quantization without flash attention,
+      context larger than the card can take).
+    {% endif %}
+  </div>
   <main id="chat">
     <div class="msg bot">
       <div class="who">model</div>
@@ -85,9 +112,19 @@
   </footer>
   <script>
     const PORT = {{ port }};
-    // Connect directly to the service's own server. (The LM Studio metrics
-    // proxy on port 11436 is only for throughput stats, not for chat — the
-    // real model server is on the service's own port, e.g. 45987.)
+    // The service's OpenAI endpoint. The manager hands this page either the
+    // engine port itself or, when the metrics shim is verifiably serving the
+    // card, the shim's listener in front of it — same API either way, the shim
+    // only counts tokens passing through so the Throughput card lights up. It
+    // used to be chosen by "is anything listening on port+1000", which handed
+    // the page a leftover shim whose upstream was gone: requests went out and
+    // nothing ever came back. (And the old comment here claimed chat never went
+    // through the proxy at all, which is not what the code did.)
+    const ENGINE_PORT = {{ engine_port }};
+    // Models loaded in the engine when this page was rendered: a number (0 is
+    // the important one) or null when the manager could not ask.
+    const SERVED = {{ 'null' if models_served is none else models_served }};
+    const LOG = "{{ log_file | default('') }}";
     const BASE = `http://127.0.0.1:${PORT}/v1`;
     // Some servers (Strata) require a bearer key; empty for keyless ones.
     const API_KEY = "{{ api_key | default('') }}";
@@ -98,6 +135,7 @@
     const modelEl = document.getElementById('model-name');
     const statusEl = document.getElementById('status');
     const greetingEl = document.getElementById('greeting');
+    const bannerEl = document.getElementById('banner');
     let modelName = 'default';
     let history = [];  // {role, content}
     let busy = false;
@@ -117,6 +155,24 @@
       return body;
     }
 
+    // An empty model list is a real, explainable state, so it gets words
+    // instead of a silently dead input box.
+    function showBanner() {
+      if (!bannerEl) return;
+      if (!bannerEl.innerHTML.trim()) {
+        bannerEl.innerHTML =
+          '<b>No model is loaded on port ' + ENGINE_PORT + '.</b> The server ' +
+          'answers, but it has no model in it, so a message here can never get ' +
+          'an answer back. Stop the card and Start it again, then read the load ' +
+          'log' + (LOG ? ' (<code>' + LOG + '</code>)' : '') +
+          ' — usually the GPU still holds VRAM for another card, or the backend ' +
+          'rejected an option (KV-cache quantization without flash attention, ' +
+          'context larger than the card can take).';
+      }
+      bannerEl.style.display = 'block';
+    }
+    if (SERVED === 0) showBanner();
+
     // Discover the served model name from the model's own API.
     async function discoverModel() {
       try {
@@ -130,13 +186,19 @@
           input.disabled = false;
           sendBtn.disabled = false;
         } else {
-          modelEl.textContent = '(no models listed — using "default")';
+          // Reachable server, empty model list: the load failed or is still
+          // copying weights. Sending here would only ever produce nothing.
+          modelEl.textContent = '(no models loaded)';
+          greetingEl.textContent = 'The server is up but has no model loaded, so it cannot answer yet — see the notice above.';
+          showBanner();
           input.disabled = false;
           sendBtn.disabled = false;
         }
       } catch (e) {
         modelEl.textContent = '(API unreachable)';
-        greetingEl.textContent = 'Could not reach the model API. Is the service running?';
+        greetingEl.textContent = PORT !== ENGINE_PORT
+          ? `Could not reach the API through the metrics proxy on ${PORT} (the engine is on ${ENGINE_PORT}). Start the service, or turn its metrics shim off.`
+          : 'Could not reach the model API. Is the service running?';
         statusEl.textContent = 'offline';
       }
     }
@@ -177,6 +239,7 @@
         const decoder = new TextDecoder();
         let buffer = '';
         let full = '';
+        let thought = '';
         while (true) {
           const { value, done } = await reader.read();
           if (done) break;
@@ -197,12 +260,33 @@
                 botBody.textContent = full;
                 chat.scrollTop = chat.scrollHeight;
               }
+              // Thinking models stream their reasoning in a separate field —
+              // reasoning_content (llama.cpp / LM Studio) or reasoning
+              // (vLLM-style servers). This page ignored both, so a model that
+              // thought out loud and never got to an answer left a completely
+              // empty assistant bubble, which reads exactly like "it doesn't
+              // respond". (The Strata engine logs this case by name: "the reply
+              // reached max tokens while still thinking, so it has no answer".)
+              const think = delta.reasoning_content || delta.reasoning || '';
+              if (think) {
+                thought += think;
+                typing.textContent = 'thinking…';
+              }
             } catch (e) {
               // ignore malformed chunk
             }
           }
         }
-        history.push({ role: 'assistant', content: full });
+        if (!full) {
+          // An empty 200 is still "no response" to the person looking at the
+          // screen, so it gets an explanation instead of a blank bubble.
+          botBody.parentElement.classList.add(thought ? 'thinking' : 'error');
+          botBody.textContent = thought
+            ? `(it wrote ${thought.length} characters of reasoning and then ran out of tokens — no answer. Raise the output/token limit or turn thinking off.)`
+            : `(the server accepted the request and returned no text — nothing is loaded on port ${ENGINE_PORT}, or the request was rejected. Check the load log${LOG ? ' (' + LOG + ')' : ''}.)`;
+        } else {
+          history.push({ role: 'assistant', content: full });
+        }
       } catch (e) {
         botBody.parentElement.classList.add('error');
         botBody.textContent = 'Error: ' + e.message;

@@ -184,6 +184,7 @@ class Shim:
     def __init__(self, config):
         self.stats = {}
         self.servers = []
+        self.failed = []      # (key, public_port) listeners that never bound
         for entry in config:
             st = ShimStats(entry['key'], int(entry['public_port']),
                            int(entry.get('upstream_port') or 0))
@@ -204,9 +205,19 @@ class Shim:
                 else:
                     # One bad listener (port taken by another card's shim, a
                     # stale engine) must not sink the whole shim — the admin
-                    # port and every other service keep measuring.
-                    print(f'shim: listener {st.public_port} failed after retries',
-                          flush=True)
+                    # port and every other service keep measuring. But it must
+                    # not keep being *reported* as serving that card either:
+                    # /stats is how the manager decides the shim is up to date
+                    # (set(alive) == want in _ensure_shim), so a listener that
+                    # never bound still counted as healthy and the manager
+                    # never tried again. Drop it from the payload so the
+                    # mismatch triggers a real restart. (Dec 7: chat was
+                    # pointed at 46987 by a shim that had outlived its own
+                    # pidfile, and nothing could reap it.)
+                    print(f'shim: listener {st.public_port} failed after retries '
+                          f'({st.key})', flush=True)
+                    self.failed.append((st.key, st.public_port))
+                    self.stats.pop(st.key, None)
 
     def _serve(self, stats, upstream_host):
         shim = self
@@ -467,16 +478,44 @@ def main():
         cfg = json.load(f)
     shim = Shim(cfg)
     Admin.shim = shim
+    if not shim.servers:
+        # Every public port failed to bind: something else (almost always an
+        # older shim, since shim.pid pointed at a process that was already
+        # dead and _ensure_shim therefore never killed the real holder) owns
+        # them. A process that serves nothing but writes its own pid into
+        # shim.pid is worse than no process: the manager then kills *this* one
+        # and the actual holder keeps steering chat clients at a dead upstream
+        # (Dec 7: ~/logs/metrics_shim.log shows two 'Address already in use'
+        # death spirals while the chat page stayed silent).
+        print('shim: no listener bound (ports already held), exiting', flush=True)
+        sys.exit(1)
+
+    admin_up = threading.Event()
 
     def _admin_serve():
         for _ in range(20):  # old shim may still hold the admin port briefly
             try:
-                ThreadingHTTPServer(('127.0.0.1', args.admin), Admin).serve_forever()
-                return
+                srv = ThreadingHTTPServer(('127.0.0.1', args.admin), Admin)
             except OSError:
                 time.sleep(0.3)
+                continue
+            admin_up.set()
+            srv.serve_forever()
+            return
+        print(f'shim: admin port {args.admin} never bound', flush=True)
 
     threading.Thread(target=_admin_serve, daemon=True).start()
+    # /stats on the admin port is how the manager decides this shim is alive
+    # (_shim_stats). A shim that answers nothing there still holds the public
+    # ports and keeps chat clients pointed at it, while being invisible to
+    # every restart/reap path — that is exactly the half-dead state that made
+    # chat go silent. Refuse to exist instead, and give the ports back.
+    if not admin_up.wait(7.0):
+        print(f'shim: giving up public ports {shim.failed or [s.server_address[1] for s in shim.servers]}',
+              flush=True)
+        for s in shim.servers:
+            s.shutdown()
+        sys.exit(1)
     with open(args.pidfile, 'w') as f:
         f.write(str(os.getpid()))
 

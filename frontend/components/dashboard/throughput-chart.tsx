@@ -48,6 +48,7 @@ interface CurrentMetrics {
   cacheHit?: number;
   cacheAvg?: number;
   cacheReported?: boolean;
+  cacheAssumption?: number;
   running?: number;
   waiting?: number;
 }
@@ -187,6 +188,7 @@ export function ThroughputChart({ serviceKey, isRunning, collapsedMinH = 0, poll
               cacheHit: data.cache_hit_pct ?? undefined,
               cacheAvg: data.cache_hit_avg_pct ?? undefined,
               cacheReported: data.cache_reported ?? undefined,
+              cacheAssumption: data.cache_assumption_pct ?? undefined,
               running: data.requests_running,
               waiting: data.requests_waiting,
             });
@@ -456,7 +458,7 @@ export function ThroughputChart({ serviceKey, isRunning, collapsedMinH = 0, poll
                 {current.cacheHit !== undefined
                   ? `${current.cacheHit.toFixed(1)}%`
                   : current.cacheReported === false
-                    ? t('tc.cacheNotReported')
+                    ? <>{t('tc.cacheNotReported')}{current.cacheAssumption ? <span className="text-muted-foreground"> (assuming {current.cacheAssumption}%)</span> : null}</>
                     : '—'}
               </span>
               {current.cacheAvg !== undefined && current.cacheAvg !== null ? (
