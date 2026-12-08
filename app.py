@@ -10244,6 +10244,7 @@ def hermes_profiles_remove():
         return jsonify({'success': False, 'message': 'invalid profile name'}), 400
     home = Path.home() / '.hermes' / 'profiles' / name
     if not home.is_dir():
+        _HPROF_CACHE['data'] = None  # list was stale (profile already gone)
         return jsonify({'success': False, 'message': 'profile not found'}), 404
     env = _hermes_env()
     env['HERMES_HOME'] = str(Path.home() / '.hermes')  # pin: profiles live under the root home
@@ -10251,7 +10252,9 @@ def hermes_profiles_remove():
         subprocess.run(['hermes', 'profile', 'delete', name, '-y'],
                        capture_output=True, text=True, timeout=60, env=env)
     except Exception as e:
+        _HPROF_CACHE['data'] = None  # state may have changed mid-delete
         return jsonify({'success': False, 'message': f'delete failed: {e}'}), 500
+    _HPROF_CACHE['data'] = None  # force the UI's re-scan to see this deletion
     if home.is_dir():
         return jsonify({'success': False, 'message': f'profile {name} still on disk after delete'}), 500
     return jsonify({'success': True, 'message': f'Profile {name} removed'})
