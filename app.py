@@ -4063,6 +4063,188 @@ def restart_manager():
         return jsonify({'success': False, 'message': f'Failed to restart manager: {e}'}), 500
 
 
+# --- Whole-stack backup / restore ---
+# The stack's mutable state is: config JSON files (not the backups dir itself,
+# not the media-thumbs cache) + the loader-generated per-service scripts + the
+# pinned VERSION file. Models, backends and venvs are deliberately NOT in a
+# snapshot — they are re-installable from the installer cards, and including
+# them would make backups gigabytes. A snapshot is the restore point for
+# config-level accidents (bad services.json edit, wiped config, moving the
+# Manager's settings to a machine that already has the backends installed).
+import tarfile
+import tempfile
+import io
+
+BACKUP_DIR = Path(__file__).resolve().parent / 'config' / 'backups'
+BACKUP_KEEP_AUTO = 14           # rolling auto snapshots kept on disk
+BACKUP_MAX_AGE_S = 24 * 3600    # a snapshot fresher than this counts as "recent"
+
+def _backup_targets():
+    """Every file a stack snapshot covers, as absolute paths."""
+    root = Path(__file__).resolve().parent
+    files = [p for p in sorted((root / 'config').glob('*.json'))
+             if p.name != 'shim_test_config.json']
+    gen = root / 'scripts' / 'generated'
+    if gen.is_dir():
+        files += [p for p in sorted(gen.iterdir()) if p.is_file()]
+    ver = root / 'VERSION'
+    if ver.exists():
+        files.append(ver)
+    return files
+
+def _backup_manifest(tag, names):
+    host = os.uname().nodename if hasattr(os, 'uname') else ''
+    return json.dumps({'created': datetime.now().isoformat(timespec='seconds'),
+                       'tag': tag, 'host': host,
+                       'version': _manager_version(), 'files': names},
+                      indent=1).encode()
+
+def make_stack_backup(tag='manual'):
+    """Tar+gzip the stack's state into config/backups/. Returns the archive path."""
+    root = Path(__file__).resolve().parent
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now().strftime('%Y%m%dT%H%M%S')
+    out = BACKUP_DIR / f'stack-{ts}-{tag}.tar.gz'
+    names = [str(p.relative_to(root)) for p in _backup_targets()]
+    with tarfile.open(out, 'w:gz') as tf:
+        for p in _backup_targets():
+            # Read bytes into memory first: the totals/power pollers rewrite
+            # these files every few seconds, and a file that changes size
+            # mid-add aborts the whole tar. Bytes also guarantee a consistent
+            # snapshot of each file.
+            arc = str(p.relative_to(root))
+            data = p.read_bytes()
+            info = tarfile.TarInfo(arc)
+            info.size = len(data)
+            info.mtime = int(p.stat().st_mtime)
+            tf.addfile(info, io.BytesIO(data))
+        mdata = _backup_manifest(tag, names)
+        info = tarfile.TarInfo('manifest.json')
+        info.size = len(mdata)
+        tf.addfile(info, io.BytesIO(mdata))
+        return out
+
+def _prune_stack_backups():
+    """Keep only the newest BACKUP_KEEP_AUTO auto snapshots (manual ones are
+    the user's artifacts and never auto-pruned)."""
+    autos = sorted(BACKUP_DIR.glob('stack-*-auto.tar.gz'))
+    for old in autos[:-BACKUP_KEEP_AUTO]:
+        try:
+            old.unlink()
+        except OSError:
+            pass
+
+def _maybe_auto_backup():
+    """Rolling safety net: one snapshot per day on rotation (keep 14)."""
+    try:
+        if BACKUP_DIR.is_dir():
+            fresh = [p for p in BACKUP_DIR.glob('stack-*.tar.gz')
+                     if time.time() - p.stat().st_mtime < BACKUP_MAX_AGE_S]
+            if fresh:
+                return
+        make_stack_backup('auto')
+        _prune_stack_backups()
+    except Exception as e:
+        # Never fatal, but never invisible either — lands in the manager journal.
+        print(f"stack auto-backup failed: {e}", flush=True)
+
+@app.route('/api/backup')
+def download_stack_backup():
+    """Fresh whole-stack snapshot, served as a file download."""
+    try:
+        out = make_stack_backup('manual')
+        return send_file(out, as_attachment=True, download_name=out.name)
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
+
+@app.route('/api/backups')
+def list_stack_backups():
+    items = []
+    if BACKUP_DIR.is_dir():
+        for p in sorted(BACKUP_DIR.glob('stack-*.tar.gz'), reverse=True):
+            st = p.stat()
+            items.append({'name': p.name, 'size': st.st_size,
+                          'created': int(st.st_mtime)})
+    return jsonify({'success': True, 'backups': items})
+
+# Restore only ever accepts paths a snapshot itself produces; anything else in
+# an archive (symlinks, ../ tricks, absolute paths) rejects the whole restore.
+def _check_backup_members(tf):
+    for m in tf.getmembers():
+        if m.isdir() or m.issym() or m.islnk():
+            continue
+        n = m.name
+        if n in ('manifest.json', 'VERSION') or n.startswith('config/'):
+            if '..' not in n.split('/'):
+                continue
+        if n.startswith('scripts/generated/') and '..' not in n.split('/'):
+            continue
+        return False, n
+    return True, ''
+
+@app.route('/api/backup/restore', methods=['POST'])
+def restore_stack_backup():
+    """Restore config + generated scripts from a stack archive — either an
+    uploaded file (multipart 'file') or a saved snapshot ({'name': ...}).
+
+    The current state is snapshotted first (tag 'pre-restore') so a bad
+    restore is itself undoable. services.json in the archive must parse before
+    anything is touched. The backend restarts right after responding so the
+    restored services.json takes effect (it is read only at import).
+    """
+    root = Path(__file__).resolve().parent
+    tmp = None
+    try:
+        f = request.files.get('file')
+        if f:
+            fd, tmp = tempfile.mkstemp(suffix='.tar.gz')
+            os.close(fd)
+            f.save(tmp)
+            src = Path(tmp)
+        else:
+            name = (request.get_json(silent=True) or {}).get('name', '')
+            src = (BACKUP_DIR / name).resolve()
+            if not name.startswith('stack-') or src.parent != BACKUP_DIR.resolve() or not src.is_file():
+                return jsonify({'success': False, 'message': 'No such snapshot.'}), 404
+        with tarfile.open(src, 'r:gz') as tf:
+            ok, bad = _check_backup_members(tf)
+            if not ok:
+                return jsonify({'success': False,
+                                'message': f'Archive contains unexpected path: {bad}'}), 400
+            try:
+                with tf.extractfile('config/services.json') as fh:
+                    json.load(fh)
+            except KeyError:
+                return jsonify({'success': False,
+                                'message': 'Archive has no config/services.json.'}), 400
+            except ValueError:
+                return jsonify({'success': False,
+                                'message': 'Archive services.json is not valid JSON.'}), 400
+            guard = make_stack_backup('pre-restore')
+            # filter='data' blocks traversal/absolute-path members as a second
+            # net on top of _check_backup_members. The manifest is metadata,
+            # not stack state — extract the rest, keep the repo root clean.
+            members = [m for m in tf.getmembers() if m.name != 'manifest.json']
+            tf.extractall(str(root), members=members, filter='data')
+        def _restart_after_restore():
+            time.sleep(1.0)
+            subprocess.Popen(['systemctl', '--user', 'restart', 'vllm-manager-backend'],
+                             start_new_session=True,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        threading.Thread(target=_restart_after_restore, daemon=True,
+                         name='restore-restart').start()
+        return jsonify({'success': True, 'guard': guard.name,
+                        'message': 'Stack restored. Manager backend restarting to apply it.'})
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
+    finally:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
 # --- LLM Manager self-updater (GitHub) ---
 REPO_DIR = Path(__file__).resolve().parent
 VERSION_FILE = REPO_DIR / 'VERSION'
@@ -6660,6 +6842,8 @@ def reset_totals():
             except OSError:
                 pass
         for old in sorted(bdir.glob('*-*'))[:-20]:   # keep the newest 20
+            if old.name.startswith('stack-'):       # stack archives: own retention
+                continue
             old.unlink(missing_ok=True)
     except Exception:
         pass
@@ -7050,6 +7234,11 @@ def _ledger_snapshot(force=False):
             if Path(src).exists():
                 shutil.copy2(src, bdir / f'{Path(src).stem}-{stamp}{Path(src).suffix}')
         for old in sorted(bdir.glob('*-*'))[:-20]:
+            # Never touch whole-stack archives — they have their own retention
+            # (_prune_stack_backups) and would otherwise fall off the end of
+            # this 20-file budget within a day or two of snapshots.
+            if old.name.startswith('stack-'):
+                continue
             old.unlink(missing_ok=True)
     except Exception as e:
         print(f'ledger snapshot failed: {e}', flush=True)
@@ -11024,6 +11213,11 @@ if __name__ == '__main__':
     # the web UI must not wait on it.
     threading.Thread(target=_ensure_shim, daemon=True,
                      name='shim-boot').start()
+
+    # Rolling stack snapshot: one per day on rotation (config/backups/).
+    # Background thread — boot must not wait on disk I/O.
+    threading.Thread(target=_maybe_auto_backup, daemon=True,
+                     name='stack-backup').start()
 
     # Production WSGI server. Flask's built-in dev server is single-ish and
     # drops connections under the dashboard's concurrent polling — the known
