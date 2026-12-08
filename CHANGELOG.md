@@ -4,6 +4,34 @@ Notable changes to LLM-Manager. Newest first.
 
 ## [2026-12-08]
 
+### Added — Security: local-first bind + LAN token
+- **Both services now bind to 127.0.0.1 by default** (`:9000` API, `:3000`
+  dashboard) — the code default AND the systemd unit templates. Nothing on
+  the network can reach a stock Manager at all.
+- **`MANAGER_TOKEN`** (via `config/security.env`, auto-loaded by both units;
+  `.example` in repo, real file gitignored): when set, every request that
+  comes through the dashboard proxy must carry the token — the Next.js
+  middleware stamps all proxied `/api` calls with `X-Manager-Proxy: 1`, so
+  LAN visitors can no longer ride the proxy in without it. One browser visit
+  to `http://<host>:3000/?token=<token>` seeds it into localStorage and it is
+  sent on every request from then on. Loopback CLI/scripts/self-calls need no
+  token. Token comparison is constant-time.
+- **Drive-by request protection**: mutating `/api` calls from a browser must
+  carry an Origin matching the dashboard (same host, port 3000). CORS is no
+  longer `*` — restricted to the dashboard origins. A malicious web page can
+  no longer POST start/stop/restore at a localhost Manager.
+- **32 MB request body cap** (`MAX_CONTENT_LENGTH`) with a clean 413 —
+  restores and any other upload can't be used to exhaust memory/disk.
+- Removed the dead `/api/[...path]` route handler: the `next.config` rewrite
+  shadows it, and its JSON-only proxy would silently corrupt binary downloads
+  (backup tar.gz) and multipart uploads if it ever became live.
+- README gains a Security section (LAN enable steps + honest note that model
+  servers still listen openly on their own ports by design).
+- Verified by attack battery: LAN without token 403 (direct AND via proxy),
+  wrong token 403, header/query token 200, evil-Origin POST 403 (direct and
+  proxied), 33 MB upload 413, CORS absent for foreign origins; browser E2E:
+  token seeded + stripped + survives reload; fresh local user unaffected.
+
 ### Added — Whole-stack backup / restore
 - The Manager now snapshots its own settings (every `config/*.json` state file,
   the loader-generated service scripts, and the pinned VERSION) into

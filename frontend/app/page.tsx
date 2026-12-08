@@ -1,5 +1,7 @@
 'use client';
 
+import '@/lib/token-catcher';
+
 import { useServices, useGPU, useSystemInfo } from '@/hooks/use-dashboard-data';
 import { SystemSidebar } from '@/components/dashboard/system-sidebar';
 import { ServiceDetail } from '@/components/dashboard/service-detail';

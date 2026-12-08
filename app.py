@@ -29,10 +29,72 @@ from loaders.hardware import host_profile
 
 app = Flask(__name__, static_folder='static', template_folder='templates')
 
+# ── Security gates ──────────────────────────────────────────────────────────
+# Local-first. The dashboard browser talks to us ONLY through the Next.js
+# (:3000) proxy, which stamps every request with X-Manager-Proxy: 1. So:
+#   * MANAGER_TOKEN unset  -> loopback only (proxy, CLI, self-calls). Any
+#     non-local caller is refused, even if HOST was opened by mistake.
+#   * MANAGER_TOKEN set    -> proxied traffic must carry the token
+#     (X-Manager-Token header or ?token=...); the browser gets it once via
+#     http://<host>:3000/?token=<token>. Direct loopback CLI keeps working
+#     without it. Bind stays a second wall: HOST defaults to 127.0.0.1.
+# Mutating requests from a browser must carry an Origin matching the
+# dashboard (CORS alone does NOT stop drive-by POSTs to localhost).
+MANAGER_TOKEN = os.environ.get('MANAGER_TOKEN', '').strip()
+app.config['MAX_CONTENT_LENGTH'] = 32 * 1024 * 1024  # no giant-upload DoS
+
+def _origin_ok(origin):
+    """Browser Origin must be the dashboard itself: same host as we are
+    addressed as, or a loopback name, and on the dashboard port (3000)."""
+    if not origin:
+        return True  # CLI/SDK never send Origin
+    import urllib.parse as _up
+    o = _up.urlsplit(origin)
+    if o.port != 3000 or o.scheme not in ('http', 'https'):
+        return False
+    me = _up.urlsplit('//' + (request.host or '')).hostname or ''
+    return o.hostname in ('localhost', '127.0.0.1', '::1') or o.hostname == me
+
+CORS(app, origins=['http://localhost:3000', 'http://127.0.0.1:3000',
+                   'http://[::1]:3000'])
+
+@app.before_request
+def _security_gate():
+    if not request.path.startswith('/api/'):
+        return None
+    if request.method not in ('GET', 'HEAD', 'OPTIONS') and \
+            not _origin_ok(request.headers.get('Origin', '')):
+        return jsonify({'success': False, 'message':
+            'blocked: browser Origin is not the Manager dashboard'}), 403
+    proxied = request.headers.get('X-Manager-Proxy') == '1'
+    remote = (request.remote_addr or '').removeprefix('::ffff:')
+    local = remote in ('127.0.0.1', '::1')
+    if MANAGER_TOKEN:
+        import hmac
+        supplied = request.headers.get('X-Manager-Token') or request.args.get('token') or ''
+        if hmac.compare_digest(supplied, MANAGER_TOKEN):
+            return None
+        if not proxied and local:
+            return None  # local CLI/scripts/self-calls need no token
+        return jsonify({'success': False, 'message':
+            'Manager token required — open the dashboard once as '
+            'http://<host>:3000/?token=<MANAGER_TOKEN>'}), 403
+    # No token configured: serve localhost (proxy or direct). A non-local
+    # caller can only reach us if HOST was opened — refuse it explicitly.
+    if local:
+        return None
+    return jsonify({'success': False, 'message':
+        'This Manager has no MANAGER_TOKEN set, so it only serves localhost. '
+        'Set MANAGER_TOKEN (see README) to allow LAN access.'}), 403
+
+@app.errorhandler(413)
+def _upload_too_large(e):
+    return jsonify({'success': False,
+                    'message': 'upload too large (32 MB limit)'}), 413
+
 # Process start stamp — served on /api/system so the UI can tell when the
 # backend has ACTUALLY come back after a self-restart (restore/rollback),
 # instead of racing the old process that is still answering for a moment.
-CORS(app)
 
 # Per-service state for computing live token rates (rolling window of samples)
 from collections import deque
@@ -11325,7 +11387,7 @@ def restart_hermes_gateway():
 if __name__ == '__main__':
     # Start the service
     port = int(os.environ.get('PORT', 9000))
-    host = os.environ.get('HOST', '0.0.0.0')
+    host = os.environ.get('HOST', '127.0.0.1')
 
     print("=" * 60)
     print("🚀 LLM Model Manager")

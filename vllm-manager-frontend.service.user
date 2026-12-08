@@ -8,7 +8,12 @@ Type=simple
 WorkingDirectory=@REPO@/frontend/.next/standalone
 Environment="NODE_ENV=production"
 Environment="PORT=3000"
-Environment="HOSTNAME=0.0.0.0"
+# Dashboard binds to loopback by default. For LAN access set
+# HOSTNAME=0.0.0.0 in config/security.env (and MANAGER_TOKEN in BOTH
+# units' security.env is not needed — the token lives with the backend;
+# the browser supplies it via http://<lan-ip>:3000/?token=<token>).
+Environment="HOSTNAME=127.0.0.1"
+EnvironmentFile=-@REPO@/config/security.env
 ExecStart=/usr/bin/node @REPO@/frontend/.next/standalone/server.js
 Restart=always
 RestartSec=10

@@ -337,6 +337,31 @@ extra integration (model scanning, chat, etc.).
 
 ---
 
+## Security
+
+Out of the box the Manager is **local-only**: the dashboard (:3000) and the
+API (:9000) bind to `127.0.0.1`, so only this machine can reach them. There
+is no login because there is nothing exposed to log in to.
+
+To reach it from other machines on your network:
+
+1. `cp config/security.env.example config/security.env`
+2. Set `MANAGER_TOKEN=<long random string>` (`openssl rand -hex 24`) and
+   `HOSTNAME=0.0.0.0` — then `systemctl --user daemon-reload` and restart
+   both Manager services.
+3. On the other machine open `http://<this-machine>:3000/?token=<token>`
+   **once** — the browser remembers the token and sends it on every request
+   afterwards.
+
+The API keeps its loopback bind even then: LAN traffic goes through the
+dashboard's proxy, and the token gates every call. What this protects you
+from: other machines on your network (without the token), drive-by requests
+from web pages opened in your browser (Origin checks + tightened CORS),
+and oversized-upload abuse (32 MB body cap). The model servers themselves
+(vLLM, llama.cpp…) still answer openly on the ports you gave them — that
+is what makes them usable from your other tools; keep those on a network
+you trust.
+
 ## Troubleshooting
 
 **The page is a white screen or looks unstyled (bare buttons and text, no styling).**
