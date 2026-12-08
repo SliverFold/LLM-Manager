@@ -4,6 +4,19 @@ Notable changes to LLM-Manager. Newest first.
 
 ## [2026-12-08]
 
+### Merged — native Windows support (PR #3, by @anddom03)
+- `windows/` service layer (setup.ps1, uninstall.ps1, manager/launcher/ports),
+  `scripts/windows/` installers, and `platform_compat.py` — one platform
+  boundary for the whole backend. Per-platform ports via
+  `config/windows-ports.json`.
+- `.github/workflows/tests.yml`: CI now runs on pushes and PRs (Linux jobs
+  are the hard gate). The bootstrap problem — the gate shipped inside the PR
+  it gates — was solved by merging; first post-merge run on main is green.
+- Merge notes: boot conflict resolved per platform (Windows keeps the LAN
+  bind + windows_manager_ports default; Linux stays 127.0.0.1 by default);
+  the duplicate no-rocm-smi VRAM fallback in `_get_gpu_vram_gb` collapsed
+  (review ask #1); README quickstart clones upstream (ask #4).
+
 ### Added — Supervisor: watchdog, alerts, log caps
 - Per-card watchdog thread: a crash restarts through the normal start path
   (max 5 restarts per 30 min, then it gives up and says so); manual stops are
