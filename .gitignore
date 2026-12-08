@@ -80,3 +80,6 @@ config/security.env
 
 # per-machine updater rollback state
 config/update_history.json
+
+# runtime alert state (backend recreates with defaults)
+config/alerts.json

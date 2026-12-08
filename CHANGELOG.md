@@ -4,6 +4,25 @@ Notable changes to LLM-Manager. Newest first.
 
 ## [2026-12-08]
 
+### Added — Supervisor: watchdog, alerts, log caps
+- Per-card watchdog thread: a crash restarts through the normal start path
+  (max 5 restarts per 30 min, then it gives up and says so); manual stops are
+  never fought. Restart cause classified (OOM vs exit), last log line quoted
+  in the alert.
+- Bell button (top-right, next to Backup): alert history (last 30), webhook
+  settings (ntfy/Slack/Discord) with a send-test, low-disk threshold, and a
+  per-card auto-restart toggle persisted to services.json.
+- Log janitor: copytruncate caps oversized service logs (12 MB → keep newest
+  6 MB) without restarting anything.
+- New endpoints GET/POST /api/alerts, GET /api/watchdog,
+  POST /api/service/<key>/settings; full docs/API.md; scripts/llmctl.py
+  (stdlib CLI); TROUBLESHOOTING.md.
+- Fixed — process-branch status: the 0.5.378 status refactor dropped the
+  gpu_memory assignment in the process branch, so every running
+  process-based card (llama.cpp family) polled as status:'error'. Caught by
+  an end-to-end fake-service test (crash → auto-restart verified with new
+  pid + counters; 20 MB log rotated to 6 MB; low-disk alert fired).
+
 ### Fixed — security re-audit pass (bypasses found in my own gate, closed)
 A second adversarial pass on the just-shipped gate found three real holes
 and one latent XSS sink, all confirmed by live probes before fixing:

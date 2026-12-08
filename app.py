@@ -725,6 +725,12 @@ def _check_service_status_uncached(service_key):
                 port = service.get('port', service.get('default_params', {}).get('port', 8000))
                 port_accessible = _port_health(port)
 
+                # GPU VRAM held by this process (0.0 for non-GPU processes).
+                # (Lost in the bb0d7df refactor — process cards then returned
+                # status:'error' on every poll. Never restart a running GPU
+                # service to prove this; unit-checked below.)
+                gpu_memory = get_process_gpu_usage(pid)
+
                 # A live process and a usable model are different things. Every
                 # loader here keeps its HTTP server up even when no model is
                 # loaded — LM Studio does it after a failed load ('unable to
@@ -960,6 +966,9 @@ def get_services():
             'model': service.get('model'),
             'full_name': service.get('full_name') or service.get('model'),
             'context': live_context(key, port, default_params),
+            # Crash supervisor state for this card (restarts in last 30 min,
+            # gave-up flag, last classified death) — drives the card badge.
+            'watchdog': _watchdog_view(key),
             **status
         }
         if status.get('status') == 'running' and (service.get('loader') or '') == 'strata':
@@ -3464,6 +3473,12 @@ def stop_service(service_key):
     if status['status'] != 'running':
         return jsonify({'success': False, 'message': 'Service is not running'})
 
+    # The watchdog must know this death was requested, not a crash.
+    WATCHDOG.setdefault(service_key, {'prev_running': True, 'stop_ts': time.time(),
+                                      'restarts': deque(maxlen=RESTART_MAX + 2),
+                                      'gaveup': False, 'wd_restarted': False,
+                                      'last_cause': ''})['stop_ts'] = time.time()
+
     try:
         # Run the stop script. 90s budget on purpose: docker stop scripts run
         # `docker stop --time 60` and block until the container actually
@@ -3581,6 +3596,10 @@ def remove_service(service_key):
     # Stop the service first (if running)
     status = check_service_status(service_key, force=True)
     if status.get('status') == 'running':
+        WATCHDOG.setdefault(service_key, {'prev_running': True, 'stop_ts': time.time(),
+                                          'restarts': deque(maxlen=RESTART_MAX + 2),
+                                          'gaveup': False, 'wd_restarted': False,
+                                          'last_cause': ''})['stop_ts'] = time.time()
         try:
             subprocess.run(['bash', service['stop_script']], capture_output=True, text=True, timeout=30)
         except Exception as e:
@@ -3628,6 +3647,10 @@ def stop_all():
     for key, service in SERVICES.items():
         status = check_service_status(key, force=True)
         if status.get('status') == 'running':
+            WATCHDOG.setdefault(key, {'prev_running': True, 'stop_ts': time.time(),
+                                      'restarts': deque(maxlen=RESTART_MAX + 2),
+                                      'gaveup': False, 'wd_restarted': False,
+                                      'last_cause': ''})['stop_ts'] = time.time()
             try:
                 result = subprocess.run(
                     ['bash', service['stop_script']],
@@ -4365,6 +4388,317 @@ def restore_stack_backup():
                 os.unlink(tmp)
             except OSError:
                 pass
+
+
+# ------------------------------------------------------- Watchdog & alerts
+# One background supervisor for the managed services. Three jobs:
+#   1. Crash recovery — a service that was running and died without anyone
+#      pressing Stop gets restarted through the normal start path (same
+#      guards, saved params), with capped backoff; after too many tries it
+#      gives up and says so instead of thrashing the GPU.
+#   2. Alerts — crash / out-of-memory / low-disk notes pushed to a webhook:
+#      an ntfy topic, a Slack or Discord hook, or any URL that takes a POST.
+#      No configuration = silent; the recovery still runs.
+#   3. Log janitor — service logs grow unbounded while a service stays up;
+#      oversized logs are capped in place, newest tail kept.
+# Everything here is best-effort and in-memory: a manager restart forgets
+# restart counters on purpose (a fresh start is a fresh slate).
+
+WATCHDOG = {}                       # key -> supervisor state (see _watchdog_tick)
+WATCHDOG_LOCK = threading.Lock()
+ALERTS_FILE = Path(__file__).resolve().parent / 'config' / 'alerts.json'
+ALERT_HISTORY = deque(maxlen=30)    # last alerts raised (shown in the UI)
+ALERT_COOLDOWN = {}                 # tag -> last ts, stops alert spam
+RESTART_WINDOW_S = 1800             # restart counting window (30 min)
+RESTART_MAX = 5                     # auto-restarts per window, then give up
+LOG_MAX_BYTES = 12 * 1024 * 1024    # rotate a log once it passes this...
+LOG_KEEP_BYTES = 6 * 1024 * 1024    # ...keeping the newest half
+
+OOM_PATTERNS = ('out of memory', 'outofmemory', 'oom killer', 'killed process',
+                'cuda out of memory', 'hip out of memory', 'not enough space on card',
+                'std::bad_alloc', 'cannot allocate')
+
+
+def _alerts_cfg():
+    try:
+        cfg = json.loads(ALERTS_FILE.read_text())
+    except Exception:
+        cfg = {}
+    return {'enabled': bool(cfg.get('enabled')),
+            'webhook_url': (cfg.get('webhook_url') or '').strip(),
+            'disk_min_gb': float(cfg.get('disk_min_gb') or 10)}
+
+
+def _send_alert(tag, title, body):
+    """Best-effort notification. Same tag = 60 s cooldown so one flapping
+    service cannot spam a phone. History keeps the last alerts even when no
+    webhook is configured (so the UI dialog can show them)."""
+    cfg = _alerts_cfg()
+    now = time.time()
+    with WATCHDOG_LOCK:
+        if now - ALERT_COOLDOWN.get(tag, 0) < 60:
+            return False
+        ALERT_COOLDOWN[tag] = now
+        ALERT_HISTORY.appendleft({'ts': int(now), 'title': title, 'body': body})
+    if not cfg['enabled'] or not cfg['webhook_url']:
+        return False
+    text = f'LLM-Manager: {title} — {body}'
+    url = cfg['webhook_url']
+    try:
+        if 'hooks.slack.com' in url:
+            payload, ctype = json.dumps({'text': text}), 'application/json'
+        elif 'discord.com/api/webhooks' in url:
+            payload, ctype = json.dumps({'content': text}), 'application/json'
+        else:  # ntfy topics and most DIY hooks take a plain-text POST body
+            payload, ctype = text, 'text/plain'
+        req = urllib.request.Request(url, data=payload.encode(),
+                                     headers={'Content-Type': ctype})
+        urllib.request.urlopen(req, timeout=8)
+        return True
+    except Exception as e:
+        print(f'alert webhook failed: {e}', flush=True)
+        return False
+
+
+def _log_cause(service_key):
+    """Last-ditch forensics from the service's own log tail: classify the
+    likely death and grab the last readable line for the notification."""
+    try:
+        svc = SERVICES.get(service_key) or {}
+        log = _resolve_log_file(svc)
+        if not log or not os.path.exists(log):
+            return 'exited (no log)', ''
+        with open(log, 'rb') as f:
+            f.seek(max(0, os.path.getsize(log) - 65536))
+            tail = f.read().decode('utf-8', 'replace')
+        low = tail.lower()
+        cause = 'out-of-memory' if any(p in low for p in OOM_PATTERNS) else 'exited'
+        errline = ''
+        for line in reversed(tail.strip().splitlines()):
+            line = line.strip()
+            if line and len(line) < 300:
+                errline = line
+                break
+        return cause, errline
+    except Exception:
+        return 'exited', ''
+
+
+def _rotate_log_tail(path):
+    """Cap an actively-appended log IN PLACE: newest LOG_KEEP_BYTES kept with
+    a dropped-bytes marker. The service holds the fd open, so this is a
+    copytruncate — the file goes sparse, which costs no real disk."""
+    try:
+        size = os.path.getsize(path)
+        if size <= LOG_MAX_BYTES:
+            return 0
+        with open(path, 'rb+') as f:
+            f.seek(size - LOG_KEEP_BYTES)
+            tail = f.read()
+            nl = tail.find(b'\n')
+            if 0 <= nl < 400:      # don't start the kept region mid-line
+                tail = tail[nl + 1:]
+            marker = ('\n[... log rotated: %d older bytes dropped ...]\n'
+                      % (size - len(tail))).encode()
+            f.seek(0)
+            f.write(marker + tail)
+            f.truncate(len(marker) + len(tail))
+        return size
+    except OSError:
+        return 0
+
+
+def _log_janitor_scan():
+    import glob as _glob
+    n = 0
+    pats = [os.path.expanduser('~/logs/*.log'),
+            os.path.expanduser('~/.lmstudio/server-logs/*/*.log')]
+    for pat in pats:
+        for p in _glob.glob(pat):
+            try:
+                # st_blocks = real blocks on disk — immune to the sparseness
+                # a previous copytruncate leaves behind.
+                if os.stat(p).st_blocks * 512 > LOG_MAX_BYTES and _rotate_log_tail(p):
+                    n += 1
+            except OSError:
+                pass
+    return n
+
+
+def _watchdog_restart(key, name, attempt):
+    """Restart through the normal /api start path — same guards, same saved
+    params as pressing Start on the card. Loopback call, so loopback exemption
+    applies exactly like a CLI/script caller."""
+    port = int(os.environ.get('PORT', '9000'))
+    ok = False
+    try:
+        req = urllib.request.Request(
+            f'http://127.0.0.1:{port}/api/service/{key}/start',
+            data=b'{}', method='POST',
+            headers={'Content-Type': 'application/json'})
+        with urllib.request.urlopen(req, timeout=180) as r:
+            ok = bool(json.loads(r.read()).get('success'))
+    except Exception as e:
+        print(f'watchdog restart failed for {key}: {e}', flush=True)
+    print(f'watchdog: {name} auto-restart attempt {attempt}: '
+          f'{"ok" if ok else "FAILED"}', flush=True)
+    if not ok:
+        _send_alert(f'restart-{key}', f'{name}: auto-restart failed',
+                    'the service is down — open its log to see why.')
+
+
+def _watchdog_tick(janitor_due):
+    now = time.time()
+    # Low disk: model downloads and logs fail silently until it is too late.
+    cfg = _alerts_cfg()
+    try:
+        free_gb = shutil.disk_usage(os.path.expanduser('~')).free / 1e9
+        if free_gb < cfg['disk_min_gb']:
+            _send_alert('disk', 'Low disk space',
+                        f'only {free_gb:.0f} GB free at home — model downloads '
+                        'and logs will start failing.')
+    except OSError:
+        pass
+    for key in list(SERVICES.keys()):
+        try:
+            running = check_service_status(key, force=True)['status'] == 'running'
+        except Exception:
+            continue
+        w = WATCHDOG.setdefault(key, {
+            'prev_running': running, 'stop_ts': 0.0,
+            'restarts': deque(maxlen=RESTART_MAX + 2),
+            'gaveup': False, 'wd_restarted': False, 'last_cause': ''})
+        # A user Stop is still settling (engines take minutes to release):
+        # don't mistake the dying process for a crash.
+        if w['stop_ts'] and now - w['stop_ts'] < 120:
+            w['prev_running'] = running
+            continue
+        if running:
+            if w['wd_restarted']:
+                # It came up because WE restarted it: a service that runs for
+                # a few seconds and dies again is still crash-looping, so the
+                # restart counter is kept, not cleared.
+                w['wd_restarted'] = False
+            elif w['gaveup']:
+                w['gaveup'] = False          # user resurrected it manually
+                w['restarts'].clear()        # -> fresh slate for the counters
+            w['prev_running'] = True
+            continue
+        if not w['prev_running']:
+            continue                          # was and still is stopped
+        # A running service died without a Stop: crash.
+        cause, errline = _log_cause(key)
+        w['last_cause'] = cause
+        name = (SERVICES.get(key) or {}).get('name') or key
+        svc = SERVICES.get(key) or {}
+        extra = f' Last log line: {errline}' if errline else ''
+        if svc.get('restart_on_crash', True):
+            w['restarts'] = deque((t for t in w['restarts'] if now - t < RESTART_WINDOW_S),
+                                  maxlen=RESTART_MAX + 2)
+            if len(w['restarts']) < RESTART_MAX:
+                w['restarts'].append(now)
+                w['wd_restarted'] = True
+                attempt = len(w['restarts'])
+                print(f'watchdog: {name} crashed ({cause}) — auto-restart '
+                      f'{attempt}/{RESTART_MAX}', flush=True)
+                _send_alert(f'crash-{key}', f'{name} crashed',
+                            f'{cause} — auto-restarting (attempt {attempt}/{RESTART_MAX}).{extra}')
+                threading.Thread(target=_watchdog_restart,
+                                 args=(key, name, attempt),
+                                 daemon=True, name=f'wd-restart-{key}').start()
+            elif not w['gaveup']:
+                w['gaveup'] = True
+                _send_alert(f'gaveup-{key}', f'{name} keeps crashing',
+                            f'gave up after {RESTART_MAX} restarts in 30 min '
+                            f'({cause}) — check its log.{extra}')
+        else:
+            _send_alert(f'stopped-{key}', f'{name} stopped unexpectedly',
+                        f'{cause} (auto-restart is off for this card).{extra}')
+        w['prev_running'] = running
+    if janitor_due:
+        n = _log_janitor_scan()
+        if n:
+            print(f'watchdog: rotated {n} oversized log(s)', flush=True)
+
+
+def _watchdog_loop():
+    time.sleep(25)   # let boot settle before supervising anything
+    tick = 0
+    while True:
+        try:
+            # Janitor rides along every 60 ticks (~15 min), no second thread.
+            _watchdog_tick(janitor_due=(tick % 60 == 0))
+        except Exception as e:
+            print(f'watchdog tick failed: {e}', flush=True)
+        tick += 1
+        time.sleep(15)
+
+
+def _watchdog_view(key):
+    """Per-card crash-supervisor snapshot for the UI (None until first tick)."""
+    w = WATCHDOG.get(key)
+    if not w:
+        return None
+    now = time.time()
+    return {'restarts': sum(1 for t in w['restarts'] if now - t < RESTART_WINDOW_S),
+            'gaveup': w['gaveup'], 'last_cause': w['last_cause'],
+            'restart_on_crash': bool((SERVICES.get(key) or {}).get('restart_on_crash', True))}
+
+
+@app.route('/api/alerts')
+def get_alerts():
+    with WATCHDOG_LOCK:
+        hist = list(ALERT_HISTORY)
+    return jsonify({'success': True, 'config': _alerts_cfg(), 'history': hist})
+
+
+@app.route('/api/alerts', methods=['POST'])
+def set_alerts():
+    data = request.get_json(silent=True) or {}
+    cfg = _alerts_cfg()
+    if 'enabled' in data:
+        cfg['enabled'] = bool(data['enabled'])
+    if 'webhook_url' in data:
+        cfg['webhook_url'] = str(data['webhook_url']).strip()
+    if 'disk_min_gb' in data:
+        try:
+            cfg['disk_min_gb'] = max(1.0, min(500.0, float(data['disk_min_gb'])))
+        except (TypeError, ValueError):
+            pass
+    if cfg['webhook_url'] and not cfg['webhook_url'].lower().startswith('http'):
+        return jsonify({'success': False,
+                        'message': 'webhook_url must start with http:// or https://'}), 400
+    try:
+        ALERTS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        ALERTS_FILE.write_text(json.dumps(cfg, indent=2) + '\n')
+    except OSError as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
+    test_sent = False
+    if data.get('test'):
+        test_sent = _send_alert('test', 'Test alert',
+                                'the alert path works — this is LLM-Manager.')
+    return jsonify({'success': True, 'config': cfg, 'test_sent': test_sent})
+
+
+@app.route('/api/watchdog')
+def watchdog_state():
+    return jsonify({'success': True,
+                    'services': {k: _watchdog_view(k) for k in SERVICES},
+                    'log_max_mb': LOG_MAX_BYTES // (1024 * 1024)})
+
+
+@app.route('/api/service/<service_key>/settings', methods=['POST'])
+def set_service_settings(service_key):
+    """Per-card supervisor knobs (currently: restart_on_crash). Persisted to
+    services.json so the choice survives restarts and manager updates."""
+    if service_key not in SERVICES:
+        return jsonify({'success': False, 'message': 'Service not found'}), 404
+    data = request.get_json(silent=True) or {}
+    if 'restart_on_crash' in data:
+        SERVICES[service_key]['restart_on_crash'] = bool(data['restart_on_crash'])
+    save_services_config()
+    return jsonify({'success': True,
+                    'restart_on_crash': bool(SERVICES[service_key].get('restart_on_crash', True))})
 
 
 # --- LLM Manager self-updater (GitHub) ---
@@ -11474,6 +11808,11 @@ if __name__ == '__main__':
     # Background thread — boot must not wait on disk I/O.
     threading.Thread(target=_maybe_auto_backup, daemon=True,
                      name='stack-backup').start()
+
+    # Crash supervisor: restarts dead services (capped), pushes alerts,
+    # and caps oversized service logs. Background thread; silent by default.
+    threading.Thread(target=_watchdog_loop, daemon=True,
+                     name='watchdog').start()
 
     # Production WSGI server. Flask's built-in dev server is single-ish and
     # drops connections under the dashboard's concurrent polling — the known
