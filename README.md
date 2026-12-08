@@ -356,11 +356,14 @@ To reach it from other machines on your network:
 The API keeps its loopback bind even then: LAN traffic goes through the
 dashboard's proxy, and the token gates every call. What this protects you
 from: other machines on your network (without the token), drive-by requests
-from web pages opened in your browser (Origin checks + tightened CORS),
-and oversized-upload abuse (32 MB body cap). The model servers themselves
-(vLLM, llama.cpp…) still answer openly on the ports you gave them — that
-is what makes them usable from your other tools; keep those on a network
-you trust.
+from web pages opened in your browser (Origin + Sec-Fetch-Site checks on
+every request, not just writes), DNS-rebinding tricks (a local request must
+address the Manager by a local name or IP, never a domain), token guessing
+(after 8 bad tokens from an address in a minute, further attempts wait it
+out), and oversized-upload abuse (32 MB body cap). The model servers
+themselves (vLLM, llama.cpp…) still answer openly on the ports you gave
+them — that is what makes them usable from your other tools; keep those on
+a network you trust.
 
 ## Troubleshooting
 

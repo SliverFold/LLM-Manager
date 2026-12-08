@@ -4,6 +4,34 @@ Notable changes to LLM-Manager. Newest first.
 
 ## [2026-12-08]
 
+### Fixed — security re-audit pass (bypasses found in my own gate, closed)
+A second adversarial pass on the just-shipped gate found three real holes
+and one latent XSS sink, all confirmed by live probes before fixing:
+- **Cross-origin GETs sailed through** — the Origin wall only covered
+  mutating methods, so a rebinding-style or blind cross-site GET (even an
+  <img> tag) could trigger side-effect GETs like /api/backup (a probe
+  physically created a snapshot). Origin is now checked on EVERY /api call,
+  and any browser request carrying Sec-Fetch-Site: cross-site is refused
+  outright — curl/urllib send neither header, so CLI and scripts are
+  untouched.
+- **DNS rebinding was unguarded** — a local-looking request addressed to
+  evil.example:9000 (rebound to 127.0.0.1) got the localhost exemption.
+  Local callers must now address the Manager by a loopback name, an RFC1918
+  literal, or the :3000 dashboard port; a domain Host is refused.
+- **Token guessing had no cost** — per-address counter: >8 failed token
+  attempts in 60s returns 429; a correct token resets the counter and works
+  immediately, so no legitimate user can be locked out.
+- **Latent XSS in two popup handlers** (chat/Web-UI failure paths built
+  failure popups with innerHTML + server-provided strings; an XSS there
+  could read the localStorage token). Replaced with textContent DOM
+  construction.
+- Re-verified the whole battery on the hardened build: 403 for evil-Origin
+  GET, blind cross-site GET (no snapshot created), domain Host, LAN
+  no-token direct AND proxied, wrong token; 200 for CLI direct, CLI POST,
+  same-origin browser GET/POST through the proxy, token via header;
+  throttle proven (403×8 then 429, correct token unaffected); fresh local
+  dashboard + Update dialog + Roll back point intact.
+
 ### Added — Security: local-first bind + LAN token
 - **Both services now bind to 127.0.0.1 by default** (`:9000` API, `:3000`
   dashboard) — the code default AND the systemd unit templates. Nothing on

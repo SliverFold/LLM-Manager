@@ -58,24 +58,65 @@ def _origin_ok(origin):
 CORS(app, origins=['http://localhost:3000', 'http://127.0.0.1:3000',
                    'http://[::1]:3000'])
 
+_RFC1918 = re.compile(r'(?:(?:192\.168|10)\.\d{1,3}\.\d{1,3}|'
+                     r'172\.(?:1[6-9]|2\d|3[01])\.\d{1,3})\.\d{1,3}$')
+_token_fails = {}          # ip -> (count, window_start)
+_token_fails_lock = threading.Lock()
+
+def _host_ok_local():
+    """A local caller must address us by a loopback name, a LAN IP literal,
+    or the dashboard port (the :3000 proxy forwards the browser's Host).
+    Real users never hit :9000 under a domain name — DNS rebinding does."""
+    me = urllib.parse.urlsplit('//' + (request.host or '')).hostname or ''
+    if not me:
+        return True  # pre-HTTP/1.1 client with no Host header
+    if me in ('localhost', '127.0.0.1', '::1') or _RFC1918.fullmatch(me):
+        return True
+    return (request.host or '').endswith(':3000')
+
+def _token_throttled(remote):
+    with _token_fails_lock:
+        now = time.time()
+        n, start = _token_fails.get(remote, (0, now))
+        if now - start > 60:
+            n, start = 0, now
+        n += 1
+        _token_fails[remote] = (n, start)
+        return n > 8
+
 @app.before_request
 def _security_gate():
     if not request.path.startswith('/api/'):
         return None
-    if request.method not in ('GET', 'HEAD', 'OPTIONS') and \
-            not _origin_ok(request.headers.get('Origin', '')):
+    # Browser-only headers: curl/urllib never send Origin or Sec-Fetch-*,
+    # so these walls reject drive-by abuse without touching CLI/scripts.
+    if request.headers.get('Sec-Fetch-Site', '') == 'cross-site':
+        # blind <img>/<iframe>/form hits from other sites (no Origin sent)
+        return jsonify({'success': False, 'message':
+            'blocked: cross-site browser request'}), 403
+    if not _origin_ok(request.headers.get('Origin', '')):
+        # covers GETs too — a cross-origin fetch carries Origin even when
+        # the body is unreadable, stopping rebinding-style blind reads/writes
         return jsonify({'success': False, 'message':
             'blocked: browser Origin is not the Manager dashboard'}), 403
     proxied = request.headers.get('X-Manager-Proxy') == '1'
     remote = (request.remote_addr or '').removeprefix('::ffff:')
     local = remote in ('127.0.0.1', '::1')
+    if local and not _host_ok_local():
+        return jsonify({'success': False, 'message':
+            'blocked: request Host is not a local address '
+            '(DNS-rebinding protection)'}), 403
     if MANAGER_TOKEN:
         import hmac
         supplied = request.headers.get('X-Manager-Token') or request.args.get('token') or ''
         if hmac.compare_digest(supplied, MANAGER_TOKEN):
+            _token_fails.pop(remote, None)
             return None
         if not proxied and local:
             return None  # local CLI/scripts/self-calls need no token
+        if _token_throttled(remote):
+            return jsonify({'success': False,
+                            'message': 'too many bad tokens — wait a minute'}), 429
         return jsonify({'success': False, 'message':
             'Manager token required — open the dashboard once as '
             'http://<host>:3000/?token=<MANAGER_TOKEN>'}), 403
