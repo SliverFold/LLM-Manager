@@ -109,6 +109,7 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
       // green chat treatment; media engines stay amber. Running rows open
       // the local UI port (spec url is the project website, not the UI).
       rows.push({ key: `backend-${b.slug}`, label: b.name, port: b.port, running: !!b.running, ui: !!b.ui, llm: !!b.llm,
+                  experimental: !!b.experimental,
                   url: b.ui && b.port ? `http://127.0.0.1:${b.port}/` : '' });
     }
     return rows;

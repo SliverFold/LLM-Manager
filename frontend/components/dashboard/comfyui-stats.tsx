@@ -69,6 +69,7 @@ interface MediaBackendRow {
   running: boolean;
   startable?: boolean;
   llm?: boolean;
+  experimental?: boolean;
   gpus?: Record<string, string> | null;
   active?: { vendor: string; stack?: string } | null;
   outputs?: { images: number; videos: number; audio: number };
@@ -409,7 +410,11 @@ export function ComfyUIStats({ onViewLogs, pollSeconds }: { onViewLogs: (engine:
   // badge per engine without a frontend change; default true while loading.
   const experimental = engine === 'radiance' ? (media?.radiance?.experimental ?? true)
                        : engine === 'paiton'   ? (media?.paiton?.[0]?.experimental ?? true)
-                       : false;
+                       : !!backendFor(engine)?.experimental;
+  // Radiance/Paiton's note is about the missing generate UI; an experimental
+  // BACKEND (Llamafile) does have a UI, it is just not proven on this hardware.
+  const experimentalNoteKey = backendFor(engine)
+    ? 'cu.experimentalNoteBackend' : 'cu.experimentalNote';
 
   // The header badge / green border follow whichever engine is showing.
   const running =
@@ -535,7 +540,15 @@ export function ComfyUIStats({ onViewLogs, pollSeconds }: { onViewLogs: (engine:
   const openUi = () => {
     const b = backendFor(engine);
     if (b) {
-      if (b.url) window.open(b.url, '_blank', 'noopener');
+      // MEDIA_BACKENDS['url'] is the project HOMEPAGE (the installer's source
+      // link) — a UI backend with a port must open its LOCAL app here, not
+      // github.com (burned: KoboldCpp opened the repo, LocalAI localai.io).
+      // Keep the homepage only for backends that cannot serve a UI.
+      if (b.ui && b.port && b.installed) {
+        window.open(`http://127.0.0.1:${b.port}/`, '_blank', 'noopener');
+      } else if (b.url) {
+        window.open(b.url, '_blank', 'noopener');
+      }
       return;
     }
     if (engine === 'comfyui') {
@@ -638,7 +651,8 @@ export function ComfyUIStats({ onViewLogs, pollSeconds }: { onViewLogs: (engine:
               {/* Only installed backends appear here — start them from the
                   Backend Installers cards first. */}
               {media?.backends?.filter((b) => b.installed).map((b) => (
-                <option key={b.slug} value={b.slug}>{b.name}</option>
+                <option key={b.slug} value={b.slug}
+                        title={b.experimental ? t('cu.experimentalNoteBackend') : undefined}>{b.name}</option>
               ))}
             </select>
             <Button variant="outline" size="sm" className="h-6 gap-1 px-2 text-[11px]"
@@ -661,7 +675,7 @@ export function ComfyUIStats({ onViewLogs, pollSeconds }: { onViewLogs: (engine:
           {/* Experimental engines get an honest pill before anyone presses
               Start: launcher only, no generate UI, results not saved. */}
             {experimental && (
-              <Badge variant="secondary" title={t('cu.experimentalNote')}
+              <Badge variant="secondary" title={t(experimentalNoteKey)}
                      className="ml-auto bg-amber-500/15 text-amber-600 dark:text-amber-400">
                 {t('cu.experimentalBadge')}
               </Badge>
@@ -731,7 +745,7 @@ export function ComfyUIStats({ onViewLogs, pollSeconds }: { onViewLogs: (engine:
         )}
         {experimental && (
           <p className="text-xs text-amber-600/90 dark:text-amber-400/90 leading-snug pt-1.5">
-            {t('cu.experimentalNote')}
+            {t(experimentalNoteKey)}
           </p>
         )}
         </>)}

@@ -270,6 +270,14 @@ MIT —— 见 [LICENSE](LICENSE)。
 
 ## 更新日志
 
+- 0.5.377 (2026-12-07):**修复三个无法启动的媒体后端,并修正「打开界面」的错误跳转。** MusicGPT 原先以
+  `-p <端口>` 启动,而它把 `-p` 解析为提示词参数(报「unexpected argument -p found」),现改用 `--ui-port` 与
+  `--ui-no-open`。Llamafile 同样是该参数错误(llama.cpp 的 `-p` 是提示词,端口应为 `--port`),并标记为
+  **「实验性」**:通用 llamafile 是 APE 二进制,系统缺少 binfmt APE 处理器时内核会把它交给 Wine,于是弹出
+  Wine/.NET 安装提示后毫无动静。Fugue 的生成辅助程序报「execve: Permission denied. Install fugue (it has
+  fugue-helper-vulkan)」,因为 `FUGUE_HELPER` 指向的是解压出的**目录**而非其中的可执行文件;现已解析为真实文件
+  (优先使用上游的 `~/.local/share/fugue/helper`)。媒体卡上的「打开界面」此前对已安装后端会打开项目主页
+  (KoboldCpp → GitHub,LocalAI → localai.io),现与侧边栏一致打开本地 UI 端口,仅对无网页界面的后端保留主页。
 - 0.5.376 (2026-12-07): **Radiance 与 Paiton 媒体引擎加上「实验性」标记** —— 引擎选择器旁多了一枚琥珀色标签,
   说明文字下方另有一行通俗说明(「启动、停止与日志可用,但管理器内没有该引擎的界面 —— 生成需通过其自身的 API,结果随响应返回,
   不会进入画廊。可能会有不完善之处。」),下拉菜单两项也带上同样的提示文字,侧边栏对应行改为「实验性」标签。ComfyUI 与已安装的

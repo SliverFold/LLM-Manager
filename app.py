@@ -9233,7 +9233,11 @@ def _media_backend_cmd(slug, d, port, model=None):
     if slug == 'musicgpt':
         # MusicGPT's inference engine only has a CUDA backend — --gpu is
         # NVIDIA-only; AMD/Intel runs stay on CPU (ORT-cuda would fail).
-        args = [str(d / 'musicgpt'), '-p', str(port)]
+        # MusicGPT has NO -p: its positional is the PROMPT, so '-p 8642' died
+        # with "unexpected argument '-p' found" (burned, user launch test).
+        # The web UI flags are --ui-port and --ui-no-open (without the latter
+        # it tries to spawn a browser inside the manager's session).
+        args = [str(d / 'musicgpt'), '--ui-port', str(port), '--ui-no-open']
         if _gpu_is_nvidia():
             args.append('--gpu')
         return (args, str(d), {})
@@ -9251,16 +9255,28 @@ def _media_backend_cmd(slug, d, port, model=None):
         args = [str(appimg)]
         if appimg.suffix == '.AppImage' and not Path('/dev/fuse').exists():
             args.append('--appimage-extract-and-run')
-        # Fugue's generation helper (CUDA/Vulkan tarball) sits next to the
-        # AppImage when the installer fetched one; the app finds it via env.
-        helpers = sorted(d.glob('fugue-helper*')) or sorted(
-            p for p in d.rglob('fugue-helper*') if p.is_file() and p.stat().st_mode & 0o111)
-        if not helpers:
-            # upstream's own installer unpacks the helper to this standard dir
-            std = Path.home() / '.local' / 'share' / 'fugue' / 'helper'
-            if std.is_dir():
-                helpers = sorted(p for p in std.glob('fugue-helper*')
-                                 if p.is_file() and p.stat().st_mode & 0o111)
+        # Fugue's generation helper (CUDA/Vulkan tarball) must be an EXECUTABLE
+        # FILE. The old glob('fugue-helper*') matched the extracted tarball
+        # DIRECTORY, so Fugue execve()'d a directory — EACCES — and reported
+        # "The Fugue helper could not be started: execve: Permission denied.
+        # Install fugue (it has fugue-helper-vulkan)" (burned, user launch test).
+        # Upstream unpacks it to ~/.local/share/fugue/helper; our installer also
+        # leaves an extracted fugue-helper-<backend>-<arch>/ dir beside the
+        # AppImage, with the binary inside it. Both are searched; the last
+        # match wins, so the XDG location (upstream's own) takes priority.
+        helpers = []
+        for dd in (d, Path.home() / '.local' / 'share' / 'fugue' / 'helper'):
+            if not dd.is_dir():
+                continue
+            for p in sorted(dd.iterdir()):
+                if not p.name.startswith('fugue-helper'):
+                    continue
+                if p.is_dir():
+                    inner = p / p.name  # .../fugue-helper-vulkan-x86_64-linux/fugue-helper-vulkan
+                    if inner.is_file() and inner.stat().st_mode & 0o111:
+                        helpers.append(inner)
+                elif p.is_file() and p.stat().st_mode & 0o111:
+                    helpers.append(p)
         if helpers:
             env['FUGUE_HELPER'] = str(helpers[-1])
         return (args, str(d), env)
@@ -9287,7 +9303,9 @@ def _media_backend_cmd(slug, d, port, model=None):
         return (args + ['--model', model or '', '--port', str(port)],
                 str(d), {})
     if slug == 'llamafile':
-        return ([str(d / 'llamafile'), '-m', model or '', '-p', str(port),
+        # llama.cpp spells -p as the PROMPT, not the port: '-p 8090' died with
+        # "invalid argument: -p" (burned, user launch test). Port is --port.
+        return ([str(d / 'llamafile'), '-m', model or '', '--port', str(port),
                  '-ngl', '999', '--host', '127.0.0.1'], str(d), {})
     if slug == 'basalt':
         pack = model
