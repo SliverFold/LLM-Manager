@@ -1,0 +1,13 @@
+# Windows ownership — see issue #2.
+# The Windows port is owned by @anddom03 (author of the port); Windows-only
+# PRs she can land fast. Anything outside these paths (app.py, installer.py,
+# loaders/, the shim) is shared core reviewed by @SliverFold.
+
+/windows/                     @anddom03
+/scripts/windows/             @anddom03
+/frontend/build.ps1           @anddom03
+/platform_compat.py           @anddom03
+/docs/windows-plan.md         @anddom03
+/tests/test_windows_*         @anddom03
+/tests/test_platform_compat.py        @anddom03
+/tests/test_manager_isolation.py      @anddom03
