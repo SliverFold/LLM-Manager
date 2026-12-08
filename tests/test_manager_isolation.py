@@ -13,7 +13,7 @@ def test_smoke_backend_disables_shim(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, 'argv', ['smoke_test.py', '--port', '9123'])
     monkeypatch.setattr(smoke_test.socket, 'create_connection', Mock(side_effect=ConnectionRefusedError))
     monkeypatch.setattr(smoke_test.tempfile, 'tempdir', str(tmp_path))
-    monkeypatch.setattr(smoke_test, 'get', lambda *_: (200, {'windows_kinds': []} if pc.IS_WINDOWS else {}))
+    monkeypatch.setattr(smoke_test, 'get', lambda *_, **_kw: (200, {'windows_kinds': []} if pc.IS_WINDOWS else {}))
     popen = Mock()
     popen.return_value.poll.return_value = None
     monkeypatch.setattr(smoke_test.subprocess, 'Popen', popen)
