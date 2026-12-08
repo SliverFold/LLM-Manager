@@ -259,9 +259,10 @@ def snapshot(gpu_reader=None, model_path=None, backend=None, runtime_config=None
     }
     if psutil:
         vm = psutil.virtual_memory()
-        sw = psutil.swap_memory()
         snap['ram'] = {'total_mb': vm.total / MB, 'available_mb': vm.available / MB}
-        snap['swap'] = {'total_mb': sw.total / MB, 'used_mb': sw.used / MB}
+        sw = _read_swap_memory()
+        if sw is not None:
+            snap['swap'] = {'total_mb': sw.total / MB, 'used_mb': sw.used / MB}
         try:
             du = psutil.disk_usage(os.path.dirname(str(model_path)) if model_path else str(Path.home()))
             snap['disk'] = {'free_mb': du.free / MB, 'total_mb': du.total / MB}
@@ -277,6 +278,14 @@ def snapshot(gpu_reader=None, model_path=None, backend=None, runtime_config=None
     return snap
 
 
+def _read_swap_memory():
+    try:
+        return psutil.swap_memory()
+    except (OSError, RuntimeError, psutil.Error):
+        # Windows can expose RAM while the pagefile performance counter is unavailable.
+        return None
+
+
 # ---------------------------------------------------------------- live sampling
 
 def sample_once(gpu_reader, engine_pids=()):
@@ -286,7 +295,9 @@ def sample_once(gpu_reader, engine_pids=()):
         vm = psutil.virtual_memory()
         s['ram_avail_mb'] = vm.available / MB
         s['ram_used_mb'] = (vm.total - vm.available) / MB
-        s['swap_used_mb'] = psutil.swap_memory().used / MB
+        sw = _read_swap_memory()
+        if sw is not None:
+            s['swap_used_mb'] = sw.used / MB
         s['cpu_pct'] = psutil.cpu_percent(interval=None)
         rss = 0
         seen = False
