@@ -4,6 +4,20 @@ Notable changes to LLM-Manager. Newest first.
 
 ## [2026-12-08]
 
+### Added — Inkling 2 Small (594B MoE) in the model catalog
+- **Inkling 2 Small** (Thinking Machines Lab, 594B-param MoE) added to the installer
+  model picker:
+  - vLLM card: `thinkingmachines/Inkling-2-Small` (NVFP4, ~305 GB) and
+    `Inkling-2-Small-MXFP8` (~611 GB), full-repo snapshot downloads.
+  - llama.cpp / LM Studio cards: `inkling2-small-q4kxl` (`*UD-Q4_K_XL-*.gguf`,
+    9 shards, 354 GB), `inkling2-small-iq3xxs` (`*UD-IQ3_XXS-*.gguf`, 6 shards,
+    226 GB) from unsloth, and `inkling2-small-iq2xxs` (bartowski, 5 shards,
+    166 GB). Sharded quants live in per-quant subdirs; the hf CLI's `--include`
+    matches full repo paths, so these globs carry a leading `*` (verified against
+    the live HF trees: flat prefix globs match zero files). Vision needs the
+    `mmproj-*.gguf` sidecar manually.
+  - Fixed `inkling2-mini` size label (~13 GB → ~17 GB; actual file is 16.6 GB).
+
 ### Added — Amazon Ergo (1.1T MoE) in the model catalog
 - **Amazon Ergo** (Amazon's first open-weights model since Nova, released at re:Invent
   Dec 2026; 1.1T-parameter MoE, 55B active, 1M context) is now downloadable from the

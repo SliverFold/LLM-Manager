@@ -46,6 +46,10 @@ VLLM_MODELS = [
     {'slug': 'gemma4-26b-a4b',   'name': 'Gemma 4 26B-A4B (MoE, NVFP4)', 'repo': 'nvidia/Gemma-4-26B-A4B-NVFP4', 'size': '~16 GB',  'vram': None, 'family': 'Gemma 4'},
     {'slug': 'gemma4-31b',       'name': 'Gemma 4 31B (NVFP4)',   'repo': 'nvidia/Gemma-4-31B-IT-NVFP4',      'size': '~20 GB',  'vram': None, 'family': 'Gemma 4'},
     {'slug': 'inkling2-mini',    'name': 'Inkling 2 Mini (MoE, 20 GB)', 'repo': 'thinkingmachines/Inkling-2-Mini', 'size': '~20 GB', 'vram': 24, 'family': 'Inkling 2'},
+    # Inkling 2 Small (Thinking Machines, 594B MoE / 17B active, multimodal,
+    # Apache 2.0). Official weights are already NVFP4 (modelopt) — 393 GB.
+    {'slug': 'inkling2-small-nvfp4', 'name': 'Inkling 2 Small (594B MoE, NVFP4)',  'repo': 'thinkingmachines/Inkling-2-Small',        'size': '~393 GB', 'vram': None, 'family': 'Inkling 2'},
+    {'slug': 'inkling2-small-mxfp8', 'name': 'Inkling 2 Small (594B MoE, MXFP8)',  'repo': 'thinkingmachines/Inkling-2-Small-MXFP8',  'size': '~623 GB', 'vram': None, 'family': 'Inkling 2'},
     {'slug': 'minicpm5-2b',      'name': 'MiniCPM5 2B (BF16)',      'repo': 'openbmb/MiniCPM5-2B',             'size': '~5 GB',   'vram': 16, 'family': 'MiniCPM5'},
     {'slug': 'ive-4b',           'name': 'IVE-4B (BF16)',         'repo': 'illuin/IVE-4B',                  'size': '~4.5 GB', 'vram': None, 'family': 'IVE (illuin)'},
     {'slug': 'ivonnet-0.8b',     'name': 'Ivonnet-0.8B (BF16)',   'repo': 'illuin/Ivonnet-0.8B',            'size': '~0.9 GB', 'vram': None, 'family': 'Ivonnet (illuin)'},
@@ -77,7 +81,15 @@ LMSTUDIO_MODELS = [
     {'slug': 'gemma4-26b-a4b',   'name': 'Gemma 4 26B-A4B (MoE, Q4_0)', 'repo': 'google/gemma-4-26B-A4B-it-qat-q4_0-gguf', 'file': 'gemma-4-26B_q4_0-it.gguf',  'size': '~16 GB',   'vram': None, 'family': 'Gemma 4'},
     {'slug': 'gemma4-31b',       'name': 'Gemma 4 31B (Q4_0)',           'repo': 'google/gemma-4-31B-it-qat-q4_0-gguf', 'file': 'gemma-4-31B_q4_0-it.gguf',     'size': '~20 GB',   'vram': None, 'family': 'Gemma 4'},
     {'slug': 'minicpm5-2b',      'name': 'MiniCPM5 2B (Q4_K_M)',         'repo': 'openbmb/MiniCPM5-2B-GGUF',        'file': 'MiniCPM5-2B-Q4_K_M.gguf',         'size': '~1.6 GB',  'vram': 16, 'family': 'MiniCPM5'},
-    {'slug': 'inkling2-mini',    'name': 'Inkling 2 Mini (Q4_K_M)',      'repo': 'unsloth/Inkling-2-Mini-GGUF',     'file': 'Inkling-2-Mini-UD-Q4_K_M.gguf',   'size': '~13 GB',   'vram': None, 'family': 'Inkling 2'},
+    {'slug': 'inkling2-mini',    'name': 'Inkling 2 Mini (Q4_K_M)',      'repo': 'unsloth/Inkling-2-Mini-GGUF',     'file': 'Inkling-2-Mini-UD-Q4_K_M.gguf',   'size': '~17 GB',   'vram': None, 'family': 'Inkling 2'},
+    # Inkling 2 Small GGUFs: sharded quants live in per-quant SUBDIRECTORIES
+    # (unlike Ergo's flat shards), and the hf CLI's --include matches the full
+    # repo path — so the globs carry a leading '*' to cross the dir.
+    # Vision needs the mmproj-*.gguf sidecar from the same repo (not
+    # auto-downloaded). Needs a recent llama.cpp.
+    {'slug': 'inkling2-small-q4kxl', 'name': 'Inkling 2 Small (594B MoE, UD-Q4_K_XL)', 'repo': 'unsloth/Inkling-2-Small-GGUF',   'file': '*UD-Q4_K_XL-*.gguf',    'size': '~354 GB',  'vram': None, 'family': 'Inkling 2'},
+    {'slug': 'inkling2-small-iq3xxs', 'name': 'Inkling 2 Small (594B MoE, UD-IQ3_XXS)', 'repo': 'unsloth/Inkling-2-Small-GGUF',  'file': '*UD-IQ3_XXS-*.gguf',    'size': '~226 GB',  'vram': None, 'family': 'Inkling 2'},
+    {'slug': 'inkling2-small-iq2xxs', 'name': 'Inkling 2 Small (594B MoE, IQ2_XXS)',   'repo': 'bartowski/Inkling-2-Small-GGUF', 'file': '*Inkling-2-Small-IQ2_XXS-*.gguf', 'size': '~166 GB',  'vram': None, 'family': 'Inkling 2'},
     {'slug': 'ive-4b',           'name': 'IVE-4B (Q4_K_M)',             'repo': 'Hansda/IVE-4B-GGUF',              'file': 'IVE-4B-Q4_K_M.gguf',              'size': '~2.2 GB',  'vram': None, 'family': 'IVE (illuin)'},
     {'slug': 'ivonnet-0.8b',     'name': 'Ivonnet-0.8B (Q4_K_M)',        'repo': 'Hansda/Ivonnet-0.8B-GGUF',        'file': 'Ivonnet-0.8B-Q4_K_M.gguf',        'size': '~0.4 GB',  'vram': None, 'family': 'Ivonnet (illuin)'},
     {'slug': 'gpt-oss-20b',      'name': 'GPT-OSS 20B (Q4_K_M)',        'repo': 'unsloth/gpt-oss-20b-GGUF',       'file': 'gpt-oss-20b-Q4_K_M.gguf',         'size': '~11.6 GB', 'vram': 16, 'family': 'GPT-OSS'},
