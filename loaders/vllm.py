@@ -27,8 +27,14 @@ Multi-GPU (tensor parallel > 1) notes per vendor:
   quant), so its numbers carry over to GGUF.
 """
 import os
+import re
+import shlex
 import shutil
+from platform_compat import IS_WINDOWS, ps_native_arg, ps_quote
 from .base import Loader, _run, expand, load_platform_config, scan_hf_cache, write_scripts, which
+
+# Windows has no native vLLM: it runs in Docker Desktop (WSL2 + NVIDIA runtime).
+WINDOWS_VLLM_IMAGE = 'vllm/vllm-openai:latest'
 
 
 def _is_amd_system():
@@ -278,6 +284,10 @@ class VllmLoader(Loader):
             return {'installed': True, 'version': version, 'detail': f'binary: {binary}', 'images': images}
         if images:
             return {'installed': True, 'version': None, 'detail': f'{len(images)} docker image(s): {images[0]}', 'images': images}
+        if IS_WINDOWS:
+            detail = (f'no vLLM docker image - run: docker pull {WINDOWS_VLLM_IMAGE} (~10 GB)'
+                      if which('docker') else 'needs Docker Desktop (WSL2 backend) - vLLM has no native Windows build')
+            return {'installed': False, 'version': None, 'detail': detail, 'images': []}
         return {'installed': False, 'version': None, 'detail': 'no vllm binary or docker image', 'images': []}
 
     def _docker_images(self):
@@ -375,6 +385,14 @@ class VllmLoader(Loader):
             f'    --dtype {dtype}{kv_args}{offload_args}{mns_args}{tool_args}{rope_args}{perf_args}'
         )
 
+        if IS_WINDOWS:
+            return self._build_windows_service(
+                key, model, params, gpus=gpus, port=port, tp=tp, gmu=gmu, mml=mml, dtype=dtype,
+                kv_cache=kv_cache, max_num_seqs=max_num_seqs, vendor=vendor, log_file=log_file,
+                # serve_flags is bash text (line continuations, single-quoted
+                # JSON); shlex turns it into the argument list.
+                p_env=p_env, flags=shlex.split(serve_flags.replace('\\\n', ' ')))
+
         if which('vllm'):
             # Binary path. AMD multi-GPU: disable P2P (no PCIe atomics on some
             # topologies — RCCL falls back to the SHM transport) and SDMA.
@@ -458,6 +476,77 @@ echo "vllm {key} stopped"
                 'gpus': gpus, 'port': port, 'tensor_parallel_size': tp,
                 'gpu_memory_utilization': gmu, 'max_model_len': mml, 'dtype': dtype,
                 'kv_cache': kv_cache, 'vendor': vendor,
+                **({'max_num_seqs': max_num_seqs} if max_num_seqs > 0 else {}),
+                'perf_preset': [x for x in (params.get('perf_preset') if isinstance(params.get('perf_preset'), list) else ([] if not params.get('perf_preset') or params.get('perf_preset') == 'default' else [params.get('perf_preset')]))],
+            },
+        }
+        return {'service': service, 'start_script': start_path, 'stop_script': stop_path}
+
+    def _build_windows_service(self, key, model, params, *, gpus, port, tp, gmu, mml, dtype,
+                               kv_cache, max_num_seqs, vendor, log_file, p_env, flags):
+        """Windows: vLLM in Docker Desktop. Port published on 127.0.0.1 only
+        (no --network=host there), the Windows HF cache mounted, a local model
+        dir mounted under /models. --pull never: a 10 GB image download inside
+        a start request would time out; detect() says to pull it first."""
+        if vendor == 'amd':
+            raise NotImplementedError('vLLM on Windows needs an NVIDIA GPU (Docker Desktop has no ROCm)')
+        image = params.get('image') or ''
+        if not image:
+            images = self._docker_images()
+            image = images[0] if images else WINDOWS_VLLM_IMAGE
+        container = f'mgr_{key}'
+        devices = ','.join(map(str, gpus))
+        served = model
+        mounts = ['-v', f"{expand('~/.cache/huggingface')}:/root/.cache/huggingface"]
+        model_abs = os.path.expanduser(model)
+        if os.path.isdir(model_abs):
+            name = re.sub(r'[^A-Za-z0-9._-]', '_', os.path.basename(os.path.normpath(model_abs)))
+            served = f'/models/{name}'
+            mounts += ['-v', f'{model_abs}:{served}:ro']
+        env_args = []
+        for k, v in {'VLLM_NO_USAGE_STATS': '1', **p_env}.items():
+            env_args += ['-e', f'{k}={v}']
+        run_args = (['run', '-d', '--pull', 'never', '--name', container, '--ipc=host',
+                     '--gpus', f'device={devices}', '-p', f'127.0.0.1:{port}:{port}']
+                    + env_args + mounts + [image, '--model', served] + flags)
+        ps_args = ', '.join(ps_native_arg(a) for a in run_args)
+        follow = f'/d /s /c ""docker" logs -f {container} > "{log_file}" 2>&1"'
+        start = '\n'.join([
+            # native stderr must not turn into terminating errors (PS 5.1)
+            "$ErrorActionPreference = 'Continue'",
+            f'$log = {ps_quote(log_file)}',
+            'New-Item -ItemType Directory -Force -Path (Split-Path $log) | Out-Null',
+            f'docker rm -f {container} 2>&1 | Out-Null',
+            f'$out = docker {ps_args} 2>&1',
+            'if ($LASTEXITCODE -ne 0) {',
+            '    $msg = "$out"',
+            "    if ($msg -match 'No such image') { $msg = " + ps_quote(
+                f'image {image} is not pulled - run: docker pull {image}') + ' }',
+            '    Write-Error $msg; exit 1',
+            '}',
+            f'Start-Process -FilePath cmd.exe -ArgumentList {ps_quote(follow)} -WindowStyle Hidden',
+            f'Write-Output {ps_quote(f"vllm {model} starting in docker on port {port} (log: {log_file})")}',
+        ]) + '\n'
+        stop = '\n'.join([
+            "$ErrorActionPreference = 'Continue'",
+            f'docker stop --time 60 {container} 2>&1 | Out-Null',
+            f'docker rm -f {container} 2>&1 | Out-Null',
+            f'Write-Output {ps_quote(f"vllm {key} stopped")}',
+        ]) + '\n'
+        start_path, stop_path = write_scripts(start, stop, key)
+        service = {
+            'name': f'{model} (vLLM, docker)',
+            'start_script': start_path,
+            'stop_script': stop_path,
+            'container_name': container,
+            'process_pattern': f'docker logs -f {container}',
+            'log_file': log_file,
+            'loader': self.key,
+            'generated': True,
+            'default_params': {
+                'gpus': gpus, 'port': port, 'tensor_parallel_size': tp,
+                'gpu_memory_utilization': gmu, 'max_model_len': mml, 'dtype': dtype,
+                'kv_cache': kv_cache, 'vendor': vendor, 'image': image,
                 **({'max_num_seqs': max_num_seqs} if max_num_seqs > 0 else {}),
                 'perf_preset': [x for x in (params.get('perf_preset') if isinstance(params.get('perf_preset'), list) else ([] if not params.get('perf_preset') or params.get('perf_preset') == 'default' else [params.get('perf_preset')]))],
             },

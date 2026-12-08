@@ -6,6 +6,8 @@ import re
 import subprocess
 import shutil
 
+from platform_compat import IS_WINDOWS
+
 # ---------------------------------------------------------------------------
 # Platform config (machine-specific knobs, auto-created with sane defaults)
 # ---------------------------------------------------------------------------
@@ -168,7 +170,8 @@ def _run(cmd, timeout=10):
 
 
 def expand(p):
-    return os.path.expanduser(p)
+    p = os.path.expanduser(p)
+    return os.path.normpath(p) if IS_WINDOWS else p  # '~/x' -> C:\Users\me\x, not C:\Users\me/x
 
 
 _TAIL_CHUNK = 64 * 1024
@@ -218,6 +221,11 @@ def _scripts_dir(cfg=None):
     return d
 
 
+def pid_file(key, cfg=None):
+    """PID file a Windows start script writes and its stop script reads."""
+    return os.path.join(_scripts_dir(cfg), f'mgr_{key}.pid')
+
+
 def _extra_path():
     """PATH for subprocess/which: the service's PATH + common user bin dirs.
 
@@ -229,6 +237,11 @@ def _extra_path():
     base = os.environ.get('PATH', '/usr/bin:/bin')
     extras = ['/usr/local/bin', expand('~/.lmstudio/bin'), expand('~/.local/bin'),
               expand('~/.cargo/bin'), '/opt/rocm/bin']
+    if IS_WINDOWS:
+        # Where scripts\windows\ installers put things; a fresh install's
+        # user-PATH change only reaches processes started after it.
+        extras = [expand('~/llama.cpp/bin'), expand('~/.lmstudio/bin'),
+                  os.path.join(os.environ.get('LOCALAPPDATA', expand('~')), 'Programs', 'Ollama')]
     parts = base.split(os.pathsep)
     for e in extras:
         if e not in parts:
@@ -547,12 +560,13 @@ def write_scripts(start_content, stop_content, key, cfg=None):
     cfg = cfg or load_platform_config()
     d = _scripts_dir(cfg)
     os.makedirs(d, exist_ok=True)
-    start_path = os.path.join(d, f'mgr_{key}_start.sh')
-    stop_path = os.path.join(d, f'mgr_{key}_stop.sh')
+    ext = '.ps1' if IS_WINDOWS else '.sh'
+    start_path = os.path.join(d, f'mgr_{key}_start{ext}')
+    stop_path = os.path.join(d, f'mgr_{key}_stop{ext}')
 
     def _with_path_header(content):
         lines = content.splitlines(keepends=True)
-        if lines and lines[0].startswith('#!'):
+        if lines and lines[0].startswith('#!') and not IS_WINDOWS:
             lines.insert(1, f'export PATH="{_extra_path()}:$PATH"\n')
         return ''.join(lines)
 
