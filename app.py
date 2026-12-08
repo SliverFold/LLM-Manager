@@ -4676,6 +4676,194 @@ def set_alerts():
     return jsonify({'success': True, 'config': cfg, 'test_sent': test_sent})
 
 
+# ---------------------------------------------------------------------------
+# Cloud endpoints (0.5.382) — the Cloud card's backend. A provider is just
+# {name, base_url (OpenAI-compatible), api_key, default model}; there is NO
+# local process, so nothing here touches SERVICES, start/stop scripts, the
+# watchdog or the GPU budget. Endpoints live in config/cloud.json (gitignored
+# — it stores API keys) and chat is PROXIED through the backend: the browser
+# never sees the key and provider CORS never applies. The global _security_gate
+# already covers these routes (loopback-or-token, Origin/CSRF walls).
+# ---------------------------------------------------------------------------
+CLOUD_FILE = Path(__file__).resolve().parent / 'config' / 'cloud.json'
+CLOUD_MAX_ENDPOINTS = 12
+_CLOUD_PROBE_CACHE = {}    # eid -> (monotonic_ts, probe dict)
+
+
+def _cloud_load():
+    try:
+        raw = json.loads(CLOUD_FILE.read_text())
+    except Exception:
+        raw = {}
+    return {k: v for k, v in raw.items() if isinstance(v, dict)} if isinstance(raw, dict) else {}
+
+
+def _cloud_save(endpoints):
+    CLOUD_FILE.parent.mkdir(parents=True, exist_ok=True)
+    CLOUD_FILE.write_text(json.dumps(endpoints, indent=2) + '\n')
+
+
+def _cloud_norm_base(url):
+    """Normalize to an OpenAI-compatible base ending in /v1."""
+    u = (url or '').strip().rstrip('/')
+    if not u.endswith('/v1'):
+        u += '/v1'
+    return u
+
+
+def _cloud_public(eid, ep):
+    """What the UI may see — the API key itself NEVER leaves the backend."""
+    key = ep.get('api_key') or ''
+    return {'id': eid, 'name': ep.get('name', ''), 'base_url': ep.get('base_url', ''),
+            'model': ep.get('model', ''), 'has_key': bool(key),
+            'key_hint': ('…' + key[-4:]) if len(key) > 4 else ('set' if key else '')}
+
+
+def _cloud_probe(eid, force=False):
+    """Health: GET {base}/models. Cached 10 s so a dashboard poll storm cannot
+    hammer a provider. Returns None for an unknown id."""
+    ep = _cloud_load().get(eid)
+    if ep is None:
+        return None
+    hit = _CLOUD_PROBE_CACHE.get(eid)
+    if not force and hit and time.monotonic() - hit[0] < 10:
+        return hit[1]
+    out = {'ok': False, 'models': [], 'latency_ms': None, 'error': ''}
+    try:
+        req = urllib.request.Request((ep.get('base_url') or '') + '/models')
+        if ep.get('api_key'):
+            req.add_header('Authorization', 'Bearer ' + ep['api_key'])
+        t0 = time.monotonic()
+        with urllib.request.urlopen(req, timeout=6) as r:
+            data = json.loads(r.read().decode('utf-8', 'replace'))
+        ids = sorted({m.get('id') for m in (data.get('data') or [])
+                      if isinstance(m, dict) and m.get('id')})
+        out.update(ok=True, models=ids[:200],
+                   latency_ms=int((time.monotonic() - t0) * 1000))
+    except urllib.error.HTTPError as e:
+        out['error'] = f'HTTP {e.code}'
+    except Exception as e:
+        out['error'] = str(e)[:180]
+    _CLOUD_PROBE_CACHE[eid] = (time.monotonic(), out)
+    return out
+
+
+@app.route('/api/cloud')
+def cloud_list():
+    eps = _cloud_load()
+    probes = {}
+    for eid in eps:
+        hit = _CLOUD_PROBE_CACHE.get(eid)
+        probes[eid] = hit[1] if hit and time.monotonic() - hit[0] < 60 else None
+    return jsonify({'success': True,
+                    'endpoints': [_cloud_public(k, v) for k, v in eps.items()],
+                    'probes': probes, 'max': CLOUD_MAX_ENDPOINTS})
+
+
+@app.route('/api/cloud/add', methods=['POST'])
+def cloud_add():
+    data = request.get_json(silent=True) or {}
+    name = str(data.get('name') or '').strip()[:60]
+    base = str(data.get('base_url') or '').strip()
+    key = str(data.get('api_key') or '').strip()[:400]
+    model = str(data.get('model') or '').strip()[:120]
+    if not name:
+        return jsonify({'success': False, 'message': 'name required'}), 400
+    if not re.match(r'^https?://[^\s/]+', base):
+        return jsonify({'success': False,
+                        'message': 'base_url must start with http:// or https://'}), 400
+    eps = _cloud_load()
+    if len(eps) >= CLOUD_MAX_ENDPOINTS:
+        return jsonify({'success': False,
+                        'message': f'cloud endpoint limit reached ({CLOUD_MAX_ENDPOINTS})'}), 400
+    eid = 'c' + os.urandom(4).hex()
+    eps[eid] = {'name': name, 'base_url': _cloud_norm_base(base), 'api_key': key,
+                'model': model, 'added': time.time()}
+    try:
+        _cloud_save(eps)
+    except OSError as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
+    return jsonify({'success': True, 'id': eid, 'endpoint': _cloud_public(eid, eps[eid])})
+
+
+@app.route('/api/cloud/remove', methods=['POST'])
+def cloud_remove():
+    data = request.get_json(silent=True) or {}
+    eid = str(data.get('id') or '')
+    eps = _cloud_load()
+    if eid not in eps:
+        return jsonify({'success': False, 'message': 'endpoint not found'}), 404
+    del eps[eid]
+    try:
+        _cloud_save(eps)
+    except OSError as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
+    _CLOUD_PROBE_CACHE.pop(eid, None)
+    return jsonify({'success': True})
+
+
+@app.route('/api/cloud/probe/<eid>')
+def cloud_probe_route(eid):
+    r = _cloud_probe(eid, force=request.args.get('force') == '1')
+    if r is None:
+        return jsonify({'success': False, 'message': 'endpoint not found'}), 404
+    return jsonify({'success': True, **r})
+
+
+@app.route('/api/cloud/chat', methods=['POST'])
+def cloud_chat():
+    """Server-side proxy to {base}/chat/completions. History is trimmed hard
+    (last 32 msgs, 16k chars each) so the card can never be talked into
+    forwarding a megabyte prompt, and the key stays in the backend."""
+    data = request.get_json(silent=True) or {}
+    ep = _cloud_load().get(str(data.get('id') or ''))
+    if ep is None:
+        return jsonify({'success': False, 'message': 'endpoint not found'}), 404
+    raw_msgs = data.get('messages')
+    if not isinstance(raw_msgs, list) or not raw_msgs:
+        return jsonify({'success': False, 'message': 'messages required'}), 400
+    msgs = [{'role': str(m.get('role') or 'user')[:16],
+             'content': str(m.get('content') or '')[:16000]}
+            for m in raw_msgs[-32:] if isinstance(m, dict)]
+    model = str(data.get('model') or ep.get('model') or '').strip()[:160]
+    if not model:
+        return jsonify({'success': False,
+                        'message': 'no model chosen — pick one (the endpoint advertises none if the probe failed)'}), 400
+    payload = {'model': model, 'messages': msgs}
+    try:
+        mt = data.get('max_tokens')
+        if mt:
+            payload['max_tokens'] = max(1, min(8192, int(mt)))
+    except (TypeError, ValueError):
+        pass
+    try:
+        req = urllib.request.Request(
+            (ep.get('base_url') or '') + '/chat/completions',
+            data=json.dumps(payload).encode('utf-8'), method='POST',
+            headers={'Content-Type': 'application/json'})
+        if ep.get('api_key'):
+            req.add_header('Authorization', 'Bearer ' + ep['api_key'])
+        with urllib.request.urlopen(req, timeout=90) as r:
+            out = json.loads(r.read().decode('utf-8', 'replace'))
+        choice = (out.get('choices') or [{}])[0]
+        content = ((choice.get('message') or {}).get('content'))
+        if content is None:
+            content = choice.get('text') or ''
+        return jsonify({'success': True, 'content': str(content)[:32000],
+                        'model': out.get('model') or model,
+                        'usage': out.get('usage') or {},
+                        'finish_reason': choice.get('finish_reason') or ''})
+    except urllib.error.HTTPError as e:
+        try:
+            body = e.read().decode('utf-8', 'replace')[:300]
+        except Exception:
+            body = ''
+        return jsonify({'success': False,
+                        'message': f'provider returned HTTP {e.code}: {body}'}), 502
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)[:200]}), 502
+
+
 @app.route('/api/watchdog')
 def watchdog_state():
     return jsonify({'success': True,

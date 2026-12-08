@@ -83,6 +83,23 @@ Webhook delivery: Slack/Discord webhooks get JSON, anything else (ntfy,
 DIY) a plain-text POST. Same alert tag has a 60 s cooldown. Alerts are also
 raised for low free disk (under `disk_min_gb`, default 10 GB).
 
+## Cloud endpoints
+
+The Cloud card talks to OpenAI-compatible **remote** providers (OpenRouter,
+DeepSeek, a friend's server…). Not service cards: no start/stop scripts, no
+watchdog, no GPU budget. Endpoints live in `config/cloud.json` (gitignored —
+it stores API keys) and chat is **proxied by the backend**, so the browser
+never sees a key and provider CORS never applies. Health = `GET {base}/models`,
+cached 10 s per endpoint.
+
+| Route | Notes |
+|---|---|
+| `GET /api/cloud` | `{endpoints": [{id","name","base_url","model","has_key","key_hint"}], "probes": {id: probe\|null}}` — `key_hint` is the last 4 chars only; the raw key never leaves the backend |
+| `POST /api/cloud/add` | `{name", "base_url", "api_key", "model"}`; http(s) only, base normalized to `…/v1`; max 12 endpoints → `{id", "endpoint"}` |
+| `POST /api/cloud/remove` | `{id"}` |
+| `GET /api/cloud/probe/<id>` | `{ok", "models": [ids], "latency_ms", "error"}`; `?force=1` bypasses the 10 s cache |
+| `POST /api/cloud/chat` | `{id", "model", "messages": [{role, content}], "max_tokens"?}` → `{content", "model", "usage", "finish_reason"}`; history trimmed to last 32 msgs / 16 k chars each, 90 s provider timeout, provider errors surface as 502 with the provider code |
+
 ## Backup / restore / self-update
 
 | Route | Notes |

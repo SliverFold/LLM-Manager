@@ -9,6 +9,7 @@ import { ThroughputChart } from '@/components/dashboard/throughput-chart';
 import { TotalsCard } from '@/components/dashboard/totals-card';
 import { BenchmarkScoresCard } from '@/components/dashboard/benchmark-scores-card';
 import { LiveBenchCard } from '@/components/dashboard/livebench-card';
+import { CloudCard } from '@/components/dashboard/cloud-card';
 import { Orderable } from '@/components/dashboard/orderable';
 import { LogsViewer } from '@/components/dashboard/logs-viewer';
 import { AddServiceDialog } from '@/components/dashboard/add-service-dialog';
@@ -81,7 +82,7 @@ export default function DashboardPage() {
   // Generation card is pinned to the top of the left column (the installer
   // section always renders it first, without a handle).
   const CARD_LEFT_DEFAULT = ['backend', 'frontend', 'system', 'media'];
-  const CARD_RIGHT_DEFAULT = ['totals', 'throughput', 'benchmark', 'livebench'];
+  const CARD_RIGHT_DEFAULT = ['totals', 'throughput', 'benchmark', 'livebench', 'cloud'];
   const mergeOrder = (saved: string[] | undefined, dflt: string[]) => {
     const s = Array.isArray(saved) ? saved.filter((id) => dflt.includes(id)) : [];
     return [...s, ...dflt.filter((id) => !s.includes(id))];
@@ -438,6 +439,7 @@ export default function DashboardPage() {
                           <BenchmarkScoresCard activeServiceKey={effectiveKey} pollSeconds={pollSeconds} />
                         );
                         else if (id === 'livebench') node = <LiveBenchCard />;
+                        else if (id === 'cloud') node = <CloudCard />;
                         if (!node) return null;
                         const canUp = shown > 0;
                         shown += 1;

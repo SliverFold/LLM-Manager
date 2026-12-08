@@ -4,6 +4,23 @@ Notable changes to LLM-Manager. Newest first.
 
 ## [2026-12-08]
 
+### Added — Cloud card (chat with remote models)
+- New right-column **Cloud** card: register any OpenAI-compatible provider
+  (base URL + API key + optional default model), each with a live `/v1/models`
+  health dot and latency. Chat happens right in the card — pick provider,
+  pick model, talk. Not a service card: remote endpoints have no local
+  process, so no scripts/watchdog/GPU budget.
+- Keys are stored in `config/cloud.json` (gitignored) on the backend and
+  **never sent to the browser**; chat is proxied by `POST /api/cloud/chat`,
+  which also sidesteps provider CORS. Probe results cached 10 s/endpoint so
+  opening the card can't storm providers. History trimmed (32 msgs / 16k
+  chars), provider errors surface verbatim (502 + provider code).
+- Routes: `GET /api/cloud`, `POST /api/cloud/add|remove`,
+  `GET /api/cloud/probe/<id>`, `POST /api/cloud/chat` (docs/API.md).
+  Cap: 12 endpoints. `tests/test_cloud.py` covers add/validation/persist/
+  probe/chat/remove/cap (26 checks); live-verified end-to-end against a
+  stub provider (add → probe → chat → 401 passthrough → remove).
+
 ### Merged — native Windows support (PR #3, by @anddom03)
 - `windows/` service layer (setup.ps1, uninstall.ps1, manager/launcher/ports),
   `scripts/windows/` installers, and `platform_compat.py` — one platform
