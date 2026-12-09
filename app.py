@@ -4883,6 +4883,8 @@ def cloud_add():
     base = str(data.get('base_url') or '').strip()
     key = str(data.get('api_key') or '').strip()[:400]
     model = str(data.get('model') or '').strip()[:120]
+    if model.startswith('models/'):
+        model = model[len('models/'):]  # Google's list ids carry the prefix
     if not name:
         return jsonify({'success': False, 'message': 'name required'}), 400
     if not re.match(r'^https?://[^\s/]+', base):
@@ -4930,7 +4932,13 @@ def cloud_set():
     if ep is None:
         return jsonify({'success': False, 'message': 'endpoint not found'}), 404
     if data.get('model') is not None:
-        ep['model'] = str(data.get('model') or '').strip()[:120]
+        m = str(data.get('model') or '').strip()[:120]
+        # Google's /models lists ids as 'models/<name>'; normalize the
+        # redundant prefix so the stored default always equals a bare chat
+        # model name. Names with meaningful slashes (meta-llama/…) are kept.
+        if m.startswith('models/'):
+            m = m[len('models/'):]
+        ep['model'] = m
     if data.get('harness') is not None:
         kind = str(data.get('harness') or 'hermes')
         if kind not in CHAT_HARNESS_KINDS:

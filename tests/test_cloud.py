@@ -246,6 +246,9 @@ def test_set_and_frontend_choice():
           'set model updates the default')
     check(json.loads(app.CLOUD_FILE.read_text())[eid]['model'] == 'model-b',
           'model persisted to cloud.json')
+    r = client.post('/api/cloud/set', json={'id': eid, 'model': 'models/model-b2'})
+    check((r.get_json().get('endpoint') or {}).get('model') == 'model-b2',
+          "Google's 'models/<name>' prefix normalized on set")
     check(client.post('/api/cloud/set', json={'id': eid, 'harness': 'bogus'}).status_code == 400,
           'unknown harness -> 400')
     r = client.post('/api/cloud/set', json={'id': eid, 'harness': 'opencode'})
