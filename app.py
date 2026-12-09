@@ -12214,12 +12214,12 @@ def download_radiance_model():
 
 @app.route('/api/installer/radiance/uninstall', methods=['POST'])
 def uninstall_radiance_endpoint():
-    """Uninstall Radiance: remove all radiance-* containers."""
-    names = installer.uninstall_radiance()
-    installer._write_uninstall_log(
-        'radiance', 'removed: ' + ', '.join(names) if names else 'nothing to remove')
+    """Uninstall Radiance: remove radiance containers, image and volumes
+    (model weights kept, message says where)."""
+    success, message = installer.uninstall_radiance()
+    installer._write_uninstall_log('radiance', message)
     _INSTALLER_STATUS_CACHE.clear()   # badges must reflect it without a reload
-    return jsonify({'success': True, 'message': f'Removed {len(names)} container(s)', 'containers': names})
+    return jsonify({'success': success, 'message': message})
 
 
 @app.route('/api/installer/comfyui/models', methods=['GET'])

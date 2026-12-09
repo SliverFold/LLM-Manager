@@ -4,6 +4,20 @@ Notable changes to LLM-Manager. Newest first.
 
 ## [2026-12-09]
 
+### Fixed — Radiance uninstall never actually uninstalled
+- **The container filter was `name=radiance-` (dash) but containers are named
+  `radiance_<model>` (underscore) — it matched nothing.** The leftover container
+  pinned the image, so `docker rmi` failed and Radiance correctly kept
+  detecting as installed forever. Detection had the same blind spot (the card
+  never listed the container either). Both filters fixed; uninstall now also
+  sweeps the legacy `stilldeadcode/vllm-radiance` image old containers ran
+  from, and reports what went plus where the kept model weights live.
+- **"Uninstalled: <date>" now available on every backend/frontend card** —
+  media/gateway kinds (LocalAI, LiteLLM, InvokeAI, WAN-P, Fugue, ACE-Step,
+  DiffRhythm, MusicGPT, SGLang, TensorRT-LLM, KoboldCpp, llamafile, Basalt)
+  were missing from the last-log kind list, so their cards could never show
+  the note even though their uninstalls wrote logs.
+
 ### Fixed — installer UI freshness
 - **Cards now say "Uninstalled: <date>" after a removal** — Paiton, Radiance and
   Strata uninstalls wrote no uninstall log, so their date line kept showing the

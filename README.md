@@ -630,6 +630,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.403 (2026-12-09): **Radiance uninstall actually uninstalls** — the container filter `name=radiance-` (dash) never matched the real `radiance_<model>` names, so the leftover container pinned the image and the card stayed "Installed" forever; filters fixed (detect + uninstall), the legacy `vllm-radiance` image is swept too, and "Uninstalled: date" now covers every backend/frontend card (LocalAI, LiteLLM, InvokeAI, ACE-Step… all media slugs added to the log-kind list).
 - 0.5.402 (2026-12-09): **cards show "Uninstalled: date"** — Paiton/Radiance/Strata uninstalls wrote no uninstall log so the card kept saying "Installed: <old date>"; they now record an uninstall log (visible under Logs) and clear the backend status cache, so badge + date line update instantly.
 - 0.5.401 (2026-12-09): **installer badges update instantly** — finishing an install/uninstall/update (or losing the job to a backend restart) re-detects installer status right away; no page reload, no waiting for the next poll.
 - 0.5.400 (2026-12-09): **Paiton uninstall wipes everything** — it removed only containers and left the 40 GB plugin image, `paiton-*` cache volumes and the 37 GB repo clone (model-cache weights included) behind; it now removes containers → all image tags/digest copies → volumes → repo (`remove_repo: false` opts out; confirm text in 9 languages says so). Radiance uninstall also removes its image + volumes (kept the 1.34 GB image before). New `tests/test_uninstall_completeness.py`.

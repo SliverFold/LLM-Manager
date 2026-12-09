@@ -1001,7 +1001,7 @@ def detect_radiance():
         if txt.strip():
             out['installed_at'] = _iso_docker_created(txt.strip())
     # containers (running or stopped)
-    rc, txt = _run(['docker', 'ps', '-a', '--filter', 'name=radiance-', '--format', '{{.Names}}\t{{.Status}}'], timeout=10)
+    rc, txt = _run(['docker', 'ps', '-a', '--filter', 'name=radiance', '--format', '{{.Names}}\t{{.Status}}'], timeout=10)
     lines = [l for l in (txt.strip().splitlines() or []) if l.strip()]
     for line in lines:
         name, status = (line.split('\t') + [''])[:2]
@@ -3103,22 +3103,51 @@ def start_radiance_download_job(params):
 
 
 def uninstall_radiance():
-    """Uninstall Radiance: remove all radiance-* containers, the
-    stilldeadcode/radiance image (every tag) and radiance-* volumes. The old
-    version removed only containers and left the image behind. Model weights
-    are user data and stay (same policy as the media uninstallers)."""
+    """Uninstall Radiance: remove all radiance containers, the
+    stilldeadcode/radiance image (every tag) and radiance volumes. The old
+    version removed only containers (and its 'radiance-' name filter never even
+    matched the real underscore container names, so the image was pinned by the
+    leftover container and survived too). Model weights are user data and stay
+    (same policy as the media uninstallers) — the message says where they are.
+    Returns (success, message).
+    """
     names = []
-    containers = _run(['docker', 'ps', '-a', '--filter', 'name=radiance-', '--format', '{{.Names}}'], timeout=10)
+    # 'radiance' not 'radiance-' — containers are named radiance_<model>
+    containers = _run(['docker', 'ps', '-a', '--filter', 'name=radiance', '--format', '{{.Names}}'], timeout=10)
     for name in [l for l in (containers[1].strip().splitlines() or []) if l.strip()]:
         _run(['docker', 'rm', '-f', name], timeout=30)
         names.append(name)
-    rc, txt = _run(['docker', 'images', 'stilldeadcode/radiance', '-q'], timeout=20)
-    for img_id in [i.strip() for i in (txt.strip().splitlines() or []) if i.strip()]:
-        _run(['docker', 'rmi', img_id], timeout=180)
+    images = 0
+    # Sweep every radiance image the stack ever used: stilldeadcode/radiance
+    # (current) and stilldeadcode/vllm-radiance (legacy, what old containers
+    # ran from). Match on repo so digest copies go too.
+    rc, txt = _run(['docker', 'images', '--format', '{{.Repository}} {{.ID}}'], timeout=20)
+    for line in (txt.strip().splitlines() or []):
+        parts = line.split(' ', 1)
+        if len(parts) != 2:
+            continue
+        repo, img_id = parts
+        if repo.startswith('stilldeadcode/') and 'radiance' in repo:
+            rc2, _ = _run(['docker', 'rmi', img_id], timeout=180)
+            if rc2 == 0:
+                images += 1
+    vols = 0
     rc, txt = _run(['docker', 'volume', 'ls', '--filter', 'name=radiance', '--format', '{{.Name}}'], timeout=10)
     for vol in [v.strip() for v in (txt.strip().splitlines() or []) if v.strip()]:
         _run(['docker', 'volume', 'rm', vol], timeout=60)
-    return names
+        vols += 1
+    parts = []
+    if names:
+        parts.append(f'{len(names)} container(s)')
+    if images:
+        parts.append(f'{images} image(s)')
+    if vols:
+        parts.append(f'{vols} volume(s)')
+    msg = 'removed ' + ', '.join(parts) if parts else 'nothing to remove'
+    weights = Path.home() / 'radiance'
+    if weights.is_dir():
+        msg += f' — model weights kept in {weights} (delete manually to free the disk)'
+    return True, msg
 
 
 def start_uninstall_job(kind, params):
@@ -5440,10 +5469,14 @@ _INSTALLER_LOG_PATTERNS = {
 }
 
 # Every installer card kind (for the "Updated:" date line + last-logs endpoint).
+# Media/gateway slugs included: their uninstalls run as jobs and write
+# uninstall_<slug> logs, so the cards can show "Uninstalled: <date>" too.
 _LAST_LOG_KINDS = (
     'vllm', 'paiton', 'radiance', 'lmstudio', 'llamacpp', 'ollama', 'strata',
     'hermes', 'openviking', 'vcc', 'comfyui', 'guidellm', 'intel', 'qwen', 'codex', 'aider',
-    'opencode', 'openclaw', 'openhands',
+    'opencode', 'openclaw', 'openhands', 'localai', 'litellm',
+    'invokeai', 'wangp', 'fugue', 'acestep', 'diffrhythm', 'musicgpt',
+    'sglang', 'tensorrt', 'koboldcpp', 'llamafile', 'basalt',
 )
 
 

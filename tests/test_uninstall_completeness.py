@@ -44,7 +44,8 @@ def test_paiton_repo_guarded_before_rmtree():
 def test_radiance_uninstall_removes_image_and_volumes():
     src = _fn_src('uninstall_radiance')
     assert "docker', 'rm', '-f" in src
-    assert "images', 'stilldeadcode/radiance', '-q'" in src
+    assert "'radiance' in repo" in src, \
+        'must sweep every stilldeadcode/*radiance* image (current + legacy vllm-radiance)'
     assert "'rmi'" in src
     assert "'volume', 'rm'" in src
 
@@ -72,3 +73,29 @@ def test_paiton_and_radiance_uninstall_write_a_log():
     pats = re.search(r"_INSTALLER_LOG_PATTERNS = \{(.*?)\}", SRC, re.S).group(1)
     for kind in ('paiton', 'strata', 'radiance'):
         assert f'uninstall_{kind}' in pats, f'{kind} pattern misses uninstall log'
+
+
+def test_radiance_container_filter_matches_real_names():
+    """Containers are named radiance_<model> (underscore). The old
+    name=radiance- (dash) filter matched NOTHING, so the leftover container
+    pinned the image and 'uninstalled' Radiance still detected as installed."""
+    assert "name=radiance'" in _fn_src('uninstall_radiance'), \
+        'filter must be the bare "radiance" substring, not "radiance-"'
+    assert "name=radiance-" not in SRC, 'no dash filter may remain anywhere'
+
+
+def test_every_media_slug_can_show_uninstalled_date():
+    """Every backend/frontend card's date line comes from
+    latest_installer_log_times — so every uninstallable kind must be in
+    _LAST_LOG_KINDS, or its card can never say 'Uninstalled:'."""
+    m = re.search(r"_LAST_LOG_KINDS = \((.*?)\)", SRC, re.S)
+    kinds = set(re.findall(r"'([a-z]+)'", m.group(1)))
+    for slug in ('localai', 'litellm', 'invokeai', 'wangp', 'fugue', 'acestep',
+                 'diffrhythm', 'musicgpt', 'sglang', 'tensorrt', 'koboldcpp',
+                 'llamafile', 'basalt'):
+        assert slug in kinds, f'{slug} missing from _LAST_LOG_KINDS'
+    # frontend cards must agree (MEDIA_SLUGS drives updatedLine(s))
+    fe = (ROOT / 'frontend' / 'components' / 'dashboard' / 'installer-section.tsx').read_text(encoding='utf-8')
+    fem = re.search(r"const MEDIA_SLUGS = \[(.*?)\]", fe, re.S)
+    for slug in re.findall(r"'([a-z]+)'", fem.group(1)):
+        assert slug in kinds, f'{slug} on a frontend card but not in _LAST_LOG_KINDS'
