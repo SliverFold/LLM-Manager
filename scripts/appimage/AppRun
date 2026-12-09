@@ -5,11 +5,11 @@
 # logs/ and scripts/generated/. So the payload is mirrored into a writable
 # home (default ~/.local/share/llm-manager, override: LLM_MANAGER_HOME) and
 # the SAME two processes the systemd units run are started from there:
-#   backend  : runtime/py python + wheels -> app.py        (Flask, :9000)
-#   frontend : runtime/node node          -> server.js     (Next standalone, :3000)
+#   backend  : runtime/py python + wheels -> app.py        (Flask, :9100)
+#   frontend : runtime/node node          -> server.js     (Next standalone, :3100)
 #
-# 'stop' kills only the backend/frontend pids — model processes the Manager
-# started keep running (same KillMode=process semantics as the service units).
+# 'stop' (and any manager death: window close, systemctl stop) also unloads
+# every model/container/venv the Manager started — the AppImage owns them.
 #
 # Commands:  (none) | start | stop | restart | status | logs | ports | gui | install-service | uninstall-service
 # GUI:       Bare './AppImage' opens the dashboard as a window app when a desktop
@@ -18,7 +18,7 @@
 #            Closing the window exits; the Manager is stopped only if the
 #            window command started it. First launch asks once (services /
 #            menu+autostart / just run); LLM_MANAGER_FIRST_RUN forces the choice.
-# Ports:     PORT (backend, default 9000)  FPORT (frontend, default 3000)
+# Ports:     PORT (backend, default 9100)  FPORT (frontend, default 3100)
 #            'ports <bp> <fp>' saves them permanently (ports.env in the data home);
 #            real env vars still win over saved values.
 # Bind:      HOST (backend, default 127.0.0.1)  FHOST (frontend, default 127.0.0.1)
@@ -36,8 +36,8 @@ HOME_DIR="${LLM_MANAGER_HOME:-$HOME/.local/share/llm-manager}"
 if [ -f "$HOME_DIR/ports.env" ]; then set -a; . "$HOME_DIR/ports.env"; set +a; fi
 LOGS="$HOME_DIR/logs"
 RUN="$HOME_DIR/run"
-BACKEND_PORT="${PORT:-9000}"
-FRONTEND_PORT="${FPORT:-3000}"
+BACKEND_PORT="${PORT:-9100}"
+FRONTEND_PORT="${FPORT:-3100}"
 HOST_BIND="${HOST:-127.0.0.1}"
 FRONTEND_HOST="${FHOST:-127.0.0.1}"
 API_URL="${API_URL:-http://localhost:${BACKEND_PORT}}"
@@ -87,6 +87,7 @@ do_start() {
   # nothing spawned here holds the launching terminal's stdout open.
   ( cd "$HOME_DIR/app" && \
     exec env PYTHONPATH="$HOME_DIR/runtime/wheels" PYTHONUNBUFFERED=1 \
+    LLM_MANAGER_CHILD_CARE=1 \
     HOST="$HOST_BIND" PORT="$BACKEND_PORT" \
     nohup "$PY" app.py ) >>"$LOGS/backend.log" 2>&1 </dev/null &
   echo $! >"$RUN/backend.pid"
@@ -112,16 +113,19 @@ do_start() {
 }
 
 do_stop() {
-  local stopped=0
+  local stopped=0 s i
   for s in backend frontend; do
     if alive "$s"; then
       kill "$(cat "$RUN/$s.pid")" 2>/dev/null || true
       stopped=1
     fi
-    rm -f "$RUN/$s.pid"
   done
-  # LLM-Manager stopped; model processes it launched are untouched.
-  if [ "$stopped" = 1 ]; then echo "Stopped (model services left running)."; else echo "Not running."; fi
+  # The backend's exit handler unloads every model/container/venv it manages;
+  # wait for it to finish (its TimeoutStopSec budget) before declaring done.
+  for i in $(seq 1 40); do alive backend || break; sleep 1; done
+  for s in backend frontend; do rm -f "$RUN/$s.pid"; done
+  # LLM-Manager stopped; model services it launched are unloaded with it.
+  if [ "$stopped" = 1 ]; then echo "Stopped (model services and containers unloaded)."; else echo "Not running."; fi
 }
 
 do_status() {
@@ -269,12 +273,15 @@ Environment="HOST=$HOST_BIND"
 Environment="PORT=$BACKEND_PORT"
 Environment="PYTHONPATH=$HOME_DIR/runtime/wheels"
 Environment="PYTHONUNBUFFERED=1"
+Environment="LLM_MANAGER_CHILD_CARE=1"
 EnvironmentFile=-$HOME_DIR/app/config/security.env
 ExecStart=$PY $HOME_DIR/app/app.py
 Restart=always
 RestartSec=10
 KillMode=process
-TimeoutStopSec=15
+# The exit handler unloads model services (docker stop scripts get ~8s each),
+# so allow generous stop time before SIGKILL.
+TimeoutStopSec=45
 
 [Install]
 WantedBy=default.target

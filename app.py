@@ -3634,15 +3634,17 @@ def remove_service(service_key):
         'deleted_scripts': deleted_scripts,
     })
 
-@app.route('/api/stop_all', methods=['POST'])
-def stop_all():
-    """Stop ALL services (unload every model). Used by the top-of-page 'Unload all' button.
+def _stop_all_local(shutdown=False):
+    """Stop every running service (the body of /api/stop_all, callable without
+    a request context — the AppImage's shutdown handler uses it so the manager
+    dying also unloads the models and containers it manages).
 
-    Iterates every service in services.json, runs its stop_script if running, and returns
-    a per-service result. Idempotent — already-stopped services are reported as such.
+    shutdown=True uses a short per-script budget: a dying process must not sit
+    in `docker stop --time 60` for a minute while systemd counts down toward
+    SIGKILL. Idempotent — already-stopped services are reported as such.
     """
     results = {}
-    for key, service in SERVICES.items():
+    for key, service in list(SERVICES.items()):
         status = check_service_status(key, force=True)
         if status.get('status') == 'running':
             WATCHDOG.setdefault(key, {'prev_running': True, 'stop_ts': time.time(),
@@ -3650,14 +3652,20 @@ def stop_all():
                                       'gaveup': False, 'wd_restarted': False,
                                       'last_cause': ''})['stop_ts'] = time.time()
             try:
-                result = pc.run_script(service['stop_script'], timeout=30)
+                result = pc.run_script(service['stop_script'], timeout=8 if shutdown else 30)
                 ok = result.returncode == 0
                 results[key] = {'success': ok, 'message': 'stopped' if ok else result.stderr}
             except Exception as e:
                 results[key] = {'success': False, 'message': str(e)}
         else:
             results[key] = {'success': True, 'message': 'not running'}
-    return jsonify({'success': True, 'results': results})
+    return results
+
+
+@app.route('/api/stop_all', methods=['POST'])
+def stop_all():
+    """Stop ALL services (unload every model). Used by the top-of-page 'Unload all' button."""
+    return jsonify({'success': True, 'results': _stop_all_local()})
 
 @app.route('/api/hermes/switch', methods=['POST'])
 def switch_hermes_port():
@@ -8103,10 +8111,41 @@ def _totals_flush_now(reason):
     except Exception as e:
         print(f'totals: flush failed ({reason}): {e}')
 
+def _child_care_enabled():
+    """True when this backend should unload its model services on death.
+
+    The AppImage sets LLM_MANAGER_CHILD_CARE=1 in its units and do_start: an
+    AppImage IS the whole system for its user, so when it stops, every model
+    and container it started should stop with it. The classic install leaves
+    the var unset and keeps the long-standing behavior (models survive a
+    backend restart / upgrade)."""
+    return os.environ.get("LLM_MANAGER_CHILD_CARE", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _child_care_shutdown():
+    """Kill the models/containers/venvs this manager started (best effort)."""
+    try:
+        results = _stop_all_local(shutdown=True)
+        touched = [k for k, v in results.items() if v.get("message") != "not running"]
+        if touched:
+            print(f"child-care: unloaded {len(touched)} service(s) on shutdown: "
+                  f"{', '.join(touched)}", flush=True)
+    except Exception as e:
+        print(f"child-care: stop-all failed on shutdown: {e}", flush=True)
+
+
+if _child_care_enabled():
+    # Also unload on a clean interpreter exit (no signal). The signal handler
+    # below uses os._exit, so the two paths never double-run.
+    atexit.register(_child_care_shutdown)
+
+
 def _totals_signal_handler(signum, frame):
     # SIGTERM (systemctl stop/restart) and SIGINT would otherwise kill the
     # process without running atexit handlers — flush, then exit clean.
     _totals_flush_now(f'signal {signum}')
+    if _child_care_enabled():
+        _child_care_shutdown()
     os._exit(0)
 
 # Flush on every exit path: SIGTERM/SIGINT (systemctl stop/restart) and

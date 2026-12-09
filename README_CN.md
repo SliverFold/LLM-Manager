@@ -79,9 +79,11 @@ cd LLM-Manager
 无桌面环境不会被打扰；脚本可用 `LLM_MANAGER_FIRST_RUN=run|autostart|service` 预设答案。
 
 其他命令：`stop`、`status`、`logs`、`start`（刻意后台启动）、`gui`（强制打开
-窗口）、`ports 9100 3100`（永久改用其他端口，例如与服务安装版并行运行），以及
+窗口）、`ports <后端> <前端>`（默认已是 **9100/3100**，不会与经典安装的 9000/3000
+冲突；此命令用于永久改端口），以及
 `install-service` —— 最后这个会切换为
-开机自启的后台服务，和 `setup.sh` 相同。首次运行会解压到 `~/.local/share/llm-manager`
+开机自启的后台服务，和 `setup.sh` 相同。停止 AppImage（关窗口、`stop` 或停止服务）
+会一并卸载它管理的模型、容器和 venv 进程 —— AppImage 全权负责自己这一整套。首次运行会解压到 `~/.local/share/llm-manager`
 （配置和日志都在那里；删除即可重置）。Ubuntu 24.04+ 需在前面加
 `APPIMAGE_EXTRACT_AND_RUN=1`（系统缺少 libfuse2）。
 

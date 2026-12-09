@@ -95,10 +95,14 @@ launches are never interrupted; `LLM_MANAGER_FIRST_RUN=run|autostart|service`
 answers for scripts.
 
 Other commands: `stop`, `status`, `logs`, `start` (headless on purpose), `gui`
-(force the window), `ports 9100 3100` (use other ports
-permanently, e.g. to run it next to a service install), and `install-service` —
+(force the window), `ports <backend> <frontend>` (it already uses **9100/3100**
+by default, so it never clashes with a classic 9000/3000 install; this command
+changes them permanently), and `install-service` —
 the last one
 switches to the boot-starting background services, the same as `setup.sh`.
+Stopping the AppImage (window close, `stop`, or the services) also unloads the
+models, containers and venv processes it manages — the AppImage owns its whole
+stack.
 First run unpacks into `~/.local/share/llm-manager` (your config and logs live
 there; delete it to reset). On Ubuntu 24.04+ prefix with
 `APPIMAGE_EXTRACT_AND_RUN=1` (the system lacks libfuse2).

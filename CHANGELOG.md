@@ -2,6 +2,20 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+## [0.5.414] - 2026-12-09
+### Changed — the AppImage is a self-contained system: own ports, owns its models
+- **Default ports are now 9100 (API) / 3100 (dashboard)** for the AppImage, so
+  it can run side by side with a classic 9000/3000 install out of the box —
+  no clash, no setup. `ports <bp> <fp>` still overrides.
+- **When the AppImage's Manager dies, its models die with it**: stopping it
+  (window close, `stop`, `systemctl stop`) unloads every model service,
+  docker container and venv process it manages before exiting. The classic
+  install keeps its long-standing behavior (models survive a backend
+  restart/upgrade); the AppImage opts in via `LLM_MANAGER_CHILD_CARE=1`.
+- `stop` now waits for the unload to finish and reports it
+  ("model services and containers unloaded"); systemd gives the backend a
+  45s budget (`TimeoutStopSec`) so docker stop scripts finish first.
+
 ## [0.5.413] - 2026-12-09
 ### Added — the AppImage is its own installer (first-launch question)
 - The first desktop launch asks **once**: *install as services* (starts at
