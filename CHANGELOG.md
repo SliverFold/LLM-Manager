@@ -4,6 +4,20 @@ Notable changes to LLM-Manager. Newest first.
 
 ## [2026-12-09]
 
+### Added — OpenViking memory inside LocalAI chats
+- The Manager now registers the **OpenViking MCP connector** with the LocalAI
+  chat app (`/api/chats/mcp-connectors`, endpoint + API key resolved from
+  `~/.openviking/ovcli.conf`) and attaches it to each manager-linked proxy
+  model, so chats in LocalAI's UI can search/read the same viking memory
+  Hermes uses. Verified live: a proxy-model chat called
+  `openviking__grep`/`search` nine times and pulled real matches out of
+  `viking://user/j/...`. The connector is created once and reused; if
+  OpenViking isn't installed the step is skipped silently.
+- Proxy model configs now declare `known_usecases: [chat, llm]` and
+  `features.functions` — without them the 5.x chat app keeps remote proxy
+  models out of its model picker ("No chat model"), since its capabilities
+  endpoint only lists backend-inferred flags and cloud-proxy infers none.
+
 ### Added — LocalAI as a chat frontend for any service card
 - Picking **LocalAI** in a service or cloud card's Chat-with dropdown makes
   LocalAI's own web UI (and its `/v1` API) a frontend for that endpoint: the

@@ -157,7 +157,9 @@ each installable with one click from the Installers section and pre-wired to
 the same OpenViking long-term memory; **LocalAI** turns its media engine into
 a frontend for the card: it registers the service as a passthrough proxy model
 in LocalAI, so its UI (and its `/v1` API, usable by any other app) chats
-through the Manager's service. Running media engines with a web interface
+through the Manager's service — and its chats get the same **OpenViking**
+memory through LocalAI's MCP connector, so the model can search and read the
+viking store mid-conversation. Running media engines with a web interface
 (KoboldCpp, ComfyUI,
 Radiance, Paiton, …) appear in the same sidebar list and open their own UIs.
 

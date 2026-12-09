@@ -64,6 +64,18 @@ Check the bell dialog: auto-restart off for that card, or the window is
 already spent (gave up). `scripts/llmctl.py watchdog` shows counters. The
 watchdog never fights manual stops — if you stopped it, that's final.
 
+## LocalAI chat app: "No chat model" or a proxy model missing from the picker
+
+The chat app only lists models whose capabilities include chat. Manager-linked
+proxy models declare `known_usecases: [chat, llm]` in
+`~/localai/models/manager-<key>.yaml` — if that key is missing (hand-edited
+config, old Manager version), the model loads and answers on `/v1` but stays
+out of the picker. Check `curl -s http://127.0.0.1:8081/api/models/capabilities`
+— the model should show `FLAG_CHAT`/`FLAG_LLM`; re-click **Connect chat app to
+Hermes** on the card to regenerate the config. "The context window of this
+model is too small" → the chat app needs ≥24k tokens for tool-equipped chats;
+click **Set the window to 32768** in the banner.
+
 ## Logs ate the disk / logs too big to open
 
 Service logs are capped automatically (default 12 MB → keep newest 6 MB,
