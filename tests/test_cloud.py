@@ -10,6 +10,8 @@ Covers the guarantees the Cloud card depends on:
   4. Chat is proxied server-side: key forwarded, provider error passthrough,
      history trimmed to the last 32 messages.
   5. Remove works, second remove 404s, and the 12-endpoint cap holds.
+  6. ?cloud= chat links: unknown id 400, dead endpoint 503 pre-flight,
+     live endpoint mints a ticket with the endpoint's model, force=1 opens anyway.
 
 The cloud store is redirected to a temp file (app.CLOUD_FILE) so the live
 config/cloud.json is never touched, and the provider is a local fake
@@ -189,9 +191,53 @@ def test_remove_and_cap():
     check(len(data) == app.CLOUD_MAX_ENDPOINTS, 'cap count persisted in cloud.json')
 
 
+def test_webapp_link_cloud():
+    print('test_webapp_link_cloud')
+    client, base = setup()
+    r = client.get('/api/hermes/webapp-link?cloud=ghost')
+    check(r.status_code == 400, 'unknown cloud id -> 400')
+
+    eid = _add(client, base).get_json()['id']
+    eid_dead = _add(client, base, name='dead', api_key='wrong-key').get_json()['id']
+    r = client.get(f'/api/hermes/webapp-link?cloud={eid_dead}')
+    check(r.status_code == 503, 'dead endpoint -> 503 pre-flight (no hermes spawned)')
+    check('probe failed' in r.get_json()['message'], '503 message names the probe failure')
+
+    # Stub the heavy half (hermes profile create / webapp spawn) and verify the
+    # branch wires model + profile through correctly.
+    seen = {}
+    orig_ensure, orig_run = app._ensure_cloud_hermes_profile, app.subprocess.run
+    def fake_ensure(e, ep, model):
+        seen.update(eid=e, base=ep.get('base_url'), model=model)
+        return 'cloud-fake'
+    def fake_run(cmd, **kw):
+        seen['cmd'] = cmd
+        class R:
+            returncode, stdout, stderr = 0, 'http://127.0.0.1:9120/webapp/launch#ticket=abc123', ''
+        return R()
+    try:
+        app._ensure_cloud_hermes_profile = fake_ensure
+        app.subprocess.run = fake_run
+        r = client.get(f'/api/hermes/webapp-link?cloud={eid}')
+        d = r.get_json()
+        check(r.status_code == 200 and d.get('url', '').endswith('launch#ticket=abc123'),
+              'live endpoint -> launch ticket minted')
+        check(seen.get('model') == 'model-a' and seen.get('base') == base + '/v1',
+              'endpoint default model + base_url reach the profile layer')
+        check(' '.join(seen.get('cmd', [])) == 'hermes -p cloud-fake webapp --no-open --skip-build',
+              'webapp spawned with the cloud chat profile')
+        r = client.get(f'/api/hermes/webapp-link?cloud={eid}&model=model-b')
+        check(seen.get('model') == 'model-b', 'model= override forwarded')
+        r = client.get(f'/api/hermes/webapp-link?cloud={eid_dead}&force=1')
+        check(r.status_code == 200, 'force=1 bypasses the failed pre-flight')
+    finally:
+        app._ensure_cloud_hermes_profile, app.subprocess.run = orig_ensure, orig_run
+
+
 if __name__ == '__main__':
     for fn in [test_add_validation_and_masking, test_normalize,
-               test_probe_and_chat, test_remove_and_cap]:
+               test_probe_and_chat, test_remove_and_cap,
+               test_webapp_link_cloud]:
         fn()
     print()
     if FAILS:

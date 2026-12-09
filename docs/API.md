@@ -98,6 +98,7 @@ cached 10 s per endpoint.
 | `POST /api/cloud/add` | `{name", "base_url", "api_key", "model"}`; http(s) only, base normalized to `…/v1`; max 12 endpoints → `{id", "endpoint"}` |
 | `POST /api/cloud/remove` | `{id"}` |
 | `GET /api/cloud/probe/<id>` | `{ok", "models": [ids], "latency_ms", "error"}`; `?force=1` bypasses the 10 s cache |
+| `GET /api/hermes/webapp-link?cloud=<id>` | mint a Hermes webapp launch link for a full chat on this endpoint (`[&model=]` override, `[&force=1]` skips the probe pre-flight); unknown id 400, failed probe 503 with reason |
 | `POST /api/cloud/chat` | `{id", "model", "messages": [{role, content}], "max_tokens"?}` → `{content", "model", "usage", "finish_reason"}`; history trimmed to last 32 msgs / 16 k chars each, 90 s provider timeout, provider errors surface as 502 with the provider code |
 
 ## Backup / restore / self-update

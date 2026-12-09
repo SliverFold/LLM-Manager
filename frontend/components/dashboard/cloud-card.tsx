@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Cloud, Eraser, Plus, RefreshCw, Send, Trash2 } from 'lucide-react';
+import { Bot, Cloud, Eraser, Plus, RefreshCw, Send, Trash2 } from 'lucide-react';
 import { useLang } from '@/lib/i18n';
 import { getApiUrl } from '@/lib/api-config';
 import { Button } from '@/components/ui/button';
@@ -42,6 +42,7 @@ export function CloudCard() {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
+  const [opening, setOpening] = useState(false);
   const [expanded, setExpanded] = useState(() => {
     try { return (localStorage.getItem('dashboard.cloudOpen') ?? '1') === '1'; } catch { return true; }
   });
@@ -167,6 +168,25 @@ export function CloudCard() {
     }
   };
 
+  // Chat button -> a full Hermes webapp tab bound to a per-endpoint Hermes
+  // profile (model/base_url/key synced from this endpoint on every click).
+  // Same /api/hermes/webapp-link path the service cards use, ?cloud= flavor.
+  const openHermes = async () => {
+    if (!sel || opening) return;
+    setOpening(true);
+    try {
+      const res = await fetch(getApiUrl(
+        `/api/hermes/webapp-link?cloud=${encodeURIComponent(sel)}&model=${encodeURIComponent(model)}`));
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || d.success === false) throw new Error(d.message || `HTTP ${res.status}`);
+      window.open(d.url, '_blank', 'noopener');
+    } catch (e) {
+      toast.error(String((e as Error).message));
+    } finally {
+      setOpening(false);
+    }
+  };
+
   const selEp = eps.find((e) => e.id === sel);
   const selProbe = probes[sel];
   const modelChoices = selProbe?.models?.length ? selProbe.models : (selEp?.model ? [selEp.model] : []);
@@ -266,6 +286,10 @@ export function CloudCard() {
               {modelChoices.length === 0 && <option value="">{t('cloud.noModels')}</option>}
               {modelChoices.map((m) => <option key={m} value={m}>{m}</option>)}
             </select>
+            <Button size="sm" variant="ghost" className="h-7 gap-1 px-2 text-[11px]"
+              title={t('cloud.hermesTip')} onClick={openHermes} disabled={opening}>
+              <Bot className="h-3 w-3" />{t('cloud.hermes')}
+            </Button>
             <Button size="sm" variant="ghost" className="h-7 px-2 text-muted-foreground"
               title={t('cloud.clear')} onClick={() => setMsgs([])}>
               <Eraser className="h-3 w-3" />

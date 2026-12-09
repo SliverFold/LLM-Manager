@@ -4,6 +4,21 @@ Notable changes to LLM-Manager. Newest first.
 
 ## [2026-12-08]
 
+### Added — Cloud endpoints open a full Hermes chat (Open in Hermes)
+- The Cloud card's endpoints row gained an **Open in Hermes** button: it
+  launches a dedicated Hermes profile (`cloud-<name>`) bound to the saved
+  endpoint, so the chat opens a real Hermes tab — tools, memory, sessions —
+  against a provider that has no local process at all.
+- model / base_url / API key re-sync into that profile on every click (the
+  key rides in the profile `.env` and still never reaches the browser), and
+  the tab signs in with the same one-use webapp launch ticket the service
+  cards use.
+- Same pre-flight discipline as local cards: a failed endpoint probe returns
+  503 with the reason instead of opening a tab that could never answer;
+  `?force=1` opens anyway (e.g. auth-only providers). The profile name is
+  pinned in `config/cloud.json`, so renaming an endpoint can't orphan it.
+- Backend: `GET /api/hermes/webapp-link?cloud=<id>[&model=][&force=1]`.
+
 ### Fixed — llama.cpp Windows installer dead-ended on half-published releases
 - upstream creates the bNNNN release object minutes before its assets finish
   uploading; the script pinned to the newest release, so during that window a

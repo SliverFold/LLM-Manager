@@ -4085,7 +4085,7 @@ def get_hermes_webapp_link():
     manager UI can open it in a new tab and sign that browser in.
 
     The Webapp authenticates each browser with a one-use launch ticket
-    (``/webapp/launch#ticket=*** valid ~60s), minted by the running gateway. A
+    (``/webapp/launch#ticket=<onetime> valid ~60s), minted by the running gateway. A
     plain new tab at the base URL has no session token and shows "Sign in to
     Hermes". We ask ``hermes webapp`` for a fresh link and hand it back; the
     button opens it immediately (well inside the 60s window).
@@ -4100,6 +4100,34 @@ def get_hermes_webapp_link():
     """
     profile = request.args.get('profile', '')
     service_key = request.args.get('service', '')
+    cloud_id = request.args.get('cloud', '')
+    if cloud_id:
+        # Cloud card chat button: a full Hermes session against a saved cloud
+        # endpoint. Same profile machinery as the service cards, but bound to
+        # the provider's own URL — there is no local engine to pre-flight, so
+        # the pre-flight is the provider probe itself (/v1/models).
+        ep = _cloud_load().get(cloud_id)
+        if ep is None:
+            return jsonify({'success': False,
+                            'message': f'Unknown cloud endpoint: {cloud_id}'}), 400
+        probe = _cloud_probe(cloud_id)
+        model = (request.args.get('model') or '').strip()[:160] or (ep.get('model') or '')
+        if not model and probe and probe.get('models'):
+            model = probe['models'][0]
+        if not request.args.get('force'):
+            if probe and not probe['ok']:
+                return jsonify({'success': False, 'message':
+                                f'The cloud endpoint probe failed ({probe.get("error") or "unreachable"}) — a '
+                                f'Hermes tab on it would only ever time out. force=1 opens anyway.'}), 503
+            if not model:
+                return jsonify({'success': False, 'message':
+                                'No model selected and the endpoint lists none — pick one on the card '
+                                'first (force=1 to open anyway).'}), 503
+        try:
+            profile = _ensure_cloud_hermes_profile(cloud_id, ep, model)
+        except Exception as e:
+            return jsonify({'success': False,
+                            'message': f'Could not prepare the chat profile: {e}'}), 500
     if service_key:
         service = SERVICES.get(service_key)
         if service is None:
@@ -4746,6 +4774,47 @@ def _cloud_probe(eid, force=False):
         out['error'] = str(e)[:180]
     _CLOUD_PROBE_CACHE[eid] = (time.monotonic(), out)
     return out
+
+
+def _ensure_cloud_hermes_profile(eid, ep, model_id):
+    """Create + configure a Hermes profile bound to a cloud endpoint, so the
+    Cloud card's chat button opens a full Hermes session (tools, memory,
+    sessions) against a provider that has no local process. Mirrors
+    _ensure_hermes_profile, but base_url is the provider's own URL and the API
+    key rides in the profile .env. The profile name is picked once and saved
+    back into cloud.json, so renaming the endpoint can't orphan the chat."""
+    eps = _cloud_load()
+    profile = (ep.get('hermes_profile') or '').strip()
+    if not profile:
+        slug = _profile_slug(ep.get('name') or '') or eid[:8]
+        taken = {(e.get('hermes_profile') or '') for k, e in eps.items() if k != eid}
+        profile = f'cloud-{slug}-{eid[:6]}' if f'cloud-{slug}' in taken else f'cloud-{slug}'
+    pdir = Path.home() / '.hermes' / 'profiles' / profile
+    env = _hermes_env()
+    if not (pdir / 'config.yaml').exists():
+        r = subprocess.run(['hermes', 'profile', 'create', profile, '--no-alias'],
+                           capture_output=True, text=True, timeout=60, env=env)
+        if r.returncode != 0:
+            raise RuntimeError(f'hermes profile create failed: {(r.stdout + r.stderr).strip()[:300]}')
+    ak = ep.get('api_key') or ''
+    settings = [
+        ('model.default', model_id),
+        ('model.provider', 'custom'),
+        ('model.base_url', ep.get('base_url') or ''),
+        ('model.api_key', '${HERMES_MODEL_API_KEY}' if ak else ''),
+        ('model.context_length', '0'),
+    ]
+    for key, val in settings:
+        if not val:
+            continue
+        subprocess.run(['hermes', '-p', profile, 'config', 'set', key, val],
+                       capture_output=True, text=True, timeout=30, env=env)
+    if ak:
+        _write_profile_env(pdir, 'HERMES_MODEL_API_KEY', ak)
+    if eps.get(eid) is not None and (eps[eid].get('hermes_profile') or '') != profile:
+        eps[eid]['hermes_profile'] = profile
+        _cloud_save(eps)
+    return profile
 
 
 @app.route('/api/cloud')
