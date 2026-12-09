@@ -97,6 +97,9 @@ Status and plan:
 ---
 
 ## What you can do
+<details>
+
+<summary>Click to expand — run and watch models, chat, cloud providers, downloads, benchmarks, Model Map, installers, themes</summary>
 
 ### Start, stop, and watch your models
 
@@ -378,7 +381,9 @@ touched.
 - **Stale-tab auto-reload** — open tabs detect when the manager updates and
   reload themselves, so you're never looking at an old UI.
 
+
 ---
+</details>
 
 ## Supported backends
 
@@ -434,6 +439,9 @@ model downloads and GPU-pinned start:
 ---
 
 ## Security
+<details>
+
+<summary>Local-only by default — how to expose it to your network safely, and what that protects you from</summary>
 
 Out of the box the Manager is **local-only**: the dashboard (:3000) and the
 API (:9000) bind to `127.0.0.1`, so only this machine can reach them. There
@@ -461,7 +469,13 @@ themselves (vLLM, llama.cpp…) still answer openly on the ports you gave
 them — that is what makes them usable from your other tools; keep those on
 a network you trust.
 
+</details>
+
 ## Troubleshooting
+
+<details>
+
+<summary>White screen, missing GPU details, service won’t start, config not applying</summary>
 
 **The page is a white screen or looks unstyled (bare buttons and text, no styling).**
 The HTML loads, but its JavaScript/CSS chunks 404 — the standalone tree's
@@ -501,9 +515,15 @@ which restarts automatically).
 **I changed the config and the UI is blank / shows old services.**
 Same fix — **Restart Manager**.
 
+
 ---
+</details>
 
 ## For developers
+
+<details>
+
+<summary>Manual install, systemd units, config format, backend API table, project structure</summary>
 
 ### Manual install
 
@@ -612,7 +632,9 @@ python scripts/make-slideshow-gif.py llm-manager
 python scripts/make-slideshow-gif.py hermes
 ```
 
+
 ---
+</details>
 
 ## Contributing
 
