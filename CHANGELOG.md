@@ -4,6 +4,13 @@ Notable changes to LLM-Manager. Newest first.
 
 ## [2026-12-09]
 
+### Fixed — installer UI freshness
+- **Installed/Not-installed badges flip the moment an install/uninstall/update
+  finishes** — no more page reload waiting for the next status poll. Every
+  installer job completion (including jobs lost to a backend restart), the
+  Radiance uninstall and the Paiton uninstall now trigger an immediate
+  re-detection of installer status.
+
 ### Fixed — uninstall completeness (Paiton / Radiance)
 - **Paiton uninstall now wipes everything.** It removed only containers and
   left a 40 GB plugin image, `paiton-*` cache volumes and the 37 GB repo

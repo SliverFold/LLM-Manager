@@ -645,6 +645,9 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
 }) {
   const { t } = useLang();
   const [status, setStatus] = useState<InstallerStatus | null>(null);
+  // Bumped by install/uninstall/update completions so the Installed badges
+  // flip the moment a job ends instead of waiting for the next poll tick.
+  const [statusTick, setStatusTick] = useState(0);
   const [venv, setVenv] = useState('~/vllm-venv');
   const [channel, setChannel] = useState<'nightly' | 'stable'>('nightly');
   const [comfyDir, setComfyDir] = useState('~/ComfyUI-plain');
@@ -967,7 +970,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
       active = false;
       clearInterval(id);
     };
-  }, [venv, comfyDir, qwenVenv, vccProfile, ovProfile, pollSeconds]);
+  }, [venv, comfyDir, qwenVenv, vccProfile, ovProfile, pollSeconds, statusTick]);
 
   // Preselect the hermes default profile for VCC + OpenViking on first load
   // (never overrides a profile the user picked).
@@ -1127,7 +1130,9 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
               else if (/-(invokeai|wangp|fugue|localai|acestep|diffrhythm|musicgpt)/.test(logJob)) refreshMedia();
             }
             setLogJob(null);
-            const done = data.status === 'done';
+            setStatusTick((x) => x + 1);   // re-detect immediately: a finished
+            const done = data.status === 'done';  // install/uninstall must flip
+                                                 // the badges without a page reload
             const okKey = logJobType === 'uninstall' ? 'inst.uninstallDone' : logJobType === 'update' ? 'inst.updateDone' : 'inst.installDone';
             const failKey = logJobType === 'uninstall' ? 'inst.uninstallFailed' : logJobType === 'update' ? 'inst.updateFailed' : 'inst.installFailed';
             toast.success(done ? t(okKey) : t(failKey));
@@ -1155,6 +1160,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
           setMediaUpdating(null);
           setMediaDownloading(null);
           setLogJob(null);
+          setStatusTick((x) => x + 1);
         }
       } catch {
         // ignore
@@ -1861,6 +1867,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
       toast.error(t('inst.uninstallFailed', { msg: e?.message || String(e) }));
     } finally {
       setUninstalling(null);
+      setStatusTick((x) => x + 1);
     }
   }, [t]);
 
@@ -2405,6 +2412,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                     try {
                       const res = await fetch(getApiUrl('/api/installer/paiton/uninstall'), { method: 'POST' });
                       const data = await res.json();
+                      setStatusTick((x) => x + 1);
                       if (data.success) toast.success(data.message || t('inst.paitonUninstalled'));
                       else toast.error(data.message || t('inst.startFailed'));
                     } catch (e: any) {
