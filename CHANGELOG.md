@@ -2,6 +2,13 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+## [0.5.410] - 2026-12-09
+### Added — `ports` command for the AppImage
+- `./LLM-Manager-x86_64.AppImage ports <backend> <frontend>` saves a permanent
+  port pair (e.g. `ports 9100 3100`) in the data home, so the AppImage can run
+  **alongside** the service install instead of clashing on 9000/3000. Real
+  env vars (`PORT`/`FPORT`) still override saved values.
+
 ## [0.5.409] - 2026-12-09
 ### Added — AppImage packaging (one portable file)
 - **`scripts/build_appimage.sh`** builds `dist/LLM-Manager-x86_64.AppImage`: the

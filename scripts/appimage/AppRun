@@ -11,8 +11,10 @@
 # 'stop' kills only the backend/frontend pids — model processes the Manager
 # started keep running (same KillMode=process semantics as the service units).
 #
-# Commands:  start | stop | restart | status | logs | install-service | uninstall-service
+# Commands:  start | stop | restart | status | logs | ports | install-service | uninstall-service
 # Ports:     PORT (backend, default 9000)  FPORT (frontend, default 3000)
+#            'ports <bp> <fp>' saves them permanently (ports.env in the data home);
+#            real env vars still win over saved values.
 # Bind:      HOST (backend, default 127.0.0.1)  FHOST (frontend, default 127.0.0.1)
 set -euo pipefail
 
@@ -24,6 +26,8 @@ fi
 SRC_APP="$APPDIR/payload/app"
 SRC_RT="$APPDIR/payload/runtime"
 HOME_DIR="${LLM_MANAGER_HOME:-$HOME/.local/share/llm-manager}"
+# Saved port config (written by the 'ports' command); env vars still override.
+if [ -f "$HOME_DIR/ports.env" ]; then set -a; . "$HOME_DIR/ports.env"; set +a; fi
 LOGS="$HOME_DIR/logs"
 RUN="$HOME_DIR/run"
 BACKEND_PORT="${PORT:-9000}"
@@ -127,6 +131,18 @@ do_logs() {
   tail -n 40 "$LOGS/backend.log" "$LOGS/frontend.log" 2>/dev/null || echo "no logs yet"
 }
 
+do_ports() {
+  local bp="${1:-}" fp="${2:-}"
+  if ! [[ "$bp" =~ ^[0-9]+$ && "$fp" =~ ^[0-9]+$ ]] ||
+     [ "$bp" -lt 1 ] || [ "$fp" -lt 1 ] || [ "$bp" -gt 65535 ] || [ "$fp" -gt 65535 ]; then
+    echo "usage: $0 ports <backend-port> <frontend-port>   (e.g. ports 9100 3100)" >&2
+    return 1
+  fi
+  mkdir -p "$HOME_DIR"
+  printf 'PORT=%s\nFPORT=%s\n' "$bp" "$fp" > "$HOME_DIR/ports.env"
+  echo "Saved: API :$bp, dashboard :$fp ($HOME_DIR/ports.env). Restart to apply."
+}
+
 UNIT_DIR="$HOME/.config/systemd/user"
 
 do_install_service() {
@@ -196,6 +212,7 @@ case "${1:-start}" in
   restart) do_stop; do_start ;;
   status) do_status ;;
   logs) do_logs ;;
+  ports) do_ports "${2:-}" "${3:-}" ;;
   install-service) do_install_service ;;
   uninstall-service) do_uninstall_service ;;
   *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' ;;

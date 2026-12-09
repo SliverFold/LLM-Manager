@@ -87,7 +87,9 @@ drives whatever is installed, exactly like the service version.
 ./LLM-Manager-x86_64.AppImage        # start; then open http://localhost:3000
 ```
 
-Other commands: `stop`, `status`, `logs`, and `install-service` — the last one
+Other commands: `stop`, `status`, `logs`, `ports 9100 3100` (use other ports
+permanently, e.g. to run it next to a service install), and `install-service` —
+the last one
 switches to the boot-starting background services, the same as `setup.sh`.
 First run unpacks into `~/.local/share/llm-manager` (your config and logs live
 there; delete it to reset). On Ubuntu 24.04+ prefix with
