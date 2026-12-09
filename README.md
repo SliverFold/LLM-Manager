@@ -1,12 +1,13 @@
 # LLM Manager
 
 A web dashboard for running AI models on your own computer. Start and stop models
-with a button, watch your GPU in real time, chat with your models in the browser,
-benchmark any running model with real numbers, see every model and data store on
-your disk in one map, and install the tools you need (vLLM, Radiance, Hermes,
-ComfyUI) from the same page — no terminal required. With Radiance you can even
-run a single model tensor-parallel across several AMD GPUs, with context lengths
-up to 1M tokens.
+with a button, watch your GPU in real time, chat with your models in the browser
+(or plug in a cloud provider's API key and chat with those too), benchmark any
+running model with real numbers, see every model and data store on your disk in
+one map, and install the tools you need (vLLM, llama.cpp, Hermes, ComfyUI) from
+the same page — no terminal required. With Radiance you can even run a single
+model tensor-parallel across several AMD GPUs, with context lengths up to 1M
+tokens.
 
 <div align="center">
 
@@ -156,6 +157,23 @@ memory, and opening that harness's own web UI attached to the service
 instead. Running media engines with a web interface (KoboldCpp, ComfyUI,
 Radiance, Paiton, …) appear in the same sidebar list and open their own UIs.
 
+### Chat with cloud providers
+
+The **Cloud** card adds hosted models beside your local ones. Pick a
+**Provider** — **Google Gemini, OpenAI, Anthropic (Claude), DeepSeek, xAI
+(Grok), Mistral, Groq, Cerebras, OpenRouter, Together** — and the base URL
+fills itself (each entry shows the provider's *Get a key* link), so adding
+a cloud model is just a name and an API key; **Custom (paste URL)** takes
+any OpenAI-compatible server, and the provider is auto-detected from the
+host. The key is stored only in the Manager backend and chat is proxied
+server-side — the browser never sees it. The **Models** dropdown is curated
+live per provider (Google's current-generation chat models split into
+**free** / **paid** tier chips with their rate limits), a probe marks each
+endpoint up or down, and **Launch chat** opens the endpoint in your chat
+frontend — including a full **Hermes** agent session bound to the endpoint
+(tools and memory included, the key never leaves the backend). Up to 12
+endpoints.
+
 ### Add a new model
 
 Click **Add Service** and pick a backend (e.g. vLLM), a model, and the GPU(s)
@@ -235,11 +253,12 @@ The **Installers** section at the bottom of the page installs:
   server, many GGUF models, OpenAI-compatible API on port 11434. No system
   service is created: the service card starts and stops `ollama serve`. Its
   card has the same shared **Download a GGUF model** dropdown as llama.cpp.
-- **LM Studio + Beledarian Suite** — the LM Studio app (any Linux distro)
-  plus Beledarian's Toolbox, the agentic AI suite of LLM tools. The LM Studio
-  card also has a **Download an LM Studio model** dropdown — pick from a
-  curated list of GGUF models (Qwen 3.5/3.8, Gemma 4, and more) in Q4
-  quantizations and download them with one click.
+- **LM Studio** — the LM Studio app (any Linux distro). The installer also
+  registers the **OpenViking MCP bridge** — Hermes long-term memory and
+  agentic tools inside LM Studio — and enables developer mode + the metrics
+  collector. The card also has a **Download an LM Studio model** dropdown —
+  pick from a curated list of GGUF models (Qwen 3.5/3.8, Gemma 4, and more)
+  in Q4 quantizations and download them with one click.
 - **Paiton (release models)** — serves any Paiton release model as a Docker
   container: pick from a dropdown (Qwen4 35B-A3B in 3-bit W3A8 or 4-bit W4A8,
   Qwen3.8 27B in 3-bit W3A4 or MXFP4, GPT-OSS
@@ -272,6 +291,19 @@ The **Installers** section at the bottom of the page installs:
   backend that serves an OpenAI-compatible API (vLLM, Paiton, LM Studio,
   Radiance, Ollama) — point the tools at your backend in their
   own settings.
+- **Strata (large models on modest hardware)** — the experimental engine
+  described under [Supported backends](#supported-backends): the installer
+  pulls the Docker image for your GPU family, installs the terminal CLI, and
+  offers a curated model list; **Create service** on the card registers the
+  service afterwards.
+- **Brains & Tools (intelligence benchmarks)** — installs lm-eval-harness +
+  datasets (IFEval, GSM8K, MMLU-Pro) and the official LiveBench harness into
+  a dedicated venv; powers the **Brains**, **Tools** and **LiveBench**
+  benchmark suites on the service cards.
+- **Chat harnesses (OpenCode, OpenClaw, OpenHands)** — experimental web-UI
+  agents that attach to any service card (see *Chat with your models*
+  above); each installs with one click and is pre-wired to the same
+  OpenViking long-term memory via the MCP bridge.
 
 Each card shows whether the tool is already installed, and a small
 **Website** link opens the project's site in a new tab so you can see what
@@ -294,8 +326,8 @@ reverses the install:
   (`~/.openviking`) is kept unless you tick "delete the memory data".
 - **ComfyUI** — removes the venv and its packages (tick "delete the
   checkout" to also remove the checkout with custom nodes, outputs, configs).
-- **LM Studio + Beledarian Suite** — removes the app and the Beledarian
-  Suite clone. Your models (`~/.lmstudio/models`) and settings are kept.
+- **LM Studio** — removes the app. Your models (`~/.lmstudio/models`) and
+  settings are kept.
 - **Radiance** — removes the Radiance containers. The Docker image and your
   downloaded models are kept, so starting the installer again re-serves them
   without re-downloading anything.
@@ -343,6 +375,26 @@ touched.
 Anything with a start/stop script and a port works — the backends above get
 extra integration (model scanning, chat, etc.).
 
+Beyond those service backends (and ComfyUI, above), the Installers section
+installs **media and extra engines** — image, video, audio and additional
+LLM runners — each appearing as a launchable card with install, update,
+model downloads and GPU-pinned start:
+
+| Engine | What it is | GPU |
+|--------|------------|-----|
+| **InvokeAI** | Node-graph image suite (SDXL, FLUX, LoRAs), web UI on :9090 | NVIDIA · AMD · Intel · CPU |
+| **WanGP** | Wan 2.2 video/image/audio in one Gradio app, quantized for low-VRAM cards (:7860) | NVIDIA · AMD |
+| **Fugue** | Node-based image/video/song workflows — desktop Qt app | NVIDIA · AMD · Intel · CPU |
+| **LocalAI** | OpenAI-compatible all-rounder — LLMs, whisper, TTS and diffusion from its model gallery (:8081) | NVIDIA · AMD · Intel · CPU |
+| **ACE-Step** | Music/song generation (ACE-Step 1.5), web UI on :7865 | NVIDIA · AMD (Intel/CPU partial) |
+| **DiffRhythm** | Full-song generation from lyrics | NVIDIA · AMD · CPU |
+| **MusicGPT** | Music/audio generation | NVIDIA · CPU |
+| **SGLang** | Fast LLM serving engine, OpenAI-compatible | NVIDIA · AMD · Intel · CPU |
+| **TensorRT-LLM** | NVIDIA's optimized LLM serving engine | NVIDIA |
+| **KoboldCpp** | Classic all-round runner: LLM chat, image and story tools (Vulkan on AMD) | NVIDIA · AMD · Intel · CPU |
+| **Llamafile** | Single-file Llama.cpp runner | NVIDIA · AMD · Intel · CPU |
+| **Basalt** | LLM engine | NVIDIA |
+
 > **Intel GPUs: supported, but limited.** The manager detects Intel graphics
 > and lights up the Intel badge on every card, and selected backends use them:
 > llama.cpp (SYCL/Vulkan), LM Studio, Strata (SYCL image), and media backends
@@ -352,9 +404,11 @@ extra integration (model scanning, chat, etc.).
 > and Radiance and Paiton are AMD-only while TensorRT-LLM is NVIDIA-only.
 
 > **Note:** the in-UI **Installers** section covers vLLM (plus the optional
-> Paiton plugin), Paiton release models, Radiance, Hermes, Hermes VCC,
-> ComfyUI, OpenViking, LM Studio + Beledarian Suite, Speed (GuideLLM), llama.cpp,
-> Ollama, and the model tools (Codex CLI, Aider, Qwen tools).
+> Paiton plugin), Paiton release models, Radiance, Strata, Hermes, Hermes
+> VCC, ComfyUI, the media and extra engines listed above, OpenViking,
+> LM Studio (with the OpenViking MCP bridge), chat harnesses (OpenCode,
+> OpenClaw, OpenHands), Speed (GuideLLM), Brains & Tools benchmarks,
+> llama.cpp, Ollama, and the model tools (Codex CLI, Aider, Qwen tools).
 
 ---
 

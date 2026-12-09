@@ -4,6 +4,17 @@ Notable changes to LLM-Manager. Newest first.
 
 ## [2026-12-08]
 
+### Changed — GitHub page caught up with the app
+- README: new **Chat with cloud providers** section (10 provider presets +
+  custom URL, live per-provider model curation with free/paid tier chips,
+  server-side keys, Open-in-Hermes); a **media and extra engines** table
+  now lists every installable engine beyond the service backends —
+  InvokeAI, WanGP, Fugue, LocalAI, ACE-Step, DiffRhythm, MusicGPT, SGLang,
+  TensorRT-LLM, KoboldCpp, Llamafile, Basalt; installer entries added for
+  Strata, Brains & Tools benchmarks and the chat harnesses (OpenCode,
+  OpenClaw, OpenHands); LM Studio documented with the OpenViking MCP
+  bridge — the retired Beledarian Suite plugin is gone from the docs.
+
 ### Added — Cloud card: provider presets (paste a key and go)
 - The add-endpoint form now starts with a **provider picker**: Google
   Gemini, OpenAI, Anthropic (Claude), DeepSeek, xAI, Mistral, Groq,
