@@ -2,16 +2,37 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+## [0.5.404] - 2026-12-09
+### Fixed
+- **Model Map double-counted one model as ~161 GB.** The store→disk name
+  matcher split `IQ3_S` into `iq3`+`s` and `IQ3_XXS` into `iq3`+`xxs`, so
+  the quant guard ('iq3' == 'iq3') let the *un-downloaded* IQ3_XXS catalog
+  row claim the IQ3_S file (its catalog row is listed first). The map then
+  showed a bogus managed row AND an orphan file row for the same 78 GB.
+  Quant labels now merge into one token (`iq3s`/`iq3xxs`/`q4km`) before
+  matching, so variants can never claim each other's files; the merged row
+  reports the scanner's GiB size, so every row uses one unit. The matcher
+  ladder (A-D) was extracted from the route into `_mm_match` — it was
+  untestable nested in the view — with a regression test that replays the
+  live catalog order (tests/test_model_map_match.py).
+
 ## [2026-12-09]
 
 ### Fixed — Radiance uninstall never actually uninstalled
-- **The container filter was `name=radiance-` (dash) but containers are named
-  `radiance_<model>` (underscore) — it matched nothing.** The leftover container
-  pinned the image, so `docker rmi` failed and Radiance correctly kept
-  detecting as installed forever. Detection had the same blind spot (the card
-  never listed the container either). Both filters fixed; uninstall now also
-  sweeps the legacy `stilldeadcode/vllm-radiance` image old containers ran
-  from, and reports what went plus where the kept model weights live.
+- **Two independent bugs, one symptom (the card stayed "Installed" forever).**
+  (1) The installer's Uninstall removed nothing for docker-kind backends:
+  `_MEDIA_KINDS` only listed 'apptainer', so Radiance (kind docker) fell
+  through the uninstaller doing nothing at all. (2) The Strata loader names
+  its containers `radiance_<model>` (prefix + model slug, by design) but
+  filtered `name=radiance-` (dash) — it matched nothing, so detect showed a
+  phantom 'image: ?' container even with nothing running, the installer
+  stamp said 'Installed: <date>', and uninstall reported 'nothing to
+  remove'. The loader's own filters now use the `radiance-` prefix (detect +
+  teardown), the manager's uninstall matches the real `radiance_<model>`
+  names, media uninstall is scoped to containers/images belonging to the
+  slug being removed (never another backend's runtime), and the legacy
+  `vllm-radiance` image old containers ran from is swept too. Uninstall
+  reports what went plus where the kept model weights live.
 - **"Uninstalled: <date>" now available on every backend/frontend card** —
   media/gateway kinds (LocalAI, LiteLLM, InvokeAI, WAN-P, Fugue, ACE-Step,
   DiffRhythm, MusicGPT, SGLang, TensorRT-LLM, KoboldCpp, llamafile, Basalt)

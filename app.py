@@ -9611,6 +9611,106 @@ def models_map_reveal():
     return jsonify({'success': ok, 'via': msg} if ok else {'success': False, 'error': msg})
 
 
+# Model Map name matching (store-managed reference -> physical file).
+# Quant labels merge into ONE token before splitting: IQ3_S -> iq3s,
+# IQ3_XXS -> iq3xxs, Q4_K_M -> q4km. Splitting on '_' left 'IQ3_S' and
+# 'IQ3_XXS' sharing the token 'iq3', so an un-downloaded catalog row could
+# claim the other variant's file off disk — the map then double-counted the
+# same 78 GB (one bogus "managed model" row + one orphan file row).
+_MM_QUANT_MERGE = re.compile(
+    r'(iq|q|nf|bf|fp|nvfp|mxfp|w)(\d+)[\s_-]*'
+    r'(xxs|k_xl|k_m|k_s|k_x|xs|k|xl|l|m|s)\b')
+
+
+def _mm_toks(name):
+    name = _MM_QUANT_MERGE.sub(
+        lambda mo: mo.group(1) + mo.group(2) + mo.group(3).replace('_', ''),
+        name.lower())
+    parts = [x for x in re.split(r'[^a-z0-9]+', name) if x]
+    t = set(parts)
+    merged = set()
+    for i in range(len(parts) - 1):
+        # dotted-number merges: qwen3.8 → also qwen38 (paiton dir names)
+        if re.match(r'^[a-z]+[0-9]+$', parts[i]) and re.match(r'^[0-9]{1,2}b?$', parts[i + 1]):
+            merged.add(parts[i] + parts[i + 1])
+    return t | merged
+
+
+def _mm_quants(t):
+    return {x for x in t if re.match(r'^(iq|q|nf|bf|fp|nvfp|mxfp|w)[0-9]', x)}
+
+
+def _mm_collapsed(name):
+    return re.sub(r'[^a-z0-9]+', '', name.lower())
+
+
+def _mm_match(ref, display_name, disk, is_svc=False):
+    """Find the on-disk entry that a store-managed/service model reference
+    points at, or None. disk entries may carry '_claimed' once claimed
+    (service refs may still re-claim them)."""
+    st_name = ref.split('/').pop()
+    # drop a trailing loader label ("… (Radiance)", "… (vLLM)")
+    sl = re.sub(r'\s*\([^()]*\)$', '', st_name).strip()
+    if len([x for x in re.split(r'[^a-z0-9]+', sl.lower()) if x]) >= 4:
+        st_name = sl
+    st_full = _mm_toks(ref)  # keeps org prefix — better overlap scoring
+    cand = None
+    # A) exact / ends-with name match (LM Studio service models are
+    #    filenames; HF org/repo matches the scan name).
+    for d in disk:
+        if d.get('_claimed') and not is_svc:
+            continue
+        if d['name'].lower() == st_name.lower() or \
+           st_name.lower().endswith(d['name'].lower()):
+            cand = d
+            break
+    # B) token subset: store tokens ⊆ file tokens (org prefix dropped).
+    if cand is None:
+        st = _mm_toks(st_name)
+        if st:
+            for d in disk:
+                if (d.get('_claimed') and not is_svc) or re.search(r'mmproj|projector', d['name'], re.I):
+                    continue
+                dt = _mm_toks(os.path.basename(d['path']) + ' ' +
+                              os.path.basename(os.path.dirname(d['path'])))
+                if st <= dt:
+                    cand = d
+                    break
+    # C) relaxed: ≥70% of store tokens overlap, and every quant token
+    #    of the reference must be in the file (no Q2→IQ3, no IQ3_XXS→IQ3_S
+    #    mismatches). Scores on the full ref (org prefix included) so org
+    #    repos win over same-size local files.
+    if cand is None:
+        st = st_full
+        if len(st) >= 4:
+            best, best_score = None, (0, 0.0)
+            for d in disk:
+                if (d.get('_claimed') and not is_svc) or re.search(r'mmproj|projector', d['name'], re.I):
+                    continue
+                dt = _mm_toks(os.path.basename(d['path']) + ' ' +
+                              os.path.basename(os.path.dirname(d['path'])))
+                overlap = len(st & dt)
+                if overlap >= 0.7 * len(st) and overlap >= 3 and _mm_quants(st) <= dt:
+                    score = (overlap, d.get('size_gb') or 0.0)
+                    if score > best_score:
+                        best, best_score = d, score
+            cand = best
+    # D) subsequence: collapsed file/parent name inside the store name
+    #    (paiton model-cache: qwen38-mxfp4 ⊂ "Qwen3.8 27B (MXFP4)").
+    if cand is None:
+        mc = _mm_collapsed(display_name)
+        for d in disk:
+            if d.get('_claimed') and not is_svc:
+                continue
+            fc = _mm_collapsed(os.path.basename(os.path.dirname(d['path'])))
+            if len(fc) >= 8:
+                it = iter(mc)
+                if all(c in it for c in fc):
+                    cand = d
+                    break
+    return cand
+
+
 @app.route('/api/models/map')
 def models_map():
     """Model Map: detected models grouped by top-level drive location.
@@ -9700,23 +9800,6 @@ def models_map():
 
     # Resolve store-managed and service references (no direct path) to the
     # physical files they point at, so every entry shows a real location.
-    def _toks(name):
-        parts = [x for x in re.split(r'[^a-z0-9]+', name.lower()) if x]
-        t = set(parts)
-        merged = set()
-        for i in range(len(parts) - 1):
-            # dotted-number merges: qwen3.8 → also qwen38 (paiton dir names)
-            if re.match(r'^[a-z]+[0-9]+$', parts[i]) and re.match(r'^[0-9]{1,2}b?$', parts[i + 1]):
-                merged.add(parts[i] + parts[i + 1])
-        return t | merged
-
-    def _quants(t):
-        return {x for x in t if re.match(
-            r'^(iq[0-9]|q[0-9]|bf[0-9]|fp[0-9]|nvfp[0-9]|mxfp[0-9]|w[0-9])', x)}
-
-    def _collapsed(name):
-        return re.sub(r'[^a-z0-9]+', '', name.lower())
-
     disk = [m for m in dedup.values()
             if m.get('path') and (m.get('size_gb') or 0) > 0]
     for m in dedup.values():
@@ -9726,67 +9809,8 @@ def models_map():
         # what's inside the parens
         mm = re.match(r'^LM Studio \((.+?)\)', m['name'])
         ref = mm.group(1) if mm else m['name']
-        st_name = ref.split('/').pop()
-        # drop a trailing loader label ("… (Radiance)", "… (vLLM)")
-        sl = re.sub(r'\s*\([^()]*\)$', '', st_name).strip()
-        if len([x for x in re.split(r'[^a-z0-9]+', sl.lower()) if x]) >= 4:
-            st_name = sl
-        st_full = _toks(ref)  # keeps org prefix — better overlap scoring
         is_svc = bool(m.get('from_service'))
-        cand = None
-        # A) exact / ends-with name match (LM Studio service models are
-        #    filenames; HF org/repo matches the scan name).
-        for d in disk:
-            if d.get('_claimed') and not is_svc:
-                continue
-            if d['name'].lower() == st_name.lower() or \
-               st_name.lower().endswith(d['name'].lower()):
-                cand = d
-                break
-        # B) token subset: store tokens ⊆ file tokens (org prefix dropped).
-        if cand is None:
-            st = _toks(st_name)
-            if st:
-                for d in disk:
-                    if (d.get('_claimed') and not is_svc) or re.search(r'mmproj|projector', d['name'], re.I):
-                        continue
-                    dt = _toks(os.path.basename(d['path']) + ' ' +
-                               os.path.basename(os.path.dirname(d['path'])))
-                    if st <= dt:
-                        cand = d
-                        break
-        # C) relaxed: ≥70% of store tokens overlap, and every quant token
-        #    of the reference must be in the file (no Q2→IQ3 mismatches).
-        #    Scores on the full ref (org prefix included) so org repos win
-        #    over same-size local files.
-        if cand is None:
-            st = st_full
-            if len(st) >= 4:
-                best, best_score = None, (0, 0.0)
-                for d in disk:
-                    if (d.get('_claimed') and not is_svc) or re.search(r'mmproj|projector', d['name'], re.I):
-                        continue
-                    dt = _toks(os.path.basename(d['path']) + ' ' +
-                               os.path.basename(os.path.dirname(d['path'])))
-                    overlap = len(st & dt)
-                    if overlap >= 0.7 * len(st) and overlap >= 3 and _quants(st) <= dt:
-                        score = (overlap, d.get('size_gb') or 0.0)
-                        if score > best_score:
-                            best, best_score = d, score
-                cand = best
-        # D) subsequence: collapsed file/parent name inside the store name
-        #    (paiton model-cache: qwen38-mxfp4 ⊂ "Qwen3.8 27B (MXFP4)").
-        if cand is None:
-            mc = _collapsed(m['name'])
-            for d in disk:
-                if d.get('_claimed') and not is_svc:
-                    continue
-                fc = _collapsed(os.path.basename(os.path.dirname(d['path'])))
-                if len(fc) >= 8:
-                    it = iter(mc)
-                    if all(c in it for c in fc):
-                        cand = d
-                        break
+        cand = _mm_match(ref, m['name'], disk, is_svc)
         if cand is not None:
             cand['_claimed'] = True
             m['path'] = cand['path']
