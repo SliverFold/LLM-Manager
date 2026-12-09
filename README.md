@@ -52,6 +52,8 @@ generation throughput, and the one-click installers:
 
 ## Quick start
 
+### Linux
+
 Four steps:
 
 ```bash
