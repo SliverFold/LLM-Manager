@@ -108,6 +108,8 @@ def test_litellm_router_empty_state_refuses(tmp_path, monkeypatch):
 def test_litellm_router_config_is_0600(tmp_path, monkeypatch):
     import os
     import stat
+    if os.name == 'nt':
+        return  # Windows has no POSIX mode bits; 0600 is a POSIX guarantee
     _fake_router_state(monkeypatch, ports_up={8000})
     app._litellm_write_router(tmp_path / 'gw')
     mode = stat.S_IMODE(os.stat(tmp_path / 'gw' / 'config.yaml').st_mode)
@@ -117,6 +119,6 @@ def test_litellm_router_config_is_0600(tmp_path, monkeypatch):
 def test_litellm_harness_kind_and_loopback_cmd():
     assert 'litellm' in app.CHAT_HARNESS_KINDS
     cmd, cwd, env = app._media_backend_cmd('litellm', Path('/x'), 4000)
-    assert cmd[0] == '/x/venv/bin/litellm'
+    assert cmd[0] == str(Path('/x') / 'venv/bin/litellm')
     assert '--host' in cmd and '127.0.0.1' in cmd  # never an open relay on the LAN
     assert env.get('HOST') == '127.0.0.1'
