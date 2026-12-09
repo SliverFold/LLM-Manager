@@ -4008,6 +4008,79 @@ def _localai_harness_name(service_key):
     return 'manager-' + re.sub(r'[^a-z0-9]+', '-', service_key.lower()).strip('-')
 
 
+def _ov_mcp_conf():
+    """(base_url, account, user, api_key) for the OpenViking MCP bridge, or
+    None when OpenViking isn't installed / has no usable key."""
+    conf = Path.home() / '.openviking' / 'ovcli.conf'
+    if not conf.exists():
+        return None
+    try:
+        c = json.loads(conf.read_text())
+    except Exception:
+        return None
+    key = c.get('api_key') or c.get('root_api_key') or ''
+    if not key:
+        return None
+    return ((c.get('url') or 'http://127.0.0.1:1934').rstrip('/'),
+            c.get('account', 'j'), c.get('user', 'j'), key)
+
+
+def _ov_mcp_for_localai():
+    """The `mcp:` block LocalAI model configs take, wiring the same OpenViking
+    MCP bridge every harness shares — or None when OpenViking isn't installed.
+    LocalAI's model-level remote MCP speaks static bearer tokens; the OV
+    bridge accepts that when account/user ride in the URL (verified live).
+    Model-level MCP reaches LocalAI's backend agent loop; the 5.x chat app
+    additionally needs the instance connector below (verified live)."""
+    m = _ov_mcp_conf()
+    if not m:
+        return None
+    base, account, user, key = m
+    url = f'{base}/mcp?account_id={account}&user_id={user}'
+    servers = {'mcpServers': {'openviking': {'url': url, 'token': key}}}
+    # auto: plain /v1/chat/completions clients cannot send metadata.mcp_servers,
+    # so enable every configured server when the request names none.
+    return {'auto': True, 'remote': json.dumps(servers, indent=2)}
+
+
+def _ov_mcp_connector_payload():
+    """POST body for LocalAI's instance-level MCP connector registry
+    (/api/chats/mcp-connectors) — the ONLY way its 5.x chat app attaches MCP
+    tools; model yaml mcp: blocks never show up in the chat tool list. The
+    bridge wants the account/user headers plus the bearer key (verified live:
+    connector test lists all 27 OV tools). None when OV isn't installed."""
+    m = _ov_mcp_conf()
+    if not m:
+        return None
+    base, account, user, key = m
+    return {'name': 'openviking', 'transport': 'http', 'url': f'{base}/mcp',
+            'headers': {'X-OpenViking-Account': account, 'X-OpenViking-User': user},
+            'token': key, 'enabled': True}
+
+
+def _seed_localai_ov_connectors(port):
+    """Create the OpenViking connector on the LocalAI instance once so every
+    chat — proxy models AND LocalAI's own gallery models — gets viking
+    recall/write-back as chat tools. Best-effort: an older LocalAI without
+    the endpoint, or a bridge that's down, just leaves chats as they were."""
+    payload = _ov_mcp_connector_payload()
+    if not payload:
+        return
+    try:
+        import requests
+        b = f'http://127.0.0.1:{port}'
+        # A loopback OV bridge counts as 'private' to LocalAI's SSRF guard,
+        # which refuses connector URLs by default.
+        requests.post(f'{b}/api/settings',
+                      json={'mcp_connectors_allow_private': True}, timeout=5)
+        r = requests.get(f'{b}/api/chats/mcp-connectors', timeout=5)
+        if payload['name'] in {c.get('name') for c in (r.json() or {}).get('connectors', [])}:
+            return
+        requests.post(f'{b}/api/chats/mcp-connectors', json=payload, timeout=10)
+    except Exception:
+        pass
+
+
 def _start_harness(kind, service_key, service):
     """Ensure the harness web UI answers and return its URL. Raises with a
     user-readable message when the harness is missing or won't come up."""
@@ -4144,15 +4217,34 @@ def _start_harness(kind, service_key, service):
             os.chmod(kf, 0o600)
             proxy['api_key_file'] = str(kf)
         conf = {'name': name, 'backend': 'cloud-proxy', 'proxy': proxy,
+                # Without declared use cases the 5.x chat app keeps the model
+                # out of its picker ("No chat model", verified live): the
+                # capabilities endpoint only reports backend-inferred flags,
+                # and cloud-proxy infers none. known_usecases is authoritative.
+                'known_usecases': ['chat', 'llm'],
+                'features': {'functions': True},
                 # Trusted local upstream — keep the PII scrubber off so the
                 # chat is byte-identical to talking to the engine directly.
                 'pii': {'enabled': False}}
         if model_id:
             conf['parameters'] = {'model': model_id}
+        # Same OpenViking long-term memory the agent harnesses get, attached
+        # per-model so LocalAI's own chats and agents gain find/read/remember.
+        ov = _ov_mcp_for_localai()
+        if ov:
+            conf['mcp'] = ov
+            # Quantized local models often answer MCP calls as raw text
+            # instead of a structured tool call; forcing a reasoning step
+            # before tool selection makes them comply (verified live).
+            conf['agent'] = {'max_iterations': 8, 'force_reasoning_tool': True}
         import yaml
         models = d / 'models'
         models.mkdir(parents=True, exist_ok=True)
-        (models / f'{name}.yaml').write_text(yaml.safe_dump(conf))
+        yf = models / f'{name}.yaml'
+        yf.write_text(yaml.safe_dump(conf))
+        if ov:
+            # the OV token lives in this file now
+            os.chmod(yf, 0o600)
         if not _port_listening(port):
             env = dict(os.environ)
             env['LOCALAI_MODULES'] = 'all'  # same shape as the media-card launch
@@ -4183,6 +4275,10 @@ def _start_harness(kind, service_key, service):
                     time.sleep(2)
             except Exception:
                 pass  # the chat then reports "backend not installed"; a re-click retries
+        # Chats take MCP tools from the instance connector registry, not the
+        # model yaml: seed the OpenViking connector so every LocalAI chat has
+        # viking memory (idempotent, best-effort).
+        _seed_localai_ov_connectors(port)
         return f'http://127.0.0.1:{port}'
     raise RuntimeError(f'unknown chat harness: {kind}')
 
