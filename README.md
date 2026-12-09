@@ -630,6 +630,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.402 (2026-12-09): **cards show "Uninstalled: date"** — Paiton/Radiance/Strata uninstalls wrote no uninstall log so the card kept saying "Installed: <old date>"; they now record an uninstall log (visible under Logs) and clear the backend status cache, so badge + date line update instantly.
 - 0.5.401 (2026-12-09): **installer badges update instantly** — finishing an install/uninstall/update (or losing the job to a backend restart) re-detects installer status right away; no page reload, no waiting for the next poll.
 - 0.5.400 (2026-12-09): **Paiton uninstall wipes everything** — it removed only containers and left the 40 GB plugin image, `paiton-*` cache volumes and the 37 GB repo clone (model-cache weights included) behind; it now removes containers → all image tags/digest copies → volumes → repo (`remove_repo: false` opts out; confirm text in 9 languages says so). Radiance uninstall also removes its image + volumes (kept the 1.34 GB image before). New `tests/test_uninstall_completeness.py`.
 - 0.5.399 (2026-12-09): **Backend Installers picker: LiteLLM finds LiteLLM** — typing "LiteLLM" used to open the **llamafile** card (the entry was missing from the frontend's installer lists, so the fuzzy matcher took the nearest real one); `LiteLLM Gateway (llm)` is now its own entry with a working card.

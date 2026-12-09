@@ -53,3 +53,22 @@ def test_paiton_endpoint_passes_remove_repo():
     app = (ROOT / 'app.py').read_text(encoding='utf-8')
     m = re.search(r"def uninstall_paiton_endpoint\(.*?\n\n", app, re.S)
     assert m and "remove_repo" in m.group(0), 'endpoint exposes the opt-out'
+
+
+def test_paiton_and_radiance_uninstall_write_a_log():
+    """The card shows 'Uninstalled: <date>' only when an uninstall_<kind> log
+    exists. Paiton/Radiance/Strata have custom (non-generic) log patterns and
+    their uninstallers returned without writing one, so the card kept showing
+    the stale 'Installed:' date. Both endpoints now log + clear the status cache."""
+    app = (ROOT / 'app.py').read_text(encoding='utf-8')
+    for ep in ('uninstall_paiton_endpoint', 'uninstall_radiance_endpoint'):
+        m = re.search(rf"def {ep}\(.*?\n\n", app, re.S)
+        assert m, f'{ep} not found'
+        assert '_write_uninstall_log' in m.group(0), f'{ep} logs the uninstall'
+        assert '_INSTALLER_STATUS_CACHE.clear()' in m.group(0), \
+            f'{ep} invalidates the cached status so badges flip without a reload'
+    assert re.search(r'def _write_uninstall_log', SRC), 'helper exists'
+    # the per-kind patterns must now match the uninstall_<kind>_<ts>.log name
+    pats = re.search(r"_INSTALLER_LOG_PATTERNS = \{(.*?)\}", SRC, re.S).group(1)
+    for kind in ('paiton', 'strata', 'radiance'):
+        assert f'uninstall_{kind}' in pats, f'{kind} pattern misses uninstall log'

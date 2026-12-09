@@ -700,6 +700,18 @@ def stop_paiton():
     return True, f'stopped {len(names)} container(s): {", ".join(names)}'
 
 
+def _write_uninstall_log(kind: str, text: str):
+    """Record an uninstall_<kind>_<ts>.log so the installer card can show
+    'Uninstalled: <date>' (latest_installer_log_times picks the newest log
+    per kind; without one the card keeps showing the old 'Installed:' line)."""
+    try:
+        LOG_DIR.mkdir(exist_ok=True)
+        (LOG_DIR / f'uninstall_{kind}_{int(time.time())}.log').write_text(
+            f'# uninstall {kind} - {time.strftime("%Y-%m-%d %H:%M:%S")}\n{text}\n')
+    except OSError:
+        pass
+
+
 def uninstall_paiton(remove_repo=True):
     """Remove everything Paiton installed: paiton-* containers, every
     ghcr.io/eliovp/paiton-vllm-plugin image (all tags and digest-pinned
@@ -5422,9 +5434,9 @@ def tail_job_log(job_id, lines=200):
 # (plus a model-download variant). The Logs button on each card lists the most
 # recent of these so users can review the last install/update/uninstall.
 _INSTALLER_LOG_PATTERNS = {
-    'paiton': r'^paiton(?:_(download))?_(\d+)\.log$',
-    'strata': r'^strata(?:_(download))?_(\d+)\.log$',
-    'radiance': r'^radiance(?:_(dl))?_(\d+)\.log$',
+    'paiton': r'^(?:paiton(?:_(download))?|uninstall_paiton)_(\d+)\.log$',
+    'strata': r'^(?:strata(?:_(download))?|uninstall_strata)_(\d+)\.log$',
+    'radiance': r'^(?:radiance(?:_(dl))?|uninstall_radiance)_(\d+)\.log$',
 }
 
 # Every installer card kind (for the "Updated:" date line + last-logs endpoint).
@@ -5464,9 +5476,11 @@ def latest_installer_log_times():
                     except OSError:
                         continue
                     if latest[kind] is None or mt > latest[kind]['ts']:
-                        # paiton/strata/radiance log names carry no action
-                        # word — downloads are part of the install, so "install"
-                        latest[kind] = {'ts': mt, 'action': 'install'}
+                        # paiton/strata/radiance log names carry the action
+                        # only in the uninstall_ prefix; installs and
+                        # downloads both count as "install"
+                        act = 'uninstall' if f.name.startswith('uninstall_') else 'install'
+                        latest[kind] = {'ts': mt, 'action': act}
                     break
             else:
                 for kind, rx in generic_rx.items():
@@ -5502,7 +5516,7 @@ def list_installer_logs(kind, limit=10):
                 st = f.stat()
             except OSError:
                 continue
-            op = m.group(1) or 'install'
+            op = 'uninstall' if f.name.startswith('uninstall_') else (m.group(1) or 'install')
             entries.append({
                 'file': f.name,
                 'action': 'download' if op in ('download', 'dl') else op,

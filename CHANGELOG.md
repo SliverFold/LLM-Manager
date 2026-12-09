@@ -5,6 +5,12 @@ Notable changes to LLM-Manager. Newest first.
 ## [2026-12-09]
 
 ### Fixed — installer UI freshness
+- **Cards now say "Uninstalled: <date>" after a removal** — Paiton, Radiance and
+  Strata uninstalls wrote no uninstall log, so their date line kept showing the
+  old "Installed: <date>" forever. Those uninstalls now write an
+  `uninstall_<kind>` log (also listed under the Logs button), their log patterns
+  match it, and the endpoints clear the cached status snapshot so the
+  Installed/Not-installed badge and the date line both change with no reload.
 - **Installed/Not-installed badges flip the moment an install/uninstall/update
   finishes** — no more page reload waiting for the next status poll. Every
   installer job completion (including jobs lost to a backend restart), the

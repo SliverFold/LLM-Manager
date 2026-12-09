@@ -12216,6 +12216,9 @@ def download_radiance_model():
 def uninstall_radiance_endpoint():
     """Uninstall Radiance: remove all radiance-* containers."""
     names = installer.uninstall_radiance()
+    installer._write_uninstall_log(
+        'radiance', 'removed: ' + ', '.join(names) if names else 'nothing to remove')
+    _INSTALLER_STATUS_CACHE.clear()   # badges must reflect it without a reload
     return jsonify({'success': True, 'message': f'Removed {len(names)} container(s)', 'containers': names})
 
 
@@ -12337,6 +12340,8 @@ def uninstall_paiton_endpoint():
     volumes and the repo clone (opt out of the repo with remove_repo=false)."""
     body = request.get_json(silent=True) or {}
     success, message = installer.uninstall_paiton(remove_repo=bool(body.get('remove_repo', True)))
+    installer._write_uninstall_log('paiton', message)
+    _INSTALLER_STATUS_CACHE.clear()   # badges must reflect it without a reload
     return jsonify({'success': success, 'message': message})
 
 
