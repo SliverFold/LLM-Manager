@@ -10771,6 +10771,11 @@ def media_status():
             'running': running, 'model': model, 'port': MEDIA_RADIANCE_PORT,
             'url': f"http://127.0.0.1:{MEDIA_RADIANCE_PORT}/",
             'experimental': True,  # see the paiton note above
+            # Sidebar rows and the media-card dropdown gate on this: after an
+            # uninstall the catalog entries must vanish, not linger. Container
+            # presence counts as installed (a stale-but-up container still needs
+            # a visible Stop).
+            'installed': bool(installer.detect_radiance().get('installed')) or running,
             'gpu': _gpu_info('radiance', installer.detect_radiance()),
             'models': [
                 {'name': n, 'kind': c['kind'], 'size': c['size'], 'tp': c['tp'],
@@ -10779,10 +10784,12 @@ def media_status():
             ],
         },
         'paiton': paiton,
+        'paiton_installed': (bool(installer.detect_paiton_docker().get('installed'))
+                             or any(p['running'] for p in paiton)),
         'paiton_gpu': _gpu_info('paiton_docker', installer.detect_paiton_docker()),
         'backends': installer.media_backends_status(),
     }
-    c['ts'], c['data'] = now, payload
+    c['ts'], c['data'] = now, payload  # type: ignore[reportGeneralTypeIssues]
     return jsonify(payload)
 
 

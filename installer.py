@@ -4546,6 +4546,34 @@ def media_model_adopt(slug, model_slug):
             'message': f'Linked {len(linked)} file(s) from existing downloads — no re-download.'}
 
 
+_MEDIA_VER_MEMO = {}  # str(tell) -> (launcher mtime, parsed version)
+
+
+def _cli_version(tell, timeout=25):
+    """`tell --version` parsed. Heavyweight Python CLIs (litellm imports the
+    world: ~6s cold) make every installer/status recompute crawl, and the
+    version only changes when the launcher itself changes — install/update
+    recreates the venv (new mtime), uninstall deletes it (never consulted).
+    Memoize keyed by launcher path + mtime."""
+    try:
+        mt = tell.stat().st_mtime
+    except OSError:
+        mt = 0.0
+    hit = _MEDIA_VER_MEMO.get(str(tell))
+    if hit and hit[0] == mt:
+        return hit[1]
+    ver = None
+    try:
+        _, vtxt = _run([str(tell), '--version'], timeout=timeout)
+        m = re.search(r'(\d+(?:\.\d+)+)', vtxt or '')
+        ver = m.group(1) if m else None
+    except Exception:
+        pass
+    if ver:  # never cache a failed probe — a transient timeout must retry next time
+        _MEDIA_VER_MEMO[str(tell)] = (mt, ver)
+    return ver
+
+
 def detect_media_backend(slug):
     """Installed? per backend — each has its own tell."""
     d = Path(os.path.expanduser(MEDIA_BACKENDS[slug]['dir']))
@@ -4582,14 +4610,9 @@ def detect_media_backend(slug):
         out['installed'] = True
         out['detail'] = str(tell)
         if slug == 'litellm':
-            # version comes from the CLI itself (pip install, no git checkout)
-            try:
-                _, vtxt = _run([str(tell), '--version'], timeout=25)
-                import re as _re
-                m = _re.search(r'(\d+(?:\.\d+)+)', vtxt or '')
-                out['version'] = m.group(1) if m else None
-            except Exception:
-                pass
+            # version comes from the CLI itself (pip install, no git checkout);
+            # memoized because litellm --version cold-starts ~6s
+            out['version'] = _cli_version(tell)
         if (d / '.git').exists():
             try:
                 _, vtxt = _run(['git', '-C', str(d), 'describe', '--tags', '--always'], timeout=10)

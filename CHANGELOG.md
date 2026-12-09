@@ -2,6 +2,22 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+## [0.5.406] - 2026-12-09
+### Fixed — uninstalled engines lingered; dashboard polls were slow
+- **Radiance/Paiton vanished everywhere after uninstall — except two
+spots**: the sidebar Media chats rows and the media card's engine dropdown
+were built from static catalogs, not install state. `/api/media/status` now
+reports `radiance.installed` / `paiton_installed` (container presence counts
+— a stale-but-up container still shows a Stop), and both UI spots gate on it.
+A saved engine choice that points at a removed engine now falls back to
+ComfyUI instead of showing a phantom card.
+- **Frontend slowness**: `litellm --version` cold-starts ~6s (it imports the
+world) and ran on every installer-status recompute (30s TTL + every job
+end). The parsed version is now memoized by launcher path+mtime — cold
+recompute dropped ~8.7s → ~2.1s; failed probes are never cached.
+- Two new tests pin the media-status installed flags (uninstalled=false,
+running=true).
+
 ## [0.5.405] - 2026-12-09
 ### Added — ComfyUI can start on both cards
 - **The media card's GPU picker now offers "Both cards · split per node"

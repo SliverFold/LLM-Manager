@@ -91,12 +91,17 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
     const c = mediaStatus.comfyui;
     if (c) rows.push({ key: 'comfyui', label: 'ComfyUI', url: c.url, port: c.port, running: !!c.running, ui: true });
     const r = mediaStatus.radiance;
-    if (r) rows.push({ key: 'radiance', label: r.model ? `Radiance · ${r.model}` : 'Radiance', url: r.url, port: r.port, running: !!r.running, ui: true, experimental: r.experimental !== false });
-    const prun: any[] = (mediaStatus.paiton || []).filter((p: any) => p.running);
-    for (const p of prun) rows.push({ key: `paiton-${p.slug}`, label: 'Paiton', url: `http://127.0.0.1:${p.port}/`, port: p.port, running: true, ui: true, experimental: p.experimental !== false });
-    if (!prun.length && mediaStatus.paiton?.[0]) {
-      const p = mediaStatus.paiton[0];
-      rows.push({ key: `paiton-${p.slug}`, label: 'Paiton', url: '', port: p.port, running: false, ui: true, experimental: p.experimental !== false });
+    // Gate on installed: the container-based uninstall removes the image, and
+    // a lingering sidebar row for an uninstalled engine is what the user sees
+    // as "still there". Running counts (a stale container still needs a Stop).
+    if (r && (r.installed || r.running)) rows.push({ key: 'radiance', label: r.model ? `Radiance · ${r.model}` : 'Radiance', url: r.url, port: r.port, running: !!r.running, ui: true, experimental: r.experimental !== false });
+    if (mediaStatus.paiton_installed) {
+      const prun: any[] = (mediaStatus.paiton || []).filter((p: any) => p.running);
+      for (const p of prun) rows.push({ key: `paiton-${p.slug}`, label: 'Paiton', url: `http://127.0.0.1:${p.port}/`, port: p.port, running: true, ui: true, experimental: p.experimental !== false });
+      if (!prun.length && mediaStatus.paiton?.[0]) {
+        const p = mediaStatus.paiton[0];
+        rows.push({ key: `paiton-${p.slug}`, label: 'Paiton', url: '', port: p.port, running: false, ui: true, experimental: p.experimental !== false });
+      }
     }
     // Media backends (InvokeAI/WanGP/LocalAI/ACE-Step/MusicGPT/...): one
     // row per INSTALLED backend — the button exists as soon as the

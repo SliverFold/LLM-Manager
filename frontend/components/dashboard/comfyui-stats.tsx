@@ -75,8 +75,9 @@ interface MediaBackendRow {
   outputs?: { images: number; videos: number; audio: number };
 }
 interface MediaStatus {
-  radiance: { running: boolean; model: string | null; port: number; url: string; models: RadianceModel[]; gpu?: VendorState | null; experimental?: boolean };
+  radiance: { running: boolean; model: string | null; port: number; url: string; models: RadianceModel[]; gpu?: VendorState | null; experimental?: boolean; installed?: boolean };
   paiton: PaitonModel[];
+  paiton_installed?: boolean;
   paiton_gpu?: VendorState | null;
   comfyui?: { running: boolean; port: number | null; url: string; gpu?: VendorState | null };
   backends?: MediaBackendRow[];
@@ -346,6 +347,16 @@ export function ComfyUIStats({ onViewLogs, pollSeconds }: { onViewLogs: (engine:
     setEngine(e);
     try { localStorage.setItem('lm_media_engine', e); } catch {}
   };
+
+  // A persisted engine choice can outlive the engine: Radiance/Paiton
+  // uninstalls must drop the card back to ComfyUI instead of showing an
+  // option-less dropdown / phantom start buttons.
+  useEffect(() => {
+    if (!media) return;
+    const radUp = !!media.radiance && (media.radiance.installed || media.radiance.running);
+    if (engine === 'radiance' && !radUp) pickEngine('comfyui');
+    if (engine === 'paiton' && !media.paiton_installed) pickEngine('comfyui');
+  }, [media, engine]);
 
   // Media backend row for the current engine id (undefined for the three
   // classic engines) — drives body, Start/Stop, Open UI and labels.
@@ -648,8 +659,12 @@ export function ComfyUIStats({ onViewLogs, pollSeconds }: { onViewLogs: (engine:
               className="h-6 w-[94px] rounded-md border border-border bg-background px-2 text-[11px] font-medium focus:outline-none focus:ring-1 focus:ring-ring"
             >
               <option value="comfyui">{t('cu.engine_comfyui')}</option>
-              <option value="radiance" title={t('cu.experimentalNote')}>{t('cu.engine_radiance')}</option>
-              <option value="paiton" title={t('cu.experimentalNote')}>{t('cu.engine_paiton')}</option>
+              {(media?.radiance?.installed || media?.radiance?.running) && (
+                <option value="radiance" title={t('cu.experimentalNote')}>{t('cu.engine_radiance')}</option>
+              )}
+              {!!media?.paiton_installed && (
+                <option value="paiton" title={t('cu.experimentalNote')}>{t('cu.engine_paiton')}</option>
+              )}
               {/* Only installed backends appear here — start them from the
                   Backend Installers cards first. */}
               {media?.backends?.filter((b) => b.installed).map((b) => (
