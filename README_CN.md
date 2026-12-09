@@ -62,6 +62,22 @@ cd LLM-Manager
 
 **要求：** 带 systemd 的 Linux 系统、Python 3.8+、Node.js 18+、git，以及一块 GPU —— AMD（ROCm）与 NVIDIA（CUDA）为一线支持，Intel 显卡在部分后端上受支持（有限，见[支持的后端](#支持的后端)下的 Intel 说明）。不需要其他任何东西 —— vLLM、Hermes、ComfyUI 都可以从界面里直接安装（见下文）。
 
+### AppImage（便携版 —— 无需安装 Python 或 Node）
+
+不想安装任何东西？运行 `scripts/build_appimage.sh` 会构建一个自包含的单文件
+`LLM-Manager-x86_64.AppImage`，自带 Python 和 Node。它在任何机器上的行为完全相同 ——
+自动检测 GPU、驱动系统里已安装的东西，和服务版一模一样。
+
+```bash
+./scripts/build_appimage.sh          # 需要先构建前端（setup.sh 会自动做）
+./LLM-Manager-x86_64.AppImage        # 启动；然后打开 http://localhost:3000
+```
+
+其他命令：`stop`、`status`、`logs`，以及 `install-service` —— 最后这个会切换为
+开机自启的后台服务，和 `setup.sh` 相同。首次运行会解压到 `~/.local/share/llm-manager`
+（配置和日志都在那里；删除即可重置）。Ubuntu 24.04+ 需在前面加
+`APPIMAGE_EXTRACT_AND_RUN=1`（系统缺少 libfuse2）。
+
 ---
 
 ## 功能

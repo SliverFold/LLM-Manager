@@ -2,6 +2,24 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+## [0.5.409] - 2026-12-09
+### Added — AppImage packaging (one portable file)
+- **`scripts/build_appimage.sh`** builds `dist/LLM-Manager-x86_64.AppImage`: the
+  bundle carries its own relocatable CPython (pinned deps installed as
+  manylinux wheels) and Node LTS binary, so it runs on any x86_64 Linux with no
+  Python/Node install at all. The payload is `git archive HEAD` — machine-local
+  config never ships — and GPU/backend detection stays runtime, nothing
+  hardware-specific is baked in.
+- **`scripts/appimage/AppRun`** — first run mirrors the read-only payload to
+  `~/.local/share/llm-manager` (config + logs live there and survive AppImage
+  upgrades), then runs the same backend+frontend pair the systemd units run.
+  Commands: `start | stop | status | logs | install-service | uninstall-service`
+  (ports via `PORT`/`FPORT`). `install-service` converts to boot-starting
+  user services, exactly like `setup.sh` does.
+- Verified end-to-end in an isolated data home on alternate ports: start →
+  dashboard + API 200 (direct and via the frontend proxy) → idempotent
+  re-start → clean stop with model services left untouched.
+
 ## [0.5.408] - 2026-12-09
 ### Fixed — the dashboard hitched at boot while the VPN was still down
 - **Cloud probing is now opt-in.** Opening the dashboard used to auto-probe

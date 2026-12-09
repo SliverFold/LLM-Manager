@@ -75,6 +75,24 @@ graphics are supported on selected backends (limited; see the Intel note under
 [Supported backends](#supported-backends)). Nothing else — vLLM,
 Hermes, and ComfyUI can all be installed from the UI itself (see below).
 
+### AppImage (portable — no Python or Node needed)
+
+Prefer not to install anything? `scripts/build_appimage.sh` builds a single
+self-contained file, `LLM-Manager-x86_64.AppImage`, that carries its own
+Python and Node. It works the same on any machine — it detects your GPU and
+drives whatever is installed, exactly like the service version.
+
+```bash
+./scripts/build_appimage.sh          # needs the frontend built first (setup.sh does it)
+./LLM-Manager-x86_64.AppImage        # start; then open http://localhost:3000
+```
+
+Other commands: `stop`, `status`, `logs`, and `install-service` — the last one
+switches to the boot-starting background services, the same as `setup.sh`.
+First run unpacks into `~/.local/share/llm-manager` (your config and logs live
+there; delete it to reset). On Ubuntu 24.04+ prefix with
+`APPIMAGE_EXTRACT_AND_RUN=1` (the system lacks libfuse2).
+
 ### Windows (this fork, work in progress)
 
 Needs Python 3.10+, Node.js 18+ and git on PATH; no administrator rights.

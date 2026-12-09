@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=LLM-Manager
+Comment=Local dashboard for your LLM stack (starts in the background)
+Exec=AppRun start
+Icon=llm-manager
+Terminal=false
+Categories=Utility;Development;

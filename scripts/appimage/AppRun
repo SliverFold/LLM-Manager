@@ -1,0 +1,202 @@
+#!/usr/bin/env bash
+# LLM-Manager — AppImage entry point.
+#
+# The AppImage is a read-only squashfs, but the Manager writes to config/,
+# logs/ and scripts/generated/. So the payload is mirrored into a writable
+# home (default ~/.local/share/llm-manager, override: LLM_MANAGER_HOME) and
+# the SAME two processes the systemd units run are started from there:
+#   backend  : runtime/py python + wheels -> app.py        (Flask, :9000)
+#   frontend : runtime/node node          -> server.js     (Next standalone, :3000)
+#
+# 'stop' kills only the backend/frontend pids — model processes the Manager
+# started keep running (same KillMode=process semantics as the service units).
+#
+# Commands:  start | stop | restart | status | logs | install-service | uninstall-service
+# Ports:     PORT (backend, default 9000)  FPORT (frontend, default 3000)
+# Bind:      HOST (backend, default 127.0.0.1)  FHOST (frontend, default 127.0.0.1)
+set -euo pipefail
+
+if [ -z "${APPDIR:-}" ]; then
+  echo "Run this through the AppImage (./LLM-Manager.AppImage ...)." >&2
+  exit 1
+fi
+
+SRC_APP="$APPDIR/payload/app"
+SRC_RT="$APPDIR/payload/runtime"
+HOME_DIR="${LLM_MANAGER_HOME:-$HOME/.local/share/llm-manager}"
+LOGS="$HOME_DIR/logs"
+RUN="$HOME_DIR/run"
+BACKEND_PORT="${PORT:-9000}"
+FRONTEND_PORT="${FPORT:-3000}"
+HOST_BIND="${HOST:-127.0.0.1}"
+FRONTEND_HOST="${FHOST:-127.0.0.1}"
+API_URL="${API_URL:-http://localhost:${BACKEND_PORT}}"
+STAMP_FILE="$HOME_DIR/.install-stamp"
+
+PY="$HOME_DIR/runtime/py/bin/python3"
+NODE="$HOME_DIR/runtime/node/bin/node"
+
+sync_payload() {
+  command -v rsync >/dev/null || { echo "rsync is required to run LLM-Manager from an AppImage" >&2; exit 1; }
+  local stamp
+  stamp="$(cat "$SRC_APP/VERSION" 2>/dev/null || echo unknown)-$(cat "$SRC_APP/BUILD_STAMP" 2>/dev/null || echo 0)"
+  if [ ! -f "$STAMP_FILE" ] || [ "$(cat "$STAMP_FILE" 2>/dev/null)" != "$stamp" ]; then
+    mkdir -p "$HOME_DIR"
+    echo "Installing LLM-Manager to $HOME_DIR ..."
+    # No --delete: user config lives under app/config/ (gitignored files are
+    # not in the payload) and survives AppImage upgrades.
+    rsync -a "$SRC_APP/" "$HOME_DIR/app/"
+    rsync -a "$SRC_RT/" "$HOME_DIR/runtime/"
+    echo "$stamp" > "$STAMP_FILE"
+  fi
+}
+
+alive() {
+  local pid
+  pid="$(cat "$RUN/$1.pid" 2>/dev/null || true)"
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
+load_security_env() {
+  # Mirrors EnvironmentFile=-<repo>/config/security.env in the systemd units.
+  if [ -f "$HOME_DIR/app/config/security.env" ]; then
+    set -a; . "$HOME_DIR/app/config/security.env"; set +a
+  fi
+}
+
+do_start() {
+  sync_payload
+  mkdir -p "$LOGS" "$RUN"
+  load_security_env
+  if alive backend && alive frontend; then
+    echo "Already running — dashboard: http://localhost:${FRONTEND_PORT}  API: http://localhost:${BACKEND_PORT}"
+    return 0
+  fi
+  [ -x "$PY" ] || { echo "runtime missing at $PY — re-run: $0 start" >&2; exit 1; }
+  # exec keeps the daemon's real pid in $!; redirects live on the subshell so
+  # nothing spawned here holds the launching terminal's stdout open.
+  ( cd "$HOME_DIR/app" && \
+    exec env PYTHONPATH="$HOME_DIR/runtime/wheels" PYTHONUNBUFFERED=1 \
+    HOST="$HOST_BIND" PORT="$BACKEND_PORT" \
+    nohup "$PY" app.py ) >>"$LOGS/backend.log" 2>&1 </dev/null &
+  echo $! >"$RUN/backend.pid"
+  ( cd "$HOME_DIR/app/frontend/.next/standalone" && \
+    exec env NODE_ENV=production HOSTNAME="$FRONTEND_HOST" PORT="$FRONTEND_PORT" API_URL="$API_URL" \
+    nohup "$NODE" server.js ) >>"$LOGS/frontend.log" 2>&1 </dev/null &
+  echo $! >"$RUN/frontend.pid"
+  # Wait for the dashboard to answer (up to ~15s), then report.
+  local i
+  for i in $(seq 1 30); do
+    if curl -fs -o /dev/null --max-time 2 "http://127.0.0.1:${FRONTEND_PORT}/" 2>/dev/null; then
+      echo "LLM-Manager is up."
+      echo "  Dashboard : http://localhost:${FRONTEND_PORT}"
+      echo "  API       : http://localhost:${BACKEND_PORT}"
+      echo "  Data      : $HOME_DIR   (logs: $LOGS)"
+      return 0
+    fi
+    sleep 0.5
+  done
+  echo "Started but the dashboard did not answer on :${FRONTEND_PORT} within 15s." >&2
+  echo "Check: $0 logs" >&2
+  exit 1
+}
+
+do_stop() {
+  local stopped=0
+  for s in backend frontend; do
+    if alive "$s"; then
+      kill "$(cat "$RUN/$s.pid")" 2>/dev/null || true
+      stopped=1
+    fi
+    rm -f "$RUN/$s.pid"
+  done
+  # LLM-Manager stopped; model processes it launched are untouched.
+  if [ "$stopped" = 1 ]; then echo "Stopped (model services left running)."; else echo "Not running."; fi
+}
+
+do_status() {
+  sync_payload >/dev/null 2>&1 || true
+  local s
+  for s in backend frontend; do
+    if alive "$s"; then echo "$s: running (pid $(cat "$RUN/$s.pid"))"; else echo "$s: stopped"; fi
+  done
+  echo "data: $HOME_DIR"
+}
+
+do_logs() {
+  tail -n 40 "$LOGS/backend.log" "$LOGS/frontend.log" 2>/dev/null || echo "no logs yet"
+}
+
+UNIT_DIR="$HOME/.config/systemd/user"
+
+do_install_service() {
+  sync_payload
+  mkdir -p "$UNIT_DIR"
+  for s in backend frontend; do rm -f "$UNIT_DIR/llm-manager-$s.service"; done
+  cat > "$UNIT_DIR/llm-manager-backend.service" <<EOF
+[Unit]
+Description=LLM Model Manager Backend (AppImage install)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=$HOME_DIR/app
+Environment="HOST=$HOST_BIND"
+Environment="PORT=$BACKEND_PORT"
+Environment="PYTHONPATH=$HOME_DIR/runtime/wheels"
+Environment="PYTHONUNBUFFERED=1"
+EnvironmentFile=-$HOME_DIR/app/config/security.env
+ExecStart=$PY $HOME_DIR/app/app.py
+Restart=always
+RestartSec=10
+KillMode=process
+TimeoutStopSec=15
+
+[Install]
+WantedBy=default.target
+EOF
+  cat > "$UNIT_DIR/llm-manager-frontend.service" <<EOF
+[Unit]
+Description=LLM Model Manager Frontend (AppImage install)
+After=network.target llm-manager-backend.service
+Requires=llm-manager-backend.service
+
+[Service]
+Type=simple
+WorkingDirectory=$HOME_DIR/app/frontend/.next/standalone
+Environment="NODE_ENV=production"
+Environment="HOSTNAME=$FRONTEND_HOST"
+Environment="PORT=$FRONTEND_PORT"
+Environment="API_URL=$API_URL"
+ExecStart=$NODE $HOME_DIR/app/frontend/.next/standalone/server.js
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
+EOF
+  systemctl --user daemon-reload
+  # Move from app-run mode to service mode so two backends never fight.
+  do_stop >/dev/null 2>&1 || true
+  systemctl --user enable --now llm-manager-backend.service llm-manager-frontend.service
+  echo "Installed as user services (start at login): llm-manager-backend / llm-manager-frontend"
+  echo "Dashboard: http://localhost:${FRONTEND_PORT}"
+}
+
+do_uninstall_service() {
+  systemctl --user disable --now llm-manager-backend.service llm-manager-frontend.service 2>/dev/null || true
+  rm -f "$UNIT_DIR/llm-manager-backend.service" "$UNIT_DIR/llm-manager-frontend.service"
+  systemctl --user daemon-reload
+  echo "Service units removed. Your config stays in $HOME_DIR (delete to reset)."
+}
+
+case "${1:-start}" in
+  start) do_start ;;
+  stop) do_stop ;;
+  restart) do_stop; do_start ;;
+  status) do_status ;;
+  logs) do_logs ;;
+  install-service) do_install_service ;;
+  uninstall-service) do_uninstall_service ;;
+  *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' ;;
+esac
