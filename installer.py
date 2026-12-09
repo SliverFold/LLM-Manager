@@ -737,7 +737,14 @@ def uninstall_paiton(remove_repo=True):
                 shutil.rmtree(repo)
                 removed.append(f'repo {repo}')
             except OSError as e:
-                return False, f'removed {"; ".join(removed) or "nothing"} — repo removal failed: {e}'
+                # Containers run as root and leave root-owned files in the
+                # mounted cache dirs — a plain user rmtree then hits EACCES
+                # partway. Report what DID go and hand over the one command
+                # that finishes it, instead of a bare errno.
+                cmd = f"sudo rm -rf '{repo}'"
+                hint = f' — repo files are root-owned (Docker wrote them); finish with: {cmd}' if isinstance(e, PermissionError) else f' — repo removal failed: {e}'
+                detail = ', '.join(removed) or 'nothing'
+                return False, f'removed {detail}{hint}'
     if not removed:
         return True, 'nothing to remove'
     return True, f'removed {len(removed)}: ' + ', '.join(removed)
