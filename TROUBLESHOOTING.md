@@ -76,6 +76,22 @@ Hermes** on the card to regenerate the config. "The context window of this
 model is too small" → the chat app needs ≥24k tokens for tool-equipped chats;
 click **Set the window to 32768** in the banner.
 
+## LiteLLM Gateway: "Nothing to route", or a model missing from `/v1/models`
+
+The gateway's model list is **generated**, not hand-written: it comes from the
+cards that are *listening* plus the saved Cloud endpoints, regenerated right
+before every start (and by `POST /api/litellm/router`). A card that stopped or
+crashed after the last generation leaves a dead `svc-…` route — restart the
+gateway from its card, or hit **Regenerate** (`curl -X POST
+http://127.0.0.1:9000/api/litellm/router`). "Nothing to route" simply means no
+service is running *and* no cloud endpoint is saved. Requests answering `401` →
+use the master key from `~/litellm/manager.key` as the bearer token (the
+gateway is never an open relay). A chat harness picked on **LiteLLM Gateway**
+refuses to open when the card's engine is down — that's deliberate: the
+gateway would otherwise silently answer from Cloud instead of your GPU. The
+generated `~/litellm/config.yaml` contains your cloud API keys — keep it at
+`0600` (the Manager sets it) and never commit it.
+
 ## Logs ate the disk / logs too big to open
 
 Service logs are capped automatically (default 12 MB → keep newest 6 MB,

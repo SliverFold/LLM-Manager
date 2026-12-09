@@ -151,15 +151,19 @@ that's running — no extra setup. Chats open in the **Hermes web UI**, signed
 in automatically with a one-use launch link, so every model chat is a real
 agent session: history, profiles, tools, and memory included. Each service
 card can also switch its chat to a different **chat harness** — **OpenCode**,
-**OpenClaw**, **OpenHands** (experimental), or **LocalAI** — opening that
-harness's own web UI attached to the service instead. The agent harnesses are
-each installable with one click from the Installers section and pre-wired to
-the same OpenViking long-term memory; **LocalAI** turns its media engine into
-a frontend for the card: it registers the service as a passthrough proxy model
-in LocalAI, so its UI (and its `/v1` API, usable by any other app) chats
-through the Manager's service — and its chats get the same **OpenViking**
+**OpenClaw**, **OpenHands** (experimental), **LocalAI**, or **LiteLLM Gateway**
+— opening that harness's own web UI attached to the service instead. The agent
+harnesses are each installable with one click from the Installers section and
+pre-wired to the same OpenViking long-term memory; **LocalAI** turns its media
+engine into a frontend for the card: it registers the service as a passthrough
+proxy model in LocalAI, so its UI (and its `/v1` API, usable by any other app)
+chats through the Manager's service — and its chats get the same **OpenViking**
 memory through LocalAI's MCP connector, so the model can search and read the
-viking store mid-conversation. Running media engines with a web interface
+viking store mid-conversation. **LiteLLM Gateway** fronts *every* running
+service **and** every saved cloud endpoint behind one OpenAI-compatible URL
+(`:4000`) with automatic local-first → cloud-fallback routing: chats picked on
+it keep answering from the GPU and only fail over to cloud APIs when the local
+model actually breaks. Running media engines with a web interface
 (KoboldCpp, ComfyUI,
 Radiance, Paiton, …) appear in the same sidebar list and open their own UIs.
 
@@ -306,12 +310,14 @@ The **Installers** section at the bottom of the page installs:
   datasets (IFEval, GSM8K, MMLU-Pro) and the official LiveBench harness into
   a dedicated venv; powers the **Brains**, **Tools** and **LiveBench**
   benchmark suites on the service cards.
-- **Chat harnesses (OpenCode, OpenClaw, OpenHands, LocalAI)** — experimental
-  web-UI frontends that attach to any service card (see *Chat with your
-  models* above); the agent harnesses install with one click and are pre-wired
-  to the same OpenViking long-term memory via the MCP bridge; LocalAI instead
-  registers the service as a passthrough proxy model inside its own engine,
-  making its web UI and `/v1` API a frontend for the service.
+- **Chat harnesses (OpenCode, OpenClaw, OpenHands, LocalAI, LiteLLM Gateway)**
+  — experimental web-UI frontends that attach to any service card (see *Chat
+  with your models* above); the agent harnesses install with one click and are
+  pre-wired to the same OpenViking long-term memory via the MCP bridge; LocalAI
+  instead registers the service as a passthrough proxy model inside its own
+  engine, making its web UI and `/v1` API a frontend for the service; the
+  LiteLLM Gateway routes one OpenAI URL across all running services plus cloud
+  fallbacks.
 
 Each card shows whether the tool is already installed, and a small
 **Website** link opens the project's site in a new tab so you can see what
@@ -394,6 +400,7 @@ model downloads and GPU-pinned start:
 | **WanGP** | Wan 2.2 video/image/audio in one Gradio app, quantized for low-VRAM cards (:7860) | NVIDIA · AMD |
 | **Fugue** | Node-based image/video/song workflows — desktop Qt app | NVIDIA · AMD · Intel · CPU |
 | **LocalAI** | OpenAI-compatible all-rounder — LLMs, whisper, TTS and diffusion from its model gallery (:8081) | NVIDIA · AMD · Intel · CPU |
+| **LiteLLM Gateway** | One OpenAI URL in front of every service card + cloud endpoints: local-first routing, cloud fallback, `/v1/messages` + `/v1/responses` translation (:4000) | NVIDIA · AMD · Intel · CPU |
 | **ACE-Step** | Music/song generation (ACE-Step 1.5), web UI on :7865 | NVIDIA · AMD (Intel/CPU partial) |
 | **DiffRhythm** | Full-song generation from lyrics | NVIDIA · AMD · CPU |
 | **MusicGPT** | Music/audio generation | NVIDIA · CPU |

@@ -4,6 +4,30 @@ Notable changes to LLM-Manager. Newest first.
 
 ## [2026-12-09]
 
+### Added — LiteLLM gateway: one OpenAI URL for the whole stack
+- New **LiteLLM Gateway** media backend (Backend Installers → Install, proxy
+  on `:4000`). The Manager **generates its routing table from its own state**
+  right before every start: each *running* service card becomes a model
+  `svc-<key>` (the exact served id probed live at `/v1/models`) and every
+  saved **Cloud endpoint** becomes `cloud-<id>` wired as its **fallback
+  chain** — chat keeps working on the GPU and only pays cloud APIs when the
+  local model actually fails. `POST /api/litellm/router` regenerates (and by
+  default bounces) the proxy after you change the cast.
+- The generated `~/litellm/config.yaml` embeds cloud keys, so it is written
+  `0600`, gets a generated **master key** (`~/litellm/manager.key`), and the
+  proxy is pinned to `127.0.0.1` — without those it would be an open relay
+  for every API key it fronts.
+- **LiteLLM Gateway as a chat harness**: picking it in a card's Chat-with
+  dropdown chats *through* the gateway — a dedicated `gw_<service>` Hermes
+  profile points at `:4000/v1` with model `svc-<key>`, so that chat gets
+  local-first + cloud-fallback routing for free (the card's engine is
+  pre-flight checked first, since the gateway route only exists while the
+  service runs).
+- The gateway also speaks **`/v1/messages` (Anthropic) and `/v1/responses`**
+  in front of any local card — verified live, including thinking blocks —
+  so Claude-Code-style clients can be aimed at a local model by changing
+  nothing but the base URL and key.
+
 ### Added — OpenViking memory inside LocalAI chats
 - The Manager now registers the **OpenViking MCP connector** with the LocalAI
   chat app (`/api/chats/mcp-connectors`, endpoint + API key resolved from

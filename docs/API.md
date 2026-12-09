@@ -129,6 +129,10 @@ cached 10 s per endpoint.
 - `POST /api/services/generate` — create a service card from loader + params
 - `GET /api/models` · `/api/models/scan` · `/api/models/map` — model inventory
 - `GET /api/hermes/current` · `POST /api/hermes/switch` — chat-harness wiring
+- `POST /api/litellm/router` — regenerate the LiteLLM gateway's routes from
+  live state (running services → `svc-<key>`, saved cloud endpoints →
+  `cloud-<id>` fallbacks) and bounce the proxy (`{"restart": false}` skips
+  the bounce). Routes also regenerate on every gateway start.
 
 ## `scripts/llmctl.py`
 
