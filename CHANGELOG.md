@@ -4,6 +4,18 @@ Notable changes to LLM-Manager. Newest first.
 
 ## [2026-12-09]
 
+### Added — LocalAI as a chat frontend for any service card
+- Picking **LocalAI** in a service or cloud card's Chat-with dropdown makes
+  LocalAI's own web UI (and its `/v1` API) a frontend for that endpoint: the
+  Manager writes a per-card `cloud-proxy` passthrough model config into the
+  LocalAI install (upstream key delivered via a `0600` `api_key_file` — older
+  LocalAI builds silently ignore the inline `api_key` field), starts the
+  engine if it's down, installs the `cloud-proxy` backend from LocalAI's
+  gallery when missing, and opens its UI. Switching away removes the proxy
+  model and its key file; the LocalAI engine itself is left alone. Verified
+  live: chat through LocalAI's `/v1/chat/completions` round-trips to the
+  service with real tokens and LocalAI's own timings.
+
 ### Fixed — Uninstall works for the five newest media engines
 - **Llamafile, KoboldCpp, Basalt, SGLang and TensorRT-LLM** all failed their
   card's Uninstall with "unknown media backend": the shared

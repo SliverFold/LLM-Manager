@@ -269,12 +269,12 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
       .then((d) => {
         // Note: this endpoint answers with the per-kind objects directly —
         // no top-level success flag — so read the entries defensively.
-        if (d && typeof d === 'object') setInstalledHarnesses(['opencode', 'openclaw', 'openhands'].filter((k) => d[k]?.installed));
+        if (d && typeof d === 'object') setInstalledHarnesses(['opencode', 'openclaw', 'openhands', 'localai'].filter((k) => d[k]?.installed));
       })
       .catch(() => {});
   }, []);
   const chatHarness: string = (service as any).chat_harness || 'hermes';
-  const HARNESS_LABELS: Record<string, string> = { opencode: 'OpenCode', openclaw: 'OpenClaw', openhands: 'OpenHands' };
+  const HARNESS_LABELS: Record<string, string> = { opencode: 'OpenCode', openclaw: 'OpenClaw', openhands: 'OpenHands', localai: 'LocalAI' };
   const harnessOptions = Array.from(new Set(
     installedHarnesses.concat(chatHarness !== 'hermes' ? [chatHarness] : [])
   )).map((k) => ({ kind: k, label: HARNESS_LABELS[k] || k }));

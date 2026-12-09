@@ -40,7 +40,7 @@ interface Probe {
 }
 
 const HARNESS_LABELS: Record<string, string> = {
-  opencode: 'OpenCode', openclaw: 'OpenClaw', openhands: 'OpenHands',
+  opencode: 'OpenCode', openclaw: 'OpenClaw', openhands: 'OpenHands', localai: 'LocalAI',
 };
 
 export function CloudCard() {
@@ -93,7 +93,7 @@ export function CloudCard() {
     fetch(getApiUrl('/api/installer/status'))
       .then((r) => r.json())
       .then((d) => {
-        if (d && typeof d === 'object') setInstalledHarnesses(['opencode', 'openclaw', 'openhands'].filter((k) => d[k]?.installed));
+        if (d && typeof d === 'object') setInstalledHarnesses(['opencode', 'openclaw', 'openhands', 'localai'].filter((k) => d[k]?.installed));
       })
       .catch(() => {});
   }, []);

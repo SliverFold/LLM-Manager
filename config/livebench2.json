@@ -3,7 +3,7 @@
  "release": "20261106",
  "license": "CC BY 4.0",
  "source": "https://livebench.ai/#/",
- "fetched": 1796611318,
+ "fetched": 1796766205,
  "models": [
   {
    "model": "gemini-4-neon",

@@ -151,10 +151,14 @@ that's running — no extra setup. Chats open in the **Hermes web UI**, signed
 in automatically with a one-use launch link, so every model chat is a real
 agent session: history, profiles, tools, and memory included. Each service
 card can also switch its chat to a different **chat harness** — **OpenCode**,
-**OpenClaw**, or **OpenHands** (experimental) — each installable with one
-click from the Installers section, pre-wired to the same OpenViking long-term
-memory, and opening that harness's own web UI attached to the service
-instead. Running media engines with a web interface (KoboldCpp, ComfyUI,
+**OpenClaw**, **OpenHands** (experimental), or **LocalAI** — opening that
+harness's own web UI attached to the service instead. The agent harnesses are
+each installable with one click from the Installers section and pre-wired to
+the same OpenViking long-term memory; **LocalAI** turns its media engine into
+a frontend for the card: it registers the service as a passthrough proxy model
+in LocalAI, so its UI (and its `/v1` API, usable by any other app) chats
+through the Manager's service. Running media engines with a web interface
+(KoboldCpp, ComfyUI,
 Radiance, Paiton, …) appear in the same sidebar list and open their own UIs.
 
 ### Chat with cloud providers
@@ -300,10 +304,12 @@ The **Installers** section at the bottom of the page installs:
   datasets (IFEval, GSM8K, MMLU-Pro) and the official LiveBench harness into
   a dedicated venv; powers the **Brains**, **Tools** and **LiveBench**
   benchmark suites on the service cards.
-- **Chat harnesses (OpenCode, OpenClaw, OpenHands)** — experimental web-UI
-  agents that attach to any service card (see *Chat with your models*
-  above); each installs with one click and is pre-wired to the same
-  OpenViking long-term memory via the MCP bridge.
+- **Chat harnesses (OpenCode, OpenClaw, OpenHands, LocalAI)** — experimental
+  web-UI frontends that attach to any service card (see *Chat with your
+  models* above); the agent harnesses install with one click and are pre-wired
+  to the same OpenViking long-term memory via the MCP bridge; LocalAI instead
+  registers the service as a passthrough proxy model inside its own engine,
+  making its web UI and `/v1` API a frontend for the service.
 
 Each card shows whether the tool is already installed, and a small
 **Website** link opens the project's site in a new tab so you can see what

@@ -3803,11 +3803,17 @@ def set_hermes_context():
 # (scripts/register_ov_mcp.sh). The harness URL is resolved by the same
 # /api/hermes/webapp-link endpoint the chat buttons already call, so the
 # frontend contract is unchanged.
-CHAT_HARNESS_KINDS = ('hermes', 'opencode', 'openclaw', 'openhands')
+CHAT_HARNESS_KINDS = ('hermes', 'opencode', 'openclaw', 'openhands', 'localai')
 _harness_procs = {}          # service_key (or '__openhands__') -> Popen we started
 
 
 def _harness_bin(kind):
+    if kind == 'localai':
+        # LocalAI is a media-catalog engine, not an npm tool: the binary is
+        # there whenever its card shows installed.
+        d = os.path.expanduser(str(installer.MEDIA_BACKENDS['localai']['dir']))
+        p = os.path.join(d, 'local-ai')
+        return p if os.access(p, os.X_OK) else None
     bins = {'opencode': 'opencode', 'openclaw': 'openclaw', 'openhands': 'agent-canvas'}
     name = bins.get(kind)
     if not name:
@@ -3864,6 +3870,17 @@ def _cloud_ep_for_key(service_key):
 def _stop_harness(service_key):
     """Terminate a harness process this backend started for the service."""
     p = _harness_procs.pop(service_key, None)
+    # LocalAI: drop this card's proxy model, but the engine itself stays up —
+    # its lifecycle belongs to the media card, the user may be chatting with
+    # LocalAI-served gallery models right now.
+    if (SERVICES.get(service_key) or _cloud_ep_for_key(service_key)).get(
+            'chat_harness') == 'localai':
+        try:
+            d = Path(os.path.expanduser(str(installer.MEDIA_BACKENDS['localai']['dir'])))
+            (d / 'models' / f'{_localai_harness_name(service_key)}.yaml').unlink(missing_ok=True)
+            (d / '.manager-keys' / f'{_localai_harness_name(service_key)}.key').unlink(missing_ok=True)
+        except Exception:
+            pass
     # Agent Canvas is shared across services AND daemonizes: the launcher
     # handle dies while its node/uvx children keep running under their own
     # process groups — pattern-kill the whole stack when the service being
@@ -3986,6 +4003,11 @@ def _openhands_point_at(service_key, service):
         pass  # canvas may not expose profile endpoints on older versions
 
 
+def _localai_harness_name(service_key):
+    """File/model name of the per-service LocalAI proxy config."""
+    return 'manager-' + re.sub(r'[^a-z0-9]+', '-', service_key.lower()).strip('-')
+
+
 def _start_harness(kind, service_key, service):
     """Ensure the harness web UI answers and return its URL. Raises with a
     user-readable message when the harness is missing or won't come up."""
@@ -4088,6 +4110,80 @@ def _start_harness(kind, service_key, service):
                 return f'http://127.0.0.1:{port}'
             time.sleep(0.5)
         raise RuntimeError(f'opencode serve did not come up on :{port} — run "opencode serve" by hand to see the error.')
+    if kind == 'localai':
+        # LocalAI is an engine AND a full web frontend: its UI talks to
+        # LocalAI's own /v1, and a 'cloud-proxy' model config makes any
+        # OpenAI-compatible endpoint one of its models. So write a
+        # per-service proxy model pointing at THIS card and hand back the
+        # UI on its engine port — same zero-manual-steps rule as the other
+        # harnesses. LocalAI hot-loads model configs; the engine itself is
+        # left owned by its media card (not a per-service harness process).
+        spec = installer.MEDIA_BACKENDS['localai']
+        d = Path(os.path.expanduser(str(spec['dir'])))
+        port = int(str(spec['port']))
+        model_id = _service_model_id(service_key, service)
+        base = _harness_base_url(service_key, service)
+        name = _localai_harness_name(service_key)
+        proxy = {
+            'mode': 'passthrough',
+            'provider': 'openai',
+            'upstream_url': base.rstrip('/') + '/chat/completions',
+            'upstream_model': model_id,
+            'request_timeout_seconds': 600,
+        }
+        # Upstream key via file, not inline: the plaintext proxy.api_key is a
+        # newer additive field that older LocalAI builds silently ignore (the
+        # request then reaches the upstream unauthenticated — verified live).
+        # api_key_file is read at backend load and works regardless of whether
+        # LocalAI was already running.
+        if service.get('api_key'):
+            keys = d / '.manager-keys'
+            keys.mkdir(parents=True, exist_ok=True)
+            kf = keys / f'{name}.key'
+            kf.write_text(service['api_key'])
+            os.chmod(kf, 0o600)
+            proxy['api_key_file'] = str(kf)
+        conf = {'name': name, 'backend': 'cloud-proxy', 'proxy': proxy,
+                # Trusted local upstream — keep the PII scrubber off so the
+                # chat is byte-identical to talking to the engine directly.
+                'pii': {'enabled': False}}
+        if model_id:
+            conf['parameters'] = {'model': model_id}
+        import yaml
+        models = d / 'models'
+        models.mkdir(parents=True, exist_ok=True)
+        (models / f'{name}.yaml').write_text(yaml.safe_dump(conf))
+        if not _port_listening(port):
+            env = dict(os.environ)
+            env['LOCALAI_MODULES'] = 'all'  # same shape as the media-card launch
+            subprocess.Popen([str(d / 'local-ai'), '--address', f'127.0.0.1:{port}'],
+                             cwd=str(d), env=env, start_new_session=True,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(60):
+            if _port_listening(port):
+                break
+            time.sleep(0.5)
+        else:
+            raise RuntimeError(f'LocalAI did not come up on :{port} — check its engine card Logs.')
+        # cloud-proxy ships as a LocalAI gallery backend: install it once on
+        # first use (the same call the Backends page makes). A fresh backend
+        # loads on demand per model — no engine restart needed.
+        if not (d / 'backends' / 'cloud-proxy').exists():
+            try:
+                import requests
+                r = requests.post(f'http://127.0.0.1:{port}/backends/library/install',
+                                  json={'sourceId': 'official-backends',
+                                        'name': 'cloud-proxy', 'version': 'latest'},
+                                  timeout=15)
+                job = (r.json() or {}).get('status_url')
+                for _ in range(60):
+                    j = (requests.get(job, timeout=10).json() or {}) if job else {}
+                    if j.get('processed') or j.get('phase') == 'done':
+                        break
+                    time.sleep(2)
+            except Exception:
+                pass  # the chat then reports "backend not installed"; a re-click retries
+        return f'http://127.0.0.1:{port}'
     raise RuntimeError(f'unknown chat harness: {kind}')
 
 
@@ -10785,6 +10881,7 @@ def _installer_detect_snapshot(venv, comfy_dir, tools_venv, vcc_profile, ov_prof
         'aider': installer.detect_aider(),
         'opencode': installer.detect_opencode(),
         'openclaw': installer.detect_openclaw(),
+        'localai': installer.detect_media_backend('localai'),
         'openhands': installer.detect_openhands(),
         'paiton_docker': installer.detect_paiton_docker(),
         'strata': installer.detect_strata(),
