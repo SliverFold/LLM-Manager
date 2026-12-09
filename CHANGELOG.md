@@ -2,6 +2,15 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+## [0.5.412] - 2026-12-09
+### Changed — the AppImage now defaults to the window app
+- Bare `./LLM-Manager-x86_64.AppImage` opens the dashboard **window** when a
+  desktop session exists; on a headless machine it starts in the background
+  exactly as before (message says so).
+- `start` still means headless on purpose; `gui` always forces the window.
+- If the window can't open (missing libraries), the Manager now **stays
+  running** and prints the browser URL, instead of being stopped.
+
 ## [0.5.411] - 2026-12-09
 ### Added — `gui` command: the dashboard in a native window
 - `./LLM-Manager-x86_64.AppImage gui` opens the existing dashboard in a real

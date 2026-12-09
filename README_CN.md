@@ -70,11 +70,12 @@ cd LLM-Manager
 
 ```bash
 ./scripts/build_appimage.sh          # 需要先构建前端（setup.sh 会自动做）
-./LLM-Manager-x86_64.AppImage        # 启动；然后打开 http://localhost:3000
+./LLM-Manager-x86_64.AppImage        # 打开控制台窗口（无桌面的服务器：后台启动，
+                                     #  然后打开 http://localhost:3000）
 ```
 
-其他命令：`stop`、`status`、`logs`、`gui`（在独立窗口中打开控制台，无需浏览
-器）、`ports 9100 3100`（永久改用其他端口，例如与服务安装版并行运行），以及
+其他命令：`stop`、`status`、`logs`、`start`（刻意后台启动）、`gui`（强制打开
+窗口）、`ports 9100 3100`（永久改用其他端口，例如与服务安装版并行运行），以及
 `install-service` —— 最后这个会切换为
 开机自启的后台服务，和 `setup.sh` 相同。首次运行会解压到 `~/.local/share/llm-manager`
 （配置和日志都在那里；删除即可重置）。Ubuntu 24.04+ 需在前面加

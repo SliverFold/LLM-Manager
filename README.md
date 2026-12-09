@@ -84,11 +84,12 @@ drives whatever is installed, exactly like the service version.
 
 ```bash
 ./scripts/build_appimage.sh          # needs the frontend built first (setup.sh does it)
-./LLM-Manager-x86_64.AppImage        # start; then open http://localhost:3000
+./LLM-Manager-x86_64.AppImage        # opens the dashboard window (headless servers:
+                                     #  starts in the background, open http://localhost:3000)
 ```
 
-Other commands: `stop`, `status`, `logs`, `gui` (opens the dashboard in its
-own window instead of the browser), `ports 9100 3100` (use other ports
+Other commands: `stop`, `status`, `logs`, `start` (headless on purpose), `gui`
+(force the window), `ports 9100 3100` (use other ports
 permanently, e.g. to run it next to a service install), and `install-service` —
 the last one
 switches to the boot-starting background services, the same as `setup.sh`.

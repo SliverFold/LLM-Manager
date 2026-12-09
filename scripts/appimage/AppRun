@@ -11,10 +11,12 @@
 # 'stop' kills only the backend/frontend pids — model processes the Manager
 # started keep running (same KillMode=process semantics as the service units).
 #
-# Commands:  start | stop | restart | status | logs | ports | gui | install-service | uninstall-service
-# GUI:       'gui' opens the dashboard in a native window (engine auto-installs
-#            into the data home on first run, ~130 MB). Closing the window
-#            exits; the Manager is stopped only if 'gui' started it.
+# Commands:  (none) | start | stop | restart | status | logs | ports | gui | install-service | uninstall-service
+# GUI:       Bare './AppImage' opens the dashboard as a window app when a desktop
+#            session exists, else starts headless. 'gui' forces the window. The
+#            engine auto-installs into the data home on first run (~130 MB).
+#            Closing the window exits; the Manager is stopped only if the window
+#            command started it.
 # Ports:     PORT (backend, default 9000)  FPORT (frontend, default 3000)
 #            'ports <bp> <fp>' saves them permanently (ports.env in the data home);
 #            real env vars still win over saved values.
@@ -173,13 +175,26 @@ do_gui() {
     echo "$want" > "$marker"
   fi
   echo "Opening the dashboard window (closing it will exit) ..."
+  local window_failed=0
   PYTHONNOUSERSITE=1 \
   PYTHONPATH="$guidir${PYTHONPATH:+:$PYTHONPATH}" \
   QTWEBENGINE_DISABLE_SANDBOX="${QTWEBENGINE_DISABLE_SANDBOX:-1}" \
-    "$PY" "$HOME_DIR/app/gui.py" --url "http://127.0.0.1:$FRONTEND_PORT" || true
-  if [ "$started_by_gui" = 1 ]; then
+    "$PY" "$HOME_DIR/app/gui.py" --url "http://127.0.0.1:$FRONTEND_PORT" || window_failed=1
+  if [ "$window_failed" = 1 ]; then
+    echo "Window did not open — the Manager keeps running; open http://localhost:$FRONTEND_PORT in a browser." >&2
+  elif [ "$started_by_gui" = 1 ]; then
     echo "Window closed — stopping LLM-Manager (it was started by this command)."
     do_stop
+  fi
+}
+
+do_default() {
+  # Bare launch: window app on a desktop, headless start on a server.
+  if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ] || [ -n "${QT_QPA_PLATFORM:-}" ]; then
+    do_gui
+  else
+    echo "No desktop session detected — starting in the background ('gui' forces a window)."
+    do_start
   fi
 }
 
@@ -246,7 +261,8 @@ do_uninstall_service() {
   echo "Service units removed. Your config stays in $HOME_DIR (delete to reset)."
 }
 
-case "${1:-start}" in
+case "${1:-default}" in
+  default) do_default ;;
   start) do_start ;;
   stop) do_stop ;;
   restart) do_stop; do_start ;;
@@ -256,5 +272,5 @@ case "${1:-start}" in
   gui) do_gui ;;
   install-service) do_install_service ;;
   uninstall-service) do_uninstall_service ;;
-  *) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac
