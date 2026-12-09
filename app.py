@@ -4763,6 +4763,53 @@ CLOUD_FILE = Path(__file__).resolve().parent / 'config' / 'cloud.json'
 CLOUD_MAX_ENDPOINTS = 12
 _CLOUD_PROBE_CACHE = {}    # eid -> (monotonic_ts, probe dict)
 
+# Known OpenAI-compatible cloud providers. A preset means "paste a key and go"
+# — the model list ALWAYS comes from the live probe (GET base/v1/models),
+# never from a static table, so presets can never go stale. key_page is the
+# URL the UI links for minting a key. Every entry must actually serve
+# /chat/completions and /models under base_url (Anthropic's OpenAI-compat
+# surface qualifies). Extend freely.
+CLOUD_PROVIDERS = [
+    {'id': 'google',     'label': 'Google Gemini',
+     'base_url': 'https://generativelanguage.googleapis.com/v1beta/openai/v1',
+     'key_page': 'https://aistudio.google.com/api-keys'},
+    {'id': 'openai',     'label': 'OpenAI',
+     'base_url': 'https://api.openai.com/v1',
+     'key_page': 'https://platform.openai.com/api-keys'},
+    {'id': 'anthropic',  'label': 'Anthropic (Claude)',
+     'base_url': 'https://api.anthropic.com/v1',
+     'key_page': 'https://console.anthropic.com/settings/keys'},
+    {'id': 'deepseek',   'label': 'DeepSeek',
+     'base_url': 'https://api.deepseek.com/v1',
+     'key_page': 'https://platform.deepseek.com/api_keys'},
+    {'id': 'xai',        'label': 'xAI (Grok)',
+     'base_url': 'https://api.x.ai/v1',
+     'key_page': 'https://console.x.ai'},
+    {'id': 'mistral',    'label': 'Mistral',
+     'base_url': 'https://api.mistral.ai/v1',
+     'key_page': 'https://console.mistral.ai'},
+    {'id': 'groq',       'label': 'Groq',
+     'base_url': 'https://api.groq.com/openai/v1',
+     'key_page': 'https://console.groq.com/keys'},
+    {'id': 'cerebras',   'label': 'Cerebras',
+     'base_url': 'https://api.cerebras.ai/v1',
+     'key_page': 'https://cloud.cerebras.ai'},
+    {'id': 'openrouter', 'label': 'OpenRouter',
+     'base_url': 'https://openrouter.ai/api/v1',
+     'key_page': 'https://openrouter.ai/keys'},
+    {'id': 'together',   'label': 'Together',
+     'base_url': 'https://api.together.xyz/v1',
+     'key_page': 'https://api.together.xyz/settings/api-keys'},
+]
+
+
+def _cloud_provider_for(base_url):
+    host = (base_url or '').split('//')[-1].split('/')[0].lower()
+    for p in CLOUD_PROVIDERS:
+        if host == p['base_url'].split('//')[-1].split('/')[0].lower():
+            return p['id']
+    return 'custom'
+
 
 def _cloud_load():
     try:
@@ -4789,6 +4836,7 @@ def _cloud_public(eid, ep):
     """What the UI may see — the API key itself NEVER leaves the backend."""
     key = ep.get('api_key') or ''
     return {'id': eid, 'name': ep.get('name', ''), 'base_url': ep.get('base_url', ''),
+            'provider': ep.get('provider') or _cloud_provider_for(ep.get('base_url', '')),
             'model': ep.get('model', ''), 'has_key': bool(key),
             'chat_harness': ep.get('chat_harness') or 'hermes',
             'key_hint': ('…' + key[-4:]) if len(key) > 4 else ('set' if key else '')}
@@ -4832,31 +4880,46 @@ _GOOGLE_FREE_LIMITS = {
 }
 
 
-def _cloud_curate_models(base_url: str, ids: list):
-    if _GOOGLE_BASE_MARK not in (base_url or ''):
-        return ids, {}, {}
-    kept = []
-    for m in ids:
-        low = m.lower()
-        if any(p in low for p in _GOOGLE_NONCHAT):
-            continue
-        if any(p in low for p in _GOOGLE_OLD_GEN):
-            continue
-        if _GOOGLE_DATED.search(low):
-            continue
-        kept.append(m)
+_GENERIC_NONCHAT = ('whisper', '-tts', 'tts-', 'embedding', 'moderation',
+                    'dall-e', '-image', 'image-', 'audio', 'transcribe',
+                    'rerank', 'realtime', 'speech', 'ocr')
+
+
+def _cloud_curate_models(provider: str, base_url: str, ids: list):
+    if not provider or provider == 'custom':
+        provider = _cloud_provider_for(base_url)
+    if provider == 'google':
+        kept = []
+        for m in ids:
+            low = m.lower()
+            if any(p in low for p in _GOOGLE_NONCHAT):
+                continue
+            if any(p in low for p in _GOOGLE_OLD_GEN):
+                continue
+            if _GOOGLE_DATED.search(low):
+                continue
+            kept.append(m)
+        tiers = {}
+        limits = {}
+        for m in kept:
+            low = m.lower()
+            free = ('flash-lite' in low or 'gemma' in low
+                    or ('flash' in low and 'pro' not in low and 'omni' not in low)
+                    or any(p in low for p in _GOOGLE_FREE_EXTRA))
+            tiers[m] = 'free' if free else 'paid'
+            if free and m in _GOOGLE_FREE_LIMITS:
+                rpm, rpd = _GOOGLE_FREE_LIMITS[m]
+                limits[m] = {'rpm': rpm, 'rpd': rpd}
+        return kept, tiers, limits
+    # other providers: strip obviously non-chat families from the live list;
+    # tiers only where the provider has an unambiguous convention
+    # (OpenRouter marks no-cost variants with a ':free' suffix)
+    kept = [m for m in ids
+            if not any(p in m.lower() for p in _GENERIC_NONCHAT)]
     tiers = {}
-    limits = {}
-    for m in kept:
-        low = m.lower()
-        free = ('flash-lite' in low or 'gemma' in low
-                or ('flash' in low and 'pro' not in low and 'omni' not in low)
-                or any(p in low for p in _GOOGLE_FREE_EXTRA))
-        tiers[m] = 'free' if free else 'paid'
-        if free and m in _GOOGLE_FREE_LIMITS:
-            rpm, rpd = _GOOGLE_FREE_LIMITS[m]
-            limits[m] = {'rpm': rpm, 'rpd': rpd}
-    return kept, tiers, limits
+    if provider == 'openrouter':
+        tiers = {m: ('free' if m.endswith(':free') else 'paid') for m in kept}
+    return kept, tiers, {}
 
 
 def _cloud_probe(eid, force=False):
@@ -4878,7 +4941,8 @@ def _cloud_probe(eid, force=False):
             data = json.loads(r.read().decode('utf-8', 'replace'))
         ids = sorted({m.get('id') for m in (data.get('data') or [])
                       if isinstance(m, dict) and m.get('id')})
-        ids, tiers, limits = _cloud_curate_models(ep.get('base_url') or '', ids)
+        ids, tiers, limits = _cloud_curate_models(
+            ep.get('provider') or '', ep.get('base_url') or '', ids)
         out.update(ok=True, models=ids[:200], model_tiers=tiers,
                    model_limits=limits,
                    latency_ms=int((time.monotonic() - t0) * 1000))
@@ -4940,6 +5004,7 @@ def cloud_list():
         probes[eid] = hit[1] if hit and time.monotonic() - hit[0] < 60 else None
     return jsonify({'success': True,
                     'endpoints': [_cloud_public(k, v) for k, v in eps.items()],
+                    'providers': CLOUD_PROVIDERS,
                     'probes': probes, 'max': CLOUD_MAX_ENDPOINTS})
 
 
@@ -4948,6 +5013,12 @@ def cloud_add():
     data = request.get_json(silent=True) or {}
     name = str(data.get('name') or '').strip()[:60]
     base = str(data.get('base_url') or '').strip()
+    provider = str(data.get('provider') or '').strip().lower()
+    preset = next((p for p in CLOUD_PROVIDERS if p['id'] == provider), None)
+    if preset and not base:
+        base = preset['base_url']   # preset means "paste a key and go"
+    if not name and preset:
+        name = preset['label']
     key = str(data.get('api_key') or '').strip()[:400]
     model = str(data.get('model') or '').strip()[:120]
     if model.startswith('models/'):
@@ -4963,7 +5034,8 @@ def cloud_add():
                         'message': f'cloud endpoint limit reached ({CLOUD_MAX_ENDPOINTS})'}), 400
     eid = 'c' + os.urandom(4).hex()
     eps[eid] = {'name': name, 'base_url': _cloud_norm_base(base), 'api_key': key,
-                'model': model, 'added': time.time()}
+                'model': model, 'added': time.time(),
+                'provider': preset['id'] if preset else _cloud_provider_for(base)}
     try:
         _cloud_save(eps)
     except OSError as e:

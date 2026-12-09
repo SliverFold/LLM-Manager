@@ -4,6 +4,24 @@ Notable changes to LLM-Manager. Newest first.
 
 ## [2026-12-08]
 
+### Added — Cloud card: provider presets (paste a key and go)
+- The add-endpoint form now starts with a **provider picker**: Google
+  Gemini, OpenAI, Anthropic (Claude), DeepSeek, xAI, Mistral, Groq,
+  Cerebras, OpenRouter, Together — each brings its own base URL (editable,
+  so proxies work), its display name, and a **"Get a key ↗"** link to the
+  right console page. Only the API key is required; "Custom (paste URL)"
+  keeps the raw fields for any other OpenAI-compatible endpoint.
+- Every endpoint now carries a `provider` id (stored, or auto-detected from
+  the host for entries added before). The model dropdown always comes from
+  the **live `GET base/v1/models` probe** — presets never bake in a model
+  table that could go stale — but the probe now curates per provider:
+  non-chat families (whisper/tts/embeddings/image/moderation/…) are
+  stripped, and free/paid labels appear where the provider has a stated
+  convention (Google quotas as before; OpenRouter's `:free` suffix).
+- Backend: `CLOUD_PROVIDERS` table + `_cloud_provider_for()` host
+  detection; `POST /api/cloud/add` accepts `{provider, api_key}` alone;
+  `GET /api/cloud` echoes `providers` and per-endpoint `provider`.
+
 ### Changed — Cloud card: pickers instead of an inline chat box
 - The Cloud card no longer embeds a mini chat. It is now
   **[endpoint ▼] + [frontend ▼] + Launch chat**, with a **model-version

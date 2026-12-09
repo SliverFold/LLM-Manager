@@ -66,6 +66,8 @@ export function CloudCard() {
   const [fBase, setFBase] = useState('');
   const [fKey, setFKey] = useState('');
   const [fModel, setFModel] = useState('');
+  const [providers, setProviders] = useState<{ id: string; label: string; base_url: string; key_page: string }[]>([]);
+  const [fProvider, setFProvider] = useState('');
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
@@ -74,6 +76,7 @@ export function CloudCard() {
       const d = await r.json();
       if (d.success) {
         setEps(d.endpoints);
+        setProviders(d.providers || []);
         setProbes(d.probes || {});
         setSel((s) => (d.endpoints.some((e: CloudEp) => e.id === s) ? s : (d.endpoints[0]?.id ?? '')));
       }
@@ -133,7 +136,8 @@ export function CloudCard() {
       const res = await fetch(getApiUrl('/api/cloud/add'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: fName, base_url: fBase, api_key: fKey, model: fModel }),
+        body: JSON.stringify({ name: fName, base_url: fBase, api_key: fKey,
+                               model: fModel, provider: fProvider || undefined }),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok || d.success === false) throw new Error(d.message || `HTTP ${res.status}`);
@@ -295,6 +299,26 @@ export function CloudCard() {
       {/* add form */}
       {adding && (
         <div className="grid grid-cols-1 gap-1.5 rounded-lg border border-dashed p-2 sm:grid-cols-2">
+          {/* Known provider first: preset base URL, key page link, name auto.
+              Custom keeps the raw fields for any OpenAI-compatible URL. */}
+          <select className="h-7 min-w-0 rounded-md border bg-transparent px-2 text-xs"
+            value={fProvider} title={t('cloud.provider')}
+            onChange={(e) => {
+              const p = providers.find((x) => x.id === e.target.value);
+              setFProvider(e.target.value);
+              setFBase(p ? p.base_url : '');
+              setFName('');
+            }}>
+            <option value="">{t('cloud.provider')}</option>
+            {providers.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+            <option value="custom">{t('cloud.custom')}</option>
+          </select>
+          {providers.find((p) => p.id === fProvider)?.key_page && (
+            <a className="h-7 self-center truncate text-[11px] underline-offset-2 hover:underline"
+              target="_blank" rel="noopener noreferrer"
+              href={providers.find((p) => p.id === fProvider)!.key_page}
+              title={providers.find((p) => p.id === fProvider)!.key_page}>{t('cloud.getKey')} ↗</a>
+          )}
           <input className="h-7 min-w-0 rounded-md border bg-transparent px-2 text-xs"
             placeholder={t('cloud.namePh')} value={fName} onChange={(e) => setFName(e.target.value)} />
           <input className="h-7 min-w-0 rounded-md border bg-transparent px-2 text-xs"
@@ -305,7 +329,9 @@ export function CloudCard() {
             placeholder={t('cloud.modelPh')} value={fModel} onChange={(e) => setFModel(e.target.value)} />
           <div className="flex gap-1.5 sm:col-span-2">
             <Button size="sm" className="h-7 px-2 text-[11px]" onClick={save}
-              disabled={saving || !fName.trim() || !fBase.trim()}>{t('cloud.save')}</Button>
+              disabled={saving || !fKey.trim() ||
+                (fProvider !== 'custom' && !fBase.trim()) ||
+                (fProvider === 'custom' && (!fName.trim() || !fBase.trim()))}>{t('cloud.save')}</Button>
             <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px]"
               onClick={() => setAdding(false)}>{t('cloud.cancel')}</Button>
           </div>

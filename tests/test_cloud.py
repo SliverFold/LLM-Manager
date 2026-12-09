@@ -146,7 +146,7 @@ def test_curate_google_models():
            'models/gemma-4-31b-it', 'models/gemini-flash-latest',
            'models/gemini-embedding-2', 'models/lyria-3.5']
     g = 'https://generativelanguage.googleapis.com/v1beta/openai/v1'
-    kept, tiers, limits = app._cloud_curate_models(g, ids)
+    kept, tiers, limits = app._cloud_curate_models('google', g, ids)
     check(kept == ['models/gemini-3.5-flash', 'models/gemini-3.5-flash-lite',
                    'models/gemini-4-carbon', 'models/gemini-4-hydrogen',
                    'models/gemini-omni-1.1-flash',
@@ -166,9 +166,37 @@ def test_curate_google_models():
     check('models/gemma-4-31b-it' not in limits,
           'no quota invented where none published')
     kept2, tiers2, limits2 = app._cloud_curate_models(
-        'http://127.0.0.1:1234/v1', ['a', 'b'])
+        'custom', 'http://127.0.0.1:1234/v1', ['a', 'b'])
     check(kept2 == ['a', 'b'] and tiers2 == {} and limits2 == {},
           'non-Google providers untouched')
+
+
+def test_provider_presets():
+    print('test_provider_presets')
+    client, base = setup()
+    r = client.post('/api/cloud/add', json={'provider': 'anthropic', 'api_key': GOOD_KEY})
+    check(r.status_code == 200, 'preset add with only a key -> 200')
+    d = r.get_json()
+    check(d['endpoint']['base_url'] == 'https://api.anthropic.com/v1',
+          'preset base_url applied')
+    check(d['endpoint']['name'] == 'Anthropic (Claude)', 'preset label used as name')
+    lst = client.get('/api/cloud').get_json()
+    check(lst['endpoints'][0]['provider'] == 'anthropic', 'provider echoed in list')
+    check(any(p['id'] == 'openai' for p in lst['providers']), 'presets listed')
+    eid = _add(client, base).get_json()['id']
+    eps = client.get('/api/cloud').get_json()['endpoints']
+    check(next(e for e in eps if e['id'] == eid)['provider'] == 'custom',
+          'unknown host detected as custom')
+    kept, tiers, _ = app._cloud_curate_models(
+        'openai', 'https://api.openai.com/v1',
+        ['gpt-5.2', 'whisper-1', 'tts-1-hd', 'text-embedding-3-large',
+         'dall-e-3', 'gpt-5.2-audio-preview', 'omni-moderation-latest'])
+    check(kept == ['gpt-5.2'], 'non-chat families stripped from provider lists')
+    kept, tiers, _ = app._cloud_curate_models(
+        'openrouter', 'https://openrouter.ai/api/v1',
+        ['openai/gpt-5.2', 'meta-llama/llama-3.3-70b:free'])
+    check(tiers['meta-llama/llama-3.3-70b:free'] == 'free'
+          and tiers['openai/gpt-5.2'] == 'paid', 'openrouter :free suffix labeled free')
 
 
 def test_probe_and_chat():
@@ -329,7 +357,7 @@ def test_set_and_frontend_choice():
 
 if __name__ == '__main__':
     for fn in [test_add_validation_and_masking, test_normalize,
-               test_curate_google_models,
+               test_curate_google_models, test_provider_presets,
                test_probe_and_chat, test_remove_and_cap,
                test_webapp_link_cloud, test_set_and_frontend_choice]:
         fn()

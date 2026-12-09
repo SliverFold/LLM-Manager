@@ -94,11 +94,11 @@ cached 10 s per endpoint.
 
 | Route | Notes |
 |---|---|
-| `GET /api/cloud` | `{"endpoints": [{"id","name","base_url","model","has_key","key_hint","chat_harness"}], "probes": {id: probe\\|null}}` — `key_hint` is the last 4 chars only; the raw key never leaves the backend; `chat_harness` is the frontend the Launch button opens (`hermes` default, or `opencode`/`openclaw`/`openhands`) |
-| `POST /api/cloud/add` | `{name", "base_url", "api_key", "model"}`; http(s) only, base normalized to `…/v1`; max 12 endpoints → `{id", "endpoint"}` |
+| `GET /api/cloud` | `{"endpoints": [{"id","name","base_url","provider","model","has_key","key_hint","chat_harness"}], "providers": [{id,label,base_url,key_page}], "probes": {id: probe\\|null}}` — `key_hint` is the last 4 chars only; the raw key never leaves the backend; `provider` is the preset id (or `custom`, auto-detected from the host); `chat_harness` is the frontend the Launch button opens (`hermes` default, or `opencode`/`openclaw`/`openhands`) |
+| `POST /api/cloud/add` | `{provider}` alone + `{api_key}` is enough for a preset (base_url and name come from the preset); or `{name, base_url, api_key, model?}` for any OpenAI-compatible URL; `provider`/`base_url` may also be combined to point a preset at a proxy; http(s) only, base normalized to `…/v1`; max 12 endpoints → `{id", "endpoint"}` |
 | `POST /api/cloud/set` | `{"id", ["model"], ["harness"]}` — persist the card's default model and/or launch frontend (switching frontend stops the old harness process); unknown id 404, unknown harness 400 |
 | `POST /api/cloud/remove` | `{"id"}` |
-| `GET /api/cloud/probe/<id>` | `{ok", "models": [ids], "latency_ms", "error"}`; `?force=1` bypasses the 10 s cache |
+| `GET /api/cloud/probe/<id>` | `{ok", "models": [ids], "model_tiers": {id: free\\|paid}, "model_limits": {id: {rpm, rpd}}, "latency_ms", "error"}`; live `GET base/v1/models` list, curated per provider (non-chat families stripped; tiers only where the provider has a stated convention); `?force=1` bypasses the 10 s cache |
 | `GET /api/hermes/webapp-link?cloud=<id>` | launch link for a full chat on this endpoint (`[&model=]` override, `[&force=1]` skips the probe pre-flight); unknown id 400, failed probe 503 with reason. `chat_harness=hermes` → one-time Hermes profile `cloud-<id>` bound to the exact model; other harnesses → that frontend is started pointed at the provider and its URL is returned (`{"url", "harness"}`) |
 | `POST /api/cloud/chat` | `{id", "model", "messages": [{role, content}], "max_tokens"?}` → `{content", "model", "usage", "finish_reason"}`; history trimmed to last 32 msgs / 16 k chars each, 90 s provider timeout, provider errors surface as 502 with the provider code |
 
