@@ -12104,8 +12104,8 @@ def update_tool():
     """
     body = request.get_json(silent=True) or {}
     kind = body.get('kind')
-    if kind not in ('vllm', 'hermes', 'comfyui', 'lmstudio', 'openviking', 'strata', 'qwen', 'codex', 'aider', 'llamacpp', 'ollama', 'intel', 'opencode', 'openclaw', 'openhands') and kind not in installer.MEDIA_BACKENDS:
-        return jsonify({'success': False, 'message': 'kind must be vllm, hermes, comfyui, lmstudio, openviking, strata, qwen, codex, aider, llamacpp, ollama, intel, opencode, openclaw, or openhands'}), 400
+    if kind not in ('vllm', 'hermes', 'comfyui', 'lmstudio', 'openviking', 'strata', 'qwen', 'codex', 'aider', 'llamacpp', 'ollama', 'intel', 'opencode', 'openclaw', 'openhands', 'guidellm') and kind not in installer.MEDIA_BACKENDS:
+        return jsonify({'success': False, 'message': 'kind must be vllm, hermes, comfyui, lmstudio, openviking, strata, qwen, codex, aider, llamacpp, ollama, intel, opencode, openclaw, openhands, or guidellm'}), 400
     job_id, err = installer.start_update_job(kind, body)
     if err:
         return jsonify({'success': False, 'message': err}), 400
@@ -12674,7 +12674,7 @@ def delete_model_files():
 
 @app.route('/api/installer/uninstall', methods=['POST'])
 def uninstall():
-    """Start an uninstall job. Body: {kind: 'vllm'|'hermes'|'comfyui'|'lmstudio'|'openviking', venv?, remove_venv?, dir?, remove_checkout?, remove_workspace?}.
+    """Start an uninstall job. Body: {kind: 'vllm'|'hermes'|'comfyui'|'lmstudio'|'openviking'|'strata'|'guidellm'|'vcc'|..., venv?, remove_venv?, dir?, remove_checkout?, remove_workspace?, profile?}.
 
     vLLM: pip-uninstalls vLLM from the given venv (optionally removes the venv).
     Hermes: disables the webapp (safe reverse — does not remove the running agent).
@@ -12682,8 +12682,8 @@ def uninstall():
     """
     body = request.get_json(silent=True) or {}
     kind = body.get('kind')
-    if kind not in ('vllm', 'hermes', 'comfyui', 'lmstudio', 'openviking', 'strata', 'qwen', 'codex', 'aider', 'llamacpp', 'ollama', 'intel', 'opencode', 'openclaw', 'openhands') and kind not in installer.MEDIA_BACKENDS:
-        return jsonify({'success': False, 'message': 'kind must be vllm, hermes, comfyui, lmstudio, openviking, strata, qwen, codex, aider, llamacpp, ollama, intel, opencode, openclaw, or openhands'}), 400
+    if kind not in ('vllm', 'hermes', 'comfyui', 'lmstudio', 'openviking', 'strata', 'qwen', 'codex', 'aider', 'llamacpp', 'ollama', 'intel', 'opencode', 'openclaw', 'openhands', 'guidellm', 'vcc') and kind not in installer.MEDIA_BACKENDS:
+        return jsonify({'success': False, 'message': 'kind must be vllm, hermes, comfyui, lmstudio, openviking, strata, qwen, codex, aider, llamacpp, ollama, intel, opencode, openclaw, openhands, guidellm, or vcc'}), 400
     job_id, err = installer.start_uninstall_job(kind, body)
     if err:
         return jsonify({'success': False, 'message': err}), 400

@@ -99,3 +99,71 @@ def test_every_media_slug_can_show_uninstalled_date():
     fem = re.search(r"const MEDIA_SLUGS = \[(.*?)\]", fe, re.S)
     for slug in re.findall(r"'([a-z]+)'", fem.group(1)):
         assert slug in kinds, f'{slug} on a frontend card but not in _LAST_LOG_KINDS'
+
+
+def test_strata_container_filter_matches_service_names():
+    """Dec 2026 audit: same class as the radiance bug. Service containers are
+    strata_<slug> (underscore); the old name=strata- filter matched nothing,
+    so containers survived, pinned the image (rmi failed silently) and
+    detect_strata kept reporting Installed."""
+    sh = (ROOT / 'scripts' / 'uninstall_strata.sh').read_text(encoding='utf-8')
+    assert '--filter "name=strata" --format' in sh, 'bare "strata" substring filter for containers'
+    assert 'name=strata-' not in sh.replace('name=strata-data', ''), \
+        'the dash filter may only survive as the strata-data VOLUME filter'
+    assert "name=strata-" not in _fn_src('detect_strata'), 'detect uses the same bare filter'
+
+
+def test_strata_uninstall_removes_service_data_volumes():
+    """loaders/strata.py creates strata-data-<key> per service; nothing removed
+    them — they accumulated forever."""
+    sh = (ROOT / 'scripts' / 'uninstall_strata.sh').read_text(encoding='utf-8')
+    assert "volume' ls" in sh.replace('"', "'") or 'volume ls' in sh
+    assert 'strata-data' in sh and 'volume rm' in sh
+
+
+def test_paiton_filters_are_bare_everywhere():
+    """paiton stop/uninstall/restart used name=paiton- (dash); Add-Service
+    containers are paiton_<slug>. Same bug class as radiance/strata."""
+    assert 'name=paiton-' not in SRC, 'dash filter must be gone from all three sites'
+    assert SRC.count("name=paiton'") >= 3
+
+
+def test_paiton_uninstall_removes_weight_caches_outside_repo():
+    """install_paiton.sh downloads weights to ~/.cache/paiton-*; the repo rmtree
+    never covered them, so a full uninstall still left tens of GB."""
+    src = _fn_src('uninstall_paiton')
+    assert "glob('paiton-*')" in src and '.cache' in src
+
+
+def test_guidellm_and_vcc_are_routable_uninstall_kinds():
+    """guidellm had a full uninstall branch but the route whitelist omitted it —
+    the UI uninstall button could only ever 400. vcc had no reverse path at
+    all (install leaves the plugin + context.engine=vcc)."""
+    app = (ROOT / 'app.py').read_text(encoding='utf-8')
+    m = re.search(r"def uninstall\(\).*?start_uninstall_job", app, re.S)
+    assert m and "'guidellm'" in m.group(0) and "'vcc'" in m.group(0), \
+        'uninstall whitelist must accept guidellm + vcc'
+    m2 = re.search(r"def update_tool\(\).*?start_update_job", app, re.S)
+    assert m2 and "'guidellm'" in m2.group(0), 'update whitelist must accept guidellm'
+    src = _fn_src('start_uninstall_job')
+    assert "kind == 'vcc'" in src and 'uninstall_vcc.sh' in src
+    vsh = (ROOT / 'scripts' / 'uninstall_vcc.sh').read_text(encoding='utf-8')
+    assert 'context.engine compressor' in vsh and 'plugins remove hermes-vcc-engine' in vsh, \
+        'vcc uninstall must undo BOTH install artifacts'
+
+
+def test_lmstudio_uninstall_removes_collector_unit_and_mcp_bridge():
+    """install_lmstudio.sh enables lmstudio-metrics-collector.service and writes
+    ~/.lmstudio/mcp.json; the old uninstall removed neither — the collector kept
+    running after 'uninstall'."""
+    sh = (ROOT / 'scripts' / 'uninstall_lmstudio.sh').read_text(encoding='utf-8')
+    assert 'lmstudio-metrics-collector' in sh, 'unit stopped + unit file removed'
+    assert 'disable --now' in sh and 'daemon-reload' in sh
+    assert '.lmstudio/mcp.json' in sh, 'MCP bridge config removed'
+
+
+def test_intel_uninstall_removes_livebench_checkout():
+    """install_intel_venv.sh clones LiveBench + a venv under ~/.livebench;
+    the old uninstall only removed ~/.eval-venv and left the rest."""
+    sh = (ROOT / 'scripts' / 'uninstall_intel.sh').read_text(encoding='utf-8')
+    assert '.livebench' in sh and 'rm -rf' in sh

@@ -690,8 +690,10 @@ def stop_paiton():
     """Stop all running Paiton containers. Returns (success, message)."""
     if not shutil.which('docker'):
         return False, 'docker not found'
-    # Stop all running paiton-* containers.
-    rc, txt = _run(['docker', 'ps', '--filter', 'name=paiton-', '--filter', 'status=running', '--format', '{{.Names}}'], timeout=10)
+    # Stop all running paiton containers. Bare 'paiton' filter: launcher
+    # containers are paiton-qwen38 but Add-Service containers are paiton_<slug>
+    # (underscore) — 'paiton-' missed the latter. Same as detect_paiton.
+    rc, txt = _run(['docker', 'ps', '--filter', 'name=paiton', '--filter', 'status=running', '--format', '{{.Names}}'], timeout=10)
     names = [n.strip() for n in (txt.strip().splitlines() or []) if n.strip()]
     if not names:
         return True, 'no running paiton containers'
@@ -723,8 +725,10 @@ def uninstall_paiton(remove_repo=True):
     if not shutil.which('docker'):
         return False, 'docker not found'
     removed = []
-    # 1) Containers (stopped and running).
-    rc, txt = _run(['docker', 'ps', '-a', '--filter', 'name=paiton-', '--format', '{{.Names}}'], timeout=10)
+    # 1) Containers (stopped and running). Bare 'paiton': Add-Service
+    #    containers are paiton_<slug> (underscore) — 'paiton-' missed them,
+    #    and a surviving container pins the image so step 2 rmi fails silently.
+    rc, txt = _run(['docker', 'ps', '-a', '--filter', 'name=paiton', '--format', '{{.Names}}'], timeout=10)
     for name in [n.strip() for n in (txt.strip().splitlines() or []) if n.strip()]:
         _run(['docker', 'rm', '-f', name], timeout=30)
         removed.append(f'container {name}')
@@ -757,6 +761,18 @@ def uninstall_paiton(remove_repo=True):
                 hint = f' — repo files are root-owned (Docker wrote them); finish with: {cmd}' if isinstance(e, PermissionError) else f' — repo removal failed: {e}'
                 detail = ', '.join(removed) or 'nothing'
                 return False, f'removed {detail}{hint}'
+    # 4b) Weight caches install_paiton.sh creates outside the repo
+    #     (~/.cache/paiton-<model>, ~/.cache/paiton-hf-venv). Repo removal
+    #     already wipes the in-repo model-cache, so these are the same class
+    #     of artifact — leaving them meant "uninstall" still ate tens of GB.
+    cache_root = Path(os.path.expanduser('~/.cache'))
+    for d in cache_root.glob('paiton-*'):
+        if d.is_dir():
+            try:
+                shutil.rmtree(d)
+                removed.append(f'cache {d}')
+            except OSError:
+                pass
     if not removed:
         return True, 'nothing to remove'
     return True, f'removed {len(removed)}: ' + ', '.join(removed)
@@ -766,7 +782,7 @@ def restart_paiton():
     """Restart all running Paiton containers (stop + start). Returns (success, message)."""
     if not shutil.which('docker'):
         return False, 'docker not found'
-    rc, txt = _run(['docker', 'ps', '--filter', 'name=paiton-', '--filter', 'status=running', '--format', '{{.Names}}'], timeout=10)
+    rc, txt = _run(['docker', 'ps', '--filter', 'name=paiton', '--filter', 'status=running', '--format', '{{.Names}}'], timeout=10)
     names = [n.strip() for n in (txt.strip().splitlines() or []) if n.strip()]
     if not names:
         return True, 'no running paiton containers'
@@ -947,7 +963,7 @@ def detect_strata():
         except Exception:
             pass
     # containers (running or stopped)
-    rc, txt = _run(['docker', 'ps', '-a', '--filter', 'name=strata-', '--format', '{{.Names}}\t{{.Status}}'], timeout=10)
+    rc, txt = _run(['docker', 'ps', '-a', '--filter', 'name=strata', '--format', '{{.Names}}\t{{.Status}}'], timeout=10)
     lines = [l for l in (txt.strip().splitlines() or []) if l.strip()]
     for line in lines:
         name, status = (line.split('\t') + [''])[:2]
@@ -3205,6 +3221,9 @@ def start_uninstall_job(kind, params):
         profile = (params.get('profile') or '').strip()
         remove_workspace = 'true' if params.get('remove_workspace') else 'false'
         cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_openviking.sh'), profile, remove_workspace]
+    elif kind == 'vcc':
+        profile = (params.get('profile') or '').strip()
+        cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_vcc.sh'), profile]
     elif kind == 'strata':
         cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_strata.sh')]
     elif kind == 'qwen':

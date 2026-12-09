@@ -2,6 +2,29 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+## [0.5.407] - 2026-12-09
+### Fixed — every uninstaller audited against its own installer; four leaks closed
+- **Strata could never uninstall** (same bug class as the earlier radiance
+`name=radiance-` filter): the container filter was `name=strata-` but service
+containers are `strata_<slug>` (underscore). Containers survived, pinned the
+image so `rmi` silently failed, and the card kept showing Installed. Fixed,
+and the per-service `strata-data-*` volumes — which nothing ever removed —
+are now swept too. The uninstall log now names the kept model packs
+(`~/Documents/Strata`, policy: model data is never auto-deleted).
+- **Guidellm's Update/Uninstall buttons always 400'd** — the job branches
+existed but both route whitelists omitted the kind.
+- **LM Studio uninstall left its metrics collector running**: install enables
+`lmstudio-metrics-collector.service`; uninstall now disables + removes the
+unit and the `~/.lmstudio/mcp.json` bridge it writes. Intel uninstall now
+removes the `~/.livebench` checkout+venv (~1 GB); Paiton now removes the
+`~/.cache/paiton-*` weight caches install downloads outside the repo.
+- **Added: Hermes VCC uninstall** — install left two artifacts (the
+`hermes-vcc-engine` plugin + `context.engine=vcc`) and nothing reversed them.
+`POST /api/installer/uninstall {kind:'vcc'}` → engine back to `compressor`,
+plugin removed, profile/session data untouched.
+- Seven new tests in `tests/test_uninstall_completeness.py` pin each fix
+(bare-substring container filters, volume sweeps, route whitelists).
+
 ## [0.5.406] - 2026-12-09
 ### Fixed — uninstalled engines lingered; dashboard polls were slow
 - **Radiance/Paiton vanished everywhere after uninstall — except two

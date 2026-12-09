@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
-# vllm-model-manager: uninstall LM Studio + Beledarian Suite.
+# vllm-model-manager: uninstall LM Studio (everything install_lmstudio.sh put down).
 #
 # Removes:
-#   - the Beledarian Suite clone (~/beledarians-lm-studio-tools)
+#   - the metrics collector: lmstudio-metrics-collector.service (systemd user
+#     unit) — install_lmstudio.sh enables it; nothing removed it, so it kept
+#     running (and restarting) after "uninstall"
+#   - the OpenViking MCP bridge config (~/.lmstudio/mcp.json) written by the installer
+#   - the Beledarian Suite clone (~/beledarians-lm-studio-tools) — legacy, from
+#     older installs; the plugin itself was replaced by the MCP bridge
 #   - the LM Studio app, however it was installed:
 #       AppImage  -> the .AppImage file
-#       curl|bash -> the lms CLI in ~/.lmstudio/bin
+#       curl|bash -> the lms CLI in ~/.lmstudio/bin (also holds the collector copy)
 #       .deb      -> needs sudo; the script prints the manual command
 #
 # NEVER touches:
@@ -18,7 +23,25 @@
 set -euo pipefail
 log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"; }
 
-# --- 1. Beledarian Suite (the plugin clone) ---
+# --- 0. Metrics collector unit (must go BEFORE ~/.lmstudio/bin removal) ---
+if systemctl --user list-unit-files lmstudio-metrics-collector.service >/dev/null 2>&1 \
+   && systemctl --user list-unit-files lmstudio-metrics-collector.service | grep -q lmstudio-metrics-collector; then
+  log "Stopping + disabling lmstudio-metrics-collector.service…"
+  systemctl --user disable --now lmstudio-metrics-collector 2>/dev/null || true
+fi
+if [ -f "$HOME/.config/systemd/user/lmstudio-metrics-collector.service" ]; then
+  log "Removing unit file ~/.config/systemd/user/lmstudio-metrics-collector.service…"
+  rm -f "$HOME/.config/systemd/user/lmstudio-metrics-collector.service"
+  systemctl --user daemon-reload 2>/dev/null || true
+fi
+
+# OpenViking MCP bridge written by install_lmstudio.sh step 5.
+if [ -f "$HOME/.lmstudio/mcp.json" ]; then
+  log "Removing MCP bridge config ~/.lmstudio/mcp.json…"
+  rm -f "$HOME/.lmstudio/mcp.json"
+fi
+
+# --- 1. Beledarian Suite (the legacy plugin clone) ---
 PLUGIN_DIR="$HOME/beledarians-lm-studio-tools"
 if [ -d "$PLUGIN_DIR" ]; then
   log "Removing Beledarian Suite clone $PLUGIN_DIR…"
