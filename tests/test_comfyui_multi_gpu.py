@@ -7,6 +7,7 @@ ComfyUI core has no --multi-gpu flag — the launch must not add one, unknown
 args crash its argparse. Nothing real is launched: Popen is captured.
 """
 import app as A
+from pathlib import Path
 
 
 class _FakePopen:
@@ -22,8 +23,11 @@ def _prep(tmp_path, monkeypatch):
     d = tmp_path / 'comfy'
     d.mkdir()
     (d / 'main.py').write_text('')
-    (d / '.venv' / 'bin').mkdir(parents=True)
-    (d / '.venv' / 'bin' / 'python').write_text('')
+    # The route checks platform_compat.venv_python(venv) exists — bin/python
+    # on Linux, Scripts/python.exe on Windows. Use the same resolver here.
+    vp = A.pc.venv_python(str(d / '.venv'))
+    Path(vp).parent.mkdir(parents=True, exist_ok=True)
+    Path(vp).write_text('')
     monkeypatch.setattr(A, '_find_comfyui_pids', lambda: [])
     monkeypatch.setattr(A.psutil, 'net_connections', lambda **kw: [])
     monkeypatch.setattr(A.subprocess, 'Popen', _FakePopen)
