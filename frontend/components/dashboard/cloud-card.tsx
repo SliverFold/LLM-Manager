@@ -106,12 +106,17 @@ export function CloudCard() {
     if (expanded && sel && !probes[sel]) probe(sel);
   }, [expanded, sel, probes, probe]);
 
-  // Keep the model selector sane: probe list > endpoint default.
+  // Keep the model selector sane: probe list > endpoint default. Google
+  // lists ids as 'models/<name>' but chat takes the bare name — normalize so
+  // the saved default ('gemini-3.5-flash') actually matches its choice.
+  const plain = (m: string) => m.replace(/^models\//, '');
   useEffect(() => {
     const p = probes[sel];
     const ep = eps.find((e) => e.id === sel);
     setModel((m) => {
-      const allowed = p?.models?.length ? p.models : (ep?.model ? [ep.model] : []);
+      const allowed = p?.models?.length
+        ? Array.from(new Set(p.models.map(plain)))
+        : (ep?.model ? [ep.model] : []);
       if (m && allowed.includes(m)) return m;
       return ep?.model && allowed.includes(ep.model) ? ep.model : (allowed[0] ?? ep?.model ?? '');
     });
@@ -197,7 +202,9 @@ export function CloudCard() {
 
   const selEp = eps.find((e) => e.id === sel);
   const selProbe = probes[sel];
-  const modelChoices = selProbe?.models?.length ? selProbe.models : (selEp?.model ? [selEp.model] : []);
+  const modelChoices = selProbe?.models?.length
+    ? Array.from(new Set(selProbe.models.map(plain)))
+    : (selEp?.model ? [selEp.model] : []);
   const harness = selEp?.chat_harness || 'hermes';
   const harnessOptions = Array.from(new Set(
     installedHarnesses.concat(harness !== 'hermes' ? [harness] : [])
