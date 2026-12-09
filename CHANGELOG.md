@@ -4,6 +4,13 @@ Notable changes to LLM-Manager. Newest first.
 
 ## [2026-12-08]
 
+### Fixed — paiton detection can't crash on warning lines
+- `detect_paiton_docker` parsed every non-empty line of `docker ps` as a
+  tab-separated container row; a warning line **without** tabs (observed on
+  the Windows CI runners) crashed the unpack and 500'd `/api/media/status`,
+  failing the Windows smoke test. Only tab-separated rows are parsed now,
+  and the unpack is padded so short rows can't throw.
+
 ### Changed — GitHub page caught up with the app
 - README: new **Chat with cloud providers** section (10 provider presets +
   custom URL, live per-provider model curation with free/paid tier chips,

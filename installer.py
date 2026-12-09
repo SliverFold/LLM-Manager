@@ -637,11 +637,14 @@ def detect_paiton_docker():
     # match "paiton" without the trailing hyphen — "paiton-" would never
     # match "paiton_qwen38...".
     rc, txt = _run(['docker', 'ps', '-a', '--filter', 'name=paiton', '--format', '{{.Names}}\t{{.Image}}\t{{.Status}}'], timeout=10)
-    lines = [l for l in (txt.strip().splitlines() or []) if l.strip()]
+    # Only parse tab-separated container rows — docker can emit warning lines
+    # without tabs (observed on Windows CI runners), and those used to crash
+    # the unpack below and 500 /api/media/status with it.
+    lines = [l for l in (txt.strip().splitlines() or []) if '\t' in l]
     if lines:
         out['installed'] = True
         for line in lines:
-            name, image, status = (line.split('\t') + [''])[:3]
+            name, image, status = (line.split('\t') + ['', ''])[:3]
             out['models'].append({'name': name, 'image': image.split(':')[0] if ':' in image else image, 'running': 'Up' in status, 'status': status.strip()})
         # Aggregate: running if any is up; detail shows the first model's status.
         out['running'] = any(m['running'] for m in out['models'])

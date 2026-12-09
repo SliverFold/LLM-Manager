@@ -609,6 +609,12 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.393 (2026-12-08): **paiton detection can no longer crash** — `detect_paiton_docker` parsed every
+  non-empty `docker ps` line as a tab-separated container row, and a warning line *without* tabs (seen
+  on the Windows CI runners) threw 'not enough values to unpack', 500'd `/api/media/status` and failed
+  the Windows smoke test; only tab-separated rows are parsed now and the unpack is padded.
+- 0.5.392 (2026-12-08): the README changelog list below was **backfilled from 0.5.378 to 0.5.391** —
+  the GitHub page now shows every recent update, not just through 0.5.377.
 - 0.5.391 (2026-12-08): **the GitHub page caught up with the app** — new *Chat with cloud providers*
   section (10 provider presets + custom URL, live per-provider model curation, server-side keys,
   Open-in-Hermes), a **media and extra engines** table listing every installable engine beyond the
