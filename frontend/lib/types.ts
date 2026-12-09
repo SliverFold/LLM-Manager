@@ -46,6 +46,8 @@ export interface ServiceInfo {
   port: number;
   gpus: number[];
   status: 'running' | 'stopped' | 'error';
+  model_loading?: boolean;
+  gpu_managed_by_lmstudio?: boolean;
   pid?: number;
   cpu_percent?: number;
   memory_mb?: number;

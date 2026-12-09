@@ -549,7 +549,7 @@ def make_service_key(loader_key, model):
     return f"{loader_key}_{slug}"[:40] or loader_key
 
 
-def write_scripts(start_content, stop_content, key, cfg=None):
+def write_scripts(start_content, stop_content, key, cfg=None, *, encoding=None):
     """Write generated start/stop scripts; returns (start_path, stop_path).
 
     Prepends a PATH export after the shebang: the manager's systemd user
@@ -570,9 +570,9 @@ def write_scripts(start_content, stop_content, key, cfg=None):
             lines.insert(1, f'export PATH="{_extra_path()}:$PATH"\n')
         return ''.join(lines)
 
-    with open(start_path, 'w') as f:
+    with open(start_path, 'w', encoding=encoding) as f:
         f.write(_with_path_header(start_content))
-    with open(stop_path, 'w') as f:
+    with open(stop_path, 'w', encoding=encoding) as f:
         f.write(_with_path_header(stop_content))
     for p in (start_path, stop_path):
         os.chmod(p, 0o755)
