@@ -10510,18 +10510,35 @@ def stop_comfyui():
 
 @app.route('/api/comfyui/start', methods=['POST'])
 def start_comfyui():
-    """Start the headless ComfyUI server on the chosen GPU.
+    """Start the headless ComfyUI server on the chosen GPU(s).
 
-    Body: {gpu: <int index>, dir?: <checkout path, default ~/ComfyUI-plain>}.
-    Mirrors the ~/Desktop/AI/comfyui-9700.sh / -9070.sh launchers (same flags,
-    same log file) but takes the GPU index from the request instead of
-    hardcoding it. Works on AMD (HIP_VISIBLE_DEVICES) and NVIDIA
-    (CUDA_VISIBLE_DEVICES) — both are set.
+    Body: {gpu: <int index or list of indices>, dir?: <checkout path, default
+    ~/ComfyUI-plain>}. Mirrors the ~/Desktop/AI/comfyui-9700.sh / -9070.sh
+    launchers (same flags, same log file) but takes the GPU index from the
+    request instead of hardcoding it. Works on AMD (HIP_VISIBLE_DEVICES) and
+    NVIDIA (CUDA_VISIBLE_DEVICES) — both are set.
+
+    A list of indices makes every picked card visible to one ComfyUI process:
+    the first (lowest) index is the primary device, and nodes that accept a
+    device input (ComfyUI-GGUF loaders, and the MultiGPU-style packs) can pin
+    their model/section to the other card — which is how a workflow spreads
+    across both cards to fit when one card's VRAM is not enough. ComfyUI core
+    has no --multi-gpu flag, so no flag is added (unknown args crash its
+    argparse); visibility alone is what enables the split.
     """
     body = request.get_json(silent=True) or {}
     gpu = body.get('gpu')
-    if isinstance(gpu, bool) or not isinstance(gpu, int) or gpu < 0:
-        return jsonify({'success': False, 'message': 'gpu must be a non-negative integer index'}), 400
+
+    def _valid_idx(g):
+        return isinstance(g, int) and not isinstance(g, bool) and g >= 0
+
+    if _valid_idx(gpu):
+        gpu_idx = [gpu]
+    elif isinstance(gpu, list) and gpu and all(_valid_idx(g) for g in gpu):
+        gpu_idx = sorted(set(gpu))
+    else:
+        return jsonify({'success': False, 'message':
+                        'gpu must be a non-negative integer index, or a list of indices for both cards'}), 400
 
     pids = _find_comfyui_pids()
     if pids:
@@ -10563,8 +10580,9 @@ def start_comfyui():
         cmd += ['--input-directory', str(shared / 'input'), '--output-directory', str(shared / 'output')]
 
     env = dict(os.environ)
-    env['HIP_VISIBLE_DEVICES'] = str(gpu)      # AMD ROCm
-    env['CUDA_VISIBLE_DEVICES'] = str(gpu)     # NVIDIA
+    dev_list = ','.join(str(g) for g in gpu_idx)
+    env['HIP_VISIBLE_DEVICES'] = dev_list      # AMD ROCm
+    env['CUDA_VISIBLE_DEVICES'] = dev_list     # NVIDIA
     env['GPU_RESOURCE_CACHE_SIZE'] = '0'       # ROCm DynamicVRAM state fix
     # Never leak the manager's Python env into ComfyUI — it is a different
     # venv, and PYTHONPATH/VIRTUAL_ENV from here would break its imports.
@@ -10584,8 +10602,11 @@ def start_comfyui():
     except Exception as e:
         return jsonify({'success': False, 'message': f'Failed to launch ComfyUI: {e}'}), 500
 
-    return jsonify({'success': True, 'pid': proc.pid, 'gpu': gpu, 'dir': str(comfy_dir),
-                    'message': f'ComfyUI starting on GPU {gpu} (pid {proc.pid}) — the UI polls the server, give it ~10s'})
+    gpu_out = gpu_idx[0] if len(gpu_idx) == 1 else gpu_idx
+    where = f'GPU {gpu_idx[0]}' if len(gpu_idx) == 1 else \
+        f'GPUs {gpu_idx[0]}+{gpu_idx[-1]} (node device inputs pin sections to either card)'
+    return jsonify({'success': True, 'pid': proc.pid, 'gpu': gpu_out, 'dir': str(comfy_dir),
+                    'message': f'ComfyUI starting on {where} (pid {proc.pid}) — the UI polls the server, give it ~10s'})
 
 @app.route('/api/comfyui/logs')
 def get_comfyui_logs():

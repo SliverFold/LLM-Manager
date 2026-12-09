@@ -2,6 +2,22 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+## [0.5.405] - 2026-12-09
+### Added — ComfyUI can start on both cards
+- **The media card's GPU picker now offers "Both cards · split per node"
+for ComfyUI** (the two-GPU start was Radiance's tensor-parallel only).
+`POST /api/comfyui/start` takes `{"gpu": [0, 1]}` — both cards become
+visible to one ComfyUI process (HIP/CUDA_VISIBLE_DEVICES list), the
+lowest index is the primary device, and nodes with a **device input**
+(ComfyUI-GGUF loaders, MultiGPU-style packs — the GGUF one is installed
+here) pin a workflow's sections to either card. That's how a workflow
+spreads over both cards when one card's VRAM is not enough.
+- **No `--multi-gpu` flag is passed, deliberately**: ComfyUI core has no
+such argument and its argparse dies on unknown flags (checked against the
+Dec-08 install) — device visibility alone enables the split.
+- New tests pin the list handling, the env list, and the no-extra-flag
+rule; the old single-int body is unchanged.
+
 ## [0.5.404] - 2026-12-09
 ### Fixed
 - **Model Map double-counted one model as ~161 GB.** The store→disk name

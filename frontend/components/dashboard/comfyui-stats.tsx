@@ -468,10 +468,12 @@ export function ComfyUIStats({ onViewLogs, pollSeconds }: { onViewLogs: (engine:
     return best ? best.index : 0;
   };
 
-  // Engines that accept more than one card today (radiance tensor
-  // parallel). Everything else starts single-GPU by pinning
-  // HIP/CUDA_VISIBLE_DEVICES to the picked card.
-  const multiCapable = engine === 'radiance';
+  // Engines that accept more than one card today: radiance (tensor
+  // parallel) and ComfyUI (both cards visible; GGUF/MultiGPU-style nodes
+  // pin their model section to a card via their device input). Everything
+  // else starts single-GPU by pinning HIP/CUDA_VISIBLE_DEVICES to the
+  // picked card.
+  const multiCapable = engine === 'radiance' || engine === 'comfyui';
   const multiOn = multiCapable && selectedGpus.length > 1;
   const pickHw = (v: string) => {
     if (v === 'multi') {
@@ -489,11 +491,11 @@ export function ComfyUIStats({ onViewLogs, pollSeconds }: { onViewLogs: (engine:
     try {
       let res: Response;
       if (engine === 'comfyui') {
-        if (selectedGpu === null) { setStarting(false); return; }
+        if (!multiOn && selectedGpu === null) { setStarting(false); return; }
         res = await fetch(getApiUrl('/api/comfyui/start'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ gpu: selectedGpu }),
+          body: JSON.stringify({ gpu: multiOn ? [...selectedGpus].sort((a, b) => a - b) : selectedGpu }),
         });
       } else if (engine === 'radiance') {
         if (!radModel || selectedGpus.length === 0) { setStarting(false); return; }
@@ -729,7 +731,9 @@ export function ComfyUIStats({ onViewLogs, pollSeconds }: { onViewLogs: (engine:
                 </option>
               ))}
               {multiCapable && gpus.length > 1 && (
-                <option value="multi">{t('cu.hwMulti', { n: gpus.length })}</option>
+                <option value="multi">
+                  {engine === 'comfyui' ? t('cu.hwMultiSplit', { n: gpus.length }) : t('cu.hwMulti', { n: gpus.length })}
+                </option>
               )}
             </select>
           </div>
