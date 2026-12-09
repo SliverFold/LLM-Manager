@@ -2,6 +2,16 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+## [0.5.413] - 2026-12-09
+### Added — the AppImage is its own installer (first-launch question)
+- The first desktop launch asks **once**: *install as services* (starts at
+  login, identical to the repo install), *menu + autostart* (app-menu icon +
+  window at login, stays portable — points at the AppImage file itself), or
+  *just run*. No repo, no `build_appimage.sh`, nothing else to download.
+- Headless launches are never interrupted; `LLM_MANAGER_FIRST_RUN=run|autostart|service`
+  answers for scripts/CI. The question appears after the one-time engine
+  download, only on a real desktop session.
+
 ## [0.5.412] - 2026-12-09
 ### Changed — the AppImage now defaults to the window app
 - Bare `./LLM-Manager-x86_64.AppImage` opens the dashboard **window** when a

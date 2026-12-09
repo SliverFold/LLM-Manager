@@ -88,6 +88,12 @@ drives whatever is installed, exactly like the service version.
                                      #  starts in the background, open http://localhost:3000)
 ```
 
+The first launch asks once how to stay installed — **install as services**
+(starts at login, like the repo install), **menu + autostart** (stays a
+portable file, just opens a window at login), or **just run**. Headless
+launches are never interrupted; `LLM_MANAGER_FIRST_RUN=run|autostart|service`
+answers for scripts.
+
 Other commands: `stop`, `status`, `logs`, `start` (headless on purpose), `gui`
 (force the window), `ports 9100 3100` (use other ports
 permanently, e.g. to run it next to a service install), and `install-service` —

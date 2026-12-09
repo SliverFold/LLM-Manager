@@ -15,8 +15,9 @@
 # GUI:       Bare './AppImage' opens the dashboard as a window app when a desktop
 #            session exists, else starts headless. 'gui' forces the window. The
 #            engine auto-installs into the data home on first run (~130 MB).
-#            Closing the window exits; the Manager is stopped only if the window
-#            command started it.
+#            Closing the window exits; the Manager is stopped only if the
+#            window command started it. First launch asks once (services /
+#            menu+autostart / just run); LLM_MANAGER_FIRST_RUN forces the choice.
 # Ports:     PORT (backend, default 9000)  FPORT (frontend, default 3000)
 #            'ports <bp> <fp>' saves them permanently (ports.env in the data home);
 #            real env vars still win over saved values.
@@ -156,6 +157,47 @@ is_up() {
   return 0
 }
 
+first_run_choice() {
+  # Prints the first-run answer: 0 = just run, 10 = menu+autostart,
+  # 11 = install as services. The dialog only appears on a real desktop.
+  case "${LLM_MANAGER_FIRST_RUN:-}" in
+    run) echo 0; return ;;
+    autostart) echo 10; return ;;
+    service) echo 11; return ;;
+  esac
+  if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ "${QT_QPA_PLATFORM:-}" != offscreen ]; then
+    local code=0
+    PYTHONNOUSERSITE=1 PYTHONPATH="$HOME_DIR/gui${PYTHONPATH:+:$PYTHONPATH}" \
+      "$PY" "$HOME_DIR/app/gui.py" --first-run || code=$?
+    echo "$code"
+  else
+    echo 0
+  fi
+}
+
+do_autostart() {
+  # Keep it portable: app-menu entry + login autostart, both pointing at the
+  # AppImage file itself (no system copies, no services).
+  if [ -z "${APPIMAGE:-}" ]; then
+    echo "Menu/autostart needs the AppImage's own path, unavailable in extract-and-run mode — skipped."
+    return 0
+  fi
+  local entry="$HOME/.local/share/applications/llm-manager.desktop"
+  mkdir -p "$HOME/.config/autostart" "$HOME/.local/share/applications"
+  cat > "$entry" <<EOF
+[Desktop Entry]
+Type=Application
+Name=LLM Manager
+Comment=Local LLM model manager
+Exec="$APPIMAGE"
+Icon=$HOME_DIR/app/assets/favicon.svg
+Terminal=false
+Categories=Utility;
+EOF
+  cp "$entry" "$HOME/.config/autostart/llm-manager.desktop"
+  echo "Added to the app menu and login autostart (opens a window at login from $APPIMAGE)."
+}
+
 do_gui() {
   # The dashboard in a real OS window (pywebview + Qt WebEngine, installed
   # on first use into the data home — the base image stays lean).
@@ -173,6 +215,17 @@ do_gui() {
         --target "$guidir" "pywebview>=6" qtpy \
       || { rm -rf "$guidir"; echo "GUI engine install failed — the web UI at http://localhost:$FRONTEND_PORT still works." >&2; return 1; }
     echo "$want" > "$marker"
+  fi
+  # First launch: ask (once, on a real desktop) how to stay installed. The
+  # AppImage is its own installer: services, menu+autostart, or nothing.
+  # LLM_MANAGER_FIRST_RUN=run|autostart|service overrides the question.
+  if [ ! -f "$HOME_DIR/.launched" ]; then
+    : > "$HOME_DIR/.launched"
+    case "$(first_run_choice)" in
+      11) if do_install_service; then return 0; fi
+          echo "Service install failed — staying in app-run mode." ;;
+      10) do_autostart ;;
+    esac
   fi
   echo "Opening the dashboard window (closing it will exit) ..."
   local window_failed=0
@@ -272,5 +325,5 @@ case "${1:-default}" in
   gui) do_gui ;;
   install-service) do_install_service ;;
   uninstall-service) do_uninstall_service ;;
-  *) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

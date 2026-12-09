@@ -74,6 +74,10 @@ cd LLM-Manager
                                      #  然后打开 http://localhost:3000）
 ```
 
+首次启动只问一次如何保留安装 —— **安装为服务**（登录即启动，与仓库安装一致）、
+**菜单 +  autostart**（保持单文件便携，登录时自动打开窗口）或**仅本次运行**。
+无桌面环境不会被打扰；脚本可用 `LLM_MANAGER_FIRST_RUN=run|autostart|service` 预设答案。
+
 其他命令：`stop`、`status`、`logs`、`start`（刻意后台启动）、`gui`（强制打开
 窗口）、`ports 9100 3100`（永久改用其他端口，例如与服务安装版并行运行），以及
 `install-service` —— 最后这个会切换为
