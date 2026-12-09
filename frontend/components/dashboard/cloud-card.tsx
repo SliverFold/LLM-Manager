@@ -1,7 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Bot, Cloud, Eraser, Plus, RefreshCw, Send, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { Bot, Cloud, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useLang } from '@/lib/i18n';
 import { getApiUrl } from '@/lib/api-config';
 import { Button } from '@/components/ui/button';
@@ -9,13 +9,14 @@ import { CollapsibleCard } from './collapsible-card';
 import { HoverNote } from './hover-note';
 import { toast } from 'sonner';
 
-// Cloud endpoints card (0.5.382) — chat with OpenAI-compatible cloud models
-// beside the local ones. Left/top: the saved providers (name, live /v1/models
-// health dot, remove); right/bottom: the chat itself. API keys are stored in
-// config/cloud.json on the backend and NEVER sent to the browser; the chat is
-// proxied by POST /api/cloud/chat, which also dodges provider CORS entirely.
-// Deliberately NOT a service card: no start/stop scripts, no watchdog, no GPU
-// budget — a cloud endpoint has no local process to manage.
+// Cloud endpoints card — pick a saved provider, the exact model version to
+// use, and the chat frontend to open it in (Hermes, or an installed
+// experimental frontend like the service cards offer). No inline chat box:
+// every chat happens in the full frontend, which is where the tools, memory
+// and sessions live. API keys stay in config/cloud.json on the backend and
+// are NEVER sent to the browser. Deliberately NOT a service card: no
+// start/stop scripts, no watchdog, no GPU budget — a cloud endpoint has no
+// local process to manage.
 
 interface CloudEp {
   id: string;
@@ -24,6 +25,7 @@ interface CloudEp {
   model: string;
   has_key: boolean;
   key_hint: string;
+  chat_harness: string;
 }
 interface Probe {
   ok: boolean;
@@ -31,7 +33,10 @@ interface Probe {
   latency_ms: number | null;
   error: string;
 }
-interface Msg { role: 'user' | 'assistant'; content: string }
+
+const HARNESS_LABELS: Record<string, string> = {
+  opencode: 'OpenCode', openclaw: 'OpenClaw', openhands: 'OpenHands',
+};
 
 export function CloudCard() {
   const { t } = useLang();
@@ -39,10 +44,9 @@ export function CloudCard() {
   const [probes, setProbes] = useState<Record<string, Probe | null>>({});
   const [sel, setSel] = useState('');
   const [model, setModel] = useState('');
-  const [msgs, setMsgs] = useState<Msg[]>([]);
-  const [draft, setDraft] = useState('');
-  const [sending, setSending] = useState(false);
+  const [installedHarnesses, setInstalledHarnesses] = useState<string[]>([]);
   const [opening, setOpening] = useState(false);
+  const [savingChoice, setSavingChoice] = useState(false);
   const [expanded, setExpanded] = useState(() => {
     try { return (localStorage.getItem('dashboard.cloudOpen') ?? '1') === '1'; } catch { return true; }
   });
@@ -59,8 +63,6 @@ export function CloudCard() {
   const [fModel, setFModel] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const threadRef = useRef<HTMLDivElement>(null);
-
   const load = useCallback(async () => {
     try {
       const r = await fetch(getApiUrl('/api/cloud'));
@@ -74,6 +76,19 @@ export function CloudCard() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  // Which chat frontends exist on this machine (same source the service
+  // cards' frontend picker uses). NOTE: /api/installer/status answers with
+  // the per-kind objects directly — no top-level success flag — so read the
+  // entries defensively.
+  useEffect(() => {
+    fetch(getApiUrl('/api/installer/status'))
+      .then((r) => r.json())
+      .then((d) => {
+        if (d && typeof d === 'object') setInstalledHarnesses(['opencode', 'openclaw', 'openhands'].filter((k) => d[k]?.installed));
+      })
+      .catch(() => {});
+  }, []);
 
   const probe = useCallback(async (id: string, force = false) => {
     try {
@@ -101,11 +116,6 @@ export function CloudCard() {
       return ep?.model && allowed.includes(ep.model) ? ep.model : (allowed[0] ?? ep?.model ?? '');
     });
   }, [sel, probes, eps]);
-
-  useEffect(() => {
-    const el = threadRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [msgs, sending]);
 
   const save = async () => {
     setSaving(true);
@@ -138,40 +148,38 @@ export function CloudCard() {
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok || d.success === false) throw new Error(d.message || `HTTP ${res.status}`);
-      setMsgs((m) => (id === sel ? [] : m));
       await load();
     } catch (e) {
       toast.error(String((e as Error).message));
     }
   };
 
-  const send = async () => {
-    const text = draft.trim();
-    if (!text || sending || !sel) return;
-    const next: Msg[] = [...msgs, { role: 'user', content: text }];
-    setMsgs(next);
-    setDraft('');
-    setSending(true);
+  // Persist a card choice (model / frontend) onto the endpoint — these ride
+  // in cloud.json so the Launch button and other tabs use the same picks.
+  const setChoice = useCallback(async (patch: { model?: string; harness?: string }) => {
+    if (!sel) return;
+    setSavingChoice(true);
     try {
-      const res = await fetch(getApiUrl('/api/cloud/chat'), {
+      const res = await fetch(getApiUrl('/api/cloud/set'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: sel, model, messages: next }),
+        body: JSON.stringify({ id: sel, ...patch }),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok || d.success === false) throw new Error(d.message || `HTTP ${res.status}`);
-      setMsgs((m) => [...m, { role: 'assistant', content: d.content || '' }]);
+      if (d.endpoint) setEps((list) => list.map((e) => (e.id === sel ? d.endpoint : e)));
     } catch (e) {
-      setMsgs((m) => [...m, { role: 'assistant', content: `⚠ ${(e as Error).message}` }]);
+      toast.error(String((e as Error).message));
+      load();
     } finally {
-      setSending(false);
+      setSavingChoice(false);
     }
-  };
+  }, [sel]);
 
-  // Chat button -> a full Hermes webapp tab bound to a per-endpoint Hermes
-  // profile (model/base_url/key synced from this endpoint on every click).
-  // Same /api/hermes/webapp-link path the service cards use, ?cloud= flavor.
-  const openHermes = async () => {
+  // Launch chat -> /api/hermes/webapp-link ?cloud= picks the frontend the
+  // endpoint remembers (Hermes profile bound to the model, or an installed
+  // harness pointed at the provider) and returns the tab URL.
+  const launch = async () => {
     if (!sel || opening) return;
     setOpening(true);
     try {
@@ -190,12 +198,19 @@ export function CloudCard() {
   const selEp = eps.find((e) => e.id === sel);
   const selProbe = probes[sel];
   const modelChoices = selProbe?.models?.length ? selProbe.models : (selEp?.model ? [selEp.model] : []);
+  const harness = selEp?.chat_harness || 'hermes';
+  const harnessOptions = Array.from(new Set(
+    installedHarnesses.concat(harness !== 'hermes' ? [harness] : [])
+  )).map((k) => ({ kind: k, label: HARNESS_LABELS[k] || k }));
 
-  const dot = (e: CloudEp) => {
-    const p = probes[e.id];
-    const cls = p == null ? 'bg-muted-foreground/40' : p.ok ? 'bg-emerald-500' : 'bg-red-500';
-    return <span className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${cls}`} />;
-  };
+  const statusNote = (() => {
+    if (!selEp) return null;
+    const p = probes[selEp.id];
+    if (p == null) return <span className="text-muted-foreground">…</span>;
+    return p.ok
+      ? <span className="text-emerald-500">● {p.latency_ms}ms</span>
+      : <span className="text-red-400">● {p.error || t('cloud.down')}</span>;
+  })();
 
   return (
     <CollapsibleCard
@@ -229,7 +244,7 @@ export function CloudCard() {
       expanded={expanded}
       onToggle={toggle}
     >
-      {/* endpoints row */}
+      {/* add form */}
       {adding && (
         <div className="grid grid-cols-1 gap-1.5 rounded-lg border border-dashed p-2 sm:grid-cols-2">
           <input className="h-7 min-w-0 rounded-md border bg-transparent px-2 text-xs"
@@ -249,90 +264,69 @@ export function CloudCard() {
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-1.5">
-        {eps.map((e) => (
-          <button
-            key={e.id}
-            onClick={() => setSel(e.id)}
-            title={`${e.base_url}${e.key_hint ? ` · key ${e.key_hint}` : ''}`}
-            className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition-colors ${
-              e.id === sel ? 'border-sky-400/60 bg-sky-400/10 text-foreground' : 'border-border text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            {dot(e)}
-            <span className="max-w-[14ch] truncate">{e.name}</span>
-            {probes[e.id] && (probes[e.id]!.ok
-              ? <span className="text-muted-foreground">{probes[e.id]!.latency_ms}ms</span>
-              : <span className="text-red-400">{probes[e.id]!.error || t('cloud.down')}</span>)}
-          </button>
-        ))}
-        {eps.length > 0 && selEp && (
-          <Button size="sm" variant="ghost" className="h-6 px-1.5 text-muted-foreground"
-            title={t('cloud.remove')}
-            onClick={() => { if (window.confirm(t('cloud.removeConfirm', { n: selEp.name }))) remove(selEp.id); }}>
-            <Trash2 className="h-3 w-3" />
-          </Button>
-        )}
-      </div>
-
-      {/* chat */}
-      {selEp ? (
-        <div className="space-y-2">
+      {eps.length > 0 ? (
+        <div className="space-y-1.5">
+          {/* row 1: WHICH provider, WHICH frontend, then launch */}
           <div className="flex flex-wrap items-center gap-1.5">
             <select
-              className="h-7 min-w-0 max-w-[34ch] flex-1 rounded-md border bg-transparent px-2 text-xs"
-              value={model} onChange={(e) => setModel(e.target.value)}
+              className="h-7 min-w-0 flex-1 rounded-md border bg-transparent px-2 text-xs"
+              value={sel} onChange={(e) => setSel(e.target.value)}
+              title={selEp ? `${selEp.base_url}${selEp.key_hint ? ` · key ${selEp.key_hint}` : ''}` : ''}
+            >
+              {eps.map((e) => (
+                <option key={e.id} value={e.id}>{e.name}</option>
+              ))}
+            </select>
+            {/* Which chat app Launch opens — Hermes first, installed
+                experimental frontends follow (same picker as service cards). */}
+            <select
+              className="h-7 shrink-0 rounded-md border bg-transparent px-1.5 text-xs"
+              value={harness}
+              onChange={(e) => {
+                const k = e.target.value;
+                setEps((list) => list.map((x) => (x.id === sel ? { ...x, chat_harness: k } : x)));
+                setChoice({ harness: k });
+              }}
+              disabled={savingChoice}
+              title={t('cloud.frontendTip')}
+            >
+              <option value="hermes">Hermes</option>
+              {harnessOptions.map((o) => (
+                <option key={o.kind} value={o.kind}>{o.label}</option>
+              ))}
+            </select>
+            <Button size="sm" className="h-7 gap-1 px-2 text-[11px] font-semibold"
+              title={t('cloud.launchTip')} onClick={launch} disabled={opening || !model}>
+              <Bot className="h-3 w-3" />{t('cloud.launch')}
+            </Button>
+          </div>
+          {/* row 2: the exact model version + endpoint health + remove */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <select
+              className="h-7 min-w-0 flex-1 rounded-md border bg-transparent px-2 text-xs"
+              value={model}
+              onChange={(e) => {
+                const m = e.target.value;
+                setModel(m);
+                setChoice({ model: m });
+              }}
+              title={t('cloud.modelTip')}
             >
               {modelChoices.length === 0 && <option value="">{t('cloud.noModels')}</option>}
               {modelChoices.map((m) => <option key={m} value={m}>{m}</option>)}
             </select>
-            <Button size="sm" variant="ghost" className="h-7 gap-1 px-2 text-[11px]"
-              title={t('cloud.hermesTip')} onClick={openHermes} disabled={opening}>
-              <Bot className="h-3 w-3" />{t('cloud.hermes')}
-            </Button>
-            <Button size="sm" variant="ghost" className="h-7 px-2 text-muted-foreground"
-              title={t('cloud.clear')} onClick={() => setMsgs([])}>
-              <Eraser className="h-3 w-3" />
-            </Button>
-          </div>
-          <div ref={threadRef}
-            className="max-h-72 space-y-2 overflow-y-auto rounded-lg border bg-muted/30 p-2">
-            {msgs.length === 0 && (
-              <p className="px-1 py-2 text-center text-[11px] text-muted-foreground">{t('cloud.pick')}</p>
+            <span className="shrink-0 text-[11px] tabular-nums">{statusNote}</span>
+            {selEp && (
+              <Button size="sm" variant="ghost" className="h-6 px-1.5 text-muted-foreground"
+                title={t('cloud.remove')}
+                onClick={() => { if (window.confirm(t('cloud.removeConfirm', { n: selEp.name }))) remove(selEp.id); }}>
+                <Trash2 className="h-3 w-3" />
+              </Button>
             )}
-            {msgs.map((m, i) => (
-              <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                <div className={`max-w-[85%] whitespace-pre-wrap break-words rounded-lg px-2.5 py-1.5 text-xs ${
-                  m.role === 'user' ? 'bg-sky-400/15 text-foreground' : 'bg-card border text-foreground'
-                }`}>
-                  {m.content}
-                </div>
-              </div>
-            ))}
-            {sending && (
-              <div className="flex justify-start">
-                <div className="rounded-lg border bg-card px-2.5 py-1.5 text-xs text-muted-foreground">
-                  {t('cloud.thinking')}
-                </div>
-              </div>
-            )}
-          </div>
-          <div className="flex gap-1.5">
-            <input
-              className="h-8 min-w-0 flex-1 rounded-md border bg-transparent px-2 text-xs"
-              placeholder={t('cloud.ask')}
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
-            />
-            <Button size="sm" className="h-8 gap-1 px-3 text-[11px]"
-              onClick={send} disabled={sending || !draft.trim() || !model}>
-              <Send className="h-3 w-3" />{t('cloud.send')}
-            </Button>
           </div>
         </div>
       ) : (
-        <p className="text-[11px] text-muted-foreground">{eps.length ? t('cloud.pick') : t('cloud.none')}</p>
+        <p className="text-[11px] text-muted-foreground">{t('cloud.none')}</p>
       )}
     </CollapsibleCard>
   );

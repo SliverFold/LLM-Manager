@@ -4,6 +4,25 @@ Notable changes to LLM-Manager. Newest first.
 
 ## [2026-12-08]
 
+### Changed — Cloud card: pickers instead of an inline chat box
+- The Cloud card no longer embeds a mini chat. It is now
+  **[endpoint ▼] + [frontend ▼] + Launch chat**, with a **model-version
+  selector under the endpoint picker** (choices from the live probe, so the
+  exact served version — `gemini-3.5-flash` vs a dated snapshot — is an
+  explicit pick, not a default you never see). Your pick is persisted to the
+  endpoint (`POST /api/cloud/set`) and Launch always binds that exact model.
+- **Frontend selector matches the service cards**: Hermes first; installed
+  experimental frontends (OpenCode/OpenClaw/OpenHands) follow. Non-Hermes
+  launches go through the same harness layer as service cards — OpenCode gets
+  a private serve pointed at the provider, OpenClaw gets the gateway provider
+  entry, OpenHands gets the runtime env — all fed the card's base_url + key +
+  chosen model. Switching frontend stops the old harness; removing the card
+  stops its harness.
+- Live-verified end to end on the Gemini free-tier card: OpenCode serve came
+  up on :4761 with the provider URL, key and model pinned in its config, and
+  was torn down when the card went back to Hermes. The inline-chat endpoints
+  (`/api/cloud/chat`) stay for scripts; the UI just doesn't use them.
+
 ### Added — Cloud endpoints open a full Hermes chat (Open in Hermes)
 - The Cloud card's endpoints row gained an **Open in Hermes** button: it
   launches a dedicated Hermes profile (`cloud-<name>`) bound to the saved

@@ -234,10 +234,63 @@ def test_webapp_link_cloud():
         app._ensure_cloud_hermes_profile, app.subprocess.run = orig_ensure, orig_run
 
 
+def test_set_and_frontend_choice():
+    print('test_set_and_frontend_choice')
+    client, base = setup()
+    eid = _add(client, base).get_json()['id']
+
+    check(client.post('/api/cloud/set', json={'id': 'ghost', 'model': 'm'}).status_code == 404,
+          'set on unknown id -> 404')
+    r = client.post('/api/cloud/set', json={'id': eid, 'model': 'model-b'})
+    check(r.status_code == 200 and (r.get_json().get('endpoint') or {}).get('model') == 'model-b',
+          'set model updates the default')
+    check(json.loads(app.CLOUD_FILE.read_text())[eid]['model'] == 'model-b',
+          'model persisted to cloud.json')
+    check(client.post('/api/cloud/set', json={'id': eid, 'harness': 'bogus'}).status_code == 400,
+          'unknown harness -> 400')
+    r = client.post('/api/cloud/set', json={'id': eid, 'harness': 'opencode'})
+    check((r.get_json().get('endpoint') or {}).get('chat_harness') == 'opencode',
+          'set frontend echoes back')
+    check(json.loads(app.CLOUD_FILE.read_text())[eid]['chat_harness'] == 'opencode',
+          'chat_harness persisted to cloud.json')
+    listed = client.get('/api/cloud').get_json()['endpoints']
+    check(any(e['id'] == eid and e.get('chat_harness') == 'opencode' for e in listed),
+          '/api/cloud echoes chat_harness')
+
+    # Harness dispatch: webapp-link must hand _start_harness the provider URL,
+    # key and chosen model under a 'cloud-<id>' key (stubbed here so the test
+    # never touches real binaries).
+    seen = {}
+    orig = app._start_harness
+
+    def fake_start(kind, key, service):
+        seen.update(kind=kind, key=key, service=service)
+        return 'http://127.0.0.1:4761'
+    app._start_harness = fake_start
+    try:
+        r = client.get(f'/api/hermes/webapp-link?cloud={eid}&model=model-c')
+        d = r.get_json()
+        check(r.status_code == 200 and d.get('url') == 'http://127.0.0.1:4761'
+              and d.get('harness') == 'opencode', 'harness card returns the harness URL')
+        check(seen.get('key') == f'cloud-{eid}', 'harness process keyed per cloud card')
+        svc = seen.get('service') or {}
+        check(svc.get('chat_base_url') == base + '/v1' and svc.get('api_key') == GOOD_KEY
+              and svc.get('model') == 'model-c',
+              'pseudo-service carries provider url + key + chosen model')
+    finally:
+        app._start_harness = orig
+
+    r = client.post('/api/cloud/set', json={'id': eid, 'harness': 'hermes'})
+    check((r.get_json().get('endpoint') or {}).get('chat_harness') == 'hermes',
+          'back to Hermes echoes hermes')
+    check('chat_harness' not in json.loads(app.CLOUD_FILE.read_text())[eid],
+          'hermes leaves no chat_harness residue in cloud.json')
+
+
 if __name__ == '__main__':
     for fn in [test_add_validation_and_masking, test_normalize,
                test_probe_and_chat, test_remove_and_cap,
-               test_webapp_link_cloud]:
+               test_webapp_link_cloud, test_set_and_frontend_choice]:
         fn()
     print()
     if FAILS:

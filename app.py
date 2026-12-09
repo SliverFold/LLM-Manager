@@ -3830,6 +3830,37 @@ def _port_listening(port, host='127.0.0.1'):
         return False
 
 
+def _harness_base_url(service_key, service):
+    """The OpenAI-compatible URL a harness should be pointed at. Cloud endpoint
+    cards carry their provider's own URL (chat_base_url); service cards resolve
+    to the engine port (or the metrics shim in front of it)."""
+    b = (service.get('chat_base_url') or '').strip()
+    if b:
+        return b.rstrip('/')
+    return f'http://127.0.0.1:{_service_api_port(service_key, service)}/v1'
+
+
+def _harness_opencode_port(service_key):
+    """One `opencode serve` per card on a stable port. Cards under SERVICES
+    keep the historical 4711+index map; cloud cards (key 'cloud-<eid>') live
+    from 4761 up so they can never land on a service's port."""
+    if service_key in SERVICES:
+        return 4711 + sorted(SERVICES).index(service_key)
+    if service_key.startswith('cloud-'):
+        eid = service_key[len('cloud-'):]
+        ids = sorted(_cloud_load().keys())
+        return 4761 + (ids.index(eid) if eid in ids else 0)
+    return 4711
+
+
+def _cloud_ep_for_key(service_key):
+    """Reverse of the 'cloud-<eid>' harness key back to the cloud.json record
+    ({} for anything else) — needed by _stop_harness' openhands sweep."""
+    if service_key.startswith('cloud-'):
+        return _cloud_load().get(service_key[len('cloud-'):]) or {}
+    return {}
+
+
 def _stop_harness(service_key):
     """Terminate a harness process this backend started for the service."""
     p = _harness_procs.pop(service_key, None)
@@ -3837,7 +3868,8 @@ def _stop_harness(service_key):
     # handle dies while its node/uvx children keep running under their own
     # process groups — pattern-kill the whole stack when the service being
     # stopped uses it (the next Chat click relaunches it).
-    if (SERVICES.get(service_key) or {}).get('chat_harness') == 'openhands':
+    if (SERVICES.get(service_key) or _cloud_ep_for_key(service_key)).get(
+            'chat_harness') == 'openhands':
         _harness_procs.pop('__openhands__', None)
         for pat in ('agent-canvas', 'openhands-agent-server', 'openhands-automation'):
             try:
@@ -3871,9 +3903,8 @@ def _openclaw_point_at(service_key, service):
     model_id = _service_model_id(service_key, service)
     if not model_id:
         return
-    api_port = _service_api_port(service_key, service)
     want_provider = {
-        'baseUrl': f'http://127.0.0.1:{api_port}/v1',
+        'baseUrl': _harness_base_url(service_key, service),
         'api': 'openai-completions',
         # Loopback providers with no card key = auth 'none' semantics; cards
         # WITH a key (Strata engines enforce one) keep the card's own key.
@@ -3921,14 +3952,14 @@ def _openhands_point_at(service_key, service):
         time.sleep(2.5)
     if not sess_key:
         return
-    # Engine port, or the metrics shim in front of it when the shim is really
-    # serving this card (see _service_api_port).
-    api_port = _service_api_port(service_key, service)
+    # Engine port (or the metrics shim in front of it), or the provider's own
+    # URL for cloud endpoint cards (see _harness_base_url).
+    base = _harness_base_url(service_key, service)
     card_key = service.get('api_key') or ''
     model_id = None
     try:  # live /v1/models: Strata serves its own lowercased id, not the card name
         import urllib.request
-        req = urllib.request.Request(f'http://127.0.0.1:{api_port}/v1/models',
+        req = urllib.request.Request(f'{base}/models',
                                      headers={'Authorization': f'Bearer {card_key}'})
         model_id = json.loads(urllib.request.urlopen(req, timeout=10).read())['data'][0]['id']
     except Exception:
@@ -3936,7 +3967,7 @@ def _openhands_point_at(service_key, service):
     if not model_id:
         return
     body = json.dumps({'llm': {'model': f'openai/{model_id}',
-                               'base_url': f'http://127.0.0.1:{api_port}/v1',
+                               'base_url': base,
                                'api_key': card_key,
                                'max_input_tokens': 32768, 'max_output_tokens': 4096,
                                'stream': False},
@@ -4017,7 +4048,7 @@ def _start_harness(kind, service_key, service):
         # One `opencode serve` per service on a stable port, with a
         # per-service config dir pointing OpenCode at THIS service's
         # OpenAI-compatible endpoint (opencode.json in cwd is honoured).
-        port = 4711 + (sorted(SERVICES).index(service_key) if service_key in SERVICES else 0)
+        port = _harness_opencode_port(service_key)
         cfg = Path.home() / '.llm-manager' / 'harness' / 'opencode' / service_key
         # OpenCode sessions must anchor to a working directory; the picker it
         # shows otherwise confuses chat-only users. Land straight in a new
@@ -4031,16 +4062,16 @@ def _start_harness(kind, service_key, service):
         if not (p and p.poll() is None):
             cfg.mkdir(parents=True, exist_ok=True)
             # Engine port, or the metrics shim in front of it when the shim is
-            # really serving this card (see _service_api_port) — a shim that is
+            # really serving this card (see _harness_base_url) — a shim that is
             # only listening turns the harness silent instead of informative.
-            api_port = _service_api_port(service_key, service)
+            # Cloud cards: the provider URL itself.
             model_id = _service_model_id(service_key, service)
             conf = {
                 '$schema': 'https://opencode.ai/config.json',
                 'provider': {'llmmanager': {
                     'npm': '@ai-sdk/openai-compatible',
                     'name': service.get('name') or 'LLM-Manager',
-                    'options': {'baseURL': f'http://127.0.0.1:{api_port}/v1',
+                    'options': {'baseURL': _harness_base_url(service_key, service),
                                 'apiKey': service.get('api_key', '')},
                 }},
             }
@@ -4114,15 +4145,30 @@ def get_hermes_webapp_link():
         model = (request.args.get('model') or '').strip()[:160] or (ep.get('model') or '')
         if not model and probe and probe.get('models'):
             model = probe['models'][0]
+        harness = (ep.get('chat_harness') or 'hermes')
         if not request.args.get('force'):
             if probe and not probe['ok']:
                 return jsonify({'success': False, 'message':
                                 f'The cloud endpoint probe failed ({probe.get("error") or "unreachable"}) — a '
-                                f'Hermes tab on it would only ever time out. force=1 opens anyway.'}), 503
-            if not model:
+                                f'chat tab on it would only ever time out. force=1 opens anyway.'}), 503
+            if harness == 'hermes' and not model:
                 return jsonify({'success': False, 'message':
                                 'No model selected and the endpoint lists none — pick one on the card '
                                 'first (force=1 to open anyway).'}), 503
+        if harness != 'hermes':
+            # The card picked an experimental frontend — same _start_harness
+            # path the service Chat buttons use, with a pseudo-service whose
+            # chat_base_url is the provider's own URL (no local engine).
+            try:
+                url = _start_harness(harness, f'cloud-{cloud_id}', {
+                    'name': ep.get('name') or 'Cloud',
+                    'api_key': ep.get('api_key') or '',
+                    'model': model,
+                    'chat_base_url': ep.get('base_url') or '',
+                })
+            except Exception as e:
+                return jsonify({'success': False, 'message': str(e)}), 500
+            return jsonify({'success': True, 'url': url, 'harness': harness})
         try:
             profile = _ensure_cloud_hermes_profile(cloud_id, ep, model)
         except Exception as e:
@@ -4744,6 +4790,7 @@ def _cloud_public(eid, ep):
     key = ep.get('api_key') or ''
     return {'id': eid, 'name': ep.get('name', ''), 'base_url': ep.get('base_url', ''),
             'model': ep.get('model', ''), 'has_key': bool(key),
+            'chat_harness': ep.get('chat_harness') or 'hermes',
             'key_hint': ('…' + key[-4:]) if len(key) > 4 else ('set' if key else '')}
 
 
@@ -4869,6 +4916,39 @@ def cloud_remove():
         return jsonify({'success': False, 'message': str(e)}), 500
     _CLOUD_PROBE_CACHE.pop(eid, None)
     return jsonify({'success': True})
+
+
+@app.route('/api/cloud/set', methods=['POST'])
+def cloud_set():
+    """Update a saved cloud endpoint: default model and/or the chat frontend
+    its Launch button opens. Mirrors /api/services/<key>/chat-harness; before
+    this the only way to change an endpoint's model was remove + re-add."""
+    data = request.get_json(silent=True) or {}
+    eid = str(data.get('id') or '')
+    eps = _cloud_load()
+    ep = eps.get(eid)
+    if ep is None:
+        return jsonify({'success': False, 'message': 'endpoint not found'}), 404
+    if data.get('model') is not None:
+        ep['model'] = str(data.get('model') or '').strip()[:120]
+    if data.get('harness') is not None:
+        kind = str(data.get('harness') or 'hermes')
+        if kind not in CHAT_HARNESS_KINDS:
+            return jsonify({'success': False,
+                            'message': f'Unknown harness: {kind}'}), 400
+        # Switching frontends tears down any harness process we started for
+        # this card; the next Launch brings up the newly selected one.
+        _stop_harness(f'cloud-{eid}')
+        if kind == 'hermes':
+            ep.pop('chat_harness', None)
+        else:
+            ep['chat_harness'] = kind
+    try:
+        _cloud_save(eps)
+    except OSError as e:
+        return jsonify({'success': False, 'message': str(e)}), 500
+    _CLOUD_PROBE_CACHE.pop(eid, None)
+    return jsonify({'success': True, 'endpoint': _cloud_public(eid, ep)})
 
 
 @app.route('/api/cloud/probe/<eid>')
