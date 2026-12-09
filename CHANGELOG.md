@@ -22,17 +22,17 @@ Notable changes to LLM-Manager. Newest first.
 - **Two independent bugs, one symptom (the card stayed "Installed" forever).**
   (1) The installer's Uninstall removed nothing for docker-kind backends:
   `_MEDIA_KINDS` only listed 'apptainer', so Radiance (kind docker) fell
-  through the uninstaller doing nothing at all. (2) The Strata loader names
-  its containers `radiance_<model>` (prefix + model slug, by design) but
-  filtered `name=radiance-` (dash) — it matched nothing, so detect showed a
-  phantom 'image: ?' container even with nothing running, the installer
-  stamp said 'Installed: <date>', and uninstall reported 'nothing to
-  remove'. The loader's own filters now use the `radiance-` prefix (detect +
-  teardown), the manager's uninstall matches the real `radiance_<model>`
-  names, media uninstall is scoped to containers/images belonging to the
-  slug being removed (never another backend's runtime), and the legacy
-  `vllm-radiance` image old containers ran from is swept too. Uninstall
-  reports what went plus where the kept model weights live.
+  through the uninstaller doing nothing at all. (2) `uninstall_radiance()`
+  filtered containers with `name=radiance-` (dash) while the real names are
+  `radiance_<model>` (underscore) — it matched nothing, so the leftover
+  container pinned the image and the card kept detecting as installed.
+  Detection and uninstall now filter plain `name=radiance`, the sweep covers
+  every `stilldeadcode/*radiance*` image repo by repository (so digest
+  copies and the legacy `vllm-radiance` image old containers ran from are
+  removed too) plus `radiance*` volumes, and the message reports what went
+  and where the kept model weights live. Verified live: real
+  container+image swept, `docker ps -a | grep -ci radiance` → 0,
+  re-detect → not installed.
 - **"Uninstalled: <date>" now available on every backend/frontend card** —
   media/gateway kinds (LocalAI, LiteLLM, InvokeAI, WAN-P, Fugue, ACE-Step,
   DiffRhythm, MusicGPT, SGLang, TensorRT-LLM, KoboldCpp, llamafile, Basalt)
