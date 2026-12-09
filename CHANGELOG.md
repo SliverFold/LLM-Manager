@@ -4,6 +4,25 @@ Notable changes to LLM-Manager. Newest first.
 
 ## [2026-12-09]
 
+### Fixed — uninstall completeness (Paiton / Radiance)
+- **Paiton uninstall now wipes everything.** It removed only containers and
+  left a 40 GB plugin image, `paiton-*` cache volumes and the 37 GB repo
+  clone (whose `model-cache/` holds multi-GB downloaded weights) behind on
+  real machines. The uninstall now goes: containers → every image tag and
+  digest-pinned copy of the plugin family (rmi by id, `-q`) → cache volumes
+  → the repo clone itself. Pass `remove_repo: false` to the uninstall API to
+  keep the repo/weights; the confirm dialog (all 9 languages) now states
+  exactly what is about to be deleted.
+- **Radiance uninstall also removes the Docker image and radiance-\*
+  volumes** — previously containers only, leaving `stilldeadcode/radiance`
+  behind. Downloaded models are still kept (user data, unchanged policy).
+- README uninstall section: a **Paiton** line was missing entirely; the
+  Radiance line claimed the image was kept (it now isn't). Both corrected.
+- New suite `tests/test_uninstall_completeness.py`: static-source assertions
+  that these uninstallers keep their rm/rmi/volume-rm/rmtree steps, and that
+  repo deletion stays guarded on the directory actually being a Paiton
+  checkout.
+
 ### Added — LiteLLM gateway: one OpenAI URL for the whole stack
 - New **LiteLLM Gateway** media backend (Backend Installers → Install, proxy
   on `:4000`). The Manager **generates its routing table from its own state**

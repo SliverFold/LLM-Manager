@@ -344,9 +344,13 @@ reverses the install:
   checkout" to also remove the checkout with custom nodes, outputs, configs).
 - **LM Studio** — removes the app. Your models (`~/.lmstudio/models`) and
   settings are kept.
-- **Radiance** — removes the Radiance containers. The Docker image and your
-  downloaded models are kept, so starting the installer again re-serves them
-  without re-downloading anything.
+- **Radiance** — removes the Radiance containers, the Radiance Docker image
+  and radiance-* volumes. Your downloaded models are kept, so starting the
+  installer again re-serves them without re-downloading anything.
+- **Paiton** — removes the paiton containers, the Paiton plugin Docker image,
+  its cache volumes, and the plugin repo including the multi-GB model cache
+  the launchers downloaded. Re-installing pulls everything fresh (pass
+  `remove_repo: false` to the uninstall API to keep the repo).
 
 ### Uninstall the manager itself
 
@@ -626,6 +630,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.400 (2026-12-09): **Paiton uninstall wipes everything** — it removed only containers and left the 40 GB plugin image, `paiton-*` cache volumes and the 37 GB repo clone (model-cache weights included) behind; it now removes containers → all image tags/digest copies → volumes → repo (`remove_repo: false` opts out; confirm text in 9 languages says so). Radiance uninstall also removes its image + volumes (kept the 1.34 GB image before). New `tests/test_uninstall_completeness.py`.
 - 0.5.399 (2026-12-09): **Backend Installers picker: LiteLLM finds LiteLLM** — typing "LiteLLM" used to open the **llamafile** card (the entry was missing from the frontend's installer lists, so the fuzzy matcher took the nearest real one); `LiteLLM Gateway (llm)` is now its own entry with a working card.
 - 0.5.398 (2026-12-09): **LiteLLM Gateway — one OpenAI URL for the whole stack** (:4000): the Manager *generates* its routes from its own state — every running card becomes `svc-<key>` (served id probed live), every saved cloud endpoint becomes its `cloud-<id>` fallback, so chats stay local-first and fail over to cloud APIs only when the model actually breaks. Config written 0600 with a master key, proxy pinned to loopback; a **LiteLLM Gateway chat harness** chats any card through the gateway via a dedicated `gw_<service>` Hermes profile; the gateway also speaks `/v1/messages` (Anthropic) and `/v1/responses` in front of local models. `POST /api/litellm/router` regenerates after cast changes.
 - 0.5.397 (2026-12-09): **LocalAI chats get OpenViking memory** — the Manager registers the OpenViking MCP connector with LocalAI and auto-wires it into every manager-linked proxy model, so LocalAI chats can search and read the viking store mid-conversation.

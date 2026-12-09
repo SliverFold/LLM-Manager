@@ -700,18 +700,47 @@ def stop_paiton():
     return True, f'stopped {len(names)} container(s): {", ".join(names)}'
 
 
-def uninstall_paiton():
-    """Remove all Paiton containers (stopped and running). Returns (success, message)."""
+def uninstall_paiton(remove_repo=True):
+    """Remove everything Paiton installed: paiton-* containers, every
+    ghcr.io/eliovp/paiton-vllm-plugin image (all tags and digest-pinned
+    entries), paiton-* cache volumes, and — unless remove_repo=False — the
+    plugin repo clone. The clone IS the install, and its model-cache holds
+    the weights Paiton downloaded (tens of GB); the old uninstall removed
+    only containers and left a 40 GB image plus a 37 GB repo behind.
+    Returns (success, message)."""
     if not shutil.which('docker'):
         return False, 'docker not found'
-    # Remove all paiton-* containers.
+    removed = []
+    # 1) Containers (stopped and running).
     rc, txt = _run(['docker', 'ps', '-a', '--filter', 'name=paiton-', '--format', '{{.Names}}'], timeout=10)
-    names = [n.strip() for n in (txt.strip().splitlines() or []) if n.strip()]
-    if not names:
-        return True, 'no paiton containers'
-    for name in names:
+    for name in [n.strip() for n in (txt.strip().splitlines() or []) if n.strip()]:
         _run(['docker', 'rm', '-f', name], timeout=30)
-    return True, f'removed {len(names)} container(s): {", ".join(names)}'
+        removed.append(f'container {name}')
+    # 2) Images — every tag AND digest-pinned entry of the plugin family, by id
+    #    so tagged and untagged copies both go (containers are gone by now, so
+    #    nothing can hold them). -q lists exactly the family's ids.
+    rc, txt = _run(['docker', 'images', 'ghcr.io/eliovp/paiton-vllm-plugin', '-q'], timeout=20)
+    for img_id in [i.strip() for i in (txt.strip().splitlines() or []) if i.strip()]:
+        ok, _ = _run(['docker', 'rmi', img_id], timeout=180)
+        if ok:
+            removed.append(f'image {img_id[:12]}')
+    # 3) Cache volumes created by the launchers (paiton-<model>-cache).
+    rc, txt = _run(['docker', 'volume', 'ls', '--filter', 'name=paiton', '--format', '{{.Name}}'], timeout=10)
+    for vol in [v.strip() for v in (txt.strip().splitlines() or []) if v.strip()]:
+        _run(['docker', 'volume', 'rm', vol], timeout=60)
+        removed.append(f'volume {vol}')
+    # 4) The plugin repo itself (install location; holds model-cache/runtime-cache).
+    if remove_repo:
+        repo = _paiton_repo()
+        if repo.is_dir() and (repo / 'paiton_vllm_plugin').is_dir():
+            try:
+                shutil.rmtree(repo)
+                removed.append(f'repo {repo}')
+            except OSError as e:
+                return False, f'removed {"; ".join(removed) or "nothing"} — repo removal failed: {e}'
+    if not removed:
+        return True, 'nothing to remove'
+    return True, f'removed {len(removed)}: ' + ', '.join(removed)
 
 
 def restart_paiton():
@@ -3055,11 +3084,21 @@ def start_radiance_download_job(params):
 
 
 def uninstall_radiance():
-    """Uninstall Radiance: remove all radiance-* containers."""
+    """Uninstall Radiance: remove all radiance-* containers, the
+    stilldeadcode/radiance image (every tag) and radiance-* volumes. The old
+    version removed only containers and left the image behind. Model weights
+    are user data and stay (same policy as the media uninstallers)."""
+    names = []
     containers = _run(['docker', 'ps', '-a', '--filter', 'name=radiance-', '--format', '{{.Names}}'], timeout=10)
-    names = [l for l in (containers[1].strip().splitlines() or []) if l.strip()]
-    for name in names:
+    for name in [l for l in (containers[1].strip().splitlines() or []) if l.strip()]:
         _run(['docker', 'rm', '-f', name], timeout=30)
+        names.append(name)
+    rc, txt = _run(['docker', 'images', 'stilldeadcode/radiance', '-q'], timeout=20)
+    for img_id in [i.strip() for i in (txt.strip().splitlines() or []) if i.strip()]:
+        _run(['docker', 'rmi', img_id], timeout=180)
+    rc, txt = _run(['docker', 'volume', 'ls', '--filter', 'name=radiance', '--format', '{{.Name}}'], timeout=10)
+    for vol in [v.strip() for v in (txt.strip().splitlines() or []) if v.strip()]:
+        _run(['docker', 'volume', 'rm', vol], timeout=60)
     return names
 
 

@@ -12333,8 +12333,10 @@ def restart_paiton_endpoint():
 
 @app.route('/api/installer/paiton/uninstall', methods=['POST'])
 def uninstall_paiton_endpoint():
-    """Remove all Paiton containers (stopped and running)."""
-    success, message = installer.uninstall_paiton()
+    """Remove everything Paiton installed: containers, plugin images, cache
+    volumes and the repo clone (opt out of the repo with remove_repo=false)."""
+    body = request.get_json(silent=True) or {}
+    success, message = installer.uninstall_paiton(remove_repo=bool(body.get('remove_repo', True)))
     return jsonify({'success': success, 'message': message})
 
 
