@@ -187,14 +187,41 @@ export function CloudCard() {
   const launch = async () => {
     if (!sel || opening) return;
     setOpening(true);
+    // Open the tab synchronously on the click — minting the launch link
+    // takes ~10s (profile check + webapp spawn), and a window.open issued
+    // after that await is treated as a popup and silently blocked. The
+    // sidebar's chat buttons use this same pre-open + navigate pattern.
+    const win = window.open('about:blank', '_blank');
+    const fail = (msg: string) => {
+      if (win) {
+        win.document.title = 'Chat failed';
+        // Build DOM nodes with textContent — never innerHTML with a
+        // server-provided message (an error string is not HTML-safe).
+        const box = win.document.createElement('div');
+        box.setAttribute('style', 'font-family:sans-serif;padding:2rem;max-width:40rem');
+        const h = win.document.createElement('h2');
+        h.textContent = 'Could not open chat';
+        const p = win.document.createElement('p');
+        p.textContent = msg;
+        box.append(h, p);
+        win.document.body.replaceChildren(box);
+        win.focus();
+      } else {
+        toast.error(msg);
+      }
+    };
     try {
       const res = await fetch(getApiUrl(
         `/api/hermes/webapp-link?cloud=${encodeURIComponent(sel)}&model=${encodeURIComponent(model)}`));
       const d = await res.json().catch(() => ({}));
-      if (!res.ok || d.success === false) throw new Error(d.message || `HTTP ${res.status}`);
-      window.open(d.url, '_blank', 'noopener');
+      if (res.ok && d.success !== false && d.url) {
+        if (win) win.location.href = d.url;
+        else window.open(d.url, '_blank');
+      } else {
+        fail(d.message || `HTTP ${res.status}`);
+      }
     } catch (e) {
-      toast.error(String((e as Error).message));
+      fail(String((e as Error).message));
     } finally {
       setOpening(false);
     }
