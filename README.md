@@ -609,6 +609,48 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.391 (2026-12-08): **the GitHub page caught up with the app** — new *Chat with cloud providers*
+  section (10 provider presets + custom URL, live per-provider model curation, server-side keys,
+  Open-in-Hermes), a **media and extra engines** table listing every installable engine beyond the
+  service backends (InvokeAI, WanGP, Fugue, LocalAI, ACE-Step, DiffRhythm, MusicGPT, SGLang,
+  TensorRT-LLM, KoboldCpp, Llamafile, Basalt), installer entries for Strata, Brains & Tools and the
+  chat harnesses, and LM Studio documented with the OpenViking MCP bridge (the retired Beledarian
+  Suite references are gone).
+- 0.5.390 (2026-12-08): **cloud card provider presets** — the add-endpoint form starts with a
+  provider picker (Google Gemini, OpenAI, Anthropic Claude, DeepSeek, xAI Grok, Mistral, Groq,
+  Cerebras, OpenRouter, Together): each fills its base URL (editable, so proxies work) and shows a
+  'Get a key ↗' link, so adding a cloud model is name + key only; **Custom (paste URL)** takes any
+  OpenAI-compatible server with provider auto-detected from the host, and model lists are curated
+  live per provider behind a probe.
+- 0.5.389 (2026-12-08): the Google model labels carry **free-tier quotas (RPM/RPD)**, and
+  gemini-4-hydrogen joins the free tier.
+- 0.5.388 (2026-12-08): the Google **model dropdown is curated** to current-generation chat models
+  with **free / paid** tier chips instead of the raw hundreds-deep list.
+- 0.5.387 (2026-12-08): **Launch chat opens the tab on click** — the ~10 s link mint can no longer
+  get the popup blocked.
+- 0.5.386 (2026-12-08): Google's `models/<name>` prefix is **normalized when storing the model**, so
+  the saved default matches the selector and chat.
+- 0.5.385 (2026-12-08): the cloud card grew **endpoint / chat-frontend / model pickers**, and
+  Launch chat goes through the same harness layer as local models.
+- 0.5.384 (2026-12-08): **Open in Hermes** — a cloud endpoint can launch a full Hermes agent session
+  bound to that endpoint (tools + memory): probe pre-flight, force re-mint, and the key stays
+  server-side in the profile's .env — never in the URL or browser.
+- 0.5.383 (2026-12-08): the **cloud card moved to the left column**, aligned with the service cards;
+  the Windows llama.cpp installer now skips releases whose assets are still uploading.
+- 0.5.382 (2026-12-08): **cloud card** — chat with hosted models beside your local ones: up to 12
+  API-key endpoints, chat proxied server-side so the browser never sees the key.
+- 0.5.381 (2026-12-08): **native Windows support merged (PR #3)** — the manager now runs on Windows:
+  Windows installers/services, PowerShell script parity and a CI bootstrap; main is the shared line
+  for both machines.
+- 0.5.380 (2026-12-08): **supervisor** — a watchdog that auto-restarts dead backend/frontend
+  services, an alerts UI surfacing what it caught, and a log janitor keeping the journals bounded.
+- 0.5.379 (2026-12-08): the **VERSION date line is restored** and a new `scripts/bump_version.sh`
+  stamps version + date in one step — manual `echo` bumps had been silently dropping the date.
+- 0.5.378 (2026-12-08): **security hardening + backup/rollback audit** — local-first network binds
+  with an optional `MANAGER_TOKEN` gate, Origin/CSRF guard, tightened CORS and a 32 MB body cap
+  (plus a re-audit pass closing Origin/GET, rebinding, throttle gaps and a popup XSS sink); backups
+  now reject symlink members, the updater detects restarts via boot_time and waits properly for
+  rollback, and per-machine `update_history.json` left the repo.
 - 0.5.377 (2026-12-07): **three media backends that could not start are fixed, and 'Open UI' no longer opens
   the project's website.** MusicGPT was launched with `-p <port>`, which it reads as its prompt positional
   ('unexpected argument -p found') — it now uses `--ui-port` plus `--ui-no-open`. Llamafile had the same flag

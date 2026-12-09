@@ -13,7 +13,9 @@ Notable changes to LLM-Manager. Newest first.
   TensorRT-LLM, KoboldCpp, Llamafile, Basalt; installer entries added for
   Strata, Brains & Tools benchmarks and the chat harnesses (OpenCode,
   OpenClaw, OpenHands); LM Studio documented with the OpenViking MCP
-  bridge — the retired Beledarian Suite plugin is gone from the docs.
+  bridge — the retired Beledarian Suite plugin is gone from the docs. The inline changelog list at
+  the bottom of the README was backfilled from 0.5.378 through 0.5.391 (security hardening, the
+  supervisor, native Windows support via PR #3, and the whole cloud-card arc).
 
 ### Added — Cloud card: provider presets (paste a key and go)
 - The add-endpoint form now starts with a **provider picker**: Google
