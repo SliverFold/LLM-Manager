@@ -34,6 +34,11 @@ export function UpdaterButton() {
   const [updating, setUpdating] = useState(false);
   const [rollback, setRollback] = useState<RollbackInfo | null>(null);
   const [rollingBack, setRollingBack] = useState(false);
+  // Two-step apply: 'Install updates' first ARMS the button (confirmation row
+  // appears in the dialog), and only the second click hits /api/updater/apply.
+  // One click must never start a pull+rebuild that replaces the last-known-good
+  // restore point's position at the top of the rollback stack.
+  const [armed, setArmed] = useState(false);
 
   // After an update installs, the page reloads — the rollback hint is parked
   // in localStorage so it shows once, after the reload, while the user is
@@ -54,6 +59,7 @@ export function UpdaterButton() {
 
   const checkForUpdates = async () => {
     setChecking(true);
+    setArmed(false);
     try {
       const res = await fetch(getApiUrl('/api/updater/check'));
       const data: { success: boolean; message?: string } & UpdateCheck = await res.json();
@@ -165,7 +171,7 @@ export function UpdaterButton() {
       </Button>
 
       {/* LLM Manager updater dialog */}
-      <Dialog open={updateCheck !== null} onOpenChange={(open) => { if (!open) setUpdateCheck(null); }}>
+      <Dialog open={updateCheck !== null} onOpenChange={(open) => { if (!open) { setUpdateCheck(null); setArmed(false); } }}>
         <DialogContent className="max-w-md bg-background/95 backdrop-blur-xl border-border shadow-2xl">
           <DialogHeader>
             <DialogTitle className="font-display flex items-center gap-2">
@@ -208,18 +214,38 @@ export function UpdaterButton() {
                     </div>
                   </div>
                 )}
+                {armed && (
+                  <div className="flex items-start gap-2 text-xs text-amber-600 dark:text-amber-400">
+                    <AlertCircle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                    {t('sidebar.updateConfirm')}
+                  </div>
+                )}
                 <div className="flex items-center gap-2">
                   <span className="text-xs text-muted-foreground font-mono">
                     {updateCheck.commit} → {updateCheck.remote_commit}
                   </span>
                   <div className="ml-auto flex gap-2">
-                    <Button onClick={applyUpdate} disabled={updating || (updateCheck.ahead ?? 0) > 0}>
-                      <RefreshCw className={`h-3 w-3 mr-1 ${updating ? 'animate-spin' : ''}`} />
-                      {updating ? t('sidebar.updating') : t('sidebar.installUpdates')}
-                    </Button>
-                    <Button variant="outline" onClick={() => setUpdateCheck(null)}>
-                      {t('sidebar.decline')}
-                    </Button>
+                    {armed ? (
+                      <>
+                        <Button variant="outline" onClick={() => setArmed(false)} disabled={updating}>
+                          {t('sidebar.back')}
+                        </Button>
+                        <Button onClick={applyUpdate} disabled={updating || (updateCheck.ahead ?? 0) > 0}>
+                          <RefreshCw className={`h-3 w-3 mr-1 ${updating ? 'animate-spin' : ''}`} />
+                          {updating ? t('sidebar.updating') : t('sidebar.confirmUpdate')}
+                        </Button>
+                      </>
+                    ) : (
+                      <>
+                        <Button onClick={() => setArmed(true)} disabled={(updateCheck.ahead ?? 0) > 0}>
+                          <RefreshCw className="h-3 w-3 mr-1" />
+                          {t('sidebar.installUpdates')}
+                        </Button>
+                        <Button variant="outline" onClick={() => setUpdateCheck(null)}>
+                          {t('sidebar.decline')}
+                        </Button>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>

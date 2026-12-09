@@ -4,6 +4,17 @@ Notable changes to LLM-Manager. Newest first.
 
 ## [2026-12-08]
 
+### Added — Manager Update needs two deliberate clicks
+- The updater dialog's 'Install updates' no longer applies on the spot: the
+  first click **arms** the dialog (an amber row spells out what happens —
+  the current version becomes the rollback point, then pull + rebuild +
+  restart) and swaps the buttons to **Back / Yes, update**. Only the second
+  click POSTs `/api/updater/apply`, so one stray click can never replace
+  the last-known-good restore point's slot. Arming resets on Back, dialog
+  close and a fresh check; labels added in all 9 locales. Verified live
+  against a stubbed backend: zero apply calls after the first click,
+  exactly one after 'Yes, update'.
+
 ### Fixed — paiton detection can't crash on warning lines
 - `detect_paiton_docker` parsed every non-empty line of `docker ps` as a
   tab-separated container row; a warning line **without** tabs (observed on

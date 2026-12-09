@@ -609,6 +609,10 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.394 (2026-12-08): **Manager Update is two deliberate clicks** — 'Install updates' now *arms* the
+  dialog first: an amber row states that the current version becomes the rollback point before pull +
+  rebuild + restart, and the buttons switch to **Back / Yes, update**; only the second click applies,
+  so one click can no longer overwrite the last-known-good restore point's slot.
 - 0.5.393 (2026-12-08): **paiton detection can no longer crash** — `detect_paiton_docker` parsed every
   non-empty `docker ps` line as a tab-separated container row, and a warning line *without* tabs (seen
   on the Windows CI runners) threw 'not enough values to unpack', 500'd `/api/media/status` and failed
