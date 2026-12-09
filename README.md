@@ -7,7 +7,9 @@ running model with real numbers, see every model and data store on your disk in
 one map, and install the tools you need (vLLM, llama.cpp, Hermes, ComfyUI) from
 the same page — no terminal required. With Radiance you can even run a single
 model tensor-parallel across several AMD GPUs, with context lengths up to 1M
-tokens.
+tokens. It runs on **Linux and Windows**, on **AMD (ROCm) and NVIDIA (CUDA)**,
+and puts one OpenAI-compatible URL (via its LiteLLM gateway) in front of the
+whole stack — local-first, with cloud APIs as fallback.
 
 <div align="center">
 
