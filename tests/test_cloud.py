@@ -12,6 +12,9 @@ Covers the guarantees the Cloud card depends on:
   5. Remove works, second remove 404s, and the 12-endpoint cap holds.
   6. ?cloud= chat links: unknown id 400, dead endpoint 503 pre-flight,
      live endpoint mints a ticket with the endpoint's model, force=1 opens anyway.
+  7. LAZY probing (boot-hitch fix, 0.5.408): /api/cloud never probes, and a
+     provider that hangs (VPN not up yet) surfaces as a bounded 'timed out'
+     instead of pinning the request.
 
 The cloud store is redirected to a temp file (app.CLOUD_FILE) so the live
 config/cloud.json is never touched, and the provider is a local fake
@@ -24,6 +27,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -61,7 +65,9 @@ class FakeProvider(BaseHTTPRequestHandler):
         return self.headers.get('Authorization', '') == 'Bearer ' + GOOD_KEY
 
     def do_GET(self):
-        if self.path == '/v1/models':
+        if self.path.endswith('/v1/models'):
+            if '/slow' in self.path:  # hung-network stand-in (VPN down at boot)
+                time.sleep(30)
             if not self._authed():
                 return self._json(401, {'error': 'bad key'})
             return self._json(200, {'object': 'list', 'data': [
@@ -93,6 +99,7 @@ def setup():
     app.CLOUD_FILE = tmp / 'cloud.json'
     app._CLOUD_PROBE_CACHE.clear()
     srv = ThreadingHTTPServer(('127.0.0.1', 0), FakeProvider)
+    srv.daemon_threads = True  # the /slow handler sleeps 30 s; don't stall exit
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     base = f'http://127.0.0.1:{srv.server_address[1]}'
     return app.app.test_client(), base
@@ -355,11 +362,63 @@ def test_set_and_frontend_choice():
           'hermes leaves no chat_harness residue in cloud.json')
 
 
+def test_lazy_probing_and_timeout():
+    print('test_lazy_probing_and_timeout')
+    client, base = setup()
+
+    # A dashboard load must never touch the providers: make any probe fatal,
+    # then drive the routes the card hits on mount (/api/cloud, add).
+    orig_probe = app._cloud_probe
+    def exploding(eid, force=False):
+        raise AssertionError('GET /api/cloud must not probe')
+    app._cloud_probe = exploding
+    try:
+        eid = _add(client, base).get_json()['id']
+        r = client.get('/api/cloud')
+        check(r.status_code == 200, 'add + list work with probing exploded')
+        check(r.get_json()['probes'].get(eid) is None,
+              'no probe reported until the user asks')
+    finally:
+        app._cloud_probe = orig_probe
+
+    # Hung provider (the VPN-down-at-boot case): the probe is bounded by
+    # CLOUD_PROBE_TIMEOUT, not by whatever the network/DNS stalls on.
+    eid_slow = _add(client, base + '/slow', name='slow').get_json()['id']
+    check(app._cloud_load()[eid_slow]['base_url'] == base + '/slow/v1',
+          'slow path survives base normalization')
+    orig_to = app.CLOUD_PROBE_TIMEOUT
+    app.CLOUD_PROBE_TIMEOUT = 1.0
+    try:
+        t0 = time.monotonic()
+        d = client.get(f'/api/cloud/probe/{eid_slow}').get_json()
+        dt = time.monotonic() - t0
+        check(not d['ok'] and 'timed out' in d['error'],
+              'hung provider -> bounded timeout error, not a hang')
+        check(dt < 4, f'probe answered in {dt:.1f}s (< 4s bound)')
+        check(not app._CLOUD_PROBE_RUNNING, 'no probe left marked running')
+        # While a probe thread is still hung out there, a second force call
+        # must reuse the last known state — no stacking threads per button
+        # mash. Fire one, then call again 0.2 s later while it's in flight.
+        results = {}
+        def first():
+            results['a'] = client.get(f'/api/cloud/probe/{eid_slow}?force=1').get_json()
+        th2 = threading.Thread(target=first)
+        th2.start()
+        time.sleep(0.2)
+        d2 = client.get(f'/api/cloud/probe/{eid_slow}?force=1').get_json()
+        th2.join(15)
+        check(not d2['ok'] and 'timed out' in d2['error'],
+              'in-flight probe dedupes to the cached state')
+    finally:
+        app.CLOUD_PROBE_TIMEOUT = orig_to
+
+
 if __name__ == '__main__':
     for fn in [test_add_validation_and_masking, test_normalize,
                test_curate_google_models, test_provider_presets,
                test_probe_and_chat, test_remove_and_cap,
-               test_webapp_link_cloud, test_set_and_frontend_choice]:
+               test_webapp_link_cloud, test_set_and_frontend_choice,
+               test_lazy_probing_and_timeout]:
         fn()
     print()
     if FAILS:

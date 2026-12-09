@@ -2,6 +2,23 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+## [0.5.408] - 2026-12-09
+### Fixed — the dashboard hitched at boot while the VPN was still down
+- **Cloud probing is now opt-in.** Opening the dashboard used to auto-probe
+saved Cloud endpoints (the card's mount effect fired a health check at once).
+The probe's `urlopen` timeout covers connect + read but NOT the DNS lookup,
+so with the VPN not up yet the provider lookup (e.g. Google) pinned a web
+worker far past the timeout and the whole page crawled. The Cloud card now
+shows a gray `not checked` dot until you hit the new **Connect** button, the
+header refresh, add an endpoint, or Launch chat (backend pre-flight) —
+nothing contacts a cloud provider at boot or while polling.
+- **Backend probes are hard-bounded** (`CLOUD_PROBE_TIMEOUT` = 8 s): the
+request runs on a bounded daemon thread, so even a hung resolver answers
+`timed out — network/DNS unresponsive (VPN not up yet?)` in 8 s. In-flight
+probes dedupe per endpoint (button-mashing can't stack hung threads).
+- Regression tests: lazy list (routes work with probing exploded), bounded
+timeout against a hung provider, in-flight dedupe (`tests/test_cloud.py`).
+
 ## [0.5.407] - 2026-12-09
 ### Fixed — every uninstaller audited against its own installer; four leaks closed
 - **Strata could never uninstall** (same bug class as the earlier radiance

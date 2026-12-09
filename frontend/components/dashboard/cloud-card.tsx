@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Bot, Cloud, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { Bot, Cloud, Plus, Plug, RefreshCw, Trash2 } from 'lucide-react';
 import { useLang } from '@/lib/i18n';
 import { getApiUrl } from '@/lib/api-config';
 import { Button } from '@/components/ui/button';
@@ -108,11 +108,11 @@ export function CloudCard() {
 
   const probeAll = () => eps.forEach((e) => probe(e.id, true));
 
-  // Opening the card (or selecting an endpoint with no fresh probe) refreshes
-  // health once — the backend caches probes for 10 s so this cannot storm.
-  useEffect(() => {
-    if (expanded && sel && !probes[sel]) probe(sel);
-  }, [expanded, sel, probes, probe]);
+  // NO auto-probe on load: opening the dashboard (fresh boot, VPN still
+  // down) used to fire a probe at every saved provider — a hung DNS
+  // lookup made the whole page hitch. Cloud endpoints are only contacted
+  // when you ask: the Connect button below, the header refresh, after
+  // adding an endpoint, or the chat-launch pre-flight on the backend.
 
   // Keep the model selector sane: probe list > endpoint default. Google
   // lists ids as 'models/<name>' but chat takes the bare name — normalize so
@@ -258,7 +258,7 @@ export function CloudCard() {
   const statusNote = (() => {
     if (!selEp) return null;
     const p = probes[selEp.id];
-    if (p == null) return <span className="text-muted-foreground">…</span>;
+    if (p == null) return <span className="text-muted-foreground">● {t('cloud.notChecked')}</span>;
     return p.ok
       ? <span className="text-emerald-500">● {p.latency_ms}ms</span>
       : <span className="text-red-400">● {p.error || t('cloud.down')}</span>;
@@ -395,6 +395,12 @@ export function CloudCard() {
                 </option>
               ))}
             </select>
+            {/* Explicit connect: the card never reaches out on its own. */}
+            <Button size="sm" variant="ghost" className="h-6 gap-1 px-1.5 text-[11px]"
+              title={t('cloud.connectTip')}
+              onClick={() => sel && probe(sel, true)} disabled={!sel}>
+              <Plug className="h-3 w-3" />{t('cloud.connect')}
+            </Button>
             <span className="shrink-0 text-[11px] tabular-nums">{statusNote}</span>
             {selEp && (
               <Button size="sm" variant="ghost" className="h-6 px-1.5 text-muted-foreground"

@@ -4980,6 +4980,8 @@ def set_alerts():
 CLOUD_FILE = Path(__file__).resolve().parent / 'config' / 'cloud.json'
 CLOUD_MAX_ENDPOINTS = 12
 _CLOUD_PROBE_CACHE = {}    # eid -> (monotonic_ts, probe dict)
+_CLOUD_PROBE_RUNNING = set()  # eids with a probe thread still in flight
+CLOUD_PROBE_TIMEOUT = 8.0  # hard ceiling on a probe, DNS included (see _cloud_probe)
 
 # Known OpenAI-compatible cloud providers. A preset means "paste a key and go"
 # — the model list ALWAYS comes from the live probe (GET base/v1/models),
@@ -5324,32 +5326,60 @@ def _cloud_curate_models(provider: str, base_url: str, ids: list):
 
 def _cloud_probe(eid, force=False):
     """Health: GET {base}/models. Cached 10 s so a dashboard poll storm cannot
-    hammer a provider. Returns None for an unknown id."""
+    hammer a provider. Returns None for an unknown id.
+
+    NEVER blocks the caller longer than CLOUD_PROBE_TIMEOUT: the request runs
+    on a bounded daemon thread. urlopen's own timeout covers connect + read
+    but NOT the DNS lookup — with the VPN/network not up at boot, resolution
+    alone could pin a web worker far longer, which is what hitched the
+    dashboard at startup. Now a dead network just reports 'timed out'; the
+    Cloud card's Connect button (and the chat-launch pre-flight) retry on
+    demand, and nothing probes on its own anymore."""
     ep = _cloud_load().get(eid)
     if ep is None:
         return None
     hit = _CLOUD_PROBE_CACHE.get(eid)
     if not force and hit and time.monotonic() - hit[0] < 10:
         return hit[1]
+    if eid in _CLOUD_PROBE_RUNNING:
+        # button-mashing must not stack hung probe threads on one provider
+        return hit[1] if hit else {'ok': False, 'models': [], 'latency_ms': None,
+                                   'error': 'probe already running'}
     out = {'ok': False, 'models': [], 'latency_ms': None, 'error': ''}
+    box = {}
+
+    def _fetch():
+        try:
+            req = urllib.request.Request((ep.get('base_url') or '') + '/models')
+            if ep.get('api_key'):
+                req.add_header('Authorization', 'Bearer ' + ep['api_key'])
+            t0 = time.monotonic()
+            with urllib.request.urlopen(req, timeout=6) as r:
+                data = json.loads(r.read().decode('utf-8', 'replace'))
+            ids = sorted({m.get('id') for m in (data.get('data') or [])
+                          if isinstance(m, dict) and m.get('id')})
+            ids, tiers, limits = _cloud_curate_models(
+                ep.get('provider') or '', ep.get('base_url') or '', ids)
+            box['out'] = dict(out, ok=True, models=ids[:200], model_tiers=tiers,
+                              model_limits=limits,
+                              latency_ms=int((time.monotonic() - t0) * 1000))
+        except urllib.error.HTTPError as e:
+            box['out'] = dict(out, error=f'HTTP {e.code}')
+        except Exception as e:
+            box['out'] = dict(out, error=str(e)[:180])
+
+    _CLOUD_PROBE_RUNNING.add(eid)
     try:
-        req = urllib.request.Request((ep.get('base_url') or '') + '/models')
-        if ep.get('api_key'):
-            req.add_header('Authorization', 'Bearer ' + ep['api_key'])
-        t0 = time.monotonic()
-        with urllib.request.urlopen(req, timeout=6) as r:
-            data = json.loads(r.read().decode('utf-8', 'replace'))
-        ids = sorted({m.get('id') for m in (data.get('data') or [])
-                      if isinstance(m, dict) and m.get('id')})
-        ids, tiers, limits = _cloud_curate_models(
-            ep.get('provider') or '', ep.get('base_url') or '', ids)
-        out.update(ok=True, models=ids[:200], model_tiers=tiers,
-                   model_limits=limits,
-                   latency_ms=int((time.monotonic() - t0) * 1000))
-    except urllib.error.HTTPError as e:
-        out['error'] = f'HTTP {e.code}'
-    except Exception as e:
-        out['error'] = str(e)[:180]
+        th = threading.Thread(target=_fetch, daemon=True, name=f'cloud-probe-{eid}')
+        th.start()
+        th.join(CLOUD_PROBE_TIMEOUT)
+    finally:
+        _CLOUD_PROBE_RUNNING.discard(eid)
+    if 'out' in box:
+        out = box['out']
+    else:
+        out['error'] = (f'timed out after {CLOUD_PROBE_TIMEOUT:.0f}s — '
+                        'network/DNS unresponsive (VPN not up yet?)')
     _CLOUD_PROBE_CACHE[eid] = (time.monotonic(), out)
     return out
 
