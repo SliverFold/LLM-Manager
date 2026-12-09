@@ -21,6 +21,11 @@ case "$SLUG" in
   musicgpt) PATTERNS=("$DIR/musicgpt") ;;
   fugue)    PATTERNS=("$DIR/fugue") ;;
   diffrhythm) PATTERNS=() ;;
+  sglang)   PATTERNS=("$DIR/.venv/bin/sglang" "$DIR/.venv/bin/python -m sglang") ;;
+  tensorrt) PATTERNS=("$DIR/.venv/bin/trtllm-serve" "$DIR/.venv/bin/python -m tensorrt") ;;
+  koboldcpp) PATTERNS=("$DIR/koboldcpp" "$DIR/koboldcpp-nocuda") ;;
+  llamafile) PATTERNS=("$DIR/llamafile") ;;
+  basalt)   PATTERNS=("$DIR/bin/basalt" "$DIR/basalt") ;;
   *) log "ERROR: unknown media backend: $SLUG"; exit 1 ;;
 esac
 

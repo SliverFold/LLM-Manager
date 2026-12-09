@@ -2,6 +2,18 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+## [2026-12-09]
+
+### Fixed — Uninstall works for the five newest media engines
+- **Llamafile, KoboldCpp, Basalt, SGLang and TensorRT-LLM** all failed their
+  card's Uninstall with "unknown media backend": the shared
+  `scripts/uninstall_media.sh` kill-and-delete map predated the new-engine
+  wave, so those slugs fell into the error branch. Added each engine's
+  path-anchored process pattern (matching exactly how the Manager launches
+  it, including SGLang/TensorRT's venv python children); verified live —
+  a llamafile uninstall now stops the running process and removes the
+  managed dir end-to-end.
+
 ## [2026-12-08]
 
 ### Added — Manager Update needs two deliberate clicks
