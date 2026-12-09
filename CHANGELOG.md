@@ -28,6 +28,13 @@ Notable changes to LLM-Manager. Newest first.
   so Claude-Code-style clients can be aimed at a local model by changing
   nothing but the base URL and key.
 
+### Fixed — Backend Installers picker hijacked the LiteLLM search
+Typing "LiteLLM" in the Backend Installers picker opened the **llamafile**
+card instead: `litellm` was missing from the frontend's installer-group and
+media-slug lists, so the entry never appeared and the fuzzy matcher picked the
+closest real thing. Now `LiteLLM Gateway (llm)` is its own entry and its card
+opens (verified in-browser).
+
 ### Added — OpenViking memory inside LocalAI chats
 - The Manager now registers the **OpenViking MCP connector** with the LocalAI
   chat app (`/api/chats/mcp-connectors`, endpoint + API key resolved from

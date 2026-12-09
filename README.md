@@ -624,6 +624,11 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.399 (2026-12-09): **Backend Installers picker: LiteLLM finds LiteLLM** — typing "LiteLLM" used to open the **llamafile** card (the entry was missing from the frontend's installer lists, so the fuzzy matcher took the nearest real one); `LiteLLM Gateway (llm)` is now its own entry with a working card.
+- 0.5.398 (2026-12-09): **LiteLLM Gateway — one OpenAI URL for the whole stack** (:4000): the Manager *generates* its routes from its own state — every running card becomes `svc-<key>` (served id probed live), every saved cloud endpoint becomes its `cloud-<id>` fallback, so chats stay local-first and fail over to cloud APIs only when the model actually breaks. Config written 0600 with a master key, proxy pinned to loopback; a **LiteLLM Gateway chat harness** chats any card through the gateway via a dedicated `gw_<service>` Hermes profile; the gateway also speaks `/v1/messages` (Anthropic) and `/v1/responses` in front of local models. `POST /api/litellm/router` regenerates after cast changes.
+- 0.5.397 (2026-12-09): **LocalAI chats get OpenViking memory** — the Manager registers the OpenViking MCP connector with LocalAI and auto-wires it into every manager-linked proxy model, so LocalAI chats can search and read the viking store mid-conversation.
+- 0.5.396 (2026-12-09): **LocalAI as a chat frontend** — a card can now attach to the LocalAI harness: the service is registered inside LocalAI (:8081) as a passthrough proxy model, making its web UI and `/v1` API a frontend for the Manager's service.
+- 0.5.395 (2026-12-09): **media uninstallers actually uninstall** — llamafile, KoboldCpp, basalt, SGLang and TensorRT fell into the unknown-backend error branch; kill patterns are now path-anchored to each engine's real launch form, verified end-to-end.
 - 0.5.394 (2026-12-08): **Manager Update is two deliberate clicks** — 'Install updates' now *arms* the
   dialog first: an amber row states that the current version becomes the rollback point before pull +
   rebuild + restart, and the buttons switch to **Back / Yes, update**; only the second click applies,
