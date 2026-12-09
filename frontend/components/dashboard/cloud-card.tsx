@@ -30,6 +30,9 @@ interface CloudEp {
 interface Probe {
   ok: boolean;
   models: string[];
+  // provider-reported tiers keyed by the provider's raw model id (Google
+  // only: 'free' | 'paid'); absent for providers we don't label
+  model_tiers?: Record<string, string>;
   latency_ms: number | null;
   error: string;
 }
@@ -232,6 +235,11 @@ export function CloudCard() {
   const modelChoices = selProbe?.models?.length
     ? Array.from(new Set(selProbe.models.map(plain)))
     : (selEp?.model ? [selEp.model] : []);
+  // tiers come keyed by the provider's raw id; match through plain()
+  const tierByPlain: Record<string, string> = {};
+  for (const [rawId, tier] of Object.entries(selProbe?.model_tiers || {})) {
+    if (tier) tierByPlain[plain(rawId)] = tier;
+  }
   const harness = selEp?.chat_harness || 'hermes';
   const harnessOptions = Array.from(new Set(
     installedHarnesses.concat(harness !== 'hermes' ? [harness] : [])
@@ -347,7 +355,13 @@ export function CloudCard() {
               title={t('cloud.modelTip')}
             >
               {modelChoices.length === 0 && <option value="">{t('cloud.noModels')}</option>}
-              {modelChoices.map((m) => <option key={m} value={m}>{m}</option>)}
+              {modelChoices.map((m) => (
+                <option key={m} value={m}>
+                  {m}{tierByPlain[m]
+                    ? ` · ${tierByPlain[m] === 'free' ? t('cloud.tierFree') : t('cloud.tierPaid')}`
+                    : ''}
+                </option>
+              ))}
             </select>
             <span className="shrink-0 text-[11px] tabular-nums">{statusNote}</span>
             {selEp && (

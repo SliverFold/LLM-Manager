@@ -4794,6 +4794,45 @@ def _cloud_public(eid, ep):
             'key_hint': ('…' + key[-4:]) if len(key) > 4 else ('set' if key else '')}
 
 
+# Google's /models returns 60+ entries: TTS, native-audio, image, transcription,
+# embeddings, music, robotics, agent/preview experiments, and dated snapshots
+# from older generations. A chat card only ever calls text chat/completions,
+# so we keep the current-generation chat families and label free vs paid
+# (Google's free tier covers the flash families + aliases and open gemma; pro
+# and the codenamed frontier models are paid). Unknown models default to paid
+# so a free key never gets a "free" badge it can't honor. Non-Google
+# providers are listed verbatim — curation rules here are Google-specific.
+_GOOGLE_BASE_MARK = 'generativelanguage.googleapis.com'
+_GOOGLE_NONCHAT = ('-tts', 'audio', '-image', 'image-', 'transcribe',
+                   'translate', 'embedding', 'lyria', 'robotics', 'genie-',
+                   'antigravity', 'aqa', 'deep-research', 'decision-',
+                   'nano-banana', 'computer-use', '-live', 'live-')
+_GOOGLE_OLD_GEN = ('gemini-1.', 'gemini-2.')  # pre-3.x: previous generation
+_GOOGLE_DATED = re.compile(r'-\d{2}-\d{4}$')  # -04-2026 style snapshot
+
+
+def _cloud_curate_models(base_url: str, ids: list):
+    if _GOOGLE_BASE_MARK not in (base_url or ''):
+        return ids, {}
+    kept = []
+    for m in ids:
+        low = m.lower()
+        if any(p in low for p in _GOOGLE_NONCHAT):
+            continue
+        if any(p in low for p in _GOOGLE_OLD_GEN):
+            continue
+        if _GOOGLE_DATED.search(low):
+            continue
+        kept.append(m)
+    tiers = {}
+    for m in kept:
+        low = m.lower()
+        free = ('flash-lite' in low or 'gemma' in low
+                or ('flash' in low and 'pro' not in low and 'omni' not in low))
+        tiers[m] = 'free' if free else 'paid'
+    return kept, tiers
+
+
 def _cloud_probe(eid, force=False):
     """Health: GET {base}/models. Cached 10 s so a dashboard poll storm cannot
     hammer a provider. Returns None for an unknown id."""
@@ -4813,7 +4852,8 @@ def _cloud_probe(eid, force=False):
             data = json.loads(r.read().decode('utf-8', 'replace'))
         ids = sorted({m.get('id') for m in (data.get('data') or [])
                       if isinstance(m, dict) and m.get('id')})
-        out.update(ok=True, models=ids[:200],
+        ids, tiers = _cloud_curate_models(ep.get('base_url') or '', ids)
+        out.update(ok=True, models=ids[:200], model_tiers=tiers,
                    latency_ms=int((time.monotonic() - t0) * 1000))
     except urllib.error.HTTPError as e:
         out['error'] = f'HTTP {e.code}'

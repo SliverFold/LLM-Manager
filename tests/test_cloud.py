@@ -134,6 +134,33 @@ def test_normalize():
     check(app._cloud_norm_base('http://box:8000/v1') == 'http://box:8000/v1', 'explicit /v1 kept')
 
 
+def test_curate_google_models():
+    print('test_curate_google_models')
+    ids = ['models/gemini-2.5-flash', 'models/gemini-2.5-flash-lite',
+           'models/gemini-3.5-flash', 'models/gemini-3.5-flash-lite',
+           'models/gemini-3.5-flash-lite-tts', 'models/gemini-3.8-live',
+           'models/gemini-4-carbon', 'models/gemini-omni-1.1-flash',
+           'models/deep-research-preview-04-2026',
+           'models/gemini-2.5-flash-native-audio-preview-09-2025',
+           'models/gemma-4-31b-it', 'models/gemini-flash-latest',
+           'models/gemini-embedding-2', 'models/lyria-3.5']
+    g = 'https://generativelanguage.googleapis.com/v1beta/openai/v1'
+    kept, tiers = app._cloud_curate_models(g, ids)
+    check(kept == ['models/gemini-3.5-flash', 'models/gemini-3.5-flash-lite',
+                   'models/gemini-4-carbon', 'models/gemini-omni-1.1-flash',
+                   'models/gemma-4-31b-it', 'models/gemini-flash-latest'],
+          'google curation keeps only current-gen chat models')
+    check(tiers['models/gemini-3.5-flash-lite'] == 'free'
+          and tiers['models/gemma-4-31b-it'] == 'free'
+          and tiers['models/gemini-flash-latest'] == 'free',
+          'flash families + gemma labeled free')
+    check(tiers['models/gemini-4-carbon'] == 'paid'
+          and tiers['models/gemini-omni-1.1-flash'] == 'paid',
+          'frontier/omni default to paid')
+    kept2, tiers2 = app._cloud_curate_models('http://127.0.0.1:1234/v1', ['a', 'b'])
+    check(kept2 == ['a', 'b'] and tiers2 == {}, 'non-Google providers untouched')
+
+
 def test_probe_and_chat():
     print('test_probe_and_chat')
     client, base = setup()
@@ -292,6 +319,7 @@ def test_set_and_frontend_choice():
 
 if __name__ == '__main__':
     for fn in [test_add_validation_and_masking, test_normalize,
+               test_curate_google_models,
                test_probe_and_chat, test_remove_and_cap,
                test_webapp_link_cloud, test_set_and_frontend_choice]:
         fn()
