@@ -9,7 +9,6 @@ import { ThroughputChart } from '@/components/dashboard/throughput-chart';
 import { TotalsCard } from '@/components/dashboard/totals-card';
 import { BenchmarkScoresCard } from '@/components/dashboard/benchmark-scores-card';
 import { LiveBenchCard } from '@/components/dashboard/livebench-card';
-import { CloudCard } from '@/components/dashboard/cloud-card';
 import { Orderable } from '@/components/dashboard/orderable';
 import { LogsViewer } from '@/components/dashboard/logs-viewer';
 import { AddServiceDialog } from '@/components/dashboard/add-service-dialog';
@@ -81,8 +80,8 @@ export default function DashboardPage() {
   // 'comfy' is deliberately NOT part of the reorderable set — the Media
   // Generation card is pinned to the top of the left column (the installer
   // section always renders it first, without a handle).
-  const CARD_LEFT_DEFAULT = ['backend', 'frontend', 'system', 'media'];
-  const CARD_RIGHT_DEFAULT = ['totals', 'throughput', 'benchmark', 'livebench', 'cloud'];
+  const CARD_LEFT_DEFAULT = ['cloud', 'backend', 'frontend', 'system', 'media'];
+  const CARD_RIGHT_DEFAULT = ['totals', 'throughput', 'benchmark', 'livebench'];
   const mergeOrder = (saved: string[] | undefined, dflt: string[]) => {
     const s = Array.isArray(saved) ? saved.filter((id) => dflt.includes(id)) : [];
     return [...s, ...dflt.filter((id) => !s.includes(id))];
@@ -94,10 +93,22 @@ export default function DashboardPage() {
   useEffect(() => {
     fetch(getApiUrl('/api/card-order'))
       .then((r) => r.json())
-      .then((d) => setCardOrder({
-        left: mergeOrder(d?.order?.left, CARD_LEFT_DEFAULT).filter((id) => id !== 'comfy'),
-        right: mergeOrder(d?.order?.right, CARD_RIGHT_DEFAULT),
-      }))
+      .then((d) => {
+        // 'cloud' joined the left column after orders were already saved:
+        // mergeOrder would append it at the bottom, but it belongs right under
+        // the pinned service/comfy cards. Prepend it ONLY while the saved
+        // order doesn't mention it — once the user moves anything (which
+        // persists the full order including 'cloud'), their position wins.
+        const rawLeft = Array.isArray(d?.order?.left)
+          ? (d.order.left as string[]).filter((id: string) => CARD_LEFT_DEFAULT.includes(id)) : [];
+        const left = rawLeft.length && !rawLeft.includes('cloud')
+          ? ['cloud', ...rawLeft]
+          : mergeOrder(d?.order?.left, CARD_LEFT_DEFAULT);
+        setCardOrder({
+          left: left.filter((id) => id !== 'comfy'),
+          right: mergeOrder(d?.order?.right, CARD_RIGHT_DEFAULT),
+        });
+      })
       .catch(() => {});
   }, []);
   const moveUpCard = (which: 'left' | 'right', id: string) => {
@@ -439,7 +450,6 @@ export default function DashboardPage() {
                           <BenchmarkScoresCard activeServiceKey={effectiveKey} pollSeconds={pollSeconds} />
                         );
                         else if (id === 'livebench') node = <LiveBenchCard />;
-                        else if (id === 'cloud') node = <CloudCard />;
                         if (!node) return null;
                         const canUp = shown > 0;
                         shown += 1;

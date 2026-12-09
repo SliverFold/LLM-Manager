@@ -4,6 +4,12 @@ Notable changes to LLM-Manager. Newest first.
 
 ## [2026-12-08]
 
+### Changed — Cloud card moved to the left column
+- Sits at the top of the installer sequence (right under the service card),
+  same width/alignment as the service cards — it reads as a service, so it
+  belongs with them. Existing saved card orders get it inserted at the top
+  once; after that the ↑ handles decide where it lives.
+
 ### Added — Cloud card (chat with remote models)
 - New right-column **Cloud** card: register any OpenAI-compatible provider
   (base URL + API key + optional default model), each with a live `/v1/models`

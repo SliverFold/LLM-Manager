@@ -5,7 +5,8 @@ import { CardDescription } from '@/components/ui/card';
 import { CollapsibleCard } from '@/components/dashboard/collapsible-card';
 import { HoverNote } from '@/components/dashboard/hover-note';
 import { ModelMapCard } from '@/components/dashboard/model-map-card';
-import { MediaCurationCard } from '@/components/dashboard/media-curation-card';
+import { MediaCurationCard } from './media-curation-card';
+import { CloudCard } from './cloud-card';
 import { Orderable } from '@/components/dashboard/orderable';
 import { ComfyUIStats } from '@/components/dashboard/comfyui-stats';
 import { Button } from '@/components/ui/button';
@@ -4319,7 +4320,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   // Orderable left-column units: the page owns the saved order; the picker
   // card IS the unit (its expanded installer rides inside it via loadedCard)
   // so shuffling pickers keeps the expanded state attached to its card.
-  const LEFT_IDS = ['comfy', 'backend', 'frontend', 'system', 'media'];
+  const LEFT_IDS = ['comfy', 'cloud', 'backend', 'frontend', 'system', 'media'];
   const backendPickerCard = (
         <div className="rounded-xl border bg-card shadow-sm">
           <div className="flex min-h-[89px] items-center gap-3 pl-1 pr-4 py-3">
@@ -4458,6 +4459,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   );
   const leftCard = (id: string) =>
     id === 'comfy' ? <ComfyUIStats onViewLogs={onViewComfyuiLogs} pollSeconds={pollSeconds} />
+    : id === 'cloud' ? <CloudCard />
     : id === 'backend' ? backendPickerCard
     : id === 'frontend' ? frontendPickerCard
     : id === 'system' ? systemPickerCard
