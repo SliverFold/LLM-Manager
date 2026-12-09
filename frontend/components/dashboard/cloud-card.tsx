@@ -33,6 +33,8 @@ interface Probe {
   // provider-reported tiers keyed by the provider's raw model id (Google
   // only: 'free' | 'paid'); absent for providers we don't label
   model_tiers?: Record<string, string>;
+  // free-tier quotas keyed by raw model id, where the provider publishes them
+  model_limits?: Record<string, { rpm: number; rpd: number }>;
   latency_ms: number | null;
   error: string;
 }
@@ -237,8 +239,12 @@ export function CloudCard() {
     : (selEp?.model ? [selEp.model] : []);
   // tiers come keyed by the provider's raw id; match through plain()
   const tierByPlain: Record<string, string> = {};
+  const limitByPlain: Record<string, { rpm: number; rpd: number }> = {};
   for (const [rawId, tier] of Object.entries(selProbe?.model_tiers || {})) {
     if (tier) tierByPlain[plain(rawId)] = tier;
+  }
+  for (const [rawId, lim] of Object.entries(selProbe?.model_limits || {})) {
+    if (lim) limitByPlain[plain(rawId)] = lim;
   }
   const harness = selEp?.chat_harness || 'hermes';
   const harnessOptions = Array.from(new Set(
@@ -359,7 +365,7 @@ export function CloudCard() {
                 <option key={m} value={m}>
                   {m}{tierByPlain[m]
                     ? ` · ${tierByPlain[m] === 'free' ? t('cloud.tierFree') : t('cloud.tierPaid')}`
-                    : ''}
+                    : ''}{limitByPlain[m] ? ` · ${limitByPlain[m].rpm} RPM · ${limitByPlain[m].rpd} RPD` : ''}
                 </option>
               ))}
             </select>

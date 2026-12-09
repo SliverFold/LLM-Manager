@@ -4809,11 +4809,32 @@ _GOOGLE_NONCHAT = ('-tts', 'audio', '-image', 'image-', 'transcribe',
                    'nano-banana', 'computer-use', '-live', 'live-')
 _GOOGLE_OLD_GEN = ('gemini-1.', 'gemini-2.')  # pre-3.x: previous generation
 _GOOGLE_DATED = re.compile(r'-\d{2}-\d{4}$')  # -04-2026 style snapshot
+# Gemini 4 codenames are paid, except Hydrogen which shipped on the Free tier
+# (Oct 2026). Keep this list in sync with the limits table below.
+_GOOGLE_FREE_EXTRA = ('gemini-4-hydrogen',)
+# Free-tier quotas as (requests per minute, requests per day) — Google sets no
+# hourly cap, only per-minute and per-day. These are the published example
+# Free-tier quotas as of Dec 2026 (scriptbyai.com/gemini-api-free-tier-limits,
+# cross-checked against activepieces.com and Google's own docs which moved the
+# live per-project numbers behind AI Studio). Aliases inherit their current
+# target's quota; 3.5-flash/3.7-flash are deprecated shims onto 3.6/3.8.
+_GOOGLE_FREE_LIMITS = {
+    'models/gemini-3.1-flash-lite': (10, 500),
+    'models/gemini-3.1-flash-lite-preview': (10, 500),
+    'models/gemini-3.5-flash-lite': (10, 500),
+    'models/gemini-flash-lite-latest': (10, 500),
+    'models/gemini-3.5-flash': (5, 20),
+    'models/gemini-3.6-flash': (5, 20),
+    'models/gemini-3.7-flash': (5, 20),
+    'models/gemini-3.8-flash': (5, 20),
+    'models/gemini-flash-latest': (5, 20),
+    'models/gemini-4-hydrogen': (5, 20),
+}
 
 
 def _cloud_curate_models(base_url: str, ids: list):
     if _GOOGLE_BASE_MARK not in (base_url or ''):
-        return ids, {}
+        return ids, {}, {}
     kept = []
     for m in ids:
         low = m.lower()
@@ -4825,12 +4846,17 @@ def _cloud_curate_models(base_url: str, ids: list):
             continue
         kept.append(m)
     tiers = {}
+    limits = {}
     for m in kept:
         low = m.lower()
         free = ('flash-lite' in low or 'gemma' in low
-                or ('flash' in low and 'pro' not in low and 'omni' not in low))
+                or ('flash' in low and 'pro' not in low and 'omni' not in low)
+                or any(p in low for p in _GOOGLE_FREE_EXTRA))
         tiers[m] = 'free' if free else 'paid'
-    return kept, tiers
+        if free and m in _GOOGLE_FREE_LIMITS:
+            rpm, rpd = _GOOGLE_FREE_LIMITS[m]
+            limits[m] = {'rpm': rpm, 'rpd': rpd}
+    return kept, tiers, limits
 
 
 def _cloud_probe(eid, force=False):
@@ -4852,8 +4878,9 @@ def _cloud_probe(eid, force=False):
             data = json.loads(r.read().decode('utf-8', 'replace'))
         ids = sorted({m.get('id') for m in (data.get('data') or [])
                       if isinstance(m, dict) and m.get('id')})
-        ids, tiers = _cloud_curate_models(ep.get('base_url') or '', ids)
+        ids, tiers, limits = _cloud_curate_models(ep.get('base_url') or '', ids)
         out.update(ok=True, models=ids[:200], model_tiers=tiers,
+                   model_limits=limits,
                    latency_ms=int((time.monotonic() - t0) * 1000))
     except urllib.error.HTTPError as e:
         out['error'] = f'HTTP {e.code}'
