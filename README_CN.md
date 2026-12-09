@@ -73,8 +73,9 @@ cd LLM-Manager
 ./LLM-Manager-x86_64.AppImage        # 启动；然后打开 http://localhost:3000
 ```
 
-其他命令：`stop`、`status`、`logs`、`ports 9100 3100`（永久改用其他端口，
-例如与服务安装版并行运行），以及 `install-service` —— 最后这个会切换为
+其他命令：`stop`、`status`、`logs`、`gui`（在独立窗口中打开控制台，无需浏览
+器）、`ports 9100 3100`（永久改用其他端口，例如与服务安装版并行运行），以及
+`install-service` —— 最后这个会切换为
 开机自启的后台服务，和 `setup.sh` 相同。首次运行会解压到 `~/.local/share/llm-manager`
 （配置和日志都在那里；删除即可重置）。Ubuntu 24.04+ 需在前面加
 `APPIMAGE_EXTRACT_AND_RUN=1`（系统缺少 libfuse2）。

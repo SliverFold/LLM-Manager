@@ -115,6 +115,7 @@ cp -a "$CACHE/py" "$APPDIR/payload/runtime/py"
 echo "$(git -C "$REPO" rev-parse --short HEAD)-$(date -u +%Y%m%d%H%M)" > "$APPDIR/payload/app/BUILD_STAMP"
 
 cp "$REPO/scripts/appimage/AppRun" "$APPDIR/AppRun"; chmod +x "$APPDIR/AppRun"
+cp "$REPO/scripts/appimage/gui.py" "$APPDIR/payload/app/gui.py"
 cp "$REPO/scripts/appimage/llm-manager.desktop" "$APPDIR/llm-manager.desktop"
 cp "$REPO/assets/favicon.svg" "$APPDIR/llm-manager.svg"
 

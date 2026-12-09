@@ -2,6 +2,18 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+## [0.5.411] - 2026-12-09
+### Added — `gui` command: the dashboard in a native window
+- `./LLM-Manager-x86_64.AppImage gui` opens the existing dashboard in a real
+  OS window (pywebview + Qt WebEngine) — the actual UI, not a second
+  implementation, so every feature and language always matches.
+- The window engine downloads once on first use into the data home
+  (~130 MB); the base AppImage stays lean. If it can't install, the web UI
+  keeps working normally.
+- Closing the window stops the Manager **only if `gui` started it**; if it was
+  already running (service or `start`), closing the window just closes it.
+- Double-clicking the AppImage now opens this window.
+
 ## [0.5.410] - 2026-12-09
 ### Added — `ports` command for the AppImage
 - `./LLM-Manager-x86_64.AppImage ports <backend> <frontend>` saves a permanent

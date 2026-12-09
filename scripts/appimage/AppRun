@@ -11,7 +11,10 @@
 # 'stop' kills only the backend/frontend pids — model processes the Manager
 # started keep running (same KillMode=process semantics as the service units).
 #
-# Commands:  start | stop | restart | status | logs | ports | install-service | uninstall-service
+# Commands:  start | stop | restart | status | logs | ports | gui | install-service | uninstall-service
+# GUI:       'gui' opens the dashboard in a native window (engine auto-installs
+#            into the data home on first run, ~130 MB). Closing the window
+#            exits; the Manager is stopped only if 'gui' started it.
 # Ports:     PORT (backend, default 9000)  FPORT (frontend, default 3000)
 #            'ports <bp> <fp>' saves them permanently (ports.env in the data home);
 #            real env vars still win over saved values.
@@ -143,6 +146,43 @@ do_ports() {
   echo "Saved: API :$bp, dashboard :$fp ($HOME_DIR/ports.env). Restart to apply."
 }
 
+is_up() {
+  local p
+  for p in backend frontend; do
+    running_pids "$p" >/dev/null 2>&1 || return 1
+  done
+  return 0
+}
+
+do_gui() {
+  # The dashboard in a real OS window (pywebview + Qt WebEngine, installed
+  # on first use into the data home — the base image stays lean).
+  local started_by_gui=0
+  is_up || { do_start; started_by_gui=1; }
+  local guidir="$HOME_DIR/gui"
+  local marker="$guidir/.engine" want="pywebview6+pyqt6+qtpy"
+  if [ ! -f "$marker" ] || [ "$(cat "$marker" 2>/dev/null)" != "$want" ]; then
+    echo "First GUI run: installing the window engine (~130 MB download, one time) ..."
+    rm -rf "$guidir"; mkdir -p "$guidir"
+    "$PY" -m ensurepip >/dev/null 2>&1 || true
+    PYTHONNOUSERSITE=1 "$PY" -m pip install --quiet --only-binary=:all: \
+        --target "$guidir" pyqt6 pyqt6-webengine \
+      && PYTHONNOUSERSITE=1 "$PY" -m pip install --quiet --upgrade \
+        --target "$guidir" "pywebview>=6" qtpy \
+      || { rm -rf "$guidir"; echo "GUI engine install failed — the web UI at http://localhost:$FRONTEND_PORT still works." >&2; return 1; }
+    echo "$want" > "$marker"
+  fi
+  echo "Opening the dashboard window (closing it will exit) ..."
+  PYTHONNOUSERSITE=1 \
+  PYTHONPATH="$guidir${PYTHONPATH:+:$PYTHONPATH}" \
+  QTWEBENGINE_DISABLE_SANDBOX="${QTWEBENGINE_DISABLE_SANDBOX:-1}" \
+    "$PY" "$HOME_DIR/app/gui.py" --url "http://127.0.0.1:$FRONTEND_PORT" || true
+  if [ "$started_by_gui" = 1 ]; then
+    echo "Window closed — stopping LLM-Manager (it was started by this command)."
+    do_stop
+  fi
+}
+
 UNIT_DIR="$HOME/.config/systemd/user"
 
 do_install_service() {
@@ -213,7 +253,8 @@ case "${1:-start}" in
   status) do_status ;;
   logs) do_logs ;;
   ports) do_ports "${2:-}" "${3:-}" ;;
+  gui) do_gui ;;
   install-service) do_install_service ;;
   uninstall-service) do_uninstall_service ;;
-  *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac
