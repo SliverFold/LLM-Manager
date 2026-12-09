@@ -13,34 +13,55 @@ $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest is very slow with
 # zips (GitHub marks every bNNNN build as a prerelease, so that flag is ignored).
 $releases = Invoke-RestMethod 'https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=20' `
     -Headers @{ 'User-Agent' = 'llm-manager' }
-$rel = $releases | Where-Object {
+
+# NVIDIA detection is per-machine, not per-release — do it once.
+$nvidiaDriver = $null
+if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
+    $nvidiaDriver = [double]((nvidia-smi --query-gpu=driver_version --format=csv,noheader | Select-Object -First 1).Split('.')[0])
+    Write-Output "NVIDIA driver $nvidiaDriver"
+}
+
+# Pick the right x64 build from ONE release's assets: CUDA (driver-aware) on
+# NVIDIA, else Vulkan, else plain CPU. Returns $null if this release doesn't
+# have the build yet.
+function script:Pick-Build($assets) {
+    $asset = $null; $cudart = $null
+    if ($null -ne $nvidiaDriver) {
+        # CUDA 13 builds need driver 580+; older drivers get the CUDA 12 build.
+        $builds = $assets | Where-Object { $_.name -match '^llama-.*-bin-win-cuda-(\d+)\.(\d+)-x64\.zip$' } |
+            Sort-Object { [version]($_.name -replace '^.*-cuda-([\d.]+)-x64\.zip$', '$1') } -Descending
+        foreach ($b in $builds) {
+            $ver = $b.name -replace '^.*-cuda-([\d.]+)-x64\.zip$', '$1'
+            if ([int]$ver.Split('.')[0] -ge 13 -and $nvidiaDriver -lt 580) { continue }
+            $asset = $b
+            $cudart = $assets | Where-Object { $_.name -eq "cudart-llama-bin-win-cuda-$ver-x64.zip" } | Select-Object -First 1
+            break
+        }
+    }
+    if (-not $asset) { $asset = $assets | Where-Object { $_.name -match '^llama-.*-bin-win-vulkan-x64\.zip$' } | Select-Object -First 1 }
+    if (-not $asset) { $asset = $assets | Where-Object { $_.name -match '^llama-.*-bin-win-cpu-x64\.zip$' } | Select-Object -First 1 }
+    if (-not $asset) { return $null }
+    @{ asset = $asset; cudart = $cudart }
+}
+
+# llama.cpp creates the release object BEFORE its assets finish uploading
+# (minutes of staggered uploads), so the newest bNNNN release can list CUDA
+# zips but no Vulkan/CPU build yet. Walk candidates newest-first and take the
+# first one that actually carries the build we need.
+$chosen = $null
+foreach ($cand in ($releases | Where-Object {
     $_.tag_name -match '^b\d+$' -and -not $_.draft -and
     ($_.assets | Where-Object { $_.name -match '-bin-win-.*-x64\.zip$' })
-} | Select-Object -First 1
-if (-not $rel) { throw 'no llama.cpp build release with Windows binaries among the last 20 releases' }
+})) {
+    $chosen = Pick-Build @($cand.assets)
+    if ($chosen) { $rel = $cand; break }
+    Write-Output "release $($cand.tag_name) has no matching x64 build yet (assets still uploading); trying previous"
+}
+if (-not $chosen) { throw 'no recent llama.cpp release has a usable Windows x64 build (assets may still be uploading — retry shortly)' }
 Write-Output "latest build release: $($rel.tag_name)"
-
 $assets = @($rel.assets)
-$cudart = $null
-$asset = $null
-if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
-    $driver = [double]((nvidia-smi --query-gpu=driver_version --format=csv,noheader | Select-Object -First 1).Split('.')[0])
-    # CUDA 13 builds need driver 580+; older drivers get the CUDA 12 build.
-    $builds = $assets | Where-Object { $_.name -match '^llama-.*-bin-win-cuda-(\d+)\.(\d+)-x64\.zip$' } |
-        Sort-Object { [version]($_.name -replace '^.*-cuda-([\d.]+)-x64\.zip$', '$1') } -Descending
-    foreach ($b in $builds) {
-        $ver = $b.name -replace '^.*-cuda-([\d.]+)-x64\.zip$', '$1'
-        if ([int]$ver.Split('.')[0] -ge 13 -and $driver -lt 580) { continue }
-        $asset = $b
-        $cudart = $assets | Where-Object { $_.name -eq "cudart-llama-bin-win-cuda-$ver-x64.zip" } | Select-Object -First 1
-        break
-    }
-    Write-Output "NVIDIA driver $driver"
-}
-if (-not $asset) {
-    $asset = $assets | Where-Object { $_.name -match '^llama-.*-bin-win-vulkan-x64\.zip$' } | Select-Object -First 1
-}
-if (-not $asset) { throw "no Windows x64 build found in release $($rel.tag_name)" }
+$cudart = $chosen.cudart
+$asset = $chosen.asset
 Write-Output "build: $($asset.name)"
 if ($cudart) { Write-Output "CUDA runtime: $($cudart.name)" }
 if ($DryRun) { exit 0 }

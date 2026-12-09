@@ -4,6 +4,14 @@ Notable changes to LLM-Manager. Newest first.
 
 ## [2026-12-08]
 
+### Fixed — llama.cpp Windows installer dead-ended on half-published releases
+- upstream creates the bNNNN release object minutes before its assets finish
+  uploading; the script pinned to the newest release, so during that window a
+  non-NVIDIA machine found "no Windows x64 build" (CI caught it live: vulkan
+  zip uploaded 14s after the test ran). It now walks candidates newest-first,
+  takes the first release that carries the needed build, and plain CPU is an
+  extra fallback tier after Vulkan.
+
 ### Changed — Cloud card moved to the left column
 - Sits at the top of the installer sequence (right under the service card),
   same width/alignment as the service cards — it reads as a service, so it
