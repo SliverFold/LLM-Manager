@@ -3746,6 +3746,15 @@ MEDIA_BACKENDS = {
         'note': 'OpenAI-compatible all-rounder — LLMs, whisper, TTS and '
                 'diffusion from its model gallery. Web UI on :8081.',
     },
+    'litellm': {
+        'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'yes', 'cpu': 'yes'},
+        'name': 'LiteLLM Gateway', 'kind': 'llm',
+        'url': 'https://github.com/BerriAI/litellm',
+        'dir': '~/litellm', 'port': 4000, 'ui': True,
+        'note': 'One OpenAI-compatible URL in front of every Manager service '
+                'and cloud endpoint: local-first routing, cloud fallback, and '
+                '/v1/messages + /v1/responses translation. On :4000.',
+    },
     'acestep': {
         'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'partial', 'cpu': 'partial'},
         'name': 'ACE-Step', 'kind': 'audio',
@@ -4460,6 +4469,7 @@ def detect_media_backend(slug):
         'acestep': d / '.venv' / 'bin' / 'acestep',
         'diffrhythm': d / 'infer' / 'infer.py',
         'localai': d / 'local-ai',
+        'litellm': d / 'venv' / 'bin' / 'litellm',
         'musicgpt': d / 'musicgpt',
         'sglang': d / '.venv' / 'bin' / 'sglang',
         'tensorrt': d / '.venv' / 'bin' / 'trtllm-serve',
@@ -4484,6 +4494,15 @@ def detect_media_backend(slug):
     if tell and tell.exists():
         out['installed'] = True
         out['detail'] = str(tell)
+        if slug == 'litellm':
+            # version comes from the CLI itself (pip install, no git checkout)
+            try:
+                _, vtxt = _run([str(tell), '--version'], timeout=25)
+                import re as _re
+                m = _re.search(r'(\d+(?:\.\d+)+)', vtxt or '')
+                out['version'] = m.group(1) if m else None
+            except Exception:
+                pass
         if (d / '.git').exists():
             try:
                 _, vtxt = _run(['git', '-C', str(d), 'describe', '--tags', '--always'], timeout=10)
@@ -4757,6 +4776,7 @@ MEDIA_PROCESS_TELL = {
     'wangp': ('wgp.py',),
     'acestep': ('acestep',),
     'localai': ('local-ai',),
+    'litellm': ('litellm',),
     'musicgpt': ('musicgpt',),
     'fugue': ('fugue', 'Fugue'),
     'sglang': ('sglang serve', 'sglang.launch_server'),

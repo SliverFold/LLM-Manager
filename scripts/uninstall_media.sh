@@ -18,6 +18,7 @@ case "$SLUG" in
   wangp)    PATTERNS=("$DIR/wgp.py") ;;
   acestep)  PATTERNS=("$DIR/.venv/bin/acestep") ;;
   localai)  PATTERNS=("$DIR/local-ai") ;;
+  litellm)  PATTERNS=("$DIR/venv/bin/litellm" "$DIR/venv/bin/python.* litellm") ;;
   musicgpt) PATTERNS=("$DIR/musicgpt") ;;
   fugue)    PATTERNS=("$DIR/fugue") ;;
   diffrhythm) PATTERNS=() ;;

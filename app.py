@@ -3803,7 +3803,7 @@ def set_hermes_context():
 # (scripts/register_ov_mcp.sh). The harness URL is resolved by the same
 # /api/hermes/webapp-link endpoint the chat buttons already call, so the
 # frontend contract is unchanged.
-CHAT_HARNESS_KINDS = ('hermes', 'opencode', 'openclaw', 'openhands', 'localai')
+CHAT_HARNESS_KINDS = ('hermes', 'opencode', 'openclaw', 'openhands', 'localai', 'litellm')
 _harness_procs = {}          # service_key (or '__openhands__') -> Popen we started
 
 
@@ -4084,6 +4084,13 @@ def _seed_localai_ov_connectors(port):
 def _start_harness(kind, service_key, service):
     """Ensure the harness web UI answers and return its URL. Raises with a
     user-readable message when the harness is missing or won't come up."""
+    if kind == 'litellm':
+        # 'Harness' here means the gateway itself: ensure it is up with fresh
+        # routes and hand back its URL.
+        ok, msg = _litellm_ensure_running()
+        if not ok:
+            raise RuntimeError(msg)
+        return f'http://127.0.0.1:{installer.MEDIA_BACKENDS["litellm"]["port"]}/'
     binp = _harness_bin(kind)
     if not binp:
         raise RuntimeError(f'{kind} is not installed — install it from the Frontend Installers first.')
@@ -4374,39 +4381,58 @@ def get_hermes_webapp_link():
         # OpenClaw/OpenHands) instead of Hermes — the Chat button then opens
         # that harness's own web UI instead of a Hermes webapp tab.
         harness = (service.get('chat_harness') or 'hermes')
-        if harness != 'hermes':
+        if harness == 'litellm':
+            # Chat THROUGH the LiteLLM gateway: the local model first, cloud
+            # endpoints as fallback, plus the gateway's wire translations.
+            ok, msg = _litellm_ensure_running()
+            if not ok:
+                return jsonify({'success': False, 'message': msg}), 503
+            eport = int(service.get('default_params', {}).get('port')
+                        or service.get('port') or 0)
+            if eport and not _port_listening(eport) and not request.args.get('force'):
+                return jsonify({'success': False, 'message':
+                                f'Nothing is listening on port {eport} — start this service first '
+                                '(its gateway route only exists while it runs; the chat would '
+                                'silently fall back to Cloud).'}), 503
+            try:
+                profile = _point_hermes_profile_at_gateway(service_key, service)
+            except Exception as e:
+                return jsonify({'success': False,
+                                'message': f'Could not bind the chat profile to the gateway: {e}'}), 500
+        elif harness != 'hermes':
             try:
                 url = _start_harness(harness, service_key, service)
             except Exception as e:
                 return jsonify({'success': False, 'message': str(e)}), 500
             return jsonify({'success': True, 'url': url, 'harness': harness})
-        try:
-            if service_key.startswith('strata_'):
-                profile = _ensure_strata_hermes_profile(service_key, service)
-            else:
-                profile = _ensure_hermes_profile(service_key, service)
-        except Exception as e:
-            return jsonify({'success': False, 'message': f'Could not prepare the chat profile: {e}'}), 500
-        # A Hermes tab pointed at a server with nothing behind it reproduces
-        # exactly the Dec 7 symptom: the card looks fine, the tab opens, and the
-        # reply never arrives (no error, just silence). Pre-flight the engine so
-        # the UI can say why instead: the engine port must be listening AND must
-        # report at least one loaded model. ?force=1 opens the tab anyway
-        # (history browsing), and an unknown model count (auth-only engines such
-        # as the Strata desktop app) is never treated as a failure.
-        if not request.args.get('force'):
-            eport = int(service.get('default_params', {}).get('port')
-                        or service.get('port') or 0)
-            if eport and not _port_listening(eport):
-                return jsonify({'success': False, 'chat_profile': profile,
-                                'message': f'Nothing is listening on port {eport} — start this '
-                                           f'service before opening a chat (force=1 to open anyway).'}), 503
-            served = _engine_model_count(eport, service.get('api_key', '')) if eport else None
-            if served == 0:
-                return jsonify({'success': False, 'chat_profile': profile,
-                                'message': f'The engine on port {eport} is up but has NO model '
-                                           f'loaded, so a chat here can never answer. Open the card '
-                                           f'log and reload the model (force=1 to open anyway).'}), 503
+        else:
+            try:
+                if service_key.startswith('strata_'):
+                    profile = _ensure_strata_hermes_profile(service_key, service)
+                else:
+                    profile = _ensure_hermes_profile(service_key, service)
+            except Exception as e:
+                return jsonify({'success': False, 'message': f'Could not prepare the chat profile: {e}'}), 500
+            # A Hermes tab pointed at a server with nothing behind it reproduces
+            # exactly the Dec 7 symptom: the card looks fine, the tab opens, and the
+            # reply never arrives (no error, just silence). Pre-flight the engine so
+            # the UI can say why instead: the engine port must be listening AND must
+            # report at least one loaded model. ?force=1 opens the tab anyway
+            # (history browsing), and an unknown model count (auth-only engines such
+            # as the Strata desktop app) is never treated as a failure.
+            if not request.args.get('force'):
+                eport = int(service.get('default_params', {}).get('port')
+                            or service.get('port') or 0)
+                if eport and not _port_listening(eport):
+                    return jsonify({'success': False, 'chat_profile': profile,
+                                    'message': f'Nothing is listening on port {eport} — start this '
+                                               f'service before opening a chat (force=1 to open anyway).'}), 503
+                served = _engine_model_count(eport, service.get('api_key', '')) if eport else None
+                if served == 0:
+                    return jsonify({'success': False, 'chat_profile': profile,
+                                    'message': f'The engine on port {eport} is up but has NO model '
+                                               f'loaded, so a chat here can never answer. Open the card '
+                                               f'log and reload the model (force=1 to open anyway).'}), 503
     try:
         env = os.environ.copy()
         env['PATH'] = env.get('PATH', '') + os.pathsep + os.path.expanduser('~/.hermes/hermes-agent/.hermes/bin')
@@ -5022,6 +5048,188 @@ def _cloud_norm_base(url):
     if not u.endswith('/v1'):
         u += '/v1'
     return u
+
+
+# ---------------------------------------------------------------------------
+# LiteLLM gateway (media backend 'litellm', :4000). The Manager generates its
+# routing table from its own state: every RUNNING service becomes a model
+# 'svc-<key>' (probed live at /v1/models for the exact served id) and every
+# saved Cloud endpoint becomes 'cloud-<eid>', wired as the fallback chain for
+# each local route — chat stays on the GPU and only pays cloud APIs when the
+# local model fails. Regenerated before every start and via
+# POST /api/litellm/router. The file embeds cloud keys, so it is written 0600,
+# and a generated master key (~/litellm/manager.key) keeps the proxy from
+# being an open relay for every API key it fronts.
+# ---------------------------------------------------------------------------
+
+_LITELLM_MODEL_PREFIX = {'anthropic': 'anthropic'}
+
+
+def _litellm_master_key(d):
+    kf = d / 'manager.key'
+    try:
+        if kf.exists():
+            k = (kf.read_text() or '').strip()
+            if k:
+                return k
+    except OSError:
+        pass
+    import secrets
+    k = 'sk-mgr-' + secrets.token_hex(16)
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        kf.write_text(k)
+        kf.chmod(0o600)
+    except OSError:
+        pass  # unwritable dir surfaces later as a failed start
+    return k
+
+
+def _litellm_served_models(port, api_key=''):
+    """Model ids a running OpenAI-compatible engine advertises ([] if none)."""
+    try:
+        headers = {'Authorization': f'Bearer {api_key}'} if api_key else {}
+        req = urllib.request.Request(f'http://127.0.0.1:{port}/v1/models', headers=headers)
+        with urllib.request.urlopen(req, timeout=2.5) as r:
+            data = json.loads(r.read())
+        return [m.get('id') for m in (data or {}).get('data', []) if m.get('id')]
+    except Exception:
+        return []
+
+
+def _litellm_router_config():
+    """(local_entries, cloud_entries) — the gateway's model_list from live
+    Manager state. Two cards serving the same model get distinct svc- names
+    (per-card routing beats implicit load-balancing surprises)."""
+    local, cloud = [], []
+    for key, s in SERVICES.items():
+        try:
+            port = int((s.get('default_params') or {}).get('port') or s.get('port') or 0)
+        except (TypeError, ValueError):
+            port = 0
+        if not port or not installer._port_listening(port, ttl=0):
+            continue
+        api_key = s.get('api_key') or ''
+        ids = _litellm_served_models(port, api_key)
+        mid = ids[0] if ids else (s.get('model') or key)
+        local.append({'model_name': f'svc-{key}',
+                      'litellm_params': {'model': f'openai/{mid}',
+                                         'api_base': f'http://127.0.0.1:{port}/v1',
+                                         'api_key': api_key or 'EMPTY'}})
+    for eid, ep in _cloud_load().items():
+        model = (ep.get('model') or '').strip()
+        if not model:
+            continue
+        base = _cloud_norm_base(ep.get('base_url') or '')
+        prefix = _LITELLM_MODEL_PREFIX.get(_cloud_provider_for(base), 'openai')
+        if prefix == 'anthropic' and base.endswith('/v1'):
+            base = base[:-len('/v1')]  # the Anthropic SDK wants the bare host
+        cloud.append({'model_name': f'cloud-{eid}',
+                      'litellm_params': {'model': f'{prefix}/{model}',
+                                         'api_base': base,
+                                         'api_key': ep.get('api_key') or 'EMPTY'}})
+    return local, cloud
+
+
+def _litellm_write_router(d):
+    """Generate <dir>/config.yaml from live state. Returns (summary, error)."""
+    import yaml
+    local, cloud = _litellm_router_config()
+    if not local and not cloud:
+        return None, ('Nothing to route: no service is running and no cloud endpoint '
+                      'is saved. Start a service (or add one in the Cloud card), '
+                      'then start the gateway.')
+    cfg = {'model_list': local + cloud,
+           'litellm_settings': {'drop_params': True},
+           'general_settings': {'master_key': _litellm_master_key(d)}}
+    if local and cloud:
+        cloud_names = [c['model_name'] for c in cloud]
+        cfg['router_settings'] = {'num_retries': 1,
+                                  'fallbacks': [{e['model_name']: cloud_names}
+                                                for e in local]}
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        out = d / 'config.yaml'
+        out.write_text(yaml.safe_dump(cfg, sort_keys=False))
+        out.chmod(0o600)
+    except OSError as e:
+        return None, f'Could not write {d / "config.yaml"}: {e}'
+    return {'local': [e['model_name'] for e in local],
+            'cloud': [c['model_name'] for c in cloud],
+            'fallbacks': bool(local and cloud),
+            'path': str(out)}, None
+
+
+def _litellm_ensure_running():
+    """Regenerate routes and make sure the proxy is listening on its port.
+    Returns (ok, message). Used by the chat-harness flow and the regenerate
+    endpoint — the media Start button keeps its own (GPU-picking) path."""
+    spec = installer.MEDIA_BACKENDS['litellm']
+    port = spec['port']
+    d = Path(os.path.expanduser(spec['dir']))
+    if not installer.detect_media_backend('litellm')['installed']:
+        return False, 'LiteLLM is not installed — install it from the Backend Installers first.'
+    summary, err = _litellm_write_router(d)
+    if err:
+        return False, err
+    if installer._port_listening(port, ttl=0):
+        return True, (f"{len(summary['local'])} local + {len(summary['cloud'])} cloud routes")
+    built = _media_backend_cmd('litellm', d, port)
+    if not built or not built[0]:
+        return False, 'LiteLLM launch command not found.'
+    cmd, cwd, extra_env = built
+    env = dict(os.environ)
+    for var in ('PYTHONPATH', 'VIRTUAL_ENV', 'PYTHONUNBUFFERED'):
+        env.pop(var, None)
+    env.update(extra_env)
+    log_dir = Path.home() / 'logs'
+    log_dir.mkdir(exist_ok=True)
+    try:
+        with open(log_dir / 'litellm.log', 'ab') as lf:
+            proc = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT,
+                                    env=env, cwd=cwd, start_new_session=True)
+    except Exception as e:
+        return False, f'Failed to launch LiteLLM: {e}'
+    installer.LAUNCHED_MEDIA_PIDS['litellm'] = proc.pid
+    installer.MEDIA_RUN_SINCE['litellm'] = time.time()
+    for _ in range(40):
+        if installer._port_listening(port, ttl=0):
+            return True, 'started'
+        if proc.poll() is not None:
+            break
+        time.sleep(0.5)
+    return False, f'LiteLLM proxy did not come up on :{port} — check ~/logs/litellm.log'
+
+
+def _point_hermes_profile_at_gateway(service_key, service):
+    """Bind a Hermes chat profile to the LiteLLM GATEWAY instead of the engine:
+    base_url :4000/v1, model 'svc-<key>', the gateway's master key. That is
+    what gives the chat local-first-with-cloud-fallback routing (and the
+    /v1/messages + /v1/responses translation for other clients). Always a
+    dedicated gw_<service> profile — the user's default/main profile is never
+    silently re-pointed through the gateway."""
+    profile = f'gw_{service_key}'[:60]
+    pdir = Path.home() / '.hermes' / 'profiles' / profile
+    env = _hermes_env()
+    if not (pdir / 'config.yaml').exists():
+        r = subprocess.run(['hermes', 'profile', 'create', profile, '--no-alias'],
+                           capture_output=True, text=True, timeout=60, env=env)
+        if r.returncode != 0:
+            raise RuntimeError(f'hermes profile create failed: {(r.stdout + r.stderr).strip()[:300]}')
+    spec = installer.MEDIA_BACKENDS['litellm']
+    key = _litellm_master_key(Path(os.path.expanduser(spec['dir'])))
+    settings = [
+        ('model.default', f'svc-{service_key}'),
+        ('model.provider', 'custom'),
+        ('model.base_url', f"http://127.0.0.1:{spec['port']}/v1"),
+        ('model.api_key', '${HERMES_MODEL_API_KEY}'),
+        ('model.context_length', '0'),
+    ]
+    for k, v in settings:
+        subprocess.run(['hermes', '-p', profile, 'config', 'set', k, v],
+                       capture_output=True, text=True, timeout=30, env=env)
+    _write_profile_env(pdir, 'HERMES_MODEL_API_KEY', key)
+    return profile
 
 
 def _cloud_public(eid, ep):
@@ -10617,6 +10825,41 @@ def media_stop():
                     'message': None if r.returncode == 0 else (r.stderr or 'stop failed')[:300]})
 
 
+@app.route('/api/litellm/router', methods=['POST'])
+def litellm_router_regenerate():
+    """Rebuild ~/litellm/config.yaml from live Manager state (running services
+    + saved cloud endpoints) and bounce the proxy so it picks the routes up.
+    Body (optional): {restart: bool, default true}. This is what a service
+    start/stop implicitly needs — call it after changing the cast."""
+    spec = installer.MEDIA_BACKENDS['litellm']
+    if not installer.detect_media_backend('litellm')['installed']:
+        return jsonify({'success': False,
+                        'message': 'LiteLLM is not installed — use its Backend Installers card first'}), 400
+    summary, err = _litellm_write_router(Path(os.path.expanduser(spec['dir'])))
+    if err:
+        return jsonify({'success': False, 'message': err}), 400
+    body = request.get_json(silent=True) or {}
+    restart = body.get('restart', True)
+    pids = _find_media_backend_pids('litellm')
+    if restart and pids:
+        for pid in pids:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        deadline = time.time() + 6
+        while time.time() < deadline and installer._port_listening(spec['port'], ttl=0):
+            time.sleep(0.3)
+        ok, msg = _litellm_ensure_running()  # relaunch with the fresh config
+        if not ok:
+            return jsonify({'success': False, 'summary': summary, 'message': msg}), 500
+        return jsonify({'success': True, 'summary': summary, 'restarted': True})
+    running = installer._port_listening(spec['port'], ttl=0)
+    return jsonify({'success': True, 'summary': summary, 'restarted': False,
+                    'note': ('gateway is running — routes apply on its next start'
+                             if running else 'gateway is not running')})
+
+
 @app.route('/api/media/logs')
 def media_logs():
     engine, slug = request.args.get('engine'), request.args.get('slug')
@@ -10715,6 +10958,13 @@ def _media_backend_cmd(slug, d, port, model=None):
     if slug == 'localai':
         return ([str(d / 'local-ai'), '--address', f'127.0.0.1:{port}'],
                 str(d), {'LOCALAI_MODULES': 'all'})
+    if slug == 'litellm':
+        # config.yaml (routes) is regenerated right before every start —
+        # see _litellm_write_router. HOST keeps the proxy loopback-only: the
+        # default 0.0.0.0 bind would expose the master key + every cloud key.
+        return ([str(d / 'venv/bin/litellm'), '--config', str(d / 'config.yaml'),
+                 '--host', '127.0.0.1', '--port', str(port)],
+                str(d), {'HOST': '127.0.0.1', 'PORT': str(port)})
     if slug == 'musicgpt':
         # MusicGPT's inference engine only has a CUDA backend — --gpu is
         # NVIDIA-only; AMD/Intel runs stay on CPU (ORT-cuda would fail).
@@ -10859,6 +11109,12 @@ def media_backend_start():
     if slug == 'diffrhythm':
         return jsonify({'success': False,
                         'message': 'DiffRhythm has no server — run its inference scripts'}), 400
+    if slug == 'litellm':
+        # Routes come from live Manager state (running services + saved cloud
+        # endpoints) — regenerate on every start so the table is never stale.
+        summary, err = _litellm_write_router(Path(det['dir']))
+        if err:
+            return jsonify({'success': False, 'message': err}), 400
     gpu = body.get('gpu')
     if not isinstance(gpu, int) or isinstance(gpu, bool) or gpu < 0:
         gpu = 0
@@ -10978,6 +11234,7 @@ def _installer_detect_snapshot(venv, comfy_dir, tools_venv, vcc_profile, ov_prof
         'opencode': installer.detect_opencode(),
         'openclaw': installer.detect_openclaw(),
         'localai': installer.detect_media_backend('localai'),
+        'litellm': installer.detect_media_backend('litellm'),
         'openhands': installer.detect_openhands(),
         'paiton_docker': installer.detect_paiton_docker(),
         'strata': installer.detect_strata(),
