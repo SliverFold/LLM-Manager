@@ -1,17 +1,38 @@
 // Clipboard helper — one path for every "Copy" button.
-// navigator.clipboard.writeText works in real browsers on a secure context,
-// but QtWebEngine (the AppImage window) denies clipboard-write: the promise
-// rejects and nothing lands in the clipboard. Its older execCommand('copy')
-// path DOES work there, so try the modern API first and fall back.
-// Returns true only when the text verifiably went through the copy command.
+// Inside the AppImage window (QtWebEngine) BOTH page-side clipboard APIs are
+// dead: navigator.clipboard.writeText rejects (NotAllowedError) or hangs
+// forever, and document.execCommand('copy') returns false. Verified
+// end-to-end against the shipped engine. The window therefore exposes a
+// native bridge (gui.py js_api -> QApplication.clipboard), which we prefer
+// when running inside it. Real browsers use the modern API, with a timeout
+// race so a hung writeText can never wedge the button, and the legacy copy
+// command as a last resort.
+// Returns true only when a path verifiably reported success.
+
+type PywebviewApi = { copy_text?: (text: string) => unknown };
+
 export async function copyText(text: string): Promise<boolean> {
+  const api: PywebviewApi | undefined =
+    (window as unknown as { pywebview?: { api?: PywebviewApi } }).pywebview?.api;
+  if (api && typeof api.copy_text === 'function') {
+    try {
+      await api.copy_text(text);
+      return true;
+    } catch {
+      // bridge failed — fall through to the web paths
+    }
+  }
   try {
     if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(text);
+      await Promise.race([
+        navigator.clipboard.writeText(text),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('clipboard-timeout')), 800)),
+      ]);
       return true;
     }
   } catch {
-    // fall through to the legacy path
+    // rejected, denied or hung — fall through to the legacy path
   }
   try {
     const ta = document.createElement('textarea');

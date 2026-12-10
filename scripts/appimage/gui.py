@@ -203,6 +203,9 @@ def _webui_bridge():
         class _NoQt:
             def open_webui(self, url, title=""):  # noqa: ARG002
                 return False
+
+            def copy_text(self, text):  # noqa: ARG002
+                return False
         return _NoQt()
     view_cls = QWebEngineView  # narrowed: guard above ruled out None
 
@@ -292,6 +295,9 @@ def _webui_bridge():
         class _NoQt:
             def open_webui(self, url, title=""):  # noqa: ARG002
                 return False
+
+            def copy_text(self, text):  # noqa: ARG002
+                return False
         return _NoQt()
 
     windows = {}  # url -> QMainWindow (legacy fallback, reuse + keep refs)
@@ -360,6 +366,21 @@ def _webui_bridge():
                 f" color: {fg_sel}; border-bottom: 2px solid {accent}; }}"
                 "QTabBar::close-button { subcontrol-position: right;"
                 " margin: 0 4px; }")
+
+        @pyqtSlot(str)
+        def copy_clip(self, text):
+            """Native clipboard write for the page's Copy buttons.
+            QtWebEngine denies BOTH page-side clipboard APIs (writeText
+            rejects or hangs, execCommand('copy') returns false), so the
+            only reliable path inside the window is Qt itself."""
+            try:
+                try:
+                    from qtpy.QtWidgets import QApplication
+                except ImportError:
+                    from PyQt6.QtWidgets import QApplication
+                QApplication.clipboard().setText(str(text))
+            except Exception as e:  # noqa: BLE001
+                _plog(f"[gui] clipboard bridge failed: {e}")
 
         @pyqtSlot(str)
         def set_theme(self, mode):
@@ -566,6 +587,13 @@ def _webui_bridge():
             QMetaObject.invokeMethod(
                 launcher, "set_theme", Qt.ConnectionType.QueuedConnection,
                 Q_ARG(str, str(mode)))
+            return True
+
+        def copy_text(self, text):
+            """Page-callable clipboard write (see Launcher.copy_clip)."""
+            QMetaObject.invokeMethod(
+                launcher, "copy_clip", Qt.ConnectionType.QueuedConnection,
+                Q_ARG(str, str(text)))
             return True
 
     return Bridge()

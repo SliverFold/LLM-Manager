@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.440] - 2026-12-10
+
+- **Fixed (take 2): Copy buttons in the AppImage window.** Live testing on the shipped engine showed QtWebEngine denies BOTH page-side clipboard APIs — `navigator.clipboard.writeText` rejects (NotAllowedError) or hangs forever, and `execCommand('copy')` returns false. The window now exposes a native clipboard bridge (`gui.py` js_api `copy_text` → `QApplication.clipboard()` on the main thread) and `copyText()` prefers it inside the window. The web path keeps a timeout race so a hung `writeText` can never wedge a button.
+
 # [0.5.439] - 2026-12-10
 
 - **Fixed: Copy buttons in the AppImage window** — QtWebEngine denies `navigator.clipboard.writeText`, so the installer-log Copy and the CPU-power command copy silently did nothing (the CPU one even showed "Copied"). A shared `copyText()` helper now falls back to the legacy copy command, which QtWebEngine allows; the "Copied" feedback only appears when the text actually landed.
