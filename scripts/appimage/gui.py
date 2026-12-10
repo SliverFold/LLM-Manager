@@ -116,39 +116,67 @@ def _style_qt_chrome():
         pass
     # QtWebEngine paints its <select> popups with the application PALETTE,
     # ignoring stylesheets (Qt >= 6.7 draws them itself, not as QMenu) — so
-    # set a dark palette app-wide, plus a QSS for real QMenus (context menus).
+    # set a theme palette app-wide, plus a QSS for real QMenus (context menus).
+    _apply_chrome_theme(app, dark=True)
+    _plog("[gui] native popups styled")
+
+
+def _apply_chrome_theme(app, dark):
+    """Palette + QMenu/QToolTip QSS for the Qt chrome (popups, menus).
+    Launcher.set_theme re-runs this when the frontend pushes its theme."""
     try:
         try:
             from qtpy.QtGui import QColor, QPalette
         except ImportError:
             from PyQt6.QtGui import QColor, QPalette
+        if dark:
+            roles = {
+                "Window": "#26262e", "WindowText": "#e6e6ee",
+                "Base": "#1e1e26", "AlternateBase": "#2c2c36",
+                "Text": "#e6e6ee", "Button": "#2c2c36",
+                "ButtonText": "#e6e6ee", "Highlight": "#4b4b6a",
+                "HighlightedText": "#f0f0f6", "ToolTipBase": "#26262e",
+                "ToolTipText": "#e6e6ee", "PlaceholderText": "#8a8a96",
+            }
+            menu = ("QMenu { background-color:#26262e; color:#e6e6ee;"
+                    " border:1px solid #43434e; padding:6px; }"
+                    "QMenu::item { padding:7px 26px; font-size:14px;"
+                    " border-radius:6px; }"
+                    "QMenu::item:selected { background-color:#3d3d4c; }"
+                    "QMenu::item:disabled { color:#8a8a96; }"
+                    "QMenu::separator { height:1px; background:#43434e;"
+                    " margin:5px 8px; }"
+                    "QMenu::indicator { width:14px; height:14px; }"
+                    "QToolTip { background-color:#26262e; color:#e6e6ee;"
+                    " border:1px solid #43434e; padding:4px 8px; }")
+        else:
+            roles = {
+                "Window": "#f4f5f7", "WindowText": "#1b1e24",
+                "Base": "#ffffff", "AlternateBase": "#eceef2",
+                "Text": "#1b1e24", "Button": "#eceef2",
+                "ButtonText": "#1b1e24", "Highlight": "#2f6fed",
+                "HighlightedText": "#ffffff", "ToolTipBase": "#ffffff",
+                "ToolTipText": "#1b1e24", "PlaceholderText": "#6b7280",
+            }
+            menu = ("QMenu { background-color:#ffffff; color:#1b1e24;"
+                    " border:1px solid #d5d9e0; padding:6px; }"
+                    "QMenu::item { padding:7px 26px; font-size:14px;"
+                    " border-radius:6px; }"
+                    "QMenu::item:selected { background-color:#e9edf3; }"
+                    "QMenu::item:disabled { color:#9aa0ab; }"
+                    "QMenu::separator { height:1px; background:#d5d9e0;"
+                    " margin:5px 8px; }"
+                    "QMenu::indicator { width:14px; height:14px; }"
+                    "QToolTip { background-color:#ffffff; color:#1b1e24;"
+                    " border:1px solid #d5d9e0; padding:4px 8px; }")
         pal = app.palette()
-        dark = {
-            "Window": "#26262e", "WindowText": "#e6e6ee",
-            "Base": "#1e1e26", "AlternateBase": "#2c2c36",
-            "Text": "#e6e6ee", "Button": "#2c2c36",
-            "ButtonText": "#e6e6ee", "Highlight": "#4b4b6a",
-            "HighlightedText": "#f0f0f6", "ToolTipBase": "#26262e",
-            "ToolTipText": "#e6e6ee", "PlaceholderText": "#8a8a96",
-        }
-        for role, colour in dark.items():
+        for role, colour in roles.items():
             pal.setColor(getattr(QPalette.ColorRole, role), QColor(colour))
         app.setPalette(pal)
+        app.setStyleSheet(menu)
     except Exception as e:  # noqa: BLE001
-        print(f"[gui] could not set dark palette: {e}", file=sys.stderr,
+        print(f"[gui] could not set chrome theme: {e}", file=sys.stderr,
               flush=True)
-    app.setStyleSheet(
-        "QMenu { background-color:#26262e; color:#e6e6ee;"
-        " border:1px solid #43434e; padding:6px; }"
-        "QMenu::item { padding:7px 26px; font-size:14px; border-radius:6px; }"
-        "QMenu::item:selected { background-color:#3d3d4c; }"
-        "QMenu::item:disabled { color:#8a8a96; }"
-        "QMenu::separator { height:1px; background:#43434e; margin:5px 8px; }"
-        "QMenu::indicator { width:14px; height:14px; }"
-        "QToolTip { background-color:#26262e; color:#e6e6ee;"
-        " border:1px solid #43434e; padding:4px 8px; }"
-    )
-    _plog("[gui] native popups styled")
 
 
 def _webui_bridge():
@@ -243,9 +271,83 @@ def _webui_bridge():
             super().__init__()
             self.tabs = None       # QTabWidget once installed over the dashboard
             self.home = None       # the dashboard's own WebView (never closable)
+            self.host = None       # the QMainWindow hosting the tab widget
             self.webtabs = {}      # netloc -> QWebEngineView (one tab per host)
+            # Qt chrome cannot see the page's CSS, so the frontend pushes its
+            # theme through the bridge (Bridge.set_theme); meanwhile the dark
+            # canvas default matches _page_bg's pre-paint colour.
+            self.theme = "dark"
 
         # -- tab bar -------------------------------------------------------
+        def _style_tabs(self):
+            """Theme-aware tab bar: pill tabs floating on the dashboard's
+            own canvas colour, no hard boxes — the bar disappears into the
+            page and only the selected pill carries an accent underline.
+            Colours mirror the frontend's globals.css (oklch tokens
+            flattened to sRGB). Qt palette + menus follow via
+            _apply_chrome_theme so popups match too."""
+            if self.tabs is None:
+                return
+            dark = self.theme == "dark"
+            if dark:
+                canvas, hover, sel = "#101219", "#1d1f28", "#2f3140"
+                fg, fg_sel, accent = "#8f94a3", "#eef1f6", "#4f79f6"
+            else:
+                canvas, hover, sel = "#fafaf8", "#e8eaef", "#ffffff"
+                fg, fg_sel, accent = "#616673", "#16181d", "#2f6fed"
+            # QTabWidget/QMainWindow are subclassed QWidgets: QSS background
+            # on them is a no-op without WA_StyledBackground, and palette
+            # propagation across pywebview's threads is unreliable — paint
+            # the canvas explicitly at widget level.
+            try:
+                try:
+                    from qtpy.QtGui import QColor
+                    from qtpy.QtWidgets import QPalette
+                except ImportError:
+                    from PyQt6.QtGui import QColor
+                    from PyQt6.QtWidgets import QPalette
+                for w in (self.tabs, self.host):
+                    if w is None:
+                        continue
+                    pal = w.palette()
+                    pal.setColor(QPalette.ColorRole.Window, QColor(canvas))
+                    w.setPalette(pal)
+                    w.setAutoFillBackground(True)
+            except Exception:  # noqa: BLE001
+                pass
+            self.tabs.setStyleSheet(
+                f"QTabWidget {{ background: {canvas}; }}"
+                f"QTabWidget::pane {{ border: none; }}"
+                f"QTabBar {{ background: {canvas}; }}"
+                f"QTabBar::tab {{ background: transparent; color: {fg};"
+                f" padding: 9px 26px; margin: 5px 3px 4px 0;"
+                " min-width: 96px; border: none;"
+                " border-bottom: 2px solid transparent;"
+                " border-top-left-radius: 10px; border-top-right-radius: 10px;"
+                " font-weight: 500; }"
+                f"QTabBar::tab:hover {{ background: {hover}; }}"
+                f"QTabBar::tab:selected {{ background: {sel};"
+                f" color: {fg_sel}; border-bottom: 2px solid {accent}; }}"
+                "QTabBar::close-button { subcontrol-position: right;"
+                " margin: 0 4px; }")
+
+        @pyqtSlot(str)
+        def set_theme(self, mode):
+            mode = str(mode)
+            self.theme = mode if mode in ("dark", "light") else "dark"
+            self._style_tabs()
+            try:  # popups/menus/palette follow too
+                try:
+                    from qtpy.QtWidgets import QApplication
+                except ImportError:
+                    from PyQt6.QtWidgets import QApplication
+                app = QApplication.instance()
+                if app is not None:
+                    _apply_chrome_theme(app, dark=self.theme == "dark")
+            except Exception:  # noqa: BLE001
+                pass
+            _plog(f"[gui] tab bar themed: {self.theme}")
+
         def watch_for_window(self):
             """Poll for pywebview's Qt BrowserView, then tabify the window."""
             try:
@@ -270,16 +372,14 @@ def _webui_bridge():
                 tabs.setTabBarAutoHide(True)   # bar appears once a 2nd tab opens
                 tabs.addTab(home, "Manager")
                 tabs.tabBar().setTabButton(0, QTabBar.RightSide, None)  # permanent
-                tabs.tabBar().setStyleSheet(
-                    "QTabBar::tab { padding: 7px 20px; min-width: 90px;"
-                    " background: #23232b; color: #b9b9c6;"
-                    " border: 1px solid #34343e; border-bottom: none;"
-                    " border-top-left-radius: 8px; border-top-right-radius: 8px;"
-                    " margin-right: 3px; }"
-                    "QTabBar::tab:selected { background: #2e2e38; color: #f0f0f6; }"
-                    "QTabBar::close-button { subcontrol-position: right; }")
+                try:
+                    tabs.tabBar().setDrawBase(False)  # no Fusion baseline
+                except Exception:  # noqa: BLE001
+                    pass
+                self.host = host_window
                 self.home = home
                 self.tabs = tabs
+                self._style_tabs()
                 tabs.tabCloseRequested.connect(self._close)
                 host_window.setCentralWidget(tabs)
                 _plog("[gui] tab bar installed over the dashboard")
@@ -312,9 +412,19 @@ def _webui_bridge():
                 if view is not None:
                     self.tabs.setCurrentWidget(view)  # live session, no reload
                     return
+                # URL theme tag (older frontends / set_theme not yet called)
+                if "theme%3Ddark" in url or "theme=dark" in url:
+                    self.set_theme("dark")
+                elif "theme%3Dlight" in url or "theme=light" in url:
+                    self.set_theme("light")
                 view = view_cls()
-                try:  # dark canvas while the page paints (avoids white flash)
-                    view.setBackgroundColor(_PAGE_BG)
+                try:  # page canvas while it paints (avoids a wrong-theme flash)
+                    from qtpy.QtGui import QColor
+                except Exception:  # noqa: BLE001
+                    from PyQt6.QtGui import QColor
+                try:
+                    view.setBackgroundColor(QColor(
+                        "#f9f9f9" if self.theme == "light" else "#0f1115"))
                 except Exception:  # noqa: BLE001
                     pass
                 if "theme%3Ddark" in url or "theme=dark" in url:
@@ -398,6 +508,15 @@ def _webui_bridge():
             QMetaObject.invokeMethod(
                 launcher, "open", Qt.ConnectionType.QueuedConnection,
                 Q_ARG(str, str(url)), Q_ARG(str, str(title or "")))
+            return True
+
+        def set_theme(self, mode):
+            """Frontend pushes its light/dark so the Qt tab bar restyles."""
+            if str(mode) not in ("dark", "light"):
+                return False
+            QMetaObject.invokeMethod(
+                launcher, "set_theme", Qt.ConnectionType.QueuedConnection,
+                Q_ARG(str, str(mode)))
             return True
 
     return Bridge()

@@ -2,6 +2,23 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.433] - 2026-12-10
+
+# Changed
+- **AppImage tab bar blends with the page.** The Qt tab strip used to be a
+  boxed, lighter-grey band that clashed with the dashboard. It now paints
+  the dashboard's own canvas colour (widget-level palette + QSS, since
+  QSS alone is a no-op on subclassed QWidgets) and the tabs are pills:
+  transparent when unselected, a soft raised fill plus a dashboard-blue
+  accent underline when selected, subtle hover, and no Fusion baseline
+  under the bar. Both light and dark variants mirror globals.css tokens.
+- **Qt chrome follows the dashboard theme live.** New `set_theme(dark|
+  light)` pywebview-bridge call: the frontend pushes its theme on boot and
+  whenever you toggle it (also re-sent on `pywebviewready` to survive
+  bridge-timing races). The app palette, context menus, tooltips and
+  QtWebEngine native popups restyle with it — previously they were pinned
+  dark regardless.
+
 # [0.5.432] - 2026-12-09
 
 # Fixed

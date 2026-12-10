@@ -33,6 +33,25 @@ function applyManagerMode(mode: ManagerMode) {
   const dark = mode === 'dark' ||
     (mode === 'system' && !window.matchMedia('(prefers-color-scheme: light)').matches);
   document.documentElement.classList.toggle('dark', dark);
+  // The AppImage window's native tab bar is Qt chrome, not CSS — tell the
+  // shell so it restyles to match (no-op in a plain browser).
+  try {
+    (window as any).pywebview?.api?.set_theme?.(dark ? 'dark' : 'light');
+  } catch { /* ignore */ }
+}
+
+// pywebview injects its api asynchronously — notify now if the bridge is
+// already there, and again on 'pywebviewready' if it arrives later, so the
+// shell learns the theme regardless of which booted first.
+if (typeof window !== 'undefined') {
+  const notifyShell = () => {
+    const dark = document.documentElement.classList.contains('dark');
+    try {
+      (window as any).pywebview?.api?.set_theme?.(dark ? 'dark' : 'light');
+    } catch { /* ignore */ }
+  };
+  if ((window as any).pywebview?.api) notifyShell();
+  else window.addEventListener('pywebviewready', notifyShell);
 }
 
 function applyPalette(palette: string) {
