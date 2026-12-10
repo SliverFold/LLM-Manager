@@ -10,6 +10,7 @@ import type { ServiceMetrics } from '@/lib/types';
 import { useLang } from '@/lib/i18n';
 import { CURRENCIES, currencySymbol, parseDecimal } from '@/lib/currency';
 import { useCurrency } from '@/lib/use-currency';
+import { copyText } from '@/lib/clipboard';
 import { pollMs } from '@/hooks/use-dashboard-data';
 
 interface DataPoint {
@@ -617,11 +618,12 @@ export function ThroughputChart({ serviceKey, isRunning, collapsedMinH = 0, poll
               <code className="font-mono text-foreground break-all">sudo {power.cpu_setup_cmd}</code>
               <button
                 onClick={() => {
-                  try {
-                    navigator.clipboard.writeText(`sudo ${power.cpu_setup_cmd}`);
-                    setCpuCmdCopied(true);
-                    setTimeout(() => setCpuCmdCopied(false), 2000);
-                  } catch { /* clipboard blocked */ }
+                  void copyText(`sudo ${power.cpu_setup_cmd}`).then(ok => {
+                    if (ok) {
+                      setCpuCmdCopied(true);
+                      setTimeout(() => setCpuCmdCopied(false), 2000);
+                    }
+                  });
                 }}
                 className="text-muted-foreground hover:text-foreground whitespace-nowrap"
               >

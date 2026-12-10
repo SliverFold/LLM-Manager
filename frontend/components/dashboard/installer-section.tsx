@@ -18,6 +18,7 @@ import { getApiUrl } from '@/lib/api-config';
 import { openWebUI, isInApp } from '@/lib/open-webui';
 import { pollMs } from '@/hooks/use-dashboard-data';
 import { useLang } from '@/lib/i18n';
+import { copyText } from '@/lib/clipboard';
 import { Cpu, Bot, Download, RefreshCw, ExternalLink, CheckCircle2, AlertCircle, Trash2, XCircle, Image as ImageIcon, Sparkles, Brain, ChevronDown, Search, Zap, Gauge, Terminal, Boxes, FileText, Copy, Palette, Link2 } from 'lucide-react';
 
 export type VendorState = {
@@ -509,7 +510,7 @@ function InstallerLogsButton({ kind, label, t }: {
   }, [log]);
 
   const copy = async () => {
-    try { await navigator.clipboard.writeText(log); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* clipboard blocked */ }
+    if (await copyText(log)) { setCopied(true); setTimeout(() => setCopied(false), 1500); }
   };
 
   const hasRunning = !!entries?.some((e) => e.running);

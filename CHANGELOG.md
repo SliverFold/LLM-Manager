@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.439] - 2026-12-10
+
+- **Fixed: Copy buttons in the AppImage window** — QtWebEngine denies `navigator.clipboard.writeText`, so the installer-log Copy and the CPU-power command copy silently did nothing (the CPU one even showed "Copied"). A shared `copyText()` helper now falls back to the legacy copy command, which QtWebEngine allows; the "Copied" feedback only appears when the text actually landed.
+
 # [0.5.438] - 2026-12-10
 - **Alerts history now clears.** The alerts dialog got a **Clear** button
   (POST `/api/alerts` with `clear_history: true`), and alerts older than
