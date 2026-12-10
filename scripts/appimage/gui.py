@@ -284,6 +284,50 @@ def _webui_bridge():
         except Exception as e:  # noqa: BLE001
             _plog(f"[gui] theme follow failed: {e}")
 
+    def _grant_clipboard(view):
+        """QtWebEngine denies navigator.clipboard.writeText with
+        NotAllowedError (or hangs the promise forever) because the page's
+        clipboard-sanitized-write permission request is never answered.
+        Qt >= 6.8 exposes the request (QWebEnginePermission): auto-grant
+        clipboard for every page — main view and webtabs alike. Older
+        bindings lack the signal; the frontend's bridge fallback
+        (pywebview.api.copy_text) covers those."""
+        try:
+            try:
+                from qtpy.QtWebEngineCore import QWebEnginePermission
+            except Exception:  # noqa: BLE001
+                from PyQt6.QtWebEngineCore import QWebEnginePermission
+            page = view.page()
+            signal = getattr(page, "permissionRequested", None)
+            if signal is None:
+                return
+
+            def _on_perm(perm):
+                try:
+                    _plog(f"[gui] permission request type={perm.permissionType()!r}")
+                    if (perm.permissionType() ==
+                            QWebEnginePermission.PermissionType.ClipboardReadWrite):
+                        perm.grant()
+                        _plog("[gui] clipboard permission granted")
+                except Exception as e:  # noqa: BLE001
+                    _plog(f"[gui] perm handler failed: {e}")
+
+            signal.connect(_on_perm)
+            _plog("[gui] clipboard auto-grant wired")
+            # pywebview's legacy featurePermissionRequested handler passes an
+            # int into setFeaturePermission on Qt6 bindings — the slot raises
+            # a TypeError and PyQt aborts the process. Detach it; the modern
+            # permissionRequested handler above covers clipboard, everything
+            # else stays at Qt's default (denied).
+            legacy = getattr(page, "featurePermissionRequested", None)
+            if legacy is not None:
+                try:
+                    legacy.disconnect()
+                except (TypeError, RuntimeError):
+                    pass
+        except Exception as e:  # noqa: BLE001
+            _plog(f"[gui] clipboard auto-grant unavailable: {e}")
+
     try:
         try:
             from qtpy.QtCore import Q_ARG, QMetaObject, QObject, Qt, QTimer, QUrl, pyqtSlot
@@ -429,6 +473,7 @@ def _webui_bridge():
                     pass
                 self.host = host_window
                 self.home = home
+                _grant_clipboard(home)
                 self.tabs = tabs
                 self._style_tabs()
                 tabs.tabCloseRequested.connect(self._close)
@@ -495,6 +540,7 @@ def _webui_bridge():
                     pass
                 if "theme%3Ddark" in url or "theme=dark" in url:
                     _follow_dark(view)
+                _grant_clipboard(view)
                 self.tabs.addTab(view, title or host)
                 self.tabs.setCurrentWidget(view)
                 view.load(QUrl(url))
@@ -523,6 +569,7 @@ def _webui_bridge():
                 pass
             if "theme%3Ddark" in url or "theme=dark" in url:
                 _follow_dark(view)
+            _grant_clipboard(view)
             w.setCentralWidget(view)
             w.setWindowTitle(title or url)
             w.resize(1200, 800)

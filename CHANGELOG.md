@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.441] - 2026-12-10
+
+- **Fixed (root cause): Copy anywhere in the AppImage window — including web tabs.** QtWebEngine gates `navigator.clipboard.writeText` behind the *clipboard-sanitized-write* permission, which it never answers: a page-side write was denied (NotAllowedError) or hung. The window now auto-grants that permission via Qt 6.8+ `QWebEnginePermission` (`permissionRequested`) on **every** view — dashboard and web tabs alike — so any embedded page's native Copy buttons work with no page-side code. Note Blink rejects `writeText` without a user activation, so no-gesture calls still reject by design. Also detached pywebview's legacy `featurePermissionRequested` handler, which crashed the window (TypeError → PyQt abort) the moment any permission request fired.
+
 # [0.5.440] - 2026-12-10
 
 - **Fixed (take 2): Copy buttons in the AppImage window.** Live testing on the shipped engine showed QtWebEngine denies BOTH page-side clipboard APIs — `navigator.clipboard.writeText` rejects (NotAllowedError) or hangs forever, and `execCommand('copy')` returns false. The window now exposes a native clipboard bridge (`gui.py` js_api `copy_text` → `QApplication.clipboard()` on the main thread) and `copyText()` prefers it inside the window. The web path keeps a timeout race so a hung `writeText` can never wedge a button.
