@@ -144,7 +144,18 @@ cp "$REPO/assets/favicon.svg" "$APPDIR/llm-manager.svg"
 say "packing AppImage"
 mkdir -p "$DIST"
 rm -f "$OUT"
-APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$ARCH" "$CACHE/appimagetool" "$APPDIR" "$OUT"
+# appimagetool downloads the type2 runtime from GitHub every run; that endpoint
+# intermittently 504s and kills the pack step. Cache it next to the other
+# toolchain downloads and pass it explicitly when present.
+RUNTIME_FLAG=()
+if [ -f "$CACHE/runtime-$ARCH" ] && head -c 4 "$CACHE/runtime-$ARCH" | grep -q ELF; then
+  RUNTIME_FLAG=(--runtime-file "$CACHE/runtime-$ARCH")
+else
+  curl -fL -o "$CACHE/runtime-$ARCH" \
+    "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-$ARCH"
+  RUNTIME_FLAG=(--runtime-file "$CACHE/runtime-$ARCH")
+fi
+APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$ARCH" "$CACHE/appimagetool" "${RUNTIME_FLAG[@]}" "$APPDIR" "$OUT"
 rm -rf "$APPDIR"
 
 say "done"
