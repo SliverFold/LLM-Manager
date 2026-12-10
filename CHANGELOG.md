@@ -2,6 +2,21 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.429] - 2026-12-09
+- **AppImage: in-window tabs instead of pop-out windows.** Every open-UI
+  button (Chat → Web UI, ComfyUI, service UIs) now opens a real Qt tab at
+  the top of the AppImage window instead of a separate window: tab 0 is
+  the permanent, non-closable Manager dashboard; web tabs are closable,
+  one per host, and switching keeps their sessions alive (hidden QtWebEngine
+  views stay loaded). This replaces the extra-window fallback from 0.5.428
+  inside the AppImage; in a plain browser the buttons still open new tabs.
+  The Hermes webapp cannot be embedded as an in-page iframe (it serves
+  frame-ancestors 'none'), so the tabs are native Qt views, not iframes.
+  Falls back to the old extra-window behavior if the tab bar cannot be
+  installed. Fixed on the way: the QApplication created for native-popup
+  styling was garbage-collected, killing its thread event dispatcher (and
+  with it any QTimer from the page bridge) — it is now kept referenced.
+
 # [0.5.428] - 2026-12-09
 - **Chat tab → Hermes Web UI button.** A "Web UI" button next to the model
   picker mints a sign-in link for the Hermes Web UI bound to the selected

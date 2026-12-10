@@ -7,6 +7,7 @@ UI shows up here for free. Closes when the user closes the window; AppRun then
 stops the Manager if this command started it.
 """
 import argparse
+import os
 import sys
 
 if "--first-run" in sys.argv:
@@ -79,6 +80,9 @@ def _style_qt_chrome():
     except ImportError:  # non-Qt backend (GTK/WebView2) — no Qt chrome to style
         return
     app = QApplication.instance() or QApplication(sys.argv[:1])
+    global _qapp_keep
+    _qapp_keep = app  # GC-ing this QApplication kills the thread's event
+    # dispatcher; QTimers from the webui bridge would then target a dead one
     try:
         app.setStyle("Fusion")
     except Exception:  # noqa: BLE001  unknown style name — keep default
@@ -123,15 +127,19 @@ def _style_qt_chrome():
 def _webui_bridge():
     """js_api object exposed to the page as window.pywebview.api.
 
-    open_webui(url, title): show another local web UI (ComfyUI, Hermes
-    webapp, any service UI) as an EXTRA WINDOW OF THIS APP instead of
-    deferring to an external browser. js_api calls arrive on pywebview's
-    HTTP thread; Qt widgets must be created on the MAIN thread (same trap
-    as the popup-styling no-op) — so the bridge only queues a
-    queued-connection invoke onto a QObject that lives on the main thread.
-    Only loopback (or the dashboard's own host) may be opened: the bridge
-    is page-callable, and the dashboard should never be baited into
-    rendering some remote site inside the app.
+    open_webui(url, title): open another local web UI (ComfyUI, Hermes
+    webapp, any service UI) as a TAB OF THIS WINDOW — a real Qt tab bar at
+    the top, the dashboard staying tab 0. The Hermes webapp sends
+    ``frame-ancestors 'none'`` so an in-page iframe is refused; Qt tabs are
+    full views, not frames, and they also keep their session alive while
+    hidden. If the tab bar cannot be installed (non-Qt backend, unexpected
+    pywebview internals) it degrades to the old separate extra windows.
+    js_api calls arrive on pywebview's HTTP thread; Qt widgets must be
+    created on the MAIN thread (same trap as the popup-styling no-op) — so
+    the bridge only queues a queued-connection invoke onto a QObject that
+    lives on the main thread. Only loopback (or the dashboard's own host)
+    may be opened: the bridge is page-callable, and the dashboard should
+    never be baited into rendering some remote site inside the app.
     """
     from urllib.parse import urlsplit
     dash_host = urlsplit(a.url).hostname or ""
@@ -143,20 +151,78 @@ def _webui_bridge():
     view_cls = QWebEngineView  # narrowed: guard above ruled out None
     try:
         try:
-            from qtpy.QtCore import Q_ARG, QMetaObject, QObject, Qt, QUrl, pyqtSlot
-            from qtpy.QtWidgets import QMainWindow
+            from qtpy.QtCore import Q_ARG, QMetaObject, QObject, Qt, QTimer, QUrl, pyqtSlot
+            from qtpy.QtWidgets import QMainWindow, QTabBar, QTabWidget
         except ImportError:
-            from PyQt6.QtCore import Q_ARG, QMetaObject, QObject, Qt, QUrl, pyqtSlot
-            from PyQt6.QtWidgets import QMainWindow
+            from PyQt6.QtCore import Q_ARG, QMetaObject, QObject, Qt, QTimer, QUrl, pyqtSlot
+            from PyQt6.QtWidgets import QMainWindow, QTabBar, QTabWidget
     except Exception:
         class _NoQt:
             def open_webui(self, url, title=""):  # noqa: ARG002
                 return False
         return _NoQt()
 
-    windows = {}  # url -> QMainWindow (reuse + keep refs)
+    windows = {}  # url -> QMainWindow (legacy fallback, reuse + keep refs)
 
     class Launcher(QObject):
+        def __init__(self):
+            super().__init__()
+            self.tabs = None       # QTabWidget once installed over the dashboard
+            self.home = None       # the dashboard's own WebView (never closable)
+            self.webtabs = {}      # netloc -> QWebEngineView (one tab per host)
+
+        # -- tab bar -------------------------------------------------------
+        def watch_for_window(self):
+            """Poll for pywebview's Qt BrowserView, then tabify the window."""
+            try:
+                from webview.platforms.qt import BrowserView
+                insts = list(BrowserView.instances.values())
+            except Exception:
+                insts = []
+            if insts:
+                self._tabify(insts[0])
+            else:
+                QTimer.singleShot(150, self.watch_for_window)
+
+        def _tabify(self, host_window):
+            try:
+                home = host_window.takeCentralWidget()
+                if home is None:
+                    return
+                tabs = QTabWidget(host_window)
+                tabs.setDocumentMode(True)
+                tabs.setTabsClosable(True)
+                tabs.setMovable(True)
+                tabs.setTabBarAutoHide(True)   # bar appears once a 2nd tab opens
+                tabs.addTab(home, "Manager")
+                tabs.tabBar().setTabButton(0, QTabBar.RightSide, None)  # permanent
+                tabs.tabBar().setStyleSheet(
+                    "QTabBar::tab { padding: 7px 20px; min-width: 90px;"
+                    " background: #23232b; color: #b9b9c6;"
+                    " border: 1px solid #34343e; border-bottom: none;"
+                    " border-top-left-radius: 8px; border-top-right-radius: 8px;"
+                    " margin-right: 3px; }"
+                    "QTabBar::tab:selected { background: #2e2e38; color: #f0f0f6; }"
+                    "QTabBar::close-button { subcontrol-position: right; }")
+                self.home = home
+                self.tabs = tabs
+                tabs.tabCloseRequested.connect(self._close)
+                host_window.setCentralWidget(tabs)
+                print("[gui] tab bar installed over the dashboard", flush=True)
+            except Exception as e:  # noqa: BLE001
+                print(f"[gui] tabify failed, using extra windows: {e}", flush=True)
+
+        def _close(self, i):
+            w = self.tabs.widget(i)
+            if w is self.home:
+                return  # the Manager tab is permanent
+            for k, v in list(self.webtabs.items()):
+                if v is w:
+                    del self.webtabs[k]
+            self.tabs.removeTab(i)
+            w.deleteLater()
+
+        # -- opening -------------------------------------------------------
         @pyqtSlot(str, str)
         def open(self, url, title):
             o = urlsplit(url)
@@ -166,6 +232,20 @@ def _webui_bridge():
             ):
                 print(f"[gui] refused non-local webui url: {url}", file=sys.stderr, flush=True)
                 return
+            if self.tabs is not None:
+                key = o.netloc
+                view = self.webtabs.get(key)
+                if view is not None:
+                    self.tabs.setCurrentWidget(view)  # live session, no reload
+                    return
+                view = view_cls()
+                self.tabs.addTab(view, title or host)
+                self.tabs.setCurrentWidget(view)
+                view.load(QUrl(url))
+                self.webtabs[key] = view
+                print(f"[gui] webui tab opened: {url}", flush=True)
+                return
+            # fallback: the old extra-window behaviour
             w = windows.get(url)
             if w is not None:
                 try:
@@ -176,7 +256,7 @@ def _webui_bridge():
                 else:
                     return
             w = QMainWindow()
-            view = QWebEngineView(w)
+            view = view_cls(w)
             w.setCentralWidget(view)
             w.setWindowTitle(title or url)
             w.resize(1200, 800)
@@ -187,6 +267,24 @@ def _webui_bridge():
             print(f"[gui] webui window opened: {url}", flush=True)
 
     launcher = Launcher()  # created on the main thread -> queued slots run there
+    QTimer.singleShot(100, launcher.watch_for_window)
+
+    # Self-test hook (CI/offscreen): open a tab after startup and snapshot
+    # the window. Never set in normal use.
+    test_url = os.environ.get("LM_GUI_TEST_OPEN")
+    if test_url:
+        QTimer.singleShot(2500, lambda: launcher.open(test_url, "Test tab"))
+        shot = os.environ.get("LM_GUI_TEST_SHOT")
+        if shot:
+            def _snap():
+                try:
+                    from webview.platforms.qt import BrowserView
+                    inst = list(BrowserView.instances.values())[0]
+                    inst.grab().save(shot)
+                    print(f"[gui] test screenshot -> {shot}", flush=True)
+                except Exception as e:  # noqa: BLE001
+                    print(f"[gui] test screenshot failed: {e}", file=sys.stderr, flush=True)
+            QTimer.singleShot(7000, _snap)
 
     class Bridge:
         def open_webui(self, url, title=""):

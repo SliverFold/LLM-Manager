@@ -1,7 +1,8 @@
 // "Open UI" routing. In a browser these buttons open a new tab as always.
 // Inside the AppImage's native window (pywebview), the GUI exposes a js_api
-// bridge (window.pywebview.api.open_webui) that shows the URL as an extra
-// window of the app itself — no external browser involved. pywebview injects
+// bridge (window.pywebview.api.open_webui) that opens the URL as a TAB at
+// the top of the app window (Qt views, not iframes — Hermes webapp sends
+// frame-ancestors 'none'). pywebview injects
 // the api asynchronously; anything clicked before 'pywebviewready' just gets
 // the browser fallback, which pywebview also turns into a window.
 type PyBridge = {
