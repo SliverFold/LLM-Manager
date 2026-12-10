@@ -49,6 +49,17 @@ except ImportError:
     print("GUI engine missing (expected $HOME_DIR/gui on PYTHONPATH).", file=sys.stderr)
     sys.exit(1)
 
+# QtWebEngineWidgets MUST be imported before any QCoreApplication exists
+# (Qt hard requirement — importing it later raises ImportError). _style_qt_chrome()
+# creates the QApplication, so this import runs first, at module level.
+try:
+    try:
+        from qtpy.QtWebEngineWidgets import QWebEngineView  # noqa: F401
+    except Exception:
+        from PyQt6.QtWebEngineWidgets import QWebEngineView  # noqa: F401
+except Exception:
+    QWebEngineView = None  # non-Qt backend (GTK/WebView2) or missing wheel
+
 
 def _style_qt_chrome():
     """QtWebEngine renders <select> popups and right-click menus as Qt
@@ -109,10 +120,91 @@ def _style_qt_chrome():
     print("[gui] native popups styled", flush=True)
 
 
+def _webui_bridge():
+    """js_api object exposed to the page as window.pywebview.api.
+
+    open_webui(url, title): show another local web UI (ComfyUI, Hermes
+    webapp, any service UI) as an EXTRA WINDOW OF THIS APP instead of
+    deferring to an external browser. js_api calls arrive on pywebview's
+    HTTP thread; Qt widgets must be created on the MAIN thread (same trap
+    as the popup-styling no-op) — so the bridge only queues a
+    queued-connection invoke onto a QObject that lives on the main thread.
+    Only loopback (or the dashboard's own host) may be opened: the bridge
+    is page-callable, and the dashboard should never be baited into
+    rendering some remote site inside the app.
+    """
+    from urllib.parse import urlsplit
+    dash_host = urlsplit(a.url).hostname or ""
+    if QWebEngineView is None:  # page falls back to window.open
+        class _NoQt:
+            def open_webui(self, url, title=""):  # noqa: ARG002
+                return False
+        return _NoQt()
+    view_cls = QWebEngineView  # narrowed: guard above ruled out None
+    try:
+        try:
+            from qtpy.QtCore import Q_ARG, QMetaObject, QObject, Qt, QUrl, pyqtSlot
+            from qtpy.QtWidgets import QMainWindow
+        except ImportError:
+            from PyQt6.QtCore import Q_ARG, QMetaObject, QObject, Qt, QUrl, pyqtSlot
+            from PyQt6.QtWidgets import QMainWindow
+    except Exception:
+        class _NoQt:
+            def open_webui(self, url, title=""):  # noqa: ARG002
+                return False
+        return _NoQt()
+
+    windows = {}  # url -> QMainWindow (reuse + keep refs)
+
+    class Launcher(QObject):
+        @pyqtSlot(str, str)
+        def open(self, url, title):
+            o = urlsplit(url)
+            host = o.hostname or ""
+            if o.scheme not in ("http", "https") or not (
+                host in ("localhost", "127.0.0.1", "::1") or host == dash_host
+            ):
+                print(f"[gui] refused non-local webui url: {url}", file=sys.stderr, flush=True)
+                return
+            w = windows.get(url)
+            if w is not None:
+                try:
+                    w.raise_()
+                    w.activateWindow()
+                except RuntimeError:  # closed between destroy and GC
+                    windows.pop(url, None)
+                else:
+                    return
+            w = QMainWindow()
+            view = QWebEngineView(w)
+            w.setCentralWidget(view)
+            w.setWindowTitle(title or url)
+            w.resize(1200, 800)
+            w.destroyed.connect(lambda: windows.pop(url, None))
+            windows[url] = w
+            view.load(QUrl(url))
+            w.show()
+            print(f"[gui] webui window opened: {url}", flush=True)
+
+    launcher = Launcher()  # created on the main thread -> queued slots run there
+
+    class Bridge:
+        def open_webui(self, url, title=""):
+            if not str(url).startswith(("http://", "https://")):
+                return False
+            QMetaObject.invokeMethod(
+                launcher, "open", Qt.ConnectionType.QueuedConnection,
+                Q_ARG(str, str(url)), Q_ARG(str, str(title or "")))
+            return True
+
+    return Bridge()
+
+
 try:
     _style_qt_chrome()
     win = webview.create_window(
-        a.title, a.url, width=a.width, height=a.height, resizable=True
+        a.title, a.url, width=a.width, height=a.height, resizable=True,
+        js_api=_webui_bridge(),
     )
     webview.start()  # blocks until the window is closed
 except Exception as e:  # noqa: BLE001

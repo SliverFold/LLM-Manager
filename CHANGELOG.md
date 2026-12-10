@@ -2,6 +2,25 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.420] - 2026-12-09
+
+## Added
+- **In-app web UI windows (AppImage GUI).** Every "open UI" action — ComfyUI,
+  Radiance, Paiton backends, running service rows in the sidebar, Hermes chat
+  webapps and the Hermes Web UI button — now opens the page as an EXTRA
+  WINDOW OF THE APP instead of deferring to an external browser. The GUI
+  exposes a js_api bridge (`open_webui`); the frontend helper routes through
+  it when present and behaves exactly as before in a real browser. Only
+  loopback (or the dashboard's own host) may be opened; remote and
+  `javascript:` targets are refused.
+  - Qt ordering trap found during testing: `QtWebEngineWidgets` must be
+    imported BEFORE any QCoreApplication exists — gui.py now imports it at
+    module level (the styling path creates the QApplication first, which
+    made a late import raise and silently downgrade the bridge).
+  - js_api calls arrive on pywebview's HTTP thread; window creation is
+    marshalled to the Qt main thread with a queued-connection invoke
+    (same worker-thread trap as the v0.5.417 popup fix).
+
 # [0.5.419] - 2026-12-09
 ### Fixed — AppImage GUI locked out of its own API ("Browser origin is not the Manager dashboard")
 - The security gate hardcoded the dashboard port as 3000, but the AppImage

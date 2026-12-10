@@ -3,7 +3,7 @@
  "release": "20261106",
  "license": "CC BY 4.0",
  "source": "https://livebench.ai/#/",
- "fetched": 1796766205,
+ "fetched": 1796855544,
  "models": [
   {
    "model": "gemini-4-neon",
@@ -241,6 +241,20 @@
     "data_analysis": 79.5,
     "research": 78.6,
     "design": 79.8
+   }
+  },
+  {
+   "model": "muse-ember-1.1",
+   "overall": 69.9,
+   "cost": 0.036,
+   "cats": {
+    "long_agentic": 40.1,
+    "reasoning": 90.6,
+    "coding": 78.2,
+    "browser": 63.7,
+    "data_analysis": 80.0,
+    "research": 90.9,
+    "design": 70.8
    }
   },
   {

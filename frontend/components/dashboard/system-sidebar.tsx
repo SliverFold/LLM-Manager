@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import type { SystemInfo, GPUInfo } from '@/lib/types';
 import { getApiUrl } from '@/lib/api-config';
+import { openWebUI, isInApp } from '@/lib/open-webui';
 import { SystemStats } from './system-stats';
 import { GPUSidebar } from './gpu-sidebar';
 import { Separator } from '@/components/ui/separator';
@@ -155,8 +156,15 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
   // (big -> default, lmstudio -> llama.cpp-on-9070, strata_* -> a per-service
   // profile bound to that service's model/port/key — created on first use).
   const openModelChat = async (key: string) => {
-    const win = window.open('about:blank', '_blank');
+    // In the AppImage window there is no popup blocker to outrun: skip the
+    // placeholder tab and let the GUI bridge open an in-app window instead.
+    const inApp = isInApp();
+    const win = inApp ? null : window.open('about:blank', '_blank');
     const fail = (msg: string) => {
+      if (inApp) {
+        toast.error(t('sidebar.chatOpenFailed', { msg }));
+        return;
+      }
       if (win) {
         win.document.title = 'Chat failed';
         // Build DOM nodes with textContent — never innerHTML with a
@@ -179,7 +187,8 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
       const res = await fetch(getApiUrl(url));
       const data = await res.json();
       if (data.success && data.url) {
-        if (win) win.location.href = data.url;
+        if (inApp) openWebUI(data.url, 'Chat');
+        else if (win) win.location.href = data.url;
         else window.open(data.url, '_blank');
       } else {
         fail(data.message || 'unknown error');
@@ -408,7 +417,7 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
                  row carries a Media tag. Running rows open the UI port. */
               <button
                 key={r.key}
-                onClick={() => { if (r.running && r.url) window.open(r.url, '_blank', 'noopener'); }}
+                onClick={() => { if (r.running && r.url) openWebUI(r.url, r.label || 'UI'); }}
                 className={`w-full flex items-center justify-between gap-2 rounded-lg border px-2 py-1.5 text-xs font-medium transition-colors ${
                   r.running
                     ? (r.llm

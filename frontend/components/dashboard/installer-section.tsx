@@ -15,6 +15,7 @@ import { CustomSelect } from '@/components/ui/custom-select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { toast } from 'sonner';
 import { getApiUrl } from '@/lib/api-config';
+import { openWebUI, isInApp } from '@/lib/open-webui';
 import { pollMs } from '@/hooks/use-dashboard-data';
 import { useLang } from '@/lib/i18n';
 import { Cpu, Bot, Download, RefreshCw, ExternalLink, CheckCircle2, AlertCircle, Trash2, XCircle, Image as ImageIcon, Sparkles, Brain, ChevronDown, Search, Zap, Gauge, Terminal, Boxes, FileText, Copy, Palette, Link2 } from 'lucide-react';
@@ -2080,8 +2081,13 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   // Open the Hermes Web UI in a new tab via a one-use launch ticket (minted by
   // the gateway) — a plain :9120 tab has no session and shows the sign-in wall.
   const openWebUi = async () => {
-    const win = window.open('about:blank', '_blank');
+    const inApp = isInApp();
+    const win = inApp ? null : window.open('about:blank', '_blank');
     const fail = (msg: string) => {
+      if (inApp) {
+        toast.error('Could not open Web UI: ' + msg);
+        return;
+      }
       if (win) {
         win.document.title = 'Web UI failed';
         // Build DOM nodes with textContent — never innerHTML with a
@@ -2103,7 +2109,8 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
       const res = await fetch(getApiUrl('/api/hermes/webapp-link'));
       const data: { success: boolean; url?: string; message?: string } = await res.json();
       if (data.success && data.url) {
-        if (win) win.location.href = data.url;
+        if (inApp) openWebUI(data.url, 'Hermes Web UI');
+        else if (win) win.location.href = data.url;
         else window.open(data.url, '_blank');
       } else {
         fail(data.message || 'unknown error');

@@ -10,6 +10,7 @@ import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
 import { toast } from 'sonner';
 import type { GPUInfo } from '@/lib/types';
+import { openWebUI } from '@/lib/open-webui';
 import { VendorChips, type VendorState } from '@/components/dashboard/installer-section';
 import { CustomSelect } from '@/components/ui/custom-select';
 import { pollMs } from '@/hooks/use-dashboard-data';
@@ -559,19 +560,19 @@ export function ComfyUIStats({ onViewLogs, pollSeconds }: { onViewLogs: (engine:
       // github.com (burned: KoboldCpp opened the repo, LocalAI localai.io).
       // Keep the homepage only for backends that cannot serve a UI.
       if (b.ui && b.port && b.installed) {
-        window.open(`http://127.0.0.1:${b.port}/`, '_blank', 'noopener');
+        openWebUI(`http://127.0.0.1:${b.port}/`, b.name || 'UI');
       } else if (b.url) {
         window.open(b.url, '_blank', 'noopener');
       }
       return;
     }
     if (engine === 'comfyui') {
-      window.open(`http://127.0.0.1:${status?.port || 8188}`, '_blank', 'noopener');
+      openWebUI(`http://127.0.0.1:${status?.port || 8188}`, 'ComfyUI');
     } else if (engine === 'radiance') {
-      window.open(media?.radiance.url || 'http://127.0.0.1:8004/', '_blank', 'noopener');
+      openWebUI(media?.radiance.url || 'http://127.0.0.1:8004/', 'Radiance');
     } else {
       const m = media?.paiton.find((p) => p.slug === paitonSlug);
-      if (m) window.open(`http://127.0.0.1:${m.port}/`, '_blank', 'noopener');
+      if (m) openWebUI(`http://127.0.0.1:${m.port}/`, m.name || 'UI');
     }
   };
 

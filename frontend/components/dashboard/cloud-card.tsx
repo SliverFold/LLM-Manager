@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Bot, Cloud, Plus, Plug, RefreshCw, Trash2 } from 'lucide-react';
 import { useLang } from '@/lib/i18n';
 import { getApiUrl } from '@/lib/api-config';
+import { openWebUI, isInApp } from '@/lib/open-webui';
 import { Button } from '@/components/ui/button';
 import { CustomSelect } from '@/components/ui/custom-select';
 import { CollapsibleCard } from './collapsible-card';
@@ -201,8 +202,13 @@ export function CloudCard() {
     // takes ~10s (profile check + webapp spawn), and a window.open issued
     // after that await is treated as a popup and silently blocked. The
     // sidebar's chat buttons use this same pre-open + navigate pattern.
-    const win = window.open('about:blank', '_blank');
+    const inApp = isInApp();
+    const win = inApp ? null : window.open('about:blank', '_blank');
     const fail = (msg: string) => {
+      if (inApp) {
+        toast.error(msg);
+        return;
+      }
       if (win) {
         win.document.title = 'Chat failed';
         // Build DOM nodes with textContent — never innerHTML with a
@@ -225,7 +231,8 @@ export function CloudCard() {
         `/api/hermes/webapp-link?cloud=${encodeURIComponent(sel)}&model=${encodeURIComponent(model)}`));
       const d = await res.json().catch(() => ({}));
       if (res.ok && d.success !== false && d.url) {
-        if (win) win.location.href = d.url;
+        if (inApp) openWebUI(d.url, 'Chat');
+        else if (win) win.location.href = d.url;
         else window.open(d.url, '_blank');
       } else {
         fail(d.message || `HTTP ${res.status}`);
