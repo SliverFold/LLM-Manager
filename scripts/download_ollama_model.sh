@@ -17,7 +17,7 @@
 #
 # Idempotent: re-running is a near no-op (ollama pull verifies digests).
 set -euo pipefail
-log() { echo "[$(date '+%Y-%d %H:%M:%S')] $*"; }
+log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"; }
 
 REPO="${1:?repo required}"
 QUANT="${2:-}"

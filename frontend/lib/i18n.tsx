@@ -739,6 +739,7 @@ const en: Record<string, string> = {
   'inst.pickInstaller': 'Pick an installer…',
   'inst.llamacppTitle': 'llama.cpp',
   'inst.llamacppDesc': 'Install llama.cpp from source (git + CMake), built for your GPU vendor. With two cards, the default layer split pipelines the model across both GPUs (pipeline parallelism) — the multi-GPU option the other backends lack. Then Add service → backend llama.cpp and pick a GGUF model.',
+  'inst.llamacppDescWin': 'Install the prebuilt llama.cpp release into %USERPROFILE%\\llama.cpp\\bin: the CUDA build with its CUDA runtime on NVIDIA, Vulkan otherwise. With two cards, the default layer split pipelines the model across both GPUs (pipeline parallelism). Then Add service → backend llama.cpp and pick a GGUF model.',
   'inst.llamacppUninstallConfirm': 'Uninstall llama.cpp? This removes the checkout in {dir} and the llama-server links. Your GGUF models are not touched.',
   'inst.ollamaTitle': 'Ollama',
   'inst.ollamaDesc': 'Install Ollama — the latest linux-amd64 release, which bundles the runtimes for your GPU. One server, many GGUF models, OpenAI-compatible API on port 11434. No system service is created: the service card starts and stops ollama serve. Then Add service → backend Ollama.',

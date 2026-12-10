@@ -22,6 +22,9 @@ while ($true) {
         $env:PORT = [string]$ports.backend
         $env:PYTHONUNBUFFERED = '1'
         $env:PYTHONIOENCODING = 'utf-8'
+        # UTF-8 mode: open() and child output default to UTF-8 instead of the
+        # system code page, which differs per Windows language (cp1250, cp932...).
+        $env:PYTHONUTF8 = '1'
         $exe = Join-Path $repo '.venv\Scripts\python.exe'
         $target = Join-Path $repo 'app.py'
         $workDir = $repo

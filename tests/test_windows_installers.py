@@ -106,3 +106,84 @@ def test_winget_dry_run():
         pytest.skip('no winget')
     assert r.returncode == 0, r.stderr
     assert 'Ollama (Ollama.Ollama):' in r.stdout
+
+
+def test_model_downloads_do_not_use_bash(tmp_path):
+    # `bash` on a Windows PATH is WSL's launcher; model downloads must not need it
+    import installer
+    home = os.path.expanduser('~')
+    cmd = installer._windows_model_download_cmd('llamacpp', 'Hansda/IVE-4B-GGUF', 'IVE-4B-Q4_K_M.gguf', 'ive-4b')
+    assert cmd[:4] == [sys.executable, '-m', 'huggingface_hub.cli.hf', 'download']
+    assert cmd[4:] == ['Hansda/IVE-4B-GGUF', '--include', 'IVE-4B-Q4_K_M.gguf',
+                       '--local-dir', os.path.join(home, 'models', 'gguf', 'ive-4b')]
+    cmd = installer._windows_model_download_cmd('llamacpp', 'r/x', 'x.gguf', 's', str(tmp_path))
+    assert cmd[-1] == str(tmp_path / 's')
+    cmd = installer._windows_model_download_cmd('vllm', 'org/m', '', 'm')
+    assert '--include' not in cmd and cmd[-1] == os.path.join(home, 'vllm-models', 'm')
+    cmd = installer._windows_model_download_cmd('lmstudio', 'r/x', 'x.gguf', 's')
+    assert cmd[-1] == os.path.join(home, '.lmstudio', 'models', 's')
+    cmd = installer._windows_model_download_cmd('ollama', 'r/x', 'Q4_K_M', 's')
+    assert cmd[-4:] == ['-Repo', 'r/x', '-Quant', 'Q4_K_M']
+    assert cmd[-5].endswith('download_ollama_model.ps1') and os.path.isfile(cmd[-5])
+    assert _syntax_errors(cmd[-5]) == 0
+
+
+def test_bash_job_on_windows_fails_with_a_clear_message(tmp_path):
+    import installer
+    log = tmp_path / 'job.log'
+    installer.JOBS['t-bash'] = {'kind': 't', 'status': 'running', 'log_file': str(log)}
+    installer._job_worker('t-bash', log, ['bash', str(tmp_path / 'install_strata.sh')])
+    assert installer.JOBS['t-bash']['status'] == 'failed'
+    assert 'install_strata: not available on Windows yet' in log.read_text()
+    installer.JOBS.pop('t-bash')
+    # the huggingface_hub CLI the command relies on is importable by this Python
+    r = subprocess.run([sys.executable, '-m', 'huggingface_hub.cli.hf', 'download', '--help'],
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+
+
+def test_process_pattern_ignores_case():
+    # llama-server found on PATH can run as llama-server.EXE
+    pattern = r'llama-server(?:\.exe)? -m ' + __import__('re').escape(r'C:\m\x.gguf')
+    rx = pc.process_regex(pattern)
+    assert rx.search(r'C:\rt\llama-server.EXE -m C:\m\x.gguf --port 8010')
+    assert rx.search(r'C:\rt\llama-server.exe -m C:\m\x.gguf --port 8010')
+    assert not rx.search(r'C:\rt\llama-server.exe -m C:\m\other.gguf')
+
+
+def test_llamacpp_cuda_build_without_runtime_is_flagged(tmp_path, monkeypatch):
+    import installer
+    d = tmp_path / 'llama-b12633-bin-win-cuda-12.4-x64'
+    d.mkdir()
+    (d / 'llama-server.exe').write_bytes(b'')
+    (d / 'ggml-cuda.dll').write_bytes(b'')
+    # a CUDA 13 toolkit on PATH does not satisfy a cuda-12.4 build
+    toolkit = tmp_path / 'cuda13'
+    toolkit.mkdir()
+    (toolkit / 'cudart64_13.dll').write_bytes(b'')
+    (toolkit / 'cublas64_13.dll').write_bytes(b'')
+    monkeypatch.setenv('PATH', os.pathsep.join([str(d), str(toolkit)]))
+    warning = installer._llamacpp_cuda_runtime_missing(str(d / 'llama-server.exe'))
+    assert 'cudart64_12.dll' in warning and 'cublas64_12.dll' in warning and 'CPU' in warning
+    (d / 'cudart64_12.dll').write_bytes(b'')
+    assert 'cudart' not in installer._llamacpp_cuda_runtime_missing(str(d / 'llama-server.exe'))
+    (d / 'cublas64_12.dll').write_bytes(b'')
+    assert installer._llamacpp_cuda_runtime_missing(str(d / 'llama-server.exe')) == ''
+    # a Vulkan or CPU build has no ggml-cuda.dll and needs no runtime
+    v = tmp_path / 'vulkan'
+    v.mkdir()
+    (v / 'llama-server.exe').write_bytes(b'')
+    assert installer._llamacpp_cuda_runtime_missing(str(v / 'llama-server.exe')) == ''
+
+
+def test_llamacpp_version_from_release_folder(tmp_path, monkeypatch):
+    import installer
+    d = tmp_path / 'llama-b12633-bin-win-cuda-12.4-x64'
+    d.mkdir()
+    (d / 'llama-server.EXE').write_bytes(b'')
+    (d / 'ggml-cuda.dll').write_bytes(b'')
+    monkeypatch.setattr(installer.Path, 'home', classmethod(lambda cls: tmp_path / 'home'))
+    monkeypatch.setenv('PATH', str(d))
+    out = installer.detect_llamacpp()
+    assert out['installed'] and out['version'] == 'b12633'
+    assert 'CUDA runtime' in out['detail']
