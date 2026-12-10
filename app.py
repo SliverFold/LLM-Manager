@@ -5598,6 +5598,112 @@ def cloud_chat():
         return jsonify({'success': False, 'message': str(e)[:200]}), 502
 
 
+def _engine_first_model(port, api_key=''):
+    """The id of the first model an OpenAI server on `port` serves ('' when it
+    did not answer or serves nothing) — lets /api/chat fill in the model for
+    cards whose config doesn't name one."""
+    try:
+        req = urllib.request.Request(f'http://127.0.0.1:{port}/v1/models')
+        if api_key:
+            req.add_header('Authorization', f'Bearer {api_key}')
+        with urllib.request.urlopen(req, timeout=4) as r:
+            data = json.loads(r.read().decode('utf-8', 'replace'))
+        models = data.get('data') or []
+        return str((models[0] or {}).get('id') or '') if models else ''
+    except Exception:
+        return ''
+
+
+@app.route('/api/chat', methods=['POST'])
+def chat_tab_proxy():
+    """The Chat tab's single endpoint: talk to anything the manager can reach.
+    {'target':'service','key':...} proxies to the card's chat port
+    (_service_api_port — shim-aware, so Chat-tab tokens land on the
+    Throughput card); {'target':'cloud','id':...} proxies to a saved cloud
+    endpoint. Same hard trimming as cloud_chat (last 32 messages, 16k chars
+    each) and the API key never leaves the backend — the browser only ever
+    names the target."""
+    data = request.get_json(silent=True) or {}
+    target = str(data.get('target') or '')
+    raw_msgs = data.get('messages')
+    if not isinstance(raw_msgs, list) or not raw_msgs:
+        return jsonify({'success': False, 'message': 'messages required'}), 400
+    msgs = [{'role': str(m.get('role') or 'user')[:16],
+             'content': str(m.get('content') or '')[:16000]}
+            for m in raw_msgs[-32:] if isinstance(m, dict)]
+    base = api_key = ''
+    model = str(data.get('model') or '').strip()[:160]
+    timeout = 90
+    if target == 'service':
+        key = str(data.get('key') or '')
+        svc = SERVICES.get(key)
+        if svc is None:
+            return jsonify({'success': False, 'message': 'service not found'}), 404
+        port = _service_api_port(key, svc)
+        base = f'http://127.0.0.1:{port}/v1'
+        api_key = svc.get('api_key', '')
+        timeout = 300  # a local engine generating a long answer on one GPU
+        if not model:
+            # The engine's advertised id first: the card's display name can
+            # differ from what llama.cpp/vLLM actually serves ("Qwen3.8-Flash-Next
+            # IQ3_S" vs 'qwen3.8-flash-next-iq3_s'), and a mismatched id is a
+            # 404 the user can't act on.
+            model = _engine_first_model(port, api_key) or str(svc.get('model') or '').strip()[:160]
+    elif target == 'cloud':
+        ep = _cloud_load().get(str(data.get('id') or ''))
+        if ep is None:
+            return jsonify({'success': False, 'message': 'endpoint not found'}), 404
+        base = ep.get('base_url') or ''
+        api_key = ep.get('api_key') or ''
+        if not model:
+            model = str(ep.get('model') or '').strip()[:160]
+    else:
+        return jsonify({'success': False,
+                        'message': "target must be 'service' or 'cloud'"}), 400
+    if not model:
+        return jsonify({'success': False, 'message':
+                        'no model chosen — pick one (the target advertises none)'}), 400
+    payload = {'model': model, 'messages': msgs}
+    try:
+        mt = data.get('max_tokens')
+        if mt:
+            payload['max_tokens'] = max(1, min(8192, int(mt)))
+    except (TypeError, ValueError):
+        pass
+    try:
+        tp = data.get('temperature')
+        if tp is not None:
+            payload['temperature'] = max(0.0, min(2.0, float(tp)))
+    except (TypeError, ValueError):
+        pass
+    try:
+        req = urllib.request.Request(
+            base.rstrip('/') + '/chat/completions',
+            data=json.dumps(payload).encode('utf-8'), method='POST',
+            headers={'Content-Type': 'application/json'})
+        if api_key:
+            req.add_header('Authorization', 'Bearer ' + api_key)
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            out = json.loads(r.read().decode('utf-8', 'replace'))
+        choice = (out.get('choices') or [{}])[0]
+        content = ((choice.get('message') or {}).get('content'))
+        if content is None:
+            content = choice.get('text') or ''
+        return jsonify({'success': True, 'content': str(content)[:32000],
+                        'model': out.get('model') or model,
+                        'usage': out.get('usage') or {},
+                        'finish_reason': choice.get('finish_reason') or ''})
+    except urllib.error.HTTPError as e:
+        try:
+            body = e.read().decode('utf-8', 'replace')[:300]
+        except Exception:
+            body = ''
+        return jsonify({'success': False,
+                        'message': f'provider returned HTTP {e.code}: {body}'}), 502
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)[:200]}), 502
+
+
 @app.route('/api/watchdog')
 def watchdog_state():
     return jsonify({'success': True,

@@ -67,7 +67,8 @@ cd LLM-Manager
 不想安装任何东西？[Releases](https://github.com/SliverFold/LLM-Manager/releases)
 页面有预构建的 `LLM-Manager-x86_64.AppImage`，也可以用 `scripts/build_appimage.sh` 自行构建。
 无论哪种方式，它都是一个自包含的单文件，自带 Python 和 Node。它在任何机器上的行为完全相同 ——
-自动检测 GPU、驱动系统里已安装的东西，和服务版一模一样。
+自动检测 GPU、驱动系统里已安装的东西，和服务版一模一样。控制台顶部的**聊天标签页**
+在同一个窗口里直接与模型和云端端点对话 —— 聊天同样不需要任何外部程序。
 
 ```bash
 # 从 Releases 下载，或自行构建：

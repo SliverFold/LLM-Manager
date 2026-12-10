@@ -2,6 +2,21 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+## [0.5.415] - 2026-12-09
+### Added — a Chat tab: chat inside the dashboard itself
+- **Dashboard | Chat tabs at the top of the page.** The Chat tab talks to
+  running model services and saved cloud endpoints through a new backend
+  proxy (`POST /api/chat`): pick a target, type, get an answer — in the
+  same window. In the AppImage that makes chatting fully self-contained:
+  no harness, no second browser tab, the API key never reaches the browser.
+  Conversations persist in the browser's local storage.
+- **Model ids resolve from the engine** (`/v1/models`) when a card's
+  display name differs from the id the engine actually serves
+  ("Qwen3.8-Flash-Next IQ3_S" vs `qwen3.8-flash-next-iq3_s`) — the
+  mismatch used to be an un-actionable 404.
+- Chat requests go through the shim-aware port (`_service_api_port`) like
+  every other chat path, so the Throughput card counts Chat-tab tokens too.
+
 ## [0.5.414] - 2026-12-09
 ### Changed — the AppImage is a self-contained system: own ports, owns its models
 - **Default ports are now 9100 (API) / 3100 (dashboard)** for the AppImage, so

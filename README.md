@@ -81,7 +81,9 @@ Prefer not to install anything? The [Releases](https://github.com/SliverFold/LLM
 page carries a prebuilt `LLM-Manager-x86_64.AppImage` — or build it yourself with
 `scripts/build_appimage.sh`. Either way it's a single self-contained file with its
 own Python and Node. It works the same on any machine — it detects your GPU and
-drives whatever is installed, exactly like the service version.
+drives whatever is installed, exactly like the service version. The
+dashboard's **Chat tab** talks to your models and cloud endpoints inside
+the same window — chatting needs nothing external either.
 
 ```bash
 # download it from Releases, or build it:
