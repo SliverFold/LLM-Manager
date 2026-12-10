@@ -2,6 +2,15 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.438] - 2026-12-10
+- **Alerts history now clears.** The alerts dialog got a **Clear** button
+  (POST `/api/alerts` with `clear_history: true`), and alerts older than
+  7 days age out of the history on their own. Before, the in-memory history
+  only shrank when the backend restarted or the 30-entry cap pushed entries
+  out — since the web dashboard and the AppImage window attach to the same
+  backend, restarting either UI kept showing the same old alerts with no
+  way to dismiss them.
+
 # [0.5.437] - 2026-12-10
 - **New language: Hindi (हिन्दी)** — a complete 938-key dictionary in
   `frontend/lib/i18n.tsx` (every UI string, dialogs, tooltips and installer

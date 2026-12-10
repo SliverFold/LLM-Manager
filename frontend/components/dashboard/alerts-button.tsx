@@ -7,7 +7,7 @@
 // Badge = alerts raised since the dialog was last opened (localStorage).
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { Bell, BellRing, Check, Loader2, Send } from 'lucide-react';
+import { Bell, BellRing, Check, Eraser, Loader2, Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { getApiUrl } from '@/lib/api-config';
@@ -127,6 +127,23 @@ export function AlertsButton() {
     }
   };
 
+  const clearAll = async () => {
+    try {
+      const res = await fetch(getApiUrl('/api/alerts'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clear_history: true }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || d.success === false) throw new Error(d.message || `HTTP ${res.status}`);
+      localStorage.setItem(SEEN_KEY, String(Math.floor(Date.now() / 1000)));
+      setUnseen(0);
+      load();
+    } catch (e) {
+      toast.error(String((e as Error).message));
+    }
+  };
+
   const flip = async (key: string, on: boolean) => {
     setWd(w => ({ ...w, [key]: { ...w[key], restart_on_crash: on } }));
     try {
@@ -198,7 +215,15 @@ export function AlertsButton() {
           </div>
 
           <div>
-            <div className="mb-1 text-xs font-medium">{t('page.alertsHistory')}</div>
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <span className="text-xs font-medium">{t('page.alertsHistory')}</span>
+              {history.length > 0 && (
+                <Button size="sm" variant="ghost" onClick={clearAll} className="h-6 gap-1 px-2 text-[11px]">
+                  <Eraser className="h-3 w-3" />
+                  {t('page.alertsClear')}
+                </Button>
+              )}
+            </div>
             {history.length === 0 && (
               <div className="text-xs text-muted-foreground">{t('page.noAlerts')}</div>
             )}

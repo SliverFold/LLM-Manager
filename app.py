@@ -4724,6 +4724,7 @@ WATCHDOG = {}                       # key -> supervisor state (see _watchdog_tic
 WATCHDOG_LOCK = threading.Lock()
 ALERTS_FILE = Path(__file__).resolve().parent / 'config' / 'alerts.json'
 ALERT_HISTORY = deque(maxlen=30)    # last alerts raised (shown in the UI)
+ALERT_MAX_AGE_S = 7 * 86400         # alerts older than this age out of history
 ALERT_COOLDOWN = {}                 # tag -> last ts, stops alert spam
 RESTART_WINDOW_S = 1800             # restart counting window (30 min)
 RESTART_MAX = 5                     # auto-restarts per window, then give up
@@ -4964,6 +4965,11 @@ def _watchdog_view(key):
 @app.route('/api/alerts')
 def get_alerts():
     with WATCHDOG_LOCK:
+        # Age out stale alerts: appendleft keeps newest first, so the oldest
+        # sit at the right end — drop them until the tail is recent enough.
+        cutoff = time.time() - ALERT_MAX_AGE_S
+        while ALERT_HISTORY and ALERT_HISTORY[-1].get('ts', 0) < cutoff:
+            ALERT_HISTORY.pop()
         hist = list(ALERT_HISTORY)
     return jsonify({'success': True, 'config': _alerts_cfg(), 'history': hist})
 
@@ -4993,7 +4999,14 @@ def set_alerts():
     if data.get('test'):
         test_sent = _send_alert('test', 'Test alert',
                                 'the alert path works — this is LLM-Manager.')
-    return jsonify({'success': True, 'config': cfg, 'test_sent': test_sent})
+    cleared = False
+    if data.get('clear_history'):
+        with WATCHDOG_LOCK:
+            ALERT_HISTORY.clear()
+            ALERT_COOLDOWN.clear()
+        cleared = True
+    return jsonify({'success': True, 'config': cfg, 'test_sent': test_sent,
+                    'cleared': cleared})
 
 
 # ---------------------------------------------------------------------------
