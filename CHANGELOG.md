@@ -2,6 +2,25 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.434] - 2026-12-10
+
+# Changed
+- **In-app chat tabs are named after their engine.** The sidebar Chat row
+  opened a tab titled 'Chat' and the dashboard Chat tab's Web UI button one
+  titled 'Hermes Web UI'. Both now pass the engine label the row already
+  shows — Strata, LM Studio, llama.cpp, vLLM... — so every chat tab says
+  which engine it talks to (media tabs already did: ComfyUI, Radiance...).
+  The cloud card's chat button titles its tab with the selected endpoint's
+  display name instead of 'Chat'. The loader→display-name map is now ONE
+  shared module (lib/engine-label.ts); the sidebar and the service picker
+  each kept a private copy before.
+- **One chat tab per engine.** gui.py keyed webui tabs by host only, so all
+  Hermes webapp profiles shared the single :9120 tab — clicking LM Studio
+  after Strata just refocused Strata. Hermes launch links carry their profile
+  in the fragment, and the profile is the engine binding, so the tab key is
+  now host+profile: each engine gets its own titled, live tab, and
+  re-clicking the same engine still re-focuses instead of reloading.
+
 # [0.5.433] - 2026-12-10
 
 # Changed

@@ -8,6 +8,7 @@ stops the Manager if this command started it.
 """
 import argparse
 import os
+import re
 import sys
 
 if "--first-run" in sys.argv:
@@ -407,7 +408,18 @@ def _webui_bridge():
                 _plog(f"[gui] refused non-local webui url: {url}")
                 return
             if self.tabs is not None:
+                # One tab per webui HOST, except Hermes webapp links, which
+                # carry their chat profile in the launch fragment
+                # (...launch#ticket=..&query=%3Fprofile%3D<name>..). The
+                # profile is the engine binding (strata_* -> Strata,
+                # lmstudio_* -> LM Studio), so each engine's chat gets its
+                # own titled tab; re-clicking the same engine re-focuses its
+                # live tab instead of reloading a fresh launch ticket.
                 key = o.netloc
+                m = re.search(r"profile(?:%3D|=)([A-Za-z0-9][A-Za-z0-9._-]*)",
+                              (o.fragment or "") + "&" + (o.query or ""))
+                if m:
+                    key = (o.netloc, m.group(1))
                 view = self.webtabs.get(key)
                 if view is not None:
                     self.tabs.setCurrentWidget(view)  # live session, no reload
@@ -433,7 +445,7 @@ def _webui_bridge():
                 self.tabs.setCurrentWidget(view)
                 view.load(QUrl(url))
                 self.webtabs[key] = view
-                _plog(f"[gui] webui tab opened: {url}")
+                _plog(f"[gui] webui tab opened (title={title or host!r}, key={key!r}): {url}")
                 return
             # fallback: the old extra-window behaviour
             w = windows.get(url)

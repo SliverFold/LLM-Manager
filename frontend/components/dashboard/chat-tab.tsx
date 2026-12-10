@@ -13,6 +13,7 @@ import { getApiUrl } from '@/lib/api-config';
 import { Button } from '@/components/ui/button';
 import { CustomSelect } from '@/components/ui/custom-select';
 import { openWebUI } from '@/lib/open-webui';
+import { engineLabel } from '@/lib/engine-label';
 import { ExternalLink, MessageSquare, Plus, Send, Trash2 } from 'lucide-react';
 
 interface ChatMsg {
@@ -34,6 +35,7 @@ interface ServicesMap {
     name?: string;
     model?: string;
     status?: string;
+    loader?: string;
   };
 }
 
@@ -220,7 +222,13 @@ export function ChatTab({ services }: { services: ServicesMap | null }) {
     try {
       const res = await fetch(getApiUrl(`/api/hermes/webapp-link?${q}`));
       const data = await res.json();
-      if (data.success && data.url) openWebUI(data.url, 'Hermes Web UI');
+      if (data.success && data.url) {
+        // Tab title = the engine behind the conversation (Strata, LM
+        // Studio, ...); cloud endpoints fall back to the endpoint's name.
+        const svc = kind === 'service' ? services?.[id] : undefined;
+        const ep = kind === 'cloud' ? eps.find((e) => e.id === id) : undefined;
+        openWebUI(data.url, engineLabel(svc) || ep?.name || 'Hermes Web UI');
+      }
       else alert(`${t('chat.openWebUI')}: ${data.message || 'unavailable'}`);
     } catch (e: any) {
       alert(`${t('chat.openWebUI')}: ${e?.message || String(e)}`);

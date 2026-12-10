@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import type { SystemInfo, GPUInfo } from '@/lib/types';
 import { getApiUrl } from '@/lib/api-config';
 import { openWebUI, isInApp } from '@/lib/open-webui';
+import { engineLabel } from '@/lib/engine-label';
 import { SystemStats } from './system-stats';
 import { GPUSidebar } from './gpu-sidebar';
 import { Separator } from '@/components/ui/separator';
@@ -30,16 +31,8 @@ interface SystemSidebarProps {
   onPollSecondsChange?: (n: number) => void;
 }
 
-// Loader key → display name for the Model chats list (top line of each card).
-const LOADER_LABELS: Record<string, string> = {
-  vllm: 'vLLM',
-  paiton: 'Paiton',
-  radiance: 'Radiance',
-  strata: 'Strata',
-  lmstudio: 'LM Studio',
-  llama_cpp: 'llama.cpp',
-  ollama: 'Ollama',
-};
+// Loader key → display name lives in lib/engine-label.ts: the sidebar rows,
+// the service picker and the AppImage tab titles all spell engines the same.
 
 export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo, loading, gpus, gpusLoading, services, pollSeconds, onPollSecondsChange }: SystemSidebarProps) {
   const { t } = useLang();
@@ -187,7 +180,10 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
       const res = await fetch(getApiUrl(url));
       const data = await res.json();
       if (data.success && data.url) {
-        if (inApp) openWebUI(data.url, 'Chat');
+        // Tab title = the engine name, same label the row shows (Strata,
+        // LM Studio, llama.cpp...) — never the generic 'Chat'.
+        const tabTitle = engineLabel(services?.[key]) || 'Chat';
+        if (inApp) openWebUI(data.url, tabTitle);
         else if (win) win.location.href = data.url;
         else window.open(data.url, '_blank');
       } else {
@@ -393,7 +389,7 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
                   <span className="shrink-0 w-[18px]" aria-hidden />
                 )}
                 <span className="flex-1 min-w-0">
-                  <span className="block truncate">{LOADER_LABELS[svc.loader || ''] || svc.loader || svc.name}</span>
+                  <span className="block truncate">{engineLabel(svc) || svc.name}</span>
                   {svc.model && (
                     <span className="block truncate text-[10px] text-muted-foreground font-mono">
                       {svc.model}

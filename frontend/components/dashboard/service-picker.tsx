@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, Search } from 'lucide-react';
 import type { ServiceInfo } from '@/lib/types';
+import { engineLabel } from '@/lib/engine-label';
 import { useLang } from '@/lib/i18n';
 
 // The service card's own name, rendered as a searchable picker — the same
@@ -50,25 +51,14 @@ export function ServiceNamePicker({
   const active = services[activeKey];
 
   // Which backend serves a service, spelled the way the installer section
-  // spells it. The service `name` from services.json is built from the model
-  // filename plus the backend in parentheses ("Qwen3.8-27B-UD-IQ3_XXS.gguf
-  // (llama.cpp)"), and the picker rows also printed the model separately — so
-  // the filename showed up twice in one line and the backend was the only part
-  // you could not read at a glance. Rows and the closed title now lead with the
-  // backend label, then the file name, then the port.
-  const BACKEND_LABEL: Record<string, string> = {
-    vllm: 'vLLM',
-    lmstudio: 'LM Studio',
-    llama_cpp: 'llama.cpp',
-    ollama: 'Ollama',
-    radiance: 'Radiance',
-    paiton: 'Paiton',
-    strata: 'Strata',
-  };
-  const backendLabel = (s?: ServiceInfo) => {
-    const l = s?.loader ?? '';
-    return BACKEND_LABEL[l] ?? (l ? l.replace(/_/g, ' ') : '');
-  };
+  // spells it (shared map in lib/engine-label.ts). The service `name` from
+  // services.json is built from the model filename plus the backend in
+  // parentheses ("Qwen3.8-27B-UD-IQ3_XXS.gguf (llama.cpp)"), and the picker
+  // rows also printed the model separately — so the filename showed up twice
+  // in one line and the backend was the only part you could not read at a
+  // glance. Rows and the closed title now lead with the backend label, then
+  // the file name, then the port.
+  const backendLabel = (s?: ServiceInfo) => engineLabel(s);
   // full_name carries the on-disk file (…gguf) where model carries a repo id
   // for vLLM, so prefer model and fall back to the name.
   const fileName = (s?: ServiceInfo) => (s ? s.model || s.full_name || s.name : '');

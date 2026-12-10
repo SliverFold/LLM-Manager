@@ -231,7 +231,9 @@ export function CloudCard() {
         `/api/hermes/webapp-link?cloud=${encodeURIComponent(sel)}&model=${encodeURIComponent(model)}`));
       const d = await res.json().catch(() => ({}));
       if (res.ok && d.success !== false && d.url) {
-        if (inApp) openWebUI(d.url, 'Chat');
+        // Tab title = the endpoint this chat runs on, same name the card
+        // row shows (the webapp profile is cloud-<id>, one tab each).
+        if (inApp) openWebUI(d.url, eps.find((e) => e.id === sel)?.name || 'Chat');
         else if (win) win.location.href = d.url;
         else window.open(d.url, '_blank');
       } else {
