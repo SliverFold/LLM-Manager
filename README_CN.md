@@ -64,14 +64,16 @@ cd LLM-Manager
 
 ### AppImage（便携版 —— 无需安装 Python 或 Node）
 
-不想安装任何东西？运行 `scripts/build_appimage.sh` 会构建一个自包含的单文件
-`LLM-Manager-x86_64.AppImage`，自带 Python 和 Node。它在任何机器上的行为完全相同 ——
+不想安装任何东西？[Releases](https://github.com/SliverFold/LLM-Manager/releases)
+页面有预构建的 `LLM-Manager-x86_64.AppImage`，也可以用 `scripts/build_appimage.sh` 自行构建。
+无论哪种方式，它都是一个自包含的单文件，自带 Python 和 Node。它在任何机器上的行为完全相同 ——
 自动检测 GPU、驱动系统里已安装的东西，和服务版一模一样。
 
 ```bash
+# 从 Releases 下载，或自行构建：
 ./scripts/build_appimage.sh          # 需要先构建前端（setup.sh 会自动做）
 ./LLM-Manager-x86_64.AppImage        # 打开控制台窗口（无桌面的服务器：后台启动，
-                                     #  然后打开 http://localhost:3000）
+                                     #  然后打开 http://localhost:3100）
 ```
 
 首次启动只问一次如何保留安装 —— **安装为服务**（登录即启动，与仓库安装一致）、

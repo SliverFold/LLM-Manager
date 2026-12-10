@@ -77,15 +77,17 @@ Hermes, and ComfyUI can all be installed from the UI itself (see below).
 
 ### AppImage (portable — no Python or Node needed)
 
-Prefer not to install anything? `scripts/build_appimage.sh` builds a single
-self-contained file, `LLM-Manager-x86_64.AppImage`, that carries its own
-Python and Node. It works the same on any machine — it detects your GPU and
+Prefer not to install anything? The [Releases](https://github.com/SliverFold/LLM-Manager/releases)
+page carries a prebuilt `LLM-Manager-x86_64.AppImage` — or build it yourself with
+`scripts/build_appimage.sh`. Either way it's a single self-contained file with its
+own Python and Node. It works the same on any machine — it detects your GPU and
 drives whatever is installed, exactly like the service version.
 
 ```bash
+# download it from Releases, or build it:
 ./scripts/build_appimage.sh          # needs the frontend built first (setup.sh does it)
 ./LLM-Manager-x86_64.AppImage        # opens the dashboard window (headless servers:
-                                     #  starts in the background, open http://localhost:3000)
+                                     #  starts in the background, open http://localhost:3100)
 ```
 
 The first launch asks once how to stay installed — **install as services**

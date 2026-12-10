@@ -1,0 +1,70 @@
+name: AppImage release
+
+# Produces dist/LLM-Manager-x86_64.AppImage and attaches it to a GitHub
+# Release. Triggers: push a version tag (git tag v$(cat VERSION) &&
+# git push origin v...) or run manually (workflow_dispatch), which releases
+# under the VERSION file's v<tag> and creates the tag if missing.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  appimage:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # mksquashfs for appimagetool; skips the script's Arch-package fallback,
+      # whose Arch-built binary is not portable to Ubuntu glibc/zstd versions.
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y squashfs-tools zstd
+
+      - name: Build frontend (standalone + static copies)
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build AppImage
+        run: bash scripts/build_appimage.sh
+
+      - name: Smoke test (extract-and-run, headless)
+        run: |
+          test -f dist/LLM-Manager-x86_64.AppImage
+          chmod +x dist/LLM-Manager-x86_64.AppImage
+          APPIMAGE_EXTRACT_AND_RUN=1 ./dist/LLM-Manager-x86_64.AppImage status >smoke.log 2>&1 || true
+          cat smoke.log
+          grep -qi 'llm-manager' smoke.log
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LLM-Manager-x86_64-AppImage
+          path: dist/LLM-Manager-x86_64.AppImage
+
+      - name: Resolve release tag
+        id: rel
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=v$(cat VERSION)" >>"$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >>"$GITHUB_OUTPUT"
+          fi
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.rel.outputs.tag }}
+          files: dist/LLM-Manager-x86_64.AppImage
+          fail_on_unmatched_files: true
+          generate_release_notes: true
