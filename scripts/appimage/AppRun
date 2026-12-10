@@ -135,7 +135,11 @@ if changed:
     if curl -fs -o /dev/null --max-time 2 "http://127.0.0.1:${FRONTEND_PORT}/" 2>/dev/null; then
       echo "LLM-Manager is up."
       echo "  Dashboard : http://localhost:${FRONTEND_PORT}"
-      echo "  API       : http://localhost:${BACKEND_PORT}"
+      if [ "$EXT_API" -eq 1 ]; then
+        echo "  API       : $API_URL  (attached — this Manager's services)"
+      else
+        echo "  API       : http://localhost:${BACKEND_PORT}"
+      fi
       echo "  Data      : $HOME_DIR   (logs: $LOGS)"
       return 0
     fi
@@ -164,10 +168,17 @@ do_stop() {
 
 do_status() {
   sync_payload >/dev/null 2>&1 || true
-  local s
-  for s in backend frontend; do
-    if alive "$s"; then echo "$s: running (pid $(cat "$RUN/$s.pid"))"; else echo "$s: stopped"; fi
-  done
+  local s ext=0
+  case "$API_URL" in
+    "http://localhost:${BACKEND_PORT}"|"http://127.0.0.1:${BACKEND_PORT}"|"http://[::1]:${BACKEND_PORT}") ;;
+    *) ext=1 ;;
+  esac
+  if [ "$ext" -eq 1 ]; then
+    echo "backend: attached to $API_URL (not started here)"
+  else
+    if alive backend; then echo "backend: running (pid $(cat "$RUN/backend.pid"))"; else echo "backend: stopped"; fi
+  fi
+  if alive frontend; then echo "frontend: running (pid $(cat "$RUN/frontend.pid"))"; else echo "frontend: stopped"; fi
   echo "data: $HOME_DIR"
 }
 

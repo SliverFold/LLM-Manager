@@ -2,6 +2,12 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.424] - 2026-12-09
+- AppImage attach mode reports the truth: `start` prints the attached
+  API_URL instead of the private port, and `status` no longer claims
+  "backend: stopped" when attached (its pid check was also broken —
+  `$1` in a loop resolved to no pidfile, so it never saw a live backend).
+
 # [0.5.423] - 2026-12-09
 - Chat is no longer blocked when the portable app and the installed Manager
   coexist: the origin wall now accepts **any loopback dashboard port**
