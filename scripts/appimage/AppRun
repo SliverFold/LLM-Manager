@@ -21,6 +21,11 @@
 # Ports:     PORT (backend, default 9100)  FPORT (frontend, default 3100)
 #            'ports <bp> <fp>' saves them permanently (ports.env in the data home);
 #            real env vars still win over saved values.
+# Attach:    If an installed Manager is already running (default probe: :9000,
+#            override: MANAGER_PROBE_PORTS), the AppImage attaches to it
+#            instead of starting its own (empty) backend. ports.env API_URL
+#            overrides the choice — another URL to attach, or this instance's
+#            own port (API_URL=http://localhost:9100) to force standalone.
 # Bind:      HOST (backend, default 127.0.0.1)  FHOST (frontend, default 127.0.0.1)
 set -euo pipefail
 
@@ -74,21 +79,62 @@ load_security_env() {
   fi
 }
 
+# Resolve which API the frontend proxies: explicit API_URL (ports.env) wins;
+# otherwise ATTACH to a Manager that is ALREADY RUNNING (the systemd install,
+# default :9000) so both surfaces share one source of truth; otherwise run
+# this AppImage's own backend (stopped with it). An explicit API_URL equal to
+# our own port (API_URL=http://localhost:9100) forces standalone even when
+# another Manager runs. $MANAGER_PROBE_PORTS overrides the probe list.
+own_api() {
+  case "$API_URL" in
+    "http://localhost:${BACKEND_PORT}"|"http://127.0.0.1:${BACKEND_PORT}"|"http://[::1]:${BACKEND_PORT}") return 0 ;;
+    *) return 1 ;;
+  esac
+}
+resolve_api() {
+  local quiet="${1:-0}" p body
+  if ! own_api; then EXT_API=1; return; fi
+  for p in ${MANAGER_PROBE_PORTS:-9000}; do
+    # /api/totals is Manager-specific and cheap; the body check stops
+    # attaching to some unrelated service that happens to hold the port.
+    body="$(curl -fs -m 2 "http://127.0.0.1:${p}/api/totals" 2>/dev/null || true)"
+    case "$body" in *active_seconds*)
+      API_URL="http://127.0.0.1:${p}"
+      EXT_API=1
+      [ "$quiet" = 1 ] || echo "Attaching to the running Manager on :${p} (no separate backend will start)."
+      return ;;
+    esac
+  done
+  EXT_API=0
+}
+
 do_start() {
   sync_payload
   mkdir -p "$LOGS" "$RUN"
   load_security_env
-  # ports.env may point API_URL at an ALREADY-RUNNING Manager (e.g. the
-  # systemd install on :9000). In that case the portable app attaches to it
-  # instead of starting a second, empty backend — one source of truth.
-  EXT_API=0
-  case "$API_URL" in
-    "http://localhost:${BACKEND_PORT}"|"http://127.0.0.1:${BACKEND_PORT}"|"http://[::1]:${BACKEND_PORT}") ;;
-    *) EXT_API=1 ;;
-  esac
+  STARTED=0
+  # A live stack under the CURRENT config is left alone (no probe): an
+  # explicit attach or our own live backend plus the frontend = running.
+  if own_api; then EXT_API=0; else EXT_API=1; fi
   if { [ "$EXT_API" -eq 1 ] || alive backend; } && alive frontend; then
     echo "Already running — dashboard: http://localhost:${FRONTEND_PORT}  API: $API_URL"
     return 0
+  fi
+  # Deciding a fresh start: attach to an already-running Manager if one
+  # answers, otherwise this AppImage runs (and owns) its own backend.
+  resolve_api
+  # A running Next proxies the manifest frozen when IT spawned; if the API
+  # resolution changed, restart it so the repoint below takes effect.
+  local i
+  if alive frontend; then
+    kill "$(cat "$RUN/frontend.pid")" 2>/dev/null || true
+    for i in $(seq 1 20); do alive frontend || break; sleep 0.5; done
+  fi
+  # Same for a private backend from a previous standalone run: an attach
+  # means it is ours to retire (its exit handler unloads its models).
+  if [ "$EXT_API" -eq 1 ] && alive backend; then
+    kill "$(cat "$RUN/backend.pid")" 2>/dev/null || true
+    for i in $(seq 1 40); do alive backend || break; sleep 1; done
   fi
   [ -x "$PY" ] || { echo "runtime missing at $PY — re-run: $0 start" >&2; exit 1; }
   # exec keeps the daemon's real pid in $!; redirects live on the subshell so
@@ -129,6 +175,7 @@ if changed:
     exec env NODE_ENV=production HOSTNAME="$FRONTEND_HOST" PORT="$FRONTEND_PORT" API_URL="$API_URL" \
     nohup "$NODE" server.js ) >>"$LOGS/frontend.log" 2>&1 </dev/null &
   echo $! >"$RUN/frontend.pid"
+  STARTED=1
   # Wait for the dashboard to answer (up to ~15s), then report.
   local i
   for i in $(seq 1 30); do
@@ -151,10 +198,11 @@ if changed:
 }
 
 do_stop() {
-  local stopped=0 s i
+  local stopped=0 owned=0 s i
   for s in backend frontend; do
     if alive "$s"; then
       kill "$(cat "$RUN/$s.pid")" 2>/dev/null || true
+      [ "$s" = backend ] && owned=1
       stopped=1
     fi
   done
@@ -162,18 +210,19 @@ do_stop() {
   # wait for it to finish (its TimeoutStopSec budget) before declaring done.
   for i in $(seq 1 40); do alive backend || break; sleep 1; done
   for s in backend frontend; do rm -f "$RUN/$s.pid"; done
-  # LLM-Manager stopped; model services it launched are unloaded with it.
-  if [ "$stopped" = 1 ]; then echo "Stopped (model services and containers unloaded)."; else echo "Not running."; fi
+  if [ "$owned" = 1 ]; then
+    echo "Stopped (model services and containers unloaded)."
+  elif [ "$stopped" = 1 ]; then
+    echo "Stopped (attached Manager left running)."
+  else
+    echo "Not running."
+  fi
 }
 
 do_status() {
   sync_payload >/dev/null 2>&1 || true
-  local s ext=0
-  case "$API_URL" in
-    "http://localhost:${BACKEND_PORT}"|"http://127.0.0.1:${BACKEND_PORT}"|"http://[::1]:${BACKEND_PORT}") ;;
-    *) ext=1 ;;
-  esac
-  if [ "$ext" -eq 1 ]; then
+  resolve_api 1   # reports the same API the frontend would use; quiet
+  if [ "$EXT_API" -eq 1 ]; then
     echo "backend: attached to $API_URL (not started here)"
   else
     if alive backend; then echo "backend: running (pid $(cat "$RUN/backend.pid"))"; else echo "backend: stopped"; fi
@@ -194,16 +243,22 @@ do_ports() {
     return 1
   fi
   mkdir -p "$HOME_DIR"
-  printf 'PORT=%s\nFPORT=%s\n' "$bp" "$fp" > "$HOME_DIR/ports.env"
+  # Keep an explicit API_URL attach (it's a user choice, not a port).
+  local keep=""
+  [ -f "$HOME_DIR/ports.env" ] && keep="$(grep '^API_URL=' "$HOME_DIR/ports.env" || true)"
+  printf 'PORT=%s\nFPORT=%s\n%s\n' "$bp" "$fp" "$keep" > "$HOME_DIR/ports.env"
   echo "Saved: API :$bp, dashboard :$fp ($HOME_DIR/ports.env). Restart to apply."
 }
 
 is_up() {
-  local p
-  for p in backend frontend; do
-    running_pids "$p" >/dev/null 2>&1 || return 1
-  done
-  return 0
+  # A live stack = frontend up plus the API it uses: our own backend pid,
+  # or (quietly resolved) an attach target. (There was a running_pids here
+  # that was never defined — is_up then always failed, so every GUI run
+  # claimed it had started the stack and stopped it on window close.)
+  alive frontend || return 1
+  alive backend && return 0
+  resolve_api 1
+  [ "$EXT_API" -eq 1 ]
 }
 
 first_run_choice() {
@@ -251,7 +306,7 @@ do_gui() {
   # The dashboard in a real OS window (pywebview + Qt WebEngine, installed
   # on first use into the data home — the base image stays lean).
   local started_by_gui=0
-  is_up || { do_start; started_by_gui=1; }
+  is_up || { do_start; if [ "${STARTED:-0}" = 1 ]; then started_by_gui=1; fi; }
   local guidir="$HOME_DIR/gui"
   local marker="$guidir/.engine" want="pywebview6+pyqt6+qtpy"
   if [ ! -f "$marker" ] || [ "$(cat "$marker" 2>/dev/null)" != "$want" ]; then
@@ -304,6 +359,10 @@ UNIT_DIR="$HOME/.config/systemd/user"
 
 do_install_service() {
   sync_payload
+  # Service mode must be self-contained (starts at login): the units always
+  # run their own backend, so an attach resolution from this shell must not
+  # leak into the frontend unit's API_URL.
+  API_URL="http://localhost:${BACKEND_PORT}"
   mkdir -p "$UNIT_DIR"
   for s in backend frontend; do rm -f "$UNIT_DIR/llm-manager-$s.service"; done
   cat > "$UNIT_DIR/llm-manager-backend.service" <<EOF

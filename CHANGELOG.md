@@ -2,6 +2,19 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.425] - 2026-12-09
+- AppImage **auto-attaches**: if an installed Manager is already serving
+  (default probe :9000, list: MANAGER_PROBE_PORTS), the portable app proxies
+  to it instead of starting its own empty backend; with none running it owns
+  its own backend and unloads it on exit, as before. ports.env API_URL still
+  overrides: another URL, or this instance's own port to force standalone.
+  `ports` keeps an explicit API_URL; service install forces its own backend.
+- Fixed: is_up() called a never-defined running_pids, so every GUI run
+  believed it had started the stack — and stopped a running one on window
+  close. do_start now reports STARTED and only the GUI-started stack is
+  stopped with the window. stop says "attached Manager left running"
+  instead of claiming it unloaded the attached Manager's models.
+
 # [0.5.424] - 2026-12-09
 - AppImage attach mode reports the truth: `start` prints the attached
   API_URL instead of the private port, and `status` no longer claims
