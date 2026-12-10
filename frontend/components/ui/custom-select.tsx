@@ -21,6 +21,7 @@ export function CustomSelect({
   className = "",
   triggerClassName,
   menuClassName = "",
+  itemClassName = "",
   align = "left",
   placeholder = "",
   title,
@@ -37,6 +38,8 @@ export function CustomSelect({
   triggerClassName?: string;
   /** Extra classes on the dropdown panel (min-width, max-height...). */
   menuClassName?: string;
+  /** Extra classes on each option row (bigger padding/text for large pickers). */
+  itemClassName?: string;
   align?: "left" | "right";
   placeholder?: string;
   title?: string;
@@ -94,7 +97,7 @@ export function CustomSelect({
                   onChange(i.value);
                   setOpen(false);
                 }}
-                className={`block w-full whitespace-nowrap px-2.5 py-1.5 text-left text-xs ${
+                className={`block w-full whitespace-nowrap px-2.5 py-1.5 text-left text-xs ${itemClassName} ${
                   i.value === value
                     ? "bg-primary text-primary-foreground"
                     : "text-popover-foreground hover:bg-muted"

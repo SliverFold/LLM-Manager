@@ -2,6 +2,15 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.426] - 2026-12-09
+- Chat model picker is now a proper control: 36px trigger, 13px text, wide
+  dropdown (340px min) with roomy option rows (CustomSelect gains
+  itemClassName).
+- Chat auto-selects: opening the tab with no conversation creates one on
+  the first available target — running services rank above cloud, so the
+  loaded model wins. If a conversation's target vanishes (service stopped,
+  endpoint removed), it retargets to what IS loaded instead of dead-ending.
+
 # [0.5.425] - 2026-12-09
 - AppImage **auto-attaches**: if an installed Manager is already serving
   (default probe :9000, list: MANAGER_PROBE_PORTS), the portable app proxies

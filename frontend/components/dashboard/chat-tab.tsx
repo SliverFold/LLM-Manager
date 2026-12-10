@@ -114,6 +114,29 @@ export function ChatTab({ services }: { services: ServicesMap | null }) {
 
   const active = convs.find((c) => c.id === activeId) || null;
 
+  // Auto-select: when the tab has nowhere to type (no conversation) and a
+  // target exists, open one on the first target — targets are ordered
+  // running-services-first, so "whatever is loaded" wins over cloud. Once
+  // per mount, so deleting every conversation doesn't fight the user.
+  const autoRef = useRef(false);
+  useEffect(() => {
+    // Wait for the services map: before it lands, targets would contain only
+    // cloud endpoints and auto-select would skip the loaded local model.
+    if (!loadedRef.current || !services || autoRef.current || !targets.length || convs.length || activeId) return;
+    autoRef.current = true;
+    startConv();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [services, targets, convs.length, activeId]);
+
+  // If the conversation's target vanished (service stopped, endpoint
+  // removed), retarget it to what IS loaded instead of dead-ending.
+  useEffect(() => {
+    if (!active || !targets.length) return;
+    if (targets.some((o) => o.value === active.target)) return;
+    setConvs((v) => v.map((c) => (c.id === active.id ? { ...c, target: targets[0].value } : c)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [targets, active?.target]);
+
   const makeConv = (target: string): Conv => {
     const label = targets.find((o) => o.value === target)?.label || target;
     return { id: newId(), title: label, target, messages: [], created: Date.now() };
@@ -226,8 +249,11 @@ export function ChatTab({ services }: { services: ServicesMap | null }) {
             value={active?.target || ''}
             onChange={(v) => setConvTarget(v)}
             disabled={noTargets}
-            className="max-w-[46%]"
-            triggerClassName="h-7 w-full border border-border bg-background px-2 text-[11px]"
+            title={t('chat.modelPick') || 'Model'}
+            className="flex-1 max-w-[560px]"
+            triggerClassName="h-9 w-full min-w-0 border border-border bg-background px-3 text-[13px] hover:bg-muted/40"
+            menuClassName="min-w-[340px] max-h-72"
+            itemClassName="text-[13px] py-2"
             items={[
               ...(targets.length === 0 ? [{ value: '', label: t('chat.noTargets') }] : []),
               ...targets.map((o) => ({ value: o.value, label: o.label })),
