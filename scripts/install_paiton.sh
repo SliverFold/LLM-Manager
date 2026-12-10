@@ -23,7 +23,7 @@
 #   --kv-cache:   KV cache type (auto|kv4|fp8) — passed to the launcher
 #   --context:    max context tokens (e.g. 262144 for 262K) — passed to the launcher
 set -euo pipefail
-log() { echo "[$(date '+%Y-%d %H:%M:%S')] $*"; }
+log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"; }
 
 MODEL="${1:-qwen38}"
 PORT="${2:-}"

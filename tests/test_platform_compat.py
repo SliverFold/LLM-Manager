@@ -35,3 +35,26 @@ def test_windows_disks_shape():
     assert disks
     for d in disks:
         assert d['mount'] and d['total_gb'] > 0 and 0 <= d['percent'] <= 100
+
+
+def test_subprocess_text_survives_any_code_page():
+    # a child printing bytes that are invalid in UTF-8 and in cp1250 (0x88,
+    # 0x98) must not fail a text-mode subprocess.run on Windows
+    import subprocess
+    code = "import sys; sys.stdout.buffer.write(b'ok \\x88\\x98\\xff end')"
+    if not pc.IS_WINDOWS:
+        return
+    for enc in (None, 'utf-8', 'cp1250', 'cp932'):
+        kw = dict(capture_output=True, text=True) if enc is None else dict(capture_output=True, encoding=enc)
+        r = subprocess.run([sys.executable, '-c', code], **kw)
+        assert r.stdout.startswith('ok ') and r.stdout.endswith(' end')
+    # a caller that chose strict decoding keeps it; on Windows the decode error
+    # dies in communicate()'s reader thread and stdout comes back as None,
+    # which is what every default text-mode call used to get
+    r = subprocess.run([sys.executable, '-c', code], capture_output=True, encoding='utf-8', errors='strict')
+    assert r.stdout is None
+
+
+def test_windows_launcher_uses_utf8_mode():
+    with open(os.path.join(pc.REPO_DIR, 'windows', 'launcher.ps1'), encoding='utf-8') as f:
+        assert "$env:PYTHONUTF8 = '1'" in f.read()

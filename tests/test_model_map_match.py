@@ -74,6 +74,7 @@ def test_mmproj_never_claimed_by_weight_refs():
 
 def test_route_uses_the_shared_matcher():
     """The inline A-D ladder was extracted so it can be tested at all."""
-    src = open(os.path.join(os.path.dirname(A.__file__), 'app.py')).read()
+    with open(os.path.join(os.path.dirname(A.__file__), 'app.py'), encoding='utf-8') as f:
+        src = f.read()
     assert "cand = _mm_match(ref, m['name'], disk, is_svc)" in src
     assert 'def _mm_match(' in src

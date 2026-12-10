@@ -1181,9 +1181,51 @@ def detect_llamacpp():
                     out['version'] = first[:60]
                 except (OSError, IndexError):
                     pass
+        if pc.IS_WINDOWS:
+            if not out['version']:
+                # release zips unpack as llama-bNNNN-bin-win-<backend>-x64
+                m = re.search(r'llama-(b\d+)-bin-win-', binary, re.IGNORECASE)
+                if m:
+                    out['version'] = m.group(1)
+            warning = _llamacpp_cuda_runtime_missing(binary)
+            if warning:
+                out['detail'] += f' — {warning}'
     else:
         out['detail'] = 'no llama-server binary (native build or docker image)'
     return out
+
+
+def _llamacpp_cuda_runtime_missing(binary):
+    """Windows: a CUDA build of llama.cpp ships the CUDA runtime as a separate
+    cudart-llama-bin-win-cuda-*.zip. Without cudart64_*.dll next to the exe
+    (or on PATH) ggml-cuda.dll does not load and llama-server silently runs
+    on the CPU ("Available devices: (none)"). Returns a warning or ''."""
+    bin_dir = Path(binary).parent
+    if not (bin_dir / 'ggml-cuda.dll').exists():
+        return ''
+    # The DLL needs the runtime of ITS CUDA major (a cuda-12.4 build loads
+    # cudart64_12.dll; a CUDA 13 toolkit on PATH does not help). The release
+    # folder names it; the manager's own install dir does not, so any major.
+    m = re.search(r'cuda-(\d+)', str(bin_dir), re.IGNORECASE)
+    major = m.group(1) if m else '*'
+    needed = [f'cudart64_{major}.dll', f'cublas64_{major}.dll']
+    dirs = [bin_dir] + [Path(p) for p in os.environ.get('PATH', '').split(os.pathsep) if p]
+    missing = []
+    for name in needed:
+        found = False
+        for d in dirs:
+            try:
+                if any(d.glob(name)):
+                    found = True
+                    break
+            except OSError:
+                continue
+        if not found:
+            missing.append(name)
+    if not missing:
+        return ''
+    return (f'CUDA build without the CUDA runtime ({", ".join(missing)}): '
+            'llama-server runs on the CPU. Update reinstalls it with the runtime.')
 
 
 def detect_ollama():
@@ -1599,14 +1641,21 @@ def _job_worker(job_id, log_file, cmd, cwd=None):
             lf.write(f'=== install started {datetime.now():%Y-%m-%d %H:%M:%S} ===\n')
             lf.write('$ ' + ' '.join(cmd) + '\n\n')
             lf.flush()
-            proc = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT,
-                                    start_new_session=True, cwd=cwd)
-            with JOBS_LOCK:
-                job = JOBS.get(job_id)
-                if job:
-                    job['proc_pid'] = proc.pid
-            proc.wait()
-            rc = proc.returncode
+            if pc.IS_WINDOWS and cmd and cmd[0] == 'bash':
+                # Linux-only .sh job reached on Windows: `bash` here is WSL's
+                # launcher, which fails with a cryptic execvpe error (or runs
+                # in a distro that cannot see this machine's files).
+                lf.write(_windows_unsupported(Path(cmd[1]).stem if len(cmd) > 1 else 'this job') + '\n')
+                rc = 1
+            else:
+                proc = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT,
+                                        start_new_session=True, cwd=cwd)
+                with JOBS_LOCK:
+                    job = JOBS.get(job_id)
+                    if job:
+                        job['proc_pid'] = proc.pid
+                proc.wait()
+                rc = proc.returncode
         with JOBS_LOCK:
             job = JOBS.get(job_id)
             if job:
@@ -3283,6 +3332,28 @@ def _validate_gguf_dest(dest):
     return None
 
 
+def _windows_model_download_cmd(kind, repo, file_arg, slug, dest_root=None):
+    """Windows counterpart of the download_*_model.sh scripts. `bash` on a
+    Windows PATH is usually WSL's launcher (no distro, or not this machine's
+    files), so the download runs with the manager's own Python and the
+    huggingface_hub CLI from requirements.txt, into the same folders the
+    scripts use. Ollama pulls natively."""
+    if kind == 'ollama':
+        return pc.script_argv(SCRIPTS_DIR / 'windows' / 'download_ollama_model.ps1') + \
+            ['-Repo', repo] + (['-Quant', file_arg] if file_arg else [])
+    home = Path.home()
+    if kind == 'vllm':
+        dest = home / 'vllm-models' / slug
+    elif kind == 'llamacpp':
+        dest = Path(dest_root or home / 'models' / 'gguf') / slug
+    else:
+        dest = home / '.lmstudio' / 'models' / slug
+    cmd = [sys.executable, '-m', 'huggingface_hub.cli.hf', 'download', repo]
+    if file_arg:
+        cmd += ['--include', file_arg]
+    return cmd + ['--local-dir', str(dest)]
+
+
 def _start_model_job(kind, params):
     """Start a model download job for vLLM or LM Studio.
     params: {model: slug, dest?: gguf scan root for llamacpp downloads}.
@@ -3328,7 +3399,11 @@ def _start_model_job(kind, params):
         }
         _ACTIVE[f'{kind}-model'] = job_id
     LOG_DIR.mkdir(exist_ok=True)
-    cmd = ['bash', str(SCRIPTS_DIR / script), entry['repo'], file_arg, entry['slug']] + extra_args
+    if pc.IS_WINDOWS:
+        cmd = _windows_model_download_cmd(kind, entry['repo'], file_arg, entry['slug'],
+                                          extra_args[0] if extra_args else None)
+    else:
+        cmd = ['bash', str(SCRIPTS_DIR / script), entry['repo'], file_arg, entry['slug']] + extra_args
     t = threading.Thread(target=_job_worker, args=(job_id, log_file, cmd), daemon=True)
     t.start()
     return job_id, None

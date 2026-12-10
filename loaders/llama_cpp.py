@@ -8,6 +8,16 @@ from .base import (Loader, _run, expand, load_platform_config, pid_file,
                    scan_gguf_dirs, write_scripts, which)
 
 
+def _manager_windows_binary():
+    """Windows: the build the manager's installer put in ~/llama.cpp/bin (with
+    the CUDA runtime) wins over another llama-server earlier on PATH, which
+    may be a CUDA build without cudart that runs on the CPU. None elsewhere."""
+    if not IS_WINDOWS:
+        return None
+    exe = os.path.join(os.path.expanduser('~'), 'llama.cpp', 'bin', 'llama-server.exe')
+    return exe if os.path.isfile(exe) else None
+
+
 class LlamaCppLoader(Loader):
     key = 'llama_cpp'
     default_port = 8010
@@ -88,7 +98,7 @@ class LlamaCppLoader(Loader):
     ]
 
     def detect(self):
-        binary = which('llama-server') or which('llama-server-macos')
+        binary = _manager_windows_binary() or which('llama-server') or which('llama-server-macos')
         if binary:
             r = _run([binary, '--version'], timeout=10)
             version = r.stdout.strip().splitlines()[0] if r and r.stdout else None
@@ -182,7 +192,7 @@ class LlamaCppLoader(Loader):
         # proper RPATH from the installer's CMAKE_INSTALL_RPATH; this covers
         # installs made before that fix. `${...:-}` keeps `set -u` happy.)
         lib_export = ''
-        _bin = which('llama-server')
+        _bin = _manager_windows_binary() or which('llama-server')
         _libdirs: list = []
         if _bin:
             _libdir = os.path.normpath(os.path.join(os.path.dirname(os.path.realpath(_bin)), '..', 'lib'))

@@ -634,7 +634,7 @@ def _find_pid_psutil(pattern):
     """pgrep -f equivalent without a subprocess per poll: regex over the
     shared /proc cmdline snapshot, lowest pid wins (same as pgrep's first line)."""
     try:
-        rx = re.compile(pattern)
+        rx = pc.process_regex(pattern)
     except re.error:
         return None
     me = os.getpid()
@@ -2782,7 +2782,7 @@ def _clear_stale_native_process(service, port):
         except Exception:
             continue
         try:
-            if re.search(pattern, cmdline):
+            if pc.process_regex(pattern).search(cmdline):
                 own.append(proc)
         except re.error:
             if pattern in cmdline:
@@ -8014,7 +8014,7 @@ def _proc_cpu_cores(pattern):
     if not pattern:
         return None
     try:
-        rx = re.compile(pattern)
+        rx = pc.process_regex(pattern)
     except re.error:
         return None
     me = os.getpid()
@@ -13038,6 +13038,9 @@ def restart_hermes_gateway():
 
 if __name__ == '__main__':
     # Start the service
+    if pc.IS_WINDOWS and not sys.flags.utf8_mode:
+        print('warning: Python UTF-8 mode is off; files are read in the system code page. '
+              'Start the backend with windows\\manager.ps1 (or set PYTHONUTF8=1).', flush=True)
     default_port = pc.windows_manager_ports()[0] if pc.IS_WINDOWS else 9000
     port = int(os.environ.get('PORT', default_port))
     # Windows: the service is expected to serve the LAN (token gate). Linux:

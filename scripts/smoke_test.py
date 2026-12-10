@@ -46,7 +46,7 @@ def main():
     base = f'http://127.0.0.1:{args.port}'
     log = tempfile.NamedTemporaryFile(prefix='llm-manager-smoke-', suffix='.log', delete=False)
     env = dict(os.environ, PORT=str(args.port), HOST='127.0.0.1', PYTHONUNBUFFERED='1',
-               PYTHONIOENCODING='utf-8', LLM_MANAGER_NO_SHIM='1')
+               PYTHONIOENCODING='utf-8', PYTHONUTF8='1', LLM_MANAGER_NO_SHIM='1')
     proc = subprocess.Popen([sys.executable, os.path.join(REPO, 'app.py')], cwd=REPO,
                             env=env, stdout=log, stderr=subprocess.STDOUT)
     failed = []

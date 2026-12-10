@@ -2821,7 +2821,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
             bare
             onToggle={() => closeCard('llamacpp')}
           >
-            <CardDescription>{t('inst.llamacppDesc')}</CardDescription>
+            <CardDescription>{t(winKinds ? 'inst.llamacppDescWin' : 'inst.llamacppDesc')}</CardDescription>
             <VendorChips gpus={llamacpp?.gpus} active={llamacpp?.active} />
             <div className="flex flex-wrap items-center gap-2">
               {llamacpp?.installed_at && (

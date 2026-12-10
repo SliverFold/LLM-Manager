@@ -16,7 +16,7 @@
 #
 # Idempotent: re-running is a no-op when the file is already present.
 set -euo pipefail
-log() { echo "[$(date '+%Y-%d %H:%M:%S')] $*"; }
+log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*"; }
 
 REPO="${1:?repo required}"
 FILE="${2:?file required}"

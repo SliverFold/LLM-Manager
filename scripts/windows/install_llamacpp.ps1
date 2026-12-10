@@ -96,5 +96,10 @@ if (-not (($userPath -split ';') -contains $bin)) {
     [Environment]::SetEnvironmentVariable('Path', ($userPath.TrimEnd(';') + ';' + $bin).TrimStart(';'), 'User')
     Write-Output "added $bin to the user PATH"
 }
-& (Join-Path $bin 'llama-server.exe') --version 2>&1 | Select-Object -First 3 | ForEach-Object { "$_" }
+# llama-server prints its version on stderr; under 'Stop' Windows PowerShell
+# turns that into a terminating error and the finished install reported failure.
+& {
+    $ErrorActionPreference = 'Continue'
+    & (Join-Path $bin 'llama-server.exe') --version 2>&1 | Select-Object -First 3 | ForEach-Object { "$_" }
+}
 Write-Output "llama.cpp $($rel.tag_name) installed in $bin"

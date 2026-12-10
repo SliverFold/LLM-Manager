@@ -14,6 +14,33 @@ import psutil
 IS_WINDOWS = sys.platform == 'win32'
 REPO_DIR = os.path.dirname(os.path.abspath(__file__))
 
+
+def _tolerant_subprocess_text():
+    """Windows: one encoding for the manager, whatever the system code page.
+
+    The launcher runs the backend in Python's UTF-8 mode (PYTHONUTF8=1), so
+    files are read and written as UTF-8 like on Linux. Child programs
+    (PowerShell, winget, cmd) still print in the console's code page (cp1250,
+    cp1252, cp932, cp936...), and a text-mode subprocess decodes strictly: one
+    unexpected byte in a localized message raised UnicodeDecodeError and
+    failed the whole request. Text-mode subprocesses now replace bytes that do
+    not decode, unless the caller chose its own `errors`. Linux untouched."""
+    if not IS_WINDOWS or getattr(subprocess.Popen, '_llm_manager_tolerant', False):
+        return
+    original = subprocess.Popen.__init__
+
+    def __init__(self, *args, **kwargs):
+        if kwargs.get('errors') is None and (kwargs.get('text') or kwargs.get('universal_newlines')
+                                             or kwargs.get('encoding')):
+            kwargs['errors'] = 'replace'
+        original(self, *args, **kwargs)
+
+    subprocess.Popen.__init__ = __init__
+    subprocess.Popen._llm_manager_tolerant = True
+
+
+_tolerant_subprocess_text()
+
 # systemd unit -> Windows scheduled task (windows\setup.ps1 registers them).
 WIN_TASKS = {'vllm-manager-backend': 'LLM-Manager Backend',
              'vllm-manager-frontend': 'LLM-Manager Frontend'}
@@ -186,6 +213,15 @@ def run_script(path, timeout, env=None):
         return subprocess.CompletedProcess(argv, rc, out.read(), err.read())
 
 
+def process_regex(pattern):
+    """Compile a service's process_pattern. Case-insensitive on Windows, where
+    file names are: a llama-server found on PATH can run as `llama-server.EXE`,
+    which a pattern written as `llama-server(?:\\.exe)?` must still match.
+    Raises re.error like re.compile."""
+    import re
+    return re.compile(pattern, re.IGNORECASE if IS_WINDOWS else 0)
+
+
 def pids_matching(pattern):
     """`pgrep -f pattern`: pids whose command line matches the regex (not ours)."""
     if not IS_WINDOWS:
@@ -193,7 +229,7 @@ def pids_matching(pattern):
         return [int(p) for p in r.stdout.split() if int(p) != os.getpid()]
     import re
     try:
-        rx = re.compile(pattern)
+        rx = process_regex(pattern)
     except re.error:
         return []
     out = []
