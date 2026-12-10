@@ -584,10 +584,9 @@ try:
     win = webview.create_window(
         a.title, a.url, width=a.width, height=a.height, resizable=True,
         js_api=_webui_bridge(),
-        private_mode=False,
-        storage_path=str(_home / "webcache" / "main"),
     )
-    webview.start()  # blocks until the window is closed
+    webview.start(private_mode=False,
+                  storage_path=str(_home / "webcache" / "main"))  # blocks
 except Exception as e:  # noqa: BLE001
     print(f"Could not open the GUI window: {e}", file=sys.stderr)
     print("Try QT_QPA_PLATFORM=xcb (X11) or =wayland, depending on your session.",
