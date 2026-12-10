@@ -28,6 +28,7 @@ import { useState, useEffect, useRef } from 'react';
 import { Server, MessageSquare, PowerOff, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { getApiUrl } from '@/lib/api-config';
+import { getSettings, saveSettings } from '@/lib/dashboard-settings';
 import { useLang } from '@/lib/i18n';
 
 export default function DashboardPage() {
@@ -197,6 +198,25 @@ export default function DashboardPage() {
 
   // "Unload all" — stop every service (big, small, dual_tp, dual_pp) at once.
   const [stopAllLoading, setStopAllLoading] = useState(false);
+  // Quit policy: should the *backend's own death* (window close, AppImage
+  // stop, restart) also unload models? Default off — models are user-owned
+  // and expensive; the Unload-all button is the explicit lever. Durable in
+  // dashboard settings (child_care_on_stop), read live by the backend.
+  const [unloadOnQuit, setUnloadOnQuit] = useState(false);
+  useEffect(() => {
+    getSettings().then(s => {
+      if (s && typeof s.child_care_on_stop === 'boolean') setUnloadOnQuit(s.child_care_on_stop);
+    });
+  }, []);
+  const toggleUnloadOnQuit = async (v: boolean) => {
+    setUnloadOnQuit(v);
+    if (await saveSettings({ child_care_on_stop: v }))
+      toast.success(v ? t('page.quitPolicyOn') : t('page.quitPolicyOff'));
+    else {
+      setUnloadOnQuit(!v);
+      toast.error(t('page.quitPolicyFailed'));
+    }
+  };
   const [showAddService, setShowAddService] = useState(false);
 
   // Dashboard | Chat tabs: Chat talks to /api/chat inside the dashboard —
@@ -414,6 +434,18 @@ export default function DashboardPage() {
                     {stopAllLoading ? t('page.unloading') : t('page.unloadAll')}
                   </span>
                 </Button>
+                <label
+                  className="flex h-7 cursor-pointer select-none items-center gap-1.5 px-1 text-[11px] text-muted-foreground"
+                  title={t('page.unloadOnQuitHint')}
+                >
+                  <input
+                    type="checkbox"
+                    className="h-3 w-3 cursor-pointer"
+                    checked={unloadOnQuit}
+                    onChange={e => toggleUnloadOnQuit(e.target.checked)}
+                  />
+                  <span className="hidden xl:inline">{t('page.unloadOnQuit')}</span>
+                </label>
               </div>
             </div>
 

@@ -8,10 +8,12 @@
 #   backend  : runtime/py python + wheels -> app.py        (Flask, :9100)
 #   frontend : runtime/node node          -> server.js     (Next standalone, :3100)
 #
-# 'stop' (and any manager death: window close, systemctl stop) also unloads
-# every model/container/venv the Manager started — the AppImage owns them.
+# 'stop' leaves running model services alone (they survive like on the
+# classic install); 'stop --all' unloads every model/container first.
+# A durable opt-in for unload-on-quit lives in the dashboard settings
+# (checkbox next to Unload-all), which the backend honors on any death.
 #
-# Commands:  (none) | start | stop | restart | status | logs | ports | gui | install-service | uninstall-service
+# Commands:  (none) | start | stop [--all] | restart | status | logs | ports | gui | install-service | uninstall-service
 # GUI:       Bare './AppImage' opens the dashboard as a window app when a desktop
 #            session exists, else starts headless. 'gui' forces the window. The
 #            engine auto-installs into the data home on first run (~130 MB).
@@ -151,7 +153,6 @@ do_start() {
   if [ "$EXT_API" -eq 0 ]; then
   ( cd "$HOME_DIR/app" && \
     exec env PYTHONPATH="$HOME_DIR/runtime/wheels" PYTHONUNBUFFERED=1 \
-    LLM_MANAGER_CHILD_CARE=1 \
     LLM_MANAGER_DASHBOARD_PORT="$FRONTEND_PORT" \
     HOST="$HOST_BIND" PORT="$BACKEND_PORT" \
     nohup "$PY" app.py ) >>"$LOGS/backend.log" 2>&1 </dev/null &
@@ -207,7 +208,12 @@ if changed:
 }
 
 do_stop() {
-  local stopped=0 owned=0 s i
+  local stopped=0 owned=0 s i all="${1:-}"
+  # 'stop --all': evict models/containers even when the durable policy
+  # (child_care_on_stop) says survive — stop_all API first, then us.
+  if [ "$all" = "--all" ] && alive backend; then
+    curl -s -m 120 -X POST "http://127.0.0.1:$BACKEND_PORT/api/stop_all" >/dev/null 2>&1 || true
+  fi
   for s in backend frontend; do
     if alive "$s"; then
       kill "$(cat "$RUN/$s.pid")" 2>/dev/null || true
@@ -215,12 +221,18 @@ do_stop() {
       stopped=1
     fi
   done
-  # The backend's exit handler unloads every model/container/venv it manages;
-  # wait for it to finish (its TimeoutStopSec budget) before declaring done.
+  # If child care is on (settings toggle / env override) the backend's exit
+  # handler unloads models; wait for it to finish (its TimeoutStopSec
+  # budget) before declaring done.
   for i in $(seq 1 40); do alive backend || break; sleep 1; done
   for s in backend frontend; do rm -f "$RUN/$s.pid"; done
   if [ "$owned" = 1 ]; then
-    echo "Stopped (model services and containers unloaded)."
+    if [ "$all" = "--all" ]; then
+      echo "Stopped (model services and containers unloaded)."
+    else
+      echo "Stopped. Model services are left running (unload them from the"
+      echo "dashboard, or use 'stop --all'; Settings can make this inverse)."
+    fi
   elif [ "$stopped" = 1 ]; then
     echo "Stopped (attached Manager left running)."
   else
@@ -356,7 +368,7 @@ do_gui() {
   if [ "$window_failed" = 1 ]; then
     echo "Window did not open — the Manager keeps running; open http://localhost:$FRONTEND_PORT in a browser." >&2
   elif [ "$started_by_gui" = 1 ]; then
-    echo "Window closed — stopping LLM-Manager (it was started by this command)."
+    echo "Window closed — stopping LLM-Manager (it was started by this command; models stay loaded)."
     do_stop
   fi
 }
@@ -393,7 +405,6 @@ Environment="HOST=$HOST_BIND"
 Environment="PORT=$BACKEND_PORT"
 Environment="PYTHONPATH=$HOME_DIR/runtime/wheels"
 Environment="PYTHONUNBUFFERED=1"
-Environment="LLM_MANAGER_CHILD_CARE=1"
 Environment="LLM_MANAGER_DASHBOARD_PORT=$FRONTEND_PORT"
 EnvironmentFile=-$HOME_DIR/app/config/security.env
 ExecStart=$PY $HOME_DIR/app/app.py
@@ -445,7 +456,7 @@ do_uninstall_service() {
 case "${1:-default}" in
   default) do_default ;;
   start) do_start ;;
-  stop) do_stop ;;
+  stop) do_stop "${2:-}" ;;
   restart) do_stop; do_start ;;
   status) do_status ;;
   logs) do_logs ;;

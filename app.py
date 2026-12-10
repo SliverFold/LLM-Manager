@@ -8328,16 +8328,32 @@ def _totals_flush_now(reason):
 def _child_care_enabled():
     """True when this backend should unload its model services on death.
 
-    The AppImage sets LLM_MANAGER_CHILD_CARE=1 in its units and do_start: an
-    AppImage IS the whole system for its user, so when it stops, every model
-    and container it started should stop with it. The classic install leaves
-    the var unset and keeps the long-standing behavior (models survive a
-    backend restart / upgrade)."""
-    return os.environ.get("LLM_MANAGER_CHILD_CARE", "").strip().lower() in ("1", "true", "yes", "on")
+    Default is OFF everywhere (0.5.442): models cost minutes to load, run
+    detached, and users were surprised when closing the window evicted
+    them. The durable policy is the dashboard-settings key
+    'child_care_on_stop' (checkbox next to Unload-all); the env var
+    LLM_MANAGER_CHILD_CARE (1/0) overrides it for scripts and old unit
+    files. Models are always evictable explicitly: dashboard Unload-all,
+    'AppImage stop --all', or POST /api/stop_all.
+    """
+    env = os.environ.get("LLM_MANAGER_CHILD_CARE", "").strip().lower()
+    if env in ("1", "true", "yes", "on"):
+        return True
+    if env in ("0", "false", "no", "off"):
+        return False
+    try:
+        return bool(_load_settings().get("child_care_on_stop", False))
+    except Exception:
+        return False
 
 
 def _child_care_shutdown():
-    """Kill the models/containers/venvs this manager started (best effort)."""
+    """Kill the models/containers/venvs this manager started (best effort).
+
+    Registered unconditionally — the policy can flip at runtime via the
+    settings checkbox, so re-check it at call time."""
+    if not _child_care_enabled():
+        return
     try:
         results = _stop_all_local(shutdown=True)
         touched = [k for k, v in results.items() if v.get("message") != "not running"]
@@ -8348,10 +8364,7 @@ def _child_care_shutdown():
         print(f"child-care: stop-all failed on shutdown: {e}", flush=True)
 
 
-if _child_care_enabled():
-    # Also unload on a clean interpreter exit (no signal). The signal handler
-    # below uses os._exit, so the two paths never double-run.
-    atexit.register(_child_care_shutdown)
+atexit.register(_child_care_shutdown)  # gate lives inside the handler (toggle is live)
 
 
 def _totals_signal_handler(signum, frame):
@@ -8749,8 +8762,8 @@ def get_settings():
 @app.route('/api/settings', methods=['POST'])
 def update_settings():
     """Merge known dashboard settings (welcome_shown: bool, cost_per_kwh:
-    float, currency: str, model_map_expanded: [str]). Unknown keys are
-    ignored so future keys never 400 old builds."""
+    float, currency: str, model_map_expanded: [str], child_care_on_stop:
+    bool). Unknown keys are ignored so future keys never 400 old builds."""
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({'success': False, 'error': 'invalid JSON body'}), 400
@@ -8758,6 +8771,8 @@ def update_settings():
         settings = _load_settings()
         if 'welcome_shown' in data:
             settings['welcome_shown'] = bool(data['welcome_shown'])
+        if 'child_care_on_stop' in data:
+            settings['child_care_on_stop'] = bool(data['child_care_on_stop'])
         if 'cost_per_kwh' in data:
             try:
                 settings['cost_per_kwh'] = float(data['cost_per_kwh'])

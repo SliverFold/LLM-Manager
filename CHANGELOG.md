@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.442] - 2026-12-10
+
+- **Changed: closing the AppImage (or any Manager stop) no longer unloads your models.** Models cost minutes to load and run detached; evicting them because the control panel closed surprised users, and the behavior differed between the AppImage (unload) and the classic install (survive). Now both leave models running until you explicitly unload: the dashboard **Unload all** button, `AppImage stop --all`, or `POST /api/stop_all`. A new **"Unload on quit"** checkbox next to Unload-all restores the old closed-system behavior durably (dashboard setting `child_care_on_stop`); `LLM_MANAGER_CHILD_CARE=1/0` overrides it for scripts.
+
 # [0.5.441] - 2026-12-10
 
 - **Fixed (root cause): Copy anywhere in the AppImage window — including web tabs.** QtWebEngine gates `navigator.clipboard.writeText` behind the *clipboard-sanitized-write* permission, which it never answers: a page-side write was denied (NotAllowedError) or hung. The window now auto-grants that permission via Qt 6.8+ `QWebEnginePermission` (`permissionRequested`) on **every** view — dashboard and web tabs alike — so any embedded page's native Copy buttons work with no page-side code. Note Blink rejects `writeText` without a user activation, so no-gesture calls still reject by design. Also detached pywebview's legacy `featurePermissionRequested` handler, which crashed the window (TypeError → PyQt abort) the moment any permission request fired.

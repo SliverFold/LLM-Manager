@@ -10,6 +10,7 @@ export interface DashboardSettings {
   cost_per_kwh?: number;
   currency?: string;
   model_map_expanded?: string[];
+  child_care_on_stop?: boolean;
 }
 
 export async function getSettings(): Promise<DashboardSettings | null> {
