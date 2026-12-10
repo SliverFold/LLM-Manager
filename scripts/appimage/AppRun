@@ -13,7 +13,7 @@
 # A durable opt-in for unload-on-quit lives in the dashboard settings
 # (checkbox next to Unload-all), which the backend honors on any death.
 #
-# Commands:  (none) | start | stop [--all] | restart | status | logs | ports | gui | install-service | uninstall-service
+# Commands:  (none) | start | stop [--all] | restart | status | logs | ports | gui | install-service | uninstall-service | service [status|on|off]
 # GUI:       Bare './AppImage' opens the dashboard as a window app when a desktop
 #            session exists, else starts headless. 'gui' forces the window. The
 #            engine auto-installs into the data home on first run (~130 MB).
@@ -453,6 +453,77 @@ do_uninstall_service() {
   echo "Service units removed. Your config stays in $HOME_DIR (delete to reset)."
 }
 
+installed_unit_family() {
+  # Which Manager unit family is installed as user services: the classic
+  # installer names them vllm-manager-*, install-service names them
+  # llm-manager-*. Prints the first hit; nothing if no install exists.
+  local fam dir="${UNIT_DIR:-$HOME/.config/systemd/user}"
+  for fam in llm-manager vllm-manager; do
+    if [ -f "$dir/$fam-backend.service" ] && [ -f "$dir/$fam-frontend.service" ]; then
+      echo "$fam"
+      return 0
+    fi
+  done
+  return 1
+}
+
+do_service() {
+  # The in-window switch between the two ways to run the Manager:
+  #   on  = enable+start the installed services and attach this instance
+  #         to them (the boot-managed Manager; no private backend here)
+  #   off = stop+disable them; the AppImage takes its own backend back
+  # 'status' answers in key=val form for the GUI's floating switch.
+  # The GUI button shells out here, so one switch serves button and shell.
+  local act="${1:-status}" fam units up i st
+  fam="$(installed_unit_family || true)"
+  if [ "$act" = status ]; then
+    if [ -z "$fam" ]; then echo "installed=0"; return 0; fi
+    resolve_api 1
+    st="$(systemctl --user is-enabled "$fam-backend.service" 2>/dev/null || true)"
+    echo "installed=1 family=$fam enabled=${st:-unknown}"
+    st="$(systemctl --user is-active "$fam-backend.service" 2>/dev/null || true)"
+    echo "active=${st:-unknown}"
+    echo "mode=$([ "${EXT_API:-0}" = 1 ] && echo attached || echo standalone)"
+    return 0
+  fi
+  if [ -z "$fam" ]; then
+    echo "No installed Manager services to switch (install-service first, or the classic installer)." >&2
+    return 1
+  fi
+  units="$fam-backend.service $fam-frontend.service"
+  if [ "$act" = on ]; then
+    # Retire the private stack FIRST: the unit and our own backend would
+    # otherwise fight for the unit's backend port.
+    do_stop >/dev/null 2>&1 || true
+    systemctl --user enable --now $units
+    # The unit's backend port comes from its Environment (9000 for classic
+    # installs); teach the probe list to find it, then attach.
+    up="$(sed -n 's/.*Environment="PORT=\([0-9]*\)".*/\1/p' \
+          "${UNIT_DIR:-$HOME/.config/systemd/user}/$fam-backend.service" | head -1)"
+    for i in $(seq 1 30); do
+      case "$(curl -fs -m 2 "http://127.0.0.1:${up:-9000}/api/totals" 2>/dev/null || true)" in
+        *active_seconds*) break ;;
+      esac
+      sleep 1
+    done
+    MANAGER_PROBE_PORTS="${up:-9000} 9000" do_start
+    echo "Services enabled — this AppImage now attaches to the installed Manager."
+  elif [ "$act" = off ]; then
+    systemctl --user disable --now $units 2>/dev/null || true
+    # Its exit handler gets ~45s (model unload); wait for the port release
+    # before rebinding or our backend dies on EADDRINUSE.
+    for i in $(seq 1 60); do
+      systemctl --user is-active --quiet "$fam-backend.service" 2>/dev/null || break
+      sleep 1
+    done
+    do_start
+    echo "Services disabled — the AppImage runs its own Manager again."
+  else
+    echo "usage: $0 service [status|on|off]" >&2
+    return 1
+  fi
+}
+
 case "${1:-default}" in
   default) do_default ;;
   start) do_start ;;
@@ -464,5 +535,6 @@ case "${1:-default}" in
   gui) do_gui ;;
   install-service) do_install_service ;;
   uninstall-service) do_uninstall_service ;;
+  service) do_service "${2:-status}" ;;
   *) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

@@ -330,10 +330,12 @@ def _webui_bridge():
 
     try:
         try:
-            from qtpy.QtCore import Q_ARG, QMetaObject, QObject, Qt, QTimer, QUrl, pyqtSlot
+            from qtpy.QtCore import (Q_ARG, QEvent, QMetaObject, QObject, Qt,
+                                     QTimer, QUrl, pyqtSignal, pyqtSlot)
             from qtpy.QtWidgets import QMainWindow, QTabBar, QTabWidget
         except ImportError:
-            from PyQt6.QtCore import Q_ARG, QMetaObject, QObject, Qt, QTimer, QUrl, pyqtSlot
+            from PyQt6.QtCore import (Q_ARG, QEvent, QMetaObject, QObject, Qt,
+                                      QTimer, QUrl, pyqtSignal, pyqtSlot)
             from PyQt6.QtWidgets import QMainWindow, QTabBar, QTabWidget
     except Exception:
         class _NoQt:
@@ -347,12 +349,18 @@ def _webui_bridge():
     windows = {}  # url -> QMainWindow (legacy fallback, reuse + keep refs)
 
     class Launcher(QObject):
+        # Fired from the service-toggle worker thread when AppRun finishes;
+        # Qt queues it onto the GUI thread for the button refresh.
+        _svc_done = pyqtSignal()
+
         def __init__(self):
             super().__init__()
             self.tabs = None       # QTabWidget once installed over the dashboard
             self.home = None       # the dashboard's own WebView (never closable)
             self.host = None       # the QMainWindow hosting the tab widget
             self.webtabs = {}      # netloc -> QWebEngineView (one tab per host)
+            self.svc_btn = None    # floating pill: toggle installed services
+            self.svc_busy = False
             # Qt chrome cannot see the page's CSS, so the frontend pushes its
             # theme through the bridge (Bridge.set_theme); meanwhile the dark
             # canvas default matches _page_bg's pre-paint colour.
@@ -431,6 +439,8 @@ def _webui_bridge():
             mode = str(mode)
             self.theme = mode if mode in ("dark", "light") else "dark"
             self._style_tabs()
+            if self.svc_btn is not None:
+                self._service_paint(getattr(self, "_svc_st", None) or {})
             try:  # popups/menus/palette follow too
                 try:
                     from qtpy.QtWidgets import QApplication
@@ -478,6 +488,10 @@ def _webui_bridge():
                 self._style_tabs()
                 tabs.tabCloseRequested.connect(self._close)
                 host_window.setCentralWidget(tabs)
+                try:
+                    self._service_switch()
+                except Exception as e:  # noqa: BLE001
+                    _plog(f"[gui] service switch unavailable: {e}")
                 _plog("[gui] tab bar installed over the dashboard")
             except Exception as e:  # noqa: BLE001
                 _plog(f"[gui] tabify failed, using extra windows: {e}")
@@ -491,6 +505,162 @@ def _webui_bridge():
                     del self.webtabs[k]
             self.tabs.removeTab(i)
             w.deleteLater()
+
+        # -- installed-Manager switch --------------------------------------
+        # When this machine also has a classic/install-service Manager
+        # installed as user services, a floating pill bottom-left swaps
+        # between the two ways of running it:
+        #   ON  = the services start at login and this window attaches
+        #         to them (Manager keeps running with the window closed)
+        #   OFF = nothing at login; this AppImage runs its own Manager
+        # The pill sits on the QMainWindow, not the tab bar: the tab bar
+        # auto-hides while only the Manager tab is open. Hovering shows
+        # the explanation (QToolTip, themed by _apply_chrome_theme); the
+        # click shells out to "AppRun service on|off" so the GUI and a
+        # terminal share exactly one switch.
+        def _appcmd(self):
+            d = os.environ.get("APPDIR") or ""
+            p = os.path.join(d, "AppRun") if d else ""
+            if p and os.access(p, os.X_OK):
+                return p
+            img = os.environ.get("APPIMAGE") or ""
+            return img if img and os.access(img, os.X_OK) else None
+
+        def _service_status(self, cmd):
+            import subprocess
+            try:
+                out = subprocess.run([cmd, "service", "status"],
+                                     capture_output=True, text=True,
+                                     timeout=30).stdout
+            except Exception as e:  # noqa: BLE001
+                _plog(f"[gui] service probe failed: {e}")
+                return None
+            st = {}
+            for line in out.splitlines():
+                for tok in line.split():
+                    if "=" in tok:
+                        k, v = tok.split("=", 1)
+                        st[k] = v
+            return st or None
+
+        def _service_switch(self):
+            cmd = self._appcmd()
+            if cmd is None:
+                return
+            st = self._service_status(cmd)
+            if not st or st.get("installed") != "1":
+                return
+            try:
+                from qtpy.QtCore import Qt
+                from qtpy.QtWidgets import QPushButton
+            except ImportError:
+                from PyQt6.QtCore import Qt
+                from PyQt6.QtWidgets import QPushButton
+            btn = QPushButton("", self.host)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.clicked.connect(lambda: self._service_toggle(cmd, btn))
+            self.svc_btn = btn
+            self._svc_done.connect(lambda: self._service_refresh(cmd, btn))
+            self._service_paint(st)
+            self._service_place()
+            btn.show()
+            btn.raise_()
+            self.host.installEventFilter(self)
+            _plog(f"[gui] service switch installed: {st}")
+
+        def _service_refresh(self, cmd, btn):
+            btn.setEnabled(True)
+            self._service_paint(self._service_status(cmd) or {})
+            # The switch restarted the frontend against a new backend;
+            # the page is showing a dead connection — repaint it.
+            QTimer.singleShot(1200, self._reload_home)
+
+        def _reload_home(self):
+            try:
+                if self.home is not None and QWebEngineView is not None:
+                    view = self.home.findChild(QWebEngineView)
+                    if view is not None:
+                        view.reload()
+            except Exception as e:  # noqa: BLE001
+                _plog(f"[gui] home reload after switch failed: {e}")
+
+        def _service_paint(self, st):
+            btn = self.svc_btn
+            if btn is None:
+                return
+            on = st.get("enabled", "") == "enabled"
+            btn.setEnabled(True)
+            btn.setText("Manager service: on" if on
+                        else "Manager service: off")
+            swap = ("Switching restarts this window's backend (a few "
+                    "seconds); model services keep running either way.")
+            if on:
+                btn.setToolTip(
+                    "<b>Installed Manager service: ON</b><br>"
+                    "The installed Manager starts at login, and this "
+                    "AppImage attaches to it.<br>"
+                    "Click to go AppImage-only: the services stop, "
+                    "nothing starts at login, and this AppImage runs "
+                    "its own Manager.<br>" + swap)
+            else:
+                btn.setToolTip(
+                    "<b>Installed Manager service: OFF</b><br>"
+                    "Nothing starts at login; this AppImage runs its "
+                    "own Manager.<br>"
+                    "Click to use the installed services instead: the "
+                    "Manager starts now and at login, and this window "
+                    "attaches to it.<br>" + swap)
+            dark = self.theme == "dark"
+            fg, bg, bd, hv = (("rgba(201,204,214,0.85)", "rgba(34,36,46,0.8)",
+                               "#343746", "#2f3140") if dark else
+                              (("rgba(58,63,74,0.85)", "rgba(242,243,246,0.85)",
+                                "#d7dae1", "#e8eaef")))
+            btn.setStyleSheet(
+                f"QPushButton {{ background: {bg}; color: {fg};"
+                f" border: 1px solid {bd}; border-radius: 10px;"
+                " padding: 4px 12px; font-weight: 500; }"
+                f"QPushButton:hover {{ background: {hv}; }}"
+                "QPushButton:disabled { color: #9aa0ad; }")
+            btn.adjustSize()
+
+        def _service_place(self):
+            btn = self.svc_btn
+            if btn is None or self.host is None:
+                return
+            btn.adjustSize()
+            btn.move(14, max(0, self.host.height() - btn.height() - 16))
+            btn.raise_()
+
+        def _service_toggle(self, cmd, btn):
+            import subprocess
+            import threading
+            if self.svc_busy:
+                return
+            self.svc_busy = True
+            target = "off" if btn.text().endswith(": on") else "on"
+            btn.setEnabled(False)
+            btn.setText(f"switching service {target} ...")
+            btn.adjustSize()
+
+            def work():
+                try:
+                    r = subprocess.run([cmd, "service", target],
+                                       capture_output=True, text=True,
+                                       timeout=300)
+                    _plog(f"[gui] service {target}: rc={r.returncode} "
+                          f"{(r.stdout or r.stderr or '').strip()[:150]}")
+                except Exception as e:  # noqa: BLE001
+                    _plog(f"[gui] service {target} failed: {e}")
+                self.svc_busy = False
+                self._svc_done.emit()
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def eventFilter(self, obj, event):
+            # keep the pill pinned bottom-left while the window resizes
+            if obj is self.host and event.type() == QEvent.Type.Resize:
+                self._service_place()
+            return super().eventFilter(obj, event)
 
         # -- opening -------------------------------------------------------
         @pyqtSlot(str, str)
@@ -612,7 +782,9 @@ def _webui_bridge():
                 try:
                     from webview.platforms.qt import BrowserView
                     inst = list(BrowserView.instances.values())[0]
-                    inst.grab().save(shot)
+                    # grab the whole window, not just the page: the tab
+                    # bar and the service pill live on the host chrome
+                    (launcher.host or inst).grab().save(shot)
                     _plog(f"[gui] test screenshot -> {shot}")
                 except Exception as e:  # noqa: BLE001
                     _plog(f"[gui] test screenshot failed: {e}")
