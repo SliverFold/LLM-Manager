@@ -1555,6 +1555,141 @@ def searxng_toggle(action):
     return True, None
 
 
+def searxng_engines():
+    """Engine catalog for the card: the image's default engine list (cached on
+    the host at first read, so the panel also works while stopped) merged with
+    the host settings.yml overrides. Returns ({'engines': [...]}, error)."""
+    cache = SEARXNG_DIR / 'engines_cache.json'
+    defaults = None
+    docker = shutil.which('docker')
+    if docker:
+        # The image ships the searx package at /usr/local/searxng; the default
+        # exec python can't import it, so read the bundled settings.yml by path.
+        rc, txt = _run([docker, 'exec', SEARXNG_CONTAINER, 'cat',
+                        '/usr/local/searxng/searx/settings.yml'], timeout=40)
+        if rc == 0:
+            try:
+                data = yaml.safe_load(txt) or {}
+                defs = [e for e in (data.get('engines') or [])
+                        if isinstance(e, dict) and e.get('name')]
+                if defs:
+                    defaults = defs
+                    try:
+                        cache.write_text(json.dumps(defs), encoding='utf-8')
+                    except OSError:
+                        pass
+            except yaml.YAMLError:
+                pass
+    if defaults is None and cache.exists():
+        try:
+            defaults = json.loads(cache.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            defaults = None
+    if not defaults:
+        return None, 'could not read the engine list (start SearXNG once to load it)'
+    overrides = {}
+    sp = SEARXNG_DIR / 'settings.yml'
+    if sp.exists():
+        try:
+            hdata = yaml.safe_load(sp.read_text(encoding='utf-8')) or {}
+            for e in (hdata.get('engines') or []):
+                if isinstance(e, dict) and e.get('name'):
+                    overrides[str(e['name'])] = bool(e.get('disabled'))
+        except (OSError, yaml.YAMLError):
+            pass
+    engines = []
+    seen = set()
+    for e in defaults:
+        name = str(e['name'])
+        if name in seen:
+            continue
+        seen.add(name)
+        engines.append({'name': name,
+                        'disabled': overrides.get(name, bool(e.get('disabled'))),
+                        'categories': [str(c) for c in (e.get('categories') or [])][:5],
+                        'overridden': name in overrides})
+    return {'engines': engines}, None
+
+
+def _searxng_fix_dir_perms():
+    """The SearXNG entrypoint chowns /etc/searxng (the host settings dir) to
+    the image user (uid 977) on every container start, so the manager user
+    can't rewrite settings.yml. Restore host ownership — via docker exec as
+    root when running, a throwaway container when stopped. Returns bool."""
+    docker = shutil.which('docker')
+    if not docker:
+        return False
+    uid, gid = os.getuid(), os.getgid()
+    rc, out = _run([docker, 'ps', '--filter', f'name=^/{SEARXNG_CONTAINER}$',
+                    '--format', '{{.Names}}'], timeout=15)
+    if rc == 0 and out.strip():
+        rc2, _ = _run([docker, 'exec', '-u', '0', SEARXNG_CONTAINER, 'chown',
+                       '-R', f'{uid}:{gid}', '/etc/searxng'], timeout=20)
+        return rc2 == 0
+    rc3, out3 = _run([docker, 'ps', '-a',
+                      '--filter', f'name=^/{SEARXNG_CONTAINER}$',
+                      '--format', '{{.Names}}'], timeout=15)
+    if rc3 == 0 and out3.strip():
+        rc4, _ = _run([docker, 'run', '--rm', '--entrypoint', 'sh',
+                       '-v', f'{SEARXNG_DIR}:/fix', 'searxng/searxng:latest',
+                       '-c', f'chown -R {uid}:{gid} /fix'], timeout=60)
+        return rc4 == 0
+    return False
+
+
+def searxng_set_engines(updates):
+    """Apply [{name, disabled}, ...] to the host settings.yml and restart the
+    container only if it was running (a stopped SearXNG stays stopped).
+    Returns ({'updated': n, 'restarted': bool}, error)."""
+    if not isinstance(updates, list) or not updates:
+        return None, 'updates must be a non-empty list'
+    sp = SEARXNG_DIR / 'settings.yml'
+    if not sp.exists():
+        return None, 'SearXNG settings not found — install SearXNG first'
+    try:
+        data = yaml.safe_load(sp.read_text(encoding='utf-8')) or {}
+    except (OSError, yaml.YAMLError) as exc:
+        return None, f'settings.yml unreadable: {exc}'
+    engines: list = [e for e in (data.get('engines') or []) if isinstance(e, dict)]
+    by_name: dict = {str(e.get('name')): e for e in engines if e.get('name')}
+    n = 0
+    for u in updates[:300]:
+        if not isinstance(u, dict):
+            continue
+        name = str(u.get('name') or '').strip()
+        if not name:
+            continue
+        e = by_name.get(name)
+        if e is None:
+            e = {'name': name}
+            engines.append(e)
+            by_name[name] = e
+        e['disabled'] = bool(u.get('disabled'))
+        n += 1
+    if not n:
+        return None, 'no valid engine names in updates'
+    data['engines'] = engines
+    try:
+        sp.write_text(yaml.safe_dump(data, sort_keys=False), encoding='utf-8')
+    except OSError:
+        # Container re-owns the dir at start (uid 977) — take it back and retry.
+        if not _searxng_fix_dir_perms():
+            return None, 'could not write settings.yml (permissions)'
+        try:
+            sp.write_text(yaml.safe_dump(data, sort_keys=False), encoding='utf-8')
+        except OSError as exc:
+            return None, f'could not write settings.yml: {exc}'
+    restarted = False
+    docker = shutil.which('docker')
+    if docker:
+        rc, out = _run([docker, 'ps', '--filter', f'name=^/{SEARXNG_CONTAINER}$',
+                        '--format', '{{.Names}}'], timeout=15)
+        if rc == 0 and out.strip():  # only restart if it was actually running
+            rc2, _ = _run([docker, 'restart', SEARXNG_CONTAINER], timeout=90)
+            restarted = rc2 == 0
+    return {'updated': n, 'restarted': restarted}, None
+
+
 def detect_vcc(profile=''):
     """Hermes-VCC (instant context compaction) state for one profile."""
     home, name = _hermes_profile_home(profile)

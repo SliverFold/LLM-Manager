@@ -12239,6 +12239,28 @@ def installer_searxng_toggle():
         return jsonify({'success': False, 'message': err}), 400
     return jsonify({'success': True, **installer.detect_searxng()})
 
+@app.route('/api/installer/searxng/engines', methods=['GET'])
+def installer_searxng_engines():
+    """SearXNG engine catalog for the card panel: image defaults (cached on the
+    host after the first read while the container runs) merged with the
+    settings.yml overrides. Each entry: name, disabled, categories."""
+    payload, err = installer.searxng_engines()
+    if err:
+        return jsonify({'success': False, 'message': err}), 400
+    return jsonify({'success': True, **payload})
+
+@app.route('/api/installer/searxng/engines', methods=['POST'])
+def installer_searxng_engines_apply():
+    """Enable/disable engines. Body: {updates: [{name, disabled}, ...]}.
+    Writes settings.yml and restarts the container only if it was already
+    running — a stopped SearXNG stays stopped, the change applies on its next
+    start."""
+    body = request.get_json(silent=True) or {}
+    payload, err = installer.searxng_set_engines(body.get('updates'))
+    if err:
+        return jsonify({'success': False, 'message': err}), 400
+    return jsonify({'success': True, **payload})
+
 @app.route('/api/installer/openviking/toggle', methods=['POST'])
 def installer_openviking_toggle():
     """Start/stop the OpenViking systemd-user services (server + embeddings).

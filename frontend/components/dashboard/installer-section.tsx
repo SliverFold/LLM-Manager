@@ -19,7 +19,7 @@ import { openWebUI, isInApp } from '@/lib/open-webui';
 import { pollMs } from '@/hooks/use-dashboard-data';
 import { useLang } from '@/lib/i18n';
 import { copyText } from '@/lib/clipboard';
-import { Cpu, Bot, Download, RefreshCw, ExternalLink, CheckCircle2, AlertCircle, Trash2, XCircle, Image as ImageIcon, Sparkles, Brain, ChevronDown, Search, Zap, Gauge, Terminal, Boxes, FileText, Copy, Palette, Link2 } from 'lucide-react';
+import { Cpu, Bot, Download, RefreshCw, ExternalLink, CheckCircle2, AlertCircle, Trash2, XCircle, Image as ImageIcon, Sparkles, Brain, ChevronDown, Search, Zap, Gauge, Terminal, Boxes, FileText, Copy, Palette, Link2, SlidersHorizontal } from 'lucide-react';
 
 export type VendorState = {
   gpus?: Record<string, string> | null;
@@ -2101,6 +2101,56 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
       toast.error(t('inst.sxToggleFailed', { msg: e?.message || String(e) }));
     } finally {
       setSxToggling(false);
+    }
+  };
+
+  // SearXNG engine picker: the image's default engine list (cached host-side on
+  // first read while the container runs) merged with settings.yml overrides.
+  // Edits are staged locally and applied in ONE POST — which also restarts the
+  // container (~30 s), hence the explicit Apply button.
+  const [sxEngOpen, setSxEngOpen] = useState(false);
+  const [sxEngines, setSxEngines] = useState<null | { name: string; disabled: boolean; categories: string[] }[]>(null);
+  const [sxEngDraft, setSxEngDraft] = useState<Record<string, boolean>>({});
+  const [sxEngBusy, setSxEngBusy] = useState(false);
+  const [sxEngNote, setSxEngNote] = useState('');
+  const [sxEngFilter, setSxEngFilter] = useState('');
+  const loadSxEngines = async () => {
+    if (sxEngines) return;
+    setSxEngBusy(true);
+    try {
+      const res = await fetch(getApiUrl('/api/installer/searxng/engines'));
+      const data: { success: boolean; engines?: { name: string; disabled: boolean; categories: string[] }[]; message?: string } = await res.json();
+      if (data.success) setSxEngines(data.engines || []);
+      else setSxEngNote(t('inst.sxEngFail', { msg: data.message || 'error' }));
+    } catch (e: any) {
+      setSxEngNote(t('inst.sxEngFail', { msg: e?.message || String(e) }));
+    } finally {
+      setSxEngBusy(false);
+    }
+  };
+  const applySxEngines = async () => {
+    const updates = Object.entries(sxEngDraft).map(([name, disabled]) => ({ name, disabled }));
+    if (!updates.length) return;
+    setSxEngBusy(true);
+    setSxEngNote(t('inst.sxEngApplying'));
+    try {
+      const res = await fetch(getApiUrl('/api/installer/searxng/engines'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updates }),
+      });
+      const data: { success: boolean; restarted?: boolean; message?: string } = await res.json();
+      if (data.success) {
+        setSxEngines((prev) => (prev || []).map((e) => (e.name in sxEngDraft ? { ...e, disabled: sxEngDraft[e.name] } : e)));
+        setSxEngDraft({});
+        setSxEngNote(data.restarted ? t('inst.sxEngApplied') : t('inst.sxEngAppliedStopped'));
+        setStatusTick((x) => x + 1);
+      } else {
+        setSxEngNote(t('inst.sxEngFail', { msg: data.message || 'error' }));
+      }
+    } catch (e: any) {
+      setSxEngNote(t('inst.sxEngFail', { msg: e?.message || String(e) }));
+    } finally {
+      setSxEngBusy(false);
     }
   };
 
@@ -4315,6 +4365,12 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                     <RefreshCw className={`h-3 w-3 ${sxToggling ? 'animate-spin' : ''}`} />
                     {sx.running ? t('inst.sxStop') : t('inst.sxStart')}
                   </Button>
+                  <Button size="sm" variant="outline" className="h-6 gap-1 px-2 text-[11px]"
+                    onClick={() => { const next = !sxEngOpen; setSxEngOpen(next); if (next) loadSxEngines(); }}
+                    disabled={installing !== null || uninstalling !== null}>
+                    <SlidersHorizontal className="h-3 w-3" />
+                    {t('inst.sxEngBtn')}
+                  </Button>
                   <Button variant="destructive" size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startUninstall('searxng')} disabled={uninstalling !== null || installing !== null}>
                     <Trash2 className="h-3 w-3" />
                     {uninstalling === 'searxng' ? t('inst.uninstalling') : t('inst.uninstall')}
@@ -4329,6 +4385,48 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
               )}
               <InstallerLogsButton kind="searxng" label="SearXNG" t={t} />
             </div>
+            {/* Engine picker panel — checkboxes stage locally; Apply writes
+                settings.yml once and restarts the container (only if running). */}
+            {sxEngOpen && sx?.installed && (
+              <div className="mt-1 rounded-md border border-border/60 p-2">
+                <div className="mb-1 flex flex-wrap items-center gap-2">
+                  <input value={sxEngFilter} onChange={(e) => setSxEngFilter(e.target.value)}
+                    placeholder={t('inst.sxEngFilter')}
+                    className="h-6 w-40 rounded-md border border-input bg-transparent px-2 text-[11px] outline-none focus-visible:border-ring" />
+                  <span className="text-[11px] text-muted-foreground">
+                    {t('inst.sxEngCount', { n: (sxEngines || []).filter((e) => !(e.name in sxEngDraft ? sxEngDraft[e.name] : e.disabled)).length })}
+                  </span>
+                  {Object.keys(sxEngDraft).length > 0 && (
+                    <>
+                      <Button size="sm" className="h-6 px-2 text-[11px]" onClick={applySxEngines} disabled={sxEngBusy}>{t('inst.sxEngApply')}</Button>
+                      <Button size="sm" variant="ghost" className="h-6 px-2 text-[11px]" onClick={() => setSxEngDraft({})}>{t('inst.sxEngRevert')}</Button>
+                    </>
+                  )}
+                  {sxEngBusy && <RefreshCw className="h-3 w-3 animate-spin text-muted-foreground" />}
+                </div>
+                {sxEngines === null && (
+                  <div className="text-[11px] text-muted-foreground">{t('inst.sxEngLoading')}</div>
+                )}
+                {sxEngines !== null && (
+                  <div className="max-h-52 overflow-y-auto pr-1">
+                    {sxEngines
+                      .filter((e) => { const q = sxEngFilter.trim().toLowerCase(); return !q || e.name.toLowerCase().includes(q); })
+                      .map((e) => {
+                        const off = e.name in sxEngDraft ? sxEngDraft[e.name] : e.disabled;
+                        return (
+                          <label key={e.name} className="flex cursor-pointer items-center gap-2 py-0.5 text-[11px] hover:bg-muted/40">
+                            <input type="checkbox" checked={!off} onChange={() => setSxEngDraft((d) => ({ ...d, [e.name]: !off }))} />
+                            <span className={off ? 'text-muted-foreground' : ''}>{e.name}</span>
+                            {e.categories.length > 0 && <span className="text-[10px] text-muted-foreground/60">{e.categories.slice(0, 2).join(', ')}</span>}
+                          </label>
+                        );
+                      })}
+                  </div>
+                )}
+                {sxEngNote && <div className="mt-1 text-[11px] text-amber-600 dark:text-amber-400">{sxEngNote}</div>}
+                <div className="mt-1 text-[10px] text-muted-foreground">{t('inst.sxEngNote')}</div>
+              </div>
+            )}
             {sx && !sx.docker && (
               <div className="text-[11px] text-amber-600 dark:text-amber-400">{t('inst.sxDockerNeeded')}</div>
             )}
