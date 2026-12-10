@@ -24,7 +24,7 @@ from datetime import datetime, date
 from pathlib import Path
 
 from loaders import all_loaders, get_loader
-from loaders.base import next_free_port, make_service_key, _scripts_dir, tail_file
+from loaders.base import next_free_port, make_service_key, _scripts_dir, service_key_file, tail_file
 from loaders.hardware import host_profile
 import platform_compat as pc
 
@@ -203,6 +203,39 @@ def load_services_config():
     return {}
 
 SERVICES = load_services_config()
+
+
+def _reconcile_service_keys():
+    """Make every stored card's API key the one its start script will read.
+
+    Strata/Radiance bake a per-card key into the container, and clients (Hermes,
+    the chat page) read it from the card in services.json. Those files used to
+    live next to the code, so the installed Manager and the AppImage each held a
+    different key for the same card: the container came up with one, Hermes sent
+    the other, and the chat answered nothing but HTTP 401. The key file now lives
+    in the shared config tree; this pass re-points any card still reading a
+    per-tree file and heals a file that disagrees with its card.
+    """
+    for key, svc in SERVICES.items():
+        api_key = (svc.get('api_key') or '').strip()
+        if not api_key:
+            continue
+        loader = str(svc.get('loader') or '')
+        if loader not in ('strata', 'radiance'):
+            continue
+        try:
+            path = service_key_file(loader, key)
+            if os.path.exists(path) and open(path).read().strip() == api_key:
+                continue
+            with open(path, 'w') as f:
+                f.write(api_key)
+            os.chmod(path, 0o600)
+            print(f"service key: {key} -> {path} (card value wins, shared tree)", flush=True)
+        except Exception as e:
+            print(f"service key reconcile failed for {key}: {e}", flush=True)
+
+
+_reconcile_service_keys()
 
 def _rocm_smi():
     """Resolve rocm-smi to an absolute path — systemd user services get a minimal PATH (/usr/bin:/bin) that lacks /opt/rocm/bin."""
@@ -3423,6 +3456,12 @@ echo "Starting service, log: {log_file}"
                     **service.get('default_params', {}),
                     'port': port,
                     'gpus': gpus,
+                    # The card's stored key wins over any key file: clients
+                    # (Hermes, the chat page, strata connect) already dial with
+                    # it, and a re-generated script must not mint or adopt a
+                    # different one — that mismatch is what made every chat on
+                    # the card answer 401.
+                    'existing_key': service.get('api_key', ''),
                     # vLLM/llama_cpp bake the YaRN factor into the script when
                     # the chosen context is above the model's native window.
                     'native_window': _model_native_window(service['model'], service),
@@ -5295,17 +5334,21 @@ def _point_hermes_profile_at_gateway(service_key, service):
             raise RuntimeError(f'hermes profile create failed: {(r.stdout + r.stderr).strip()[:300]}')
     spec = installer.MEDIA_BACKENDS['litellm']
     key = _litellm_master_key(Path(os.path.expanduser(spec['dir'])))
+    _write_profile_env(pdir, 'HERMES_MODEL_API_KEY', key)
     settings = [
         ('model.default', f'svc-{service_key}'),
         ('model.provider', 'custom'),
         ('model.base_url', f"http://127.0.0.1:{spec['port']}/v1"),
-        ('model.api_key', '${HERMES_MODEL_API_KEY}'),
+        # Literal, not ${HERMES_MODEL_API_KEY}: see
+        # _ensure_strata_hermes_profile — a ref can resolve to a cached secret
+        # that is older than the .env, and the gateway answers HTTP 401.
+        ('model.api_key', key),
         ('model.context_length', '0'),
     ]
     for k, v in settings:
         subprocess.run(['hermes', '-p', profile, 'config', 'set', k, v],
                        capture_output=True, text=True, timeout=30, env=env)
-    _write_profile_env(pdir, 'HERMES_MODEL_API_KEY', key)
+    _verify_hermes_key_ref(profile, pdir, key, env)
     return profile
 
 
@@ -5480,11 +5523,15 @@ def _ensure_cloud_hermes_profile(eid, ep, model_id):
         if r.returncode != 0:
             raise RuntimeError(f'hermes profile create failed: {(r.stdout + r.stderr).strip()[:300]}')
     ak = ep.get('api_key') or ''
+    if ak:
+        _write_profile_env(pdir, 'HERMES_MODEL_API_KEY', ak)
     settings = [
         ('model.default', model_id),
         ('model.provider', 'custom'),
         ('model.base_url', ep.get('base_url') or ''),
-        ('model.api_key', '${HERMES_MODEL_API_KEY}' if ak else ''),
+        # Literal: see _ensure_strata_hermes_profile on ${...} refs and stale
+        # cached secrets.
+        ('model.api_key', ak),
         ('model.context_length', '0'),
     ]
     for key, val in settings:
@@ -5493,7 +5540,7 @@ def _ensure_cloud_hermes_profile(eid, ep, model_id):
         subprocess.run(['hermes', '-p', profile, 'config', 'set', key, val],
                        capture_output=True, text=True, timeout=30, env=env)
     if ak:
-        _write_profile_env(pdir, 'HERMES_MODEL_API_KEY', ak)
+        _verify_hermes_key_ref(profile, pdir, ak, env)
     if eps.get(eid) is not None and (eps[eid].get('hermes_profile') or '') != profile:
         eps[eid]['hermes_profile'] = profile
         _cloud_save(eps)
@@ -7405,11 +7452,15 @@ def _ensure_hermes_profile(service_key, service):
         ctx_val = str(ctx) if ctx else '0'
     else:
         ctx_val = '0'
+    if api_key:
+        _write_profile_env(pdir, 'HERMES_MODEL_API_KEY', api_key)
     settings = [
         ('model.default', model_id),
         ('model.provider', 'custom'),
         ('model.base_url', f'http://127.0.0.1:{port}/v1' if port else ''),
-        ('model.api_key', '${HERMES_MODEL_API_KEY}' if api_key else ''),
+        # Literal: see _ensure_strata_hermes_profile on ${...} refs and stale
+        # cached secrets.
+        ('model.api_key', api_key),
         ('model.context_length', ctx_val),
     ]
     for key, val in settings:
@@ -7418,7 +7469,7 @@ def _ensure_hermes_profile(service_key, service):
         subprocess.run(['hermes', '-p', profile, 'config', 'set', key, val],
                        capture_output=True, text=True, timeout=30, env=env)
     if api_key:
-        _write_profile_env(pdir, 'HERMES_MODEL_API_KEY', api_key)
+        _verify_hermes_key_ref(profile, pdir, api_key, env)
     return profile
 
 
@@ -7470,6 +7521,17 @@ def _ensure_strata_hermes_profile(service_key, service):
     # _service_api_port); otherwise use the engine port itself.
     port = _service_api_port(service_key, service)
     api_key = service.get('api_key', '')
+    # The key goes into the profile's .env as well as the config, for anything
+    # else that reads the profile (strata monitor, a hand-written ref).
+    if api_key:
+        _write_profile_env(pdir, 'HERMES_MODEL_API_KEY', api_key)
+    # model.api_key is written LITERAL, not as '${HERMES_MODEL_API_KEY}'. Hermes
+    # resolves such refs through the profile's cached secret scope, and that
+    # snapshot can be older than the file: this machine kept answering with a key
+    # from a request dump dated Dec 4 while the .env held the current one, so
+    # every chat to the card died with HTTP 401 "missing or wrong API key".
+    # The card is the source of truth (its start script bakes that exact key into
+    # the container), so hand Hermes the same bytes.
     # NOTE: model.context_length is pinned to 0 (not omitted) — 0 = "use whatever
     # the model reports" (auto-detect from the live /v1/models). A static value
     # would override the detection and go stale whenever the service's context
@@ -7479,7 +7541,7 @@ def _ensure_strata_hermes_profile(service_key, service):
         ('model.default', _strata_model_id(service_key, service)),
         ('model.provider', 'custom'),
         ('model.base_url', f'http://127.0.0.1:{port}/v1' if port else ''),
-        ('model.api_key', '${HERMES_MODEL_API_KEY}'),
+        ('model.api_key', api_key),
         ('model.context_length', '0'),
     ]
     for key, val in settings:
@@ -7488,18 +7550,28 @@ def _ensure_strata_hermes_profile(service_key, service):
         subprocess.run(['hermes', '-p', profile, 'config', 'set', key, val],
                        capture_output=True, text=True, timeout=30, env=env)
     if api_key:
-        env_file = pdir / '.env'
-        line = f'HERMES_MODEL_API_KEY={api_key}'
-        try:
-            text = env_file.read_text() if env_file.exists() else ''
-            if 'HERMES_MODEL_API_KEY' in text:
-                text = re.sub(r'^HERMES_MODEL_API_KEY=.*$', line, text, flags=re.M)
-            else:
-                text = (text + ('\n' if text and not text.endswith('\n') else '')) + line + '\n'
-            env_file.write_text(text)
-        except Exception as e:
-            raise RuntimeError(f'could not write profile .env: {e}')
+        _verify_hermes_key_ref(profile, pdir, api_key, env)
     return profile
+
+
+def _verify_hermes_key_ref(profile, pdir, api_key, env):
+    """Make sure the profile actually sends THIS card's key.
+
+    A ${VAR} ref that resolves to a cached snapshot, or a secret store that kept
+    an older key, both look like a wrong key on the model server (HTTP 401, and
+    silence in the chat) rather than a setup fault. Ask Hermes what it resolves
+    to; if it is not this card's key, put the literal key back.
+    """
+    try:
+        r = subprocess.run(['hermes', '-p', profile, 'config', 'get', '--raw', 'model.api_key'],
+                           capture_output=True, text=True, timeout=30, env=env)
+        got = (r.stdout or '').strip()
+    except Exception:
+        return
+    if got == api_key:
+        return
+    subprocess.run(['hermes', '-p', profile, 'config', 'set', 'model.api_key', api_key],
+                   capture_output=True, text=True, timeout=30, env=env)
 
 
 def _svc_cache_avg(service_key):

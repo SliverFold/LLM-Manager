@@ -20,7 +20,8 @@ import urllib.error
 import urllib.request
 import secrets
 from pathlib import Path
-from .base import Loader, _run, _scripts_dir, expand, load_platform_config, write_scripts, which
+from .base import (Loader, _run, expand, load_platform_config, service_key_file,
+                   write_scripts, which)
 from .hardware import host_profile
 
 IMAGE = 'ghcr.io/niko1221/strata'
@@ -683,9 +684,11 @@ class StrataLoader(Loader):
         # reads it), so the key survives container recreation and can be used by
         # clients (Hermes, strata connect, the manager's chat page). Re-generation
         # (changed params) must keep the existing key — clients already use it.
-        scripts_dir = _scripts_dir()
-        os.makedirs(scripts_dir, exist_ok=True)
-        key_file = os.path.join(scripts_dir, f'strata_{key}.key')
+        # The file lives in the SHARED config tree, not next to the code: the
+        # installed Manager and the AppImage are different code trees, and when
+        # each kept its own key file the same card started with one key while
+        # Hermes was configured with the other — chats died with HTTP 401.
+        key_file = service_key_file('strata', key)
         existing_key = (params.get('existing_key')
                         or (open(key_file).read().strip() if os.path.exists(key_file) else ''))
         api_key = existing_key or secrets.token_hex(24)

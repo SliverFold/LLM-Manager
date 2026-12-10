@@ -20,7 +20,7 @@ import re
 import secrets
 import struct
 import time
-from .base import Loader, _run, expand, load_platform_config, write_scripts, which, _scripts_dir
+from .base import Loader, _run, expand, load_platform_config, service_key_file, write_scripts, which, _scripts_dir
 from .strata import _run as _strata_run  # reuse the same _run helper (same base)
 
 IMAGE = 'stilldeadcode/radiance'
@@ -394,9 +394,11 @@ class RadianceLoader(Loader):
         # reads it), so the key survives container recreation and can be used by
         # clients (Hermes, the manager's chat page). Re-generation (changed params)
         # must keep the existing key — clients already use it.
+        # Shared config tree, not next to the code: see loaders/base.py
+        # service_key_file() — one card, one key, whichever Manager starts it.
         scripts_dir = _scripts_dir()
         os.makedirs(scripts_dir, exist_ok=True)
-        key_file = os.path.join(scripts_dir, f'radiance_{key}.key')
+        key_file = service_key_file('radiance', key)
         existing_key = (params.get('existing_key')
                         or (open(key_file).read().strip() if os.path.exists(key_file) else ''))
         api_key = existing_key or secrets.token_hex(24)
