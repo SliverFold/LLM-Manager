@@ -2,6 +2,16 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+## [0.5.416] - 2026-12-09
+### Fixed — readable dropdowns inside the AppImage window
+- QtWebEngine renders `<select>` popups, right-click menus and tooltips with
+  **Qt widgets, not page CSS** — so the dashboard's theme never reached them
+  and pickers (GPU selectors, installer lists…) appeared as tiny text in a
+  black box on a white frame. The window now applies an app-wide Qt
+  stylesheet at startup (Fusion style, dark menus, comfortable 14px items):
+  one fix covers every native popup in the app. HTML dropdowns (Radix) were
+  never affected.
+
 ## [0.5.415] - 2026-12-09
 ### Added — a Chat tab: chat inside the dashboard itself
 - **Dashboard | Chat tabs at the top of the page.** The Chat tab talks to
