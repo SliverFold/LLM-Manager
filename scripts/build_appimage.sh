@@ -62,15 +62,33 @@ export PATH="$CACHE/bin:$PATH"
 
 # --- 2. runtimes (cached downloads) ------------------------------------------
 say "bundled runtimes (python + node)"
+# The version-discovery APIs occasionally answer empty/HTML (CI saw a JSON
+# decode crash on 0.5.415), so: authenticate when a token is present, retry,
+# and fall back to a pinned known-good release instead of dying.
+gh_get() {
+  local hdr=() t
+  [ -n "${GITHUB_TOKEN:-}" ] && hdr=(-H "Authorization: Bearer $GITHUB_TOKEN")
+  for t in 1 2 3; do
+    if curl -fsL "${hdr[@]}" "$1"; then return 0; fi
+    sleep $((t * 3))
+  done
+  return 1
+}
+PY_FALLBACK_URL="https://github.com/astral-sh/python-build-standalone/releases/download/20261208/cpython-3.12.16+20261208-x86_64-unknown-linux-gnu-install_only.tar.gz"
+NODE_FALLBACK="node-v20.20.2-linux-x64.tar.xz"
 py_base="cpython-${PY_TAG}"
 if [ ! -x "$CACHE/py/bin/python3" ]; then
-  py_url="$(curl -fsL 'https://api.github.com/repos/astral-sh/python-build-standalone/releases/latest' \
+  py_url="$(gh_get 'https://api.github.com/repos/astral-sh/python-build-standalone/releases/latest' \
     | python3 -c 'import json,sys,re
 tag = re.escape("'"$PY_TAG"'")
 for a in json.load(sys.stdin)["assets"]:
     n = a["name"]
     if re.match(rf"^cpython-{tag}\.[0-9]+\+.*-x86_64-unknown-linux-gnu-install_only\.tar\.gz$", n):
-        print(a["browser_download_url"]); break')"
+        print(a["browser_download_url"]); break' 2>/dev/null || true)"
+  if [ -z "$py_url" ]; then
+    py_url="$PY_FALLBACK_URL"
+    echo "python: release API unavailable — pinned fallback"
+  fi
   [ -n "$py_url" ] || { echo "no python-build-standalone $PY_TAG release found" >&2; exit 1; }
   echo "python: $py_url"
   curl -fL "$py_url" | tar xz -C "$CACHE"          # extracts to python/
@@ -78,8 +96,8 @@ for a in json.load(sys.stdin)["assets"]:
 fi
 if [ ! -x "$CACHE/node/bin/node" ]; then
   node_file="$(curl -fsL "https://nodejs.org/dist/latest-v${NODE_MAJOR}.x/" \
-    | grep -o "node-v${NODE_MAJOR}\.[0-9.]*-linux-x64\.tar\.xz" | sort -u | tail -1)"
-  [ -n "$node_file" ] || { echo "no node v${NODE_MAJOR} tarball found" >&2; exit 1; }
+    | grep -o "node-v${NODE_MAJOR}\.[0-9.]*-linux-x64\.tar\.xz" | sort -u | tail -1 || true)"
+  [ -n "$node_file" ] || node_file="$NODE_FALLBACK"
   echo "node: $node_file"
   curl -fL "https://nodejs.org/dist/latest-v${NODE_MAJOR}.x/$node_file" | tar xJ -C "$CACHE"
   mv "$CACHE"/node-v${NODE_MAJOR}*linux-x64 "$CACHE/node"
