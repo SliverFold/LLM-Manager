@@ -78,13 +78,22 @@ do_start() {
   sync_payload
   mkdir -p "$LOGS" "$RUN"
   load_security_env
-  if alive backend && alive frontend; then
-    echo "Already running — dashboard: http://localhost:${FRONTEND_PORT}  API: http://localhost:${BACKEND_PORT}"
+  # ports.env may point API_URL at an ALREADY-RUNNING Manager (e.g. the
+  # systemd install on :9000). In that case the portable app attaches to it
+  # instead of starting a second, empty backend — one source of truth.
+  EXT_API=0
+  case "$API_URL" in
+    "http://localhost:${BACKEND_PORT}"|"http://127.0.0.1:${BACKEND_PORT}"|"http://[::1]:${BACKEND_PORT}") ;;
+    *) EXT_API=1 ;;
+  esac
+  if { [ "$EXT_API" -eq 1 ] || alive backend; } && alive frontend; then
+    echo "Already running — dashboard: http://localhost:${FRONTEND_PORT}  API: $API_URL"
     return 0
   fi
   [ -x "$PY" ] || { echo "runtime missing at $PY — re-run: $0 start" >&2; exit 1; }
   # exec keeps the daemon's real pid in $!; redirects live on the subshell so
   # nothing spawned here holds the launching terminal's stdout open.
+  if [ "$EXT_API" -eq 0 ]; then
   ( cd "$HOME_DIR/app" && \
     exec env PYTHONPATH="$HOME_DIR/runtime/wheels" PYTHONUNBUFFERED=1 \
     LLM_MANAGER_CHILD_CARE=1 \
@@ -92,6 +101,7 @@ do_start() {
     HOST="$HOST_BIND" PORT="$BACKEND_PORT" \
     nohup "$PY" app.py ) >>"$LOGS/backend.log" 2>&1 </dev/null &
   echo $! >"$RUN/backend.pid"
+  fi
   # The Next **standalone** server freezes next.config rewrites into
   # routes-manifest.json at BUILD time (it never re-evaluates config at
   # startup, and ignores a next.config.* sitting beside server.js). Repoint

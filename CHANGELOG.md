@@ -2,6 +2,17 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.423] - 2026-12-09
+- Chat is no longer blocked when the portable app and the installed Manager
+  coexist: the origin wall now accepts **any loopback dashboard port**
+  (:3000, :3100, ...). DNS rebinding stays blocked by the Host wall; the
+  token wall is unchanged. Non-loopback origins must still match the
+  dashboard port exactly.
+- The AppImage can attach to an already-running Manager instead of serving
+  an empty private one: write `API_URL=http://127.0.0.1:9000` into
+  `~/.local/share/llm-manager/ports.env` and the portable frontend proxies
+  to that backend, skipping its own (one source of truth for services).
+
 # [0.5.422] - 2026-12-09
 - AppImage Chat/API fix (real cause of 0.5.421's attempt): Next standalone
   **never** re-evaluates next.config at startup — `/api` rewrites are frozen

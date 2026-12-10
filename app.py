@@ -49,20 +49,23 @@ DASHBOARD_PORT = int(os.environ.get('LLM_MANAGER_DASHBOARD_PORT') or 3000)
 app.config['MAX_CONTENT_LENGTH'] = 32 * 1024 * 1024  # no giant-upload DoS
 
 def _origin_ok(origin):
-    """Browser Origin must be the dashboard itself: same host as we are
-    addressed as, or a loopback name, and on the dashboard port."""
+    """Browser Origin must be a local dashboard. A loopback name on ANY port
+    is allowed (dev :3000, AppImage :3100, ...): the rebinding wall is the
+    Host check, not a pinned port — and the Manager serves its own dashboard
+    on whichever port the deployment picked. Non-loopback origins must be
+    addressed as our own host AND carry the dashboard port."""
     if not origin:
         return True  # CLI/SDK never send Origin
     import urllib.parse as _up
     o = _up.urlsplit(origin)
-    if o.port != DASHBOARD_PORT or o.scheme not in ('http', 'https'):
+    if o.scheme not in ('http', 'https'):
         return False
+    if o.hostname in ('localhost', '127.0.0.1', '::1'):
+        return True
     me = _up.urlsplit('//' + (request.host or '')).hostname or ''
-    return o.hostname in ('localhost', '127.0.0.1', '::1') or o.hostname == me
+    return o.hostname == me and o.port == DASHBOARD_PORT
 
-CORS(app, origins=[f'http://localhost:{DASHBOARD_PORT}',
-                   f'http://127.0.0.1:{DASHBOARD_PORT}',
-                   f'http://[::1]:{DASHBOARD_PORT}'])
+CORS(app, origins=[re.compile(r'^http://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$')])
 
 _RFC1918 = re.compile(r'(?:(?:192\.168|10)\.\d{1,3}\.\d{1,3}|'
                      r'172\.(?:1[6-9]|2\d|3[01])\.\d{1,3})\.\d{1,3}$')
