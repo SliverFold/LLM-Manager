@@ -301,6 +301,7 @@ MIT —— 见 [LICENSE](LICENSE)。
 
 ## 更新日志
 
+- 0.5.408–0.5.437 (2026-12-10):**AppImage 打磨 + 新增印地语** —— 聊天标签现在以引擎命名(Strata、ComfyUI、Ollama……),若该 Web UI 已在运行则直接复用;升级 AppImage 后下次启动真正生效(修复静态清单陈旧问题);窗口改用持久化 WebEngine 配置文件(磁盘缓存 + GPU 光栅化 —— 聊天标签约 0.6 秒打开,原约 1.5 秒);新增语言:**印地语(हिन्दी)**,完整 938 键翻译(第 10 种语言)。详见 [CHANGELOG.md](CHANGELOG.md)。
 - 0.5.377 (2026-12-07):**修复三个无法启动的媒体后端,并修正「打开界面」的错误跳转。** MusicGPT 原先以
   `-p <端口>` 启动,而它把 `-p` 解析为提示词参数(报「unexpected argument -p found」),现改用 `--ui-port` 与
   `--ui-no-open`。Llamafile 同样是该参数错误(llama.cpp 的 `-p` 是提示词,端口应为 `--port`),并标记为

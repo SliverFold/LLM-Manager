@@ -2,6 +2,12 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.437] - 2026-12-10
+- **New language: Hindi (हिन्दी)** — a complete 938-key dictionary in
+  `frontend/lib/i18n.tsx` (every UI string, dialogs, tooltips and installer
+  copy included). The language picker takes a 10th entry; keys missing from
+  any locale still fall back to English, so coverage gaps never blank the UI.
+
 # [0.5.436] - 2026-12-10
 - Perf (AppImage window): the GUI now runs on **persistent WebEngine
   profiles**. Before, pywebview defaulted to private mode and every tab
