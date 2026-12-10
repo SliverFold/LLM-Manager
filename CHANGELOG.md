@@ -2,6 +2,17 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.435] - 2026-12-10
+
+# Fixed
+- **Upgrading an AppImage now actually takes effect on the next start.**
+  `start` used to reuse the still-running frontend after syncing a new
+  payload, but Next proxies the static manifest frozen when the process
+  spawned — so the browser kept loading the PREVIOUS build's JS (new chunks
+  404'd, old UI persisted, e.g. chat tabs still titled 'Chat'). AppRun now
+  detects a just-synced payload and restarts its own stack (an attached
+  external Manager is left alone).
+
 # [0.5.434] - 2026-12-10
 
 # Changed

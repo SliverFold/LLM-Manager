@@ -52,6 +52,7 @@ PY="$HOME_DIR/runtime/py/bin/python3"
 NODE="$HOME_DIR/runtime/node/bin/node"
 
 sync_payload() {
+  SYNCED=0
   command -v rsync >/dev/null || { echo "rsync is required to run LLM-Manager from an AppImage" >&2; exit 1; }
   local stamp
   stamp="$(cat "$SRC_APP/VERSION" 2>/dev/null || echo unknown)-$(cat "$SRC_APP/BUILD_STAMP" 2>/dev/null || echo 0)"
@@ -63,6 +64,7 @@ sync_payload() {
     rsync -a "$SRC_APP/" "$HOME_DIR/app/"
     rsync -a "$SRC_RT/" "$HOME_DIR/runtime/"
     echo "$stamp" > "$STAMP_FILE"
+    SYNCED=1
   fi
 }
 
@@ -113,6 +115,13 @@ do_start() {
   mkdir -p "$LOGS" "$RUN"
   load_security_env
   STARTED=0
+  # A freshly synced payload must never be run by the OLD processes: Next
+  # proxies the static/build manifest frozen at ITS spawn, so a reused
+  # frontend serves the previous build's JS (new chunks 404, stale UI).
+  if [ "${SYNCED:-0}" = 1 ] && { alive frontend || alive backend; }; then
+    echo "Payload updated — restarting the stack to pick up the new build."
+    do_stop >/dev/null 2>&1 || true
+  fi
   # A live stack under the CURRENT config is left alone (no probe): an
   # explicit attach or our own live backend plus the frontend = running.
   if own_api; then EXT_API=0; else EXT_API=1; fi
