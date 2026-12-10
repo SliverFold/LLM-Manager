@@ -92,6 +92,29 @@ do_start() {
     HOST="$HOST_BIND" PORT="$BACKEND_PORT" \
     nohup "$PY" app.py ) >>"$LOGS/backend.log" 2>&1 </dev/null &
   echo $! >"$RUN/backend.pid"
+  # The Next **standalone** server freezes next.config rewrites into
+  # routes-manifest.json at BUILD time (it never re-evaluates config at
+  # startup, and ignores a next.config.* sitting beside server.js). Repoint
+  # the /api proxy at this instance's backend, or the AppImage dashboard
+  # would call whatever foreign process holds the build-time port (9000).
+  MANIFEST="$HOME_DIR/app/frontend/.next/standalone/.next/routes-manifest.json"
+  if [ -f "$MANIFEST" ]; then
+    "$PY" -c '
+import json, sys
+path, api = sys.argv[1], sys.argv[2].rstrip("/")
+d = json.load(open(path))
+changed = False
+for cats in d.get("rewrites", {}).values():
+    for r in cats:
+        if r.get("source", "").startswith("/api") and str(r.get("destination", "")).startswith("http"):
+            new = api + "/api/:path*"
+            if r["destination"] != new:
+                r["destination"] = new
+                changed = True
+if changed:
+    json.dump(d, open(path, "w"), indent=2)
+' "$MANIFEST" "$API_URL" || echo "warning: could not repoint the frontend API proxy" >&2
+  fi
   ( cd "$HOME_DIR/app/frontend/.next/standalone" && \
     exec env NODE_ENV=production HOSTNAME="$FRONTEND_HOST" PORT="$FRONTEND_PORT" API_URL="$API_URL" \
     nohup "$NODE" server.js ) >>"$LOGS/frontend.log" 2>&1 </dev/null &

@@ -2,7 +2,13 @@
 
 Notable changes to LLM-Manager. Newest first.
 
-# [0.5.421] - 2026-12-09
+# [0.5.422] - 2026-12-09
+- AppImage Chat/API fix (real cause of 0.5.421's attempt): Next standalone
+  **never** re-evaluates next.config at startup — `/api` rewrites are frozen
+  in `routes-manifest.json` at build time (default `localhost:9000`), so the
+  AppImage dashboard proxied every API call to a foreign :9000 backend
+  ("Chat: blocked"). AppRun now repoints the manifest at the AppImage's own
+  backend port on every launch.
 - AppImage frontend packaging fix: the Next **standalone** server re-evaluates
   `next.config.ts` at startup only when the file sits beside `server.js` — the
   build script now copies it into `.next/standalone/`. Before this, the `/api`
