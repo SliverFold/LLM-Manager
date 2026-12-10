@@ -176,6 +176,53 @@ def _webui_bridge():
                 return False
         return _NoQt()
     view_cls = QWebEngineView  # narrowed: guard above ruled out None
+
+    def _page_bg():
+        try:
+            from qtpy.QtGui import QColor
+        except Exception:  # noqa: BLE001
+            from PyQt6.QtGui import QColor
+        return QColor("#0f1115")  # the dashboard's dark canvas
+
+    _PAGE_BG = _page_bg()
+
+    def _follow_dark(view):
+        """QtWebEngine always reports prefers-color-scheme: light, but the
+        opened UIs (Hermes webui verified) derive their theme from
+        matchMedia. The frontend tags dark-opened URLs with theme=dark;
+        spoof the scheme (and pre-apply .dark) before any page JS runs so
+        the tab matches the dashboard. Verified end to end: the webui
+        renders its exact dark canvas."""
+        try:
+            try:
+                from qtpy.QtWebEngineCore import QWebEngineScript
+            except Exception:  # noqa: BLE001
+                from PyQt6.QtWebEngineCore import QWebEngineScript
+            src = (
+                "(() => { const P='prefers-color-scheme';"
+                "const mm = window.matchMedia.bind(window);"
+                "window.matchMedia = q => String(q).includes(P) ? {"
+                "matches:true, media:String(q), onchange:null,"
+                "addEventListener(){}, removeEventListener(){},"
+                "addListener(){}, removeListener(){}"
+                "} : mm(q);"
+                "const go = () => document.documentElement"
+                " && document.documentElement.classList.add('dark');"
+                "go(); document.addEventListener('DOMContentLoaded', go); })()"
+            )
+            s = QWebEngineScript()
+            s.setName("lm-theme-follow")
+            s.setSourceCode(src)
+            ip = getattr(QWebEngineScript.InjectionPoint, "DocumentCreation", None)
+            if hasattr(s, "setInjectionPoint"):
+                s.setInjectionPoint(ip)
+            else:  # older bindings
+                s.setInjectionPoints(ip)
+            s.setWorldId(QWebEngineScript.ScriptWorldId.MainWorld)
+            view.page().scripts().insert(s)
+        except Exception as e:  # noqa: BLE001
+            _plog(f"[gui] theme follow failed: {e}")
+
     try:
         try:
             from qtpy.QtCore import Q_ARG, QMetaObject, QObject, Qt, QTimer, QUrl, pyqtSlot
@@ -266,6 +313,12 @@ def _webui_bridge():
                     self.tabs.setCurrentWidget(view)  # live session, no reload
                     return
                 view = view_cls()
+                try:  # dark canvas while the page paints (avoids white flash)
+                    view.setBackgroundColor(_PAGE_BG)
+                except Exception:  # noqa: BLE001
+                    pass
+                if "theme%3Ddark" in url or "theme=dark" in url:
+                    _follow_dark(view)
                 self.tabs.addTab(view, title or host)
                 self.tabs.setCurrentWidget(view)
                 view.load(QUrl(url))
@@ -284,6 +337,12 @@ def _webui_bridge():
                     return
             w = QMainWindow()
             view = view_cls(w)
+            try:
+                view.setBackgroundColor(_PAGE_BG)
+            except Exception:  # noqa: BLE001
+                pass
+            if "theme%3Ddark" in url or "theme=dark" in url:
+                _follow_dark(view)
             w.setCentralWidget(view)
             w.setWindowTitle(title or url)
             w.resize(1200, 800)

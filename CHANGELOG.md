@@ -2,6 +2,21 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.432] - 2026-12-09
+
+# Fixed
+- **Web UI tabs follow the dashboard theme.** The frontend now tags every
+  opened UI's URL with `theme=dark|light` (inside webapp launch links'
+  query fragment, or as a plain param for service URLs like ComfyUI), and
+  Qt tab views paint the dashboard's dark canvas pre-paint — no white
+  flash. Reaching the WebUI itself needed more: QtWebEngine always reports
+  `prefers-color-scheme: light`, and the WebUI derives its theme from
+  `matchMedia`, so tabs opened from a dark dashboard stayed white. gui.py
+  now injects a DocumentCreation script into dark-opened tabs that spoofs
+  the scheme (and pre-applies `.dark`) before any page JS runs. Verified
+  end to end over CDP: dashboard dark -> Web UI tab `cls=dark`,
+  `bg rgb(13,17,23)` (the webui's own dark canvas, not a forced recolor).
+
 # [0.5.430] - 2026-12-09
 - **AppImage GUI diagnostics**: every `[gui]` line (tab bar installed?
   tabify failed? which open path ran?) now also lands in
