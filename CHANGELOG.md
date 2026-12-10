@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.443] - 2026-12-10
+
+- **Added: SearXNG installer card** (Agents group). SearXNG is a self-hosted metasearch engine: one private search API on `127.0.0.1:8899` (JSON format, limiter off, bing/brave/yahoo enabled) that research agents — Local Research Agents, search MCP servers — query instead of scraping DuckDuckGo. Install pulls `searxng/searxng:latest`, writes `~/.llm-manager/searxng/settings.yml` (auto-injects a generated `secret_key` — the image refuses to start on the default — and normalizes settings-dir ownership so the container's uid 1002 and the host user can both write it), and runs the container with `--restart unless-stopped`, loopback-only port binding. The card shows Running/Stopped, has a **Start/Stop toggle**, Uninstall, and its own log viewer; because the container lives under the Docker daemon it **keeps running after the Manager/AppImage closes** — the card's toggle is the switch. Full status in `/api/installer/status` → `searxng: {installed, running, api_ok, docker, port, container, dir}`; endpoints `POST /api/installer/searxng`, `POST /api/installer/searxng/toggle {action}`, uninstall via the shared `/api/installer/uninstall (kind: searxng)`. Titles/descriptions in all 10 languages; appears in the card-visibility picker.
+
 # [0.5.442] - 2026-12-10
 
 - **Changed: closing the AppImage (or any Manager stop) no longer unloads your models.** Models cost minutes to load and run detached; evicting them because the control panel closed surprised users, and the behavior differed between the AppImage (unload) and the classic install (survive). Now both leave models running until you explicitly unload: the dashboard **Unload all** button, `AppImage stop --all`, or `POST /api/stop_all`. A new **"Unload on quit"** checkbox next to Unload-all restores the old closed-system behavior durably (dashboard setting `child_care_on_stop`); `LLM_MANAGER_CHILD_CARE=1/0` overrides it for scripts.

@@ -11598,6 +11598,7 @@ def _installer_detect_snapshot(venv, comfy_dir, tools_venv, vcc_profile, ov_prof
         'intel': installer.detect_intel_venv(intel_venv),
         'openviking': {**installer.detect_openviking(ov_profile),
                         'profiles': installer.detect_openviking_profiles()},
+        'searxng': installer.detect_searxng(),
         'vcc': {**installer.detect_vcc(vcc_profile), 'profiles': installer.detect_vcc_profiles(),
                  'service_profiles': _service_profile_map()},
     }
@@ -12216,6 +12217,27 @@ def install_openviking():
     if err:
         return jsonify({'success': False, 'message': err}), 400
     return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
+
+@app.route('/api/installer/searxng', methods=['POST'])
+def installer_searxng():
+    """Install/update the Manager-managed SearXNG search container (Docker,
+    :8899, JSON API). Re-running = pull the latest image and recreate."""
+    job_id, err = installer.start_job('searxng', {})
+    if err:
+        return jsonify({'success': False, 'message': err}), 400
+    return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
+
+@app.route('/api/installer/searxng/toggle', methods=['POST'])
+def installer_searxng_toggle():
+    """Start/stop the SearXNG container (card power toggle). The container is
+    Docker-managed with restart=unless-stopped, so it survives the dashboard/
+    AppImage closing on purpose — this toggle is the only thing that stops it.
+    Body: {action: 'start'|'stop'}."""
+    body = request.get_json(silent=True) or {}
+    ok, err = installer.searxng_toggle((body.get('action') or '').strip())
+    if err:
+        return jsonify({'success': False, 'message': err}), 400
+    return jsonify({'success': True, **installer.detect_searxng()})
 
 @app.route('/api/installer/qwen', methods=['POST'])
 def install_qwen_tools():

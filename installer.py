@@ -1484,6 +1484,51 @@ def _detect_vcc_home(home):
     return out
 
 
+# --- SearXNG (self-hosted metasearch for agents) ----------------------------
+# A Manager-managed Docker container: 'installed' = the container exists,
+# 'running' = docker says Up AND the JSON search API answers. It deliberately
+# lives under the Docker daemon (restart=unless-stopped), NOT as a Manager
+# child: closing the dashboard/AppImage or stop --all never touches it —
+# only the card's Start/Stop toggle (or uninstall) does.
+SEARXNG_CONTAINER = 'llm-manager-searxng'
+SEARXNG_DIR = Path.home() / '.llm-manager' / 'searxng'
+SEARXNG_PORT = 8899  # the port convention Local Research Agents expects
+
+
+def detect_searxng():
+    out = {'installed': False, 'running': False, 'api_ok': False,
+           'docker': bool(shutil.which('docker')),
+           'port': SEARXNG_PORT, 'container': SEARXNG_CONTAINER,
+           'dir': str(SEARXNG_DIR)}
+    if not out['docker']:
+        return out
+    rc, txt = _run(['docker', 'ps', '-a', '--filter', f'name=^/{SEARXNG_CONTAINER}$',
+                    '--format', '{{.Status}}'], timeout=10)
+    if rc != 0 or not txt.strip():
+        return out
+    out['installed'] = True
+    out['running'] = txt.strip().split(maxsplit=1)[0] == 'Up'
+    if out['running']:
+        _, txt2 = _run(['curl', '-s', '-m', '4',
+                        f'http://127.0.0.1:{SEARXNG_PORT}/search?q=test&format=json'],
+                       timeout=8)
+        out['api_ok'] = '"results"' in txt2
+    return out
+
+
+def searxng_toggle(action):
+    """Card power toggle: docker start/stop the container. Returns (ok, error)."""
+    if action not in ('start', 'stop'):
+        return None, 'action must be start or stop'
+    docker = shutil.which('docker')
+    if not docker:
+        return None, 'Docker is not available'
+    rc, txt = _run([docker, action, SEARXNG_CONTAINER], timeout=30)
+    if rc != 0:
+        return None, (txt or f'docker {action} failed').strip()[:300]
+    return True, None
+
+
 def detect_vcc(profile=''):
     """Hermes-VCC (instant context compaction) state for one profile."""
     home, name = _hermes_profile_home(profile)
@@ -1858,6 +1903,8 @@ def _build_install_cmd(kind, params):
     elif kind == 'ollama':
         d = os.path.expanduser(params.get('dir') or '~/ollama')
         return ['bash', str(SCRIPTS_DIR / 'install_ollama.sh'), d]
+    elif kind == 'searxng':
+        return ['bash', str(SCRIPTS_DIR / 'install_searxng.sh')]
     elif kind in MEDIA_BACKENDS:
         d = os.path.expanduser(params.get('dir') or MEDIA_BACKENDS[kind]['dir'])
         return ['bash', str(SCRIPTS_DIR / f'install_{kind}.sh'), d]
@@ -1932,7 +1979,7 @@ _UPDATE_ALL_NAMES = {
     'hermes': 'Hermes', 'openviking': 'OpenViking', 'comfyui': 'ComfyUI',
     'qwen': 'Qwen Code', 'codex': 'Codex CLI', 'aider': 'Aider',
     'opencode': 'OpenCode', 'openclaw': 'OpenClaw', 'openhands': 'OpenHands',
-    'intel': 'Brains & Tools',
+    'intel': 'Brains & Tools', 'searxng': 'SearXNG',
 }
 
 
@@ -1974,6 +2021,7 @@ def _update_all_targets():
         ('openclaw', detect_openclaw),
         ('openhands', detect_openhands),
         ('intel', lambda: detect_intel_venv()),
+        ('searxng', detect_searxng),
     ]
     targets = []
     for kind, probe in probes:
@@ -3296,6 +3344,8 @@ def start_uninstall_job(kind, params):
     elif kind == 'ollama':
         d = os.path.expanduser(params.get('dir') or '~/ollama')
         cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_ollama.sh'), d]
+    elif kind == 'searxng':
+        cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_searxng.sh')]
     elif kind in MEDIA_BACKENDS:
         d = os.path.expanduser(params.get('dir') or MEDIA_BACKENDS[kind]['dir'])
         cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_media.sh'), kind, d]

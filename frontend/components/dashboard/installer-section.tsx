@@ -100,6 +100,7 @@ interface InstallerStatus {
   };
   vllm: { installed: boolean; venv: string; version: string | null; rocm_version: string | null; cuda_version?: string | null; installed_at?: string | null; detail: string; gpus?: Record<string, string> | null; active?: { vendor: string; stack?: string } | null };
   docker: { installed: boolean; running: boolean; detail: string };
+  searxng?: { installed: boolean; running: boolean; api_ok?: boolean; docker?: boolean; port: number; container?: string; dir?: string };
   paiton_docker: {
     installed: boolean;
     running: boolean;
@@ -636,7 +637,7 @@ const BACKEND_KEYS = new Set(['vllm', 'paiton', 'radiance', 'lmstudio', 'llamacp
 // Their catalog lives in installer.MEDIA_BACKENDS; the FE renders ONE generic
 // card per open slug, formatted exactly like the ComfyUI card.
 const MEDIA_SLUGS = ['invokeai', 'wangp', 'fugue', 'localai', 'litellm', 'acestep', 'diffrhythm', 'musicgpt', 'sglang', 'tensorrt', 'koboldcpp', 'llamafile', 'basalt'];
-const FRONTEND_KEYS = new Set(['hermes', 'openviking', 'vcc', 'guidellm', 'intel', 'opencode', 'openclaw', 'openhands']);
+const FRONTEND_KEYS = new Set(['hermes', 'openviking', 'vcc', 'guidellm', 'intel', 'opencode', 'openclaw', 'openhands', 'searxng']);
 const SYSTEM_KEYS = new Set(['hermesProfiles', 'modelmap', 'qwen', 'codex', 'aider']);
 
 export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMoveUpCard = () => {}, onViewComfyuiLogs = () => {}, pollSeconds }: {
@@ -655,7 +656,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   const [channel, setChannel] = useState<'nightly' | 'stable'>('nightly');
   const [comfyDir, setComfyDir] = useState('~/ComfyUI-plain');
   const [qwenVenv, setQwenVenv] = useState('~/qwen-tools-venv');
-  const [installing, setInstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands'>(null);
+  const [installing, setInstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands' | 'searxng'>(null);
   const [paitonInstalling, setPaitonInstalling] = useState(false);
   const [paitonDownloading, setPaitonDownloading] = useState(false);
   const [paitonDelete, setPaitonDelete] = useState(false);
@@ -789,7 +790,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   // /api/models/scan-roots). Shown as a picker when a drive is mounted.
   const [ggufDests, setGgufDests] = useState<string[]>([]);
   const [ggufDest, setGgufDest] = useState('');
-  const [uninstalling, setUninstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands'>(null);
+  const [uninstalling, setUninstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands' | 'searxng'>(null);
   const [updating, setUpdating] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands'>(null);
   const [radianceInstalling, setRadianceInstalling] = useState(false);
   const [radianceUpdating, setRadianceUpdating] = useState(false);
@@ -1189,7 +1190,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
     status?.vllm?.version && /dev\d|nightly/i.test(status.vllm.version) ? 'nightly' : 'stable';
 
   const startInstall = useCallback(
-    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands') => {
+    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands' | 'searxng') => {
       const body = kind === 'vllm' ? { venv, channel: vllm?.installed ? vllmChannel : channel } : kind === 'comfyui' ? { dir: comfyDir } : kind === 'qwen' ? { venv: qwenVenv } : kind === 'vcc' ? { profile: vccProfile } : kind === 'openviking' ? { profile: ovProfile } : {};
       setInstalling(kind);
       try {
@@ -1296,7 +1297,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   }, [hpConfirm, hpData, removeHermesProfile]);
 
   const startUninstall = useCallback(
-    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands') => {
+    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands' | 'searxng') => {
       if (kind === 'vllm') {
         if (!window.confirm(t('inst.uninstallConfirm', { venv: venv }))) return;
       } else if (kind === 'guidellm') {
@@ -1323,6 +1324,8 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
         if (!window.confirm(t('inst.llamacppUninstallConfirm', { dir: '~/llama.cpp' }))) return;
       } else if (kind === 'ollama') {
         if (!window.confirm(t('inst.ollamaUninstallConfirm', { dir: '~/ollama' }))) return;
+      } else if (kind === 'searxng') {
+        if (!window.confirm(t('inst.sxUninstallConfirm'))) return;
       } else {
         if (!window.confirm(t('inst.lmsUninstallConfirm'))) return;
       }
@@ -2079,6 +2082,28 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
     }
   };
 
+  // SearXNG card power toggle: docker start/stop of the container. The
+  // container lives under the Docker daemon (restart=unless-stopped), so it
+  // keeps running after the dashboard/AppImage closes — this toggle is the
+  // only thing that stops it.
+  const [sxToggling, setSxToggling] = useState(false);
+  const toggleSearxng = async (action: 'start' | 'stop') => {
+    setSxToggling(true);
+    try {
+      const res = await fetch(getApiUrl('/api/installer/searxng/toggle'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+      const data: { success: boolean; message?: string } = await res.json();
+      if (!data.success) toast.error(data.message || t('inst.sxToggleFailed'));
+      setStatusTick((x) => x + 1);
+    } catch (e: any) {
+      toast.error(t('inst.sxToggleFailed', { msg: e?.message || String(e) }));
+    } finally {
+      setSxToggling(false);
+    }
+  };
+
   // Open the Hermes Web UI in a new tab via a one-use launch ticket (minted by
   // the gateway) — a plain :9120 tab has no session and shows the sign-in wall.
   const openWebUi = async () => {
@@ -2141,6 +2166,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   const gl = status?.guidellm;
   const iv = status?.intel;
   const ov = status?.openviking;
+  const sx = status?.searxng;
   const vcc = status?.vcc;
 
   // "Connect to a model" block shared by the codex/aider cards: service
@@ -4208,6 +4234,75 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
           </CollapsibleCard>
         )}
 
+        {/* SearXNG — self-hosted metasearch container (Docker). Sits with the
+        agent tools: its JSON API on :8899 is what research agents (Local
+        Research Agents) and search MCP servers query instead of scraping
+        DuckDuckGo. Not updatable in place beyond image pull, so no Update
+        button — the Install button re-pulls the latest image. */}
+        {group.has('searxng') && openCards.has('searxng') && (
+          <CollapsibleCard
+            icon={<Search className="h-4 w-4 text-primary" />}
+            title={t('inst.sxTitle')}
+            headerRight={
+            <div className="flex items-center gap-2">
+              {siteLink('https://docs.searxng.org')}
+            </div>
+          }
+            statusBadges={
+              sx?.installed ? (
+                sx.running ? (
+                  <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                    <CheckCircle2 className="mr-1 h-3 w-3" />
+                    {t('inst.sxRunning')}
+                  </Badge>
+                ) : (
+                  <Badge variant="secondary">{t('inst.sxStopped')}</Badge>
+                )
+              ) : (
+                <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+              )
+            }
+            expanded
+            bare
+            onToggle={() => closeCard('searxng')}
+          >
+            <CardDescription>{t('inst.sxDesc')}</CardDescription>
+            <div className="flex flex-wrap items-center gap-2">
+              {sx?.installed && (
+                <>
+                  <Badge variant="secondary">:{sx.port}</Badge>
+                  {sx.running && !sx.api_ok && (
+                    <Badge className="bg-amber-500/15 text-amber-600 dark:text-amber-400">{t('inst.sxStarting')}</Badge>
+                  )}
+                  <Button size="sm" variant="outline" className="h-6 gap-1 px-2 text-[11px]"
+                    onClick={() => toggleSearxng(sx.running ? 'stop' : 'start')}
+                    disabled={sxToggling || installing !== null || uninstalling !== null}>
+                    <RefreshCw className={`h-3 w-3 ${sxToggling ? 'animate-spin' : ''}`} />
+                    {sx.running ? t('inst.sxStop') : t('inst.sxStart')}
+                  </Button>
+                  <Button variant="destructive" size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startUninstall('searxng')} disabled={uninstalling !== null || installing !== null}>
+                    <Trash2 className="h-3 w-3" />
+                    {uninstalling === 'searxng' ? t('inst.uninstalling') : t('inst.uninstall')}
+                  </Button>
+                </>
+              )}
+              {!sx?.installed && (
+                <Button size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startInstall('searxng')} disabled={installing !== null || uninstalling !== null}>
+                  <Download className="h-3 w-3" />
+                  {installing === 'searxng' ? t('inst.installing') : t('inst.install')}
+                </Button>
+              )}
+              <InstallerLogsButton kind="searxng" label="SearXNG" t={t} />
+            </div>
+            {sx && !sx.docker && (
+              <div className="text-[11px] text-amber-600 dark:text-amber-400">{t('inst.sxDockerNeeded')}</div>
+            )}
+            {sx?.installed && (
+              <div className="text-[11px] text-muted-foreground">{t('inst.sxSurvives')}</div>
+            )}
+          </CollapsibleCard>
+        )}
+
         {/* Hermes VCC — instant context compaction (deterministic, zero extra
         model calls). Sits under the OpenViking card: same family —
         Hermes engine upgrades, not model services. */}
@@ -4408,6 +4503,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                 { key: 'hermes', name: 'Hermes Agent + Web UI', desc: t('inst.chatAgentNote'), ...inst(status?.hermes?.installed) },
                 { key: 'vcc', name: 'Hermes VCC', indent: true, ...inst(status?.vcc?.installed) },
                 { key: 'openviking', name: 'OpenViking', desc: t('inst.ovPickerDesc'), ...inst(status?.openviking?.installed) },
+                { key: 'searxng', name: 'SearXNG', desc: t('inst.sxPickerDesc'), ...inst(status?.searxng?.installed) },
                 { key: 'opencode', name: 'OpenCode', desc: t('inst.chatAgentNote'), ...inst(status?.opencode?.installed) },
                 { key: 'openclaw', name: 'OpenClaw', desc: t('inst.chatAgentNote'), ...inst(status?.openclaw?.installed) },
                 { key: 'openhands', name: 'OpenHands Agent Canvas', desc: t('inst.chatAgentNote'), ...inst(status?.openhands?.installed) },
