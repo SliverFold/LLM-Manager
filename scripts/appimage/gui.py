@@ -206,6 +206,35 @@ def _webui_bridge():
         return _NoQt()
     view_cls = QWebEngineView  # narrowed: guard above ruled out None
 
+    _prof_cache = []
+
+    def _web_profile():
+        """One persistent QWebEngineProfile for every webui tab.
+
+        The default profile is off-the-record: no disk cache, so each tab
+        open (and every app restart) re-fetches and re-parses the full
+        Next.js bundle of the hosted UI. A named profile points Chromium's
+        HTTP cache, cookies and localStorage at $HOME_DIR/webcache/tabs,
+        which makes tab opens and re-launches markedly snappier."""
+        if _prof_cache:
+            return _prof_cache[0]
+        try:
+            try:
+                from qtpy.QtWebEngineCore import QWebEngineProfile
+            except Exception:  # noqa: BLE001
+                from PyQt6.QtWebEngineCore import QWebEngineProfile
+            home = pathlib.Path(os.environ.get("HOME_DIR")
+                                or "~/.local/share/llm-manager").expanduser()
+            store = home / "webcache" / "tabs"
+            store.mkdir(parents=True, exist_ok=True)
+            prof = QWebEngineProfile("llm-manager-webtabs")
+            prof.setPersistentStoragePath(str(store))
+            _prof_cache.append(prof)  # must outlive the views
+            return prof
+        except Exception as e:  # noqa: BLE001
+            _plog(f"[gui] persistent tab profile unavailable: {e}")
+            return None
+
     def _page_bg():
         try:
             from qtpy.QtGui import QColor
@@ -429,7 +458,11 @@ def _webui_bridge():
                     self.set_theme("dark")
                 elif "theme%3Dlight" in url or "theme=light" in url:
                     self.set_theme("light")
-                view = view_cls()
+                _prof = _web_profile()
+                try:
+                    view = view_cls(_prof) if _prof else view_cls()
+                except TypeError:  # bindings without the (profile) ctor
+                    view = view_cls()
                 try:  # page canvas while it paints (avoids a wrong-theme flash)
                     from qtpy.QtGui import QColor
                 except Exception:  # noqa: BLE001
@@ -458,7 +491,11 @@ def _webui_bridge():
                 else:
                     return
             w = QMainWindow()
-            view = view_cls(w)
+            _prof = _web_profile()
+            try:
+                view = view_cls(_prof, w) if _prof else view_cls(w)
+            except TypeError:  # bindings without the (profile, parent) ctor
+                view = view_cls(w)
             try:
                 view.setBackgroundColor(_PAGE_BG)
             except Exception:  # noqa: BLE001
@@ -536,9 +573,19 @@ def _webui_bridge():
 
 try:
     _style_qt_chrome()
+    # Persistent profile for the dashboard itself: pywebview defaults to
+    # private mode (off-the-record) which throws away Chromium's disk cache,
+    # cookies and localStorage on every launch. Pointing it at the data home
+    # makes window starts reuse cached bundles instead of re-fetching and
+    # re-parsing the whole dashboard.
+    _home = pathlib.Path(os.environ.get("HOME_DIR")
+                         or "~/.local/share/llm-manager").expanduser()
+    (_home / "webcache" / "main").mkdir(parents=True, exist_ok=True)
     win = webview.create_window(
         a.title, a.url, width=a.width, height=a.height, resizable=True,
         js_api=_webui_bridge(),
+        private_mode=False,
+        storage_path=str(_home / "webcache" / "main"),
     )
     webview.start()  # blocks until the window is closed
 except Exception as e:  # noqa: BLE001

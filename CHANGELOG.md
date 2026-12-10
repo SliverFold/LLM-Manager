@@ -2,6 +2,18 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.436] - 2026-12-10
+- Perf (AppImage window): the GUI now runs on **persistent WebEngine
+  profiles**. Before, pywebview defaulted to private mode and every tab
+  used Qt WebEngine's off-the-record profile — no disk cache at all, so
+  every launch and every chat-tab open re-fetched and re-parsed the whole
+  Next.js bundle. HTTP cache, cookies and localStorage now live under
+  `$HOME_DIR/webcache/{main,tabs}`. Also passes
+  `--enable-gpu-rasterization --enable-zero-copy` to Chromium (the window
+  already renders through ANGLE on the GPU — verified `ANGLE (AMD Radeon
+  RX 9070, gfx1201)` — these cut raster CPU on repaints; forcing ANGLE's
+  Vulkan backend was tested and crashes on RDNA4, so it stays default).
+
 # [0.5.435] - 2026-12-10
 
 # Fixed
