@@ -2,6 +2,16 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.428] - 2026-12-09
+- **Chat tab → Hermes Web UI button.** A "Web UI" button next to the model
+  picker mints a sign-in link for the Hermes Web UI bound to the selected
+  card's profile (/api/hermes/webapp-link?service= or ?cloud=) and opens it.
+  That web UI carries full conversation tracking — every Hermes session for
+  the profile, grouped by profile, resumable (including Chat-tab agent
+  sessions, which appear as lmgr-*). In a browser it opens a new tab; inside
+  the AppImage it opens as an extra window of the app (same bridge as every
+  other open-UI button).
+
 # [0.5.427] - 2026-12-09
 - **Chat tab service chats now run through the Hermes agent.** A service card
   whose chat harness is Hermes (the default) routes Chat-tab messages through

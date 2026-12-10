@@ -12,7 +12,8 @@ import { useLang } from '@/lib/i18n';
 import { getApiUrl } from '@/lib/api-config';
 import { Button } from '@/components/ui/button';
 import { CustomSelect } from '@/components/ui/custom-select';
-import { MessageSquare, Plus, Send, Trash2 } from 'lucide-react';
+import { openWebUI } from '@/lib/open-webui';
+import { ExternalLink, MessageSquare, Plus, Send, Trash2 } from 'lucide-react';
 
 interface ChatMsg {
   role: 'user' | 'assistant';
@@ -207,6 +208,25 @@ export function ChatTab({ services }: { services: ServicesMap | null }) {
 
   const noTargets = targets.length === 0;
 
+  // Open the Hermes Web UI bound to this conversation's profile — full
+  // session tracking (every Hermes chat for that profile, resumable). In a
+  // browser this opens a new tab; inside the AppImage's window it becomes an
+  // extra in-app window (same bridge as every other "open UI" button).
+  const openHermesUI = async () => {
+    if (!active) return;
+    const [kind, id] = active.target.split(':', 2);
+    if (!id) return;
+    const q = kind === 'cloud' ? `cloud=${encodeURIComponent(id)}` : `service=${encodeURIComponent(id)}`;
+    try {
+      const res = await fetch(getApiUrl(`/api/hermes/webapp-link?${q}`));
+      const data = await res.json();
+      if (data.success && data.url) openWebUI(data.url, 'Hermes Web UI');
+      else alert(`${t('chat.openWebUI')}: ${data.message || 'unavailable'}`);
+    } catch (e: any) {
+      alert(`${t('chat.openWebUI')}: ${e?.message || String(e)}`);
+    }
+  };
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-[220px_minmax(0,1fr)] gap-3 items-start">
       {/* Conversations rail */}
@@ -260,6 +280,10 @@ export function ChatTab({ services }: { services: ServicesMap | null }) {
               ...targets.map((o) => ({ value: o.value, label: o.label })),
             ]}
           />
+          <Button size="sm" variant="outline" onClick={openHermesUI} disabled={!active}
+            title={t('chat.openWebUI')}>
+            <ExternalLink className="h-3.5 w-3.5 mr-1" />{t('chat.webUIBtn')}
+          </Button>
           {busy && <span className="text-[11px] text-muted-foreground animate-pulse">{t('chat.thinking')}</span>}
         </div>
 
