@@ -57,7 +57,7 @@ jobs:
         id: rel
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "tag=v$(cat VERSION)" >>"$GITHUB_OUTPUT"
+            echo "tag=v$(head -1 VERSION)" >>"$GITHUB_OUTPUT"
           else
             echo "tag=${GITHUB_REF_NAME}" >>"$GITHUB_OUTPUT"
           fi
