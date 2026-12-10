@@ -2104,6 +2104,27 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
     }
   };
 
+  // OpenViking card power toggle: the server + embedder are systemd-user
+  // services (they boot with the session and outlive the dashboard/AppImage);
+  // this toggle is the on/off switch for background memory when not doing AI.
+  const [ovToggling, setOvToggling] = useState(false);
+  const toggleOpenviking = async (action: 'start' | 'stop') => {
+    setOvToggling(true);
+    try {
+      const res = await fetch(getApiUrl('/api/installer/openviking/toggle'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+      const data: { success: boolean; message?: string } = await res.json();
+      if (!data.success) toast.error(data.message || t('inst.ovToggleFailed'));
+      setStatusTick((x) => x + 1);
+    } catch (e: any) {
+      toast.error(t('inst.ovToggleFailed', { msg: e?.message || String(e) }));
+    } finally {
+      setOvToggling(false);
+    }
+  };
+
   // Open the Hermes Web UI in a new tab via a one-use launch ticket (minted by
   // the gateway) — a plain :9120 tab has no session and shows the sign-in wall.
   const openWebUi = async () => {
@@ -4163,9 +4184,15 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                   {ov.installed_at && (
                     <Badge variant="outline">installed {new Date(ov.installed_at).toLocaleDateString()}</Badge>
                   )}
+                  {ov.installed && !ov.server && (
+                    <Badge variant="outline" className="text-amber-600 dark:text-amber-400">{t('inst.ovStopped')}</Badge>
+                  )}
                 </>
               )}
             </div>
+            {ov?.installed && !ov.server && (
+              <div className="text-[11px] text-amber-600 dark:text-amber-400">{t('inst.ovStoppedNote')}</div>
+            )}
 
             <div className="flex flex-wrap items-center gap-2 mt-3">
               <label className="text-xs text-muted-foreground">{t('inst.vccProfile')}</label>
@@ -4194,6 +4221,14 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
+              {ov?.installed && (
+                <Button size="sm" variant="outline" className="h-6 gap-1 px-2 text-[11px]"
+                  onClick={() => toggleOpenviking(ov.server ? 'stop' : 'start')}
+                  disabled={ovToggling || installing !== null || uninstalling !== null || updating !== null}>
+                  <RefreshCw className={`h-3 w-3 ${ovToggling ? 'animate-spin' : ''}`} />
+                  {ov.server ? t('inst.ovStop') : t('inst.ovStart')}
+                </Button>
+              )}
               {ov?.installed ? (
                 <Button variant="destructive" size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startUninstall('openviking')} disabled={uninstalling !== null || installing !== null || updating !== null}>
                   <Trash2 className="h-3 w-3 mr-1" />

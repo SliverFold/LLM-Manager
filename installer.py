@@ -1399,17 +1399,22 @@ def detect_openviking(profile=''):
     provider = _hermes_memory_provider(profile)
     out['hermes_configured'] = (provider == 'openviking')
     # When the server package was last installed/updated (its own venv)
+    venv_present = False
     try:
         infos = sorted((Path.home() / '.openviking' / 'venv').glob('lib/python*/site-packages/openviking-*.dist-info'),
                        key=lambda p: p.stat().st_mtime)
         if infos:
             out['installed_at'] = _iso_mtime(infos[-1])
+            venv_present = True
     except OSError:
         pass
-    out['installed'] = out['server'] and out['plugin'] and out['hermes_configured']
+    # 'installed' must survive the card's Stop toggle: venv on disk is the
+    # install evidence; server health is the RUN state shown separately.
+    out['running'] = out['server']
+    out['installed'] = (out['server'] or venv_present) and out['plugin'] and out['hermes_configured']
     if not out['installed']:
         missing = []
-        if not out['server']:
+        if not (out['server'] or venv_present):
             missing.append('server')
         if not out['plugin']:
             missing.append('Hermes plugin')
@@ -1417,6 +1422,26 @@ def detect_openviking(profile=''):
             missing.append('Hermes memory config')
         out['detail'] = 'missing: ' + ', '.join(missing) if missing else ''
     return out
+
+
+OPENVIKING_UNITS = ('openviking-server.service', 'openviking-embed.service')
+
+
+def openviking_toggle(action):
+    """Card power toggle: systemctl --user start/stop the OpenViking units.
+    The services are systemd-managed (NOT Manager children), so closing the
+    dashboard/AppImage never touches them — this toggle is the on/off switch.
+    Returns (ok, error)."""
+    if action not in ('start', 'stop'):
+        return None, 'action must be start or stop'
+    if not shutil.which('systemctl'):
+        return None, 'systemctl is not available'
+    # Unit tuple order = stop server first, start embedder first.
+    units = list(OPENVIKING_UNITS) if action == 'start' else list(reversed(OPENVIKING_UNITS))
+    rc, txt = _run(['systemctl', '--user', action] + units, timeout=60)
+    if rc != 0:
+        return None, (txt or f'systemctl --user {action} failed').strip()[:300]
+    return True, None
 
 
 def _hermes_profile_home(profile=''):

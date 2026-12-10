@@ -12239,6 +12239,19 @@ def installer_searxng_toggle():
         return jsonify({'success': False, 'message': err}), 400
     return jsonify({'success': True, **installer.detect_searxng()})
 
+@app.route('/api/installer/openviking/toggle', methods=['POST'])
+def installer_openviking_toggle():
+    """Start/stop the OpenViking systemd-user services (server + embeddings).
+    The services boot with the session and survive the dashboard/AppImage
+    closing; this toggle is the on/off switch for people who want memory OFF
+    while they aren't doing AI work. Hermes degrades gracefully (no recall/
+    capture) while stopped. Body: {action: 'start'|'stop'}."""
+    body = request.get_json(silent=True) or {}
+    ok, err = installer.openviking_toggle((body.get('action') or '').strip())
+    if err:
+        return jsonify({'success': False, 'message': err}), 400
+    return jsonify({'success': True, **installer.detect_openviking()})
+
 @app.route('/api/installer/qwen', methods=['POST'])
 def install_qwen_tools():
     """Start a Qwen tools install job. Body: {venv?} — works with any venv;

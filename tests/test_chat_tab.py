@@ -68,6 +68,7 @@ def test_chat_tab():
     key = 'chattest'
     app.SERVICES[key] = {'name': 'Chat Me', 'port': port,
                          'model': '', 'api_key': 'sk-local-test',
+                         'chat_harness': 'bare',
                          'metrics_shim': False, 'status': 'running'}
     cid = None
     try:
