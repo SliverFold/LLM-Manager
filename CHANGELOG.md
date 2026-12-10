@@ -2,7 +2,17 @@
 
 Notable changes to LLM-Manager. Newest first.
 
-## [0.5.418] - 2026-12-09
+# [0.5.419] - 2026-12-09
+### Fixed — AppImage GUI locked out of its own API ("Browser origin is not the Manager dashboard")
+- The security gate hardcoded the dashboard port as 3000, but the AppImage
+  serves on 3100 — so the GUI window's own Origin header failed the wall and
+  chats (and any browser-Origin call) got 403. The gate (origin, host, CORS)
+  now uses the dashboard port this instance actually runs (`LLM_MANAGER_DASHBOARD_PORT`,
+  set by the AppImage launcher/units; production stays 3000).
+- Verified: GUI origin now passes (200), foreign hosts and wrong ports still
+  rejected (403), CLI calls unaffected.
+
+# [0.5.418] - 2026-12-09
 ### Fixed — every dropdown is now themed, everywhere
 - **All native `<select>` elements replaced with a shared `CustomSelect`**
   (22 across service detail, add-service dialog, installer, cloud card, chat

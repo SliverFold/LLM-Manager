@@ -42,22 +42,27 @@ app = Flask(__name__, static_folder='static', template_folder='templates')
 # Mutating requests from a browser must carry an Origin matching the
 # dashboard (CORS alone does NOT stop drive-by POSTs to localhost).
 MANAGER_TOKEN = os.environ.get('MANAGER_TOKEN', '').strip()
+# The dashboard (frontend) port. Production is 3000; the AppImage runs the
+# pair on 3100/9100. The origin/host walls below must accept whichever one
+# this instance actually serves, or the AppImage GUI locks itself out.
+DASHBOARD_PORT = int(os.environ.get('LLM_MANAGER_DASHBOARD_PORT') or 3000)
 app.config['MAX_CONTENT_LENGTH'] = 32 * 1024 * 1024  # no giant-upload DoS
 
 def _origin_ok(origin):
     """Browser Origin must be the dashboard itself: same host as we are
-    addressed as, or a loopback name, and on the dashboard port (3000)."""
+    addressed as, or a loopback name, and on the dashboard port."""
     if not origin:
         return True  # CLI/SDK never send Origin
     import urllib.parse as _up
     o = _up.urlsplit(origin)
-    if o.port != 3000 or o.scheme not in ('http', 'https'):
+    if o.port != DASHBOARD_PORT or o.scheme not in ('http', 'https'):
         return False
     me = _up.urlsplit('//' + (request.host or '')).hostname or ''
     return o.hostname in ('localhost', '127.0.0.1', '::1') or o.hostname == me
 
-CORS(app, origins=['http://localhost:3000', 'http://127.0.0.1:3000',
-                   'http://[::1]:3000'])
+CORS(app, origins=[f'http://localhost:{DASHBOARD_PORT}',
+                   f'http://127.0.0.1:{DASHBOARD_PORT}',
+                   f'http://[::1]:{DASHBOARD_PORT}'])
 
 _RFC1918 = re.compile(r'(?:(?:192\.168|10)\.\d{1,3}\.\d{1,3}|'
                      r'172\.(?:1[6-9]|2\d|3[01])\.\d{1,3})\.\d{1,3}$')
@@ -73,7 +78,7 @@ def _host_ok_local():
         return True  # pre-HTTP/1.1 client with no Host header
     if me in ('localhost', '127.0.0.1', '::1') or _RFC1918.fullmatch(me):
         return True
-    return (request.host or '').endswith(':3000')
+    return (request.host or '').endswith(f':{DASHBOARD_PORT}')
 
 def _token_throttled(remote):
     with _token_fails_lock:

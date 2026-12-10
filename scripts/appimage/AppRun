@@ -88,6 +88,7 @@ do_start() {
   ( cd "$HOME_DIR/app" && \
     exec env PYTHONPATH="$HOME_DIR/runtime/wheels" PYTHONUNBUFFERED=1 \
     LLM_MANAGER_CHILD_CARE=1 \
+    LLM_MANAGER_DASHBOARD_PORT="$FRONTEND_PORT" \
     HOST="$HOST_BIND" PORT="$BACKEND_PORT" \
     nohup "$PY" app.py ) >>"$LOGS/backend.log" 2>&1 </dev/null &
   echo $! >"$RUN/backend.pid"
@@ -274,6 +275,7 @@ Environment="PORT=$BACKEND_PORT"
 Environment="PYTHONPATH=$HOME_DIR/runtime/wheels"
 Environment="PYTHONUNBUFFERED=1"
 Environment="LLM_MANAGER_CHILD_CARE=1"
+Environment="LLM_MANAGER_DASHBOARD_PORT=$FRONTEND_PORT"
 EnvironmentFile=-$HOME_DIR/app/config/security.env
 ExecStart=$PY $HOME_DIR/app/app.py
 Restart=always
