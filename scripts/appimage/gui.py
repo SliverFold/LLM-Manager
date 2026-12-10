@@ -52,51 +52,46 @@ except ImportError:
 
 def _style_qt_chrome():
     """QtWebEngine renders <select> popups and right-click menus as Qt
-    widgets, not with page CSS — the dashboard's theme never reaches them.
-    Out of the box that is a tiny unreadable black box on a white frame
-    (v0.5.415 AppImage report: GPU pickers and other dropdowns). Style the
-    Qt chrome once, app-wide: one fix covers every native popup in the app.
-    The pywebview startup callback runs on a worker thread, so defer the
-    Qt calls onto the GUI thread with QTimer."""
+    widgets (QMenu), outside the page — the dashboard's theme never reaches
+    them. Out of the box that is a tiny unreadable black box on a white
+    frame (v0.5.415 AppImage report: GPU pickers and other dropdowns).
+    pywebview's Qt backend reuses an existing QApplication, so create one
+    here — on the MAIN thread — and style it app-wide before any window
+    exists; one fix covers every native popup in the app. (Doing this from
+    the pywebview startup callback fails silently: that callback runs on a
+    worker thread, and Qt calls / QTimers started there never run.)"""
     try:
         try:
-            from qtpy.QtCore import QTimer
             from qtpy.QtWidgets import QApplication
         except ImportError:
-            from PyQt6.QtCore import QTimer
             from PyQt6.QtWidgets import QApplication
-    except ImportError:
+    except ImportError:  # non-Qt backend (GTK/WebView2) — no Qt chrome to style
         return
-
-    def apply():
-        try:
-            app = QApplication.instance()
-            if app is None:
-                return
-            app.setStyle('Fusion')
-            app.setStyleSheet(
-                "QMenu { background-color:#26262e; color:#e6e6ee;"
-                " border:1px solid #43434e; padding:6px; }"
-                "QMenu::item { padding:7px 26px; font-size:14px; border-radius:6px; }"
-                "QMenu::item:selected { background-color:#3d3d4c; }"
-                "QMenu::item:disabled { color:#8a8a96; }"
-                "QMenu::separator { height:1px; background:#43434e; margin:5px 8px; }"
-                "QMenu::indicator { width:14px; height:14px; }"
-                "QToolTip { background-color:#26262e; color:#e6e6ee;"
-                " border:1px solid #43434e; padding:4px 8px; }"
-            )
-            print("[gui] native popups styled", flush=True)
-        except Exception as e:  # styling must never take the window down
-            print(f"[gui] could not style native popups: {e}", file=sys.stderr, flush=True)
-
-    QTimer.singleShot(0, apply)
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    try:
+        app.setStyle("Fusion")
+    except Exception:  # noqa: BLE001  unknown style name — keep default
+        pass
+    app.setStyleSheet(
+        "QMenu { background-color:#26262e; color:#e6e6ee;"
+        " border:1px solid #43434e; padding:6px; }"
+        "QMenu::item { padding:7px 26px; font-size:14px; border-radius:6px; }"
+        "QMenu::item:selected { background-color:#3d3d4c; }"
+        "QMenu::item:disabled { color:#8a8a96; }"
+        "QMenu::separator { height:1px; background:#43434e; margin:5px 8px; }"
+        "QMenu::indicator { width:14px; height:14px; }"
+        "QToolTip { background-color:#26262e; color:#e6e6ee;"
+        " border:1px solid #43434e; padding:4px 8px; }"
+    )
+    print("[gui] native popups styled", flush=True)
 
 
 try:
+    _style_qt_chrome()
     win = webview.create_window(
         a.title, a.url, width=a.width, height=a.height, resizable=True
     )
-    webview.start(_style_qt_chrome)  # blocks until the window is closed
+    webview.start()  # blocks until the window is closed
 except Exception as e:  # noqa: BLE001
     print(f"Could not open the GUI window: {e}", file=sys.stderr)
     print("Try QT_QPA_PLATFORM=xcb (X11) or =wayland, depending on your session.",

@@ -2,6 +2,17 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+## [0.5.417] - 2026-12-09
+### Fixed — the dropdown styling now actually applies
+- The v0.5.416 fix was a silent no-op: pywebview runs its startup callback on
+  a **worker thread**, and Qt calls (or QTimers) started there never run.
+  `_style_qt_chrome()` now runs on the **main thread** before the window is
+  created — pywebview's Qt backend reuses the existing `QApplication`, so the
+  Fusion style + dark QSS are in place before any popup can appear.
+- Verified headlessly: the shipped QSS rendered a 274×172 dark menu
+  (background exactly #26262e) with light readable items, grayed disabled
+  rows, separators and a submenu arrow, using the AppImage's own Qt engine.
+
 ## [0.5.416] - 2026-12-09
 ### Fixed — readable dropdowns inside the AppImage window
 - QtWebEngine renders `<select>` popups, right-click menus and tooltips with
