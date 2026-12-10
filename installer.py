@@ -2577,7 +2577,10 @@ def start_strata_download_job(params):
     # the duration (Strata allows one engine per volume) and restart it after —
     # the script handles both, and always brings the service back up.
     try:
-        _svc_cfg = json.loads((Path(__file__).parent / 'config' / 'services.json').read_text())
+        # Same shared config tree the backend uses (LLM_MANAGER_CONFIG_DIR).
+        _cfg_dir = Path(os.environ.get('LLM_MANAGER_CONFIG_DIR')
+                        or (Path(__file__).parent / 'config'))
+        _svc_cfg = json.loads((_cfg_dir / 'services.json').read_text())
     except Exception:
         _svc_cfg = {}
     service_key = key if _svc_cfg.get(key) else ''

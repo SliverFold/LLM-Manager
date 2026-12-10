@@ -11,6 +11,14 @@ WorkingDirectory=@REPO@
 # without a token even if HOST is opened. See README (Security).
 Environment="HOST=127.0.0.1"
 Environment="PORT=9000"
+# ONE shared config tree: point at the AppImage data-home config dir so this
+# service and the AppImage private stack read/write the SAME services.json —
+# a card, port or profile made on one Manager is live on the other. The
+# literal path is filled in by setup.sh (@CFGDIR@); systemd does not expand
+# ~ in Environment= lines. Unset (classic system install) = config/ next to
+# the code, the historic default.
+Environment="LLM_MANAGER_CONFIG_DIR=@CFGDIR@"
+EnvironmentFile=-@CFGDIR@/security.env
 EnvironmentFile=-@REPO@/config/security.env
 Environment="PYTHONUNBUFFERED=1"
 Environment="PATH=/opt/rocm/bin:/usr/bin:/bin"

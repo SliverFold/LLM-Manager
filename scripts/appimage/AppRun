@@ -7,6 +7,8 @@
 # the SAME two processes the systemd units run are started from there:
 #   backend  : runtime/py python + wheels -> app.py        (Flask, :9100)
 #   frontend : runtime/node node          -> server.js     (Next standalone, :3100)
+# Live config is a SHARED tree at <home>/config — the installed-service
+# units point there too, so both Manager variants use one services.json.
 #
 # 'stop' leaves running model services alone (they survive like on the
 # classic install); 'stop --all' unloads every model/container first.
@@ -49,6 +51,12 @@ HOST_BIND="${HOST:-127.0.0.1}"
 FRONTEND_HOST="${FHOST:-127.0.0.1}"
 API_URL="${API_URL:-http://localhost:${BACKEND_PORT}}"
 STAMP_FILE="$HOME_DIR/.install-stamp"
+# ONE shared config tree: the live config lives at $HOME_DIR/config, NOT
+# inside the synced payload (app/config). The installed-service units point
+# at this same directory, so the same cards/ports/profiles are live whichever
+# Manager variant runs. app.py/installer.py/loaders honor this env var.
+CFG="$HOME_DIR/config"
+export LLM_MANAGER_CONFIG_DIR="$CFG"
 
 PY="$HOME_DIR/runtime/py/bin/python3"
 NODE="$HOME_DIR/runtime/node/bin/node"
@@ -61,13 +69,27 @@ sync_payload() {
   if [ ! -f "$STAMP_FILE" ] || [ "$(cat "$STAMP_FILE" 2>/dev/null)" != "$stamp" ]; then
     mkdir -p "$HOME_DIR"
     echo "Installing LLM-Manager to $HOME_DIR ..."
-    # No --delete: user config lives under app/config/ (gitignored files are
-    # not in the payload) and survives AppImage upgrades.
+    # No --delete: the payload sync never wipes user state. Live config has
+    # its own tree at $CFG, fully outside app/, so it also survives any
+    # future change to how the payload is mirrored.
     rsync -a "$SRC_APP/" "$HOME_DIR/app/"
     rsync -a "$SRC_RT/" "$HOME_DIR/runtime/"
     echo "$stamp" > "$STAMP_FILE"
     SYNCED=1
   fi
+  migrate_config
+}
+
+migrate_config() {
+  # One-time move: data homes from before the shared config tree kept live
+  # config next to the code (app/config). Seed $CFG from it once; never
+  # clobber an existing shared tree.
+  [ -f "$HOME_DIR/app/config/services.json" ] || return 0
+  [ -f "$CFG/services.json" ] && return 0
+  mkdir -p "$CFG"
+  cp -a -n "$HOME_DIR/app/config/." "$CFG/" 2>/dev/null \
+    || cp -n "$HOME_DIR/app/config/"* "$CFG/" 2>/dev/null || true
+  echo "Config moved into the shared tree: $CFG"
 }
 
 alive() {
@@ -77,10 +99,12 @@ alive() {
 }
 
 load_security_env() {
-  # Mirrors EnvironmentFile=-<repo>/config/security.env in the systemd units.
-  if [ -f "$HOME_DIR/app/config/security.env" ]; then
-    set -a; . "$HOME_DIR/app/config/security.env"; set +a
-  fi
+  # Mirrors the EnvironmentFile=- lines in the systemd units; the shared
+  # tree wins, the legacy in-payload location is the fallback.
+  local f
+  for f in "$CFG/security.env" "$HOME_DIR/app/config/security.env"; do
+    if [ -f "$f" ]; then set -a; . "$f"; set +a; break; fi
+  done
 }
 
 # Resolve which API the frontend proxies: explicit API_URL (ports.env) wins;
@@ -406,6 +430,8 @@ Environment="PORT=$BACKEND_PORT"
 Environment="PYTHONPATH=$HOME_DIR/runtime/wheels"
 Environment="PYTHONUNBUFFERED=1"
 Environment="LLM_MANAGER_DASHBOARD_PORT=$FRONTEND_PORT"
+Environment="LLM_MANAGER_CONFIG_DIR=$CFG"
+EnvironmentFile=-$CFG/security.env
 EnvironmentFile=-$HOME_DIR/app/config/security.env
 ExecStart=$PY $HOME_DIR/app/app.py
 Restart=always

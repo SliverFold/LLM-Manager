@@ -12,10 +12,12 @@ from platform_compat import IS_WINDOWS
 # Platform config (machine-specific knobs, auto-created with sane defaults)
 # ---------------------------------------------------------------------------
 
-PLATFORM_CONFIG_FILE = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    'config', 'platform.json'
-)
+# One shared config tree: LLM_MANAGER_CONFIG_DIR (set by the AppImage and the
+# service units) points every Manager variant at the same directory. Unset
+# (plain repo/dev runs) keeps the historic config/ next to the code.
+PLATFORM_CONFIG_DIR = (os.environ.get('LLM_MANAGER_CONFIG_DIR')
+                       or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config'))
+PLATFORM_CONFIG_FILE = os.path.join(PLATFORM_CONFIG_DIR, 'platform.json')
 
 DEFAULT_PLATFORM_CONFIG = {
     # Where to look for HF safetensors models (vLLM)

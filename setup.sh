@@ -22,7 +22,16 @@ cd "$REPO"
 
 echo "[3/4] systemd user units"
 mkdir -p "$HOME/.config/systemd/user"
-sed "s|@REPO@|$REPO|g" vllm-manager-backend.service.user > "$HOME/.config/systemd/user/vllm-manager-backend.service"
+# ONE shared config tree (same directory the AppImage uses): seed it from the
+# repo's config/ once, then both Manager variants live on it and the repo's
+# config/ becomes inert legacy data.
+CFGDIR="$HOME/.local/share/llm-manager/config"
+if [ ! -f "$CFGDIR/services.json" ] && [ -f config/services.json ]; then
+  mkdir -p "$CFGDIR"
+  cp -a -n config/. "$CFGDIR/"
+  echo "Seeded the shared config tree: $CFGDIR"
+fi
+sed -e "s|@REPO@|$REPO|g" -e "s|@CFGDIR@|$CFGDIR|g" vllm-manager-backend.service.user > "$HOME/.config/systemd/user/vllm-manager-backend.service"
 sed "s|@REPO@|$REPO|g" vllm-manager-frontend.service.user > "$HOME/.config/systemd/user/vllm-manager-frontend.service"
 systemctl --user daemon-reload
 

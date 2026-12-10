@@ -183,7 +183,17 @@ def _parse_prom(text):
     return out, buckets
 
 # Load service config from the config file
-CONFIG_FILE = Path(__file__).parent / 'config' / 'services.json'
+#
+# ONE shared config tree. Every Manager variant (installer service, AppImage
+# private stack, AppImage install-service units) is pointed at the same
+# directory with LLM_MANAGER_CONFIG_DIR, so the same cards/ports/profiles
+# are the source of truth whichever one runs — a card created or edited on
+# one Manager is live on the other. Unset (plain repo/dev runs) keeps the
+# historic config/ directory next to the code.
+CONFIG_DIR = Path(os.environ.get('LLM_MANAGER_CONFIG_DIR')
+                  or (Path(__file__).resolve().parent / 'config'))
+CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+CONFIG_FILE = CONFIG_DIR / 'services.json'
 
 def load_services_config():
     """Load the service configuration"""
@@ -818,7 +828,7 @@ def save_services_config():
 # Sidebar chat-button order. Lives server-side (NOT browser localStorage) so
 # the order survives a reboot/ephemeral profile and is identical from every
 # machine and browser that opens the dashboard.
-CHAT_ORDER_FILE = Path(__file__).parent / 'config' / 'chat_order.json'
+CHAT_ORDER_FILE = CONFIG_DIR / 'chat_order.json'
 
 # The chat-list order covers BOTH service cards and the sidebar media
 # launcher rows (comfyui, radiance, paiton-<slug>, backend-<slug>) so any
@@ -872,7 +882,7 @@ def set_chat_order():
 # flat list of card ids the user can shuffle with the ↑ handle on each card.
 # The service card is deliberately NOT orderable (it stays at the top).
 # Unknown ids are dropped, so a card removed later just vanishes from the file.
-CARD_ORDER_FILE = Path(__file__).parent / 'config' / 'card_order.json'
+CARD_ORDER_FILE = CONFIG_DIR / 'card_order.json'
 CARD_ORDER_LEFT = ('comfy', 'backend', 'frontend', 'system', 'media')
 CARD_ORDER_RIGHT = ('totals', 'throughput', 'benchmark', 'livebench')
 
@@ -4522,14 +4532,14 @@ import tempfile
 import io
 
 BOOT_TIME = time.time()
-BACKUP_DIR = Path(__file__).resolve().parent / 'config' / 'backups'
+BACKUP_DIR = CONFIG_DIR / 'backups'
 BACKUP_KEEP_AUTO = 14           # rolling auto snapshots kept on disk
 BACKUP_MAX_AGE_S = 24 * 3600    # a snapshot fresher than this counts as "recent"
 
 def _backup_targets():
     """Every file a stack snapshot covers, as absolute paths."""
     root = Path(__file__).resolve().parent
-    files = [p for p in sorted((root / 'config').glob('*.json'))
+    files = [p for p in sorted(CONFIG_DIR.glob('*.json'))
              if p.name != 'shim_test_config.json']
     gen = root / 'scripts' / 'generated'
     if gen.is_dir():
@@ -4538,6 +4548,15 @@ def _backup_targets():
     if ver.exists():
         files.append(ver)
     return files
+
+def _backup_arc(p, root):
+    """Archive path for one snapshot member. The config tree can live outside
+    the repo (LLM_MANAGER_CONFIG_DIR); those members are stored under the
+    stable 'config/' prefix so restore can always map them back."""
+    try:
+        return str(p.relative_to(root))
+    except ValueError:
+        return 'config/' + str(p.relative_to(CONFIG_DIR))
 
 def _backup_manifest(tag, names):
     host = os.uname().nodename if hasattr(os, 'uname') else ''
@@ -4556,14 +4575,14 @@ def make_stack_backup(tag='manual'):
     while out.exists():  # two snapshots in one clock second must not clobber
         out = BACKUP_DIR / f'stack-{ts}-{tag}-{n}.tar.gz'
         n += 1
-    names = [str(p.relative_to(root)) for p in _backup_targets()]
+    names = [_backup_arc(p, root) for p in _backup_targets()]
     with tarfile.open(out, 'w:gz') as tf:
         for p in _backup_targets():
             # Read bytes into memory first: the totals/power pollers rewrite
             # these files every few seconds, and a file that changes size
             # mid-add aborts the whole tar. Bytes also guarantee a consistent
             # snapshot of each file.
-            arc = str(p.relative_to(root))
+            arc = _backup_arc(p, root)
             data = p.read_bytes()
             info = tarfile.TarInfo(arc)
             info.size = len(data)
@@ -4686,7 +4705,22 @@ def restore_stack_backup():
             # net on top of _check_backup_members. The manifest is metadata,
             # not stack state — extract the rest, keep the repo root clean.
             members = [m for m in tf.getmembers() if m.name != 'manifest.json']
-            tf.extractall(str(root), members=members, filter='data')
+            # Config members go under CONFIG_DIR, which may live OUTSIDE the
+            # repo (LLM_MANAGER_CONFIG_DIR shared tree) — extractall relative
+            # to the repo root would miss it, and mapping it with '../' paths
+            # trips filter='data'. Write those members directly instead.
+            other = [m for m in members if not m.name.startswith('config/')]
+            tf.extractall(str(root), members=other, filter='data')
+            CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            for m in members:
+                if not m.isfile() or not m.name.startswith('config/'):
+                    continue
+                dest = (CONFIG_DIR / m.name[len('config/'):])
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                src = tf.extractfile(m)
+                if src is not None:
+                    with src, open(dest, 'wb') as out:
+                        out.write(src.read())
         def _restart_after_restore():
             time.sleep(1.0)
             subprocess.Popen(['systemctl', '--user', 'restart', 'vllm-manager-backend'],
@@ -4722,7 +4756,7 @@ def restore_stack_backup():
 
 WATCHDOG = {}                       # key -> supervisor state (see _watchdog_tick)
 WATCHDOG_LOCK = threading.Lock()
-ALERTS_FILE = Path(__file__).resolve().parent / 'config' / 'alerts.json'
+ALERTS_FILE = CONFIG_DIR / 'alerts.json'
 ALERT_HISTORY = deque(maxlen=30)    # last alerts raised (shown in the UI)
 ALERT_MAX_AGE_S = 7 * 86400         # alerts older than this age out of history
 ALERT_COOLDOWN = {}                 # tag -> last ts, stops alert spam
@@ -5018,7 +5052,7 @@ def set_alerts():
 # never sees the key and provider CORS never applies. The global _security_gate
 # already covers these routes (loopback-or-token, Origin/CSRF walls).
 # ---------------------------------------------------------------------------
-CLOUD_FILE = Path(__file__).resolve().parent / 'config' / 'cloud.json'
+CLOUD_FILE = CONFIG_DIR / 'cloud.json'
 CLOUD_MAX_ENDPOINTS = 12
 _CLOUD_PROBE_CACHE = {}    # eid -> (monotonic_ts, probe dict)
 _CLOUD_PROBE_RUNNING = set()  # eids with a probe thread still in flight
@@ -6108,7 +6142,7 @@ def updater_apply():
 # so it rides in every stack backup); its own entries are re-restored by the
 # rollback's settings-restore step, then trimmed to points strictly older than
 # the target so repeated rollbacks step back update by update.
-UPDATE_HISTORY_FILE = Path(__file__).resolve().parent / 'config' / 'update_history.json'
+UPDATE_HISTORY_FILE = CONFIG_DIR / 'update_history.json'
 
 def _load_update_history():
     try:
@@ -7413,18 +7447,24 @@ def _strata_model_id(service_key, service):
 def _ensure_strata_hermes_profile(service_key, service):
     """Create + configure a Hermes profile for a Strata service on first use, so the
     chat button can open a Hermes chat bound to this service's model. Idempotent:
-    existing profiles are left untouched."""
+    an existing profile is left in place but its model/port settings are re-synced
+    to the service on every open — like _ensure_hermes_profile does."""
     profile = _hermes_profile_for_service(service_key, service)
     if not profile:
         return profile
     pdir = Path.home() / '.hermes' / 'profiles' / profile
-    if (pdir / 'config.yaml').exists():
-        return profile
     env = _hermes_env()
-    r = subprocess.run(['hermes', 'profile', 'create', profile, '--no-alias'],
-                       capture_output=True, text=True, timeout=60, env=env)
-    if r.returncode != 0:
-        raise RuntimeError(f'hermes profile create failed: {(r.stdout + r.stderr).strip()[:300]}')
+    if not (pdir / 'config.yaml').exists():
+        r = subprocess.run(['hermes', 'profile', 'create', profile, '--no-alias'],
+                           capture_output=True, text=True, timeout=60, env=env)
+        if r.returncode != 0:
+            raise RuntimeError(f'hermes profile create failed: {(r.stdout + r.stderr).strip()[:300]}')
+    # No early return for existing profiles: ports drift (a card is re-ported,
+    # or the profile predates the shared config tree), and a profile created
+    # under one Manager used to freeze its port forever: after the other took
+    # over, Hermes chatted to a dead listener, retried into silence, and the
+    # chat never answered. The settings block below re-binds base_url/model
+    # on every open instead.
     # Health-gated like every other chat client: only hand Hermes the shim
     # listener when the shim is genuinely serving this card (see
     # _service_api_port); otherwise use the engine port itself.
@@ -7553,7 +7593,7 @@ def _ensure_shim():
             pass
         alive = _shim_stats()
         if targets:
-            cfg_path = REPO_DIR / 'config' / 'shim_config.json'
+            cfg_path = CONFIG_DIR / 'shim_config.json'
             cfg_path.parent.mkdir(parents=True, exist_ok=True)
             cfg_path.write_text(json.dumps(targets))
             want = {t['key'] for t in targets}
@@ -7877,7 +7917,7 @@ def get_service_metrics(service_key):
 # (detected via uptime_seconds < elapsed time since session start).
 # ---------------------------------------------------------------------------
 import threading
-POWER_STATE_FILE = Path(__file__).parent / 'config' / 'power_usage.json'
+POWER_STATE_FILE = CONFIG_DIR / 'power_usage.json'
 POWER_LOCK = threading.Lock()
 
 # Running manager services per card, for splitting shared-card power.
@@ -8218,7 +8258,7 @@ def get_service_power_endpoint(service_key):
 # baselines WITHOUT counting: its counters cover a window we did not
 # observe, and under-counting is cheaper than double-counting.
 # ---------------------------------------------------------------------------
-TOTALS_STATE_FILE = Path(__file__).parent / 'config' / 'totals.json'
+TOTALS_STATE_FILE = CONFIG_DIR / 'totals.json'
 TOTALS_LOCK = threading.Lock()
 _LOGS_DIR = Path.home() / 'logs'
 
@@ -8733,7 +8773,7 @@ def delete_totals_archive(index):
 # and offline fallback.
 # Keys: welcome_shown (bool), cost_per_kwh (float).
 # ---------------------------------------------------------------------------
-SETTINGS_FILE = Path(__file__).parent / 'config' / 'dashboard-settings.json'
+SETTINGS_FILE = CONFIG_DIR / 'dashboard-settings.json'
 SETTINGS_LOCK = threading.Lock()
 
 def _load_settings():
@@ -9462,7 +9502,7 @@ def get_models():
 # Models the user explicitly untracked from the Model Map ("trashcan").
 # The file is NOT deleted — it's just hidden from the map and the rogue
 # scan until unignored.
-MODEL_IGNORE_FILE = Path(__file__).parent / 'config' / 'model-ignore.json'
+MODEL_IGNORE_FILE = CONFIG_DIR / 'model-ignore.json'
 
 
 def _model_ignore_load():
@@ -9647,7 +9687,7 @@ def _du_gb(p, timeout=30):
     return 0.0
 
 
-MAP_SYSTEM_RESULTS_FILE = Path(__file__).parent / 'config' / 'model-map-system.json'
+MAP_SYSTEM_RESULTS_FILE = CONFIG_DIR / 'model-map-system.json'
 
 
 def _map_system_load_persisted():
@@ -10230,7 +10270,7 @@ MODEL_SCAN_STATE = {
     'finished_at': None,
     'last_error': None,
 }
-MODEL_SCAN_RESULTS_FILE = Path(__file__).parent / 'config' / 'model-scan.json'
+MODEL_SCAN_RESULTS_FILE = CONFIG_DIR / 'model-scan.json'
 MODEL_SCAN_ROOTS = [str(Path.home()), '/data', '/mnt', '/media']
 # Junk trees that can never hold user models — pruned in place for speed.
 MODEL_SCAN_SKIP_DIRS = {
@@ -11878,7 +11918,7 @@ def benchmarks_scores():
     import time as _time
     import re as _re
     out = {'success': True, 'models': [], 'reference': None}
-    ref = Path(__file__).parent / 'config' / 'bench_reference.json'
+    ref = CONFIG_DIR / 'bench_reference.json'
     if ref.is_file():
         try:
             out['reference'] = json.loads(ref.read_text())
@@ -12056,7 +12096,7 @@ def benchmarks_livebench():
     per successful task (total suite cost / tasks the run actually passed at
     its listed API price). Rows matching a model served on THIS box get
     local:true so the card can highlight them."""
-    f = Path(__file__).parent / 'config' / 'livebench2.json'
+    f = CONFIG_DIR / 'livebench2.json'
     data = None
     if f.is_file():
         try:
