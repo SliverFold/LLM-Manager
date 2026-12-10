@@ -1436,8 +1436,9 @@ def openviking_toggle(action):
         return None, 'action must be start or stop'
     if not shutil.which('systemctl'):
         return None, 'systemctl is not available'
-    # Unit tuple order = stop server first, start embedder first.
-    units = list(OPENVIKING_UNITS) if action == 'start' else list(reversed(OPENVIKING_UNITS))
+    # Unit order: start embedder first (server wants it up), stop server first
+    # (so nothing calls the embedder mid-teardown).
+    units = list(reversed(OPENVIKING_UNITS)) if action == 'start' else list(OPENVIKING_UNITS)
     rc, txt = _run(['systemctl', '--user', action] + units, timeout=60)
     if rc != 0:
         return None, (txt or f'systemctl --user {action} failed').strip()[:300]
