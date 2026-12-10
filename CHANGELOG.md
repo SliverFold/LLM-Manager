@@ -2,6 +2,17 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.427] - 2026-12-09
+- **Chat tab service chats now run through the Hermes agent.** A service card
+  whose chat harness is Hermes (the default) routes Chat-tab messages through
+  that card's bound Hermes profile: memory (OpenViking when configured),
+  skills and tools — instead of the bare engine, which honestly has none.
+  The profile is bound to the card's endpoint, so the loaded model still
+  answers. Conversation continuity via named Hermes sessions (--continue
+  lmgr-<conv-id>): only the newest message travels per turn. agent:false in
+  the request body still gets the raw engine proxy; cloud and non-Hermes
+  harnesses are unchanged (raw). Turns are capped at 400s.
+
 # [0.5.426] - 2026-12-09
 - Chat model picker is now a proper control: 36px trigger, 13px text, wide
   dropdown (340px min) with roomy option rows (CustomSelect gains

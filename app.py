@@ -5622,6 +5622,66 @@ def _engine_first_model(port, api_key=''):
         return ''
 
 
+def _chat_via_hermes_agent(profile, msgs, session_id):
+    """Run one Chat-tab turn through a Hermes profile's AGENT (memory, tools)
+    instead of the bare engine. Returns a Flask response, or None when Hermes
+    is not installed (caller falls back to the raw engine proxy).
+
+    The profile is the one bound to the service card, so its model IS this
+    card's endpoint — the loaded model still answers, but now as the agent.
+    Session continuity: --continue <name> keyed on the tab's conversation id,
+    so only the newest user message travels; Hermes' own session holds the
+    rest. run-budget caps a runaway agent turn."""
+    binp = _hermes_bin()
+    if not binp:
+        return None
+    last = ''
+    for m in reversed(msgs):
+        if m.get('role') == 'user':
+            last = m.get('content') or ''
+            break
+    if not last:
+        return jsonify({'success': False, 'message': 'no user message to send'}), 400
+    adir = Path.home() / '.llm-manager' / 'chat-agent'
+    adir.mkdir(parents=True, exist_ok=True)
+    import tempfile
+    qf = tempfile.NamedTemporaryFile('w', suffix='.txt', dir=str(adir),
+                                     delete=False, encoding='utf-8')
+    try:
+        qf.write(last[:16000])
+        qf.close()
+        cmd = [binp] + (['-p', profile] if profile else []) + [
+            'chat', '--oneshot', '-Q', '--format', 'text',
+            '--query-file', qf.name, '--in', str(adir),
+        ]
+        sess = re.sub(r'[^A-Za-z0-9_-]+', '-', session_id or '')[:64]
+        if sess:
+            cmd += ['--continue', f'lmgr-{sess}', '--create-if-missing']
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True,
+                               timeout=400, stdin=subprocess.DEVNULL,
+                               env=os.environ.copy())
+        except subprocess.TimeoutExpired:
+            return jsonify({'success': False, 'message':
+                            'the agent turn exceeded its 400s budget'}), 504
+        out = (r.stdout or '').strip()
+        # -Q quiet mode appends 'session_id: <hash>' — chat display only.
+        while out and out.splitlines()[-1].strip().startswith('session_id:'):
+            out = out.rsplit('\n', 1)[0].strip() if '\n' in out else ''
+        if r.returncode != 0 and not out:
+            err = (r.stderr or '').strip().splitlines()
+            return jsonify({'success': False, 'message':
+                            (err[-1] if err else f'hermes exited {r.returncode}')[:300]}), 502
+        return jsonify({'success': True, 'content': out[:32000],
+                        'model': f'hermes-agent({profile or "default"})',
+                        'usage': {}, 'finish_reason': 'stop'})
+    finally:
+        try:
+            os.unlink(qf.name)
+        except OSError:
+            pass
+
+
 @app.route('/api/chat', methods=['POST'])
 def chat_tab_proxy():
     """The Chat tab's single endpoint: talk to anything the manager can reach.
@@ -5647,6 +5707,15 @@ def chat_tab_proxy():
         svc = SERVICES.get(key)
         if svc is None:
             return jsonify({'success': False, 'message': 'service not found'}), 404
+        # Hermes-harness cards chat through the bound Hermes profile's AGENT:
+        # memory (OpenViking when configured), skills, tools — the card's own
+        # endpoint still answers (the profile is bound to it). agent:false in
+        # the body asks for the bare-engine proxy instead.
+        if str(svc.get('chat_harness') or 'hermes') == 'hermes' and data.get('agent') is not False:
+            out = _chat_via_hermes_agent(_hermes_profile_for_service(key, svc),
+                                         msgs, str(data.get('session') or ''))
+            if out is not None:
+                return out
         port = _service_api_port(key, svc)
         base = f'http://127.0.0.1:{port}/v1'
         api_key = svc.get('api_key', '')

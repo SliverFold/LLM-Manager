@@ -182,6 +182,7 @@ export function ChatTab({ services }: { services: ServicesMap | null }) {
           target: kind,
           key: kind === 'service' ? id : undefined,
           id: kind === 'cloud' ? id : undefined,
+          session: withUser.id,
           messages: withUser.messages.slice(-MAX_TURNS),
         }),
       });
