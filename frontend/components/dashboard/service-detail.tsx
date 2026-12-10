@@ -1434,10 +1434,11 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             variant={isRunning ? 'destructive' : 'default'}
             className="h-6 gap-1 px-2 text-[11px] font-semibold"
             onClick={isRunning ? handleStop : handleStartClick}
-            disabled={isLoading}
+            disabled={isLoading || service.model_loading}
           >
-            {isRunning ? <Square className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-            {isRunning ? t('sd.stop') : t('sd.start')}
+            {service.model_loading ? <Loader2 className="h-3 w-3 animate-spin" /> :
+              isRunning ? <Square className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+            {service.model_loading ? t('sd.modelLoading') : isRunning ? t('sd.stop') : t('sd.start')}
           </Button>
           {/* Which chat app the sidebar Chat button opens for this service.
               Hermes is always first (recommended default); installed
@@ -1494,7 +1495,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             variant="ghost"
             className="ml-auto h-6 gap-1 px-2 text-[11px] text-destructive hover:bg-destructive/10 hover:text-destructive"
             onClick={handleRemove}
-            disabled={isLoading}
+            disabled={isLoading || service.model_loading}
             title={t('sd.removeService')}
           >
             <Trash2 className="h-3 w-3" />
@@ -1513,7 +1514,9 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
           <div className="flex items-center gap-1 text-muted-foreground">
             <HardDrive className="h-3 w-3" />
             <span>{t('sd.gpu')}</span>
-            <span className="font-mono text-foreground">{service.gpus.join(', ')}</span>
+            <span className="font-mono text-foreground">
+              {service.gpu_managed_by_lmstudio ? 'LM Studio' : service.gpus.join(', ')}
+            </span>
           </div>
           {loader && (
             <div className="flex items-center gap-1 text-muted-foreground">
@@ -1527,7 +1530,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
               <span className="font-mono text-foreground">{service.full_name || service.model}</span>
             </div>
           )}
-          {isRunning && (
+          {isRunning && !service.gpu_managed_by_lmstudio && (
             <>
               {/* Two plain grid cells: PID under Port (col 1), the
                   start date+time+uptime under Backend/Model (col 2) — so the
@@ -1584,7 +1587,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   order / tensor parallelism, AMD (ROCm) even split only. The
                   selection pins the model (disabledGpus in the app's
                   hardware-config.json) — applies on next start. */}
-              {availableGpus.length > 0 && (
+              {!service.gpu_managed_by_lmstudio && availableGpus.length > 0 && (
                 <div className="space-y-1.5 pb-1">
                   <div className="space-y-1">
                     <label className="text-sm font-medium">{t('sd.cardsLabel')}</label>

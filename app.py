@@ -683,6 +683,17 @@ def _check_service_status_uncached(service_key):
     service = SERVICES[service_key]
 
     try:
+        if pc.IS_WINDOWS and service.get('loader') == 'lmstudio':
+            from loaders.lmstudio_windows import PORT, instance_id, loaded_instances
+            identifier = instance_id(service_key)
+            port = service.get('default_params', {}).get('port', PORT)
+            instances = loaded_instances(port, service.get('api_key', ''))
+            if instances is not None and identifier in instances:
+                return {'status': 'running', 'port_accessible': True,
+                        'models_served': 1, 'model_loaded': True}
+            worker = rf'(?:^|\s)-m loaders\.lmstudio_windows load {re.escape(identifier)}(?:\s|$)'
+            return {'status': 'stopped', 'model_loading': bool(_find_pid_psutil(worker))}
+
         # Docker-container services (Paiton): container state via docker ps,
         # then the container's PID for CPU/memory/GPU stats.
         container_name = service.get('container_name')
@@ -975,6 +986,7 @@ def get_services():
             'gpus': default_params.get('gpus', service.get('gpus', [])),
             'default_params': default_params,
             'loader': service.get('loader'),
+            'gpu_managed_by_lmstudio': pc.IS_WINDOWS and service.get('loader') == 'lmstudio',
             # Throughput-card shim: effective on/off for this card (defaults
             # True for the silent loaders), visible even while stopped.
             'metrics_shim': _shim_enabled_for(service),
@@ -6542,6 +6554,9 @@ def _ollama_metrics(port):
 
 def _lmstudio_lms_bin():
     """Path to the lms CLI (LM Studio's own control plane)."""
+    if pc.IS_WINDOWS:
+        from loaders.lmstudio_windows import windows_lms_binary
+        return windows_lms_binary()
     for cand in (os.environ.get('LMS_BIN'),
                  str(Path.home() / '.lmstudio' / 'bin' / 'lms')):
         if cand and os.path.exists(cand) and os.access(cand, os.X_OK):
@@ -7220,6 +7235,9 @@ def _service_model_id(service_key, service):
     model.default). For LM Studio that is the descriptive identifier the loader
     serves under (e.g. 'Qwen3.5 9B (Q4_K_M)'), not the model key."""
     if service.get('loader') == 'lmstudio':
+        if pc.IS_WINDOWS:
+            from loaders.lmstudio_windows import instance_id
+            return instance_id(service_key)
         # Live truth first: llmster serves the model under its own identifier,
         # and the identifier from `lms ls` (or worse, the bare .gguf file name)
         # can be stale when the model was re-imported or the library path moved.

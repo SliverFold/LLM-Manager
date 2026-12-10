@@ -237,6 +237,7 @@ const en: Record<string, string> = {
   'ui.expandSidebar': "Expand sidebar",
   'ui.expandCard': "Expand card",
   'sd.start': 'Start',
+  'sd.modelLoading': 'Loading model…',
   'sd.stop': 'Stop',
   'sd.logs': 'Logs',
   'sd.benchmark': 'Benchmark',

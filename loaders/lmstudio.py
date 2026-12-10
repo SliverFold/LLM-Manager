@@ -3,8 +3,9 @@ import json
 import os
 import re
 import time
-import shutil
-from .base import Loader, _run, expand, load_platform_config, write_scripts, which
+import sys
+from platform_compat import IS_WINDOWS, ps_quote
+from .base import Loader, _run, expand, write_scripts, which
 
 
 class LMStudioLoader(Loader):
@@ -77,9 +78,9 @@ class LMStudioLoader(Loader):
     ]
 
     def detect(self):
-        binary = which('lms')
+        binary = self._lms_binary()
         if binary:
-            r = _run(['lms', 'version'], timeout=15)
+            r = _run([binary if IS_WINDOWS else 'lms', 'version'], timeout=15)
             version = None
             if r and r.stdout:
                 # lms reports a commit hash, not an X.Y.Z version
@@ -88,18 +89,29 @@ class LMStudioLoader(Loader):
             return {'installed': True, 'version': version, 'detail': f'binary: {binary}'}
         return {'installed': False, 'version': None, 'detail': 'no lms binary'}
 
+    @staticmethod
+    def _lms_binary():
+        if IS_WINDOWS:
+            from .lmstudio_windows import windows_lms_binary
+            return windows_lms_binary()
+        return which('lms')
+
+    def _run_lms(self, *args):
+        binary = self._lms_binary() if IS_WINDOWS else 'lms'
+        return _run([binary, *args], timeout=15) if binary else None
+
     def list_models(self):
         """Models available to `lms load`, with full file details
         (displayName, params, quantization, size) — the same level of detail
         as the Paiton/vLLM model lists. One entry per file/variant.
         RACE: the first call after the local model service is down starts it
         and returns an EMPTY table — retry once after a short wait."""
-        r = _run(['lms', 'ls', '--json'], timeout=15)
+        r = self._run_lms('ls', '--json')
         out = ((r.stderr or '') + (r.stdout or '')) if r else ''
         models = self._parse_lms_ls_json(out)
         if not models:
             time.sleep(1)
-            r = _run(['lms', 'ls', '--json'], timeout=15)
+            r = self._run_lms('ls', '--json')
             out = ((r.stderr or '') + (r.stdout or '')) if r else ''
             models = self._parse_lms_ls_json(out)
         return models
@@ -139,7 +151,7 @@ class LMStudioLoader(Loader):
         the served name (and the Hermes model picker) shows the full file
         details instead of a bare model key."""
         try:
-            r = _run(['lms', 'ls', '--json'], timeout=15)
+            r = self._run_lms('ls', '--json')
             entries = json.loads(r.stdout or '[]') if r else []
         except (ValueError, TypeError):
             return None
@@ -165,7 +177,7 @@ class LMStudioLoader(Loader):
         the manager can match the running llama-server process (whose command
         line carries the file path, not the model key)."""
         try:
-            r = _run(['lms', 'ls', '--json'], timeout=15)
+            r = self._run_lms('ls', '--json')
             entries = json.loads(r.stdout or '[]') if r else []
         except (ValueError, TypeError):
             return None
@@ -194,7 +206,7 @@ class LMStudioLoader(Loader):
         if not model or not str(model).lower().endswith('.gguf'):
             return model
         try:
-            r = _run(['lms', 'ls', '--json'], timeout=15)
+            r = self._run_lms('ls', '--json')
             entries = json.loads(r.stdout or '[]') if r else []
         except (ValueError, TypeError):
             return model
@@ -375,14 +387,7 @@ class LMStudioLoader(Loader):
             pass
 
     def build_service(self, key, model, params):
-        from platform_compat import IS_WINDOWS
-        if IS_WINDOWS:
-            # The start script (runtime pick, daemon restart, GPU split) is
-            # bash-only; fail here instead of writing a .ps1 full of bash.
-            raise NotImplementedError('LM Studio services are not supported on Windows yet')
         port = self.fixed_port
-        log_file = expand(f'~/logs/lmstudio.log')
-        os.makedirs(os.path.dirname(log_file), exist_ok=True)
         ctx = int(params.get('context_length') or 102400)
         gpus = params.get('gpus') or []
         kv_cache_quant = params.get('kv_cache_quant') or 'auto'
@@ -400,6 +405,11 @@ class LMStudioLoader(Loader):
             params, 'amd' if which('rocm-smi') else ('intel' if which('xpu-smi') else 'nvidia'))
         _p_args, _p_env, p_fields = self.perf_merge(perf_entries)
         self._write_perf_fields(model, p_fields)
+        if IS_WINDOWS:
+            return self._build_windows_service(
+                key, model, params, ctx, kv_cache_quant, full_filename or identifier or model)
+        log_file = expand('~/logs/lmstudio.log')
+        os.makedirs(os.path.dirname(log_file), exist_ok=True)
         # If a model is specified, load it after the server starts.
         # -y: non-interactive (auto-approve; avoids a prompt when the key
         # matches multiple variants).
@@ -636,3 +646,31 @@ echo "LM Studio stopped (server + daemon + backend)"
             'default_params': load_params,
         }
         return {'service': service, 'start_script': start_path, 'stop_script': stop_path}
+
+    def _build_windows_service(self, key, model, params, ctx, kv_cache_quant, display_name):
+        from .lmstudio_windows import instance_id, launch_payload
+
+        log_file = expand(f'~/logs/{key}.log')
+        identifier = instance_id(key)
+        payload = launch_payload(model, ctx, log_file)
+        repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        def launcher(action):
+            return (f"$ErrorActionPreference = 'Stop'\nSet-Location -LiteralPath {ps_quote(repo)}\n"
+                    f"& {ps_quote(sys.executable)} -m loaders.lmstudio_windows "
+                    f"{action} {ps_quote(identifier)} {ps_quote(payload)}\nexit $LASTEXITCODE\n")
+
+        # Windows PowerShell 5.1 needs a BOM to read non-ASCII paths as UTF-8.
+        start, stop = write_scripts(launcher('start'), launcher('stop'), key, encoding='utf-8-sig')
+        presets = params.get('perf_preset')
+        if not isinstance(presets, list):
+            presets = [presets] if presets and presets != 'default' else []
+        service = {
+            'name': f'LM Studio ({display_name}) (port {self.fixed_port})',
+            'start_script': start, 'stop_script': stop, 'log_file': log_file,
+            'loader': self.key, 'generated': True, 'model': model, 'full_name': display_name,
+            'default_params': {
+                'port': self.fixed_port, 'context_length': ctx, 'kv_cache_quant': kv_cache_quant,
+                'gpus': params.get('gpus') or [], 'perf_preset': presets,
+            },
+        }
+        return {'service': service, 'start_script': start, 'stop_script': stop}
