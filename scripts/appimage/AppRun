@@ -305,6 +305,12 @@ EOF
 do_gui() {
   # The dashboard in a real OS window (pywebview + Qt WebEngine, installed
   # on first use into the data home — the base image stays lean).
+  # MUST sync first: the window runs $HOME_DIR/app/gui.py, and when the
+  # Manager is already serving, do_start (which also syncs) is skipped —
+  # without this the window silently runs the PREVIOUS payload's gui.py
+  # (v0.5.429 pop-out report: tabs shipped in 0.5.429, the attached-launch
+  # path kept launching the 0.5.428 extra-window code).
+  sync_payload
   local started_by_gui=0
   is_up || { do_start; if [ "${STARTED:-0}" = 1 ]; then started_by_gui=1; fi; }
   local guidir="$HOME_DIR/gui"

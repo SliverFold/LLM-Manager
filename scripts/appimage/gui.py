@@ -62,6 +62,33 @@ except Exception:
     QWebEngineView = None  # non-Qt backend (GTK/WebView2) or missing wheel
 
 
+# GUI diagnostics also land in logs/gui.log — the terminal is invisible when
+# the window comes from a desktop entry, and "did the tab bar install?" is
+# the first question in any pop-out report.
+_LOGF = None
+try:
+    import pathlib
+    _logdir = pathlib.Path(os.environ.get("HOME_DIR")
+                           or (pathlib.Path.home() / ".local" / "share" / "llm-manager")
+                           ).joinpath("logs")
+    if _logdir.parent.is_dir():
+        _logdir.mkdir(parents=True, exist_ok=True)
+        _LOGF = open(_logdir / "gui.log", "a", encoding="utf-8", buffering=1)
+except Exception:  # noqa: BLE001  logging is best-effort
+    _LOGF = None
+
+
+def _plog(msg: str) -> None:
+    print(msg, flush=True)
+    if _LOGF:
+        try:
+            import datetime
+            _LOGF.write(f"[{datetime.datetime.now().isoformat(timespec='seconds')}] "
+                        f"{msg}\n")
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def _style_qt_chrome():
     """QtWebEngine renders <select> popups and right-click menus as Qt
     widgets (QMenu), outside the page — the dashboard's theme never reaches
@@ -121,7 +148,7 @@ def _style_qt_chrome():
         "QToolTip { background-color:#26262e; color:#e6e6ee;"
         " border:1px solid #43434e; padding:4px 8px; }"
     )
-    print("[gui] native popups styled", flush=True)
+    _plog("[gui] native popups styled")
 
 
 def _webui_bridge():
@@ -208,9 +235,9 @@ def _webui_bridge():
                 self.tabs = tabs
                 tabs.tabCloseRequested.connect(self._close)
                 host_window.setCentralWidget(tabs)
-                print("[gui] tab bar installed over the dashboard", flush=True)
+                _plog("[gui] tab bar installed over the dashboard")
             except Exception as e:  # noqa: BLE001
-                print(f"[gui] tabify failed, using extra windows: {e}", flush=True)
+                _plog(f"[gui] tabify failed, using extra windows: {e}")
 
         def _close(self, i):
             w = self.tabs.widget(i)
@@ -230,7 +257,7 @@ def _webui_bridge():
             if o.scheme not in ("http", "https") or not (
                 host in ("localhost", "127.0.0.1", "::1") or host == dash_host
             ):
-                print(f"[gui] refused non-local webui url: {url}", file=sys.stderr, flush=True)
+                _plog(f"[gui] refused non-local webui url: {url}")
                 return
             if self.tabs is not None:
                 key = o.netloc
@@ -243,7 +270,7 @@ def _webui_bridge():
                 self.tabs.setCurrentWidget(view)
                 view.load(QUrl(url))
                 self.webtabs[key] = view
-                print(f"[gui] webui tab opened: {url}", flush=True)
+                _plog(f"[gui] webui tab opened: {url}")
                 return
             # fallback: the old extra-window behaviour
             w = windows.get(url)
@@ -264,7 +291,7 @@ def _webui_bridge():
             windows[url] = w
             view.load(QUrl(url))
             w.show()
-            print(f"[gui] webui window opened: {url}", flush=True)
+            _plog(f"[gui] webui window opened: {url}")
 
     launcher = Launcher()  # created on the main thread -> queued slots run there
     QTimer.singleShot(100, launcher.watch_for_window)
@@ -273,7 +300,26 @@ def _webui_bridge():
     # the window. Never set in normal use.
     test_url = os.environ.get("LM_GUI_TEST_OPEN")
     if test_url:
-        QTimer.singleShot(2500, lambda: launcher.open(test_url, "Test tab"))
+                # Drive the real surface the dashboard button uses — page JS calling
+        # window.pywebview.api.open_webui — so a failure in bridge injection
+        # shows up here instead of hiding behind a direct launcher.open().
+        # evaluate_js blocks waiting for the page, so run it off the Qt
+        # main thread.
+        def _via_page():
+            w = globals().get("win")
+            try:
+                r = w.evaluate_js(
+                    "window.pywebview?.api?.open_webui"
+                    f" ? window.pywebview.api.open_webui({test_url!r}, 'Test tab')"
+                    ": 'NO_BRIDGE'")
+                _plog(f"[gui] page-bridge test -> {r}")
+            except Exception as e:  # noqa: BLE001
+                _plog(f"[gui] page-bridge test failed: {e}")
+
+        def _fire():
+            import threading
+            threading.Thread(target=_via_page, daemon=True).start()
+        QTimer.singleShot(3000, _fire)
         shot = os.environ.get("LM_GUI_TEST_SHOT")
         if shot:
             def _snap():
@@ -281,10 +327,10 @@ def _webui_bridge():
                     from webview.platforms.qt import BrowserView
                     inst = list(BrowserView.instances.values())[0]
                     inst.grab().save(shot)
-                    print(f"[gui] test screenshot -> {shot}", flush=True)
+                    _plog(f"[gui] test screenshot -> {shot}")
                 except Exception as e:  # noqa: BLE001
-                    print(f"[gui] test screenshot failed: {e}", file=sys.stderr, flush=True)
-            QTimer.singleShot(7000, _snap)
+                    _plog(f"[gui] test screenshot failed: {e}")
+            QTimer.singleShot(8000, _snap)
 
     class Bridge:
         def open_webui(self, url, title=""):

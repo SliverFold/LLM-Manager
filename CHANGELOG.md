@@ -2,6 +2,23 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.430] - 2026-12-09
+- **AppImage GUI diagnostics**: every `[gui]` line (tab bar installed?
+  tabify failed? which open path ran?) now also lands in
+  `~/.local/share/llm-manager/logs/gui.log` — from a desktop-launch there is
+  no terminal, and pop-out reports need to show what the window actually did.
+  The self-test hook now drives the REAL surface a button uses
+  (`window.pywebview.api.open_webui` via evaluate_js), not the launcher
+  directly, so bridge-injection failures can no longer hide.
+- Note: `AppRun gui` runs the payload's gui.py from
+  `~/.local/share/llm-manager/app/`, synced by the stamp check on every
+  launch — a window opened from a pre-tabs payload keeps pop-out behaviour
+  until the AppImage is relaunched after the sync (0.5.429 reports).
+  **Fixed**: `do_gui` now always calls `sync_payload` — when a Manager was
+  already serving, `do_start` (the only other sync point on that path) was
+  skipped, so the window ran the PREVIOUS version's gui.py forever. This is
+  why 0.5.429's tabs "still popped out" while attached to a running service.
+
 # [0.5.429] - 2026-12-09
 - **AppImage: in-window tabs instead of pop-out windows.** Every open-UI
   button (Chat → Web UI, ComfyUI, service UIs) now opens a real Qt tab at
