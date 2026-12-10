@@ -92,11 +92,15 @@ the same window — chatting needs nothing external either.
                                      #  starts in the background, open http://localhost:3100)
 ```
 
-The first launch asks once how to stay installed — **install as services**
-(starts at login, like the repo install), **menu + autostart** (stays a
-portable file, just opens a window at login), or **just run**. Headless
-launches are never interrupted; `LLM_MANAGER_FIRST_RUN=run|autostart|service`
-answers for scripts.
+The one-time question at initial setup (first launch, desktop only) is only
+about staying available at login — **install as services** (starts at login,
+like the repo install), **menu + autostart** (stays a portable file, opens a
+window at login), or **nothing at all**. Whatever you pick, while the AppImage
+runs it *is* the running Manager: it starts the backend and dashboard as
+background processes and the window is just a view onto them (if a classic
+Manager is already up, it attaches to it instead of starting a second
+backend). Headless launches are never interrupted;
+`LLM_MANAGER_FIRST_RUN=run|autostart|service` answers initial setup for scripts.
 
 Other commands: `stop`, `status`, `logs`, `start` (headless on purpose), `gui`
 (force the window), `ports <backend> <frontend>` (it already uses **9100/3100**
