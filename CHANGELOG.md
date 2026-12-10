@@ -2,6 +2,15 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.421] - 2026-12-09
+- AppImage frontend packaging fix: the Next **standalone** server re-evaluates
+  `next.config.ts` at startup only when the file sits beside `server.js` — the
+  build script now copies it into `.next/standalone/`. Before this, the `/api`
+  rewrite was frozen at BUILD time to `http://localhost:9000`, so an AppImage
+  dashboard proxied every API call to whatever foreign backend held port 9000
+  (hitting the dashboard Origin wall -> "Chat: blocked"), never reaching the
+  AppImage's own backend on its port.
+
 # [0.5.420] - 2026-12-09
 
 ## Added

@@ -119,6 +119,11 @@ if [ ! -d "$REPO/frontend/.next/standalone/.next/static" ]; then
 fi
 mkdir -p "$APPDIR/payload/app/frontend/.next"
 cp -a "$REPO/frontend/.next/standalone" "$APPDIR/payload/app/frontend/.next/standalone"
+# The standalone server.js only re-evaluates next.config AT STARTUP if the config
+# file sits beside it; without this, the /api rewrite is frozen to whatever
+# API_URL was at BUILD time (localhost:9000) and the AppImage frontend would
+# proxy to a foreign backend instead of the AppImage's own (PORT 9100).
+cp -a "$REPO/frontend/next.config.ts" "$APPDIR/payload/app/frontend/.next/standalone/next.config.ts"
 
 # deps as manylinux wheels (compile-free -> portable); --only-binary fails loudly
 # if any pin ever stops shipping a wheel, instead of baking host-compiled code in.
