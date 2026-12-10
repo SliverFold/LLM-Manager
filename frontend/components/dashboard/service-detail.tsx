@@ -21,6 +21,7 @@ import { VENDOR_CHIP } from '@/components/dashboard/installer-section';
 import { ctxGpuLine, ctxTip } from '@/components/dashboard/benchmark-scores-card';
 import type { RunCtx } from '@/components/dashboard/benchmark-scores-card';
 import { HoverNote } from '@/components/dashboard/hover-note';
+import { CustomSelect } from '@/components/ui/custom-select';
 
 // What a Strata container is doing before its API answers, in one line, from
 // the phase the backend read out of the container's own log. The switch is
@@ -1443,18 +1444,18 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
               experimental harnesses follow. Hidden when nothing else is
               installed so cards stay compact. */}
           {harnessOptions.length > 0 && (
-            <select
+            <CustomSelect
               value={chatHarness}
-              onChange={(e) => setChatHarness(e.target.value)}
+              onChange={(v) => setChatHarness(v)}
               disabled={harnessSaving}
               title={t('sd.chatHarnessHint')}
-              className="h-6 shrink-0 rounded-md border border-border bg-background px-1.5 text-[11px] text-foreground"
-            >
-              <option value="hermes">Hermes</option>
-              {harnessOptions.map((o) => (
-                <option key={o.kind} value={o.kind}>{o.label}</option>
-              ))}
-            </select>
+              className="w-28 shrink-0"
+              triggerClassName="h-6 w-full shrink-0 border border-border bg-background text-[11px]"
+              items={[
+                { value: 'hermes', label: 'Hermes' },
+                ...harnessOptions.map((o) => ({ value: o.kind, label: o.label })),
+              ]}
+            />
           )}
           <Button
             size="sm"
@@ -1589,41 +1590,44 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                     <label className="text-sm font-medium">{t('sd.cardsLabel')}</label>
                     {/* Full card width at the model selector's size (h-9,
                         text-sm) — same tier of control as the picker above. */}
-                    <select
+                    <CustomSelect
                       value={cardSelValue}
                       disabled={gpusSaving}
-                      onChange={(e) => handleLmCards(e.target.value)}
-                      className="flex h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-2 py-1 text-sm"
-                    >
-                      {cardSelValue === 'custom' && (
-                        <option value="custom" className="bg-background">
-                          {savedGpus.length > 0 ? `${savedGpus.slice().sort((a, b) => a - b).join('+')}${t('sd.cardsSavedSuffix')}` : t('sd.cardsNone')}
-                        </option>
-                      )}
-                      {cardCombos.map((c) => (
-                        <option key={comboKey(c)} value={`combo:${comboKey(c)}`} className="bg-background">
-                          {c.length === 1
+                      onChange={(v) => handleLmCards(v)}
+                      triggerClassName="h-9 w-full min-w-0 border border-input bg-transparent text-sm"
+                      menuClassName="w-full"
+                      items={[
+                        ...(cardSelValue === 'custom'
+                          ? [{ value: 'custom', label: savedGpus.length > 0
+                              ? `${savedGpus.slice().sort((a, b) => a - b).join('+')}${t('sd.cardsSavedSuffix')}`
+                              : t('sd.cardsNone') }]
+                          : []),
+                        ...cardCombos.map((c) => ({
+                          value: `combo:${comboKey(c)}`,
+                          label: c.length === 1
                             ? t('sd.cardOpt1', { index: c[0], name: pickerGpus.find((g) => g.index === c[0])?.name || c[0] })
-                            : t('sd.cardOptSplit', { n: c.length, combo: c.join('+') })}
-                        </option>
-                      ))}
-                    </select>
+                            : t('sd.cardOptSplit', { n: c.length, combo: c.join('+') }),
+                        })),
+                      ]}
+                    />
                     <p className="text-xs text-muted-foreground">{t('sd.appliesNext')}</p>
                   </div>
                   {savedGpus.length > 1 && lmVendor === 'nvidia' && (
                     <>
                       <div className="space-y-1">
                         <label className="text-sm font-medium">{t('sd.lmStratLabel')}</label>
-                        <select
+                        <CustomSelect
                           value={lmStrategy}
                           disabled={gpusSaving}
-                          onChange={(e) => handleLmStrategy(e.target.value as LmStrategy)}
-                          className="flex h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-2 py-1 text-sm"
-                        >
-                          <option value="evenly" className="bg-background">{t('sd.lmStratEven')}</option>
-                          <option value="priorityOrder" className="bg-background">{t('sd.lmStratPriority')}</option>
-                          <option value="tensor" className="bg-background">{t('sd.lmStratTensor')}</option>
-                        </select>
+                          onChange={(v) => handleLmStrategy(v as LmStrategy)}
+                          triggerClassName="h-9 w-full min-w-0 border border-input bg-transparent text-sm"
+                          menuClassName="w-full"
+                          items={[
+                            { value: 'evenly', label: t('sd.lmStratEven') },
+                            { value: 'priorityOrder', label: t('sd.lmStratPriority') },
+                            { value: 'tensor', label: t('sd.lmStratTensor') },
+                          ]}
+                        />
                       </div>
                       {lmStrategy === 'priorityOrder' && lmPriority.length > 1 && (
                         <div className="flex flex-wrap items-center gap-1.5 pl-5">
@@ -1796,34 +1800,33 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                       the picker above is the widest control on the card, so a
                       narrower/shorter select here read as a different tier of
                       control. Label on its own line, note below the field. */}
-                  <select
+                  <CustomSelect
                     value={cardSelValue}
                     disabled={gpusSaving}
-                    onChange={(e) => handleRadianceCards(e.target.value)}
-                    className="flex h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-2 py-1 text-sm"
-                  >
-                    {cardSelValue === 'custom' && (
-                      <option value="custom" className="bg-background">
-                        {t('sd.cardOptCustom', { combo: savedGpus.slice().sort((a, b) => a - b).join('+') })}
-                      </option>
-                    )}
-                    {cardCombos.map((c) => (
-                      <option key={comboKey(c)} value={`combo:${comboKey(c)}`} className="bg-background">
-                        {c.length === 1
+                    onChange={(v) => handleRadianceCards(v)}
+                    triggerClassName="h-9 w-full min-w-0 border border-input bg-transparent text-sm"
+                    menuClassName="w-full"
+                    items={[
+                      ...(cardSelValue === 'custom'
+                        ? [{ value: 'custom', label: t('sd.cardOptCustom', { combo: savedGpus.slice().sort((a, b) => a - b).join('+') }) }]
+                        : []),
+                      ...cardCombos.map((c) => ({
+                        value: `combo:${comboKey(c)}`,
+                        label: c.length === 1
                           ? t('sd.cardOpt1', { index: c[0], name: pickerGpus.find((g) => g.index === c[0])?.name || c[0] })
                           : loaderKey === 'strata'
                             ? t('sd.cardOptStrata', {
                                 main: pickerGpus.find((g) => g.index === strataMain(c))?.name || strataMain(c),
                                 rest: c.filter((g) => g !== strataMain(c)).sort((a, b) => a - b).join('+'),
                               })
-                          : loaderKey === 'llama_cpp'
-                            ? t('sd.cardOptPipeline', { n: c.length, combo: c.join('+') })
-                            : (c.length === pickerIdx.length && pickerGpus.length === availableGpus.length)
-                              ? t('sd.cardOptAll', { combo: c.join('+'), tp: c.length })
-                              : t('sd.cardOptTP', { n: c.length, combo: c.join('+'), tp: c.length })}
-                      </option>
-                    ))}
-                  </select>
+                            : loaderKey === 'llama_cpp'
+                              ? t('sd.cardOptPipeline', { n: c.length, combo: c.join('+') })
+                              : (c.length === pickerIdx.length && pickerGpus.length === availableGpus.length)
+                                ? t('sd.cardOptAll', { combo: c.join('+'), tp: c.length })
+                                : t('sd.cardOptTP', { n: c.length, combo: c.join('+'), tp: c.length }),
+                      })),
+                    ]}
+                  />
                   <p className="text-xs text-muted-foreground">{t('sd.appliesNext')}</p>
                 </div>
               )}
@@ -1987,16 +1990,13 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                     ] as const).map((f) => (
                       <label key={f.key} className="flex flex-col gap-1" title={f.note}>
                         <span className="text-[10px] text-muted-foreground">{f.label}</span>
-                        <select
+                        <CustomSelect
                           value={strataValue(f.key) || f.dflt}
                           disabled={strataSaving}
-                          onChange={(e) => setStrataChoice(f.key, e.target.value)}
-                          className="h-6 w-full min-w-0 rounded-md border border-input bg-transparent px-1.5 text-[11px]"
-                        >
-                          {f.options.map((o) => (
-                            <option key={o} value={o} className="bg-background">{o === 'auto' ? t('sd.strataAuto') : o}</option>
-                          ))}
-                        </select>
+                          onChange={(v) => setStrataChoice(f.key, v)}
+                          triggerClassName="h-6 w-full min-w-0 border border-input bg-transparent text-[11px] px-1.5"
+                          items={f.options.map((o) => ({ value: o, label: o === 'auto' ? t('sd.strataAuto') : o }))}
+                        />
                       </label>
                     ))}
                   </div>

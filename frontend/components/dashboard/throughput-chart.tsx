@@ -5,6 +5,7 @@ import { getApiUrl } from '@/lib/api-config';
 import { getSettings, saveSettings } from '@/lib/dashboard-settings';
 import { Activity, Zap, Clock, Layers, List, Cpu, HardDrive, ChevronDown, ToggleLeft, ToggleRight } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
+import { CustomSelect } from '@/components/ui/custom-select';
 import type { ServiceMetrics } from '@/lib/types';
 import { useLang } from '@/lib/i18n';
 import { CURRENCIES, currencySymbol, parseDecimal } from '@/lib/currency';
@@ -601,15 +602,12 @@ export function ThroughputChart({ serviceKey, isRunning, collapsedMinH = 0, poll
           <span className="text-muted-foreground text-[10px]">{t('tc.powerNote')}</span>
           <span className="ml-auto flex items-center gap-1.5">
             <span className="text-muted-foreground">{t('tc.currency')}</span>
-            <select
+            <CustomSelect
               value={currency}
-              onChange={(e) => setCurrency(e.target.value)}
-              className="rounded-md border border-input bg-background px-1.5 py-0.5 text-xs font-mono text-foreground"
-            >
-              {CURRENCIES.map((c) => (
-                <option key={c.code} value={c.code}>{c.symbol} {c.code}</option>
-              ))}
-            </select>
+              onChange={(v) => setCurrency(v)}
+              triggerClassName="border border-input bg-background px-1.5 py-0.5 text-xs font-mono"
+              items={CURRENCIES.map((c) => ({ value: c.code, label: <>{c.symbol} {c.code}</> }))}
+            />
           </span>
         </div>
         {cpuSetupOpen && power?.cpu_note === 'unreadable' && power.cpu_setup_cmd && (

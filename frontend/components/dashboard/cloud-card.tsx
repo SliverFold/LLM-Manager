@@ -5,6 +5,7 @@ import { Bot, Cloud, Plus, Plug, RefreshCw, Trash2 } from 'lucide-react';
 import { useLang } from '@/lib/i18n';
 import { getApiUrl } from '@/lib/api-config';
 import { Button } from '@/components/ui/button';
+import { CustomSelect } from '@/components/ui/custom-select';
 import { CollapsibleCard } from './collapsible-card';
 import { HoverNote } from './hover-note';
 import { toast } from 'sonner';
@@ -301,18 +302,21 @@ export function CloudCard() {
         <div className="grid grid-cols-1 gap-1.5 rounded-lg border border-dashed p-2 sm:grid-cols-2">
           {/* Known provider first: preset base URL, key page link, name auto.
               Custom keeps the raw fields for any OpenAI-compatible URL. */}
-          <select className="h-7 min-w-0 rounded-md border bg-transparent px-2 text-xs"
+          <CustomSelect className="min-w-0"
             value={fProvider} title={t('cloud.provider')}
-            onChange={(e) => {
-              const p = providers.find((x) => x.id === e.target.value);
-              setFProvider(e.target.value);
+            triggerClassName="h-7 w-full border bg-transparent px-2 text-xs"
+            onChange={(v) => {
+              const p = providers.find((x) => x.id === v);
+              setFProvider(v);
               setFBase(p ? p.base_url : '');
               setFName('');
-            }}>
-            <option value="">{t('cloud.provider')}</option>
-            {providers.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
-            <option value="custom">{t('cloud.custom')}</option>
-          </select>
+            }}
+            items={[
+              { value: '', label: t('cloud.provider') },
+              ...providers.map((p) => ({ value: p.id, label: p.label })),
+              { value: 'custom', label: t('cloud.custom') },
+            ]}
+          />
           {providers.find((p) => p.id === fProvider)?.key_page && (
             <a className="h-7 self-center truncate text-[11px] underline-offset-2 hover:underline"
               target="_blank" rel="noopener noreferrer"
@@ -342,33 +346,31 @@ export function CloudCard() {
         <div className="space-y-1.5">
           {/* row 1: WHICH provider, WHICH frontend, then launch */}
           <div className="flex flex-wrap items-center gap-1.5">
-            <select
-              className="h-7 min-w-0 flex-1 rounded-md border bg-transparent px-2 text-xs"
-              value={sel} onChange={(e) => setSel(e.target.value)}
+            <CustomSelect
+              className="min-w-0 flex-1"
+              value={sel} onChange={(v) => setSel(v)}
               title={selEp ? `${selEp.base_url}${selEp.key_hint ? ` · key ${selEp.key_hint}` : ''}` : ''}
-            >
-              {eps.map((e) => (
-                <option key={e.id} value={e.id}>{e.name}</option>
-              ))}
-            </select>
+              triggerClassName="h-7 w-full border bg-transparent px-2 text-xs"
+              items={eps.map((e) => ({ value: e.id, label: e.name }))}
+            />
             {/* Which chat app Launch opens — Hermes first, installed
                 experimental frontends follow (same picker as service cards). */}
-            <select
-              className="h-7 shrink-0 rounded-md border bg-transparent px-1.5 text-xs"
+            <CustomSelect
+              className="shrink-0"
               value={harness}
-              onChange={(e) => {
-                const k = e.target.value;
+              onChange={(v) => {
+                const k = v;
                 setEps((list) => list.map((x) => (x.id === sel ? { ...x, chat_harness: k } : x)));
                 setChoice({ harness: k });
               }}
               disabled={savingChoice}
               title={t('cloud.frontendTip')}
-            >
-              <option value="hermes">Hermes</option>
-              {harnessOptions.map((o) => (
-                <option key={o.kind} value={o.kind}>{o.label}</option>
-              ))}
-            </select>
+              triggerClassName="h-7 border bg-transparent px-1.5 text-xs"
+              items={[
+                { value: 'hermes', label: 'Hermes' },
+                ...harnessOptions.map((o) => ({ value: o.kind, label: o.label })),
+              ]}
+            />
             <Button size="sm" className="h-7 gap-1 px-2 text-[11px] font-semibold"
               title={t('cloud.launchTip')} onClick={launch} disabled={opening || !model}>
               <Bot className="h-3 w-3" />{t('cloud.launch')}
@@ -376,25 +378,26 @@ export function CloudCard() {
           </div>
           {/* row 2: the exact model version + endpoint health + remove */}
           <div className="flex flex-wrap items-center gap-1.5">
-            <select
-              className="h-7 min-w-0 flex-1 rounded-md border bg-transparent px-2 text-xs"
+            <CustomSelect
+              className="min-w-0 flex-1"
               value={model}
-              onChange={(e) => {
-                const m = e.target.value;
+              onChange={(v) => {
+                const m = v;
                 setModel(m);
                 setChoice({ model: m });
               }}
               title={t('cloud.modelTip')}
-            >
-              {modelChoices.length === 0 && <option value="">{t('cloud.noModels')}</option>}
-              {modelChoices.map((m) => (
-                <option key={m} value={m}>
-                  {m}{tierByPlain[m]
+              triggerClassName="h-7 w-full border bg-transparent px-2 text-xs"
+              items={[
+                ...(modelChoices.length === 0 ? [{ value: '', label: t('cloud.noModels') }] : []),
+                ...modelChoices.map((m) => ({
+                  value: m,
+                  label: <>{m}{tierByPlain[m]
                     ? ` · ${tierByPlain[m] === 'free' ? t('cloud.tierFree') : t('cloud.tierPaid')}`
-                    : ''}{limitByPlain[m] ? ` · ${limitByPlain[m].rpm} RPM · ${limitByPlain[m].rpd} RPD` : ''}
-                </option>
-              ))}
-            </select>
+                    : ''}{limitByPlain[m] ? ` · ${limitByPlain[m].rpm} RPM · ${limitByPlain[m].rpd} RPD` : ''}</>,
+                })),
+              ]}
+            />
             {/* Explicit connect: the card never reaches out on its own. */}
             <Button size="sm" variant="ghost" className="h-6 gap-1 px-1.5 text-[11px]"
               title={t('cloud.connectTip')}

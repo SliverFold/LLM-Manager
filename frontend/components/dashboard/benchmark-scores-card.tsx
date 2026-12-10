@@ -18,6 +18,7 @@ import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
 import { CollapsibleCard } from './collapsible-card';
 import { HoverNote } from './hover-note';
+import { CustomSelect, type SelectItem } from '@/components/ui/custom-select';
 import { pollMs } from '@/hooks/use-dashboard-data';
 
 interface IntelScore { label: string; value: number }
@@ -476,26 +477,26 @@ export function BenchmarkScoresCard({ activeServiceKey, pollSeconds }: { activeS
     return [...byVendor.entries()];
   }, [ref, metric]);
 
-  const sharedOptions = (
-    <>
-      <optgroup label={t('bc.localGroup')}>
-        {localOpts.map((o) => (
-          <option key={o.id} value={o.id} disabled={o.score == null}>
-            {o.label}{o.score != null ? ` (${fmt(o.score)}${isPerf ? ' tok/s' : ''})` : ''}
-          </option>
-        ))}
-      </optgroup>
-      {isIntel && cloudVendors.map(([vendor, tiers]) => (
-        <optgroup key={vendor} label={vendor}>
-          {tiers.map((tier) => (
-            <option key={`ref:${tier.id}`} value={`ref:${tier.id}`} title={tier.source}>
-              {tier.label} ({fmt(tier.scores[metric])})
-            </option>
-          ))}
-        </optgroup>
-      ))}
-    </>
-  );
+  // The old optgroup captions became disabled header rows — as close as a div
+  // listbox gets.
+  const sharedItems: SelectItem[] = [
+    { value: '__group:local', label: t('bc.localGroup'), disabled: true },
+    ...localOpts.map((o) => ({
+      value: o.id,
+      disabled: o.score == null,
+      label: <>{o.label}{o.score != null ? ` (${fmt(o.score)}${isPerf ? ' tok/s' : ''})` : ''}</>,
+    })),
+    ...(isIntel
+      ? cloudVendors.flatMap(([vendor, tiers]) => [
+          { value: `__group:${vendor}`, label: vendor, disabled: true },
+          ...tiers.map((tier) => ({
+            value: `ref:${tier.id}`,
+            title: tier.source,
+            label: <>{tier.label} ({fmt(tier.scores[metric])})</>,
+          })),
+        ])
+      : []),
+  ];
 
   // Model/file names ride INSIDE the bars — rotated 90° so the first letter
   // sits at the bottom and the last at the top — instead of hanging diagonally
@@ -619,15 +620,16 @@ export function BenchmarkScoresCard({ activeServiceKey, pollSeconds }: { activeS
     >
       <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px]">
         <span className="text-muted-foreground">{t('bc.test')}</span>
-        <select
+        <CustomSelect
           value={metric}
-          onChange={(e) => setMetric(e.target.value)}
-          className="rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground"
-        >
-          {BRAIN_TASKS.map((k) => <option key={k} value={k}>{k}</option>)}
-          <option value={TOOLS_METRIC}>{t('bc.toolsMetric')}</option>
-          <option value={PERF_METRIC}>GuideLLM</option>
-        </select>
+          onChange={(v) => setMetric(v)}
+          triggerClassName="py-0.5 border border-border bg-background px-1.5 font-mono text-[11px]"
+          items={[
+            ...BRAIN_TASKS.map((k) => ({ value: k, label: k })),
+            { value: TOOLS_METRIC, label: t('bc.toolsMetric') },
+            { value: PERF_METRIC, label: 'GuideLLM' },
+          ]}
+        />
         {metric === 'LiveBench' ? (
           <span className="text-muted-foreground italic">{t('bc.livebenchNote')}</span>
         ) : null}
@@ -691,23 +693,22 @@ export function BenchmarkScoresCard({ activeServiceKey, pollSeconds }: { activeS
         <>
           <div className="mt-1.5 grid w-full grid-cols-[minmax(90px,140px)_minmax(0,1fr)_minmax(0,1fr)] items-center gap-x-2 text-[11px]">
             <span className="text-muted-foreground" title={isIntel ? (ref?.note ?? undefined) : undefined}>{t('bc.cmp')}</span>
-            <select
+            <CustomSelect
               value={cmpAId || selfOptId}
-              onChange={(e) => setCmpAId(e.target.value === selfOptId ? '' : e.target.value)}
+              onChange={(v) => setCmpAId(v === selfOptId ? '' : v)}
               title={ref?.as_of ? t('bc.refNote', { asOf: ref.as_of }) : undefined}
-              className="min-w-0 w-full rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground"
-            >
-              {sharedOptions}
-            </select>
-            <select
+              className="min-w-0 w-full"
+              triggerClassName="w-full border border-border bg-background px-1.5 py-0.5 font-mono text-[11px]"
+              items={sharedItems}
+            />
+            <CustomSelect
               value={cmpId}
-              onChange={(e) => setCmpId(e.target.value)}
+              onChange={(v) => setCmpId(v)}
               title={ref?.as_of ? t('bc.refNote', { asOf: ref.as_of }) : undefined}
-              className="min-w-0 w-full rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground"
-            >
-              <option value="">{t('bc.cmpOff')}</option>
-              {sharedOptions}
-            </select>
+              className="min-w-0 w-full"
+              triggerClassName="w-full border border-border bg-background px-1.5 py-0.5 font-mono text-[11px]"
+              items={[{ value: '', label: t('bc.cmpOff') }, ...sharedItems]}
+            />
           </div>
           {runVsRun ? (
             <div className="mt-0.5 text-[10px] italic text-muted-foreground">
@@ -726,22 +727,24 @@ export function BenchmarkScoresCard({ activeServiceKey, pollSeconds }: { activeS
                 const idx = col === 0 ? aIdx : bIdx;
                 const setIdx = col === 0 ? setARunIdx : setBRunIdx;
                 return (
-                  <select key={col}
-                    value={Math.min(idx, Math.max(0, hist.length - 1))}
-                    onChange={(e) => setIdx(Number(e.target.value))}
+                  <CustomSelect key={col}
+                    value={String(Math.min(idx, Math.max(0, hist.length - 1)))}
+                    onChange={(v) => setIdx(Number(v))}
                     disabled={!hist.length}
-                    className="min-w-0 w-full rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground disabled:opacity-40"
-                  >
-                    {!hist.length ? <option value={0}>{t('bc.cmpOff')}</option> : null}
-                    {hist.map((r, i) => {
-                      const ctxS = ctxGpuLine(r.ctx);
-                      return (
-                        <option key={i} value={i} title={ctxTip(r.ctx)}>
-                          {r.ts}{r.preset ? ` · ${r.preset}` : r.preset === '' ? ` · ${t('bc.defaultCfg')}` : ''}{ctxS ? ` · ${ctxS}` : ''}{i === 0 ? ` (${t('bc.runNewest')})` : ''}
-                        </option>
-                      );
-                    })}
-                  </select>
+                    className="min-w-0 w-full"
+                    triggerClassName="w-full border border-border bg-background px-1.5 py-0.5 font-mono text-[11px]"
+                    items={[
+                      ...(hist.length === 0 ? [{ value: '0', label: t('bc.cmpOff') }] : []),
+                      ...hist.map((r, i) => {
+                        const ctxS = ctxGpuLine(r.ctx);
+                        return {
+                          value: String(i),
+                          title: ctxTip(r.ctx),
+                          label: <>{r.ts}{r.preset ? ` · ${r.preset}` : r.preset === '' ? ` · ${t('bc.defaultCfg')}` : ''}{ctxS ? ` · ${ctxS}` : ''}{i === 0 ? ` (${t('bc.runNewest')})` : ''}</>,
+                        };
+                      }),
+                    ]}
+                  />
                 );
               })}
             </div>

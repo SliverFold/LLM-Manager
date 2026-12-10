@@ -9,6 +9,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { CustomSelect } from '@/components/ui/custom-select';
 import { Loader2, Plus } from 'lucide-react';
 import { useState, useEffect, useMemo } from 'react';
 import { useLoaders, useModels } from '@/hooks/use-dashboard-data';
@@ -257,18 +258,19 @@ export function AddServiceDialog({ open, onOpenChange, onGenerated }: AddService
           {/* Loader selection */}
           <div className="space-y-2">
             <label className="text-sm font-medium">{t('asd.backend')}</label>
-            <select
+            <CustomSelect
               value={loaderKey}
-              onChange={(e) => setLoaderKey(e.target.value)}
-              className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm"
-            >
-              <option value="" className="bg-background">{t('asd.selectBackend')}</option>
-              {installedLoaders.map(([key, l]) => (
-                <option key={key} value={key} className="bg-background">
-                  {l.name}{l.version ? ` (${l.version})` : ''}
-                </option>
-              ))}
-            </select>
+              onChange={(v) => setLoaderKey(v)}
+              className="w-full"
+              triggerClassName="h-9 w-full border border-input bg-transparent px-3 py-1 text-sm"
+              items={[
+                { value: '', label: t('asd.selectBackend') },
+                ...installedLoaders.map(([key, l]) => ({
+                  value: key,
+                  label: <>{l.name}{l.version ? ` (${l.version})` : ''}</>,
+                })),
+              ]}
+            />
             {loader && (
               <p className="text-xs text-muted-foreground">{loader.detail}</p>
             )}
@@ -280,17 +282,16 @@ export function AddServiceDialog({ open, onOpenChange, onGenerated }: AddService
           {(loader?.requires_model || loaderKey === 'ollama') && (
             <div className="space-y-2">
               <label className="text-sm font-medium">{t('asd.model')}</label>
-              <select
+              <CustomSelect
                 value={model}
-                onChange={(e) => { setModel(e.target.value); setManualPath(''); }}
-                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm"
-              >
-                <option value="">
-                  {t('asd.selectModel')}{loaderModels.length === 0 ? t('asd.noneFound') : ''}
-                </option>
-                {loaderModels.map((m) => (
-                  <option key={m.name} value={m.name} className="bg-background">
-                    {loaderKey === 'strata' ? (
+                onChange={(v) => { setModel(v); setManualPath(''); }}
+                className="w-full"
+                triggerClassName="h-9 w-full border border-input bg-transparent px-3 py-1 text-sm"
+                items={[
+                  { value: '', label: <>{t('asd.selectModel')}{loaderModels.length === 0 ? t('asd.noneFound') : ''}</> },
+                  ...loaderModels.map((m) => ({
+                    value: m.name,
+                    label: loaderKey === 'strata' ? (
                       // A catalog entry is not the same kind of choice as a
                       // scanned weight, so name the kind: ready on disk, fetched
                       // when the container first starts, or bigger than this
@@ -308,10 +309,10 @@ export function AddServiceDialog({ open, onOpenChange, onGenerated }: AddService
                         {m.source ? ` [${m.source.replace('_', ' ')}]` : ''}
                         {m.format && m.format !== 'service' ? ` · ${m.format}` : ''}
                       </>
-                    )}
-                  </option>
-                ))}
-              </select>
+                    ),
+                  })),
+                ]}
+              />
 
               {loaderKey === 'ollama' && (
                 <p className="text-xs text-muted-foreground">{t('asd.ollamaModelHint')}</p>

@@ -2,6 +2,19 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+## [0.5.418] - 2026-12-09
+### Fixed — every dropdown is now themed, everywhere
+- **All native `<select>` elements replaced with a shared `CustomSelect`**
+  (22 across service detail, add-service dialog, installer, cloud card, chat
+  tab, charts): native option popups are painted by the browser itself —
+  white box, tiny text — in both Chrome and the AppImage's QtWebEngine, no
+  matter what CSS says. CustomSelect is the themed listbox pattern the
+  installer log picker already proved: themed popover, proper-size items,
+  disabled/grouped options, keyboard Escape.
+- Also: `color-scheme: dark|light` now declared per theme (darkens native
+  scrollbars/date/number controls too), and the AppImage GUI installs a dark
+  Qt palette + stylesheet for real Qt chrome (context menus).
+
 ## [0.5.417] - 2026-12-09
 ### Fixed — the dropdown styling now actually applies
 - The v0.5.416 fix was a silent no-op: pywebview runs its startup callback on

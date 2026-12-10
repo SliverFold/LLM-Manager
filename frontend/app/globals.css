@@ -3,6 +3,17 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Native form controls (select popups, scrollbars, date/number pickers) are
+   painted by the browser, not by CSS — declare which scheme each theme uses
+   so they match. Fixes white-box/tiny-text <select> popups in Chrome AND the
+   AppImage's QtWebEngine window. */
+:root {
+  color-scheme: light;
+}
+.dark {
+  color-scheme: dark;
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);

@@ -17,6 +17,7 @@ import {
   Dialog, DialogContent, DialogTitle,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { CustomSelect } from '@/components/ui/custom-select';
 import { CollapsibleCard } from '@/components/dashboard/collapsible-card';
 
 interface GalleryFile {
@@ -302,15 +303,16 @@ export function MediaCurationCard() {
           {apps.map((a) => (
             <button key={a} type="button" className={chip(app === a)} onClick={() => setApp(app === a ? '' : a)}>{a}</button>
           ))}
-          <select
+          <CustomSelect
             value={sort}
-            onChange={(e) => setSort(e.target.value as typeof sort)}
-            className="h-6 rounded-md border border-input bg-transparent px-2 text-[11px] cursor-pointer"
-          >
-            <option value="newest">{t('mc.newest')}</option>
-            <option value="oldest">{t('mc.oldest')}</option>
-            <option value="largest">{t('mc.largest')}</option>
-          </select>
+            onChange={(v) => setSort(v as typeof sort)}
+            triggerClassName="h-6 border border-input bg-transparent px-2 text-[11px]"
+            items={[
+              { value: 'newest', label: t('mc.newest') },
+              { value: 'oldest', label: t('mc.oldest') },
+              { value: 'largest', label: t('mc.largest') },
+            ]}
+          />
           {/* Rescan lives next to the sort dropdown (not the collapsed
               header any more). Spins while a scan runs. */}
           <button

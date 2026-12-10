@@ -11,6 +11,7 @@ import { Orderable } from '@/components/dashboard/orderable';
 import { ComfyUIStats } from '@/components/dashboard/comfyui-stats';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { CustomSelect } from '@/components/ui/custom-select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { toast } from 'sonner';
 import { getApiUrl } from '@/lib/api-config';
@@ -2142,18 +2143,18 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
       <div className="mt-3 rounded-md border border-border/60 p-3 space-y-2">
         <p className="text-xs font-medium text-muted-foreground">{t('inst.connectHeader')}</p>
         <div className="flex items-center gap-2 flex-wrap">
-          <select
+          <CustomSelect
             value={connectService}
-            onChange={(e) => setConnectService(e.target.value)}
-            className="h-8 rounded-md border border-input bg-background px-2 py-1 text-xs"
-          >
-            {svcOptions.length === 0 && <option value="">{t('inst.connectNoServices')}</option>}
-            {svcOptions.map((s) => (
-              <option key={s.key} value={s.key}>
-                {s.name}{s.running ? ' ●' : ''}
-              </option>
-            ))}
-          </select>
+            onChange={(v) => setConnectService(v)}
+            triggerClassName="h-8 border border-input bg-background px-2 py-1 text-xs"
+            items={[
+              ...(svcOptions.length === 0 ? [{ value: '', label: t('inst.connectNoServices') }] : []),
+              ...svcOptions.map((s) => ({
+                value: s.key,
+                label: <>{s.name}{s.running ? ' ●' : ''}</>,
+              })),
+            ]}
+          />
           <Button
             size="sm"
             variant="outline"
@@ -2889,15 +2890,13 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                 {ggufDests.length > 1 && (
                   <div className="flex items-center gap-2 pt-0.5">
                     <label className="text-[11px] text-muted-foreground shrink-0">{t('inst.gDestLabel')}</label>
-                    <select
+                    <CustomSelect
                       value={ggufDest}
-                      onChange={(e) => setGgufDest(e.target.value)}
-                      className="h-6 flex-1 min-w-[200px] rounded-md border border-input bg-transparent px-2 text-[11px] text-foreground appearance-none cursor-pointer"
-                    >
-                      {ggufDests.map((r) => (
-                        <option key={r} value={r}>{r}</option>
-                      ))}
-                    </select>
+                      onChange={(v) => setGgufDest(v)}
+                      className="flex-1 min-w-[200px]"
+                      triggerClassName="h-6 w-full border border-input bg-transparent px-2 text-[11px]"
+                      items={ggufDests.map((r) => ({ value: r, label: r }))}
+                    />
                   </div>
                 )}
               </div>
@@ -4137,17 +4136,16 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
             <div className="flex flex-wrap items-center gap-2 mt-3">
               <label className="text-xs text-muted-foreground">{t('inst.vccProfile')}</label>
               {ov?.profiles && ov.profiles.length > 0 ? (
-                <select
+                <CustomSelect
                   value={ovProfile}
-                  onChange={(e) => setOvProfile(e.target.value)}
-                  className="h-8 w-96 rounded-md border border-input bg-transparent px-2 py-1 text-xs shadow-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                >
-                  {ov.profiles.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.id}{p.is_default ? ` (${t('inst.vccHermesDefault')})` : ''}{p.plugin && p.configured ? ' ✓' : ''}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(v) => setOvProfile(v)}
+                  className="w-96"
+                  triggerClassName="h-8 w-full border border-input bg-transparent px-2 py-1 text-xs shadow-sm"
+                  items={ov.profiles.map((p) => ({
+                    value: p.id,
+                    label: <>{p.id}{p.is_default ? ` (${t('inst.vccHermesDefault')})` : ''}{p.plugin && p.configured ? ' ✓' : ''}</>,
+                  }))}
+                />
               ) : (
                 <input
                   value={ovProfile}
@@ -4243,17 +4241,16 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
             <div className="flex flex-wrap items-center gap-2 mt-3">
               <label className="text-xs text-muted-foreground">{t('inst.vccProfile')}</label>
               {vcc?.profiles && vcc.profiles.length > 0 ? (
-                <select
+                <CustomSelect
                   value={vccProfile}
-                  onChange={(e) => setVccProfile(e.target.value)}
-                  className="h-8 w-96 rounded-md border border-input bg-transparent px-2 py-1 text-xs shadow-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                >
-                  {vcc.profiles.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.id}{p.is_default ? ` (${t('inst.vccHermesDefault')})` : ''}{p.installed ? ' ✓' : ''}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(v) => setVccProfile(v)}
+                  className="w-96"
+                  triggerClassName="h-8 w-full border border-input bg-transparent px-2 py-1 text-xs shadow-sm"
+                  items={vcc.profiles.map((p) => ({
+                    value: p.id,
+                    label: <>{p.id}{p.is_default ? ` (${t('inst.vccHermesDefault')})` : ''}{p.installed ? ' ✓' : ''}</>,
+                  }))}
+                />
               ) : (
                 <input
                   value={vccProfile}

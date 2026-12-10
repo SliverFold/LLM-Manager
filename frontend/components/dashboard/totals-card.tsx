@@ -13,6 +13,7 @@ import {
   fmtUsd,
 } from '@/lib/cloud-pricing';
 import { Skeleton } from '@/components/ui/skeleton';
+import { CustomSelect } from '@/components/ui/custom-select';
 import { useLang } from '@/lib/i18n';
 import { currencySymbol } from '@/lib/currency';
 import { useCurrency } from '@/lib/use-currency';
@@ -506,29 +507,30 @@ export function TotalsCard({ pollSeconds }: { pollSeconds?: number }) {
               className={`h-3 w-3 text-muted-foreground transition-transform ${cloudOpen ? 'rotate-180' : ''}`}
             />
           </button>
-          <select
+          <CustomSelect
             value={cloudTierId}
-            onChange={(e) => setCloudTierId(e.target.value)}
+            onChange={(v) => setCloudTierId(v)}
             title={t('tot.cloudNote', { asOf: CLOUD_PRICING_AS_OF })}
-            className="ml-auto max-w-[240px] rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground"
-          >
-            <option value="">{t('tot.cloudChoose')}</option>
-            {cloudVendors.map((v) => (
-              <optgroup key={v.vendor} label={v.vendor}>
-                {v.tiers.map((tier) => (
-                  <option key={tier.id} value={tier.id}
-                          title={tier.inCache != null
-                            ? `${tier.limitNote ? tier.limitNote + ' · ' : ''}cache-hit input $${tier.inCache}/M`
-                            : tier.limitNote}>
-                    {tier.label}
-                    {tier.in != null
-                      ? ` ($${tier.in}/M in · $${tier.out}/M out)`
-                      : ` ($${tier.monthly}/mo)`}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
+            className="ml-auto max-w-[240px]"
+            triggerClassName="w-full border border-border bg-background px-1.5 py-0.5 font-mono text-[11px]"
+            // The optgroup captions became disabled header rows — as close as
+            // a div listbox gets.
+            items={[
+              { value: '', label: t('tot.cloudChoose') },
+              ...cloudVendors.flatMap((v) => [
+                { value: `__group:${v.vendor}`, label: v.vendor, disabled: true },
+                ...v.tiers.map((tier) => ({
+                  value: tier.id,
+                  title: tier.inCache != null
+                    ? `${tier.limitNote ? tier.limitNote + ' · ' : ''}cache-hit input $${tier.inCache}/M`
+                    : tier.limitNote,
+                  label: <>{tier.label}{tier.in != null
+                    ? ` ($${tier.in}/M in · $${tier.out}/M out)`
+                    : ` ($${tier.monthly}/mo)`}</>,
+                })),
+              ]),
+            ]}
+          />
         </div>
         {cloudOpen && cloudTier && cloudQuote ? (
           <div className="mt-1.5 pl-[22px]">

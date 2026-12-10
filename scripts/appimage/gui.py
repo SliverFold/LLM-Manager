@@ -72,6 +72,29 @@ def _style_qt_chrome():
         app.setStyle("Fusion")
     except Exception:  # noqa: BLE001  unknown style name — keep default
         pass
+    # QtWebEngine paints its <select> popups with the application PALETTE,
+    # ignoring stylesheets (Qt >= 6.7 draws them itself, not as QMenu) — so
+    # set a dark palette app-wide, plus a QSS for real QMenus (context menus).
+    try:
+        try:
+            from qtpy.QtGui import QColor, QPalette
+        except ImportError:
+            from PyQt6.QtGui import QColor, QPalette
+        pal = app.palette()
+        dark = {
+            "Window": "#26262e", "WindowText": "#e6e6ee",
+            "Base": "#1e1e26", "AlternateBase": "#2c2c36",
+            "Text": "#e6e6ee", "Button": "#2c2c36",
+            "ButtonText": "#e6e6ee", "Highlight": "#4b4b6a",
+            "HighlightedText": "#f0f0f6", "ToolTipBase": "#26262e",
+            "ToolTipText": "#e6e6ee", "PlaceholderText": "#8a8a96",
+        }
+        for role, colour in dark.items():
+            pal.setColor(getattr(QPalette.ColorRole, role), QColor(colour))
+        app.setPalette(pal)
+    except Exception as e:  # noqa: BLE001
+        print(f"[gui] could not set dark palette: {e}", file=sys.stderr,
+              flush=True)
     app.setStyleSheet(
         "QMenu { background-color:#26262e; color:#e6e6ee;"
         " border:1px solid #43434e; padding:6px; }"
