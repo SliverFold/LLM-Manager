@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.454] - 2026-12-10
+
+- **Changed: the Language pill sits tighter under the Getting Started button** (user: "squeeze them closer together") — visual gap ~10 px → 4 px (the header row is taller than the button, so the pill row now pulls up with `-mt-0.5` instead of a plain `mt-*`). Right edges stay aligned. Frontend-only.
+
 # [0.5.453] - 2026-12-10
 
 - **Changed: appearance styling is now a cascading picker inside Settings → Appearance.** One **Frontend** dropdown (Manager | Hermes — every frontend here that supports themes/colors), and once one is picked, a second dropdown below lists ALL its options: Manager → the six colour templates (with accent dots) + a Light/Dark/System mode dropdown; Hermes → every skin on the machine (the trigger shows the active skin with per-skin profile counts, 'Mixed' when profiles disagree). Replaces the two style pills (and fixes a pre-existing bug: the Appearance row had been duplicated in the dialog). New **Force all** row: Light/Dark buttons apply one tone across every themeable frontend at once — Manager mode set directly; Hermes switches every profile to a matching skin (`daylight` for light, `default` for dark; the two explicitly-light skins are the classifier) only when some profile disagrees. Built on the shared CustomSelect listbox; Hermes skins fetch lazily now (only once its frontend is selected). New i18n keys `theme.frontend`/`theme.forceAll` in all 10 locales. Note: the Hermes skin POST fans out per profile (~15 s for 6 profiles) — the spinner covers it. AppImage still held per user.

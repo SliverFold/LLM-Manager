@@ -267,7 +267,10 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
         {/* Language pill — directly under Getting Started (user, 2026-12-10).
             Default menu channel: opening it still closes the header popouts
             and the Settings dialog, and vice versa. */}
-        <div className="mt-2 flex justify-end">
+        {/* Squeezed up under Getting Started (user, 2026-12-10): the header
+            row is taller than the button (icon block), so a plain mt-* would
+            leave ~10 px of visual gap — pull up to land ~4 px. */}
+        <div className="-mt-0.5 flex justify-end">
           <LanguageToggle />
         </div>
       </div>
