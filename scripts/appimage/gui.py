@@ -201,6 +201,12 @@ def _webui_bridge():
     dash_host = urlsplit(a.url).hostname or ""
     if QWebEngineView is None:  # page falls back to window.open
         class _NoQt:
+            def app_kind(self):  # surfaced to the frontend (0.5.456)
+                # This GUI only ever runs from the AppImage shell — the
+                # frontend hides the Update Manager when it hears 'appimage',
+                # even when AppRun attached the window to an installer backend.
+                return "appimage"
+
             def open_webui(self, url, title=""):  # noqa: ARG002
                 return False
 
@@ -339,6 +345,12 @@ def _webui_bridge():
             from PyQt6.QtWidgets import QMainWindow, QTabBar, QTabWidget
     except Exception:
         class _NoQt:
+            def app_kind(self):  # surfaced to the frontend (0.5.456)
+                # This GUI only ever runs from the AppImage shell — the
+                # frontend hides the Update Manager when it hears 'appimage',
+                # even when AppRun attached the window to an installer backend.
+                return "appimage"
+
             def open_webui(self, url, title=""):  # noqa: ARG002
                 return False
 
@@ -623,6 +635,9 @@ def _webui_bridge():
             QTimer.singleShot(8000, _snap)
 
     class Bridge:
+        def app_kind(self):  # see note on the other bridges (0.5.456)
+            return "appimage"
+
         def open_webui(self, url, title=""):
             if not str(url).startswith(("http://", "https://")):
                 return False

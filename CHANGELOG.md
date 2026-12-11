@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.456] - 2026-12-10
+
+- **Fixed: the Update Manager row still appeared in the AppImage window when AppRun ATTACHED it to a running installer backend on :9000** — the 0.5.455 gating asked the backend, and the installer backend truthfully said self-update works while the user was looking at the AppImage. Now the shell decides first: the AppImage pywebview bridge exposes `app_kind() === 'appimage'` and the frontend hides the row in any pywebview window, regardless of which backend answers. Browser/installer behavior unchanged (backend probe).
+
 # [0.5.455] - 2026-12-10
 
 - **Changed: the sidebar brand (logo + "LLM Manager") is now vertically centered against the Getting Started / Language button column** — one header row: brand left, both pills stacked flush-right, the pair centered against each other (measured 0 px mid-line offset).
