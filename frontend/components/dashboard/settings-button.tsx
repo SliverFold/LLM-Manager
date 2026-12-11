@@ -22,7 +22,6 @@ import { announceMenuOpen, MENU_OPEN_EVENT } from './menu-coordinator';
 import { LogsViewer } from './logs-viewer';
 import { StackBackupButtons } from './stack-backup-buttons';
 import { ThemeToggle } from './theme-toggle';
-import { LanguageToggle } from './language-toggle';
 import { UpdaterButton } from './updater-button';
 
 // Popouts embedded in this dialog coordinate on their own menu channel, so
@@ -32,7 +31,7 @@ import { UpdaterButton } from './updater-button';
 const EMBED_CHANNEL = 'settings';
 // ids of the popouts embedded in this dialog (announced on the DEFAULT
 // channel by their components): they must not close the parent dialog.
-const EMBEDDED_IDS = new Set(['theme', 'language', 'backup-dialog', 'updater-dialog']);
+const EMBEDDED_IDS = new Set(['theme', 'backup-dialog', 'updater-dialog']);
 
 export function SettingsButton() {
   const { t } = useLang();
@@ -183,7 +182,6 @@ export function SettingsButton() {
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
                 <ThemeToggle menuChannel="settings" />
-                <LanguageToggle menuChannel="settings" />
               </div>
             </div>
 

@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.450] - 2026-12-10
+
+- **Changed: top bar again — Language back out, Dashboard|Chat toggle gone.** The language button sits directly in the header (Settings keeps the two style pickers; its Appearance row no longer mentions language). The segmented Dashboard|Chat toggle next to the "Model Services" title is removed: chats launch as tabs — sidebar MODEL CHATS rows open the Hermes Webapp (in-app tab in the AppImage, browser tab otherwise) — so the inline chat pane had no reason to share the header. The `page.setAppearance`/`page.setAppearanceHint` strings were reworded across all 10 locales.
+
 # [0.5.449] - 2026-12-10
 
 - **Changed: the header declutter — one **Settings** button.** The Model Services top bar now shows only Update All, Alerts, Settings and Unload all. The Settings dialog gathers the Manager's own controls: **Restart backend** (was the sidebar footer button), **Manager Update** (was a top-bar button), **Manager Log** (was the small button under the sidebar icon — that button and the sidebar Restart are gone), **Backup & Restore**, the two style pickers + language (**Appearance & Language**), and the **Unload on quit** checkbox. Nothing was re-implemented — the dialog embeds the original components; popouts opened from it coordinate on their own menu channel so they never fight the parent dialog. The AppImage window's floating **Manager service: on/off** pill was removed (the `AppRun service [status|on|off]` switch remains for terminals).
