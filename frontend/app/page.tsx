@@ -383,7 +383,6 @@ export default function DashboardPage() {
                 </Button>
               <div className="ml-auto flex flex-wrap items-center gap-1.5">
                 <BenchmarkCenterButton />
-                <BenchmarkCenterButton />
                 <UpdateAllButton />
                 <AlertsButton />
                 <SettingsButton />
