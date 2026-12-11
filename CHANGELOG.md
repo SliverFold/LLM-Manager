@@ -1095,6 +1095,40 @@ and one latent XSS sink, all confirmed by live probes before fixing:
   interfaces and are proven on this host. Localized in all nine languages
   (`cu.experimentalBadge` / `cu.experimentalNote`).
 
+### Added — Benchmark & Auto-Tuning Center
+- **Benchmark Center button in the header.** It opens a ten-tab centre: Overview,
+  Performance, Long Context, Multi-Agent, Coding & Quality, Memory & Stability,
+  Auto-Tuning, Recommendations, Comparison and History. The new `benchcenter/` package
+  and the blueprint at `/api/benchcenter/*` implement it. Details are in
+  `docs/benchmark-center.md`.
+- **Presets.** Quick, Standard, Deep and Custom, with a test count and time estimate
+  shown before the run.
+- **What is measured.** Prefill and decode are measured separately, from llama.cpp
+  engine timings when available and otherwise estimated by the client, with the source
+  recorded. Long-context tests use real populated prompts with needles and a final
+  instruction. The suite also covers prefix-cache gain, concurrent agents with
+  fairness, and versioned coding/tool/structured-output quality tests. Generated code
+  runs only in a sandbox (AST whitelist, isolated subprocess, timeout).
+- **Safety limits.** Tests stop on low free RAM or VRAM, swap growth, GPU temperature,
+  or a time cap. Every failure gets one of twelve failure classes.
+- **Auto-tuning.** A staged search (baseline → one parameter at a time → pairwise
+  combinations → finalists → confirmation) that runs only after you allow controlled
+  restarts. Only flags confirmed by the installed engine's `--help` are tuned. The
+  original settings are restored at the end or when you cancel.
+- **Recommendations.** Nine workload profiles with hard constraints, normalized scores,
+  a Pareto front, confidence, trade-offs and a list of what was not measured.
+- **Apply.** Preview, then *settings only*, *apply & restart* or *apply & validate*
+  (with automatic rollback when validation fails). Every apply is recorded in an apply
+  history, and any entry can be restored from it.
+- **History and export.** History with search, favourites, tags, compare and JSON
+  export with secrets removed. Earlier GuideLLM and basalt-bench results are listed
+  read-only.
+- **Reconnect and cancel.** Runs survive a closed browser, and the UI reattaches to
+  live progress.
+- **Tests.** `tests/test_benchcenter_core.py` and
+  `tests/test_benchcenter_integration.py` run against a mock engine
+  (`tests/bench_mock.py`). They start no real engine and download nothing.
+
 ## [2026-12-06]
 
 ### Added — the manager's own log in the UI
