@@ -2,6 +2,20 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.461] - 2026-12-11
+
+- **Changed: Cloud Comparison prices a RATE, not the raw period totals.** A
+  Day/Week/Month segmented toggle (persisted, default Month) sits between the
+  row label and the provider dropdown. The quote is now the selected window's
+  token rate — the card's own Since-Date averages — at list prices, with flat
+  plan fees prorated by window/30 and the plan cap + local energy cost scaled
+  to the same window. Previously a $20/mo flat plan was billed in full against
+  a 7.7-day period (cap % and $/h were off by that ratio); now ChatGPT Plus
+  reads $20.00/mo vs $7.6/mo local energy (2.6× local) and GPT-5 Mini scales
+  cleanly $5.65 → $39.58 → $169.64. API-tier ratios are window-invariant by
+  construction (both sides scale together) — the toggle changes the absolute
+  figure to a directly comparable one.
+
 # [0.5.460] - 2026-12-11
 
 - **Fixed: Total card averages divided by generation time, not the Since Date span.** The card showed the `avg_*_per_active_*` figures — totals divided by time-in-use (the work-gated timer). With only ~26 h of generation across a 7.6-day period, "Avg per day" printed essentially the whole total (8.09M of 8.72M output), and week/month averaged the same way. The card now shows the backend's calendar-span averages (`avg_*_per_day/week/month`, computed since install/last reset, same basis as the "· N days" readout): same 8.72M output → 1.14M/day, 7.98M/week, 34.2M/month, which multiply together consistently. "Generation time" stays in the header as a reference readout, and the labels dropped the word "active" in all 10 languages ("Avg per day" etc.). Backend `/api/totals` untouched — the correct fields were already there.

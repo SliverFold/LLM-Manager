@@ -177,6 +177,20 @@ export function TotalsCard({ pollSeconds }: { pollSeconds?: number }) {
       localStorage.setItem('dashboard.cloudCompareOpen', cloudOpen ? '1' : '0');
     } catch {}
   }, [cloudOpen]);
+  // Cloud-comparison window: which RATE gets priced (Day/Week/Month).
+  // Default month — cloud pricing is quoted monthly, and flat-plan
+  // comparisons only line up at that window. Persisted like the tier.
+  const [cloudPeriod, setCloudPeriod] = useState<'day' | 'week' | 'month'>(() => {
+    try {
+      const s = localStorage.getItem('dashboard.cloudComparePeriod');
+      return s === 'day' || s === 'week' ? s : 'month';
+    } catch {
+      return 'month';
+    }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('dashboard.cloudComparePeriod', cloudPeriod); } catch {}
+  }, [cloudPeriod]);
 
   if (!data) {
     return (
@@ -200,18 +214,41 @@ export function TotalsCard({ pollSeconds }: { pollSeconds?: number }) {
     ? Math.max(data.active_seconds / 3600, 1)
     : Math.max((data.days ?? 0) * 24, 1);
   const avgCostPerHour = cost !== null ? cost / hoursEff : null;
-  // Cloud comparison: what this period's actual usage would cost at the
-  // selected cloud list prices (USD). The "x local" ratio only makes sense
-  // in USD — the local cost is expressed in the card's currency.
+  // Cloud comparison: what the selected window's token RATE would cost at
+  // the chosen cloud list prices (USD). The window is the Day/Week/Month
+  // toggle; its sizes are the card's own Since-Date averages, and the local
+  // energy cost is scaled to the same window, so flat-plan fees, cap
+  // percentages and the "x local" ratio compare like with like (a raw
+  // 7.6-day period against a $20/mo plan would not). The "x local" ratio
+  // only makes sense in USD — the local cost is in the card's currency.
   const cloudTier = tierById(cloudTierId);
+  const periodDays = cloudPeriod === 'day' ? 1 : cloudPeriod === 'week' ? 7 : 30;
+  const periodIn =
+    ((cloudPeriod === 'day'
+      ? data?.avg_input_per_day
+      : cloudPeriod === 'week'
+        ? data?.avg_input_per_week
+        : data?.avg_input_per_month) ?? 0);
+  const periodOut =
+    ((cloudPeriod === 'day'
+      ? data?.avg_output_per_day
+      : cloudPeriod === 'week'
+        ? data?.avg_output_per_week
+        : data?.avg_output_per_month) ?? 0);
+  // Same-window local cost: card cost / floored install span x window —
+  // exactly the scaling the token averages use.
+  const localCostWindow =
+    currency === 'USD' && cost !== null
+      ? (cost / Math.max(data?.days ?? 0, 1)) * periodDays
+      : null;
   const cloudQuote =
     cloudTier && data
       ? quoteCloud(
           cloudTier,
-          data.input_tokens ?? 0,
-          data.output_tokens ?? 0,
-          data.days ?? 0,
-          currency === 'USD' ? cost : null,
+          periodIn,
+          periodOut,
+          periodDays,
+          localCostWindow,
           data.cache_hit_pct,
         )
       : null;
@@ -489,9 +526,11 @@ export function TotalsCard({ pollSeconds }: { pollSeconds?: number }) {
         </div>
       </div>
 
-      {/* Cloud comparison: the period's actual token usage priced at the
-          selected cloud provider's list prices (USD, Dec 2026). Collapsible
-          like the Archives row; open by default while an offering is picked. */}
+      {/* Cloud comparison: the selected Day/Week/Month token RATE priced at
+          the chosen cloud provider's list prices (USD, Dec 2026), with flat
+          fees/caps and the local energy cost prorated to the same window.
+          Collapsible like the Archives row; open by default while an
+          offering is picked. */}
       <div className="mt-2 pt-2 border-t border-border/40 text-xs">
         <div className="flex items-center gap-2">
           <button
@@ -505,11 +544,30 @@ export function TotalsCard({ pollSeconds }: { pollSeconds?: number }) {
               className={`h-3 w-3 text-muted-foreground transition-transform ${cloudOpen ? 'rotate-180' : ''}`}
             />
           </button>
+          {/* Window toggle: price the daily / weekly / monthly RATE (the
+              card's Since-Date averages), not the raw ledger totals. */}
+          <span className="ml-auto flex items-center gap-0.5 shrink-0">
+            {(['day', 'week', 'month'] as const).map((p) => (
+              <button
+                key={p}
+                type="button"
+                title={t('tot.cloudCompare')}
+                onClick={() => setCloudPeriod(p)}
+                className={`px-1.5 py-0.5 text-[10px] rounded-md border transition-colors ${
+                  cloudPeriod === p
+                    ? 'border-primary/60 bg-accent text-foreground'
+                    : 'border-border/50 text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {t(p === 'day' ? 'tot.periodDay' : p === 'week' ? 'tot.periodWeek' : 'tot.periodMonth')}
+              </button>
+            ))}
+          </span>
           <CustomSelect
             value={cloudTierId}
             onChange={(v) => setCloudTierId(v)}
             title={t('tot.cloudNote', { asOf: CLOUD_PRICING_AS_OF })}
-            className="ml-auto max-w-[240px]"
+            className="max-w-[240px]"
             triggerClassName="w-full border border-border bg-background px-1.5 py-0.5 font-mono text-[11px]"
             // The optgroup captions became disabled header rows — as close as
             // a div listbox gets.

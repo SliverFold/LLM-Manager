@@ -98,14 +98,15 @@ export function tierById(id: string | null | undefined): CloudTier | null {
 }
 
 export interface CloudQuote {
-  total: number;         // monthly fee + token cost, USD
-  monthly: number;       // flat part, USD
+  total: number;         // prorated flat fee + token cost for the window, USD
+  monthly: number;       // prorated flat part, USD
   tokenCost: number;     // per-token part, USD
-  perHour: number | null; // total / wall-clock hours (same denominator as the
-                          // card's local "avg cost/hour")
-  vsLocal: number | null; // total / local energy cost (null when unknown)
-  capPct: number | null;  // flat plans: period output tokens as % of the plan's
-                          // est. monthly cap (null for API tiers / unknown cap)
+  perHour: number | null; // total / window hours (same rate basis as the
+                          // window's token totals)
+  vsLocal: number | null; // total / same-window local energy cost (null when
+                          // the local cost is unknown)
+  capPct: number | null;  // flat plans: window output tokens as % of the
+                          // cap prorated to the window (null for API tiers)
   flat: boolean;          // subscription-only tier (no per-token billing)
   // Cache blend actually applied: blended input $/M and the hit % used
   // (both null when the tier has no cached price or no local measurement).
@@ -113,15 +114,21 @@ export interface CloudQuote {
   cacheHitPct: number | null;
 }
 
+// Quote what the RATE for `periodDays` (1 / 7 / 30) would cost at this
+// tier: the caller passes window-scaled token totals (the card's per-day/
+// week/month averages) and the same-window local energy cost, so flat-plan
+// fees and cap percentages line up with the token volumes being compared.
+// Flat subscriptions prorate by periodDays/30 (order-of-magnitude plans,
+// already flagged as estimates — the chip still shows the full $/mo price).
 export function quoteCloud(
   tier: CloudTier,
   inputTokens: number,
   outputTokens: number,
-  days: number,
+  periodDays: number,
   localCostUsd: number | null,
   cacheHitPct?: number | null,
 ): CloudQuote {
-  const monthly = tier.monthly ?? 0;
+  const monthly = (tier.monthly ?? 0) * (periodDays / 30);
   // Blend input price with the vendor's cached-input price using this
   // host's measured average hit rate: the period's prompt mix is real
   // data here, and vLLM's prompt counters already include the cached
@@ -132,13 +139,13 @@ export function quoteCloud(
   const effIn = h > 0 ? (tier.in ?? 0) * (1 - h) + tier.inCache! * h : null;
   const tokenCost = (((effIn ?? tier.in ?? 0)) * inputTokens + (tier.out ?? 0) * outputTokens) / 1e6;
   const total = monthly + tokenCost;
-  const hours = Math.max(days, 0) * 24;
+  const hours = Math.max(periodDays, 0) * 24;
   const perHour = hours > 0 ? total / hours : null;
   const vsLocal = localCostUsd !== null && localCostUsd > 0 ? total / localCostUsd : null;
-  const capPct =
-    tier.limitOutPerMonth && tier.limitOutPerMonth > 0
-      ? (outputTokens / tier.limitOutPerMonth) * 100
-      : null;
+  const capWindow = tier.limitOutPerMonth
+    ? tier.limitOutPerMonth * (periodDays / 30)
+    : 0;
+  const capPct = capWindow > 0 ? (outputTokens / capWindow) * 100 : null;
   return {
     total, monthly, tokenCost, perHour, vsLocal, capPct,
     flat: monthly > 0 && tokenCost === 0,
