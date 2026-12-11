@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.452] - 2026-12-10
+
+- **Changed: the Language pill moved from the top bar into the sidebar, directly under the Getting Started pill** (user, 2026-12-10). Menu-coordinator behavior unchanged — opening it still closes the header popouts and the Settings dialog, and vice versa. AppImage intentionally NOT rebuilt for this one (user asked to hold); it rides along on the next AppImage build.
+
 # [0.5.451] - 2026-12-10
 
 - **Fixed: chat launcher rows (left sidebar) took 10-25 s to open a tab.** Every click re-synced the chat profile's Hermes settings by cold-starting the `hermes` CLI once per setting (5× `config set`) plus a key verify plus the webapp ticket — seven ~1.35 s Python starts per click (measured with cProfile). The sync now parses the profile's `config.yaml` in-process and shells out ONLY for values that actually differ; `model.api_key` (which `config set` keeps in Hermes's secret scope, not the file) is tracked with a small hash marker in the profile dir, so the stale-secret guard (`_verify_hermes_key_ref`) still runs — but only right after an actual key write. Steady state: one subprocess (the ~1.9 s one-use webapp ticket) instead of seven; first click after a key change pays one extra pair. Applies to all four profile paths (loader services, Strata, LiteLLM-gateway, cloud endpoints).

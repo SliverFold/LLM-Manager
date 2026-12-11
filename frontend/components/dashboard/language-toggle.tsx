@@ -5,10 +5,11 @@ import { Globe, Check } from 'lucide-react';
 import { LANGS, useLang } from '@/lib/i18n';
 import { announceMenuOpen, onCloseOtherMenus } from './menu-coordinator';
 
-// Language picker for the top header row. The chosen language is persisted
-// in localStorage (by the LanguageProvider) and applied to every UI string
-// via t(). Styled as a pill so it matches the two style pickers beside it
-// (theme-toggle.tsx) instead of looking like a sidebar control.
+// Language picker. Since 2026-12-10 it lives in the sidebar under the
+// Getting Started pill (before that: the top header row beside the style
+// pickers). The chosen language is persisted in localStorage (by the
+// LanguageProvider) and applied to every UI string via t(). The pill styling
+// is kept either way so it never looks out of place.
 export function LanguageToggle({ menuChannel }: { menuChannel?: string } = {}) {
   const { lang, setLang, t } = useLang();
   const [open, setOpen] = useState(false);

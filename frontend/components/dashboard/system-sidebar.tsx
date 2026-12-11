@@ -6,6 +6,7 @@ import type { SystemInfo, GPUInfo } from '@/lib/types';
 import { getApiUrl } from '@/lib/api-config';
 import { openWebUI, isInApp } from '@/lib/open-webui';
 import { engineLabel } from '@/lib/engine-label';
+import { LanguageToggle } from './language-toggle';
 import { SystemStats } from './system-stats';
 import { GPUSidebar } from './gpu-sidebar';
 import { Separator } from '@/components/ui/separator';
@@ -262,6 +263,12 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
             <Lightbulb className="h-3 w-3" />
             Getting Started
           </button>
+        </div>
+        {/* Language pill — directly under Getting Started (user, 2026-12-10).
+            Default menu channel: opening it still closes the header popouts
+            and the Settings dialog, and vice versa. */}
+        <div className="mt-2 flex justify-end">
+          <LanguageToggle />
         </div>
       </div>
       {/* Getting started — full-area pop-out over the whole dashboard */}

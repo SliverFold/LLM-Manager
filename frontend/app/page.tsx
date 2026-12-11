@@ -15,7 +15,6 @@ import { AddServiceDialog } from '@/components/dashboard/add-service-dialog';
 import { UpdateAllButton } from '@/components/dashboard/update-all-button';
 import { AlertsButton } from '@/components/dashboard/alerts-button';
 import { SettingsButton } from '@/components/dashboard/settings-button';
-import { LanguageToggle } from '@/components/dashboard/language-toggle';
 import { ModelsMenu } from '@/components/dashboard/models-menu';
 import { InstallerSection } from '@/components/dashboard/installer-section';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -343,9 +342,9 @@ export default function DashboardPage() {
                 the page controls on a single line to the right — Update All,
                 Alerts, a single Settings button (the manager updater, backup,
                 the style pickers, the manager log and the unload-on-quit
-                policy live inside its dialog now — declutter), the language
-                button (user wants it one click away, not behind Settings) and
-                Unload all. flex-wrap keeps the row usable on narrow screens,
+                policy live inside its dialog now — declutter) and
+                Unload all. The language pill now sits in the sidebar under
+                the Getting Started pill (user, 2026-12-10). flex-wrap keeps the row usable on narrow screens,
                 and Unload all stays at the far right. */}
             {/* No per-row nudges: collapsed main already has pl-11 so the
                 title and cards line up clear right of the parked arrow. */}
@@ -365,7 +364,6 @@ export default function DashboardPage() {
                 <UpdateAllButton />
                 <AlertsButton />
                 <SettingsButton />
-                <LanguageToggle />
                 <ModelsMenu />
                 <Button
                   size="sm"
