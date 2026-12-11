@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.460] - 2026-12-11
+
+- **Fixed: Total card averages divided by generation time, not the Since Date span.** The card showed the `avg_*_per_active_*` figures — totals divided by time-in-use (the work-gated timer). With only ~26 h of generation across a 7.6-day period, "Avg per day" printed essentially the whole total (8.09M of 8.72M output), and week/month averaged the same way. The card now shows the backend's calendar-span averages (`avg_*_per_day/week/month`, computed since install/last reset, same basis as the "· N days" readout): same 8.72M output → 1.14M/day, 7.98M/week, 34.2M/month, which multiply together consistently. "Generation time" stays in the header as a reference readout, and the labels dropped the word "active" in all 10 languages ("Avg per day" etc.). Backend `/api/totals` untouched — the correct fields were already there.
+
 # [0.5.459] - 2026-12-11
 
 - **Changed: "Remove Service" moved off the cards into the header.** The per-card Remove button sat in the action row right beside Start/Stop — one stray click from deleting a card. It is now a single button next to "Add Service": it opens a dialog listing every installed card (name · port · running marker); pick one, and Remove asks the same window.confirm the old button used before calling `POST /api/service/<key>/remove`. Labels translated in all 10 languages (new `page.removeService` + `rs.*` keys; the confirm/success/failure strings were already translated). Verified end-to-end on a scratch build: header button present, no per-card Remove left, picker lists the four cards, Remove is disabled until a card is selected, and the confirm guard fires (nothing was actually removed).

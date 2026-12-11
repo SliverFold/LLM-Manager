@@ -35,12 +35,8 @@ interface TotalsData {
   avg_input_per_week?: number;
   avg_output_per_week?: number;
   active_seconds?: number;
-  avg_input_per_active_day?: number;
-  avg_output_per_active_day?: number;
-  avg_input_per_active_week?: number;
-  avg_output_per_active_week?: number;
-  avg_input_per_active_month?: number;
-  avg_output_per_active_month?: number;
+  avg_input_per_month?: number;
+  avg_output_per_month?: number;
   comfyui_images?: number;
   comfyui_videos?: number;
   comfyui_audio?: number;
@@ -68,11 +64,12 @@ function fmtTokens(n: number): string {
 }
 
 // Cumulative generation since the manager's first run on this host: total /
-// input / output tokens, per-day and per-week averages (over TIME IN USE —
-// the time the services were actually running, so idle nights don't dilute
-// them), plus energy and total cost (cost uses the same $/kWh setting as the
-// power section of the throughput card). The backend accumulates deltas via
-// its 5 s background poller — see /api/totals in app.py.
+// input / output tokens, per-day/week/month averages over the calendar span
+// since that "Since" date (the whole period, idle time included — the same
+// basis as the "· N days" readout), plus energy and total cost (cost uses the
+// same $/kWh setting as the power section of the throughput card). The
+// backend accumulates deltas via its 5 s background poller — see /api/totals
+// in app.py.
 export function TotalsCard({ pollSeconds }: { pollSeconds?: number }) {
   const { t } = useLang();
   const { currency } = useCurrency();
@@ -289,9 +286,10 @@ export function TotalsCard({ pollSeconds }: { pollSeconds?: number }) {
               </span>
             ) : null}
           </span>
-          {/* Generation time: the denominator behind the active-day/week
-              averages — the time the services were actually generating
-              (work-gated timer, not uptime). */}
+          {/* Generation time for reference (work-gated timer, not uptime).
+              The day/week/month averages divide by the full Since Date span,
+              NOT by this — it is here to show how much of that span was
+              actually spent generating. */}
           {data.active_seconds ? (
             <span className="flex items-center gap-1 text-xs text-muted-foreground">
               <span className="font-mono">
@@ -340,9 +338,9 @@ export function TotalsCard({ pollSeconds }: { pollSeconds?: number }) {
                   column - the total or any day/week/month row - is enough to
                   read them, and the rows dropped their own tooltips. */}
               <div className="mt-1 space-y-0.5 font-mono text-[11px] text-popover-foreground/70">
-                <div>{t('tot.avgPerDay')} {(data.avg_input_per_active_day ?? 0).toLocaleString()}</div>
-                <div>{t('tot.avgPerWeek')} {(data.avg_input_per_active_week ?? 0).toLocaleString()}</div>
-                <div>{t('tot.avgPerMonth')} {(data.avg_input_per_active_month ?? 0).toLocaleString()}</div>
+                <div>{t('tot.avgPerDay')} {(data.avg_input_per_day ?? 0).toLocaleString()}</div>
+                <div>{t('tot.avgPerWeek')} {(data.avg_input_per_week ?? 0).toLocaleString()}</div>
+                <div>{t('tot.avgPerMonth')} {(data.avg_input_per_month ?? 0).toLocaleString()}</div>
               </div>
               <div className="mt-1 text-[11px] leading-snug text-popover-foreground/70">
                 {t('tot.inputHint')}
@@ -355,7 +353,7 @@ export function TotalsCard({ pollSeconds }: { pollSeconds?: number }) {
               {t('tot.avgPerDay')}
             </span>
             <span className="font-mono text-foreground">
-              {fmtTokens(data.avg_input_per_active_day ?? 0)}
+              {fmtTokens(data.avg_input_per_day ?? 0)}
             </span>
           </div>
           <div className="flex items-baseline justify-between gap-2 pl-3">
@@ -364,7 +362,7 @@ export function TotalsCard({ pollSeconds }: { pollSeconds?: number }) {
               {t('tot.avgPerWeek')}
             </span>
             <span className="font-mono text-foreground">
-              {fmtTokens(data.avg_input_per_active_week ?? 0)}
+              {fmtTokens(data.avg_input_per_week ?? 0)}
             </span>
           </div>
           <div className="flex items-baseline justify-between gap-2 pl-3">
@@ -373,7 +371,7 @@ export function TotalsCard({ pollSeconds }: { pollSeconds?: number }) {
               {t('tot.avgPerMonth')}
             </span>
             <span className="font-mono text-foreground">
-              {fmtTokens(data.avg_input_per_active_month ?? 0)}
+              {fmtTokens(data.avg_input_per_month ?? 0)}
             </span>
           </div>
         </div>
@@ -397,9 +395,9 @@ export function TotalsCard({ pollSeconds }: { pollSeconds?: number }) {
                   column - the total or any day/week/month row - is enough to
                   read them, and the rows dropped their own tooltips. */}
               <div className="mt-1 space-y-0.5 font-mono text-[11px] text-popover-foreground/70">
-                <div>{t('tot.avgPerDay')} {(data.avg_output_per_active_day ?? 0).toLocaleString()}</div>
-                <div>{t('tot.avgPerWeek')} {(data.avg_output_per_active_week ?? 0).toLocaleString()}</div>
-                <div>{t('tot.avgPerMonth')} {(data.avg_output_per_active_month ?? 0).toLocaleString()}</div>
+                <div>{t('tot.avgPerDay')} {(data.avg_output_per_day ?? 0).toLocaleString()}</div>
+                <div>{t('tot.avgPerWeek')} {(data.avg_output_per_week ?? 0).toLocaleString()}</div>
+                <div>{t('tot.avgPerMonth')} {(data.avg_output_per_month ?? 0).toLocaleString()}</div>
               </div>
               <div className="mt-1 text-[11px] leading-snug text-popover-foreground/70">
                 {t('tot.outputHint')}
@@ -412,7 +410,7 @@ export function TotalsCard({ pollSeconds }: { pollSeconds?: number }) {
               {t('tot.avgPerDay')}
             </span>
             <span className="font-mono text-foreground">
-              {fmtTokens(data.avg_output_per_active_day ?? 0)}
+              {fmtTokens(data.avg_output_per_day ?? 0)}
             </span>
           </div>
           <div className="flex items-baseline justify-between gap-2 pl-3">
@@ -421,7 +419,7 @@ export function TotalsCard({ pollSeconds }: { pollSeconds?: number }) {
               {t('tot.avgPerWeek')}
             </span>
             <span className="font-mono text-foreground">
-              {fmtTokens(data.avg_output_per_active_week ?? 0)}
+              {fmtTokens(data.avg_output_per_week ?? 0)}
             </span>
           </div>
           <div className="flex items-baseline justify-between gap-2 pl-3">
@@ -430,7 +428,7 @@ export function TotalsCard({ pollSeconds }: { pollSeconds?: number }) {
               {t('tot.avgPerMonth')}
             </span>
             <span className="font-mono text-foreground">
-              {fmtTokens(data.avg_output_per_active_month ?? 0)}
+              {fmtTokens(data.avg_output_per_month ?? 0)}
             </span>
           </div>
         </div>
