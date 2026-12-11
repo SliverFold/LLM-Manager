@@ -2,7 +2,7 @@
 
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Play, Square, FileText, HardDrive, Trash2, Gauge, Loader2, ChevronDown, RotateCcw } from 'lucide-react';
+import { Play, Square, FileText, HardDrive, Gauge, Loader2, ChevronDown, RotateCcw } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -1110,29 +1110,6 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     }
   };
 
-  const handleRemove = async () => {
-    if (!window.confirm(
-      t('sd.removeConfirm', { name: service.name })
-    )) {
-      return;
-    }
-    setIsLoading(true);
-    try {
-      const response = await fetch(getApiUrl(`/api/service/${serviceKey}/remove`), { method: 'POST' });
-      const result = await readJson<{ success: boolean; message?: string }>(response);
-      if (result.success) {
-        toast.success(t('sd.removeSuccess'));
-        onRemoved?.(serviceKey);
-      } else {
-        toast.error(t('sd.removeFailed', { msg: result.message || t('page.unknownError') }));
-      }
-    } catch (error) {
-      toast.error(t('sd.removeFailed', { msg: error instanceof Error ? error.message : t('page.unknownError') }));
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
   const handleAddToHermes = async () => {
     setIsLoading(true);
     try {
@@ -1487,20 +1464,10 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
           <span className="text-[11px] text-muted-foreground whitespace-nowrap" title={t('sd.contextHint')}>
             {t('sd.context')}: <span className="font-mono text-foreground">{typeof service.context === 'number' ? service.context.toLocaleString('en-US') : '—'}</span>
           </span>
-          {/* Remove shows collapsed too, with its full label (per request).
-              The click still opens the confirm dialog, so a stray click
-              can't delete a running service. */}
-          <Button
-            size="sm"
-            variant="ghost"
-            className="ml-auto h-6 gap-1 px-2 text-[11px] text-destructive hover:bg-destructive/10 hover:text-destructive"
-            onClick={handleRemove}
-            disabled={isLoading || service.model_loading}
-            title={t('sd.removeService')}
-          >
-            <Trash2 className="h-3 w-3" />
-            {t('sd.removeService')}
-          </Button>
+          {/* The per-card Remove button is GONE (user, 2026-12-11): it sat
+              in the action row right beside Start/Stop. Removing cards now
+              happens once, from the header's "Remove Service" button
+              (components/dashboard/remove-service-dialog.tsx). */}
         </div>
       </CardHeader>
 

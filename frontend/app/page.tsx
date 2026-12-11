@@ -12,6 +12,7 @@ import { LiveBenchCard } from '@/components/dashboard/livebench-card';
 import { Orderable } from '@/components/dashboard/orderable';
 import { LogsViewer } from '@/components/dashboard/logs-viewer';
 import { AddServiceDialog } from '@/components/dashboard/add-service-dialog';
+import { RemoveServiceDialog } from '@/components/dashboard/remove-service-dialog';
 import { UpdateAllButton } from '@/components/dashboard/update-all-button';
 import { AlertsButton } from '@/components/dashboard/alerts-button';
 import { SettingsButton } from '@/components/dashboard/settings-button';
@@ -21,7 +22,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
 import { Toaster } from '@/components/ui/sonner';
 import { useState, useEffect, useRef } from 'react';
-import { Server, PowerOff, Plus } from 'lucide-react';
+import { Server, PowerOff, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
@@ -194,6 +195,7 @@ export default function DashboardPage() {
   // "Unload all" — stop every service (big, small, dual_tp, dual_pp) at once.
   const [stopAllLoading, setStopAllLoading] = useState(false);
   const [showAddService, setShowAddService] = useState(false);
+  const [showRemoveService, setShowRemoveService] = useState(false);
 
   // The Dashboard|Chat toggle is gone (user, 2026-12-10): chats launch as
   // tabs — the sidebar's MODEL CHATS rows open the Hermes Webapp (an in-app
@@ -368,6 +370,16 @@ export default function DashboardPage() {
                   <Plus className="h-3 w-3" />
                   {t('page.addService')}
                 </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setShowRemoveService(true)}
+                  className="h-7 gap-1 px-2 text-[11px] text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  title={t('page.removeService')}
+                >
+                  <Trash2 className="h-3 w-3" />
+                  {t('page.removeService')}
+                </Button>
               <div className="ml-auto flex flex-wrap items-center gap-1.5">
                 <UpdateAllButton />
                 <AlertsButton />
@@ -488,6 +500,15 @@ export default function DashboardPage() {
         open={showAddService}
         onOpenChange={setShowAddService}
         onGenerated={() => {}}
+      />
+
+      {/* One Remove for all cards (user, 2026-12-11): the per-card button
+          sat next to Start/Stop and was one stray click from a disaster. */}
+      <RemoveServiceDialog
+        open={showRemoveService}
+        onOpenChange={setShowRemoveService}
+        services={services ?? null}
+        onRemoved={handleServiceRemoved}
       />
 
       <Toaster position="top-right" offset={{ top: '90px', right: '16px' }} />

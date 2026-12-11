@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.459] - 2026-12-11
+
+- **Changed: "Remove Service" moved off the cards into the header.** The per-card Remove button sat in the action row right beside Start/Stop — one stray click from deleting a card. It is now a single button next to "Add Service": it opens a dialog listing every installed card (name · port · running marker); pick one, and Remove asks the same window.confirm the old button used before calling `POST /api/service/<key>/remove`. Labels translated in all 10 languages (new `page.removeService` + `rs.*` keys; the confirm/success/failure strings were already translated). Verified end-to-end on a scratch build: header button present, no per-card Remove left, picker lists the four cards, Remove is disabled until a card is selected, and the confirm guard fires (nothing was actually removed).
+
 # [0.5.458] - 2026-12-11
 
 - **Added: Strata card flag "Experts from file (no RAM arena)"** — a Flags/Options arm that puts `--set mmap-experts=1` into `STRATA_SET` (verified through `strata launch --plan`: it lands in the run config's `extra` and becomes engine `--mmap-experts`). Chosen as the deliberate fallback after today's 0.1.73-HIP debugging: when the 46.8 GiB RAM expert arena FITS, the serve path stalls at slot-lending and the watchdog restarts forever; the only run that ever loaded was the accidental one where RAM was 1 GiB short and the engine fell back to the file tier (19 GiB page-locked complement, 91–95 % expert-cache hits, 0 decode file reads). The flag makes that fallback a per-card choice instead of luck. Enabled on the Qwen3.8-Flash-Next IQ3_S card; takes effect on its next Start (the live container was left alone).
