@@ -120,7 +120,11 @@ function BenchmarkCenter() {
       const d = await getJ('/targets');
       if (d.success) {
         setTargets(d.targets); setBusy(d.busy || {});
-        if (!d.targets.find((x: any) => x.id === tid) && d.targets[0]) setTid(d.targets[0].id);
+        if (!d.targets.find((x: any) => x.id === tid)) {
+          // default to the first *running* target (falls back to the first at all)
+          const firstLive = d.targets.find((x: any) => x.running) || d.targets[0];
+          if (firstLive) setTid(firstLive.id);
+        }
       }
     } catch { /* keep */ }
   }, [tid]);
@@ -165,7 +169,11 @@ function BenchmarkCenter() {
                 value={tid} onChange={(v) => { setTid(v); setRunId(''); }}
                 items={[
                   ...(targets.length === 0 ? [{ value: '', label: t('bcc.noTargets') }] : []),
-                  ...targets.map((x) => ({ value: x.id, label: `${x.name} · ${x.backend}` })),
+                  ...targets.map((x) => ({ value: x.id, label: (
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${x.running ? 'bg-emerald-500' : 'bg-muted-foreground/40'}`} title={x.running ? t('sd.running') : t('sd.stopped')} />
+                      <span className="truncate">{x.name} · {x.backend}</span>
+                    </span>) })),
                 ]} />
         {target && <Badge className={target.running ? 'bg-emerald-600 text-white' : 'bg-zinc-500 text-white'}>
           {target.running ? t('bcc.running') : t('bcc.stopped')}</Badge>}

@@ -2,6 +2,12 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.471] - 2026-12-11
+
+- **Benchmark Center target picker: running models get a green dot, stopped ones a
+  muted dot** (in both the dropdown list and the trigger), and with no saved pick
+  it now auto-selects the first *running* target instead of the first listed one.
+
 # [0.5.470] - 2026-12-11
 
 - **Fixed: dropdown pickers in the Benchmark Center, Basalt tuning and the Strata
