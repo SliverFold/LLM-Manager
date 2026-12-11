@@ -216,7 +216,10 @@ def tail_file(path, lines, max_bytes=TAIL_MAX_BYTES):
                 pos -= step
                 f.seek(pos)
                 data = f.read(step) + data
-        return ''.join(data.decode('utf-8', errors='replace').splitlines(keepends=True)[-want:])
+        text = data.decode('utf-8', errors='replace')
+        if IS_WINDOWS:
+            text = text.replace('\r\n', '\n')
+        return ''.join(text.splitlines(keepends=True)[-want:])
     except OSError:
         return ''
 

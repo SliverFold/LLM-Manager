@@ -47,6 +47,12 @@ def _windows_job_cmd(kind, params, operation):
         d = os.path.expanduser(params.get('dir') or '~/llama.cpp')
         script = 'uninstall_llamacpp.ps1' if operation == 'uninstall' else 'install_llamacpp.ps1'
         return pc.script_argv(str(WIN_SCRIPTS_DIR / script)) + ['-Dir', d]
+    if kind == 'basalt':
+        d = os.path.expanduser(params.get('dir') or MEDIA_BACKENDS['basalt']['dir'])
+        if operation == 'uninstall':
+            cmd = pc.script_argv(str(WIN_SCRIPTS_DIR / 'uninstall_basalt.ps1')) + ['-Dir', d]
+            return cmd + (['-RemoveModels'] if params.get('remove_models') else [])
+        return pc.script_argv(str(WIN_SCRIPTS_DIR / 'install_basalt.ps1')) + ['-Dir', d]
     if kind in WIN_WINGET_APPS:
         pkg, name, url = WIN_WINGET_APPS[kind]
         cmd = pc.script_argv(str(WIN_SCRIPTS_DIR / 'install_winget.ps1')) + [
@@ -56,11 +62,12 @@ def _windows_job_cmd(kind, params, operation):
 
 
 # Kinds _windows_job_cmd can install; the dashboard hides the other cards.
-WIN_INSTALLER_KINDS = ('comfyui', 'llamacpp', *WIN_WINGET_APPS)
+WIN_INSTALLER_KINDS = ('comfyui', 'llamacpp', 'basalt', *WIN_WINGET_APPS)
 
 
 def _windows_unsupported(kind):
-    return f'{kind}: not available on Windows yet (Windows installers: llama.cpp, Ollama, LM Studio, ComfyUI)'
+    return (f'{kind}: not available on Windows yet '
+            '(Windows installers: llama.cpp, Ollama, LM Studio, ComfyUI, Basalt)')
 
 JOBS = {}          # job_id -> {kind, status, log_file, exit_code, started_at, finished_at}
 JOBS_LOCK = threading.Lock()
@@ -4584,7 +4591,7 @@ MEDIA_MODELS = {
     'basalt': {
         'qwen4-35b-a3b': {
             'name': 'Qwen4 35B-A3B NVFP4', 'family': 'Qwen4-35B-A3B', 'kind': 'llm',
-            'size': '46.2 GB',
+            'size': '34.4 GB',
             'note': 'NVFP4 MoE pack — needs a Blackwell (RTX 50xx) card',
             'files': [['jesdga/Qwen4-35B-A3B-Basalt', 'Qwen4-35B-A3B-NVFP4.basalt',
                        'Qwen4-35B-A3B-NVFP4.basalt']],
@@ -4617,6 +4624,8 @@ MEDIA_MODELS = {
 def media_models_dir(slug, params=None):
     """Where a media backend keeps its models (created on demand)."""
     d = os.path.expanduser((params or {}).get('dir') or MEDIA_BACKENDS[slug]['dir'])
+    if pc.IS_WINDOWS:
+        d = os.path.normpath(d)  # '~/basalt' -> C:\Users\me\basalt, not C:\Users\me/basalt
     sub = {'invokeai': 'models', 'wangp': 'ckpt', 'acestep': 'checkpoints',
            'diffrhythm': 'checkpoints', 'localai': '', 'musicgpt': '',
            'fugue': '', 'sglang': 'models', 'tensorrt': 'models',
@@ -4952,9 +4961,10 @@ def detect_media_backend(slug):
             cand = d / 'koboldcpp-nocuda'
         tell = cand
     if slug == 'basalt':
-        cand = d / 'bin' / 'basalt'
+        exe = 'basalt.exe' if pc.IS_WINDOWS else 'basalt'
+        cand = d / 'bin' / exe
         if not cand.exists():
-            cand = d / 'basalt'
+            cand = d / exe
         tell = cand
     if slug == 'fugue':
         cand = d / 'fugue'
@@ -5251,6 +5261,11 @@ MEDIA_PROCESS_TELL = {
     'llamafile': ('llamafile',),
     'basalt': ('basalt serve',),
 }
+if pc.IS_WINDOWS:
+    # cmdline reads '...\basalt.exe serve', and a Basalt the user runs by
+    # hand must not count as (or be stopped as) the manager's: match the
+    # config file only the manager's start passes.
+    MEDIA_PROCESS_TELL['basalt'] = ('basalt_config.json',)
 
 
 # PIDs started by /api/media/backend/start — authoritative for no-port
@@ -5450,7 +5465,8 @@ def start_media_download_job(params):
     else:
         models_dir = media_models_dir(slug)
         os.makedirs(models_dir, exist_ok=True)
-        cmd = ['/usr/bin/python3.14', str(SCRIPTS_DIR / 'download_media_model.py'),
+        cmd = [sys.executable if pc.IS_WINDOWS else '/usr/bin/python3.14',
+               str(SCRIPTS_DIR / 'download_media_model.py'),
                models_dir, json.dumps(cfg['files'])]
         job_cwd = None
     with JOBS_LOCK:
@@ -5466,6 +5482,53 @@ def start_media_download_job(params):
         _ACTIVE[key] = job_id
     LOG_DIR.mkdir(exist_ok=True)
     t = threading.Thread(target=_job_worker, args=(job_id, log_file, cmd, job_cwd), daemon=True)
+    t.start()
+    return job_id, None
+
+
+def start_basalt_bench_job(params):
+    """Run basalt-bench on one downloaded Basalt catalog model with its saved
+    options. params: {model (catalog slug), suite: quick|full, gpu}.
+    Returns (job_id, error)."""
+    import basalt_tools
+    det = detect_media_backend('basalt')
+    if not det['installed']:
+        return None, 'Basalt is not installed'
+    exe = basalt_tools.bench_exe(det['dir'])
+    if not exe:
+        return None, 'basalt-bench not found in the Basalt folder (reinstall Basalt)'
+    model = params.get('model') or ''
+    pack = media_model_launch_path('basalt', model)
+    if not pack or not os.path.exists(pack):
+        return None, 'download the model first'
+    suite = params.get('suite') or 'quick'
+    if suite not in basalt_tools.SUITES:
+        return None, 'suite must be quick or full'
+    gpu = params.get('gpu')
+    gpu = gpu if isinstance(gpu, int) and not isinstance(gpu, bool) and gpu >= 0 else 0
+    busy = basalt_tools.running_basalt_pids()
+    if busy:
+        return None, (f'Basalt is running (pid {", ".join(map(str, busy))}): stop it first, '
+                      'the benchmark needs the GPU to itself')
+    pack_name = os.path.basename(pack)
+    opts = basalt_tools.load_options(det['dir'], pack_name)
+    out = basalt_tools.new_result_path(pack_name)
+    req = {'exe': str(exe), 'model': pack, 'model_name': pack_name, 'options': opts,
+           'suite': suite, 'gpu': gpu}
+    cmd = [sys.executable, str(SCRIPTS_DIR / 'basalt_bench_run.py'), str(out), json.dumps(req)]
+    with JOBS_LOCK:
+        key = 'basalt_bench'
+        active = _ACTIVE.get(key)
+        if active and JOBS.get(active, {}).get('status') == 'running':
+            return None, f'a Basalt benchmark is already running (job {active})'
+        ts = int(time.time())
+        job_id = f'basalt_bench-{ts}'
+        log_file = LOG_DIR / f'basalt_bench_{ts}.log'
+        JOBS[job_id] = {'kind': key, 'status': 'running', 'log_file': str(log_file),
+                        'started_at': datetime.now().isoformat(), 'result': out.stem}
+        _ACTIVE[key] = job_id
+    LOG_DIR.mkdir(exist_ok=True)
+    t = threading.Thread(target=_job_worker, args=(job_id, log_file, cmd), daemon=True)
     t.start()
     return job_id, None
 

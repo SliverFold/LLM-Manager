@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 
-PY = '/usr/bin/python3.14'
+PY = sys.executable if os.name == 'nt' else '/usr/bin/python3.14'
 PROGRESS_EVERY = 5.0  # seconds between progress lines in the job log
 
 
