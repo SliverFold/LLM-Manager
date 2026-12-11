@@ -156,6 +156,16 @@ def gguf_scan_roots(cfg=None):
     return roots
 
 
+def gguf_sidecar(name):
+    """True for GGUFs that accompany a real model instead of being one:
+    mmproj-* vision projectors and mtp-* MTP/spec-decode heads. build_service
+    auto-detects these as siblings (Picture reading / Draft layer controls);
+    starting a server ON one is always broken, so pickers hide them. The
+    Model Map inventory scan deliberately does NOT use this."""
+    n = (name or '').lower()
+    return 'mmproj' in n or n.startswith('mtp-') or '.mtp-' in n
+
+
 def _run(cmd, timeout=10):
     """subprocess.run wrapper (never raises).
 
@@ -346,7 +356,7 @@ def scan_gguf_dirs(cfg=None):
         for dirpath, dirnames, filenames in os.walk(root, onerror=lambda e: None):
             dirnames[:] = [d for d in dirnames if d.lower() not in MODEL_MAP_SKIP_DIRS]
             for name in filenames:
-                if name.lower().endswith('.gguf'):
+                if name.lower().endswith('.gguf') and not gguf_sidecar(name):
                     found.append(os.path.join(dirpath, name))
         for f in sorted(found):
             try:
@@ -535,8 +545,8 @@ def scan_all_model_dirs(cfg=None):
                 size = os.path.getsize(f)
             except OSError:
                 continue
-            # Skip multimodal projector files (mmproj-*)
-            if f.startswith('mmproj') or os.path.basename(f).startswith('mmproj'):
+            # Skip vision projectors + MTP heads (prefix AND suffix namings)
+            if gguf_sidecar(os.path.basename(f)):
                 continue
             name = os.path.basename(f)
             _add({

@@ -2,6 +2,34 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.466] - 2026-12-12
+
+- **Fixed: cloud-endpoint chat profiles are no longer flagged as orphans, and
+  removing a cloud endpoint now removes its Hermes profile.** Cloud cards live
+  in cloud.json, not the service registry, so the orphan scan's live set
+  (built from service cards only) could never claim the `cloud-<name>` profile
+  a cloud card's Chat button creates — it read as an orphan the moment the
+  first chat ran, inviting deletion of a live chat's history. The scan now also
+  claims every endpoint's bound `hermes_profile` (endpoint count added to the
+  scan cache key). Symmetrically, `/api/cloud/remove` mirrors card removal and
+  deletes the bound profile, which held the provider API key in its .env plus
+  all chat history — previously it leaked as a real orphan. Verified E2E:
+  throwaway endpoint + profile reads live, removal purges the profile dir,
+  orphan count returns to 0, existing endpoints untouched.
+
+# [0.5.465] - 2026-12-12
+
+- **Fixed: Add-service GGUF pickers no longer offer sidecar files as models.**
+  `mmproj-*` vision projectors and `mtp-*` MTP/spec-decode heads (including
+  suffix namings like `ZonUI-3B.mmproj-Q8_0.gguf` the old lmstudio-dir check
+  missed) appeared alongside real models in the llama.cpp and LM Studio
+  pickers; starting a server ON one is always broken. A shared
+  `gguf_sidecar()` filter now hides them from every picker scan — the
+  loaders' sibling auto-detection (Picture reading / Draft layer) and the
+  Model Map inventory are untouched and still see them. Verified live:
+  `/api/models` GGUF sources are sidecar-free, map inventory intact,
+  `scripts/bake_arms_test.py` (perf-arm bake suite, now committed) green.
+
 # [0.5.464] - 2026-12-11
 
 - **Added: Flags/Options now show each vendor's default set pre-selected, ordered

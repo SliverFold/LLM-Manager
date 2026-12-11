@@ -5719,12 +5719,24 @@ def cloud_remove():
     eps = _cloud_load()
     if eid not in eps:
         return jsonify({'success': False, 'message': 'endpoint not found'}), 404
+    removed = eps[eid]
     del eps[eid]
     try:
         _cloud_save(eps)
     except OSError as e:
         return jsonify({'success': False, 'message': str(e)}), 500
     _CLOUD_PROBE_CACHE.pop(eid, None)
+    # Mirror card removal: drop the endpoint's bound Hermes chat profile
+    # (it holds the provider API key in .env + chat history). Best-effort —
+    # if the delete fails the profile just becomes an ordinary orphan the
+    # Profiles card can clean up.
+    profile = (removed.get('hermes_profile') or '').strip()
+    if profile:
+        try:
+            subprocess.run(['hermes', 'profile', 'delete', profile, '-y'],
+                           capture_output=True, text=True, timeout=30, env=_hermes_env())
+        except Exception:
+            pass
     return jsonify({'success': True})
 
 
@@ -12669,7 +12681,7 @@ def hermes_profiles():
     removed cards / pre-reinstall installs (a fresh install wipes the
     service list but never the profiles)."""
     with installer.JOBS_LOCK:
-        jkey = (len(installer.JOBS), len(SERVICES),
+        jkey = (len(installer.JOBS), len(SERVICES), len(_cloud_load()),
                 max((j.get('finished_at') or '' for j in installer.JOBS.values()), default=''))
     now = time.time()
     c = _HPROF_CACHE
@@ -12681,6 +12693,14 @@ def hermes_profiles():
             p = _hermes_profile_for_service(k, s)
         except Exception:
             p = ''
+        if p:
+            live.add(p)
+    # Cloud cards live in cloud.json, NOT SERVICES — a cloud card's Chat
+    # button creates its Hermes profile (bound back via ep['hermes_profile']).
+    # Without this claim every cloud chat profile reads as an orphan the
+    # moment the chat has been opened once.
+    for ep in _cloud_load().values():
+        p = (ep.get('hermes_profile') or '').strip()
         if p:
             live.add(p)
     profiles = installer.detect_orphan_profiles(live)
