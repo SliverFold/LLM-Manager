@@ -16,6 +16,7 @@ from .lmstudio import LMStudioLoader
 from .paiton import PaitonLoader
 from .strata import StrataLoader
 from .radiance import RadianceLoader
+from .basalt import BasaltLoader
 
 _REGISTRY = {
     VllmLoader.key: VllmLoader,
@@ -25,6 +26,7 @@ _REGISTRY = {
     PaitonLoader.key: PaitonLoader,
     StrataLoader.key: StrataLoader,
     RadianceLoader.key: RadianceLoader,
+    BasaltLoader.key: BasaltLoader,
 }
 
 
