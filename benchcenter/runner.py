@@ -202,6 +202,13 @@ class Runner:
                             log=self.log, progress=self.progress, seed=self.rec.get('seed') or 1234,
                             alive=alive_fn(getattr(self, 'owned', None)))
         ctx.swap_baseline = (self.sampler.latest() or {}).get('swap_used_mb') if self.sampler else None
+        # Free VRAM at config start (post-restart for autotune arms). A GPU
+        # already under the safety floor here — the target service's own
+        # resident model — must not trip the guard on the service's account.
+        if self.sampler:
+            ctx.vram_baseline = {g.get('index'): g['memory_free_mb']
+                                 for g in ((self.sampler.latest() or {}).get('gpus') or [])
+                                 if g.get('memory_free_mb') is not None} or None
         res = cfg.setdefault('results', {})
         mark = self.sampler.mark() if self.sampler else 0
         steps = [
@@ -315,6 +322,12 @@ class Runner:
                 rec['scores'] = out['scores']
             except Exception as e:
                 self.log(f'recommendation failed: {e}')
+            if status == 'done' and not any(c.get('status') in ('validated', 'unstable')
+                                            for c in rec.get('configs') or []):
+                # Every config aborted/failed before measuring anything —
+                # 'done' here reads as success in the UI and is misleading.
+                status = 'failed'
+                schema.add_failure(rec, 'aborted', 'the run measured nothing; see the configuration failures')
             rec['status'] = status
             rec['finished'] = time.time()
             self.save()

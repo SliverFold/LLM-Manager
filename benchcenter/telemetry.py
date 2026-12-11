@@ -437,9 +437,16 @@ def clean_limits(user):
     return out
 
 
-def check_limits(sample, limits, swap_baseline=None):
+def check_limits(sample, limits, swap_baseline=None, vram_baseline=None):
     """First violated limit as (failure class, message), else None.
-    Unknown values never trip a limit (no data is not a violation)."""
+    Unknown values never trip a limit (no data is not a violation).
+
+    vram_baseline: {gpu index: free MB at run start}. Benchmarking an
+    already-running service means its own resident model can put free VRAM
+    under the floor before a single request goes out — an absolute floor
+    then aborts every run no matter what the benchmark does. When a GPU was
+    already under the floor at start, only trip if the run itself eats more
+    additional headroom than the limit (i.e. it caused the pressure)."""
     if not sample:
         return None
     ra = sample.get('ram_avail_mb')
@@ -447,8 +454,13 @@ def check_limits(sample, limits, swap_baseline=None):
         return 'ram_exhausted', f'available RAM {ra:.0f} MiB < limit {limits["min_ram_avail_mb"]:.0f} MiB'
     for g in sample.get('gpus') or []:
         fr = g.get('memory_free_mb')
-        if fr is not None and fr < limits['min_vram_avail_mb']:
-            return 'safety_abort', f'GPU {g.get("index")} free VRAM {fr:.0f} MiB < limit {limits["min_vram_avail_mb"]:.0f} MiB'
+        if fr is not None:
+            floor = limits['min_vram_avail_mb']
+            base = (vram_baseline or {}).get(g.get('index'))
+            if base is not None and base < floor:
+                floor = min(floor, base - floor)
+            if fr < floor:
+                return 'safety_abort', f'GPU {g.get("index")} free VRAM {fr:.0f} MiB < limit {floor:.0f} MiB'
         t = g.get('temperature_c')
         if t is not None and t > limits['max_gpu_temp_c']:
             return 'safety_abort', f'GPU {g.get("index")} at {t:.0f} °C > limit {limits["max_gpu_temp_c"]:.0f} °C'

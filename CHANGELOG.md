@@ -2,6 +2,18 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.472] - 2026-12-11
+
+- **Fixed: Benchmark Center runs (incl. Quick) aborted instantly against an
+  already-running service** — the safety guard checked *absolute* free VRAM, so
+  a service whose own model fills the GPU (a few hundred MiB free) failed the
+  256 MiB floor before a single request was sent and the run measured nothing.
+  The guard is now baseline-aware: free VRAM is sampled when each config
+  starts, and a GPU that was already under the floor at start only trips if the
+  run itself eats more additional headroom than the limit. Runs that produce no
+  measurements at all are now recorded as *failed* instead of *done*, so the
+  History list stops showing a green check for an aborted run.
+
 # [0.5.471] - 2026-12-11
 
 - **Benchmark Center target picker: running models get a green dot, stopped ones a

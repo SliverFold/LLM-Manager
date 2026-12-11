@@ -18,7 +18,8 @@ class SafetyAbort(Exception):
 
 class RunCtx:
     def __init__(self, base_url, model, api_key=None, sampler=None, limits=None, cancel=None,
-                 log=None, progress=None, seed=1234, alive=None, request_timeout=None):
+                 log=None, progress=None, seed=1234, alive=None, request_timeout=None,
+                 vram_baseline=None):
         self.base_url = base_url
         self.model = model
         self.api_key = api_key
@@ -33,6 +34,7 @@ class RunCtx:
         self.chars_per_token = 4.0
         self.cpt_source = 'estimated'
         self.swap_baseline = None
+        self.vram_baseline = vram_baseline
         self.counts = {'passed': 0, 'failed': 0, 'skipped': 0}
 
     # -- guards
@@ -42,7 +44,8 @@ class RunCtx:
         if self.alive is not None and not self.alive():
             raise SafetyAbort('process_crash', 'the engine process is gone')
         if self.sampler:
-            v = telemetry.check_limits(self.sampler.latest(), self.limits, self.swap_baseline)
+            v = telemetry.check_limits(self.sampler.latest(), self.limits, self.swap_baseline,
+                                       self.vram_baseline)
             if v:
                 raise SafetyAbort(*v)
 
