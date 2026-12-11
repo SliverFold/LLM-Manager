@@ -27,7 +27,11 @@ def test_single_file_with_unlisted_extension_is_saved(tmp_path, monkeypatch, cap
             f.write(b'pack')
         return type('R', (), dict(returncode=0))()
 
-    monkeypatch.setattr(mod.subprocess, 'run', fake_run)
+    if hasattr(mod, '_download'):  # with byte progress: hf runs via _download()
+        monkeypatch.setattr(mod, '_download', lambda args, stage, expected: fake_run(args).returncode)
+        monkeypatch.setattr(mod, '_remote_size', lambda repo, src: None)
+    else:
+        monkeypatch.setattr(mod.subprocess, 'run', fake_run)
     models = tmp_path / 'models'
     files = [['jesdga/Qwen4-35B-A3B-Basalt', 'Qwen4-35B-A3B-NVFP4.basalt', 'Qwen4-35B-A3B-NVFP4.basalt']]
     monkeypatch.setattr(sys, 'argv', ['x', str(models), json.dumps(files)])
