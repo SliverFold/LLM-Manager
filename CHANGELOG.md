@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.458] - 2026-12-11
+
+- **Added: Strata card flag "Experts from file (no RAM arena)"** — a Flags/Options arm that puts `--set mmap-experts=1` into `STRATA_SET` (verified through `strata launch --plan`: it lands in the run config's `extra` and becomes engine `--mmap-experts`). Chosen as the deliberate fallback after today's 0.1.73-HIP debugging: when the 46.8 GiB RAM expert arena FITS, the serve path stalls at slot-lending and the watchdog restarts forever; the only run that ever loaded was the accidental one where RAM was 1 GiB short and the engine fell back to the file tier (19 GiB page-locked complement, 91–95 % expert-cache hits, 0 decode file reads). The flag makes that fallback a per-card choice instead of luck. Enabled on the Qwen3.8-Flash-Next IQ3_S card; takes effect on its next Start (the live container was left alone).
+
 # [0.5.457] - 2026-12-10
 
 - **Unload all now force-purges stragglers (no reboot needed)** — graceful stop scripts don't reclaim everything: llama.cpp/vLLM children can outlive their wrapper, and engine containers keep tens of GB of shared-memory weight caches until the container itself stops. After the normal stop, `/api/stop_all` sweeps strictly per service card — each service's own `process_pattern` (same regex the status card uses) and its own `container_name`, same-UID kills only, never our own process tree or Hermes. Untracked containers (searxng) and unrelated processes are never touched. The toast reports processes/containers killed and GB of RAM freed; hovering the button explains that some backends cache weights until force-unloaded (first reload is slower after).
