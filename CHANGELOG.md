@@ -2,6 +2,16 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.470] - 2026-12-11
+
+- **Fixed: dropdown pickers in the Benchmark Center, Basalt tuning and the Strata
+  card options never collapsed** — picking an option or clicking away re-opened
+  them instantly. They were wrapped in `<label>` elements, and a `<button>` is a
+  labelable control: every click inside a label is re-forwarded to its control,
+  so closing was immediately followed by a phantom trigger click. The wrappers are
+  now plain divs, and CustomSelect itself stop-propagates trigger/option/scrim
+  clicks so a future label wrap can't reintroduce the loop.
+
 # [0.5.469] - 2026-12-11
 
 - **Fixed: Benchmark Center and Basalt tuning dropdowns are now the themed

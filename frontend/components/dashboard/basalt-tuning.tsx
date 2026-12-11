@@ -124,7 +124,7 @@ export function BasaltTuning({ model, onJob }: { model: string; onJob: (job: str
       </div>
       <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 sm:grid-cols-3">
         {schema.map((o) => (
-          <label key={o.key} className="flex flex-col gap-0.5 text-[11px]" title={o.help}>
+          <div key={o.key} className="flex flex-col gap-0.5 text-[11px]" title={o.help}>
             <span className="text-muted-foreground">{o.key}</span>
             {o.type === 'select' ? (
               <CustomSelect
@@ -141,7 +141,7 @@ export function BasaltTuning({ model, onJob }: { model: string; onJob: (job: str
                 onChange={(e) => setForm((f) => ({ ...f, [o.key]: e.target.value }))}
               />
             )}
-          </label>
+          </div>
         ))}
       </div>
       <p className="text-[11px] text-muted-foreground">Used at the next Start and benchmark. Empty = Basalt&apos;s default.</p>

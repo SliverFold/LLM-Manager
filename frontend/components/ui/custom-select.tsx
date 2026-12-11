@@ -67,7 +67,13 @@ export function CustomSelect({
         title={title}
         aria-haspopup="listbox"
         aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
+        onClick={(e) => {
+          // A <button> is a labelable element: if the picker is wrapped in a
+          // <label>, every click inside would be re-forwarded to the trigger
+          // (options/scrim clicks re-opening the list). Cut that off at the source.
+          e.stopPropagation();
+          setOpen((o) => !o);
+        }}
         className={`flex items-center justify-between gap-1.5 rounded-md px-2 text-foreground disabled:opacity-50 ${
           triggerClassName ??
           "h-7 w-full min-w-0 border border-border/60 bg-muted/40 text-xs hover:bg-muted/60"
@@ -80,7 +86,7 @@ export function CustomSelect({
       </button>
       {open && (
         <>
-          <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
+          <div className="fixed inset-0 z-10" onClick={(e) => { e.stopPropagation(); setOpen(false); }} />
           <div
             role="listbox"
             className={`custom-scrollbar absolute top-full z-20 mt-1 max-h-56 overflow-y-auto rounded-md border border-border bg-popover py-1 shadow-xl ring-1 ring-black/5 ${align === "right" ? "right-0" : "left-0"} min-w-full ${menuClassName}`}
@@ -93,7 +99,8 @@ export function CustomSelect({
                 title={i.title}
                 role="option"
                 aria-selected={i.value === value}
-                onClick={() => {
+                onClick={(e) => {
+                  e.stopPropagation();
                   onChange(i.value);
                   setOpen(false);
                 }}

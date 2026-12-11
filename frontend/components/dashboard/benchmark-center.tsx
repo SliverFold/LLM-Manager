@@ -365,11 +365,11 @@ function StartPanel({ target, meta, disabled, onStarted }: any) {
   return (
     <div className="rounded-md border border-border p-2 space-y-2">
       <div className="flex flex-wrap items-end gap-2">
-        <label className="flex flex-col gap-0.5"><span className="text-muted-foreground">{t('bcc.preset')}</span>
+        <div className="flex flex-col gap-0.5"><span className="text-muted-foreground">{t('bcc.preset')}</span>
           <CustomSelect triggerClassName="h-7 border border-input bg-background px-1.5 text-xs"
             value={preset} onChange={setPreset}
             items={[{ value: 'quick', label: t('bcc.preset.quick') }, { value: 'standard', label: t('bcc.preset.standard') },
-                    { value: 'deep', label: t('bcc.preset.deep') }, { value: 'custom', label: t('bcc.preset.custom') }]} /></label>
+                    { value: 'deep', label: t('bcc.preset.deep') }, { value: 'custom', label: t('bcc.preset.custom') }]} /></div>
         <Button size="sm" className="h-7 gap-1" disabled={disabled || starting || !target || !target.running} onClick={start}>
           <Play className="h-3 w-3" /> {t('bcc.start')}
         </Button>
@@ -707,10 +707,10 @@ function AutoTune({ target, meta, run, active, onApply, onStarted }: any) {
                 ['concurrency_levels', t('bcc.f.conc')], ['stability_seconds', t('bcc.f.stab')]].map(([k, n]) => (
                 <label key={k} className="flex flex-col gap-0.5"><span className="text-muted-foreground">{n}</span>
                   <input className="h-7 w-28 rounded-md border border-border bg-background px-1.5" value={opt[k]} onChange={(e) => setOpt({ ...opt, [k]: e.target.value })} /></label>))}
-              <label className="flex flex-col gap-0.5"><span className="text-muted-foreground">{t('bcc.profile')}</span>
+              <div className="flex flex-col gap-0.5"><span className="text-muted-foreground">{t('bcc.profile')}</span>
                 <CustomSelect triggerClassName="h-7 border border-input bg-background px-1.5 text-xs"
                   value={opt.profile} onChange={(v) => setOpt({ ...opt, profile: v })}
-                  items={Object.entries(meta?.profiles || {}).map(([k, v]: any) => ({ value: k, label: v.label }))} /></label>
+                  items={Object.entries(meta?.profiles || {}).map(([k, v]: any) => ({ value: k, label: v.label }))} /></div>
               <div className="flex flex-wrap gap-1">{Object.entries(meta?.phases || {}).map(([k, v]: any) => (
                 <label key={k} className="flex items-center gap-0.5" title={v}><input type="checkbox" checked={opt.phases.includes(k)} disabled={['A', 'B', 'C'].includes(k)}
                   onChange={(e) => setOpt({ ...opt, phases: e.target.checked ? [...opt.phases, k] : opt.phases.filter((x: string) => x !== k) })} />{k}</label>))}</div>
@@ -757,10 +757,10 @@ function Recommendations({ run, meta, onApply }: any) {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-end gap-2">
-        <label className="flex flex-col gap-0.5"><span className="text-muted-foreground">{t('bcc.profile')}</span>
+        <div className="flex flex-col gap-0.5"><span className="text-muted-foreground">{t('bcc.profile')}</span>
           <CustomSelect triggerClassName="h-7 border border-input bg-background px-1.5 text-xs"
             value={profile} onChange={setProfile}
-            items={Object.entries(meta?.profiles || {}).map(([k, v]: any) => ({ value: k, label: v.label }))} /></label>
+            items={Object.entries(meta?.profiles || {}).map(([k, v]: any) => ({ value: k, label: v.label }))} /></div>
         <button className="underline text-muted-foreground" onClick={() => setAdv((v) => !v)}>{adv ? t('bcc.basic') : t('bcc.advanced')}</button>
         <Button size="sm" variant="outline" className="h-7" onClick={() => compute(true)}><Save className="h-3 w-3" /> {t('bcc.r.recompute')}</Button>
       </div>

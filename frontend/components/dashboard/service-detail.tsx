@@ -2004,7 +2004,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                       { key: 'parallel', label: t('sd.strataStreams'), note: t('sd.strataStreamsNote'), dflt: 'auto', options: ['auto', '1', '2', '3', '4', '6', '8'] },
                       { key: 'vision', label: t('sd.strataVision'), note: t('sd.strataVisionNote'), dflt: 'on', options: ['on', 'off', 'gpu', 'cpu'] },
                     ] as const).map((f) => (
-                      <label key={f.key} className="flex flex-col gap-1" title={f.note}>
+                      <div key={f.key} className="flex flex-col gap-1" title={f.note}>
                         <span className="text-[10px] text-muted-foreground">{f.label}</span>
                         <CustomSelect
                           value={strataValue(f.key) || f.dflt}
@@ -2013,7 +2013,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                           triggerClassName="h-6 w-full min-w-0 border border-input bg-transparent text-[11px] px-1.5"
                           items={f.options.map((o) => ({ value: o, label: o === 'auto' ? t('sd.strataAuto') : o }))}
                         />
-                      </label>
+                      </div>
                     ))}
                   </div>
                 </div>
