@@ -29,7 +29,7 @@ def main():
     os.makedirs(stage_root, exist_ok=True)
     failed = []
     FILE_EXTS = ('.safetensors', '.bin', '.pt', '.ckpt', '.gguf', '.json',
-             '.yaml', '.yml', '.onnx', '.model', '.txt', '.py', '.wav')
+             '.yaml', '.yml', '.onnx', '.model', '.txt', '.py', '.wav', '.basalt')
     for i, (repo, src, dest) in enumerate(files, 1):
         target = os.path.join(models_dir, dest)
         is_dir = (not src) or (not src.lower().endswith(FILE_EXTS))
@@ -52,6 +52,10 @@ def main():
             continue
         os.makedirs(os.path.dirname(target) or '.', exist_ok=True)
         total = 0
+        # An extension missing from FILE_EXTS still downloads as one file:
+        # handle it as a file instead of failing and wiping it with the stage.
+        if is_dir and src and os.path.isfile(os.path.join(stage, src)):
+            is_dir = False
         if is_dir:
             sub = os.path.join(stage, src) if src else stage
             if not os.path.isdir(sub):

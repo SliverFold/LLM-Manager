@@ -147,3 +147,39 @@ def test_llama_cpp_scripts(tmp_path, monkeypatch):
     import re
     cmd = r'C:\llama\llama-server.exe -m ' + str(model) + ' --port 8099'
     assert re.search(svc['process_pattern'], cmd)
+
+
+def test_basalt_scripts(tmp_path, monkeypatch):
+    import json
+    import re
+    from loaders import base, basalt, get_loader
+    d = tmp_path / "basalt (it's)"
+    (d / 'bin').mkdir(parents=True)
+    (d / 'bin' / 'basalt.exe').write_bytes(b'')
+    (d / '.venv' / 'Scripts').mkdir(parents=True)
+    (d / '.venv' / 'Scripts' / 'python.exe').write_bytes(b'')
+    (d / 'models').mkdir()
+    pack = d / 'models' / 'Tiny-NVFP4.basalt'
+    pack.write_bytes(b'x' * 1024)
+    (d / 'basalt_models.json').write_text(json.dumps({'Tiny-NVFP4.basalt': {'kv': 'q4_0'}}))
+    monkeypatch.setattr(basalt, 'basalt_dir', lambda: str(d))
+    monkeypatch.setattr(base, '_scripts_dir', lambda cfg=None: str(tmp_path / 'scripts'))
+    loader = get_loader('basalt')
+    assert loader.detect()['installed']
+    assert [m['name'] for m in loader.list_models()] == ['Tiny-NVFP4.basalt']
+    svc = loader.build_service('btest', 'Tiny-NVFP4.basalt',
+                               {'port': 8097, 'gpus': [1], 'max_model_len': 32768})['service']
+    assert 'model_path' not in svc  # would send start_service down the vLLM path
+    cfg = d / 'basalt_config_btest.json'
+    conf = json.loads(cfg.read_text())
+    assert conf['server']['port'] == 8097
+    saved = {'kv': 'q4_0'} if basalt.basalt_tools else {}
+    assert conf['models'] == [{'model': str(pack), **saved, 'max-context': 32768}]
+    start = open(svc['start_script']).read()
+    assert "$env:CUDA_VISIBLE_DEVICES = '1'" in start and 'serve --config' in start
+    assert _ps_syntax_errors(svc['start_script']) == 0
+    assert _ps_syntax_errors(svc['stop_script']) == 0
+    cmd = f'{d}\\bin\\basalt.exe serve --config {cfg} --python {d}\\.venv\\Scripts\\python.exe'
+    assert re.search(svc['process_pattern'], cmd)
+    # another service's config does not match
+    assert not re.search(svc['process_pattern'], cmd.replace('btest', 'other'))
