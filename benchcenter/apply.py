@@ -187,12 +187,17 @@ def run_apply(adapter, target, params, mode, control, source=None, job=None):
                 if not ok:
                     raise RuntimeError(f'validation failed: {msg}')
                 result_msg = f'applied and validated ({msg})'
-        job.update(status='done', message=result_msg)
+        # History first, then 'done': a client that sees the job finish must
+        # already find its entry in /apply-history (and its Restore button).
         _record({'id': backup_id, 'ts': time.time(), 'target_id': target['id'], 'action': 'apply', 'mode': mode,
                  'before': backup, 'after': adapter.current(target), 'source': source, 'result': 'ok'})
         job['history_id'] = backup_id
+        job.update(status='done', message=result_msg)
     except Exception as e:
-        job.update(status='rolled_back' if backup is not None else 'failed', message=str(e))
+        # The final status is set last, once the rollback and its history entry
+        # are done, so a client never sees 'rolled_back' mid-rollback.
+        final = 'rolled_back' if backup is not None else 'failed'
+        job['message'] = str(e)
         if backup is not None:
             try:
                 restore_params = {k: backup.get(k) for k in params}
@@ -206,11 +211,12 @@ def run_apply(adapter, target, params, mode, control, source=None, job=None):
                         step('restart previous configuration', ok and ok2, msg2)
             except Exception as e2:
                 step('roll back configuration', False, str(e2))
-                job['status'] = 'failed'
+                final = 'failed'
                 job['message'] += f'; rollback failed: {e2}'
             _record({'id': uuid.uuid4().hex[:10], 'ts': time.time(), 'target_id': target['id'], 'action': 'apply',
                      'mode': mode, 'before': backup, 'after': adapter.current(target), 'source': source,
                      'result': 'rolled back', 'message': str(e)})
+        job['status'] = final
     finally:
         unlock(target['id'], owner)
         job['finished'] = time.time()
