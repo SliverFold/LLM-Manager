@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.451] - 2026-12-10
+
+- **Fixed: chat launcher rows (left sidebar) took 10-25 s to open a tab.** Every click re-synced the chat profile's Hermes settings by cold-starting the `hermes` CLI once per setting (5× `config set`) plus a key verify plus the webapp ticket — seven ~1.35 s Python starts per click (measured with cProfile). The sync now parses the profile's `config.yaml` in-process and shells out ONLY for values that actually differ; `model.api_key` (which `config set` keeps in Hermes's secret scope, not the file) is tracked with a small hash marker in the profile dir, so the stale-secret guard (`_verify_hermes_key_ref`) still runs — but only right after an actual key write. Steady state: one subprocess (the ~1.9 s one-use webapp ticket) instead of seven; first click after a key change pays one extra pair. Applies to all four profile paths (loader services, Strata, LiteLLM-gateway, cloud endpoints).
+
 # [0.5.450] - 2026-12-10
 
 - **Changed: top bar again — Language back out, Dashboard|Chat toggle gone.** The language button sits directly in the header (Settings keeps the two style pickers; its Appearance row no longer mentions language). The segmented Dashboard|Chat toggle next to the "Model Services" title is removed: chats launch as tabs — sidebar MODEL CHATS rows open the Hermes Webapp (in-app tab in the AppImage, browser tab otherwise) — so the inline chat pane had no reason to share the header. The `page.setAppearance`/`page.setAppearanceHint` strings were reworded across all 10 locales.

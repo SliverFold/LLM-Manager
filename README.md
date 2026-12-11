@@ -694,6 +694,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.451 (2026-12-10): **Chat rows open in ~2 s, not 10-25 s** — the per-click Hermes profile re-sync no longer cold-starts the CLI seven times; it diffs `config.yaml` in-process and only shells out for real changes. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.450 (2026-12-10): **Language back in the bar, Chat toggle gone** — the language button is one click away again, and the inline Dashboard|Chat toggle is removed; chats launch as tabs from the sidebar. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.449 (2026-12-10): **Header declutter — one Settings button** — the sidebar's Restart Manager button is now a top-bar **Settings** dialog holding Restart backend, Manager Update, Manager Log, Backup & Restore, Appearance (Manager/Hermes style + language) and the Unload-on-quit toggle; the AppImage window's "Manager service" pill is gone. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.408–0.5.437 (2026-12-10): **AppImage polish + Hindi** — chat tabs now title themselves with the engine (Strata, ComfyUI, Ollama…) and reuse the existing Web UI when one is already running; upgrading an AppImage actually takes effect on next start (stale-frontend static manifest fixed); the window runs on persistent WebEngine profiles (disk cache + GPU raster — chat tabs load in ~0.6s vs ~1.5s); and a new language: **Hindi (हिन्दी)**, a full 938-key translation (10th locale). Details in [CHANGELOG.md](CHANGELOG.md).

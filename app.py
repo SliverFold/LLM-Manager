@@ -7,6 +7,7 @@ A web management system for managing and monitoring LLM model services
 from flask import Flask, render_template, jsonify, request, send_file
 from flask_cors import CORS
 import subprocess
+import hashlib
 import os
 import sys
 import atexit
@@ -5327,7 +5328,8 @@ def _point_hermes_profile_at_gateway(service_key, service):
     profile = f'gw_{service_key}'[:60]
     pdir = Path.home() / '.hermes' / 'profiles' / profile
     env = _hermes_env()
-    if not (pdir / 'config.yaml').exists():
+    created = not (pdir / 'config.yaml').exists()
+    if created:
         r = subprocess.run(['hermes', 'profile', 'create', profile, '--no-alias'],
                            capture_output=True, text=True, timeout=60, env=env)
         if r.returncode != 0:
@@ -5345,10 +5347,7 @@ def _point_hermes_profile_at_gateway(service_key, service):
         ('model.api_key', key),
         ('model.context_length', '0'),
     ]
-    for k, v in settings:
-        subprocess.run(['hermes', '-p', profile, 'config', 'set', k, v],
-                       capture_output=True, text=True, timeout=30, env=env)
-    _verify_hermes_key_ref(profile, pdir, key, env)
+    _apply_profile_settings(profile, pdir, settings, env, force=created)
     return profile
 
 
@@ -5517,7 +5516,8 @@ def _ensure_cloud_hermes_profile(eid, ep, model_id):
         profile = f'cloud-{slug}-{eid[:6]}' if f'cloud-{slug}' in taken else f'cloud-{slug}'
     pdir = Path.home() / '.hermes' / 'profiles' / profile
     env = _hermes_env()
-    if not (pdir / 'config.yaml').exists():
+    created = not (pdir / 'config.yaml').exists()
+    if created:
         r = subprocess.run(['hermes', 'profile', 'create', profile, '--no-alias'],
                            capture_output=True, text=True, timeout=60, env=env)
         if r.returncode != 0:
@@ -5534,13 +5534,7 @@ def _ensure_cloud_hermes_profile(eid, ep, model_id):
         ('model.api_key', ak),
         ('model.context_length', '0'),
     ]
-    for key, val in settings:
-        if not val:
-            continue
-        subprocess.run(['hermes', '-p', profile, 'config', 'set', key, val],
-                       capture_output=True, text=True, timeout=30, env=env)
-    if ak:
-        _verify_hermes_key_ref(profile, pdir, ak, env)
+    _apply_profile_settings(profile, pdir, settings, env, force=created)
     if eps.get(eid) is not None and (eps[eid].get('hermes_profile') or '') != profile:
         eps[eid]['hermes_profile'] = profile
         _cloud_save(eps)
@@ -7431,7 +7425,8 @@ def _ensure_hermes_profile(service_key, service):
         return profile  # the default profile (the user's main profile) — already configured
     pdir = Path.home() / '.hermes' / 'profiles' / profile
     env = _hermes_env()
-    if not (pdir / 'config.yaml').exists():
+    created = not (pdir / 'config.yaml').exists()
+    if created:
         r = subprocess.run(['hermes', 'profile', 'create', profile, '--no-alias'],
                            capture_output=True, text=True, timeout=60, env=env)
         if r.returncode != 0:
@@ -7463,13 +7458,7 @@ def _ensure_hermes_profile(service_key, service):
         ('model.api_key', api_key),
         ('model.context_length', ctx_val),
     ]
-    for key, val in settings:
-        if not val:
-            continue
-        subprocess.run(['hermes', '-p', profile, 'config', 'set', key, val],
-                       capture_output=True, text=True, timeout=30, env=env)
-    if api_key:
-        _verify_hermes_key_ref(profile, pdir, api_key, env)
+    _apply_profile_settings(profile, pdir, settings, env, force=created)
     return profile
 
 
@@ -7505,7 +7494,8 @@ def _ensure_strata_hermes_profile(service_key, service):
         return profile
     pdir = Path.home() / '.hermes' / 'profiles' / profile
     env = _hermes_env()
-    if not (pdir / 'config.yaml').exists():
+    created = not (pdir / 'config.yaml').exists()
+    if created:
         r = subprocess.run(['hermes', 'profile', 'create', profile, '--no-alias'],
                            capture_output=True, text=True, timeout=60, env=env)
         if r.returncode != 0:
@@ -7544,13 +7534,7 @@ def _ensure_strata_hermes_profile(service_key, service):
         ('model.api_key', api_key),
         ('model.context_length', '0'),
     ]
-    for key, val in settings:
-        if not val:
-            continue
-        subprocess.run(['hermes', '-p', profile, 'config', 'set', key, val],
-                       capture_output=True, text=True, timeout=30, env=env)
-    if api_key:
-        _verify_hermes_key_ref(profile, pdir, api_key, env)
+    _apply_profile_settings(profile, pdir, settings, env, force=created)
     return profile
 
 
@@ -7572,6 +7556,60 @@ def _verify_hermes_key_ref(profile, pdir, api_key, env):
         return
     subprocess.run(['hermes', '-p', profile, 'config', 'set', 'model.api_key', api_key],
                    capture_output=True, text=True, timeout=30, env=env)
+
+
+def _apply_profile_settings(profile, pdir, settings, env, force=False):
+    """Idempotent 'hermes config set' with a ZERO-CLI steady state.
+
+    Every chat-row click used to fire one cold 'hermes config set' per setting
+    (5) plus a key verify (1) plus the webapp ticket (1) — seven Python cold
+    starts of ~1.35 s each: opening a chat took 10-25 s (measured 2026-12-10).
+    Now the profile's config.yaml is parsed in-process (µs) and we shell out
+    ONLY for values that actually differ.
+
+    api_key is special: 'hermes config set model.api_key <literal>' does NOT
+    write config.yaml (the file keeps its ${HERMES_MODEL_API_KEY} ref) — the
+    literal lands in Hermes's secret scope and 'config get --raw' resolves
+    THAT. So file comparison can never prove the key is current; instead we
+    keep a tiny state file (pdir/'.llm-manager-key') with the hash of the key
+    we last SET via CLI. 'force=True' (profile just created, or the hash
+    differs) writes the literal and then runs _verify_hermes_key_ref — the
+    Dec-4 stale-cached-secret guard still runs exactly when it matters.
+    """
+    import yaml
+    wanted = {k: str(v) for k, v in settings if v}
+    api_val = wanted.pop('model.api_key', None)
+    try:
+        cfg = yaml.safe_load((pdir / 'config.yaml').read_text(encoding='utf-8')) or {}
+    except Exception:
+        cfg = {}
+    changed = []
+    for key, val in wanted.items():
+        node = cfg
+        for part in key.split('.'):
+            node = node.get(part) if isinstance(node, dict) else None
+        cur = node if isinstance(node, (str, int, float, bool)) else None
+        if cur is None or str(cur) != val:
+            changed.append((key, val))
+    for key, val in changed:
+        subprocess.run(['hermes', '-p', profile, 'config', 'set', key, val],
+                       capture_output=True, text=True, timeout=30, env=env)
+    if api_val is None:
+        return
+    key_hash = hashlib.sha256(api_val.encode('utf-8')).hexdigest()
+    marker = pdir / '.llm-manager-key'
+    try:
+        current = (marker.read_text(encoding='utf-8').strip() == key_hash) and not force
+    except Exception:
+        current = False
+    if not current:
+        subprocess.run(['hermes', '-p', profile, 'config', 'set', 'model.api_key', api_val],
+                       capture_output=True, text=True, timeout=30, env=env)
+        _verify_hermes_key_ref(profile, pdir, api_val, env)
+        try:
+            marker.write_text(key_hash + '\n', encoding='utf-8')
+        except Exception:
+            pass
 
 
 def _svc_cache_avg(service_key):
