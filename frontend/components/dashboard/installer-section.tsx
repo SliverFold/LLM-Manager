@@ -62,6 +62,7 @@ export const VENDOR_CHIP: Record<string, { label: string; on: string; off: strin
 // (ROCm 6.4, CUDA 12.8, Vulkan…). active comes from install artifacts —
 // torch wheel tag, CMake flags, bundled runtime dirs, binary names.
 export function VendorChips({ gpus, active }: VendorState) {
+  const { t } = useLang();
   if (!gpus || !Object.keys(gpus).length) return null;
   const order = ['nvidia', 'amd', 'intel', 'cpu'] as const;
   return (
@@ -76,6 +77,7 @@ export function VendorChips({ gpus, active }: VendorState) {
           return (
             <span
               key={k}
+              title={`${v.label}: ${lvl === 'yes' ? t('vendorChipYes') : lvl === 'partial' ? t('vendorChipPartial') : t('vendorChipNone')}`}
               className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${isActive ? v.on : v.off} ${dim ? 'opacity-40' : ''}`}
             >
               {v.label} {lvl === 'yes' ? '✓' : lvl === 'partial' ? '◐' : '✗'}

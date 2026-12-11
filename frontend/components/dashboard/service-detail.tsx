@@ -1207,6 +1207,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   const v = VENDOR_CHIP[k];
                   return (
                     <span key={k}
+                      title={`${v.label}: ${lvl === 'yes' ? t('vendorChipYes') : lvl === 'partial' ? t('vendorChipPartial') : t('vendorChipNone')}`}
                       className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${isActive ? v.on : v.off}`}>
                       {v.label} {lvl === 'yes' ? '✓' : lvl === 'partial' ? '◐' : '✗'}
                     </span>

@@ -10,9 +10,11 @@ from .base import Loader, _run, expand, pid_file, write_scripts, which
 class OllamaLoader(Loader):
     key = 'ollama'
     # Flags/Options arms: Ollama tunes the whole server through env vars
-    # (names verified against the 0.23 binary's strings). Per-model load
-    # options (num_gpu, num_ctx...) ride the API, not the start script, so
-    # they are out of scope here.
+    # (names re-verified against the installed 0.40.22 binary's strings —
+    # OLLAMA_MULTIUSER_CACHE is gone from it, so the old multiuser-kv arm
+    # was removed rather than left decorative). Per-model load options
+    # (num_gpu, num_ctx...) ride the API, not the start script, so they
+    # are out of scope here.
     perf_presets = [
         {'id': 'flash-attn', 'label': 'Flash attention on', 'risk': 'safe',
          'note': 'Force flash attention on for every model - newer Ollama builds already default it; pick this to be sure and A/B it on the benchmark.',
@@ -38,9 +40,9 @@ class OllamaLoader(Loader):
         {'id': 'ctx-32k', 'label': 'Default context 32k', 'risk': 'safe',
          'note': 'Raise the server-wide default context window (Ollama caps models without one at 4096 tokens).',
          'env': {'OLLAMA_CONTEXT_LENGTH': '32768'}},
-        {'id': 'multiuser-kv', 'label': 'Multi-user KV cache', 'cpu_mode': 'hybrid', 'risk': 'experimental',
-         'note': 'Experimental: per-user KV blocks over one shared model, so concurrent users reuse the common prefix state.',
-         'env': {'OLLAMA_MULTIUSER_CACHE': '1'}},
+        {'id': 'igpu-on', 'label': 'iGPU support (exp)', 'vendors': ['amd', 'intel'], 'risk': 'experimental',
+         'note': "Enable Ollama's integrated-GPU path (Intel Arc iGPU / AMD APU graphics) so the built-in graphics gets used, not just the discrete card. No effect on desktop dGPUs; experimental.",
+         'env': {'OLLAMA_IGPU_ENABLE': '1'}},
     ]
 
     name = 'Ollama'

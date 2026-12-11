@@ -2,6 +2,28 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.463] - 2026-12-11
+
+- **Fixed/Added: every Flags/Options arm re-verified against the installed
+  engines; dead arm removed, five new arms added, vendor chips got hover
+  text.** Audit method: vLLM arms checked against the actual venv's
+  arg_utils/envs tables, llama.cpp arms against the local build's --help and
+  ggml-cuda source, Ollama arms against the 0.40.22 binary's strings, LM
+  Studio keys against the llmster binary and real per-model config files,
+  Strata SET keys against the container's entrypoint/setup source.
+  Ollama's multiuser-kv arm was dead (OLLAMA_MULTIUSER_CACHE no longer
+  exists in the binary) and is gone. New verified arms: Ollama "iGPU
+  support" (OLLAMA_IGPU_ENABLE, AMD/Intel), llama.cpp "Kernel PDL off"
+  (GGML_CUDA_PDL, NVIDIA), vLLM "Arc W4A16 matmul"
+  (VLLM_XPU_INC_WNA16_BACKEND, Intel) and "KV cache NVFP4" (NVIDIA),
+  LM Studio "Unified KV cache on" (llm.load.useUnifiedKvCache). Strata's
+  Intel vendor chip went partial -> yes (the engine takes --backend intel
+  and ships a SYCL image family). Every vendor chip — installer cards and
+  the per-service Flags/Options strip — now explains ✓/◐/✗ on hover in all
+  ten languages. Baking and vendor gating proven by building real start
+  scripts: on this AMD host the NVIDIA/Intel-only arms are correctly
+  skipped and the selected envs/args land exactly.
+
 # [0.5.462] - 2026-12-11
 
 - **Fixed: Throughput card "Avg prefill" oscillated (1800 -> 1000 -> 800 ->
