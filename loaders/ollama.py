@@ -15,6 +15,14 @@ class OllamaLoader(Loader):
     # was removed rather than left decorative). Per-model load options
     # (num_gpu, num_ctx...) ride the API, not the start script, so they
     # are out of scope here.
+    # Baseline: flash attention on every GPU vendor (current builds default it
+    # on; the arm pins it explicitly and makes the A/B visible on the card).
+    perf_defaults = {
+        'amd':    ['flash-attn'],
+        'nvidia': ['flash-attn'],
+        'intel':  ['flash-attn'],
+        'cpu':    [],
+    }
     perf_presets = [
         {'id': 'flash-attn', 'label': 'Flash attention on', 'risk': 'safe',
          'note': 'Force flash attention on for every model - newer Ollama builds already default it; pick this to be sure and A/B it on the benchmark.',

@@ -649,21 +649,42 @@ class Loader:
     def perf_selection(self, params):
         """Normalized, ordered list of selected perf arm ids. Accepts the
         legacy single-string form ('fa-on') and the multi-select list
-        (['fa-on', 'mmq-kernels']) — list order IS load order. 'default' /
-        empty means no extra arms."""
+        (['fa-on', 'mmq-kernels']) — list order IS load order.
+
+        Tri-state:
+          None (key absent or empty list) -> vendor baseline: the loader's
+            perf_defaults for the service's vendor are applied at bake time.
+          ['default']                     -> explicit engine-only: no arms,
+            baseline suppressed (the pure-engine benchmark arm).
+          [ids...]                        -> exactly those arms.
+        """
         raw = (params or {}).get('perf_preset')
-        if raw is None:
-            return []
+        if raw is None or raw == []:
+            return None
         if isinstance(raw, str):
             raw = [raw]
         return [str(x) for x in raw if str(x) and str(x) != 'default']
 
+    # Per-vendor curated baseline applied when the card has no explicit
+    # selection. Loaders override; keep it to safe, note-backed picks —
+    # everything opinionated stays opt-in.
+    perf_defaults: dict = {}
+
+    def perf_default_ids(self, vendor):
+        """Baseline ids for a vendor (already vendor-applicable by build)."""
+        return [str(x) for x in (self.perf_defaults.get(vendor) or [])]
+
     def perf_entries(self, params, vendor):
         """Resolve the selection in load order -> (entries, ids). Arms whose
-        'vendors' excludes the service's card vendor are skipped."""
+        'vendors' excludes the service's card vendor are skipped. No explicit
+        selection (None) resolves to the vendor baseline, so what the card
+        shows as pre-selected is exactly what the start script bakes."""
         by_id = {p.get('id'): p for p in self.perf_presets}
         entries, ids = [], []
-        for pid in self.perf_selection(params):
+        sel = self.perf_selection(params)
+        if sel is None:
+            sel = self.perf_default_ids(vendor)
+        for pid in sel:
             p = by_id.get(pid)
             if not p or (p.get('vendors') and vendor not in p['vendors']):
                 continue

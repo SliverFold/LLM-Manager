@@ -1551,7 +1551,13 @@ def service_perf_presets(service_key):
     ]
     raw = (SERVICES[service_key].get('default_params') or {}).get('perf_preset')
     if isinstance(raw, str):
-        raw = [] if raw == 'default' else [raw]  # legacy single-select form
+        raw = [raw]  # legacy single-select form ('default' kept as explicit state)
+    # Vendor baseline for THIS loader/vendor pair: what the card shows
+    # pre-selected when the user hasn't picked anything (and what the start
+    # script bakes then — perf_entries resolves the same way).
+    pdef = getattr(loader, 'perf_defaults', {}) or {}
+    _vis_ids = [p['id'] for p in visible]
+    defaults = [i for i in (pdef.get(vendor) or []) if i in _vis_ids]
     # Vendor support matrix for THIS loader — the same MAIN_GPU_SUPPORT table
     # the backend installer cards' VendorChips light up from, so the service
     # card can show the full row (all vendors, compatibility marks) with this
@@ -1568,7 +1574,8 @@ def service_perf_presets(service_key):
     return jsonify({'success': True, 'vendor': vendor, 'vendors': vendors,
                     'vendor_support': vsupport,
                     'presets': visible,
-                    'current': [str(x) for x in (raw or []) if str(x) and str(x) != 'default']})
+                    'defaults': defaults,
+                    'current': [str(x) for x in (raw or []) if str(x)]})
 
 
 @app.route('/api/service/<service_key>/perf-preset', methods=['POST'])
@@ -1593,14 +1600,19 @@ def set_service_perf_preset(service_key):
     else:
         one = str(data.get('preset') or '')
         wanted = [] if one in ('', 'default') else [one]
-    ids = [str(x) for x in wanted if str(x) and str(x) != 'default']
+    ids = [str(x) for x in wanted if str(x)]
+    # 'default' is the explicit engine-only state: no arms, vendor baseline
+    # suppressed. It cannot be mixed with arms (an empty explicit list means
+    # the same baseline as no selection, so clearing stays []).
+    if 'default' in ids and len(ids) > 1:
+        return jsonify({'success': False, 'message': "'default' cannot be combined with other arms"}), 400
     if len(set(ids)) != len(ids):
         return jsonify({'success': False, 'message': 'duplicate presets'}), 400
     vendor = _service_gpu_vendor(service_key)
     # Every arm is selectable on any machine (benchmark everything, everywhere);
     # arms the current card's vendor can't run are skipped at bake time and
     # never appear in the benchmark's resolved-flags stamp.
-    allowed = [p['id'] for p in presets]
+    allowed = [p['id'] for p in presets] + ['default']
     bad = [x for x in ids if x not in allowed]
     if bad:
         return jsonify({'success': False, 'message': f"unknown/inapplicable preset(s): {', '.join(bad)} (allowed: {', '.join(allowed)})"}), 400

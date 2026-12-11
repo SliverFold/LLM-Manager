@@ -191,6 +191,15 @@ class VllmLoader(Loader):
     ]
 
     # Perf-preset dropdown catalog, ordered by expected impact (see base.Loader).
+    # Baseline: the KV watermark stays on every GPU vendor (cheap admission
+    # headroom, no output change) plus Intel's cookbook scheduler recipe.
+    # Attention-backend picks stay opt-in — the right one is per-card.
+    perf_defaults = {
+        'amd':    ['kv-watermark'],
+        'nvidia': ['kv-watermark'],
+        'intel':  ['xpu-batching', 'kv-watermark'],
+        'cpu':    [],
+    }
     perf_presets = [
         {'id': 'default', 'label': 'Engine default',
          'note': 'No extra flags — vLLM auto-picks the attention backend and graph mode.'},

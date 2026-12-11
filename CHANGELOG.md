@@ -2,6 +2,22 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.464] - 2026-12-11
+
+- **Added: Flags/Options now show each vendor's default set pre-selected, ordered
+  first, with a Defaults reset button.** With no selection made, a card shows the
+  curated per-vendor baseline pre-selected (tagged `dflt`) and the start script
+  bakes exactly that — the display and the bake are the same resolution, so what
+  you see is what runs. The first toggle materializes the shown set; toggling
+  back to the baseline collapses to implicit mode, so "everything back to normal"
+  is one click — and the new Defaults button resets from anywhere. A new explicit
+  engine-only row suppresses the baseline entirely (pure-engine benchmark state);
+  'default' can no longer be combined with other arms (API rejects with 400).
+  Verified end-to-end: unset bakes the vendor baseline (llama `--flash-attn on`,
+  Ollama flash-attn env, vLLM `--watermark`), engine-only suppresses it, explicit
+  picks stay exact, vendor-gated arms never leak; live perf-presets API exposes
+  `defaults` and existing per-card selections are preserved.
+
 # [0.5.463] - 2026-12-11
 
 - **Fixed/Added: every Flags/Options arm re-verified against the installed

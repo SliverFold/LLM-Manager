@@ -446,6 +446,15 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   // Ordered multi-select: the array IS the load order — the flags bake into
   // the start script in this sequence, and the numbers on the rows show it.
   const [perfValue, setPerfValue] = useState<string[]>([]);
+  // The vendor baseline arms (GET 'defaults'): shown pre-selected with a
+  // 'dflt' badge while perfValue is unset — and baked by the start script
+  // then too (server-side perf_entries resolves the same way). Explicit
+  // states: ['default'] = engine-only (baseline suppressed), [ids] = exactly
+  // those arms, [] = untouched → vendor baseline.
+  const [perfDefaults, setPerfDefaults] = useState<string[]>([]);
+  const perfEngineOnly = perfValue.includes('default');
+  const perfBaselineOn = perfValue.length === 0;
+  const perfSelected = perfEngineOnly ? [] : (perfBaselineOn ? perfDefaults : perfValue);
   const [perfSaving, setPerfSaving] = useState(false);
   const [perfLoaded, setPerfLoaded] = useState(false);
   // The GPU vendor(s) this service sits on. Derived straight from the card
@@ -468,7 +477,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     let live = true;
     fetch(getApiUrl(`/api/service/${serviceKey}/perf-presets`))
       .then((r) => r.json())
-      .then((d) => { if (live && d?.success) { setPerfPresets(d.presets || []); setPerfVendorsLive(Array.isArray(d.vendors) ? d.vendors : (d.vendor ? [d.vendor] : [])); setPerfVendorSupport(d.vendor_support || {}); setPerfValue(Array.isArray(d.current) ? d.current : (d.current && d.current !== 'default' ? [d.current] : [])); setPerfLoaded(true); } })
+      .then((d) => { if (live && d?.success) { setPerfPresets(d.presets || []); setPerfVendorsLive(Array.isArray(d.vendors) ? d.vendors : (d.vendor ? [d.vendor] : [])); setPerfVendorSupport(d.vendor_support || {}); setPerfValue(Array.isArray(d.current) ? d.current : (d.current ? [d.current] : [])); setPerfDefaults(Array.isArray(d.defaults) ? d.defaults : []); setPerfLoaded(true); } })
       .catch(() => {});
     return () => { live = false; };
   }, [serviceKey, service.loader, resetNonce]);
@@ -487,14 +496,24 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     finally { setPerfSaving(false); }
   }
   function togglePerfArm(id: string) {
-    const i = perfValue.indexOf(id);
-    savePerfArms(i >= 0 ? perfValue.filter((x) => x !== id) : [...perfValue, id]);
+    // Materialize what the card SHOWS (the vendor baseline when untouched),
+    // flip this row, then collapse back to the implicit baseline when the
+    // result equals it again — so 'everything back to default' is one click.
+    const base = perfSelected.slice();
+    const i = base.indexOf(id);
+    const next = i >= 0 ? base.filter((x) => x !== id) : [...base, id];
+    const sameAsBaseline =
+      next.length === perfDefaults.length && perfDefaults.every((x) => next.includes(x));
+    savePerfArms(sameAsBaseline ? [] : next);
+  }
+  function toggleEngineOnly() {
+    savePerfArms(perfEngineOnly ? [] : ['default']);
   }
   function movePerfArm(id: string, dir: -1 | 1) {
-    const i = perfValue.indexOf(id);
+    const next = perfSelected.slice();
+    const i = next.indexOf(id);
     const j = i + dir;
-    if (i < 0 || j < 0 || j >= perfValue.length) return;
-    const next = perfValue.slice();
+    if (i < 0 || j < 0 || j >= next.length) return;
     [next[i], next[j]] = [next[j], next[i]];
     savePerfArms(next);
   }
@@ -1217,8 +1236,12 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             <span className="truncate text-[10px] text-muted-foreground">{t('sd.flagsVendorNote')}</span>
           </span>
         )}
-        {perfValue.length > 0 && (
-          <span className="rounded bg-primary/15 px-1 text-[10px] font-medium text-primary">{perfValue.length}</span>
+        {perfSelected.length > 0 && (
+          <span className="rounded bg-primary/15 px-1 text-[10px] font-medium text-primary">{perfSelected.length}</span>
+        )}
+        {perfSelected.length > 0 && perfBaselineOn && (
+          <span title={t('sd.perfBaselineNote')}
+            className="rounded bg-emerald-500/15 px-1 text-[10px] font-medium text-emerald-500">{t('sd.perfDefaultTag')}</span>
         )}
         {perfValue.length > 0 && !perfOpen && (
           <button type="button" disabled={perfSaving} onClick={(e) => { e.stopPropagation(); savePerfArms([]); }}
@@ -1245,41 +1268,63 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
       </div>
       {perfOpen && (
         <div className="flex max-h-[260px] flex-col gap-1 overflow-y-auto pr-0.5">
-          {perfPresets.filter((p) => p.id !== 'default').map((p) => {
-            const idx = perfValue.indexOf(p.id);
-            const on = idx >= 0;
-            return (
-              <div key={p.id} role="button" tabIndex={0} title={p.note || undefined}
-                onClick={() => !perfSaving && togglePerfArm(p.id)}
-                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') togglePerfArm(p.id); }}
-                className={`flex w-full shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-xs ${on ? 'border-primary/50 bg-primary/10' : 'border-input bg-transparent hover:bg-accent/40'}`}>
-                <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded text-[10px] font-mono ${on ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'}`}>
-                  {on ? idx + 1 : '+'}
-                </span>
-                <span className="flex-1 truncate">{p.label}</span>
-                {p.cpu_mode === 'cpu' && (
-                  <span className="shrink-0 rounded bg-transparent px-1 text-[9px] text-amber-500 ring-1 ring-amber-500/40">{t('sd.flagsCpuTag')}</span>
-                )}
-                {p.cpu_mode === 'hybrid' && (
-                  <span className="shrink-0 rounded bg-transparent px-1 text-[9px] text-sky-500 ring-1 ring-sky-500/40">{t('sd.flagsHybridTag')}</span>
-                )}
-                {on && (
-                  <span className="flex shrink-0 gap-0.5">
-                    <span role="button" tabIndex={0} onClick={(e) => { e.stopPropagation(); movePerfArm(p.id, -1); }}
-                      className="px-0.5 text-muted-foreground hover:text-foreground">▲</span>
-                    <span role="button" tabIndex={0} onClick={(e) => { e.stopPropagation(); movePerfArm(p.id, 1); }}
-                      className="px-0.5 text-muted-foreground hover:text-foreground">▼</span>
+          {(() => {
+            // Vendor baseline rows float to the top, in baseline order; the
+            // rest keep the catalog's impact order.
+            const arms = perfPresets.filter((p) => p.id !== 'default');
+            const ordered: typeof arms = [];
+            for (const id of perfDefaults) { const p = arms.find((a) => a.id === id); if (p) ordered.push(p); }
+            for (const p of arms) if (!perfDefaults.includes(p.id)) ordered.push(p);
+            return ordered.map((p) => {
+              const idx = perfSelected.indexOf(p.id);
+              const on = idx >= 0;
+              return (
+                <div key={p.id} role="button" tabIndex={0} title={p.note || undefined}
+                  onClick={() => !perfSaving && togglePerfArm(p.id)}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') togglePerfArm(p.id); }}
+                  className={`flex w-full shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-xs ${on ? (perfBaselineOn ? 'border-emerald-500/40 bg-emerald-500/10' : 'border-primary/50 bg-primary/10') : 'border-input bg-transparent hover:bg-accent/40'}`}>
+                  <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded text-[10px] font-mono ${on ? (perfBaselineOn ? 'bg-emerald-600 text-white' : 'bg-primary text-primary-foreground') : 'bg-muted text-muted-foreground'}`}>
+                    {on ? idx + 1 : '+'}
                   </span>
-                )}
-              </div>
-            );
-          })}
+                  <span className="flex-1 truncate">{p.label}</span>
+                  {perfDefaults.includes(p.id) && (
+                    <span title={t('sd.perfBaselineNote')} className="shrink-0 rounded bg-transparent px-1 text-[9px] text-emerald-500 ring-1 ring-emerald-500/40">{t('sd.perfDefaultTag')}</span>
+                  )}
+                  {p.cpu_mode === 'cpu' && (
+                    <span className="shrink-0 rounded bg-transparent px-1 text-[9px] text-amber-500 ring-1 ring-amber-500/40">{t('sd.flagsCpuTag')}</span>
+                  )}
+                  {p.cpu_mode === 'hybrid' && (
+                    <span className="shrink-0 rounded bg-transparent px-1 text-[9px] text-sky-500 ring-1 ring-sky-500/40">{t('sd.flagsHybridTag')}</span>
+                  )}
+                  {on && (
+                    <span className="flex shrink-0 gap-0.5">
+                      <span role="button" tabIndex={0} onClick={(e) => { e.stopPropagation(); movePerfArm(p.id, -1); }}
+                        className="px-0.5 text-muted-foreground hover:text-foreground">▲</span>
+                      <span role="button" tabIndex={0} onClick={(e) => { e.stopPropagation(); movePerfArm(p.id, 1); }}
+                        className="px-0.5 text-muted-foreground hover:text-foreground">▼</span>
+                    </span>
+                  )}
+                </div>
+              );
+            });
+          })()}
+          <div role="button" tabIndex={0} title={t('sd.perfEngineOnlyNote')}
+            onClick={() => !perfSaving && toggleEngineOnly()}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') toggleEngineOnly(); }}
+            className={`flex w-full shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-xs ${perfEngineOnly ? 'border-primary/50 bg-primary/10' : 'border-dashed border-input bg-transparent hover:bg-accent/40'}`}>
+            <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded text-[10px] font-mono ${perfEngineOnly ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'}`}>
+              {perfEngineOnly ? '–' : '+'}
+            </span>
+            <span className="flex-1 truncate">{t('sd.perfEngineOnly')}</span>
+          </div>
         </div>
       )}
       <p className="text-xs text-muted-foreground">
-        {perfValue.length > 0
-          ? perfValue.map((id) => perfPresets.find((p) => p.id === id)?.label || id).join(' → ') + '. ' + t('sd.perfNote')
-          : (perfOpen ? '' : t('sd.flagsNoneOn'))}
+        {perfEngineOnly
+          ? (perfOpen ? t('sd.perfEngineOnlyNote') : t('sd.flagsNoneOn'))
+          : perfSelected.length > 0
+            ? perfSelected.map((id) => perfPresets.find((p) => p.id === id)?.label || id).join(' → ') + '. ' + (perfBaselineOn ? t('sd.perfBaselineNote') : t('sd.perfNote'))
+            : (perfOpen ? '' : t('sd.flagsNoneOn'))}
       </p>
     </div>
   ) : null;

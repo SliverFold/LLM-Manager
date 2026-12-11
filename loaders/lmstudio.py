@@ -27,6 +27,15 @@ class LMStudioLoader(Loader):
     # Perf-preset dropdown catalog (see base.Loader). LM Studio's engine reads
     # load fields from the per-model user-concrete-model-default-config file —
     # the same mechanism the KV cache control uses — so presets write fields.
+    # Baseline: FA on for AMD only — the ROCm builds load with Flash Attention
+    # OFF (engine bug), so fa-on is a free win there; NVIDIA already defaults
+    # it on, no arm needed.
+    perf_defaults = {
+        'amd':    ['fa-on'],
+        'nvidia': [],
+        'intel':  [],
+        'cpu':    [],
+    }
     perf_presets = [
         {'id': 'default', 'label': 'Engine default',
          'note': "LM Studio's own defaults per model (ROCm builds load with Flash Attention off — try fa-on)."},

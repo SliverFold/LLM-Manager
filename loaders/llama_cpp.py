@@ -31,6 +31,15 @@ class LlamaCppLoader(Loader):
     # Perf-preset dropdown catalog, ordered by expected impact (see base.Loader).
     # Flag vocabulary verified against the installed llama-server --help
     # (-fa takes on|off|auto; --load-mode replaces the old --mlock/--no-mmap).
+    # Baseline: FA on for the GPU vendors (this build's 'auto' already picks it
+    # on, so the arm just pins what auto does); the measured-optimal Arc trio
+    # for Intel. Nothing baseline for pure-CPU runs.
+    perf_defaults = {
+        'amd':    ['fa-on'],
+        'nvidia': ['fa-on'],
+        'intel':  ['sycl-big-batch', 'sycl-l0', 'sycl-icl'],
+        'cpu':    [],
+    }
     perf_presets = [
         {'id': 'default', 'label': 'Engine default',
          'note': 'No extra flags — llama.cpp auto-picks load mode and attention paths.'},
