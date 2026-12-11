@@ -6489,6 +6489,16 @@ def get_manager_logs():
     except Exception as e:
         return jsonify({'success': False, 'message': str(e)})
 
+def _median(vals):
+    """Median of a small deque/list - robust to stray calibration samples."""
+    v = sorted(vals)
+    n = len(v)
+    if not n:
+        return None
+    return float(v[n // 2]) if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2.0
+
+
+
 def _vllm_metrics_payload(service_key, auth_key=None):
     """Build the vLLM metrics payload (dict) for a running service. Returns (payload, error).
 
@@ -6523,26 +6533,23 @@ def _vllm_metrics_payload(service_key, auth_key=None):
     state = VLLM_STATE.setdefault(service_key, {
         'gen_samples': deque(maxlen=150),
         'prefill_samples': deque(maxlen=150),
-        # (fresh_tokens, ttft_seconds, ts) per poll — feeds the rolling prefill avg
-        'prefill_win': deque(maxlen=500),
+        # Calibration samples for the two prefill rates, appended per
+        # completion. They persist across workload churn and engine
+        # restarts - fresh-prefill and cache-read speed are hardware
+        # facts, not properties of the last 10 minutes.
+        'calib_fresh': deque(maxlen=60),
+        'calib_cache': deque(maxlen=60),
         'prefill_avg_last': None,
         # radiance: cache-hit tokens seen at lookups not yet matched by a
         # completion (see the pending_cached logic below)
         'pending_cached': 0.0,
-        # baseline counters for restart detection (see the pf_base logic
-        # below)
+        # baseline counters for restart detection + the cumulative
+        # prefill mass (see the prefill_avg logic below)
         'pf_base': None,
-        # calibrated prefill rates (fresh tok/s, cache-read tok/s) — see
-        # the prefill_avg logic below
+        # calibrated prefill rates (fresh tok/s, cache-read tok/s)
         'r_fresh': None,
         'r_cache': None,
     })
-    state.setdefault('prefill_win', deque(maxlen=500))
-    state.setdefault('prefill_avg_last', None)
-    state.setdefault('pending_cached', 0.0)
-    state.setdefault('pf_base', None)
-    state.setdefault('r_fresh', None)
-    state.setdefault('r_cache', None)
 
     # Live rates from consecutive polls + rolling windows for hi/lo
     now = time.time()
@@ -6575,68 +6582,69 @@ def _vllm_metrics_payload(service_key, auth_key=None):
         live_prefill = max(0.0, fresh_delta / dt)
         if p_delta > 0:
             state['pending_cached'] = max(0.0, pending - p_delta)
-            # Per-completion sample: this request's OWN fresh tokens
-            # (pending_cached already defers its cache lookup until the
-            # completion lands), its OWN cached portion, and its OWN TTFT.
+            # Per-completion calibration input: this completion window's
+            # fresh tokens, its matched cached portion and summed TTFT
+            # (pending_cached already defers radiance's cache lookup
+            # until the completion lands). Medians downstream keep a
+            # strayed mixed sample (two completions landing in one poll
+            # interval) from poisoning the calibration.
             if fresh_delta > 0 and ttft_delta >= 0:
-                state['prefill_win'].append(
-                    (fresh_delta, min(pending, p_delta), ttft_delta, now))
-    while state['prefill_win'] and state['prefill_win'][0][3] < now - 600:
-        state['prefill_win'].popleft()
-    # Prefill speed = how fast NON-CACHED prompt tokens get prefilled —
+                f, c, s = fresh_delta, min(pending, p_delta), ttft_delta
+                if f + c >= 100 and s > 0.05:
+                    if c / (f + c) < 0.05:
+                        state['calib_fresh'].append((f + c) / s)
+                    elif (c / (f + c) > 0.6 and state['r_fresh']
+                          and s - f / state['r_fresh'] > 0.05):
+                        state['calib_cache'].append(c / (s - f / state['r_fresh']))
+    if state['calib_fresh']:
+        state['r_fresh'] = _median(state['calib_fresh'])
+    if state['calib_cache']:
+        state['r_cache'] = _median(state['calib_cache'])
+    r_cache = state['r_cache']
+    # Prefill speed = how fast NON-CACHED prompt tokens get prefilled -
     # the machine's real prefill throughput. A naive fresh/TTFT average
     # collapses to a few hundred tok/s on cache-heavy multi-turn traffic
-    # (the user's 4000 → 500): each turn's TTFT is mostly the time to
+    # (the user's 4000 -> 500): each turn's TTFT is mostly the time to
     # READ its ~100K cached prefix, which yields zero fresh tokens. So
-    # calibrate two rates from the window and subtract the cache-read
-    # time out of each sample's TTFT:
-    #   r_fresh — from nearly-FRESH requests (cache < 5% of prompt):
-    #             prompt/TTFT is the fresh speed, almost uncontaminated.
-    #   r_cache — from CACHED-heavy requests (cache > 60%), solved with
-    #             r_fresh: TTFT ≈ F/r_fresh + C/r_cache.
-    # Average = ΣF / Σ(TTFT − C/r_cache) over the last 10 minutes.
-    # Guards: a correction is only applied when it consumes <90% of the
-    # sample's TTFT (else the estimates drifted → uncorrected, which is
-    # the safe low side). Idle adds no samples, so the average holds its
-    # last value instead of falling to 0.
-    r_fresh = None
-    rfs = [(f + c) / s for f, c, s, _t in state['prefill_win']
-           if f + c >= 100 and s > 0.05 and c / (f + c) < 0.05]
-    if rfs:
-        r_fresh = sum(rfs) / len(rfs)
-    r_cache = None
-    if r_fresh is not None:
-        rcs = [c / (s - f / r_fresh) for f, c, s, _t in state['prefill_win']
-               if f + c >= 100 and c / (f + c) > 0.6
-               and s - f / r_fresh > 0.05]
-        if rcs:
-            r_cache = sum(rcs) / len(rcs)
-    state['r_fresh'] = r_fresh
-    state['r_cache'] = r_cache
-    win_f = 0.0
-    win_t = 0.0
-    for f, c, s, _t in state['prefill_win']:
-        pure = s
-        if r_cache is not None and c > 0 and s - c / r_cache > 0.05 \
-                and c / r_cache < 0.9 * s:
-            pure = s - c / r_cache
-        win_f += f
-        win_t += max(0.05, pure)
-    if win_f >= 3000 and win_t >= 3:
-        state['prefill_avg_last'] = win_f / win_t
-    prefill_avg = state.get('prefill_avg_last')
+    # calibrate two rates (r_fresh from nearly-fresh requests where
+    # prompt/TTFT is almost pure fresh speed; r_cache solved from
+    # cache-heavy ones via TTFT ~= F/r_fresh + C/r_cache) and subtract
+    # the cache-read time out of the TTFT mass:
+    #     prefill_avg = F_cum / (TTFT_cum - C_cum / r_cache)
+    # over ALL counters since engine start (pf_base). The mass only
+    # grows, so the average converges. It used to be a 10-minute rolling
+    # window whose calibration was rebuilt from whatever requests that
+    # window happened to hold: at 96% cache hits a nearly-fresh request
+    # is rare, so whenever the last one aged out the correction silently
+    # switched OFF and the card dropped to ~800; when a new one landed
+    # it jumped back to ~1800 (the user's 1800 -> 1000 -> 800 -> 1500).
+    # Guards: the correction applies only when it consumes <90% of the
+    # TTFT mass (else calibration drifted -> uncorrected, the safe low
+    # side); radiance's lookup-vs-completion offset can transiently push
+    # cached mass above prompt mass, so clamp. Idle traffic just holds
+    # the last value instead of decaying it.
     base = state.get('pf_base')
     if base is None:
-        state['pf_base'] = {'prompt': prompt, 'cached': cached, 'ttft': ttft_sum_now}
+        state['pf_base'] = base = {'prompt': prompt, 'cached': cached,
+                                   'ttft': ttft_sum_now}
     elif (prompt < base['prompt'] or cached < base['cached']
           or ttft_sum_now < base['ttft']):
         # A counter went backwards: the engine restarted and reset its
-        # histograms — drop the old window and flush the pending buffer
-        # (old lookups can never pair with a new engine's completions).
-        # r_fresh/r_cache are hardware-level facts and survive.
-        state['pf_base'] = {'prompt': prompt, 'cached': cached, 'ttft': ttft_sum_now}
-        state['prefill_win'].clear()
+        # histograms - rebase the cumulative mass and flush the pending
+        # buffer (old lookups can never pair with a new engine's
+        # completions). The calibrations survive: same hardware.
+        state['pf_base'] = base = {'prompt': prompt, 'cached': cached,
+                                   'ttft': ttft_sum_now}
         state['pending_cached'] = 0.0
+    f_cum = max(0.0, (prompt - base['prompt']) - (cached - base['cached']))
+    c_cum = max(0.0, cached - base['cached'])
+    s_cum = max(0.0, ttft_sum_now - base['ttft'])
+    pure = s_cum
+    if r_cache and c_cum > 0 and c_cum / r_cache < 0.9 * s_cum:
+        pure = s_cum - c_cum / r_cache
+    if f_cum >= 3000 and pure >= 3:
+        state['prefill_avg_last'] = f_cum / pure
+    prefill_avg = state.get('prefill_avg_last')
     # Radiance batch-updates its token counters at request completion, so the
     # counter-delta rates above read 0 mid-generation, then spike to thousands
     # of tok/s right after each request ends (and fresh_prompt deltas can go
@@ -6688,8 +6696,6 @@ def _vllm_metrics_payload(service_key, auth_key=None):
 
     # TTFT (prefill speed): avg + histogram min/max
     ttft_avg = ttft.get('sum', 0) / ttft['count'] if ttft.get('count') else None
-    # prefill_avg is the cumulative engine-counter ratio once it has enough
-    # mass (stable), falling back to the rolling poll window while sparse.
     ttft_min, ttft_max = None, None
     b = sorted(buckets.get('vllm:time_to_first_token_seconds', []))
     total = ttft.get('count', 0)
@@ -7282,11 +7288,29 @@ def _strata_metrics(service_key, service):
     st = STRATA_STATE.setdefault(service_key, {
         'seen': set(),
         'sum_out': 0.0, 'sum_decode': 0.0,
-        'sum_prompt': 0.0, 'sum_cached': 0.0,
-        'prefill_win': deque(maxlen=500), 'ttfts': deque(maxlen=2000),
+        'sum_prompt': 0.0, 'sum_cached': 0.0, 'sum_ttft': 0.0,
+        'ttfts': deque(maxlen=2000),
+        'calib_fresh': deque(maxlen=60), 'calib_cache': deque(maxlen=60),
         'gen_samples': deque(maxlen=150), 'prefill_samples': deque(maxlen=150),
         'prefill_avg_last': None,
+        'r_fresh': None, 'r_cache': None, 'model_last': None,
     })
+    if model:
+        if st['model_last'] is None:
+            st['model_last'] = model
+        elif model != st['model_last']:
+            # Model (re)loaded into the service: prefill/decode rates
+            # change with it - restart the cumulative mass and
+            # calibrations instead of blending two models' speeds.
+            st['model_last'] = model
+            st['seen'] = set()
+            st['sum_out'] = st['sum_decode'] = 0.0
+            st['sum_prompt'] = st['sum_cached'] = st['sum_ttft'] = 0.0
+            for _dq in ('ttfts', 'calib_fresh', 'calib_cache',
+                        'gen_samples', 'prefill_samples'):
+                st[_dq].clear()
+            st['prefill_avg_last'] = None
+            st['r_fresh'] = st['r_cache'] = None
 
     now = time.time()
     for r in s.get('recent') or []:
@@ -7303,32 +7327,34 @@ def _strata_metrics(service_key, service):
         ttft = r.get('first_engine_token_s')
         if ttft is not None and pr > 0:
             st['ttfts'].append(ttft)
-            st['prefill_win'].append((max(0, pr - ca), ca, ttft, now))
-    while st['prefill_win'] and st['prefill_win'][0][3] < now - 600:
-        st['prefill_win'].popleft()
-    # Cache-corrected prefill speed — derivation in _vllm_metrics_payload:
-    # r_fresh from nearly-fresh requests, r_cache solved from cache-heavy
-    # ones, then ΣF / Σ(TTFT − C/r_cache) over the last 10 minutes.
-    r_fresh = r_cache = None
-    rfs = [(f + c) / t for f, c, t, _x in st['prefill_win']
-           if f + c >= 100 and t > 0.05 and c / (f + c) < 0.05]
-    if rfs:
-        r_fresh = sum(rfs) / len(rfs)
-    if r_fresh is not None:
-        rcs = [c / (t - f / r_fresh) for f, c, t, _x in st['prefill_win']
-               if f + c >= 100 and c / (f + c) > 0.6 and t - f / r_fresh > 0.05]
-        if rcs:
-            r_cache = sum(rcs) / len(rcs)
-    win_f = win_t = 0.0
-    for f, c, t, _x in st['prefill_win']:
-        pure = t
-        if r_cache is not None and c > 0 and t - c / r_cache > 0.05 \
-                and c / r_cache < 0.9 * t:
-            pure = t - c / r_cache
-        win_f += f
-        win_t += max(0.05, pure)
-    if win_f >= 3000 and win_t >= 3:
-        st['prefill_avg_last'] = win_f / win_t
+            st['sum_ttft'] += ttft
+            # Per-request calibration - exact request-level numbers here,
+            # no poll-delta mixing. Filters/derivation: see
+            # _vllm_metrics_payload.
+            f = max(0, pr - ca)
+            if pr >= 100 and ttft > 0.05:
+                if ca / pr < 0.05:
+                    st['calib_fresh'].append(pr / ttft)
+                elif (ca / pr > 0.6 and st['r_fresh']
+                      and ttft - f / st['r_fresh'] > 0.05):
+                    st['calib_cache'].append(ca / (ttft - f / st['r_fresh']))
+    if st['calib_fresh']:
+        st['r_fresh'] = _median(st['calib_fresh'])
+    if st['calib_cache']:
+        st['r_cache'] = _median(st['calib_cache'])
+    # Cache-corrected prefill speed over ALL completions caught since
+    # the service came under observation (the mass only grows; the old
+    # 10-minute rolling window churned the calibration away and made the
+    # card oscillate). Derivation in _vllm_metrics_payload.
+    r_cache = st['r_cache']
+    f_cum = st['sum_prompt'] - st['sum_cached']
+    s_cum = st['sum_ttft']
+    pure = s_cum
+    if r_cache and st['sum_cached'] > 0 \
+            and st['sum_cached'] / r_cache < 0.9 * s_cum:
+        pure = s_cum - st['sum_cached'] / r_cache
+    if f_cum >= 3000 and pure >= 3:
+        st['prefill_avg_last'] = f_cum / pure
 
     rates = s.get('rates') or {}
     live = rates.get('answer_tok_s')

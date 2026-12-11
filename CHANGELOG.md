@@ -2,6 +2,28 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.462] - 2026-12-11
+
+- **Fixed: Throughput card "Avg prefill" oscillated (1800 -> 1000 -> 800 ->
+  1500).** The average was a 10-minute rolling window of fresh-tokens/TTFT
+  whose cache-read correction was re-calibrated from whatever requests that
+  window happened to hold. At ~96% prefix-cache hits a nearly-fresh request
+  (the only thing that calibrates the fresh rate) is rare; when the last one
+  aged out of the window the correction silently switched OFF and the number
+  dropped to ~800 (cache-READ time divided into fresh tokens), and a new
+  fresh request popped it back to ~1800. Both estimators (vLLM /metrics and
+  strata monitor) now keep persistent calibration deques (median-filters
+  mixed samples), solve the cache-read rate from cache-heavy requests, and
+  report the cache-corrected rate over the CUMULATIVE counter mass since
+  engine start (re-based if the engine restarts; strata also re-bases when
+  the model reloads). The mass only grows, so the average converges; idle
+  traffic holds the last value instead of decaying it.
+  Verified against the engine's own lifetime totals: 745K fresh tokens /
+  580s prompt time with ~100K tok/s conversation-cache reads -> ~1907
+  tok/s true prefill; card reports ~1770-1900 and holds steady. Live/Min/
+  Max rows are untouched per-request samples, so they still spread wide by
+  design (a 450-token queued request really is 100 tok/s).
+
 # [0.5.461] - 2026-12-11
 
 - **Changed: Cloud Comparison prices a RATE, not the raw period totals.** A
