@@ -1,4 +1,6 @@
 'use client';
+
+import { CustomSelect } from '@/components/ui/custom-select';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // Benchmark & Auto-Tuning Center: a header button that opens a full dialog.
@@ -159,11 +161,12 @@ function BenchmarkCenter() {
     <div className="flex min-h-0 flex-1 flex-col gap-2 text-xs">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-muted-foreground">{t('bcc.target')}</span>
-        <select className="h-7 rounded-md border border-border bg-background px-1.5" value={tid}
-                onChange={(e) => { setTid(e.target.value); setRunId(''); }}>
-          {targets.length === 0 && <option value="">{t('bcc.noTargets')}</option>}
-          {targets.map((x) => <option key={x.id} value={x.id}>{x.name} · {x.backend}</option>)}
-        </select>
+        <CustomSelect className="min-w-48" triggerClassName="h-7 border border-input bg-background px-1.5 text-xs"
+                value={tid} onChange={(v) => { setTid(v); setRunId(''); }}
+                items={[
+                  ...(targets.length === 0 ? [{ value: '', label: t('bcc.noTargets') }] : []),
+                  ...targets.map((x) => ({ value: x.id, label: `${x.name} · ${x.backend}` })),
+                ]} />
         {target && <Badge className={target.running ? 'bg-emerald-600 text-white' : 'bg-zinc-500 text-white'}>
           {target.running ? t('bcc.running') : t('bcc.stopped')}</Badge>}
         {busy[tid] && <Badge className="bg-sky-600 text-white">{t('bcc.busy')}</Badge>}
@@ -363,12 +366,10 @@ function StartPanel({ target, meta, disabled, onStarted }: any) {
     <div className="rounded-md border border-border p-2 space-y-2">
       <div className="flex flex-wrap items-end gap-2">
         <label className="flex flex-col gap-0.5"><span className="text-muted-foreground">{t('bcc.preset')}</span>
-          <select className="h-7 rounded-md border border-border bg-background px-1.5" value={preset} onChange={(e) => setPreset(e.target.value)}>
-            <option value="quick">{t('bcc.preset.quick')}</option>
-            <option value="standard">{t('bcc.preset.standard')}</option>
-            <option value="deep">{t('bcc.preset.deep')}</option>
-            <option value="custom">{t('bcc.preset.custom')}</option>
-          </select></label>
+          <CustomSelect triggerClassName="h-7 border border-input bg-background px-1.5 text-xs"
+            value={preset} onChange={setPreset}
+            items={[{ value: 'quick', label: t('bcc.preset.quick') }, { value: 'standard', label: t('bcc.preset.standard') },
+                    { value: 'deep', label: t('bcc.preset.deep') }, { value: 'custom', label: t('bcc.preset.custom') }]} /></label>
         <Button size="sm" className="h-7 gap-1" disabled={disabled || starting || !target || !target.running} onClick={start}>
           <Play className="h-3 w-3" /> {t('bcc.start')}
         </Button>
@@ -390,11 +391,15 @@ function StartPanel({ target, meta, disabled, onStarted }: any) {
             {field(t('bcc.f.conc'), custom.concurrency_levels, (v) => setCustom({ ...custom, concurrency_levels: v }), 'w-28', '1,2,4')}
             {field(t('bcc.f.stab'), custom.stability_seconds, (v) => setCustom({ ...custom, stability_seconds: v }), 'w-24', '120')}
             <label className="flex items-center gap-1"><input type="checkbox" checked={custom.cache} onChange={(e) => setCustom({ ...custom, cache: e.target.checked })} />{t('bcc.f.cache')}</label>
-            <label className="flex flex-col gap-0.5"><span className="text-muted-foreground">{t('bcc.f.quality')}</span>
-              <select multiple className="h-16 rounded-md border border-border bg-background px-1" value={custom.quality_suites}
-                      onChange={(e) => setCustom({ ...custom, quality_suites: Array.from(e.target.selectedOptions).map((o) => o.value) })}>
-                {Object.keys(meta?.quality_suites || {}).map((q) => <option key={q} value={q}>{q} ({meta.quality_suites[q]})</option>)}
-              </select></label>
+            <div className="flex flex-col gap-0.5"><span className="text-muted-foreground">{t('bcc.f.quality')}</span>
+              <div className="flex flex-wrap items-center gap-1" style={{ maxWidth: 320 }}>
+                {Object.keys(meta?.quality_suites || {}).map((q) => {
+                  const on = custom.quality_suites.includes(q);
+                  return <button key={q} type="button" title={meta?.quality_suites?.[q]}
+                    onClick={() => setCustom({ ...custom, quality_suites: on ? custom.quality_suites.filter((x: string) => x !== q) : [...custom.quality_suites, q] })}
+                    className={`h-6 rounded-md border px-1.5 text-[11px] ${on ? 'border-primary bg-primary/15 text-foreground' : 'border-border bg-background text-muted-foreground'}`}>{q}</button>;
+                })}
+              </div></div>
           </>}
           {field(t('bcc.f.minRam'), limits.min_ram_avail_mb, (v) => setLimits({ ...limits, min_ram_avail_mb: v }), 'w-24', String(meta?.limits?.min_ram_avail_mb ?? ''))}
           {field(t('bcc.f.minVram'), limits.min_vram_avail_mb, (v) => setLimits({ ...limits, min_vram_avail_mb: v }), 'w-24', String(meta?.limits?.min_vram_avail_mb ?? ''))}
@@ -703,8 +708,9 @@ function AutoTune({ target, meta, run, active, onApply, onStarted }: any) {
                 <label key={k} className="flex flex-col gap-0.5"><span className="text-muted-foreground">{n}</span>
                   <input className="h-7 w-28 rounded-md border border-border bg-background px-1.5" value={opt[k]} onChange={(e) => setOpt({ ...opt, [k]: e.target.value })} /></label>))}
               <label className="flex flex-col gap-0.5"><span className="text-muted-foreground">{t('bcc.profile')}</span>
-                <select className="h-7 rounded-md border border-border bg-background px-1.5" value={opt.profile} onChange={(e) => setOpt({ ...opt, profile: e.target.value })}>
-                  {Object.entries(meta?.profiles || {}).map(([k, v]: any) => <option key={k} value={k}>{v.label}</option>)}</select></label>
+                <CustomSelect triggerClassName="h-7 border border-input bg-background px-1.5 text-xs"
+                  value={opt.profile} onChange={(v) => setOpt({ ...opt, profile: v })}
+                  items={Object.entries(meta?.profiles || {}).map(([k, v]: any) => ({ value: k, label: v.label }))} /></label>
               <div className="flex flex-wrap gap-1">{Object.entries(meta?.phases || {}).map(([k, v]: any) => (
                 <label key={k} className="flex items-center gap-0.5" title={v}><input type="checkbox" checked={opt.phases.includes(k)} disabled={['A', 'B', 'C'].includes(k)}
                   onChange={(e) => setOpt({ ...opt, phases: e.target.checked ? [...opt.phases, k] : opt.phases.filter((x: string) => x !== k) })} />{k}</label>))}</div>
@@ -752,8 +758,9 @@ function Recommendations({ run, meta, onApply }: any) {
     <div className="space-y-3">
       <div className="flex flex-wrap items-end gap-2">
         <label className="flex flex-col gap-0.5"><span className="text-muted-foreground">{t('bcc.profile')}</span>
-          <select className="h-7 rounded-md border border-border bg-background px-1.5" value={profile} onChange={(e) => setProfile(e.target.value)}>
-            {Object.entries(meta?.profiles || {}).map(([k, v]: any) => <option key={k} value={k}>{v.label}</option>)}</select></label>
+          <CustomSelect triggerClassName="h-7 border border-input bg-background px-1.5 text-xs"
+            value={profile} onChange={setProfile}
+            items={Object.entries(meta?.profiles || {}).map(([k, v]: any) => ({ value: k, label: v.label }))} /></label>
         <button className="underline text-muted-foreground" onClick={() => setAdv((v) => !v)}>{adv ? t('bcc.basic') : t('bcc.advanced')}</button>
         <Button size="sm" variant="outline" className="h-7" onClick={() => compute(true)}><Save className="h-3 w-3" /> {t('bcc.r.recompute')}</Button>
       </div>
@@ -969,10 +976,13 @@ function History({ runs, reload, open, compare }: any) {
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
         <input className="h-7 w-56 rounded-md border border-border bg-background px-1.5" placeholder={t('bcc.h.search')} value={q} onChange={(e) => setQ(e.target.value)} />
-        <select className="h-7 rounded-md border border-border bg-background px-1.5" value={status} onChange={(e) => setStatus(e.target.value)}>
-          <option value="">{t('bcc.h.allStatus')}</option>{['done', 'running', 'failed', 'cancelled', 'interrupted'].map((s) => <option key={s}>{s}</option>)}</select>
-        <select className="h-7 rounded-md border border-border bg-background px-1.5" value={sort} onChange={(e) => setSort(e.target.value)}>
-          {['created', 'decode_tps', 'prefill_tps', 'quality_score', 'max_stable_ctx'].map((s) => <option key={s} value={s}>{t('bcc.h.sort')} {s}</option>)}</select>
+        <CustomSelect triggerClassName="h-7 border border-input bg-background px-1.5 text-xs"
+          value={status} onChange={setStatus}
+          items={[{ value: '', label: t('bcc.h.allStatus') },
+                  ...['done', 'running', 'failed', 'cancelled', 'interrupted'].map((s) => ({ value: s, label: s }))]} />
+        <CustomSelect triggerClassName="h-7 border border-input bg-background px-1.5 text-xs"
+          value={sort} onChange={setSort}
+          items={['created', 'decode_tps', 'prefill_tps', 'quality_score', 'max_stable_ctx'].map((s) => ({ value: s, label: `${t('bcc.h.sort')} ${s}` }))} />
         <label className="flex items-center gap-1"><input type="checkbox" checked={fav} onChange={(e) => setFav(e.target.checked)} />{t('bcc.h.favorites')}</label>
         <Button size="sm" variant="outline" className="h-7 gap-1" disabled={sel.length < 1} onClick={() => compare(sel)}><GitCompare className="h-3 w-3" />{t('bcc.h.compare')}</Button>
         <Button size="sm" variant="destructive" className="h-7 gap-1" disabled={!sel.length} onClick={del}><Trash2 className="h-3 w-3" />{t('bcc.h.delete')}</Button>

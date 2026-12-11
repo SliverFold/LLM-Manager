@@ -1,5 +1,7 @@
 'use client';
 
+import { CustomSelect } from '@/components/ui/custom-select';
+
 // Basalt card extras: per-model engine options (saved in basalt_models.json,
 // used at the next Start and benchmark), basalt-bench runs and their results
 // side by side, and "Use" to copy a run's options back into the form.
@@ -125,14 +127,12 @@ export function BasaltTuning({ model, onJob }: { model: string; onJob: (job: str
           <label key={o.key} className="flex flex-col gap-0.5 text-[11px]" title={o.help}>
             <span className="text-muted-foreground">{o.key}</span>
             {o.type === 'select' ? (
-              <select
-                className="h-7 rounded-md border border-border bg-background px-1.5 text-xs"
+              <CustomSelect
+                triggerClassName="h-7 border border-input bg-background px-1.5 text-xs"
                 value={form[o.key] ?? ''}
-                onChange={(e) => setForm((f) => ({ ...f, [o.key]: e.target.value }))}
-              >
-                <option value="">default</option>
-                {o.options?.map((v) => <option key={v} value={v}>{v}</option>)}
-              </select>
+                onChange={(v) => setForm((f) => ({ ...f, [o.key]: v }))}
+                items={[{ value: '', label: 'default' }, ...(o.options || []).map((v: string) => ({ value: v, label: v }))]}
+              />
             ) : (
               <input
                 type="number" min={o.min} max={o.max} placeholder="default"
@@ -148,11 +148,10 @@ export function BasaltTuning({ model, onJob }: { model: string; onJob: (job: str
 
       <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
         <span className="text-xs font-medium text-muted-foreground">Benchmark (basalt-bench)</span>
-        <select className="h-7 rounded-md border border-border bg-background px-1.5 text-xs" value={suite}
-                onChange={(e) => setSuite(e.target.value)}>
-          <option value="quick">Quick: 3 texts + 16k prompt</option>
-          <option value="full">Full: + 64k prompt, 2 runs</option>
-        </select>
+        <CustomSelect triggerClassName="h-7 border border-input bg-background px-1.5 text-xs"
+                value={suite} onChange={setSuite}
+                items={[{ value: 'quick', label: 'Quick: 3 texts + 16k prompt' },
+                        { value: 'full', label: 'Full: + 64k prompt, 2 runs' }]} />
         <Button size="sm" variant="outline" className="h-7 gap-1 px-2 text-[11px]" disabled={busy} onClick={runBench}>
           <Gauge className="h-3 w-3" /> Run with these settings
         </Button>
