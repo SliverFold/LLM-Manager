@@ -15,8 +15,63 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 
 PY = '/usr/bin/python3.14'
+PROGRESS_EVERY = 5.0  # seconds between progress lines in the job log
+
+
+def _remote_size(repo, src):
+    """Bytes of one repo file (None for folders, whole repos or no network)."""
+    if not src:
+        return None
+    try:
+        from huggingface_hub import HfApi
+        info = HfApi().get_paths_info(repo, [src])
+        return getattr(info[0], 'size', None) if info else None
+    except Exception:
+        return None
+
+
+def _tree_bytes(path):
+    """Bytes under path. os.stat reads the open file's real size; a directory
+    listing on Windows shows a stale size for a file still being written."""
+    total = 0
+    for root, _dirs, fs in os.walk(path):
+        for f in fs:
+            try:
+                total += os.stat(os.path.join(root, f)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def _download(args, stage, expected):
+    """Run `hf download`, printing progress lines: hf draws its own bar only on
+    a terminal, so a job log would otherwise show nothing for the whole run."""
+    proc = subprocess.Popen(args, env=dict(os.environ, HF_HUB_ENABLE_HXET='0'))
+    start = last_t = time.time()
+    last_b = 0
+    while True:
+        try:
+            return proc.wait(timeout=PROGRESS_EVERY)
+        except subprocess.TimeoutExpired:
+            pass
+        now = time.time()
+        b = _tree_bytes(stage)
+        speed = (b - last_b) / max(now - last_t, 1e-6) / 1e6
+        last_b, last_t = b, now
+        done = f'{b / 1e9:.2f}'
+        if expected:
+            pct = min(100.0, 100.0 * b / expected)
+            line = f'  {done} / {expected / 1e9:.2f} GB ({pct:.0f}%)'
+            if speed > 0:
+                line += f', {speed:.0f} MB/s, ~{(expected - b) / (speed * 1e6) / 60:.0f} min left'
+        else:
+            line = f'  {done} GB'
+            if speed > 0:
+                line += f', {speed:.0f} MB/s'
+        print(line + f' [{(now - start) / 60:.0f} min]', flush=True)
 
 
 def main():
@@ -45,10 +100,10 @@ def main():
         args += ([src] if src else ['--repo-type', 'model'])
         args += ['--local-dir', stage]
         print(f'[{i}/{len(files)}] {repo} :: {src or "<whole repo>"} -> {dest}', flush=True)
-        r = subprocess.run(args, env=dict(os.environ, HF_HUB_ENABLE_HXET='0'))
-        if r.returncode != 0:
+        rc = _download(args, stage, None if is_dir else _remote_size(repo, src))
+        if rc != 0:
             failed.append(f'{repo} :: {src}')
-            print(f'  FAILED downloading {src or repo} (exit {r.returncode})', flush=True)
+            print(f'  FAILED downloading {src or repo} (exit {rc})', flush=True)
             continue
         os.makedirs(os.path.dirname(target) or '.', exist_ok=True)
         total = 0
