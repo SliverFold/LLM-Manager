@@ -13,7 +13,26 @@ import { announceMenuOpen, onCloseOtherMenus } from './menu-coordinator';
 // dialog. Rendered in the single top header row, next to the style pickers,
 // the language picker and the Hugging Face / Unload All buttons; it used to
 // sit in the sidebar header next to the language toggle.
+// Self-update availability (0.5.455): the AppImage payload is read-only with
+// no git checkout, so the updater cannot work there — the button hides itself
+// (and the Settings row that hosts it) when the backend reports appimage mode.
+let modeCache: Promise<boolean> | null = null;
+export function useSelfUpdate(): boolean {
+  const [ok, setOk] = useState(true);
+  useEffect(() => {
+    if (!modeCache) {
+      modeCache = fetch(getApiUrl('/api/updater/mode'))
+        .then(r => r.json())
+        .then(d => d.self_update !== false)
+        .catch(() => true); // fetch failed: assume the normal (installer) case
+    }
+    void modeCache.then(v => { if (!v) setOk(false); });
+  }, []);
+  return ok;
+}
+
 export function UpdaterButton({ menuChannel }: { menuChannel?: string } = {}) {
+  const selfUpdate = useSelfUpdate();
   const { t } = useLang();
 
   interface UpdateCheck {
@@ -151,6 +170,8 @@ export function UpdaterButton({ menuChannel }: { menuChannel?: string } = {}) {
       setUpdating(false);
     }
   };
+
+  if (!selfUpdate) return null;
 
   return (
     <>

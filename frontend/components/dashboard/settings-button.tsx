@@ -22,7 +22,7 @@ import { announceMenuOpen, MENU_OPEN_EVENT } from './menu-coordinator';
 import { LogsViewer } from './logs-viewer';
 import { StackBackupButtons } from './stack-backup-buttons';
 import { ThemeToggle } from './theme-toggle';
-import { UpdaterButton } from './updater-button';
+import { UpdaterButton, useSelfUpdate } from './updater-button';
 
 // Popouts embedded in this dialog coordinate on their own menu channel, so
 // opening the theme/language/updater/backup popouts never reaches the
@@ -84,6 +84,8 @@ export function SettingsButton() {
   // Durable in dashboard settings (child_care_on_stop), read live by the
   // backend on its own stop. Default off: models are user-owned.
   const [unloadOnQuit, setUnloadOnQuit] = useState(false);
+  // Update Manager row only where self-update works (not the AppImage).
+  const selfUpdate = useSelfUpdate();
   useEffect(() => {
     getSettings().then(s => {
       if (s && typeof s.child_care_on_stop === 'boolean') setUnloadOnQuit(s.child_care_on_stop);
@@ -142,6 +144,22 @@ export function SettingsButton() {
                 {restarting ? t('sidebar.restarting') : t('sidebar.restartManager')}
               </Button>
             </div>
+
+            {/* Manager Update — the self-updater button (checks GitHub,
+                lists changes, install or decline). It had drifted out of the
+                row list during the 2026-12-10 declutter (import present,
+                render missing) — restored here (user, 2026-12-10). Hidden
+                whole-row on the AppImage, where self-update can't work
+                (read-only payload, no git). */}
+            {selfUpdate && (
+            <div className={rowCls}>
+              <div>
+                <div className={labelCls}>{t('sidebar.updater')}</div>
+                <div className={hintCls}>{t('sidebar.updaterTitle')}</div>
+              </div>
+              <UpdaterButton menuChannel="settings" />
+            </div>
+            )}
 
             <div className="py-2.5 border-b border-border last:border-b-0">
               <div className={labelCls}>{t('page.setAppearance')}</div>

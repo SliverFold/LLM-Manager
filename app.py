@@ -6086,6 +6086,16 @@ def theme_hermes_set():
     return jsonify({'success': all(r['ok'] for r in results), 'results': results})
 
 
+@app.route('/api/updater/mode')
+def updater_mode():
+    """Self-update availability. The AppImage payload is a read-only squashfs
+    (no git checkout), so the updater only makes sense on the installer/repo
+    install. The frontend hides the Update Manager button when this says no."""
+    appimage = bool(os.environ.get('APPIMAGE')) or '/.mount_' in str(Path(REPO_DIR).resolve())
+    git_checkout = (Path(REPO_DIR) / '.git').exists()
+    return jsonify({'success': True, 'self_update': git_checkout and not appimage,
+                    'appimage': appimage, 'git_checkout': git_checkout})
+
 @app.route('/api/updater/check')
 def updater_check():
     """Compare the local checkout against origin/main on GitHub.

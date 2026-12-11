@@ -233,7 +233,7 @@ export function CloudCard() {
       if (res.ok && d.success !== false && d.url) {
         // Tab title = the endpoint this chat runs on, same name the card
         // row shows (the webapp profile is cloud-<id>, one tab each).
-        if (inApp) openWebUI(d.url, eps.find((e) => e.id === sel)?.name || 'Chat');
+        if (inApp) openWebUI(d.url, eps.find((e) => e.id === sel)?.name || 'Chat', 'webui');
         else if (win) win.location.href = d.url;
         else window.open(d.url, '_blank');
       } else {

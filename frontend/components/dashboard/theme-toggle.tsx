@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Loader2, Moon, Sun } from 'lucide-react';
 import { useLang } from '@/lib/i18n';
 import { getApiUrl } from '@/lib/api-config';
+import { FE_TONE_PREFIX } from '@/lib/open-webui';
 import { CustomSelect } from '@/components/ui/custom-select';
 
 type ManagerMode = 'light' | 'dark' | 'system';
@@ -79,14 +80,24 @@ const MODE_LABEL: Record<ManagerMode, string> = {
  * Add a new themeable frontend = one entry in FRONTENDS + its option list.
  * Built on the shared CustomSelect listbox (never native selects).
  */
-const FRONTENDS = [
+// Frontends the Manager opens: manager + hermes have rich theme APIs;
+// webui/comfyui/media frontends honor a ?theme=dark|light param (see
+// lib/open-webui.ts) — the picker stores a per-frontend tone override in
+// localStorage (lm-fe-tone-<id>) which themedUrl() applies on next open.
+const FRONTENDS: { id: string; labelKey?: string; label?: string }[] = [
   { id: 'manager', labelKey: 'theme.managerStyle' },
   { id: 'hermes', labelKey: 'theme.hermesStyle' },
-] as const;
+  { id: 'webui', label: 'Hermes Web UI' },
+  { id: 'comfyui', label: 'ComfyUI' },
+  { id: 'media', label: 'Media UIs' },
+];
+const TONE_FRONTENDS = new Set(['webui', 'comfyui', 'media']);
 
 export function ThemeToggle() {
   const { t } = useLang();
-  const [frontend, setFrontend] = useState<'manager' | 'hermes'>('manager');
+  const [frontend, setFrontend] = useState('manager');
+  // Per-frontend tone overrides for the ?theme= frontends ('follow' = none).
+  const [tones, setTones] = useState<Record<string, string>>({});
   const [managerMode, setManagerMode] = useState<ManagerMode>('system');
   const [palette, setPalette] = useState('classic');
   const [hermes, setHermes] = useState<HermesTheme | null>(null);
@@ -112,7 +123,14 @@ export function ThemeToggle() {
     setPalette(p);
     applyPalette(p);
     try {
-      if (localStorage.getItem(FRONTEND_KEY) === 'hermes') setFrontend('hermes');
+      const saved = localStorage.getItem(FRONTEND_KEY);
+      if (saved) setFrontend(saved);
+      const t: Record<string, string> = {};
+      for (const id of ['webui', 'comfyui', 'media']) {
+        const v = localStorage.getItem(FE_TONE_PREFIX + id);
+        t[id] = v === 'dark' || v === 'light' ? v : 'follow';
+      }
+      setTones(t);
     } catch { /* ignore */ }
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const onSystem = () => {
@@ -136,9 +154,16 @@ export function ThemeToggle() {
   }, [frontend, hermes]);
 
   const pickFrontend = (id: string) => {
-    const f = id === 'hermes' ? 'hermes' : 'manager';
-    setFrontend(f);
-    try { localStorage.setItem(FRONTEND_KEY, f); } catch { /* ignore */ }
+    setFrontend(id);
+    try { localStorage.setItem(FRONTEND_KEY, id); } catch { /* ignore */ }
+  };
+
+  const chooseTone = (feId: string, tone: string) => {
+    setTones(prev => ({ ...prev, [feId]: tone }));
+    try {
+      if (tone === 'follow') localStorage.removeItem(FE_TONE_PREFIX + feId);
+      else localStorage.setItem(FE_TONE_PREFIX + feId, tone);
+    } catch { /* ignore */ }
   };
 
   const chooseManager = (mode: ManagerMode) => {
@@ -240,13 +265,27 @@ export function ThemeToggle() {
       <div>
         <div className={captionCls}>{t('theme.frontend')}</div>
         <CustomSelect
-          items={FRONTENDS.map(f => ({ value: f.id, label: t(f.labelKey as any), title: t(f.labelKey as any) }))}
+          items={FRONTENDS.map(f => ({ value: f.id, label: f.label ?? t(f.labelKey as any), title: f.label ?? t(f.labelKey as any) }))}
           value={frontend}
           onChange={pickFrontend}
         />
       </div>
 
-      {frontend === 'manager' ? (
+      {TONE_FRONTENDS.has(frontend) ? (
+        <div>
+          <div className={captionCls}>{t('theme.tone')}</div>
+          <CustomSelect
+            items={[
+              { value: 'follow', label: t('theme.follow') },
+              { value: 'light', label: t('theme.light') },
+              { value: 'dark', label: t('theme.dark') },
+            ]}
+            value={tones[frontend] || 'follow'}
+            onChange={v => chooseTone(frontend, v)}
+          />
+          <div className="mt-1 text-[11px] text-muted-foreground">{t('theme.feHint')}</div>
+        </div>
+      ) : frontend === 'manager' ? (
         <>
           <div>
             <div className={captionCls}>{t('theme.template')}</div>

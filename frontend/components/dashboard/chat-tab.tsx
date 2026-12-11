@@ -227,7 +227,7 @@ export function ChatTab({ services }: { services: ServicesMap | null }) {
         // Studio, ...); cloud endpoints fall back to the endpoint's name.
         const svc = kind === 'service' ? services?.[id] : undefined;
         const ep = kind === 'cloud' ? eps.find((e) => e.id === id) : undefined;
-        openWebUI(data.url, engineLabel(svc) || ep?.name || 'Hermes Web UI');
+        openWebUI(data.url, engineLabel(svc) || ep?.name || 'Hermes Web UI', 'webui');
       }
       else alert(`${t('chat.openWebUI')}: ${data.message || 'unavailable'}`);
     } catch (e: any) {

@@ -2,6 +2,12 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.455] - 2026-12-10
+
+- **Changed: the sidebar brand (logo + "LLM Manager") is now vertically centered against the Getting Started / Language button column** — one header row: brand left, both pills stacked flush-right, the pair centered against each other (measured 0 px mid-line offset).
+- **Added: Settings → Appearance frontends now include Hermes Web UI, ComfyUI and the Media UIs.** Each gets a Tone dropdown (Follow Manager / Light / Dark) stored per frontend (`lm-fe-tone-<id>`), applied as a `?theme=` param when that UI opens — the same mechanism the Manager already used to carry its own dark/light.
+- **Fixed: the Update Manager button had gone missing from the Settings dialog** (its row drifted out during the 0.5.451 declutter while the component import stayed) — restored between Restart and Appearance. New `/api/updater/mode` endpoint reports install type; on the AppImage (read-only squashfs, no git checkout) the whole Update row hides itself, since self-update can't work there (user, 2026-12-10).
+
 # [0.5.454] - 2026-12-10
 
 - **Changed: the Language pill sits tighter under the Getting Started button** (user: "squeeze them closer together") — visual gap ~10 px → 4 px (the header row is taller than the button, so the pill row now pulls up with `-mt-0.5` instead of a plain `mt-*`). Right edges stay aligned. Frontend-only.

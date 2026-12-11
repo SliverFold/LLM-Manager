@@ -24,9 +24,24 @@ export function isInApp(): boolean {
 // appended as `?profile=...`), and the WebUI honors a `theme` query param
 // (verified: it persists to its own theme store). Plain service URLs (e.g.
 // ComfyUI) take `?theme=dark` directly; unknown params are inert.
-export function themedUrl(url: string): string {
+// Per-frontend override (0.5.455, Settings -> Appearance): the Appearance
+// picker stores `lm-fe-tone-<feId>` = 'dark' | 'light' in localStorage; when
+// present it wins over following the Manager's own tone.
+export const FE_TONE_PREFIX = 'lm-fe-tone-';
+export function feTone(feId?: string): 'dark' | 'light' {
+  const follow = () =>
+    document.documentElement.classList.contains('dark') ? 'dark' : 'light';
+  if (typeof document === 'undefined' || !feId) return follow();
+  try {
+    const v = localStorage.getItem(FE_TONE_PREFIX + feId);
+    if (v === 'dark' || v === 'light') return v;
+  } catch { /* ignore */ }
+  return follow();
+}
+
+export function themedUrl(url: string, feId?: string): string {
   if (typeof document === 'undefined') return url;
-  const theme = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
+  const theme = feTone(feId);
   if (url.includes('query=%3F')) {
     return url.replace('query=%3F', `query=%3Ftheme%3D${theme}%26`);
   }
@@ -36,8 +51,8 @@ export function themedUrl(url: string): string {
   return `${url}${url.includes('?') ? '&' : '?'}theme=${theme}`;
 }
 
-export function openWebUI(url: string, title = ''): void {
-  const themed = themedUrl(url);
+export function openWebUI(url: string, title = '', feId?: string): void {
+  const themed = themedUrl(url, feId);
   if (isInApp()) {
     void window.pywebview!.api!.open_webui!(themed, title);
     return;

@@ -2206,7 +2206,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
       const res = await fetch(getApiUrl('/api/hermes/webapp-link'));
       const data: { success: boolean; url?: string; message?: string } = await res.json();
       if (data.success && data.url) {
-        if (inApp) openWebUI(data.url, 'Hermes Web UI');
+        if (inApp) openWebUI(data.url, 'Hermes Web UI', 'webui');
         else if (win) win.location.href = data.url;
         else window.open(data.url, '_blank');
       } else {

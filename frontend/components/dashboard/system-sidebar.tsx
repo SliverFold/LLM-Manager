@@ -179,7 +179,7 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
         // Tab title = the engine name, same label the row shows (Strata,
         // LM Studio, llama.cpp...) — never the generic 'Chat'.
         const tabTitle = engineLabel(services?.[key]) || 'Chat';
-        if (inApp) openWebUI(data.url, tabTitle);
+        if (inApp) openWebUI(data.url, tabTitle, 'webui');
         else if (win) win.location.href = data.url;
         else window.open(data.url, '_blank');
       } else {
@@ -239,6 +239,9 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
         scroll position is untouched when the sidebar comes back. */}
     <aside className={`w-72 fixed left-0 top-0 bottom-0 bg-sidebar border-r border-sidebar-border px-6 pt-4 pb-6 flex flex-col z-30 transition-transform duration-300 ${collapsed ? '-translate-x-[288px]' : 'translate-x-0'}`}>
       <div className="mb-4">
+        {/* Logo + title and the Getting Started / Language button column are
+            side by side, both vertically centered against each other
+            (user, 2026-12-10). */}
         <div className="flex items-center gap-3">
           {/* The manager-log button that used to ride under this icon moved
               into the header's Settings dialog (2026-12-10 declutter). */}
@@ -255,23 +258,20 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
               <span className="block text-muted-foreground text-xs font-normal">{t('app.titleBottom')}</span>
             </h1>
           </div>
-          <button
-            type="button"
-            onClick={() => setGsOpen(true)}
-            className="ml-auto flex h-7 items-center gap-1.5 rounded-md border border-border/60 bg-card/50 px-2 text-[10px] font-semibold text-muted-foreground transition-colors hover:border-border hover:text-foreground"
-          >
-            <Lightbulb className="h-3 w-3" />
-            Getting Started
-          </button>
-        </div>
-        {/* Language pill — directly under Getting Started (user, 2026-12-10).
-            Default menu channel: opening it still closes the header popouts
-            and the Settings dialog, and vice versa. */}
-        {/* Squeezed up under Getting Started (user, 2026-12-10): the header
-            row is taller than the button (icon block), so a plain mt-* would
-            leave ~10 px of visual gap — pull up to land ~4 px. */}
-        <div className="-mt-0.5 flex justify-end">
-          <LanguageToggle />
+          <div className="ml-auto flex flex-col items-end gap-1">
+            <button
+              type="button"
+              onClick={() => setGsOpen(true)}
+              className="flex h-7 items-center gap-1.5 rounded-md border border-border/60 bg-card/50 px-2 text-[10px] font-semibold text-muted-foreground transition-colors hover:border-border hover:text-foreground"
+            >
+              <Lightbulb className="h-3 w-3" />
+              Getting Started
+            </button>
+            {/* Language pill — directly under Getting Started (user, 2026-12-10).
+                Default menu channel: opening it still closes the header popouts
+                and the Settings dialog, and vice versa. */}
+            <LanguageToggle />
+          </div>
         </div>
       </div>
       {/* Getting started — full-area pop-out over the whole dashboard */}
@@ -355,7 +355,7 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
                  row carries a Media tag. Running rows open the UI port. */
               <button
                 key={r.key}
-                onClick={() => { if (r.running && r.url) openWebUI(r.url, r.label || 'UI'); }}
+                onClick={() => { if (r.running && r.url) openWebUI(r.url, r.label || 'UI', 'media'); }}
                 className={`w-full flex items-center justify-between gap-2 rounded-lg border px-2 py-1.5 text-xs font-medium transition-colors ${
                   r.running
                     ? (r.llm

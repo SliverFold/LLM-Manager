@@ -560,19 +560,19 @@ export function ComfyUIStats({ onViewLogs, pollSeconds }: { onViewLogs: (engine:
       // github.com (burned: KoboldCpp opened the repo, LocalAI localai.io).
       // Keep the homepage only for backends that cannot serve a UI.
       if (b.ui && b.port && b.installed) {
-        openWebUI(`http://127.0.0.1:${b.port}/`, b.name || 'UI');
+        openWebUI(`http://127.0.0.1:${b.port}/`, b.name || 'UI', 'media');
       } else if (b.url) {
         window.open(b.url, '_blank', 'noopener');
       }
       return;
     }
     if (engine === 'comfyui') {
-      openWebUI(`http://127.0.0.1:${status?.port || 8188}`, 'ComfyUI');
+      openWebUI(`http://127.0.0.1:${status?.port || 8188}`, 'ComfyUI', 'comfyui');
     } else if (engine === 'radiance') {
-      openWebUI(media?.radiance.url || 'http://127.0.0.1:8004/', 'Radiance');
+      openWebUI(media?.radiance.url || 'http://127.0.0.1:8004/', 'Radiance', 'media');
     } else {
       const m = media?.paiton.find((p) => p.slug === paitonSlug);
-      if (m) openWebUI(`http://127.0.0.1:${m.port}/`, m.name || 'UI');
+      if (m) openWebUI(`http://127.0.0.1:${m.port}/`, m.name || 'UI', 'media');
     }
   };
 
