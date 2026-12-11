@@ -3734,8 +3734,119 @@ def _stop_all_local(shutdown=False):
 
 @app.route('/api/stop_all', methods=['POST'])
 def stop_all():
-    """Stop ALL services (unload every model). Used by the top-of-page 'Unload all' button."""
-    return jsonify({'success': True, 'results': _stop_all_local()})
+    """Stop ALL services (unload every model), then force-purge stragglers.
+    Used by the top-of-page 'Unload all' button. The graceful stop scripts
+    don't always reclaim everything: llama.cpp/vLLM children can survive their
+    service wrapper, and engine containers (Strata/Paiton) hold tens of GB of
+    shared-memory weight caches that persist until the container itself stops
+    — a reboot would do it, this button is the no-reboot version (user,
+    2026-12-10). The purge summary rides along so the UI can say what died
+    and how much RAM came back."""
+    results = _stop_all_local()
+    return jsonify({'success': True, 'results': results, 'purge': _purge_strays()})
+
+
+# Never touch these even if a pattern matches (the Manager's own stack, and
+# the Hermes agent — its profile name can contain 'strata').
+PURGE_EXCLUDES = ('shim.py', '/app/app.py', 'gui.py', 'media_gallery.py',
+                  'hermes', 'node_modules')
+
+def _shmem_kb():
+    try:
+        with open('/proc/meminfo') as f:
+            for ln in f:
+                if ln.startswith('Shmem:'):
+                    return int(ln.split()[1])
+    except (OSError, ValueError):
+        pass
+    return 0
+
+def _purge_strays(dry_run=False):
+    """Force-kill leftover model backends after a graceful stop-all.
+
+    Scoped strictly to the service cards: for every tracked service we use
+    its own process_pattern (same regex the status card uses) and its own
+    container_name — no free-for-all signature sweep, so unrelated
+    strata/venv processes are never touched. llama.cpp/vLLM children can
+    survive their stop script, and engine containers hold tens of GB of
+    shared-memory weight caches that persist until the container itself
+    stops (a reboot would do it; this button is the no-reboot version,
+    user 2026-12-10). Process kills are same-UID only and exclude our own
+    tree; reports freed Shmem — that's where MoE caches live."""
+    before = _shmem_kb()
+    keep, me = {os.getpid(), os.getppid()}, os.getpid()
+    p = me
+    for _ in range(16):  # ancestor chain: never kill our own launcher
+        try:
+            p = int(open(f'/proc/{p}/stat').read().split(')')[-1].split()[1])
+        except (OSError, IndexError, ValueError):
+            break
+        if p <= 1:
+            break
+        keep.add(p)
+    my_uid = os.getuid()
+    killed = []
+    for key, service in SERVICES.items():
+        pattern = service.get('process_pattern')
+        if not pattern:
+            continue
+        try:
+            rx = pc.process_regex(pattern)
+        except re.error:
+            continue
+        for pid, cmd in _proc_snapshot():
+            if pid in keep or not rx.search(cmd):
+                continue
+            if any(x in cmd.lower() for x in PURGE_EXCLUDES):
+                continue
+            try:
+                if os.stat(f'/proc/{pid}').st_uid != my_uid:
+                    continue
+                rss = 0
+                for ln in open(f'/proc/{pid}/status'):
+                    if ln.startswith('VmRSS:'):
+                        rss = int(ln.split()[1])
+                        break
+            except (OSError, ValueError):
+                continue
+            if dry_run:
+                killed.append({'pid': pid, 'service': key, 'rss_kb': rss,
+                               'cmd': cmd[:120], 'dry': True})
+                continue
+            try:
+                os.kill(pid, signal.SIGTERM)
+                killed.append({'pid': pid, 'service': key, 'rss_kb': rss,
+                               'cmd': cmd[:120]})
+            except OSError:
+                pass
+    containers = []
+    if not dry_run:
+        for key, service in SERVICES.items():
+            name = service.get('container_name')
+            if not name:
+                continue
+            try:
+                r = subprocess.run(['docker', 'stop', '-t', '25', name],
+                                   capture_output=True, text=True, timeout=40)
+                if r.returncode == 0:
+                    containers.append(name)
+            except Exception:
+                pass
+        # Escalate survivors (re-check the pattern so a recycled pid can't be hit).
+        for k in killed:
+            try:
+                if not os.path.exists(f'/proc/{k["pid"]}'):
+                    continue
+                cmd = open(f'/proc/{k["pid"]}/cmdline', 'rb').read().replace(b'\x00', b' ').decode('utf-8', 'replace')
+                rx = pc.process_regex(SERVICES[k['service']]['process_pattern'])
+                if rx.search(cmd) and not any(x in cmd.lower() for x in PURGE_EXCLUDES):
+                    os.kill(int(k['pid']), signal.SIGKILL)
+            except (OSError, KeyError, re.error):
+                pass
+        time.sleep(1)
+    after = _shmem_kb() if not dry_run else before
+    return {'killed': killed, 'containers': containers,
+            'freed_gb': round(max(0, before - after) / 1048576.0, 1) if not dry_run else 0.0}
 
 @app.route('/api/hermes/switch', methods=['POST'])
 def switch_hermes_port():

@@ -213,6 +213,14 @@ export default function DashboardPage() {
           .filter(([, r]) => r.success)
           .map(([k]) => k);
         toast.success(t('page.unloaded', { list: stopped.length ? stopped.join(', ') : t('page.nothingStopped') }));
+        // Force-purge summary (app.py _purge_strays): service-card stragglers
+        // and container weight-caches that the graceful stop left behind.
+        const purge = result.purge || {};
+        const nProcs = (purge.killed || []).length;
+        const nConts = (purge.containers || []).length;
+        if (nProcs || nConts) {
+          toast.info(t('page.purged', { procs: nProcs, conts: nConts, freed: purge.freed_gb ?? 0 }));
+        }
       } else {
         toast.error(t('page.unloadAllFailed', { msg: result.message }));
       }
@@ -370,7 +378,7 @@ export default function DashboardPage() {
                   variant="destructive"
                   onClick={handleStopAll}
                   disabled={stopAllLoading}
-                  title={t('page.unloadAll')}
+                  title={t('page.unloadAllTip')}
                   className="h-7 gap-1 px-2 text-[11px]"
                 >
                   <PowerOff className="h-3 w-3" />

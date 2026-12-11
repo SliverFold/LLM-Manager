@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.457] - 2026-12-10
+
+- **Unload all now force-purges stragglers (no reboot needed)** — graceful stop scripts don't reclaim everything: llama.cpp/vLLM children can outlive their wrapper, and engine containers keep tens of GB of shared-memory weight caches until the container itself stops. After the normal stop, `/api/stop_all` sweeps strictly per service card — each service's own `process_pattern` (same regex the status card uses) and its own `container_name`, same-UID kills only, never our own process tree or Hermes. Untracked containers (searxng) and unrelated processes are never touched. The toast reports processes/containers killed and GB of RAM freed; hovering the button explains that some backends cache weights until force-unloaded (first reload is slower after).
+
 # [0.5.456] - 2026-12-10
 
 - **Fixed: the Update Manager row still appeared in the AppImage window when AppRun ATTACHED it to a running installer backend on :9000** — the 0.5.455 gating asked the backend, and the installer backend truthfully said self-update works while the user was looking at the AppImage. Now the shell decides first: the AppImage pywebview bridge exposes `app_kind() === 'appimage'` and the frontend hides the row in any pywebview window, regardless of which backend answers. Browser/installer behavior unchanged (backend probe).
