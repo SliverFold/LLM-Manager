@@ -2,6 +2,17 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.469] - 2026-12-11
+
+- **Fixed: Benchmark Center and Basalt tuning dropdowns are now the themed
+  CustomSelect everywhere** — the native `<select>` lists they shipped with render
+  as a small browser-painted box (white-on-dark) with the model text crammed
+  inside. Target, preset, profile (Auto-Tuning + Recommendations), history
+  status/sort pickers and the Basalt option/bench pickers all use the same
+  themed popover pickers as the rest of the Manager; the custom-preset quality-
+  suite multi-select became themed toggle chips (native multi-select lists are
+  the same problem, with no keyboard affordance).
+
 # [0.5.468] - 2026-12-11
 
 - **Merged PRs #8–#11 from anddom03** (Windows/Blackwell line): Basalt packs become
