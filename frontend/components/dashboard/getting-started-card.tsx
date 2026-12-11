@@ -24,7 +24,7 @@ const HARDWARE: { label: string; cls: string }[] = [
 const STEPS: { title: string; body: ReactNode }[] = [
   {
     title: 'Install the chat frontends',
-    body: 'Hermes (chat + agents), OpenViking (long-term memory), Hermes VCC (speeds up context compaction a lot). One click each on the installer cards below. More frontends coming.',
+    body: 'Hermes (chat + agents), OpenViking (long-term memory), Hermes VCC (speeds up context compaction a lot — once installed, the Hermes Profiles card has a one-time "VCC on all profiles" toggle, and new service cards get it automatically). One click each on the installer cards below. More frontends coming.',
   },
   {
     title: 'Install a backend for your hardware',
@@ -45,7 +45,7 @@ const STEPS: { title: string; body: ReactNode }[] = [
   },
   {
     title: 'Click the chat button',
-    body: 'Under Model Chats on the left. A new browser tab opens with Hermes chatting to your model.',
+    body: 'Under Model Chats on the left. A new browser tab opens with Hermes chatting to your model — other harnesses (OpenCode, OpenClaw, OpenHands) appear in the same list as their rows.',
   },
   {
     title: 'They are fully agentic',
@@ -81,6 +81,16 @@ const MODEL_ROUTES: { backend: string; note: string; file: string }[] = [
     backend: 'LM Studio',
     note: 'the easiest way to run quantized chat models — the GGUF loader',
     file: '.gguf quantized (Q4_K_M, Q4_0, IQ4_XS, Q8_0, …)',
+  },
+  {
+    backend: 'llama.cpp',
+    note: 'the GGUF engine the others build on — CPU + any GPU, good MoE offload, and where the Flags/Options tuning arms live',
+    file: '.gguf quantized (+ mmproj vision files where offered)',
+  },
+  {
+    backend: 'Ollama',
+    note: 'the GGUF runner with its own model store; the Manager scans and serves what you already pulled',
+    file: 'GGUF in Ollama\'s store ("ollama pull" models)',
   },
   {
     backend: 'vLLM',
@@ -159,6 +169,12 @@ export function GettingStartedContent() {
               memory, chat files). Also shows which backends are already ready here.
             </li>
             <li>
+              <span className="font-medium text-foreground">Cloud Models</span> — the Cloud
+              card adds up to 12 endpoints (10 providers or any custom URL), lists their
+              models live with free/paid chips, and chats them through the same harnesses.
+              API keys are kept server-side and never sent to the browser.
+            </li>
+            <li>
               <span className="font-medium text-foreground">Performance benchmarks</span> —
               the Benchmark button on every service card runs a load test: per-user speed,
               combined throughput, first-word and inter-token latency (avg + p95), and
@@ -178,16 +194,28 @@ export function GettingStartedContent() {
               with per-day/week averages and cost-per-hour, in your currency.
             </li>
             <li>
+              <span className="font-medium text-foreground">Tuning</span> — every llama.cpp
+              service card has Flags/Options: verified per-vendor tuning arms (KV quant, CPU
+              threads, experts-in-RAM, draft layers…) with hardware badges, curated defaults
+              pre-selected, and a Defaults reset. Run a benchmark before and after.
+            </li>
+            <li>
+              <span className="font-medium text-foreground">Web search</span> — the SearXNG
+              installer card runs a private search engine for your agents and harnesses,
+              with a picker of ~360 engines.
+            </li>
+            <li>
               <span className="font-medium text-foreground">ComfyUI</span> — start/stop
               image & video generation from its card and watch live stats and logs;
               chat with any model here to write or fix a workflow, or queue one from a
               script through the ComfyUI API.
             </li>
             <li>
-              <span className="font-medium text-foreground">Make it yours</span> — nine
-              languages, light/dark, and two visual themes (Manager / Hermes style) from
-              the header; the Manager Update button installs new manager versions from
-              GitHub.
+              <span className="font-medium text-foreground">Make it yours</span> — ten
+              languages, light/dark, and two visual themes (Manager / Hermes style) from the
+              header. The Settings button holds Update All (one sweep updates every installed
+              tool), Backup & Restore, and the Manager Update with rollback; “Unload all” in
+              the header frees every GPU at once.
             </li>
           </ul>
         </div>

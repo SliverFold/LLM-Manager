@@ -2,6 +2,28 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.467] - 2026-12-11
+
+- **New: VCC on all profiles — one toggle, plus an install-time policy for new
+  cards.** The Hermes Profiles card (installer section) now has a "VCC on all
+  profiles" switch backed by `/api/hermes/profiles/vcc`: it sets
+  `context.engine=vcc` on every live service/cloud profile in one pass (the VCC
+  plugin itself is copied locally from an already-installed profile — no
+  network), flips back to the built-in `compressor` on a second click, and
+  reports per-profile failures honestly. When the policy is on it is stored in
+  `platform.json` (`vcc_auto_engine`), and profiles created afterwards —
+  service cards, cloud chat profiles — are seeded with VCC automatically at
+  creation. Round-trip verified live: 5/6 profiles on, off, on again.
+- **Getting Started popout brought up to the current feature surface:** the
+  backend cheat sheet gained the two missing GGUF runners (llama.cpp, Ollama),
+  step 1 mentions the new VCC-on-all toggle, step 6 names the other chat
+  harnesses, and the tour gained Cloud Models, Tuning (Flags/Options arms +
+  Defaults) and Web search (SearXNG) bullets; housekeeping now covers Settings
+  / Update All / Backup & Restore / Unload all, and the language count is ten.
+- **Fixed: `config/keys/` was not gitignored** — the unified per-card API keys
+  directory (0.5.448) sat untracked inside the repo checkout where a
+  `git add -A` could leak it. Now ignored.
+
 # [0.5.466] - 2026-12-12
 
 - **Fixed: cloud-endpoint chat profiles are no longer flagged as orphans, and

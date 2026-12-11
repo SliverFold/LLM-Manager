@@ -1840,6 +1840,53 @@ def set_vcc_engine(engine, profile=''):
     return engine, None
 
 
+def _vcc_plugin_dir(home):
+    """The VCC plugin dir inside a profile home, or None."""
+    plugins = Path(home) / 'plugins'
+    if plugins.is_dir():
+        for d in sorted(plugins.iterdir()):
+            if d.is_dir() and 'vcc' in d.name.lower():
+                return d
+    return None
+
+
+def copy_vcc_plugin(profile=''):
+    """Install the VCC plugin into a profile by copying it from another
+    profile that already has it — no network, no CLI. The plugin declares
+    zero dependencies, so the plugin dir IS the install. Returns (ok, note)."""
+    home, _ = _hermes_profile_home(profile)
+    if not (home / 'config.yaml').exists():
+        return False, f'no Hermes profile config at {home}'
+    if _vcc_plugin_dir(home):
+        return True, 'already installed'
+    root = Path.home() / '.hermes'
+    cands = []
+    if (root / 'config.yaml').exists():
+        cands.append(root)
+    pdir = root / 'profiles'
+    if pdir.is_dir():
+        cands += [d for d in sorted(pdir.iterdir())
+                  if d.is_dir() and not d.name.startswith('.')]
+    donor = None
+    for d in cands:
+        if d == home:
+            continue
+        sd = _vcc_plugin_dir(d)
+        if sd:
+            donor = sd
+            break
+    if not donor:
+        return False, ('no profile has the VCC plugin to copy from — '
+                       'install it once from the VCC card')
+    import shutil
+    try:
+        (home / 'plugins').mkdir(parents=True, exist_ok=True)
+        shutil.copytree(str(donor), str(home / 'plugins' / donor.name))
+    except OSError as e:
+        return False, f'copy failed: {e}'
+    return True, 'plugin copied from an installed profile'
+
+
 def _job_worker(job_id, log_file, cmd, cwd=None):
 
     """Run the install command, streaming its output to the job log file."""

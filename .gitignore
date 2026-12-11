@@ -85,3 +85,4 @@ config/update_history.json
 # runtime alert state (backend recreates with defaults)
 config/alerts.json
 config/cloud.json
+config/keys/

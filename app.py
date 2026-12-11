@@ -5471,6 +5471,8 @@ def _point_hermes_profile_at_gateway(service_key, service):
         ('model.context_length', '0'),
     ]
     _apply_profile_settings(profile, pdir, settings, env, force=created)
+    if created:
+        _apply_vcc_auto(profile)
     return profile
 
 
@@ -5658,6 +5660,8 @@ def _ensure_cloud_hermes_profile(eid, ep, model_id):
         ('model.context_length', '0'),
     ]
     _apply_profile_settings(profile, pdir, settings, env, force=created)
+    if created:
+        _apply_vcc_auto(profile)
     if eps.get(eid) is not None and (eps[eid].get('hermes_profile') or '') != profile:
         eps[eid]['hermes_profile'] = profile
         _cloud_save(eps)
@@ -7586,6 +7590,42 @@ def _service_profile_map():
     return out
 
 
+def _live_profile_names():
+    """Hermes profiles owned by something live: service cards AND cloud
+    endpoints (cloud Chat profiles are claimed in cloud.json, not SERVICES —
+    reading only SERVICES made them look orphaned after every chat)."""
+    live = set()
+    for k, s in list(SERVICES.items()):
+        try:
+            p = _hermes_profile_for_service(k, s)
+        except Exception:
+            p = ''
+        if p:
+            live.add(p)
+    for ep in _cloud_load().values():
+        p = (ep.get('hermes_profile') or '').strip()
+        if p:
+            live.add(p)
+    return live
+
+
+def _apply_vcc_auto(profile):
+    """VCC auto-apply policy (Hermes Profiles card): when on, a freshly
+    created profile gets the VCC plugin (local copy from an installed
+    profile — no network) and context.engine=vcc before its first chat.
+    Only NEW profiles are touched: an existing profile's engine — possibly
+    chosen per-profile with /vcc — is never overridden. Best-effort: a chat
+    must never fail because a compaction policy could not be applied."""
+    try:
+        from loaders.base import load_platform_config
+        if (load_platform_config().get('vcc_auto_engine') or '') != 'vcc':
+            return
+        installer.copy_vcc_plugin(profile)
+        installer.set_vcc_engine('vcc', profile)
+    except Exception:
+        pass
+
+
 def _ensure_hermes_profile(service_key, service):
     """Create + configure a Hermes profile for a paiton/vllm/lmstudio service on
     first use, so the chat button can open a Hermes chat bound to this service's
@@ -7630,6 +7670,8 @@ def _ensure_hermes_profile(service_key, service):
         ('model.context_length', ctx_val),
     ]
     _apply_profile_settings(profile, pdir, settings, env, force=created)
+    if created:
+        _apply_vcc_auto(profile)
     return profile
 
 
@@ -7706,6 +7748,8 @@ def _ensure_strata_hermes_profile(service_key, service):
         ('model.context_length', '0'),
     ]
     _apply_profile_settings(profile, pdir, settings, env, force=created)
+    if created:
+        _apply_vcc_auto(profile)
     return profile
 
 
@@ -12687,30 +12731,67 @@ def hermes_profiles():
     c = _HPROF_CACHE
     if c['key'] == jkey and c['data'] is not None and now - c['ts'] < _HPROF_TTL:
         return jsonify(c['data'])
-    live = set()
-    for k, s in list(SERVICES.items()):
-        try:
-            p = _hermes_profile_for_service(k, s)
-        except Exception:
-            p = ''
-        if p:
-            live.add(p)
-    # Cloud cards live in cloud.json, NOT SERVICES — a cloud card's Chat
-    # button creates its Hermes profile (bound back via ep['hermes_profile']).
-    # Without this claim every cloud chat profile reads as an orphan the
-    # moment the chat has been opened once.
-    for ep in _cloud_load().values():
-        p = (ep.get('hermes_profile') or '').strip()
-        if p:
-            live.add(p)
+    live = _live_profile_names()
     profiles = installer.detect_orphan_profiles(live)
+    # Compaction engine per profile (vcc | compressor) for the VCC control.
+    vcc_state = {p['id']: (p.get('engine') or 'compressor')
+                 for p in installer.detect_vcc_profiles()}
+    for p in profiles:
+        p['engine'] = vcc_state.get(p['id'], 'compressor')
+    from loaders.base import load_platform_config
     data = {
         'profiles': profiles,
         'live_count': sum(1 for p in profiles if p['live']),
         'orphan_count': sum(1 for p in profiles if not p['live']),
+        'vcc': {'policy': str(load_platform_config().get('vcc_auto_engine') or ''),
+                'on': sum(1 for p in profiles if p['live'] and p['engine'] == 'vcc')},
     }
     c['key'], c['ts'], c['data'] = jkey, now, data
     return jsonify(data)
+
+
+@app.route('/api/hermes/profiles/vcc', methods=['POST'])
+def hermes_profiles_vcc():
+    """Force the compaction engine across every Hermes profile that a live
+    service or cloud endpoint owns ('default' included), and set the
+    auto-apply policy for profiles created later. VCC installs by copying
+    the plugin from a profile that already has it — zero network — so
+    installing it once anywhere makes it available everywhere. Switching
+    back to 'compressor' restores stock compaction without uninstalling."""
+    body = request.get_json(silent=True) or {}
+    engine = body.get('engine')
+    if engine not in ('vcc', 'compressor'):
+        return jsonify({'success': False,
+                        'message': "engine must be 'vcc' or 'compressor'"}), 400
+    results = {}
+    for pid in ['default'] + sorted(_live_profile_names()):
+        ok, note = True, ''
+        if engine == 'vcc':
+            ok, note = installer.copy_vcc_plugin(pid)
+        if ok:
+            e, err = installer.set_vcc_engine(engine, pid)
+            ok, note = (e is not None), (err or note)
+        results[pid] = {'ok': ok, 'note': note}
+    # Persist the policy for profiles created later (vcc -> auto on,
+    # compressor -> auto off), same write-back pattern as the config editors.
+    from loaders.base import PLATFORM_CONFIG_FILE
+    try:
+        try:
+            with open(PLATFORM_CONFIG_FILE) as f:
+                pcfg = json.load(f)
+        except (FileNotFoundError, json.JSONDecodeError):
+            pcfg = {}
+        pcfg['vcc_auto_engine'] = engine if engine == 'vcc' else ''
+        tmp = PLATFORM_CONFIG_FILE + '.tmp'
+        with open(tmp, 'w') as f:
+            json.dump(pcfg, f, indent=4)
+        os.replace(tmp, PLATFORM_CONFIG_FILE)
+    except OSError:
+        pass
+    _HPROF_CACHE['key'] = None  # the next card open re-scans
+    n_ok = sum(1 for r in results.values() if r['ok'])
+    return jsonify({'success': True, 'engine': engine,
+                    'updated': n_ok, 'total': len(results), 'results': results})
 
 
 @app.route('/api/hermes/profiles/remove', methods=['POST'])

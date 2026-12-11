@@ -24,6 +24,9 @@ DEFAULT_PLATFORM_CONFIG = {
     "hf_cache": "~/.cache/huggingface",
     # Directories to scan for GGUF files (llama.cpp)
     "gguf_dirs": ["~/models/gguf"],
+    # Auto-apply Hermes VCC to every Hermes profile created later
+    # ('vcc' = on, '' = stock compaction). Set by the Hermes Profiles card.
+    "vcc_auto_engine": "",
     # Extra model dirs to scan (any loader)
     "extra_model_dirs": [],
     # Dirs scanned for the Model Map only — model homes the manager doesn't
