@@ -694,6 +694,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.453 (2026-12-10): **Appearance picker redesigned** — a Frontend dropdown (Manager | Hermes) reveals that frontend's style options in a dropdown below it, plus a new Force all Light/Dark that sets one tone across Manager and Hermes at once. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.452 (2026-12-10): **Language pill → sidebar** — moved out of the top bar to sit directly under the Getting Started pill; menu-coordinator exclusivity unchanged. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.451 (2026-12-10): **Chat rows open in ~2 s, not 10-25 s** — the per-click Hermes profile re-sync no longer cold-starts the CLI seven times; it diffs `config.yaml` in-process and only shells out for real changes. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.450 (2026-12-10): **Language back in the bar, Chat toggle gone** — the language button is one click away again, and the inline Dashboard|Chat toggle is removed; chats launch as tabs from the sidebar. Details in [CHANGELOG.md](CHANGELOG.md).

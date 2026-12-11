@@ -1,10 +1,10 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import { Check, Loader2, Moon, Monitor, Palette, Sparkles, Sun } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Loader2, Moon, Sun } from 'lucide-react';
 import { useLang } from '@/lib/i18n';
 import { getApiUrl } from '@/lib/api-config';
-import { announceMenuOpen, onCloseOtherMenus } from './menu-coordinator';
+import { CustomSelect } from '@/components/ui/custom-select';
 
 type ManagerMode = 'light' | 'dark' | 'system';
 interface HermesSkin { name: string; description: string }
@@ -16,6 +16,7 @@ interface HermesTheme {
 
 const STORAGE_KEY = 'lm-theme';
 const PALETTE_KEY = 'lm-palette';
+const FRONTEND_KEY = 'lm-appearance-frontend';
 
 // Manager color templates (CSS: [data-palette=...] blocks in globals.css).
 // 'classic' is the default — no CSS overrides, exactly the original look.
@@ -65,28 +66,34 @@ const MODE_LABEL: Record<ManagerMode, string> = {
 };
 
 /**
- * Two independent style pickers in the header:
- *  - Manager: light / dark / system for this dashboard (per browser, no
- *    backend — persisted in localStorage and applied before paint in the
- *    root layout).
- *  - Hermes: the active skin for the Hermes surfaces on this machine.
- *    Setting it rewrites display.skin on every profile; the gateways' skin
- *    watchers repaint the desktop app, CLI and TUI live (~1 s), no restart.
+ * Cascading appearance picker for the Settings dialog (user redesign,
+ * 2026-12-10): a "Frontend" dropdown (Manager | Hermes — the frontends on
+ * this machine that support themes/colors), and once one is selected, a
+ * second dropdown below lists ALL options for it:
+ *  - Manager: the color templates (data-palette blocks in globals.css) plus
+ *    the light/dark/system mode (persisted per browser in localStorage,
+ *    applied before paint in the root layout).
+ *  - Hermes: the skins on this machine. Selecting one rewrites display.skin
+ *    on every profile; the gateways' skin watchers repaint the desktop app,
+ *    CLI and TUI live (~1 s), no restart.
+ * Add a new themeable frontend = one entry in FRONTENDS + its option list.
+ * Built on the shared CustomSelect listbox (never native selects).
  */
-export function ThemeToggle({ menuChannel }: { menuChannel?: string } = {}) {
+const FRONTENDS = [
+  { id: 'manager', labelKey: 'theme.managerStyle' },
+  { id: 'hermes', labelKey: 'theme.hermesStyle' },
+] as const;
+
+export function ThemeToggle() {
   const { t } = useLang();
+  const [frontend, setFrontend] = useState<'manager' | 'hermes'>('manager');
   const [managerMode, setManagerMode] = useState<ManagerMode>('system');
   const [palette, setPalette] = useState('classic');
-  const [managerOpen, setManagerOpen] = useState(false);
   const [hermes, setHermes] = useState<HermesTheme | null>(null);
-  const [hermesOpen, setHermesOpen] = useState(false);
   const [applying, setApplying] = useState(false);
   const [error, setError] = useState('');
-  const managerRef = useRef<HTMLDivElement>(null);
-  const hermesRef = useRef<HTMLDivElement>(null);
 
-  // Manager mode + template: restore both, follow the OS preference while
-  // in 'system'.
+  // Manager mode + template + last-picked frontend: restore on mount.
   useEffect(() => {
     let stored: string;
     try {
@@ -104,6 +111,9 @@ export function ThemeToggle({ menuChannel }: { menuChannel?: string } = {}) {
     const p = PALETTES.some(x => x.id === storedPalette) ? storedPalette : 'classic';
     setPalette(p);
     applyPalette(p);
+    try {
+      if (localStorage.getItem(FRONTEND_KEY) === 'hermes') setFrontend('hermes');
+    } catch { /* ignore */ }
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const onSystem = () => {
       try {
@@ -114,26 +124,22 @@ export function ThemeToggle({ menuChannel }: { menuChannel?: string } = {}) {
     return () => mq.removeEventListener('change', onSystem);
   }, []);
 
-  // Hermes skins + active state.
+  // Hermes skins + active state — fetched lazily, only once its frontend
+  // is selected (the old always-on mount fetch cost a request per dialog
+  // open even for Manager-only users).
   useEffect(() => {
+    if (frontend !== 'hermes' || hermes) return;
     fetch(getApiUrl('/api/theme/hermes'))
       .then(r => r.json())
       .then(d => { if (d?.success) setHermes(d); })
       .catch(() => {});
-  }, []);
+  }, [frontend, hermes]);
 
-  // Close menus on outside click.
-  useEffect(() => {
-    const onDown = (e: MouseEvent) => {
-      if (managerRef.current && !managerRef.current.contains(e.target as Node)) setManagerOpen(false);
-      if (hermesRef.current && !hermesRef.current.contains(e.target as Node)) setHermesOpen(false);
-    };
-    document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
-  }, []);
-
-  // Never share the corner with another header popout.
-  useEffect(() => onCloseOtherMenus('theme', () => { setManagerOpen(false); setHermesOpen(false); }, menuChannel), [menuChannel]);
+  const pickFrontend = (id: string) => {
+    const f = id === 'hermes' ? 'hermes' : 'manager';
+    setFrontend(f);
+    try { localStorage.setItem(FRONTEND_KEY, f); } catch { /* ignore */ }
+  };
 
   const chooseManager = (mode: ManagerMode) => {
     setManagerMode(mode);
@@ -154,9 +160,8 @@ export function ThemeToggle({ menuChannel }: { menuChannel?: string } = {}) {
     return vals.every(v => v === vals[0]) ? vals[0] : 'mixed';
   })();
   // Every skin some profile actually uses. With 'mixed' (profiles on
-  // different skins) NO single name matched, so the menu used to show no
-  // checkmark at all — this puts one next to each skin that is selected
-  // somewhere, with the profile count so the mix is legible.
+  // different skins) NO single name matched, so the old menu used to show
+  // no checkmark at all — the counts make the mix legible in the trigger.
   const activeSkinCounts = (() => {
     const counts = new Map<string, number>();
     for (const v of Object.values(hermes?.active || {})) {
@@ -166,7 +171,7 @@ export function ThemeToggle({ menuChannel }: { menuChannel?: string } = {}) {
   })();
 
   const chooseHermes = async (name: string) => {
-    setHermesOpen(false);
+    if (!name || name === activeHermes) return;
     setApplying(true);
     setError('');
     try {
@@ -187,95 +192,141 @@ export function ThemeToggle({ menuChannel }: { menuChannel?: string } = {}) {
     }
   };
 
-  const managerLabel = t(MODE_LABEL[managerMode] as any);
-  const paletteName = PALETTES.find(p => p.id === palette)?.name;
-  const managerValue = palette !== 'classic' ? `${managerLabel} · ${paletteName}` : managerLabel;
-  const hermesLabel = applying ? t('theme.applying')
-    : activeHermes === 'mixed' ? t('theme.mixed')
-    : activeHermes ? activeHermes
-    : t('theme.hermesStyle');
+  // Force ONE tone across every themeable frontend at once. Hermes skins
+  // carry no dark/light metadata from the backend, so the two explicitly
+  // light skins are the classifier; everything else is a dark skin.
+  // tone=light  -> 'daylight', tone=dark -> 'default'. Only applied when
+  // some profile's current skin disagrees with the requested tone.
+  const LIGHT_SKINS = new Set(['daylight', 'warm-lightmode']);
+  const forceAll = async (tone: 'light' | 'dark') => {
+    chooseManager(tone);
+    setError('');
+    // Hermes: fetch skins if this session hasn't yet, then fix any mismatch.
+    let h = hermes;
+    if (!h) {
+      try {
+        const r0 = await fetch(getApiUrl('/api/theme/hermes'));
+        const d0 = await r0.json();
+        if (d0?.success) { h = d0; setHermes(d0); }
+      } catch { /* ignore */ }
+    }
+    const actives = Object.values(h?.active || {});
+    const needs = actives.some(v => tone === 'light' ? !LIGHT_SKINS.has(v) : LIGHT_SKINS.has(v));
+    if (h && needs) {
+      setApplying(true);
+      try {
+        const r = await fetch(getApiUrl('/api/theme/hermes'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ skin: tone === 'light' ? 'daylight' : 'default' }),
+        });
+        const d = await r.json();
+        if (!d?.success) throw new Error(d?.error || 'theme request failed');
+        const r2 = await fetch(getApiUrl('/api/theme/hermes'));
+        const d2 = await r2.json();
+        if (d2?.success) setHermes(d2);
+      } catch (e: any) {
+        setError(e?.message || String(e));
+      } finally {
+        setApplying(false);
+      }
+    }
+  };
 
-  const menuCls = 'absolute right-0 top-full mt-1 z-50 min-w-[150px] rounded-lg border border-border bg-popover p-1 shadow-xl';
-  const itemCls = (sel: boolean) =>
-    `flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
-      sel ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground'}`;
-  const sectionCls = 'px-2.5 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground';
+  const captionCls = 'text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-1';
 
   return (
-    <div className="flex items-center gap-1.5">
-      {/* Manager style */}
-      <div ref={managerRef} className="relative">
-        <button
-          type="button"
-          onClick={() => { if (!managerOpen) { announceMenuOpen('theme', menuChannel); if (!menuChannel) announceMenuOpen('theme', 'settings'); } setHermesOpen(false); setManagerOpen(v => !v); }}
-          title={t('theme.managerStyle')}
-          className="flex items-center gap-1 rounded-full border border-border bg-card px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
-        >
-          <Palette size={12} />
-          <span className="hidden xl:inline whitespace-nowrap">{t('theme.managerStyle')}</span>
-          <span className="max-w-[86px] truncate text-foreground">{managerValue}</span>
-        </button>
-        {managerOpen && (
-          <div className={menuCls}>
-            <div className={sectionCls}>{t('theme.mode')}</div>
-            {(['light', 'dark', 'system'] as ManagerMode[]).map(m => (
-              <button key={m} type="button" onClick={() => chooseManager(m)} className={itemCls(managerMode === m)}>
-                {m === 'light' ? <Sun size={12} /> : m === 'dark' ? <Moon size={12} /> : <Monitor size={12} />}
-                <span className="flex-1">{t(MODE_LABEL[m] as any)}</span>
-                {managerMode === m && <Check size={12} className="text-[#c9a962]" />}
-              </button>
-            ))}
-            <div className={sectionCls}>{t('theme.template')}</div>
-            {PALETTES.map(p => (
-              <button key={p.id} type="button" onClick={() => choosePalette(p.id)} className={itemCls(palette === p.id)}>
-                <span className="h-2.5 w-2.5 rounded-full" style={{ background: p.dot }} />
-                <span className="flex-1">{p.name}</span>
-                {palette === p.id && <Check size={12} className="text-[#c9a962]" />}
-              </button>
-            ))}
-          </div>
-        )}
+    <div className="flex w-full flex-col gap-2.5">
+      <div>
+        <div className={captionCls}>{t('theme.frontend')}</div>
+        <CustomSelect
+          items={FRONTENDS.map(f => ({ value: f.id, label: t(f.labelKey as any), title: t(f.labelKey as any) }))}
+          value={frontend}
+          onChange={pickFrontend}
+        />
       </div>
 
-      {/* Hermes style */}
-      <div ref={hermesRef} className="relative">
-        <button
-          type="button"
-          onClick={() => { if (!hermesOpen) { announceMenuOpen('theme', menuChannel); if (!menuChannel) announceMenuOpen('theme', 'settings'); } setManagerOpen(false); setHermesOpen(v => !v); }}
-          disabled={applying}
-          title={t('theme.hermesStyle')}
-          className="flex items-center gap-1 rounded-full border border-border bg-card px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-60"
-        >
-          {applying ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
-          <span className="hidden xl:inline whitespace-nowrap">{t('theme.hermesStyle')}</span>
-          <span className="max-w-[80px] truncate text-foreground">{hermesLabel}</span>
-        </button>
-        {hermesOpen && (
-          <div className={menuCls}>
-            {hermes?.skins?.length ? hermes.skins.map(s => (
-              <button
-                key={s.name}
-                type="button"
-                onClick={() => chooseHermes(s.name)}
-                className={itemCls(activeHermes === s.name || activeSkinCounts.has(s.name))}
-                title={activeSkinCounts.has(s.name)
-                  ? `${s.description} — active on ${activeSkinCounts.get(s.name)} profile(s)`
-                  : s.description}
-              >
-                <span className="flex-1 truncate">{s.name}</span>
-                {activeSkinCounts.has(s.name) && (
-                  <span className="text-[10px] text-muted-foreground shrink-0">
-                    {activeSkinCounts.get(s.name)}
+      {frontend === 'manager' ? (
+        <>
+          <div>
+            <div className={captionCls}>{t('theme.template')}</div>
+            <CustomSelect
+              items={PALETTES.map(p => ({
+                value: p.id,
+                label: (
+                  <span className="flex items-center gap-2">
+                    <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: p.dot }} />
+                    {p.name}
                   </span>
-                )}
-                {activeSkinCounts.has(s.name) && <Check size={12} className="text-[#c9a962]" />}
-              </button>
-            )) : (
-              <div className="px-2.5 py-1.5 text-xs text-[#a1a1aa]">{t('theme.loading')}</div>
-            )}
-            {error && <div className="px-2.5 py-1.5 text-[11px] text-[#e25563]">{error}</div>}
+                ),
+              }))}
+              value={palette}
+              onChange={choosePalette}
+            />
           </div>
-        )}
+          <div>
+            <div className={captionCls}>{t('theme.mode')}</div>
+            <CustomSelect
+              items={(['light', 'dark', 'system'] as ManagerMode[]).map(m => (
+                { value: m, label: t(MODE_LABEL[m] as any) }
+              ))}
+              value={managerMode}
+              onChange={v => chooseManager(v as ManagerMode)}
+            />
+          </div>
+        </>
+      ) : (
+        <div>
+          <div className={`${captionCls} flex items-center gap-1.5`}>
+            <span>{t('theme.hermesStyle')}</span>
+            {applying && <Loader2 size={11} className="animate-spin text-muted-foreground" />}
+          </div>
+          <CustomSelect
+            items={(hermes?.skins || []).map(s => ({
+              value: s.name,
+              title: activeSkinCounts.has(s.name)
+                ? `${s.description} — active on ${activeSkinCounts.get(s.name)} profile(s)`
+                : s.description,
+              label: activeSkinCounts.has(s.name)
+                ? `${s.name}  ·  ${activeSkinCounts.get(s.name)}`
+                : s.name,
+            }))}
+            // 'mixed' (profiles on different skins) has no single value:
+            // show it as the placeholder instead of a fake selection.
+            value={activeHermes && activeHermes !== 'mixed' ? activeHermes : ''}
+            placeholder={!hermes ? t('theme.loading')
+              : activeHermes === 'mixed' ? t('theme.mixed')
+              : ''}
+            disabled={applying || !hermes}
+            onChange={chooseHermes}
+          />
+        </div>
+      )}
+
+      <div>
+        <div className={`${captionCls} flex items-center gap-1.5`}>
+          <span>{t('theme.forceAll')}</span>
+          {applying && <Loader2 size={11} className="animate-spin text-muted-foreground" />}
+        </div>
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            disabled={applying}
+            onClick={() => forceAll('light')}
+            className="flex h-7 items-center justify-center gap-1.5 rounded-md border border-border/60 bg-muted/40 text-xs text-foreground transition-colors hover:bg-muted/60 disabled:opacity-50"
+          >
+            <Sun size={12} /> {t('theme.light')}
+          </button>
+          <button
+            type="button"
+            disabled={applying}
+            onClick={() => forceAll('dark')}
+            className="flex h-7 items-center justify-center gap-1.5 rounded-md border border-border/60 bg-muted/40 text-xs text-foreground transition-colors hover:bg-muted/60 disabled:opacity-50"
+          >
+            <Moon size={12} /> {t('theme.dark')}
+          </button>
+        </div>
+        {error && <div className="mt-1 text-[11px] text-[#e25563]">{error}</div>}
       </div>
     </div>
   );

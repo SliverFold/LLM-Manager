@@ -143,12 +143,10 @@ export function SettingsButton() {
               </Button>
             </div>
 
-            <div className={rowCls}>
-              <div>
-                <div className={labelCls}>{t('page.setUpdate')}</div>
-                <div className={hintCls}>{t('page.setUpdateHint')}</div>
-              </div>
-              <UpdaterButton menuChannel="settings" />
+            <div className="py-2.5 border-b border-border last:border-b-0">
+              <div className={labelCls}>{t('page.setAppearance')}</div>
+              <div className={`${hintCls} mb-2.5`}>{t('page.setAppearanceHint')}</div>
+              <ThemeToggle />
             </div>
 
             <div className={rowCls}>
@@ -173,16 +171,6 @@ export function SettingsButton() {
                 <div className={hintCls}>{t('page.backupTip')}</div>
               </div>
               <StackBackupButtons menuChannel="settings" />
-            </div>
-
-            <div className={rowCls}>
-              <div>
-                <div className={labelCls}>{t('page.setAppearance')}</div>
-                <div className={hintCls}>{t('page.setAppearanceHint')}</div>
-              </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                <ThemeToggle menuChannel="settings" />
-              </div>
             </div>
 
             <div className={rowCls}>
