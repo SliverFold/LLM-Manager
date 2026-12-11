@@ -12,12 +12,9 @@ import { LiveBenchCard } from '@/components/dashboard/livebench-card';
 import { Orderable } from '@/components/dashboard/orderable';
 import { LogsViewer } from '@/components/dashboard/logs-viewer';
 import { AddServiceDialog } from '@/components/dashboard/add-service-dialog';
-import { LanguageToggle } from '@/components/dashboard/language-toggle';
-import { ThemeToggle } from '@/components/dashboard/theme-toggle';
-import { UpdaterButton } from '@/components/dashboard/updater-button';
 import { UpdateAllButton } from '@/components/dashboard/update-all-button';
-import { StackBackupButtons } from '@/components/dashboard/stack-backup-buttons';
 import { AlertsButton } from '@/components/dashboard/alerts-button';
+import { SettingsButton } from '@/components/dashboard/settings-button';
 import { ModelsMenu } from '@/components/dashboard/models-menu';
 import { ChatTab } from '@/components/dashboard/chat-tab';
 import { InstallerSection } from '@/components/dashboard/installer-section';
@@ -28,7 +25,6 @@ import { useState, useEffect, useRef } from 'react';
 import { Server, MessageSquare, PowerOff, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { getApiUrl } from '@/lib/api-config';
-import { getSettings, saveSettings } from '@/lib/dashboard-settings';
 import { useLang } from '@/lib/i18n';
 
 export default function DashboardPage() {
@@ -198,25 +194,6 @@ export default function DashboardPage() {
 
   // "Unload all" — stop every service (big, small, dual_tp, dual_pp) at once.
   const [stopAllLoading, setStopAllLoading] = useState(false);
-  // Quit policy: should the *backend's own death* (window close, AppImage
-  // stop, restart) also unload models? Default off — models are user-owned
-  // and expensive; the Unload-all button is the explicit lever. Durable in
-  // dashboard settings (child_care_on_stop), read live by the backend.
-  const [unloadOnQuit, setUnloadOnQuit] = useState(false);
-  useEffect(() => {
-    getSettings().then(s => {
-      if (s && typeof s.child_care_on_stop === 'boolean') setUnloadOnQuit(s.child_care_on_stop);
-    });
-  }, []);
-  const toggleUnloadOnQuit = async (v: boolean) => {
-    setUnloadOnQuit(v);
-    if (await saveSettings({ child_care_on_stop: v }))
-      toast.success(v ? t('page.quitPolicyOn') : t('page.quitPolicyOff'));
-    else {
-      setUnloadOnQuit(!v);
-      toast.error(t('page.quitPolicyFailed'));
-    }
-  };
   const [showAddService, setShowAddService] = useState(false);
 
   // Dashboard | Chat tabs: Chat talks to /api/chat inside the dashboard —
@@ -373,12 +350,12 @@ export default function DashboardPage() {
         <div className="space-y-3">
           <section>
             {/* One top bar: the section title + Add service on the left, and
-                every page control on a single line to the right — the two
-                style pickers, language, the manager updater, Hugging Face and
-                Unload all. (The style/language/updater cluster used to wrap to
-                a second line below Hugging Face, costing a row of height.)
-                flex-wrap keeps the row usable on narrow screens, and Unload
-                all stays at the far right, away from the other controls. */}
+                the page controls on a single line to the right — Update All,
+                Alerts, a single Settings button (the manager updater, backup,
+                the style/language pickers, the manager log and the unload-on-
+                quit policy all live inside its dialog now — declutter) and
+                Unload all. flex-wrap keeps the row usable on narrow screens,
+                and Unload all stays at the far right. */}
             {/* No per-row nudges: collapsed main already has pl-11 so the
                 title and cards line up clear right of the parked arrow. */}
             <div className="flex flex-wrap items-center gap-2 mb-2">
@@ -415,11 +392,8 @@ export default function DashboardPage() {
               )}
               <div className="ml-auto flex flex-wrap items-center gap-1.5">
                 <UpdateAllButton />
-                <StackBackupButtons />
                 <AlertsButton />
-                <ThemeToggle />
-                <LanguageToggle />
-                <UpdaterButton />
+                <SettingsButton />
                 <ModelsMenu />
                 <Button
                   size="sm"
@@ -434,18 +408,6 @@ export default function DashboardPage() {
                     {stopAllLoading ? t('page.unloading') : t('page.unloadAll')}
                   </span>
                 </Button>
-                <label
-                  className="flex h-7 cursor-pointer select-none items-center gap-1.5 px-1 text-[11px] text-muted-foreground"
-                  title={t('page.unloadOnQuitHint')}
-                >
-                  <input
-                    type="checkbox"
-                    className="h-3 w-3 cursor-pointer"
-                    checked={unloadOnQuit}
-                    onChange={e => toggleUnloadOnQuit(e.target.checked)}
-                  />
-                  <span className="hidden xl:inline">{t('page.unloadOnQuit')}</span>
-                </label>
               </div>
             </div>
 

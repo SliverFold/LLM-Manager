@@ -50,7 +50,7 @@ export function ModelsMenu() {
       <Button
         size="sm"
         variant="outline"
-        onClick={() => { if (!open) announceMenuOpen('models'); setOpen(!open); }}
+        onClick={() => { if (!open) { announceMenuOpen('models'); announceMenuOpen('models', 'settings'); } setOpen(!open); }}
         title={t('page.models')}
         className="h-7 gap-1 px-2 text-[11px]"
       >

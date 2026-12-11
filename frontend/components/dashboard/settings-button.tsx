@@ -1,0 +1,232 @@
+'use client';
+
+// Header "Settings" button — one dialog that gathers the Manager's own
+// controls so the top bar stays decluttered (user-directed, 2026-12-10):
+//   - Restart Manager      (was the sidebar footer button)
+//   - Manager Update       (was a top-bar button; UpdaterButton embedded)
+//   - Manager Log          (was the small button under the sidebar icon)
+//   - Backup & Restore     (was a top-bar button; StackBackupButtons embedded)
+//   - Appearance           (the two style pickers: theme + language)
+//   - Unload on quit       (was a top-bar checkbox)
+// All rows embed the ORIGINAL components — no logic is duplicated here,
+// only the Restart action (whose confirm+poll lives on in this file).
+import { useEffect, useState } from 'react';
+import { FileText, RefreshCw, Settings } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { getApiUrl } from '@/lib/api-config';
+import { getSettings, saveSettings } from '@/lib/dashboard-settings';
+import { useLang } from '@/lib/i18n';
+import { toast } from 'sonner';
+import { announceMenuOpen, MENU_OPEN_EVENT } from './menu-coordinator';
+import { LogsViewer } from './logs-viewer';
+import { StackBackupButtons } from './stack-backup-buttons';
+import { ThemeToggle } from './theme-toggle';
+import { LanguageToggle } from './language-toggle';
+import { UpdaterButton } from './updater-button';
+
+// Popouts embedded in this dialog coordinate on their own menu channel, so
+// opening the theme/language/updater/backup popouts never reaches the
+// top-bar coordinator (which would close the Settings dialog itself), while
+// siblings still never stack.
+const EMBED_CHANNEL = 'settings';
+// ids of the popouts embedded in this dialog (announced on the DEFAULT
+// channel by their components): they must not close the parent dialog.
+const EMBEDDED_IDS = new Set(['theme', 'language', 'backup-dialog', 'updater-dialog']);
+
+export function SettingsButton() {
+  const { t } = useLang();
+  const [open, setOpen] = useState(false);
+
+  // Opening Settings closes the OTHER top-bar dialogs; announcements from
+  // its own embedded popouts (same default channel, EMBEDDED_IDS) do not.
+  useEffect(() => { if (open) announceMenuOpen('settings-dialog'); }, [open]);
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const id = (e as CustomEvent).detail;
+      if (id !== 'settings-dialog' && !EMBEDDED_IDS.has(id)) setOpen(false);
+    };
+    window.addEventListener(MENU_OPEN_EVENT, onOpen);
+    return () => window.removeEventListener(MENU_OPEN_EVENT, onOpen);
+  }, []);
+
+  // -- Restart Manager (moved out of the sidebar footer) ------------------
+  // The backend loads services.json only at import, so an on-disk edit is
+  // invisible until a restart. The POST may not return (the backend is
+  // killed by its own restart), so poll until /api/system answers again.
+  const [restarting, setRestarting] = useState(false);
+  const restartManager = async () => {
+    if (restarting) return;
+    if (!window.confirm(t('sidebar.restartConfirm'))) return;
+    setRestarting(true);
+    try {
+      await fetch(getApiUrl('/api/manager/restart'), { method: 'POST' });
+    } catch {
+      // expected — the backend is restarting, so the POST may not return
+    }
+    const start = Date.now();
+    while (Date.now() - start < 30000) {
+      await new Promise(r => setTimeout(r, 1000));
+      try {
+        const res = await fetch(getApiUrl('/api/system'));
+        if (res.ok) break;
+      } catch {
+        // backend still down
+      }
+    }
+    setRestarting(false);
+  };
+
+  // -- Manager Log (was the little button under the sidebar icon) ---------
+  const [mgrLogsOpen, setMgrLogsOpen] = useState(false);
+  const [mgrLogUnit, setMgrLogUnit] = useState<'backend' | 'frontend'>('backend');
+
+  // -- Unload on quit (was a top-bar checkbox) -----------------------------
+  // Durable in dashboard settings (child_care_on_stop), read live by the
+  // backend on its own stop. Default off: models are user-owned.
+  const [unloadOnQuit, setUnloadOnQuit] = useState(false);
+  useEffect(() => {
+    getSettings().then(s => {
+      if (s && typeof s.child_care_on_stop === 'boolean') setUnloadOnQuit(s.child_care_on_stop);
+    });
+  }, []);
+  const toggleUnloadOnQuit = async (v: boolean) => {
+    setUnloadOnQuit(v);
+    if (await saveSettings({ child_care_on_stop: v }))
+      toast.success(v ? t('page.quitPolicyOn') : t('page.quitPolicyOff'));
+    else {
+      setUnloadOnQuit(!v);
+      toast.error(t('page.quitPolicyFailed'));
+    }
+  };
+
+  const rowCls = 'flex items-center justify-between gap-3 py-2.5 border-b border-border last:border-b-0';
+  const labelCls = 'text-xs font-semibold text-foreground';
+  const hintCls = 'text-[10px] text-muted-foreground mt-0.5 max-w-[46ch]';
+
+  return (
+    <>
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={() => setOpen(o => !o)}
+        title={t('page.settingsTip')}
+        className="h-7 gap-1 px-2 text-[11px]"
+      >
+        <Settings className="h-3 w-3" />
+        <span className="hidden xl:inline">{t('page.settings')}</span>
+      </Button>
+
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Settings className="h-4 w-4 text-primary" />
+              {t('page.settingsTitle')}
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="flex flex-col">
+            <div className={rowCls}>
+              <div>
+                <div className={labelCls}>{t('page.setRestart')}</div>
+                <div className={hintCls}>{t('page.setRestartHint')}</div>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={restartManager}
+                disabled={restarting}
+                className="h-7 shrink-0 gap-1 px-2 text-[11px]"
+              >
+                <RefreshCw className={`h-3 w-3 ${restarting ? 'animate-spin' : ''}`} />
+                {restarting ? t('sidebar.restarting') : t('sidebar.restartManager')}
+              </Button>
+            </div>
+
+            <div className={rowCls}>
+              <div>
+                <div className={labelCls}>{t('page.setUpdate')}</div>
+                <div className={hintCls}>{t('page.setUpdateHint')}</div>
+              </div>
+              <UpdaterButton menuChannel="settings" />
+            </div>
+
+            <div className={rowCls}>
+              <div>
+                <div className={labelCls}>{t('page.setLog')}</div>
+                <div className={hintCls}>{t('page.setLogHint')}</div>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => { announceMenuOpen('settings-log', EMBED_CHANNEL); setMgrLogsOpen(true); }}
+                className="h-7 shrink-0 gap-1 px-2 text-[11px]"
+              >
+                <FileText className="h-3 w-3" />
+                {t('gs.logs')}
+              </Button>
+            </div>
+
+            <div className={rowCls}>
+              <div>
+                <div className={labelCls}>{t('page.backupTitle')}</div>
+                <div className={hintCls}>{t('page.backupTip')}</div>
+              </div>
+              <StackBackupButtons menuChannel="settings" />
+            </div>
+
+            <div className={rowCls}>
+              <div>
+                <div className={labelCls}>{t('page.setAppearance')}</div>
+                <div className={hintCls}>{t('page.setAppearanceHint')}</div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <ThemeToggle menuChannel="settings" />
+                <LanguageToggle menuChannel="settings" />
+              </div>
+            </div>
+
+            <div className={rowCls}>
+              <div>
+                <div className={labelCls}>{t('page.unloadOnQuit')}</div>
+                <div className={hintCls}>{t('page.unloadOnQuitHint')}</div>
+              </div>
+              <label className="flex h-7 shrink-0 cursor-pointer select-none items-center gap-1.5 text-[11px] text-muted-foreground"
+                     title={t('page.unloadOnQuit')}>
+                <input
+                  type="checkbox"
+                  className="h-3 w-3 cursor-pointer"
+                  checked={unloadOnQuit}
+                  onChange={e => toggleUnloadOnQuit(e.target.checked)}
+                />
+                {t('page.unloadOnQuit')}
+              </label>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Manager's own log — backend unit or web-ui unit, live-tailed */}
+      <LogsViewer
+        logUrl={`/api/manager/logs?unit=${mgrLogUnit}&lines=400`}
+        serviceName={t(mgrLogUnit === 'backend' ? 'gs.logsBackend' : 'gs.logsFrontend')}
+        isOpen={mgrLogsOpen}
+        onClose={() => setMgrLogsOpen(false)}
+        pollSeconds={5}
+        actions={
+          <>
+            <button type="button" onClick={() => setMgrLogUnit('backend')}
+                    className={`flex h-7 items-center gap-1.5 rounded-md border px-2 text-[10px] font-semibold transition-colors ${mgrLogUnit === 'backend' ? 'border-primary/40 bg-primary/10 text-foreground' : 'border-border/60 bg-card/50 text-muted-foreground hover:border-border hover:text-foreground'}`}>
+              {t('gs.logsBackend')}
+            </button>
+            <button type="button" onClick={() => setMgrLogUnit('frontend')}
+                    className={`flex h-7 items-center gap-1.5 rounded-md border px-2 text-[10px] font-semibold transition-colors ${mgrLogUnit === 'frontend' ? 'border-primary/40 bg-primary/10 text-foreground' : 'border-border/60 bg-card/50 text-muted-foreground hover:border-border hover:text-foreground'}`}>
+              {t('gs.logsFrontend')}
+            </button>
+          </>
+        }
+      />
+    </>
+  );
+}

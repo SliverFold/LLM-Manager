@@ -9,18 +9,18 @@ import { announceMenuOpen, onCloseOtherMenus } from './menu-coordinator';
 // in localStorage (by the LanguageProvider) and applied to every UI string
 // via t(). Styled as a pill so it matches the two style pickers beside it
 // (theme-toggle.tsx) instead of looking like a sidebar control.
-export function LanguageToggle() {
+export function LanguageToggle({ menuChannel }: { menuChannel?: string } = {}) {
   const { lang, setLang, t } = useLang();
   const [open, setOpen] = useState(false);
   const current = LANGS.find((l) => l.code === lang) ?? LANGS[0];
 
   // Never share the corner with another header popout.
-  useEffect(() => onCloseOtherMenus('language', () => setOpen(false)), []);
+  useEffect(() => onCloseOtherMenus('language', () => setOpen(false), menuChannel), [menuChannel]);
 
   return (
     <div className="relative">
       <button
-        onClick={() => { if (!open) announceMenuOpen('language'); setOpen(!open); }}
+        onClick={() => { if (!open) { announceMenuOpen('language', menuChannel); if (!menuChannel) announceMenuOpen('language', 'settings'); } setOpen(!open); }}
         className="flex items-center gap-1 rounded-full border border-border bg-card px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
         title="Language"
       >

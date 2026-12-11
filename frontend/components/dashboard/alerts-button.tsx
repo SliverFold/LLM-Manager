@@ -83,7 +83,7 @@ export function AlertsButton() {
 
   useEffect(() => {
     if (open) {
-      announceMenuOpen('alerts-dialog');
+      announceMenuOpen('alerts-dialog'); announceMenuOpen('alerts-dialog', 'settings');
       localStorage.setItem(SEEN_KEY, String(Math.floor(Date.now() / 1000)));
       setUnseen(0);
     }

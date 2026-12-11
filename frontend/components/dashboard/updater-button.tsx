@@ -13,7 +13,7 @@ import { announceMenuOpen, onCloseOtherMenus } from './menu-coordinator';
 // dialog. Rendered in the single top header row, next to the style pickers,
 // the language picker and the Hugging Face / Unload All buttons; it used to
 // sit in the sidebar header next to the language toggle.
-export function UpdaterButton() {
+export function UpdaterButton({ menuChannel }: { menuChannel?: string } = {}) {
   const { t } = useLang();
 
   interface UpdateCheck {
@@ -54,8 +54,8 @@ export function UpdaterButton() {
   }, []);
 
   // Only one top-right popout at a time (Update-All progress auto-opens).
-  useEffect(() => { if (updateCheck !== null) announceMenuOpen('updater-dialog'); }, [updateCheck]);
-  useEffect(() => onCloseOtherMenus('updater-dialog', () => setUpdateCheck(null)), []);
+  useEffect(() => { if (updateCheck !== null) { announceMenuOpen('updater-dialog', menuChannel); if (!menuChannel) announceMenuOpen('updater-dialog', 'settings'); } }, [updateCheck, menuChannel]);
+  useEffect(() => onCloseOtherMenus('updater-dialog', () => setUpdateCheck(null), menuChannel), [menuChannel]);
 
   const checkForUpdates = async () => {
     setChecking(true);

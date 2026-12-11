@@ -33,7 +33,7 @@ export function UpdateAllButton() {
 
   // Only one top-right popout at a time (this dialog also auto-opens on
   // progress events, which could otherwise land on top of the updater dialog).
-  useEffect(() => { if (open) announceMenuOpen('update-all-dialog'); }, [open]);
+  useEffect(() => { if (open) { announceMenuOpen('update-all-dialog'); announceMenuOpen('update-all-dialog', 'settings'); } }, [open]);
   useEffect(() => onCloseOtherMenus('update-all-dialog', () => setOpen(false)), []);
 
   const fetchState = useCallback(async () => {

@@ -28,7 +28,7 @@ function prettySnapshot(name: string): string {
   return `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]} · ${m[7]}`;
 }
 
-export function StackBackupButtons() {
+export function StackBackupButtons({ menuChannel }: { menuChannel?: string } = {}) {
   const { t } = useLang();
   const [open, setOpen] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
@@ -49,12 +49,12 @@ export function StackBackupButtons() {
   // Only one top-right popout at a time; opening this closes the others.
   useEffect(() => {
     if (open) {
-      announceMenuOpen('backup-dialog');
+      announceMenuOpen('backup-dialog', menuChannel); if (!menuChannel) announceMenuOpen('backup-dialog', 'settings');
       loadSnapshots();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
-  useEffect(() => onCloseOtherMenus('backup-dialog', () => setOpen(false)), []);
+  useEffect(() => onCloseOtherMenus('backup-dialog', () => setOpen(false), menuChannel), [menuChannel]);
 
   // Fetch as a blob so success/failure can be toasted, then a throwaway <a>
   // saves it under the server-provided filename.

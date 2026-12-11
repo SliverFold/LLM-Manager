@@ -73,7 +73,7 @@ const MODE_LABEL: Record<ManagerMode, string> = {
  *    Setting it rewrites display.skin on every profile; the gateways' skin
  *    watchers repaint the desktop app, CLI and TUI live (~1 s), no restart.
  */
-export function ThemeToggle() {
+export function ThemeToggle({ menuChannel }: { menuChannel?: string } = {}) {
   const { t } = useLang();
   const [managerMode, setManagerMode] = useState<ManagerMode>('system');
   const [palette, setPalette] = useState('classic');
@@ -133,7 +133,7 @@ export function ThemeToggle() {
   }, []);
 
   // Never share the corner with another header popout.
-  useEffect(() => onCloseOtherMenus('theme', () => { setManagerOpen(false); setHermesOpen(false); }), []);
+  useEffect(() => onCloseOtherMenus('theme', () => { setManagerOpen(false); setHermesOpen(false); }, menuChannel), [menuChannel]);
 
   const chooseManager = (mode: ManagerMode) => {
     setManagerMode(mode);
@@ -207,7 +207,7 @@ export function ThemeToggle() {
       <div ref={managerRef} className="relative">
         <button
           type="button"
-          onClick={() => { if (!managerOpen) announceMenuOpen('theme'); setHermesOpen(false); setManagerOpen(v => !v); }}
+          onClick={() => { if (!managerOpen) { announceMenuOpen('theme', menuChannel); if (!menuChannel) announceMenuOpen('theme', 'settings'); } setHermesOpen(false); setManagerOpen(v => !v); }}
           title={t('theme.managerStyle')}
           className="flex items-center gap-1 rounded-full border border-border bg-card px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
         >
@@ -241,7 +241,7 @@ export function ThemeToggle() {
       <div ref={hermesRef} className="relative">
         <button
           type="button"
-          onClick={() => { if (!hermesOpen) announceMenuOpen('theme'); setManagerOpen(false); setHermesOpen(v => !v); }}
+          onClick={() => { if (!hermesOpen) { announceMenuOpen('theme', menuChannel); if (!menuChannel) announceMenuOpen('theme', 'settings'); } setManagerOpen(false); setHermesOpen(v => !v); }}
           disabled={applying}
           title={t('theme.hermesStyle')}
           className="flex items-center gap-1 rounded-full border border-border bg-card px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-60"
