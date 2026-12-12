@@ -165,7 +165,7 @@ export function AlertsButton() {
         variant="outline"
         onClick={() => setOpen(true)}
         title={t('page.alertsTip')}
-        className="relative h-7 gap-1 px-2 text-[11px]"
+        className="relative h-6 gap-1 px-1.5 text-[10px]"
       >
         {unseen > 0 ? <BellRing className="h-3 w-3 text-amber-500" /> : <Bell className="h-3 w-3" />}
         <span className="hidden xl:inline">{t('page.alerts')}</span>

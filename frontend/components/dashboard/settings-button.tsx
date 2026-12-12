@@ -112,7 +112,7 @@ export function SettingsButton() {
         variant="outline"
         onClick={() => setOpen(o => !o)}
         title={t('page.settingsTip')}
-        className="h-7 gap-1 px-2 text-[11px]"
+        className="h-6 gap-1 px-1.5 text-[10px]"
       >
         <Settings className="h-3 w-3" />
         <span className="hidden xl:inline">{t('page.settings')}</span>

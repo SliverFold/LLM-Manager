@@ -109,7 +109,7 @@ export function UpdateAllButton() {
         onClick={start}
         disabled={busy}
         title={running ? t('page.uaRunningTip') : t('page.updateAllTip')}
-        className="h-7 gap-1 px-2 text-[11px]"
+        className="h-6 gap-1 px-1.5 text-[10px]"
       >
         {running ? <Loader2 className="h-3 w-3 animate-spin" /> : <DownloadCloud className="h-3 w-3" />}
         {/* Label collapses below xl like the other header controls. */}

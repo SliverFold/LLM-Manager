@@ -84,7 +84,7 @@ export function BenchmarkCenterButton() {
   }, []);
   return (
     <>
-      <Button size="sm" variant="outline" className="h-7 gap-1 px-2 text-[11px]" onClick={() => setOpen(true)}
+      <Button size="sm" variant="outline" className="h-6 gap-1 px-1.5 text-[10px]" onClick={() => setOpen(true)}
               title={t('bcc.title')}>
         {running ? <Loader2 className="h-3 w-3 animate-spin" /> : <Gauge className="h-3 w-3" />}
         <span className="hidden xl:inline">{t('bcc.button')}</span>

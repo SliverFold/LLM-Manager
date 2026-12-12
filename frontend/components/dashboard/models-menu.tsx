@@ -52,7 +52,7 @@ export function ModelsMenu() {
         variant="outline"
         onClick={() => { if (!open) { announceMenuOpen('models'); announceMenuOpen('models', 'settings'); } setOpen(!open); }}
         title={t('page.models')}
-        className="h-7 gap-1 px-2 text-[11px]"
+        className="h-6 gap-1 px-1.5 text-[10px]"
       >
         <Brain className="h-3 w-3" />
         {t('page.models')}

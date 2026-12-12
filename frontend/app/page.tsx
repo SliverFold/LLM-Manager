@@ -366,7 +366,7 @@ export default function DashboardPage() {
                   size="sm"
                   variant="outline"
                   onClick={() => setShowAddService(true)}
-                  className="h-7 gap-1 px-2 text-[11px]"
+                  className="h-6 gap-1 px-1.5 text-[10px]"
                 >
                   <Plus className="h-3 w-3" />
                   {t('page.addService')}
@@ -375,7 +375,7 @@ export default function DashboardPage() {
                   size="sm"
                   variant="outline"
                   onClick={() => setShowRemoveService(true)}
-                  className="h-7 gap-1 px-2 text-[11px] text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  className="h-6 gap-1 px-1.5 text-[10px] text-destructive hover:bg-destructive/10 hover:text-destructive"
                   title={t('page.removeService')}
                 >
                   <Trash2 className="h-3 w-3" />
@@ -393,7 +393,7 @@ export default function DashboardPage() {
                   onClick={handleStopAll}
                   disabled={stopAllLoading}
                   title={t('page.unloadAllTip')}
-                  className="h-7 gap-1 px-2 text-[11px]"
+                  className="h-6 gap-1 px-1.5 text-[10px]"
                 >
                   <PowerOff className="h-3 w-3" />
                   <span className="hidden xl:inline">
