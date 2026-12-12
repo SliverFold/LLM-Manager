@@ -39,6 +39,10 @@ export interface DefaultParams {
   kv_resident_cells?: number | null; // --kv-resident
   pool_workers?: number | null; // --pool-workers
   vram_reserve_mib?: number | null; // --vram-reserve-mib
+  // Per-card floors aligned with gpus (up to 4): the loader turns the smallest
+  // into the single engine flag and claims the difference per card with the
+  // strata_reserve_hold sidecar (AMD). null entry = the base value above.
+  vram_reserve_cards?: (number | null)[] | null;
 }
 
 export interface ServiceInfo {

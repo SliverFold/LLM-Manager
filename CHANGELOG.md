@@ -2,6 +2,23 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.474] - 2026-12-12
+
+- **New: per-card VRAM floors on Strata cards.** Multi-GPU Strata services now
+  show "Per-card floors (MiB)" under "Keep off the card": keep a different
+  amount free on each card (up to 4, # matches the GPU meter). Strata only has
+  ONE --vram-reserve-mib for every card, so the smallest target becomes that
+  flag and each bigger card gets its difference claimed at container start by
+  scripts/strata_reserve_hold — a tiny HIP holder mounted through
+  scripts/strata_hold_entry.sh (AMD images). The holder works because the
+  engine sizes its expert cache around the VRAM actually free at load ("the
+  VRAM reserve was lowered ... so the expert cache fits"): claimed memory
+  lands as an extra floor on that one card, with no engine change.
+- The holder runs INSIDE the container under its own tini, so Stop releases
+  the claimed VRAM together with everything else; no host-side process is
+  left behind. Empty entries fall back to the base "Keep off the card" value;
+  clearing all of them turns the feature off.
+
 # [0.5.473] - 2026-12-12
 
 - **Fixed: Strata "Auto" draft layer silently meant NO drafter** — the image's

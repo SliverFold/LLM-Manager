@@ -541,10 +541,17 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   const strataValue = (key: string) => {
     const draft = strataForm[key];
     if (draft !== undefined) return draft;
+    // 'vrc0'..'vrc3' draft the per-card reserve list, not a scalar param.
+    if (key.startsWith('vrc')) {
+      const arr = (service.default_params as Record<string, unknown> | undefined)
+        ?.vram_reserve_cards as (number | null)[] | undefined;
+      const v = arr?.[Number(key.slice(3))];
+      return v === undefined || v === null ? '' : String(v);
+    }
     const v = (service.default_params as Record<string, unknown> | undefined)?.[key];
     return v === undefined || v === null || v === '' ? '' : String(v);
   };
-  const postStrata = async (fields: Record<string, string | number>) => {
+  const postStrata = async (fields: Record<string, string | number | (number | null)[]>) => {
     setStrataSaving(true);
     try {
       const res = await fetch(getApiUrl(`/api/service/${serviceKey}/strata-params`), {
@@ -566,16 +573,30 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
     }
   };
   const applyStrataNumbers = async () => {
-    const fields: Record<string, number> = {};
+    const fields: Record<string, number | (number | null)[]> = {};
     STRATA_NUMBERS.forEach((f) => {
       const n = parseInt(strataValue(f.key), 10);
       fields[f.key] = Number.isFinite(n) && n > 0 ? n : 0;  // 0 = let Strata size it
     });
+    // Per-card floors ride with the same Set click. Aligned with the service's
+    // gpus; empty entries mean "same as the base Keep-off-the-card value", and
+    // an all-empty list clears the feature entirely.
+    if (strataCardGpus.length > 1) {
+      const cards = strataCardGpus.map((_, i) => {
+        const n = parseInt(strataValue(`vrc${i}`), 10);
+        return Number.isFinite(n) && n > 0 ? n : null;
+      });
+      fields['vram_reserve_cards'] = cards.some((c) => c !== null) ? cards : [];
+    }
     if (await postStrata(fields)) {
       setStrataForm({});
       toast.success(t('sd.strataSetDone'));
     }
   };
+  // Cards the per-card floors apply to: the service's own gpu picks, capped
+  // at 4 (the backend's limit). One card -> the row never renders.
+  const strataCardGpus = (((service.default_params as Record<string, unknown> | undefined)
+    ?.gpus as number[] | undefined) ?? []).slice(0, 4);
   const setStrataChoice = async (key: string, value: string) => {
     setStrataForm((prev) => ({ ...prev, [key]: value }));
     if (!(await postStrata({ [key]: value }))) {
@@ -1999,6 +2020,34 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                       </div>
                     </div>
                   </div>
+                  {/* Multi-card only: per-card keep-free floors. The engine
+                      has one reserve number for every card, so the smallest
+                      entry becomes that flag and each bigger card gets its
+                      difference claimed by a holder at container start —
+                      the engine sizes around the VRAM actually free at load,
+                      so the hold lands as an extra floor on that card only. */}
+                  {strataCardGpus.length > 1 && (
+                    <div
+                      className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-0.5"
+                      title={t('sd.strataVramCardsNote')}
+                    >
+                      <span className="text-[10px] text-muted-foreground">{t('sd.strataVramCards')}</span>
+                      {strataCardGpus.map((g, i) => (
+                        <span key={i} className="flex items-center gap-1">
+                          <span className="text-[10px] font-mono text-muted-foreground">#{g}</span>
+                          <input
+                            type="number"
+                            min={0}
+                            value={strataValue(`vrc${i}`)}
+                            placeholder={t('sd.strataBase')}
+                            disabled={strataSaving}
+                            onChange={(e) => setStrataForm((prev) => ({ ...prev, [`vrc${i}`]: e.target.value }))}
+                            className="h-6 w-16 min-w-0 rounded-md border border-input bg-transparent px-2 text-[11px] font-mono"
+                          />
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
                     {([
                       { key: 'drafting', label: t('sd.strataDrafting'), note: t('sd.strataDraftingNote'), dflt: 'auto', options: ['auto', 'mtp', 'dflash2', 'off'] },

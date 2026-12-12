@@ -764,6 +764,23 @@ class StrataLoader(Loader):
         # default_params so the card shows what the container actually gets.
         if set_vals['vram_reserve_mib'] is None:
             set_vals['vram_reserve_mib'] = VRAM_RESERVE_DEFAULT_MIB
+        # Per-card floors (vram_reserve_cards, aligned with the picked gpus):
+        # the engine has ONE --vram-reserve-mib for every card, so the smallest
+        # target becomes that flag and each card wanting more gets the
+        # DIFFERENCE claimed by scripts/strata_reserve_hold before the engine
+        # measures free VRAM — it sizes the expert cache around what is free at
+        # load ("the VRAM reserve was lowered ... so the expert cache fits"),
+        # so a pre-claimed block lands as an extra floor on that card only.
+        per_card = params.get('vram_reserve_cards')
+        hold_pairs = []
+        if isinstance(per_card, (list, tuple)) and per_card:
+            base_mib = set_vals['vram_reserve_mib']
+            targets = [(v if isinstance(v, int) and v > 0 else base_mib)
+                       for v in per_card[:len(gpus)]]
+            floor_mib = min([base_mib] + targets)
+            set_vals['vram_reserve_mib'] = floor_mib
+            hold_pairs = [f'{gpus[i]}:{tgt - floor_mib}'
+                          for i, tgt in enumerate(targets) if tgt > floor_mib]
         set_items = [f'{flag}={set_vals[pname]}'
                      for flag, pname in STRATA_SET_FLAGS if set_vals[pname]]
         if set_items:
@@ -819,6 +836,17 @@ class StrataLoader(Loader):
             f'  -e API_KEY="$API_KEY" \\',
             f'  -e GPU="{gpu_env}" \\',
         ] + env_lines
+        # Bigger per-card floors ride in as claimed VRAM: the shim starts
+        # scripts/strata_reserve_hold, waits for it to grab the difference,
+        # then hands over to the image's own ENTRYPOINT (tini + entrypoint.sh,
+        # CMD args passed through). AMD images only — the holder is a HIP
+        # binary, and NVIDIA containers renumber the cards inside anyway.
+        if hold_pairs and _vendor == 'amd':
+            mgr_scripts = os.path.normpath(os.path.join(
+                os.path.dirname(os.path.abspath(__file__)), os.pardir, 'scripts'))
+            run_lines.append(f'  -e STRATA_RESERVE_HOLD="{",".join(hold_pairs)}" \\')
+            run_lines.append(f'  -v "{mgr_scripts}":/opt/llm-mgr:ro \\')
+            run_lines.append('  --entrypoint /opt/llm-mgr/strata_hold_entry.sh \\')
         run_lines.append(f'  {IMAGE}:{tag}')
         run_block = '\n'.join(run_lines)
 
@@ -899,6 +927,10 @@ echo "strata {model} stopped"
                 # Echo the offload knobs back: the card reads them from GET /config,
                 # and the Start-time default_params merge must not drop them.
                 **set_vals,
+                # The per-card list is stored verbatim (the card's inputs show
+                # the targets, not the computed hold differences).
+                'vram_reserve_cards': (list(per_card)[:len(gpus)]
+                                       if isinstance(per_card, (list, tuple)) and per_card else None),
             },
         }
         return {'service': service, 'start_script': start_path, 'stop_script': stop_path}

@@ -1405,7 +1405,7 @@ RESET_PARAM_KEYS = (
     'kv_cache', 'kv_cache_quant', 'kv_cache_type', 'kv',
     'dtype', 'cpu_offload_gb', 'max_num_seqs', 'perf_preset',
     'ram_budget_gib', 'ram_keep_gib', 'kv_resident_cells', 'pool_workers',
-    'vram_reserve_mib', 'vision', 'drafting', 'tune', 'parallel',
+    'vram_reserve_mib', 'vram_reserve_cards', 'vision', 'drafting', 'tune', 'parallel',
 )
 
 def _cpu_name():
@@ -1691,6 +1691,36 @@ def set_service_strata_params(service_key):
         default_params[name] = val
         changed = True
 
+    # Per-card VRAM floors, aligned with the service's picked GPUs (up to 4).
+    # The engine has ONE --vram-reserve-mib for every card, so each entry is
+    # "keep at least this much free on card N"; the loader turns the smallest
+    # into the flag and claims the difference on the others with the
+    # strata_reserve_hold sidecar (the engine sizes its expert cache around the
+    # VRAM actually free at load, so a pre-claimed block lands as extra floor).
+    # An empty entry means "same as the base Keep-off-the-card value".
+    if 'vram_reserve_cards' in data:
+        raw = data['vram_reserve_cards']
+        if raw in (None, '', []):
+            default_params.pop('vram_reserve_cards', None)
+            changed = True
+        else:
+            if not isinstance(raw, list) or len(raw) > 4:
+                return jsonify({'success': False, 'message': 'vram_reserve_cards needs a list of up to 4 entries'}), 400
+            vals = []
+            for i, item in enumerate(raw):
+                if item in (None, '', 'auto'):
+                    vals.append(None)
+                    continue
+                try:
+                    v = int(item)
+                except (TypeError, ValueError):
+                    return jsonify({'success': False, 'message': f'card {i} reserve must be a number (1-16384, empty = base value)'}), 400
+                if not (1 <= v <= 16384):
+                    return jsonify({'success': False, 'message': f'card {i} reserve out of range (1-16384)'}), 400
+                vals.append(v)
+            default_params['vram_reserve_cards'] = vals
+            changed = True
+
     if 'parallel' in data:
         raw = data['parallel']
         if raw in (None, '', 0, '0', 'auto'):
@@ -1711,7 +1741,8 @@ def set_service_strata_params(service_key):
 
     return jsonify({'success': True, 'message': 'Strata settings saved (they apply on the next start)',
                     'params': {k: default_params.get(k) for k in
-                               list(STRATA_NUMBER_PARAMS) + list(STRATA_SELECT_PARAMS) + ['parallel']}})
+                               list(STRATA_NUMBER_PARAMS) + list(STRATA_SELECT_PARAMS)
+                               + ['parallel', 'vram_reserve_cards']}})
 
 def _radiance_model_entry(model):
     """Map a Radiance model display name to its catalog entry (installer.RADIANCE_MODELS).
