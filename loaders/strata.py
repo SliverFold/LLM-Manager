@@ -51,6 +51,23 @@ CONTEXT_DEFAULT = 65536
 # preset anyway (the entrypoint re-does the one-time model prep), so re-tuning
 # after a GPU change is expected rather than a surprise.
 TUNE_DEFAULT = 'quick'
+# VRAM held back per card (--vram-reserve-mib) for the desktop, driver and
+# whatever else shares the card. The 0.1.73 HIP auto-sizing claims the whole
+# card, which starves the desktop; 1.5 GiB/card is the standing default on this
+# host. Always baked into STRATA_SET — an empty param means "the default", not
+# "0"; a card setting can raise or lower it, but there is no auto for this one.
+VRAM_RESERVE_DEFAULT_MIB = 1536
+# Families whose DFlash2 drafter is a separate pack the image only fetches when
+# it is NAMED: entrypoint.sh is explicit that "auto uses one that is already in
+# /data and never downloads at a start, mtp / dflash2 name it and fetch it
+# once". A fresh service left at auto therefore booted with NO drafter at all
+# (the slow-card incident). So 'auto' resolves to dflash2 on these families,
+# which downloads it once on first start (verified per family with
+# `strata drafting plan --family X --model Y`). hy4-flash carries DFly2 inside
+# the model file, inkling-2-mini downloads dflash2 beside the pack at setup,
+# and the qwen4/qwen36/ornith packs ship MTP layers their auto does find —
+# those families keep passing auto through.
+DFLASH2_FAMILIES = ('qwen', 'swift', 'coder', 'unsloth', 'gyro', 'nvfp4')
 # Engine flags that carry the CPU/RAM offload settings. These are NOT
 # first-class container env — the entrypoint warns and drops RESIDENT_BUDGET_GIB,
 # LAYER_SPLIT, KV_STREAMING, LOW_RAM — so they ride in STRATA_SET, which the
@@ -726,8 +743,14 @@ class StrataLoader(Loader):
         if parallel != 'auto':
             env_lines.append(f'      -e PARALLEL="{parallel}" \\')
         # Draft layer = speculative decoding ("about twice as fast" per the
-        # engine's own setup output); auto lets the image fetch/use the MTP pack.
+        # engine's own setup output). The image's own auto NEVER downloads a
+        # drafter (see DFLASH2_FAMILIES), so auto resolves to the named drafter
+        # on families that have one — naming it fetches it exactly once. The
+        # resolved value is what echoes into default_params, so the card shows
+        # the flag that is really in the container, not the word "auto".
         drafting = params.get('drafting') or 'auto'
+        if drafting == 'auto' and cfg['family'] in DFLASH2_FAMILIES:
+            drafting = 'dflash2'
         if drafting != 'auto':
             env_lines.append(f'      -e DRAFTING="{drafting}" \\')
         tune = params.get('tune') or TUNE_DEFAULT
@@ -736,6 +759,11 @@ class StrataLoader(Loader):
         # CPU/RAM offload budget — see STRATA_SET_FLAGS: the only way these reach
         # the engine, since the entrypoint ignores the direct env names.
         set_vals = {pname: _num(params.get(pname)) for _flag, pname in STRATA_SET_FLAGS}
+        # The 1.5 GiB/card floor is the standing default: empty/0 on the card
+        # means "use the default", and the resolved number echoes into
+        # default_params so the card shows what the container actually gets.
+        if set_vals['vram_reserve_mib'] is None:
+            set_vals['vram_reserve_mib'] = VRAM_RESERVE_DEFAULT_MIB
         set_items = [f'{flag}={set_vals[pname]}'
                      for flag, pname in STRATA_SET_FLAGS if set_vals[pname]]
         if set_items:

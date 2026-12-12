@@ -571,7 +571,10 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
       const n = parseInt(strataValue(f.key), 10);
       fields[f.key] = Number.isFinite(n) && n > 0 ? n : 0;  // 0 = let Strata size it
     });
-    if (await postStrata(fields)) setStrataForm({});
+    if (await postStrata(fields)) {
+      setStrataForm({});
+      toast.success(t('sd.strataSetDone'));
+    }
   };
   const setStrataChoice = async (key: string, value: string) => {
     setStrataForm((prev) => ({ ...prev, [key]: value }));
@@ -1233,7 +1236,6 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   );
                 })}
             </span>
-            <span className="truncate text-[10px] text-muted-foreground">{t('sd.flagsVendorNote')}</span>
           </span>
         )}
         {perfSelected.length > 0 && (

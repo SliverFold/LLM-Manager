@@ -2,6 +2,21 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.473] - 2026-12-12
+
+- **Fixed: Strata "Auto" draft layer silently meant NO drafter** — the image's
+  own auto "uses one that is already in /data and never downloads at a start"
+  (entrypoint.sh), and the loader left `DRAFTING` unset for auto, so a fresh
+  card booted without speculative decoding (~2x slower) until the drafter was
+  named by hand. `auto` now resolves to `dflash2` on the families that have a
+  separate DFlash2 pack (qwen/swift/coder/unsloth/gyro/nvfp4 — verified with
+  `strata drafting plan`); hy4-flash (DFly2 built into the file),
+  inkling-2-mini (fetched at setup) and the MTP-shipping packs keep auto.
+- **New default: `vram-reserve-mib = 1536` (1.5 GiB free per card)** is always
+  baked into `STRATA_SET`; empty on the card means the default, not "0", and
+  the resolved value echoes into `default_params` so the card shows the flags
+  actually in the container.
+
 # [0.5.472] - 2026-12-11
 
 - **Fixed: Benchmark Center runs (incl. Quick) aborted instantly against an
