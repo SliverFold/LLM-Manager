@@ -85,7 +85,7 @@ const en: Record<string, string> = {
   'bcc.h.search': 'Search runs', 'bcc.h.allStatus': 'any status', 'bcc.h.sort': 'sort:', 'bcc.h.favorites': 'favorites',
   'bcc.h.compare': 'Compare', 'bcc.h.delete': 'Delete', 'bcc.h.deleteConfirm': 'Delete {n} run(s)? This removes their files.',
   'bcc.h.rename': 'Rename (double-click)', 'bcc.h.tags': 'Tags (comma separated)',
-  'bcc.h.legacyNote': 'Legacy rows are earlier GuideLLM / basalt-bench results, listed read-only from their original folders.',
+  'bcc.h.legacyNote': 'Legacy rows are earlier GuideLLM / basalt-bench results, listed read-only from their original folders. They can be compared: GuideLLM decode = 1000 / inter-token latency and TTFT at concurrency 1, prefill estimated from prompt tokens / TTFT, multi-request output tok/s only as aggregate throughput.',
   'inst.chatAgentNote': '(Chat/Agent)',
   'inst.ovPickerDesc': 'Viking Longterm Memory',
   'inst.benchGroup': 'Benchmarks',

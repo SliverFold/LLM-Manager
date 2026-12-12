@@ -903,7 +903,9 @@ function Comparison({ runs, ids, setIds }: any) {
   const { t } = useLang();
   const [base, setBase] = useState('');
   const [out, setOut] = useState<any>(null);
-  const mine = runs.filter((r: any) => !r.legacy);
+  // Legacy archives with performance numbers compare too; intel reports hold
+  // quality scores on another ruler and stay out.
+  const mine = runs.filter((r: any) => !r.legacy || r.legacy.source !== 'intel');
   useEffect(() => {
     if (ids.length < 1) { setOut(null); return; }
     postJ('/compare', { ids, baseline: base || ids[0] }).then((d) => setOut(d.success ? d : null)).catch(() => {});
@@ -922,6 +924,7 @@ function Comparison({ runs, ids, setIds }: any) {
           <label key={r.id} className="flex items-center gap-1.5">
             <input type="checkbox" checked={ids.includes(r.id)} onChange={(e) => setIds(e.target.checked ? [...ids, r.id] : ids.filter((x: string) => x !== r.id))} />
             <input type="radio" name="bcbase" checked={(base || ids[0]) === r.id} disabled={!ids.includes(r.id)} onChange={() => setBase(r.id)} title={t('bcc.c.baseline')} />
+            {r.legacy && <Badge variant="outline">{r.legacy.source}</Badge>}
             {r.name} · {when(r.created)} · <StatusBadge s={r.status} />
           </label>))}
         {!mine.length && <p className="text-muted-foreground">{t('bcc.noRuns')}</p>}
@@ -976,8 +979,9 @@ function History({ runs, reload, open, compare }: any) {
     });
   const meta = async (id: string, body: any) => { const d = await postJ(`/runs/${id}/meta`, body); if (d.success) reload(); else toast.error(d.message); };
   const del = async () => {
-    if (!sel.length || !confirm(t('bcc.h.deleteConfirm').replace('{n}', String(sel.length)))) return;
-    const d = await postJ('/runs/delete', { ids: sel });
+    const ids = sel.filter((x) => !x.startsWith('legacy-'));  // legacy archives are never deleted here
+    if (!ids.length || !confirm(t('bcc.h.deleteConfirm').replace('{n}', String(ids.length)))) return;
+    const d = await postJ('/runs/delete', { ids });
     toast.success(`${d.deleted?.length || 0} deleted`); setSel([]); reload();
   };
   return (
@@ -999,7 +1003,10 @@ function History({ runs, reload, open, compare }: any) {
         rows={rows.map((r: any) => {
           const h = r.headline || {};
           return [
-            r.legacy ? <Badge key="l" variant="outline">{r.legacy.source}</Badge> : <input key="c" type="checkbox" checked={sel.includes(r.id)} onChange={(e) => setSel(e.target.checked ? [...sel, r.id] : sel.filter((x) => x !== r.id))} />,
+            <span key="c" className="flex items-center gap-1">
+              {(!r.legacy || r.legacy.source !== 'intel') && <input type="checkbox" checked={sel.includes(r.id)} onChange={(e) => setSel(e.target.checked ? [...sel, r.id] : sel.filter((x) => x !== r.id))} />}
+              {r.legacy && <Badge variant="outline">{r.legacy.source}</Badge>}
+            </span>,
             r.legacy ? '' : <button key="f" onClick={() => meta(r.id, { favorite: !r.favorite })}><Star className={`h-3 w-3 ${r.favorite ? 'fill-amber-400 text-amber-400' : ''}`} /></button>,
             r.legacy ? r.name : <button key="n" className="underline" title={t('bcc.h.rename')} onDoubleClick={() => { const n = prompt(t('bcc.h.rename'), r.name); if (n) void meta(r.id, { name: n }); }} onClick={() => open(r.id)}>{r.name}</button>,
             r.target?.name || NA, r.preset || NA, <StatusBadge key="s" s={r.status} />, when(r.created),

@@ -652,6 +652,7 @@ def compare(recs, base_id=None):
         cache_state = 'engine cache not cleared'
         rows.append({
             'id': r['id'], 'name': r.get('name'), 'created': r.get('created'), 'is_baseline': r is base,
+            'source': (r.get('legacy') or {}).get('source') or 'benchcenter',
             'summary': s,
             'diff': {k: {'abs': (s.get(k) - bs.get(k)) if isinstance(s.get(k), (int, float)) and isinstance(bs.get(k), (int, float)) and not isinstance(s.get(k), bool) else None,
                          'pct': stats.pct_change(s.get(k), bs.get(k)) if not isinstance(s.get(k), bool) else None}
@@ -698,7 +699,7 @@ def series(c):
 @bp.route('/compare', methods=['POST'])
 def r_compare():
     b = request.get_json(silent=True) or {}
-    recs = [store.load_run(i) for i in (b.get('ids') or []) if store.valid_id(i)]
+    recs = [store.load_any(i) for i in (b.get('ids') or [])]
     recs = [r for r in recs if r]
     if not recs:
         return jsonify({'success': False, 'message': 'pick runs of the Benchmark Center to compare'}), 400
