@@ -6549,6 +6549,183 @@ def get_manager_logs():
     except Exception as e:
         return jsonify({'success': False, 'message': str(e)})
 
+# --- Diagnostics bundle -----------------------------------------------------
+# One-click "export everything a bug report needs" (Settings → Diagnostics).
+# Secrets get explicit treatment: key files are never bundle members, and
+# every text member passes through _diag_redact(), which substitutes the
+# manager's own generated keys, webhook URLs, and common key shapes.
+DIAG_LOG_LINES = 2000               # per-unit log tail included in the bundle
+
+def _diag_secret_values():
+    """Live secret strings to strip from bundle text: every generated key
+    file, api_key fields in services.json, litellm master key, alert webhook."""
+    vals = set()
+
+    def add(s):
+        s = (s or '').strip()
+        if len(s) >= 8:
+            vals.add(s)
+
+    try:
+        for kf in Path(CONFIG_DIR / '.manager-keys').glob('*.key'):
+            add(kf.read_text())
+    except Exception:
+        pass
+    try:
+        lk = Path.home() / 'litellm' / 'manager.key'
+        if lk.exists():
+            add(lk.read_text())
+    except Exception:
+        pass
+    try:
+        add(_alerts_cfg().get('webhook_url'))
+    except Exception:
+        pass
+
+    def walk(node):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if isinstance(v, str) and re.search(r'key|token|secret', str(k), re.I):
+                    add(v)
+                else:
+                    walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+
+    try:
+        walk(json.loads(CONFIG_FILE.read_text()))
+    except Exception:
+        pass
+    return vals
+
+
+def _diag_redact(text, secrets):
+    """Replace known secrets plus common key/webhook shapes in any text
+    member of the bundle."""
+    for s in secrets:
+        text = text.replace(s, '[REDACTED-KEY]')
+    text = re.sub(r'sk-[A-Za-z0-9_\-]{16,}', '[REDACTED-KEY]', text)
+    text = re.sub(r'(?i)(["\']?(?:api[_-]?key|authorization|token)["\']?\s*[:=]\s*["\'])[^"\']+',
+                  r'\1[REDACTED-KEY]', text)
+    text = re.sub(r'https://hooks\.[^\s"\']+', '[REDACTED-WEBHOOK]', text)
+    return text
+
+
+def _manager_log_tail(unit, lines):
+    """Tail the manager's own log by unit name — same sources as
+    /api/manager/logs (Windows file logs / systemd user journal)."""
+    if pc.IS_WINDOWS:
+        component = 'frontend' if 'frontend' in unit else 'backend'
+        try:
+            with open(pc.manager_log_path(component), encoding='utf-8', errors='replace') as f:
+                return ''.join(deque(f, maxlen=lines))
+        except Exception as e:
+            return f'(no log at manager_log_path: {e})'
+    if shutil.which('journalctl') is None:
+        return '(journalctl unavailable — manager log not readable here)'
+    try:
+        r = subprocess.run(['journalctl', '--user', '-u', unit, '--no-pager',
+                            '-o', 'short-iso', '-n', str(lines)],
+                           capture_output=True, text=True, timeout=10)
+        return r.stdout or (r.stderr or 'journalctl failed').strip()
+    except Exception as e:
+        return f'(journalctl failed: {e})'
+
+
+@app.route('/api/diagnostics/bundle', methods=['GET', 'POST'])
+def diagnostics_bundle():
+    """Zip up manager logs, config, alerts, and system info for bug reports.
+    POST with JSON {client_log} also embeds the browser console tail."""
+    import io as _io
+    import zipfile as _zip
+    import platform as _uname
+
+    secrets = _diag_secret_values()
+    members = []
+
+    def member(name, text):
+        members.append((name, _diag_redact(str(text), secrets).encode('utf-8', 'replace')))
+
+    git_ok, git_sha = _git(['rev-parse', 'HEAD'], timeout=10)
+    meta = {
+        'version': _manager_version(),
+        'version_date': _manager_version_date(),
+        'git': git_sha if git_ok else '(git unavailable)',
+        'captured_at': time.strftime('%Y-%m-%dT%H:%M:%S%z'),
+        'python': sys.version,
+        'platform': ' '.join(p for p in _uname.uname() if p),
+        'cpu_count': os.cpu_count(),
+        'manager_dir': str(REPO_DIR),
+    }
+    try:
+        meta['services'] = {k: {'kind': v.get('kind'), 'state': v.get('state'),
+                                'port': v.get('port')}
+                            for k, v in SERVICES.items()}
+    except Exception as e:
+        meta['services_error'] = str(e)
+    member('meta.json', json.dumps(meta, indent=2))
+
+    member('logs/manager-backend.log',
+           _manager_log_tail(MANAGER_LOG_UNITS['backend'], DIAG_LOG_LINES))
+    member('logs/manager-frontend.log',
+           _manager_log_tail(MANAGER_LOG_UNITS['frontend'], DIAG_LOG_LINES))
+
+    try:
+        member('config/services.json', CONFIG_FILE.read_text())
+    except Exception as e:
+        member('config/services.json', f'(unreadable: {e})')
+    try:
+        member('config/alerts.json', json.dumps(
+            {'config': _alerts_cfg(), 'history': list(ALERT_HISTORY)}, indent=2))
+    except Exception as e:
+        member('config/alerts.json', f'(unreadable: {e})')
+
+    gen = []
+    try:
+        for sp in sorted((REPO_DIR / 'scripts' / 'generated').glob('*.sh')):
+            txt = sp.read_text(errors='replace')
+            gen.append(f'=== {sp.name} ===\n' + '\n'.join(txt.splitlines()[:200]))
+    except Exception as e:
+        gen.append(f'(generated scripts unreadable: {e})')
+    member('config/generated-scripts.txt', '\n\n'.join(gen) or '(none)')
+
+    gpu = []
+    nv = _nvidia_csv(['name', 'driver_version', 'memory.total'])
+    if nv:
+        gpu.append('nvidia-smi:\n' + '\n'.join(nv))
+    rs = _rocm_smi()
+    try:
+        r = subprocess.run([rs, '--showproductname', '--showmeminfo', 'vram'],
+                           capture_output=True, text=True, timeout=10)
+        if r.returncode == 0 and r.stdout.strip():
+            gpu.append('rocm-smi:\n' + r.stdout)
+    except Exception:
+        pass
+    if not gpu:
+        gpu.append('(no nvidia-smi/rocm-smi output)')
+    member('system/gpu.txt', '\n\n'.join(gpu))
+    try:
+        mem = Path('/proc/meminfo').read_text().splitlines()[:5]
+        member('system/meminfo.txt', '\n'.join(mem))
+    except Exception:
+        pass
+
+    if request.method == 'POST':
+        data = request.get_json(silent=True) or {}
+        client_log = str(data.get('client_log', ''))[-200_000:]
+        if client_log:
+            member('logs/client-console.txt', client_log)
+
+    buf = _io.BytesIO()
+    with _zip.ZipFile(buf, 'w', _zip.ZIP_DEFLATED) as zf:
+        for name, blob in members:
+            zf.writestr(name, blob)
+    buf.seek(0)
+    fname = f'llm-manager-diagnostics-{_manager_version()}-{time.strftime("%Y%m%d-%H%M%S")}.zip'
+    return send_file(buf, mimetype='application/zip', as_attachment=True, download_name=fname)
+
+
 def _median(vals):
     """Median of a small deque/list - robust to stray calibration samples."""
     v = sorted(vals)

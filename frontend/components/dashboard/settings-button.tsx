@@ -8,13 +8,15 @@
 //   - Backup & Restore     (was a top-bar button; StackBackupButtons embedded)
 //   - Appearance           (the two style pickers: theme + language)
 //   - Unload on quit       (was a top-bar checkbox)
+//   - Diagnostics bundle   (one-click redacted zip for bug reports)
 // All rows embed the ORIGINAL components — no logic is duplicated here,
 // only the Restart action (whose confirm+poll lives on in this file).
 import { useEffect, useState } from 'react';
-import { FileText, RefreshCw, Settings } from 'lucide-react';
+import { Download, FileText, RefreshCw, Settings } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { getApiUrl } from '@/lib/api-config';
+import { installClientConsole, clientConsoleTail } from '@/lib/client-console';
 import { getSettings, saveSettings } from '@/lib/dashboard-settings';
 import { useLang } from '@/lib/i18n';
 import { toast } from 'sonner';
@@ -41,6 +43,7 @@ export function SettingsButton() {
   // its own embedded popouts (same default channel, EMBEDDED_IDS) do not.
   useEffect(() => { if (open) announceMenuOpen('settings-dialog'); }, [open]);
   useEffect(() => {
+    installClientConsole(); // start buffering console errors for Diagnostics
     const onOpen = (e: Event) => {
       const id = (e as CustomEvent).detail;
       if (id !== 'settings-dialog' && !EMBEDDED_IDS.has(id)) setOpen(false);
@@ -48,6 +51,35 @@ export function SettingsButton() {
     window.addEventListener(MENU_OPEN_EVENT, onOpen);
     return () => window.removeEventListener(MENU_OPEN_EVENT, onOpen);
   }, []);
+
+  // -- Diagnostics bundle --------------------------------------------------
+  // POSTs the buffered browser console tail; the backend zips redacted
+  // logs/config/system info and the browser saves the attachment.
+  const [diagBusy, setDiagBusy] = useState(false);
+  const downloadDiagnostics = async () => {
+    if (diagBusy) return;
+    setDiagBusy(true);
+    try {
+      const res = await fetch(getApiUrl('/api/diagnostics/bundle'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ client_log: clientConsoleTail() }),
+      });
+      if (!res.ok) throw new Error((await res.text()).slice(0, 200));
+      const blob = await res.blob();
+      const m = (res.headers.get('content-disposition') || '').match(/filename="?([^";]+)"?/);
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = m ? m[1] : 'llm-manager-diagnostics.zip';
+      a.click();
+      URL.revokeObjectURL(a.href);
+      toast.success(t('page.diagDone'));
+    } catch (err) {
+      toast.error(`${t('page.diagFailed')}: ${(err as Error).message}`);
+    } finally {
+      setDiagBusy(false);
+    }
+  };
 
   // -- Restart Manager (moved out of the sidebar footer) ------------------
   // The backend loads services.json only at import, so an on-disk edit is
@@ -180,6 +212,23 @@ export function SettingsButton() {
               >
                 <FileText className="h-3 w-3" />
                 {t('gs.logs')}
+              </Button>
+            </div>
+
+            <div className={rowCls}>
+              <div>
+                <div className={labelCls}>{t('page.diagnostics')}</div>
+                <div className={hintCls}>{t('page.diagnosticsHint')}</div>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={downloadDiagnostics}
+                disabled={diagBusy}
+                className="h-7 shrink-0 gap-1 px-2 text-[11px]"
+              >
+                <Download className="h-3 w-3" />
+                {diagBusy ? t('page.diagBusy') : t('page.diagDownload')}
               </Button>
             </div>
 

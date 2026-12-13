@@ -1,0 +1,43 @@
+name: Bug report
+description: Something broke — attach the diagnostics bundle if you can.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please attach the **diagnostics bundle** if at all possible:
+        **Settings → Diagnostics Bundle → Download** in the manager UI.
+        API keys and webhooks are redacted from it automatically.
+  - type: input
+    id: version
+    attributes:
+      label: Manager version
+      description: Shown in the updater / sidebar, or meta.json inside the bundle.
+      placeholder: "0.5.475"
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Include the steps that led here — exact card/service names help.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect instead?
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Linux
+        - Windows
+        - macOS
+        - Other
+  - type: textarea
+    id: bundle
+    attributes:
+      label: Diagnostics bundle
+      description: Drag the zip in here. Redaction is automatic — still give it a quick look before posting.

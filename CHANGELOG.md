@@ -2,6 +2,20 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.476] - 2026-12-12
+
+- **Diagnostics bundle: one-click bug-report evidence.** Settings →
+  Diagnostics Bundle → Download zips the manager's backend+frontend log
+  tails, services.json, alerts, generated start scripts, GPU/CPU/memory
+  summaries, version/git meta, and the browser's console error tail
+  (new client-console buffer installed with the Settings dialog). Every
+  text member passes redaction: generated key files are never members,
+  and api_key/token/webhook values are replaced with [REDACTED] markers —
+  verified against the live host's secrets (zero leaks). Backend
+  GET/POST /api/diagnostics/bundle; works on Windows file logs and the
+  systemd journal alike. GitHub issue templates (bug report + feature)
+  now ask for the bundle.
+
 # [0.5.475] - 2026-12-12
 
 - **install_vcc.sh self-heals existing installs; VCC cards survive Hermes
