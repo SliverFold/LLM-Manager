@@ -2,6 +2,14 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.480] - 2026-12-12
+
+- **LiteLLM Gateway relabeled in the sidebar.** Its row now carries a
+  violet "Gateway" tag (border, dot and badge) instead of the amber
+  "Media" one — it fronts every service and cloud endpoint rather than
+  making media, so it gets its own color between media-amber and the
+  chat-engine green. "Gateway" translated into all 10 locales.
+
 # [0.5.479] - 2026-12-12
 
 - **Bigger tab labels in the AppImage window.** Tab text set to 15 px

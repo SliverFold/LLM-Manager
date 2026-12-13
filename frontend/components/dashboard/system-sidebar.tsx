@@ -75,9 +75,9 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
     const id = setInterval(poll, pollMs(pollSeconds, 2.5));
     return () => { cancelled = true; clearInterval(id); };
   }, [pollSeconds]);
-  const mediaRows: { key: string; label: string; url: string; port: number | null; running: boolean; ui: boolean; llm?: boolean; experimental?: boolean }[] = (() => {
+  const mediaRows: { key: string; label: string; url: string; port: number | null; running: boolean; ui: boolean; llm?: boolean; gateway?: boolean; experimental?: boolean }[] = (() => {
     if (!mediaStatus) return [];
-    const rows: { key: string; label: string; url: string; port: number | null; running: boolean; ui: boolean; llm?: boolean; experimental?: boolean }[] = [];
+    const rows: { key: string; label: string; url: string; port: number | null; running: boolean; ui: boolean; llm?: boolean; gateway?: boolean; experimental?: boolean }[] = [];
     const c = mediaStatus.comfyui;
     if (c) rows.push({ key: 'comfyui', label: 'ComfyUI', url: c.url, port: c.port, running: !!c.running, ui: true });
     const r = mediaStatus.radiance;
@@ -104,6 +104,7 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
       // green chat treatment; media engines stay amber. Running rows open
       // the local UI port (spec url is the project website, not the UI).
       rows.push({ key: `backend-${b.slug}`, label: b.name, port: b.port, running: !!b.running, ui: !!b.ui, llm: !!b.llm,
+                  gateway: b.slug === 'litellm',
                   experimental: !!b.experimental,
                   url: b.ui && b.port ? `http://127.0.0.1:${b.port}/` : '' });
     }
@@ -352,13 +353,18 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
                  the installed web backends (InvokeAI, WanGP, LocalAI,
                  ACE-Step, MusicGPT...). Amber, never green: the green
                  border means "LLM chat", these create media, and every
-                 row carries a Media tag. Running rows open the UI port. */
+                 row carries a Media tag. The LiteLLM gateway gets its own
+                 violet "Gateway" treatment — it is neither an engine nor
+                 a media maker, it fronts them all. Running rows open the
+                 UI port. */
               <button
                 key={r.key}
                 onClick={() => { if (r.running && r.url) openWebUI(r.url, r.label || 'UI', 'media'); }}
                 className={`w-full flex items-center justify-between gap-2 rounded-lg border px-2 py-1.5 text-xs font-medium transition-colors ${
                   r.running
-                    ? (r.llm
+                    ? (r.gateway
+                        ? 'border-violet-500/60 ring-1 ring-violet-500/25 bg-sidebar-accent/50 text-sidebar-foreground hover:bg-sidebar-accent'
+                        : r.llm
                         ? 'border-emerald-500/60 ring-1 ring-emerald-500/25 bg-sidebar-accent/50 text-sidebar-foreground hover:bg-sidebar-accent'
                         : 'border-amber-500/60 ring-1 ring-amber-500/25 bg-sidebar-accent/50 text-sidebar-foreground hover:bg-sidebar-accent')
                     : 'border-sidebar-border bg-sidebar-accent/30 text-muted-foreground'
@@ -381,15 +387,17 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
                   <span className="shrink-0 w-[18px]" aria-hidden />
                 )}
                 <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium shrink-0 ${
-                  r.llm ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                  r.gateway ? 'bg-violet-500/15 text-violet-600 dark:text-violet-400'
+                  : r.llm ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
                         : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
                 }`}>
                   {t(r.experimental ? 'cu.experimentalBadge'
+                         : r.gateway ? 'sidebar.gatewayTag'
                          : r.llm ? 'sidebar.llmTag' : 'sidebar.mediaTag')}
                 </span>
                 <span className="flex-1 min-w-0 truncate text-left">{r.label}</span>
                 <span className="flex items-center gap-1.5 font-mono shrink-0">
-                  <span className={`h-1.5 w-1.5 rounded-full ${r.running ? (r.llm ? 'bg-emerald-500' : 'bg-amber-500') : 'bg-muted-foreground/40'}`} />
+                  <span className={`h-1.5 w-1.5 rounded-full ${r.running ? (r.gateway ? 'bg-violet-500' : r.llm ? 'bg-emerald-500' : 'bg-amber-500') : 'bg-muted-foreground/40'}`} />
                   <span className="text-muted-foreground">{r.port != null ? `:${r.port}` : '—'}</span>
                   {r.ui && r.running && <ExternalLink className="h-3 w-3 opacity-60" />}
                 </span>
