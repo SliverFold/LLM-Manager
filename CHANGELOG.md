@@ -2,6 +2,19 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.477] - 2026-12-12
+
+- **Silent failures now ring the bell.** A new `log_issue()` sink gives
+  every non-fatal internal failure (watchdog restart misses, update
+  bookkeeping, rollback, totals flush, ledger, media-hub refresh) a
+  `WARNING[tag]` journal line AND an alert-bell entry — 60 s per-tag
+  cooldown keeps flapping subsystems from flooding history or webhooks.
+  Uncaught route exceptions are caught by a global handler (JSON 500 +
+  alert instead of a bare traceback page), crashed background threads
+  ring via `threading.excepthook`, and fatal main-thread errors alert
+  before exit. New "Alert on manager errors" checkbox in the alerts
+  dialog (default on; journaling continues when off).
+
 # [0.5.476] - 2026-12-12
 
 - **Diagnostics bundle: one-click bug-report evidence.** Settings →

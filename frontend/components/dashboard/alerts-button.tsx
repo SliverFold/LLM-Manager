@@ -39,6 +39,7 @@ export function AlertsButton() {
   const [enabled, setEnabled] = useState(false);
   const [url, setUrl] = useState('');
   const [disk, setDisk] = useState(10);
+  const [logErr, setLogErr] = useState(true);
   const [wd, setWd] = useState<Record<string, WdState>>({});
   const [names, setNames] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
@@ -56,6 +57,7 @@ export function AlertsButton() {
       setEnabled(!!a.config?.enabled);
       setUrl(a.config?.webhook_url || '');
       setDisk(a.config?.disk_min_gb ?? 10);
+      setLogErr(a.config?.log_errors !== false);
       const services: Record<string, WdState> = {};
       for (const [k, v] of Object.entries((w.services || {}) as Record<string, WdState | null>)) {
         if (v) services[k] = v;
@@ -97,7 +99,7 @@ export function AlertsButton() {
       const res = await fetch(getApiUrl('/api/alerts'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabled, webhook_url: url, disk_min_gb: Number(disk) || 10 }),
+        body: JSON.stringify({ enabled, webhook_url: url, disk_min_gb: Number(disk) || 10, log_errors: logErr }),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok || d.success === false) throw new Error(d.message || `HTTP ${res.status}`);
@@ -203,6 +205,10 @@ export function AlertsButton() {
                 onChange={e => setDisk(Number(e.target.value))}
                 className="h-7 w-16 rounded-md border bg-transparent px-2 text-xs"
               />
+            </label>
+            <label className="flex items-center gap-1.5" title={t('page.alertsLogErrHint')}>
+              <input type="checkbox" checked={logErr} onChange={e => setLogErr(e.target.checked)} />
+              {t('page.alertsLogErr')}
             </label>
             <Button size="sm" variant="outline" onClick={save} disabled={saving} className="h-7 gap-1 px-2 text-[11px]">
               {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}

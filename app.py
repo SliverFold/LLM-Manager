@@ -4972,7 +4972,8 @@ def _alerts_cfg():
         cfg = {}
     return {'enabled': bool(cfg.get('enabled')),
             'webhook_url': (cfg.get('webhook_url') or '').strip(),
-            'disk_min_gb': float(cfg.get('disk_min_gb') or 10)}
+            'disk_min_gb': float(cfg.get('disk_min_gb') or 10),
+            'log_errors': bool(cfg.get('log_errors', True))}
 
 
 def _send_alert(tag, title, body):
@@ -5004,6 +5005,61 @@ def _send_alert(tag, title, body):
     except Exception as e:
         print(f'alert webhook failed: {e}', flush=True)
         return False
+
+
+def log_issue(tag, msg, title=None):
+    """One sink for non-fatal internal failures: always journals a
+    WARNING[...] line, and also rings the alert bell (history + webhook)
+    unless log_errors is off in the alert settings. _send_alert's 60 s
+    per-tag cooldown dedups repeating failures so a flapping subsystem
+    cannot flood the history or a phone."""
+    print(f'WARNING[{tag}]: {msg}', flush=True)
+    try:
+        if _alerts_cfg().get('log_errors', True):
+            _send_alert(f'log-{tag}', title or f'Manager problem: {tag}',
+                        str(msg)[:400])
+    except Exception:
+        pass
+
+
+def _exc_text(e):
+    import traceback as _tb
+    return ''.join(_tb.format_exception(type(e), e, e.__traceback__))[-1000:]
+
+
+def _thread_excepthook(args):
+    if args.exc_value is not None:
+        name = args.thread.name if args.thread else '?'
+        log_issue('thread-' + name, _exc_text(args.exc_value),
+                  title=f'Background thread "{name}" crashed')
+
+
+threading.excepthook = _thread_excepthook
+
+
+def _sys_excepthook(t, v, tb):
+    import traceback as _tb
+    _tb.print_exception(t, v, tb)
+    log_issue('fatal', _exc_text(v) if v else str(t),
+              title='Manager backend hit a fatal error')
+
+
+sys.excepthook = _sys_excepthook
+
+
+@app.errorhandler(Exception)
+def _alert_unhandled(e):
+    """Any route exception that escaped its own try/used to vanish into a
+    500 page; now it lands in the journal AND the alert bell. HTTP status
+    codes (404 etc.) pass through untouched."""
+    from werkzeug.exceptions import HTTPException
+    if isinstance(e, HTTPException):
+        return e
+    ep = request.endpoint or 'unknown'
+    log_issue('route-' + ep, _exc_text(e), title=f'Unhandled error in /{ep}')
+    return jsonify({'success': False,
+                    'message': f'Internal error ({type(e).__name__}) — '
+                               'details in the manager log and alerts'}), 500
 
 
 def _log_cause(service_key):
@@ -5085,7 +5141,7 @@ def _watchdog_restart(key, name, attempt):
         with urllib.request.urlopen(req, timeout=180) as r:
             ok = bool(json.loads(r.read()).get('success'))
     except Exception as e:
-        print(f'watchdog restart failed for {key}: {e}', flush=True)
+        log_issue('watchdog', f'auto-restart of {key} failed: {e}', title='Watchdog could not restart a service')
     print(f'watchdog: {name} auto-restart attempt {attempt}: '
           f'{"ok" if ok else "FAILED"}', flush=True)
     if not ok:
@@ -5175,7 +5231,7 @@ def _watchdog_loop():
             # Janitor rides along every 60 ticks (~15 min), no second thread.
             _watchdog_tick(janitor_due=(tick % 60 == 0))
         except Exception as e:
-            print(f'watchdog tick failed: {e}', flush=True)
+            log_issue('watchdog-tick', f'tick failed: {e}', title='Watchdog tick failed')
         tick += 1
         time.sleep(15)
 
@@ -5216,6 +5272,8 @@ def set_alerts():
             cfg['disk_min_gb'] = max(1.0, min(500.0, float(data['disk_min_gb'])))
         except (TypeError, ValueError):
             pass
+    if 'log_errors' in data:
+        cfg['log_errors'] = bool(data['log_errors'])
     if cfg['webhook_url'] and not cfg['webhook_url'].lower().startswith('http'):
         return jsonify({'success': False,
                         'message': 'webhook_url must start with http:// or https://'}), 400
@@ -6317,12 +6375,12 @@ def updater_apply():
                          'date': datetime.now().isoformat(timespec='seconds')})
             _save_update_history(hist)
         except Exception as e:
-            print(f'update-history record failed: {e}', flush=True)
+            log_issue('update', f'update-history record failed: {e}')
     try:
         make_stack_backup('pre-update')
         _prune_stack_backups()
     except Exception as e:
-        print(f'pre-update stack snapshot failed: {e}', flush=True)
+        log_issue('update', f'pre-update stack snapshot failed: {e}')
     # Discard any local (uncommitted) version bump so the pull can't conflict
     # with it; we re-bump after the pull.
     _git(['checkout', '--', 'VERSION'])
@@ -6378,7 +6436,7 @@ def _save_update_history(hist):
         UPDATE_HISTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
         UPDATE_HISTORY_FILE.write_text(json.dumps(hist[-10:], indent=2))
     except Exception as e:
-        print(f'update-history save failed: {e}', flush=True)
+        log_issue('update', f'update-history save failed: {e}')
 
 def _rollback_target():
     """Newest recorded pre-update commit that isn't the current HEAD."""
@@ -6442,7 +6500,7 @@ def updater_rollback():
                        if m.isfile() and m.name not in ('manifest.json', 'VERSION')]
             tf.extractall(REPO_DIR, members=members, filter='data')
     except Exception as e:
-        print(f'rollback settings restore failed: {e}', flush=True)
+        log_issue('rollback', f'settings restore failed: {e}')
     # Trim history to points strictly older than the new HEAD.
     trimmed = []
     for h in _load_update_history():
@@ -8897,7 +8955,7 @@ def _totals_flush_now(reason):
                 _save_totals()
                 print(f'totals: flushed to disk ({reason})', flush=True)
     except Exception as e:
-        print(f'totals: flush failed ({reason}): {e}')
+        log_issue('totals', f'flush failed ({reason}): {e}')
 
 def _child_care_enabled():
     """True when this backend should unload its model services on death.
@@ -9565,7 +9623,7 @@ def _totals_poll_once():
         _comfyui_track_history()
         _media_backends_track_totals()
     except Exception as e:
-        print(f'totals poller: comfyui track failed: {e}', flush=True)
+        log_issue('totals', f'comfyui track failed: {e}')
     _ledger_snapshot()
     return n
 
@@ -9599,7 +9657,7 @@ def _ledger_snapshot(force=False):
                 continue
             old.unlink(missing_ok=True)
     except Exception as e:
-        print(f'ledger snapshot failed: {e}', flush=True)
+        log_issue('ledger', f'snapshot failed: {e}')
 
 _LEDGER_SNAPSHOT_NEXT = 0.0
 
@@ -13923,7 +13981,7 @@ if __name__ == '__main__':
         try:
             installer.media_hub_rebuild()
         except Exception as e:
-            print(f'media hub boot refresh failed: {e}', flush=True)
+            log_issue('mediahub', f'boot refresh failed: {e}')
     threading.Thread(target=_hub_boot_refresh, daemon=True,
                      name='media-hub-boot').start()
 
