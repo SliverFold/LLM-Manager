@@ -37,10 +37,13 @@ app = Flask(__name__, static_folder='static', template_folder='templates')
 # (:3000) proxy, which stamps every request with X-Manager-Proxy: 1. So:
 #   * MANAGER_TOKEN unset  -> loopback only (proxy, CLI, self-calls). Any
 #     non-local caller is refused, even if HOST was opened by mistake.
-#   * MANAGER_TOKEN set    -> proxied traffic must carry the token
-#     (X-Manager-Token header or ?token=...); the browser gets it once via
-#     http://<host>:3000/?token=<token>. Direct loopback CLI keeps working
-#     without it. Bind stays a second wall: HOST defaults to 127.0.0.1.
+#   * MANAGER_TOKEN set    -> PROXIED (dashboard) traffic must carry the
+#     token — every dashboard browser pairs once by opening
+#     http://<host>:<dashboard-port>/?token=<token> (token-catcher keeps it
+#     in localStorage from then on). Direct loopback calls (CLI/scripts/
+#     self-calls) stay token-free; a LAN caller cannot fake that because
+#     the proxy stamp is only believed from a loopback socket peer. Bind
+#     stays a second wall: HOST defaults to 127.0.0.1.
 # Mutating requests from a browser must carry an Origin matching the
 # dashboard (CORS alone does NOT stop drive-by POSTs to localhost).
 MANAGER_TOKEN = os.environ.get('MANAGER_TOKEN', '').strip()
@@ -54,8 +57,11 @@ def _origin_ok(origin):
     """Browser Origin must be a local dashboard. A loopback name on ANY port
     is allowed (dev :3000, AppImage :3100, ...): the rebinding wall is the
     Host check, not a pinned port — and the Manager serves its own dashboard
-    on whichever port the deployment picked. Non-loopback origins must be
-    addressed as our own host AND carry the dashboard port."""
+    on whichever port the deployment picked. Non-loopback origins must name
+    one of THIS machine's own IPv4 addresses on the dashboard port: browsers
+    cannot forge Origin, so this admits a LAN phone dashboard (behind the
+    Next proxy, whose Host the rewrite hides) while still rejecting
+    evil.com / DNS-rebinding origins."""
     if not origin:
         return True  # CLI/SDK never send Origin
     import urllib.parse as _up
@@ -64,8 +70,7 @@ def _origin_ok(origin):
         return False
     if o.hostname in ('localhost', '127.0.0.1', '::1'):
         return True
-    me = _up.urlsplit('//' + (request.host or '')).hostname or ''
-    return o.hostname == me and o.port == DASHBOARD_PORT
+    return o.hostname in _local_addrs() and o.port == DASHBOARD_PORT
 
 CORS(app, origins=[re.compile(r'^http://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$')])
 
@@ -125,7 +130,11 @@ def _security_gate():
             return None
         if not proxied and local:
             return None  # local CLI/scripts/self-calls need no token
-        if _token_throttled(remote):
+        # Throttle wrong-token attempts only. No-token requests (an
+        # unpaired dashboard polling away) must not accumulate toward a
+        # 429 — that just DoSes the user's own browser. Brute-forcers send
+        # guesses, and every guess is counted.
+        if supplied and _token_throttled(remote):
             return jsonify({'success': False,
                             'message': 'too many bad tokens — wait a minute'}), 429
         return jsonify({'success': False, 'message':
@@ -4778,7 +4787,66 @@ def _phone_state():
     return kv, order, tok, enabled
 
 
+_VPNISH_IFACES = re.compile(
+    r'^(proton|wg|quick|tun|tap|docker|br-|veth|virbr|br[0-9]|lxd|incus|tailscale|ts|zt|vmnet|vbox|lo|kube)',
+    re.IGNORECASE)
+
+_local_addr_ts = 0.0
+_local_addr_ips = set()
+
+
+def _local_addrs():
+    """Every global IPv4 on this box (incl. VPN/containers — a browser
+    origin naming any of them is this machine's own dashboard). Re-reads
+    every 5 minutes so a new Wi-Fi address picks up automatically."""
+    global _local_addr_ts, _local_addr_ips
+    now = time.time()
+    if now - _local_addr_ts > 300:
+        ips = set()
+        try:
+            out = subprocess.run(['ip', '-4', '-o', 'addr'],
+                                 capture_output=True, text=True,
+                                 timeout=5).stdout
+            for line in out.splitlines():
+                parts = line.replace('\\', ' ').split()
+                if len(parts) >= 4:
+                    ips.add(parts[3].split('/')[0])
+        except Exception:
+            pass
+        if ips:
+            _local_addr_ts = now
+            _local_addr_ips = ips
+    return _local_addr_ips
+
+
 def _lan_ip():
+    # The phone must be able to ROUTE to this address, so pick a real LAN
+    # interface: skip VPN endpoints (ProtonVPN's proton0 is a /32 on the
+    # default route — phones can never reach it), container bridges and
+    # loopback; prefer an up, broadcast-capable RFC1918 address.
+    rfc = re.fullmatch
+    best = None
+    try:
+        out = subprocess.run(['ip', '-4', '-o', 'addr'],
+                             capture_output=True, text=True, timeout=5).stdout
+        for line in out.splitlines():
+            parts = line.replace('\\', ' ').split()
+            if len(parts) < 4 or 'global' not in parts:
+                continue
+            iface, ip = parts[1], parts[3].split('/')[0]
+            if _VPNISH_IFACES.match(iface):
+                continue
+            if rfc(r'(10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+'
+                   r'|192\.168\.\d+\.\d+)', ip):
+                if 'brd' in parts:
+                    return ip
+                if best is None:
+                    best = ip
+        if best:
+            return best
+    except Exception:
+        pass
+    # last resort: default-route trick (wrong behind VPNs, but something)
     import socket
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

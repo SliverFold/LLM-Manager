@@ -2,6 +2,33 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.483] - 2026-12-12
+
+- **Phone access, LAN dashboard fix.** With phone access on, browsers on
+  the LAN could read the dashboard but every POST was rejected
+  ("browser Origin is not the Manager dashboard"): Next's rewrite proxy
+  replaces the Host header with `localhost:9000`, so comparing a browser
+  Origin like `http://192.168.x.x:3000` against it always failed. The
+  Origin wall now accepts any Origin naming one of this machine's own
+  IPv4 addresses on the dashboard port — browsers cannot forge `Origin`,
+  so cross-site and DNS-rebinding origins are still refused, and
+  no-Origin CLI calls still face the token/bind walls.
+- **Pairing URL/QR picks a routable address.** The old default-route
+  trick returned a VPN interface's address (e.g. ProtonVPN's `proton0`
+  /32) on VPN-connected machines — phones could never connect. The
+  pairing helper now skips VPN/bridge interfaces and prefers an up,
+  broadcast-capable RFC1918 address.
+- **No more self-DoS from the token throttle.** An *unpaired* dashboard
+  polling the API used to accumulate throttle failures and start
+  returning 429s after ~8 requests/minute. Only requests that actually
+  carry a wrong token count toward the throttle now; missing-token
+  requests keep their plain 403.
+- **Heads-up:** with phone access enabled, *every* dashboard browser on
+  the machine — including the AppImage's — must pair once by opening
+  `http://<host>:<port>/?token=<token>` (Settings → Phone access shows
+  the link and QR). Until it pairs, its API calls get 403, which can
+  otherwise look like "the dashboard won't load".
+
 # [0.5.482] - 2026-12-12
 
 - **Phone access (Settings → Phone access).** Drive the Manager from a
