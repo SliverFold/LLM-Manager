@@ -4203,7 +4203,9 @@ MEDIA_BACKENDS = {
         'dir': '~/litellm', 'port': 4000, 'ui': True,
         'note': 'One OpenAI-compatible URL in front of every Manager service '
                 'and cloud endpoint: local-first routing, cloud fallback, and '
-                '/v1/messages + /v1/responses translation. On :4000.',
+                '/v1/messages + /v1/responses translation. On :4000. Uses the '
+                'Manager-managed venv, or discovers a downloaded '
+                'litellm[proxy] on your PATH.',
     },
     'acestep': {
         'gpus': {'nvidia': 'yes', 'amd': 'yes', 'intel': 'partial', 'cpu': 'partial'},
@@ -4939,6 +4941,63 @@ def _cli_version(tell, timeout=25):
     return ver
 
 
+# --- LiteLLM proxy binary discovery -----------------------------------------
+# Preferred: the Manager-managed venv. Fallback: a downloaded/system LiteLLM
+# (pip --user / pipx / uv tool land in ~/.local/bin; pyenv shims in
+# ~/.pyenv/shims). The proxy needs the [proxy] extras (fastapi et al) — bare
+# `pip install litellm` ships the CLI but cannot serve — so only trust a
+# binary whose interpreter can import litellm.proxy. Checked once per path
+# (the import is slow, like --version).
+_LITELLM_PROXY_MEMO = {}
+
+
+def _litellm_has_proxy(exe):
+    key = str(exe)
+    hit = _LITELLM_PROXY_MEMO.get(key)
+    if hit is not None:
+        return hit
+    ok = False
+    try:
+        shebang = Path(exe).read_text(errors='ignore').split('\n', 1)[0]
+        if shebang.startswith('#!'):
+            parts = shebang[2:].strip().split()
+            # absolute-shebang only: pip/venv launchers are, env-style ones we
+            # cannot resolve reliably here.
+            py = parts[0] if len(parts) == 1 else ''
+            if py and Path(py).is_file():
+                ok = subprocess.run([py, '-c', 'import litellm.proxy'],
+                                    capture_output=True, timeout=30).returncode == 0
+    except Exception:
+        ok = False
+    _LITELLM_PROXY_MEMO[key] = ok
+    return ok
+
+
+def litellm_binary(d):
+    """(launcher, vendored) for the LiteLLM gateway: vendored venv first, else
+    a verified system proxy. (None, False) when neither exists."""
+    vendored = Path(d) / 'venv' / 'bin' / 'litellm'
+    if vendored.exists():
+        return vendored, True
+    cands = []
+    w = shutil.which('litellm')
+    if w:
+        cands.append(Path(w))
+    for extra in ('~/.local/bin/litellm', '~/.pyenv/shims/litellm'):
+        p = Path(os.path.expanduser(extra))
+        if p.exists():
+            cands.append(p)
+    seen = set()
+    for c in cands:
+        rp = c.resolve()
+        if rp in seen:
+            continue
+        seen.add(rp)
+        if _litellm_has_proxy(c):
+            return c, False
+    return None, False
+
+
 def detect_media_backend(slug):
     """Installed? per backend — each has its own tell."""
     d = Path(os.path.expanduser(MEDIA_BACKENDS[slug]['dir']))
@@ -4955,6 +5014,9 @@ def detect_media_backend(slug):
         'tensorrt': d / '.venv' / 'bin' / 'trtllm-serve',
         'llamafile': d / 'llamafile',
     }.get(slug)
+    if slug == 'litellm':
+        # vendored venv OR a discovered system proxy (see litellm_binary)
+        tell = litellm_binary(d)[0]
     if slug == 'koboldcpp':
         cand = d / 'koboldcpp'
         if not cand.exists():

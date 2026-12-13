@@ -5506,7 +5506,9 @@ def _litellm_ensure_running():
         return True, (f"{len(summary['local'])} local + {len(summary['cloud'])} cloud routes")
     built = _media_backend_cmd('litellm', d, port)
     if not built or not built[0]:
-        return False, 'LiteLLM launch command not found.'
+        return False, ('LiteLLM not found — install it from the Backend Installers, '
+                       'or install litellm[proxy] yourself (pip/pipx/uv) so the '
+                       '"litellm" launcher is discoverable.')
     cmd, cwd, extra_env = built
     env = dict(os.environ)
     for var in ('PYTHONPATH', 'VIRTUAL_ENV', 'PYTHONUNBUFFERED'):
@@ -11958,7 +11960,12 @@ def _media_backend_cmd(slug, d, port, model=None):
         # config.yaml (routes) is regenerated right before every start —
         # see _litellm_write_router. HOST keeps the proxy loopback-only: the
         # default 0.0.0.0 bind would expose the master key + every cloud key.
-        return ([str(d / 'venv/bin/litellm'), '--config', str(d / 'config.yaml'),
+        # Launcher: vendored venv, or a discovered system litellm[proxy]
+        # (installer.litellm_binary) — config/keys stay under the Manager's dir.
+        binp, _vend = installer.litellm_binary(d)
+        if binp is None:
+            return None
+        return ([str(binp), '--config', str(d / 'config.yaml'),
                  '--host', '127.0.0.1', '--port', str(port)],
                 str(d), {'HOST': '127.0.0.1', 'PORT': str(port)})
     if slug == 'musicgpt':

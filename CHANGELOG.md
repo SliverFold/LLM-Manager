@@ -2,6 +2,17 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.481] - 2026-12-12
+
+- **The LiteLLM gateway can run a downloaded LiteLLM.** Detection and
+  launch prefer the Manager-managed venv but fall back to a system
+  `litellm` (PATH, `~/.local/bin` for pip-user/pipx/uv, pyenv shims) —
+  accepted only if its interpreter can actually import `litellm.proxy`
+  (bare `pip install litellm` lacks the proxy extras, so it's skipped).
+  The Manager keeps owning the config side: routes, master key and the
+  loopback-only bind are unchanged; a not-found start now says how to
+  fix it.
+
 # [0.5.480] - 2026-12-12
 
 - **LiteLLM Gateway relabeled in the sidebar.** Its row now carries a
