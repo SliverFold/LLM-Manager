@@ -418,7 +418,7 @@ def _webui_bridge():
                 " min-width: 96px; border: none;"
                 " border-bottom: 2px solid transparent;"
                 " border-top-left-radius: 10px; border-top-right-radius: 10px;"
-                " font-weight: 500; }"
+                " font-weight: 500; font-size: 15px; }"
                 f"QTabBar::tab:hover {{ background: {hover}; }}"
                 f"QTabBar::tab:selected {{ background: {sel};"
                 f" color: {fg_sel}; border-bottom: 2px solid {accent}; }}"

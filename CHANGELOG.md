@@ -2,6 +2,11 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.479] - 2026-12-12
+
+- **Bigger tab labels in the AppImage window.** Tab text set to 15 px
+  (Qt default was ~13); strip height unchanged.
+
 # [0.5.478] - 2026-12-12
 
 - **Shorter tab strip in the AppImage window.** Tab buttons drop from
