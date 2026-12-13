@@ -2,6 +2,18 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.475] - 2026-12-12
+
+- **install_vcc.sh self-heals existing installs; VCC cards survive Hermes
+  1.0.2's exact-key plugin enablement.** Hermes >=1.0.2 only loads plugins
+  listed by exact key under plugins.enabled — a plugin dir left on disk but
+  unlisted (self-clone, or an install predating the change) now loads
+  NOTHING, silently falling back to slow LLM compaction. The VCC card
+  previously died with "already exists" on such a profile. It now probes
+  `hermes plugins list --plain` first and runs adopt (if self-cloned) →
+  update → enable in place, and its verify step also checks the plugin is
+  actually listed in plugins.enabled.
+
 # [0.5.474] - 2026-12-12
 
 - **New: per-card VRAM floors on Strata cards.** Multi-GPU Strata services now

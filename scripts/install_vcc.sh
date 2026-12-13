@@ -13,11 +13,14 @@
 # HERMES_HOME, and a bare `hermes` there would silently install/configure
 # the wrong profile.
 #
-# The engine loads on the NEXT Hermes start — the manager UI offers a
+# The engine hot-reloads into a running gateway when Hermes supports it;
+# otherwise it loads on the NEXT Hermes start — the manager UI offers a
 # "Restart Hermes" button after install; /vcc in a chat toggles it at
 # runtime afterwards.
 #
-# Idempotent: re-running upgrades the plugin in place (safe Update).
+# Idempotent: re-running upgrades the plugin in place (safe Update) and
+# heals a plugin dir that exists but is untracked (adopt) or unlisted in
+# plugins.enabled (enable).
 # Rollback: `hermes config set context.engine compressor` (+ remove the
 # plugin with `hermes plugins remove hermes-vcc-engine`).
 #
@@ -62,8 +65,22 @@ log "Target profile: $PROFILE  (HERMES_HOME=$HERMES_HOME)"
 log "hermes: $(hermes --version 2>/dev/null | head -1 || echo version unknown)"
 
 # 1) Install (or upgrade) the plugin from the catalog, enabled.
-log "Installing hermes-vcc-engine (curated catalog) … (git clone, may take a moment)"
-hermes plugins install danbiocchi/hermes-vcc-engine --enable --yes-deps
+# A profile may already hold the plugin dir WITHOUT an install record (a
+# self-cloned copy, or one dropped in by an older card). 'plugins install'
+# then dies with "already exists". Worse: since Hermes 1.0.2's exact-key
+# enablement, a plugin dir that is not listed under plugins.enabled loads
+# NOTHING — silently, with the agent falling back to slow LLM compaction.
+# Heal both cases instead of failing the card.
+# (--plain: full names, no Rich-table truncation to grep against)
+if hermes plugins list --plain 2>/dev/null | grep -q 'hermes-vcc-engine'; then
+  log "Plugin already present — adopting (if self-cloned), updating, ensuring enabled …"
+  hermes plugins adopt hermes-vcc-engine 2>/dev/null || true  # no-op when already tracked
+  hermes plugins update hermes-vcc-engine || log "WARNING: plugin refresh failed — keeping the existing plugin"
+  hermes plugins enable hermes-vcc-engine || log "WARNING: 'plugins enable' failed — check 'hermes plugins list'"
+else
+  log "Installing hermes-vcc-engine (curated catalog) … (git clone, may take a moment)"
+  hermes plugins install danbiocchi/hermes-vcc-engine --enable --yes-deps
+fi
 
 # 2) Switch this profile's compaction engine to vcc.
 log "Setting context.engine=vcc …"
@@ -83,6 +100,11 @@ if grep -q 'engine: vcc' "$HERMES_HOME/config.yaml" 2>/dev/null; then
   log "  config: context.engine=vcc confirmed in $HERMES_HOME/config.yaml"
 else
   log "WARNING: 'engine: vcc' not found in $HERMES_HOME/config.yaml"
+fi
+if grep -q 'hermes-vcc-engine' "$HERMES_HOME/config.yaml" 2>/dev/null; then
+  log "  config: plugin listed in plugins.enabled (exact-key enablement)"
+else
+  log "WARNING: plugin NOT in plugins.enabled — Hermes >=1.0.2 will not load it"
 fi
 
 log "Done — restart Hermes to activate (manager UI: 'Restart Hermes' on this card). /vcc toggles it in-chat afterwards."
