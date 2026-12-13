@@ -12,10 +12,10 @@
 // All rows embed the ORIGINAL components — no logic is duplicated here,
 // only the Restart action (whose confirm+poll lives on in this file).
 import { useEffect, useState } from 'react';
-import { Download, FileText, RefreshCw, Settings } from 'lucide-react';
+import { Download, FileText, RefreshCw, Settings, Smartphone } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { getApiUrl } from '@/lib/api-config';
+import { getApiUrl, readJson } from '@/lib/api-config';
 import { installClientConsole, clientConsoleTail } from '@/lib/client-console';
 import { getSettings, saveSettings } from '@/lib/dashboard-settings';
 import { useLang } from '@/lib/i18n';
@@ -130,6 +130,64 @@ export function SettingsButton() {
     else {
       setUnloadOnQuit(!v);
       toast.error(t('page.quitPolicyFailed'));
+    }
+  };
+
+  // -- Phone access (LAN pairing) -------------------------------------------
+  // One phone drive from the same network: the backend owns
+  // config/security.env (HOST/HOSTNAME=0.0.0.0 + MANAGER_TOKEN) and the
+  // security gate; this row just flips it and renders the pairing QR.
+  // Enabling/disabling restarts both services (same dance as the Restart
+  // row) — the pairing QR survives the restart because it lives on disk.
+  interface PhoneState { success: boolean; enabled: boolean; supported: boolean; pairing_url: string; message: string }
+  const [phone, setPhone] = useState<PhoneState | null>(null);
+  const [phoneBusy, setPhoneBusy] = useState(false);
+  const [phoneQr, setPhoneQr] = useState('');
+  useEffect(() => {
+    fetch(getApiUrl('/api/phone-access'))
+      .then(r => readJson<PhoneState>(r))
+      .then(d => { if (d.success) setPhone(d); })
+      .catch(() => { /* loopback-only dev, backend down: row stays hidden-ish */ });
+  }, []);
+  useEffect(() => {
+    let alive = true;
+    const url = phone?.pairing_url;
+    if (!url) { setPhoneQr(''); return; }
+    import('qrcode')
+      .then(q => q.toDataURL(url, { margin: 1, width: 260 }))
+      .then(d => { if (alive) setPhoneQr(d); })
+      .catch(() => { /* no QR, the URL text still pairs */ });
+    return () => { alive = false; };
+  }, [phone?.pairing_url]);
+  const setPhoneAccess = async (enabled: boolean) => {
+    setPhoneBusy(true);
+    try {
+      const res = await fetch(getApiUrl('/api/phone-access'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled }),
+      });
+      const d = await readJson<{ success: boolean; message?: string; pairing_url?: string }>(res);
+      if (!d.success) { toast.error(d.message || t('page.setPhoneFailed')); return; }
+      toast.success(d.message || t(enabled ? 'page.setPhoneOn' : 'page.setPhoneOff'));
+      setPhone(p => p ? { ...p, enabled, pairing_url: d.pairing_url || '' } : p);
+    } catch (e) {
+      toast.error(`${t('page.setPhoneFailed')}: ${(e as Error).message}`);
+    } finally {
+      setPhoneBusy(false);
+    }
+  };
+  const rotatePhone = async () => {
+    setPhoneBusy(true);
+    try {
+      const res = await fetch(getApiUrl('/api/phone-access/rotate'), { method: 'POST' });
+      const d = await readJson<{ success: boolean; message?: string; pairing_url?: string }>(res);
+      if (!d.success) { toast.error(d.message || t('page.setPhoneFailed')); return; }
+      toast.success(d.message || t('page.setPhoneOn'));
+      setPhone(p => p ? { ...p, pairing_url: d.pairing_url || '' } : p);
+    } catch (e) {
+      toast.error(`${t('page.setPhoneFailed')}: ${(e as Error).message}`);
+    } finally {
+      setPhoneBusy(false);
     }
   };
 
@@ -256,6 +314,52 @@ export function SettingsButton() {
                 {t('page.unloadOnQuit')}
               </label>
             </div>
+
+            {/* Phone access — LAN pairing (see backend _security_gate docs):
+                security.env gets HOST/HOSTNAME=0.0.0.0 + a token, both
+                services restart, phones pair by opening the QR link once.
+                Unsupported installs (AppImage) show the reason instead. */}
+            <div className={rowCls}>
+              <div>
+                <div className={labelCls}>{t('page.setPhone')}</div>
+                <div className={hintCls}>
+                  {phone && !phone.supported
+                    ? (phone.message || t('page.setPhoneUnsupported'))
+                    : t('page.setPhoneHint')}
+                </div>
+              </div>
+              {(!phone || phone.supported) && (
+                <label className="flex h-7 shrink-0 cursor-pointer select-none items-center gap-1.5 text-[11px] text-muted-foreground"
+                       title={t('page.setPhone')}>
+                  <input
+                    type="checkbox"
+                    className="h-3 w-3 cursor-pointer"
+                    checked={!!phone?.enabled}
+                    disabled={phoneBusy}
+                    onChange={e => setPhoneAccess(e.target.checked)}
+                  />
+                  <Smartphone className="h-3 w-3" />
+                </label>
+              )}
+            </div>
+            {!!phone?.enabled && (
+              <div className="flex items-start gap-3 py-2.5 border-b border-border last:border-b-0">
+                {phoneQr
+                  ? <img src={phoneQr} alt="pairing QR" className="h-[104px] w-[104px] shrink-0 rounded bg-white p-1" />
+                  : <div className="h-[104px] w-[104px] shrink-0 animate-pulse rounded bg-muted" />}
+                <div className="min-w-0 flex-1">
+                  <div className={labelCls}>{t('page.setPhonePair')}</div>
+                  <div className="mt-1 break-all font-mono text-[10px] text-muted-foreground select-all">
+                    {phone.pairing_url}
+                  </div>
+                  <Button size="sm" variant="outline" onClick={rotatePhone}
+                          disabled={phoneBusy} className="mt-2 h-7 gap-1 px-2 text-[11px]">
+                    <RefreshCw className={`h-3 w-3 ${phoneBusy ? 'animate-spin' : ''}`} />
+                    {t('page.setPhoneRotate')}
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
         </DialogContent>
       </Dialog>

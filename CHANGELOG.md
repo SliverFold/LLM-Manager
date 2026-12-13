@@ -2,6 +2,20 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.482] - 2026-12-12
+
+- **Phone access (Settings → Phone access).** Drive the Manager from a
+  phone on the same network: the toggle writes `HOST/HOSTNAME=0.0.0.0`
+  and a generated token into `config/security.env` (mode 0600 — both
+  systemd units already load that file after their loopback pins),
+  restarts both services, and shows a pairing QR. The phone opens the
+  link once; the dashboard's token-catcher keeps it authenticated via
+  `X-Manager-Token` forever after. Unpaired LAN callers get 403.
+  Rotate kills old pairings instantly (no restart); off strips the file
+  and refuses LAN calls in-process right away. Needs the service
+  install — AppImage stays loopback-only. Endpoints:
+  `GET/POST /api/phone-access`, `POST /api/phone-access/rotate`.
+
 # [0.5.481] - 2026-12-12
 
 - **The LiteLLM gateway can run a downloaded LiteLLM.** Detection and

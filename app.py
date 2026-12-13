@@ -4714,6 +4714,173 @@ def restart_manager():
         return jsonify({'success': False, 'message': f'Failed to restart manager: {e}'}), 500
 
 
+# --- Phone / LAN access ------------------------------------------------------
+# Drive this Manager from a phone on the same network. Every moving part
+# already exists: both systemd units load config/security.env AFTER pinning
+# HOST/HOSTNAME=127.0.0.1 (a later EnvironmentFile wins over an earlier
+# Environment=), the security gate already demands MANAGER_TOKEN from every
+# non-local caller, and the dashboard's token-catcher turns a one-time
+# ?token= open into a permanently authenticated browser. So enabling is:
+# write HOST/HOSTNAME=0.0.0.0 + a generated token into security.env, restart
+# both units, hand back the pairing URL (rendered as a QR on the card).
+# Disabling strips those keys and clears the token IN-PROCESS immediately —
+# LAN callers 403 at once; the sockets re-bind to loopback on the restart.
+# A MANAGER_TOKEN set somewhere else (unit drop-in, shell) re-appears after
+# a restart — this toggle owns only the security.env copy.
+
+SECURITY_ENV_FILE = Path(__file__).resolve().parent / 'config' / 'security.env'
+_PHONE_KEYS = ('HOST', 'HOSTNAME', 'MANAGER_TOKEN')
+
+
+def _systemd_units_active():
+    if pc.IS_WINDOWS:
+        return True  # pc.restart_manager_windows handles those
+    try:
+        r = subprocess.run(['systemctl', '--user', 'is-active',
+                            'vllm-manager-backend', 'vllm-manager-frontend'],
+                           capture_output=True, text=True, timeout=10)
+        return 'active' in (r.stdout or '')
+    except Exception:
+        return False
+
+
+def _read_security_env():
+    kv, order = {}, []
+    try:
+        for line in SECURITY_ENV_FILE.read_text(encoding='utf-8').splitlines():
+            s = line.strip()
+            if not s or s.startswith('#') or '=' not in s:
+                continue
+            k, v = s.split('=', 1)
+            k = k.strip()
+            if k not in kv:
+                order.append(k)
+            kv[k] = v.strip()
+    except FileNotFoundError:
+        pass
+    return kv, order
+
+
+def _write_security_env(kv, order):
+    SECURITY_ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
+    keys = [k for k in order if k in kv] + [k for k in kv if k not in order]
+    body = ''.join(f'{k}={kv[k]}\n' for k in keys)
+    tmp = SECURITY_ENV_FILE.with_name(SECURITY_ENV_FILE.name + '.tmp')
+    tmp.write_text(body, encoding='utf-8')
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, SECURITY_ENV_FILE)
+
+
+def _phone_state():
+    kv, order = _read_security_env()
+    tok = (kv.get('MANAGER_TOKEN') or '').strip()
+    enabled = bool(tok) and (kv.get('HOST') or '') == '0.0.0.0'
+    return kv, order, tok, enabled
+
+
+def _lan_ip():
+    import socket
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(('10.255.255.255', 1))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip if not ip.startswith('169.254.') else None
+    except OSError:
+        return None
+
+
+def _phone_pairing_url(tok):
+    ip = _lan_ip()
+    return f'http://{ip}:{DASHBOARD_PORT}/?token={tok}' if (ip and tok) else ''
+
+
+@app.route('/api/phone-access', methods=['GET'])
+def phone_access_get():
+    _kv, _order, tok, enabled = _phone_state()
+    supported = _systemd_units_active()
+    return jsonify({
+        'success': True,
+        'enabled': enabled,
+        'supported': supported,
+        'token': tok if enabled else '',
+        'pairing_url': _phone_pairing_url(tok) if enabled else '',
+        'message': '' if supported else
+            'Phone access needs the service install — AppImage and ad-hoc '
+            'runs stay loopback-only.',
+    })
+
+
+@app.route('/api/phone-access', methods=['POST'])
+def phone_access_set():
+    global MANAGER_TOKEN
+    body = request.get_json(silent=True) or {}
+    want = bool(body.get('enabled'))
+    kv, order, cur_tok, cur_enabled = _phone_state()
+    if want and cur_enabled:
+        # already on — just re-issue the pairing URL, no service churn
+        return jsonify({'success': True, 'enabled': True, 'token': cur_tok,
+                        'pairing_url': _phone_pairing_url(cur_tok)})
+    if not _systemd_units_active():
+        return jsonify({'success': False, 'message':
+                        'Phone access needs the service install — AppImage '
+                        'and ad-hoc runs stay loopback-only.'}), 400
+    import secrets
+    for k in _PHONE_KEYS:
+        kv.pop(k, None)
+    tok = ''
+    if want:
+        # keep an existing token so already-paired phones survive a
+        # disable/enable round-trip
+        tok = cur_tok or 'mk-' + secrets.token_urlsafe(24)
+        kv['HOST'] = '0.0.0.0'
+        kv['HOSTNAME'] = '0.0.0.0'
+        kv['MANAGER_TOKEN'] = tok
+        MANAGER_TOKEN = tok
+    else:
+        MANAGER_TOKEN = ''
+    _write_security_env(kv, order)
+    if pc.IS_WINDOWS:
+        pc.restart_manager_windows('backend', delay=1)
+        pc.restart_manager_windows('frontend', delay=1)
+    else:
+        # detached: the restart kills this very process; the sleep lets the
+        # response (token + QR URL) flush to the browser first
+        subprocess.Popen(
+            ['bash', '-c',
+             'sleep 1.5; systemctl --user restart vllm-manager-backend '
+             'vllm-manager-frontend'],
+            start_new_session=True, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL)
+    return jsonify({'success': True, 'enabled': want, 'token': tok,
+                    'pairing_url': _phone_pairing_url(tok), 'restarting': True,
+                    'message': ('Phone access on — scan the QR (or open the '
+                                'link) on the phone. Both services restart '
+                                'now; reload the dashboard after a few '
+                                'seconds.'
+                                if want else
+                                'Phone access off — LAN callers are refused '
+                                'again; sockets re-bind to loopback shortly.')})
+
+
+@app.route('/api/phone-access/rotate', methods=['POST'])
+def phone_access_rotate():
+    global MANAGER_TOKEN
+    kv, order, _tok, enabled = _phone_state()
+    if not enabled:
+        return jsonify({'success': False,
+                        'message': 'Phone access is off.'}), 400
+    import secrets
+    tok = 'mk-' + secrets.token_urlsafe(24)
+    kv['MANAGER_TOKEN'] = tok
+    _write_security_env(kv, order)
+    MANAGER_TOKEN = tok  # gate reads the global per-request: old tokens die now
+    return jsonify({'success': True, 'token': tok,
+                    'pairing_url': _phone_pairing_url(tok),
+                    'message': 'New token issued — old pairings stop '
+                               'immediately; scan the new link on phones.'})
+
+
 # --- Whole-stack backup / restore ---
 # The stack's mutable state is: config JSON files (not the backups dir itself,
 # not the media-thumbs cache) + the loader-generated per-service scripts + the
