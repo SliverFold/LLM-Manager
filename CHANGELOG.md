@@ -2,6 +2,12 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.478] - 2026-12-12
+
+- **Shorter tab strip in the AppImage window.** Tab buttons drop from
+  9 px to 4 px vertical padding (margins tightened too), trimming the
+  tab bar ~13 px; widths and rounding unchanged.
+
 # [0.5.477] - 2026-12-12
 
 - **Silent failures now ring the bell.** A new `log_issue()` sink gives

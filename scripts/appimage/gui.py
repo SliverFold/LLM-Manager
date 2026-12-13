@@ -414,7 +414,7 @@ def _webui_bridge():
                 f"QTabWidget::pane {{ border: none; }}"
                 f"QTabBar {{ background: {canvas}; }}"
                 f"QTabBar::tab {{ background: transparent; color: {fg};"
-                f" padding: 9px 26px; margin: 5px 3px 4px 0;"
+                f" padding: 4px 22px; margin: 3px 3px 2px 0;"
                 " min-width: 96px; border: none;"
                 " border-bottom: 2px solid transparent;"
                 " border-top-left-radius: 10px; border-top-right-radius: 10px;"
