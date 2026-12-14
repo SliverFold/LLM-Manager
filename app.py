@@ -927,7 +927,7 @@ def set_chat_order():
 # The service card is deliberately NOT orderable (it stays at the top).
 # Unknown ids are dropped, so a card removed later just vanishes from the file.
 CARD_ORDER_FILE = CONFIG_DIR / 'card_order.json'
-CARD_ORDER_LEFT = ('comfy', 'backend', 'frontend', 'system', 'media')
+CARD_ORDER_LEFT = ('comfy', 'backend', 'frontend', 'training', 'system', 'media')
 CARD_ORDER_RIGHT = ('totals', 'throughput', 'benchmark', 'livebench')
 
 

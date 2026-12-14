@@ -1,8 +1,10 @@
 # Changelog archive
 
-Release notes for versions **0.5.472 and older**. The current releases are
+Release notes for versions **0.5.475 and older**. The current releases are
 listed in the [README changelog](README.md#changelog) and the curated
 [CHANGELOG.md](CHANGELOG.md). Newest first.
+
+- 0.5.473–0.5.475 (2026-12-12): **Strata per-card VRAM floors** (different headroom per GPU, holder runs inside the container), the `auto` drafter silently-off bug fixed (~2x back), 1.5 GiB/card reserve default; VCC installer self-heals on Hermes ≥1.0.2. Details in [CHANGELOG.md](CHANGELOG.md).
 
 - 0.5.468–0.5.472 (2026-12-11): **PRs #8–#11 merged (Windows/Blackwell line)** — Basalt packs as normal service cards + install/tune/bench on Windows, GB/s download progress in job logs; Benchmark Center VRAM guard is baseline-aware (runs work against loaded GPUs), and dropdowns everywhere became themed CustomSelect pickers. Details in [CHANGELOG.md](CHANGELOG.md).
 

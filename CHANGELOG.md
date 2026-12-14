@@ -2,6 +2,9 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.498] - 2026-12-14
+- **Training card move arrow fixed** — the ↑ handle on the Training Center card silently did nothing: the backend's card-order whitelist still predated the card and dropped it from every saved order, so the swap reverted on reload. The card now reorders and remembers like the others.
+
 # [0.5.497] - 2026-12-14
 - **Unsloth is now a serving backend** — the Add Service dialog grows an **Unsloth Studio** option, so the same engine that powers the Training Center can also load and serve models: pick a GGUF model (local cache or HuggingFace), choose the UD quant (Q4_K_XL → Q8_K_XL, or stock quants), context length, parallel slots, KV-cache quant and a GPU-offload slider (full GPU → CPU), and the card starts Studio's server on :8888 with an OpenAI-compatible `/v1` API. Studio owns its API keys, so the card captures the launch key from the server log and reuses it across restarts — no rotation surprises for clients — and the service's Hermes chat profile binds to it automatically. One Studio per machine by design: starting the card tears down the Training Center's bare Studio (and vice versa), but **refuses to start** if a foreign process holds the port rather than silently shifting and going blind — and if Studio ever does shift ports, the card follows. Trained adapters can now be loaded in Studio's own model manager and served like any other service.
 
