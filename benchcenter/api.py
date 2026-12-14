@@ -557,6 +557,61 @@ def r_runs():
     return jsonify({'success': True, 'runs': rows})
 
 
+def _source(row):
+    return (row.get('legacy') or {}).get('source') or 'benchcenter'
+
+
+def _service_key(row):
+    """Group rows by the service they measured. Legacy basalt-bench rows all
+    carry target 'media:basalt', so they are told apart by model."""
+    t = row.get('target') or {}
+    tid = t.get('id') or ''
+    if tid == 'media:basalt':
+        return f'media:basalt|{t.get("model") or ""}'
+    return tid
+
+
+def _measured(row):
+    return row.get('status') == 'done' and any(v is not None for v in (row.get('headline') or {}).values())
+
+
+def summary():
+    """Newest measured run per service across the Center and the legacy
+    archives (each source also on its own), plus the runs going on now.
+    Intel brains/tools reports carry no performance numbers and stay out."""
+    services = {}
+    for row in store.list_runs(sort='created', desc=True, limit=100000):
+        if not _measured(row):
+            continue
+        key = _service_key(row)
+        if not key:
+            continue
+        s = services.setdefault(key, {'key': key, 'target': row.get('target'), 'latest': None, 'by_source': {}})
+        if s['latest'] is None:
+            s['latest'] = row
+        s['by_source'].setdefault(_source(row), row)
+
+    def when(row):
+        return row.get('finished') or row.get('created') or 0
+
+    out = sorted(services.values(), key=lambda s: when(s['latest']), reverse=True)
+    running = []
+    for p in active_runs():
+        rec = store.load_run(p['run_id']) or {}
+        t = rec.get('target') or {}
+        running.append({'run_id': p['run_id'], 'kind': p.get('kind') or rec.get('kind'),
+                        'stage': p.get('stage'), 'phase': p.get('phase'), 'percent': p.get('percent'),
+                        'eta_s': p.get('eta_s'), 'started': p.get('started'),
+                        'target': {k: t.get(k) for k in ('id', 'name', 'backend', 'model')} if t
+                        else {'id': None, 'name': p.get('target')}})
+    return {'services': out, 'running': running}
+
+
+@bp.route('/summary')
+def r_summary():
+    return jsonify({'success': True, **summary()})
+
+
 @bp.route('/runs/<rid>')
 def r_run_get(rid):
     rec = store.load_run(rid) if store.valid_id(rid) else None
