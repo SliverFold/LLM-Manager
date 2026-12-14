@@ -273,7 +273,7 @@ export function TrainingCard() {
   return (
     <CollapsibleCard
       icon={<GraduationCap className="h-5 w-5 shrink-0 text-primary" />}
-      title={t('tr.title')}
+      title={<span className="inline-flex items-center gap-2">{t('tr.title')}<span className="rounded-md border border-amber-500/30 bg-amber-500/15 px-1.5 py-0 text-[9px] leading-4 font-medium text-amber-600 dark:text-amber-400">{t('inst.experimental')}</span></span>}
       statusBadges={
         <span className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${
           backend?.installed ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
