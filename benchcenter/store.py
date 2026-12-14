@@ -10,7 +10,7 @@ import re
 import time
 from pathlib import Path
 
-from . import schema
+from . import legacy, schema
 
 _ID = re.compile(r'^[A-Za-z0-9_.-]{1,120}$')
 
@@ -192,47 +192,14 @@ def export_csv(rec):
 
 # ---------------------------------------------------------------- legacy archives
 
-def _legacy_dirs():
-    home = Path(os.environ.get('BENCHCENTER_LEGACY_HOME') or Path.home())
-    return home / 'logs' / 'benchmarks', home / 'logs' / 'basalt-bench'
-
-
 def legacy_runs(limit=200):
-    """Old GuideLLM and basalt-bench results as read-only history rows."""
-    rows = []
-    gdir, bdir = _legacy_dirs()
-    if gdir.is_dir():
-        for f in sorted(gdir.glob('*.json'), reverse=True)[:limit]:
-            try:
-                raw = json.loads(f.read_text(encoding='utf-8'))
-            except (OSError, ValueError):
-                continue
-            kind = 'intel' if raw.get('kind') == 'intel' else 'guidellm'
-            svc = f.stem.rsplit('_', 2)[0]
-            rows.append({
-                'id': f'legacy-{kind}-{f.stem}', 'name': f'{kind} · {svc}', 'kind': 'legacy',
-                'preset': kind, 'status': 'done', 'created': f.stat().st_mtime, 'finished': f.stat().st_mtime,
-                'tags': [], 'favorite': False,
-                'target': {'id': f'service:{svc}', 'name': svc, 'backend': None, 'model': None},
-                'configs': 0, 'recommendations': 0, 'headline': {k: None for k in schema.SUMMARY_KEYS},
-                'legacy': {'source': kind, 'file': str(f)},
-            })
-    if bdir.is_dir():
-        for f in sorted(bdir.glob('*.json'), reverse=True)[:limit]:
-            try:
-                raw = json.loads(f.read_text(encoding='utf-8'))
-            except (OSError, ValueError):
-                continue
-            h = {k: None for k in schema.SUMMARY_KEYS}
-            h['decode_tps'] = ((raw.get('summary') or {}).get('decode_tps'))
-            rows.append({
-                'id': f'legacy-basalt-{f.stem}', 'name': f'basalt-bench · {raw.get("model")}',
-                'kind': 'legacy', 'preset': raw.get('suite'), 'status': raw.get('status') or 'done',
-                'created': raw.get('started') or f.stat().st_mtime, 'finished': None,
-                'tags': [], 'favorite': False,
-                'target': {'id': 'media:basalt', 'name': raw.get('model'), 'backend': 'basalt',
-                           'model': raw.get('model')},
-                'configs': 1, 'recommendations': 0, 'headline': h,
-                'legacy': {'source': 'basalt-bench', 'file': str(f), 'options': raw.get('options')},
-            })
-    return rows
+    """Old GuideLLM, intel and basalt-bench results as read-only history rows."""
+    return legacy.rows(limit)
+
+
+def load_any(rid):
+    """A Center run, or a legacy archive as a read-only record (Comparison only:
+    never pass the result to save_run)."""
+    if str(rid or '').startswith('legacy-'):
+        return legacy.load(rid)
+    return load_run(rid) if valid_id(rid) else None
