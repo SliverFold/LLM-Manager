@@ -37,7 +37,7 @@ def test_windows_disks_shape():
         assert d['mount'] and d['total_gb'] > 0 and 0 <= d['percent'] <= 100
 
 
-def test_subprocess_text_survives_any_code_page():
+def test_subprocess_text_survives_any_code_page(monkeypatch):
     # a child printing bytes that are invalid in UTF-8 and in cp1250 (0x88,
     # 0x98) must not fail a text-mode subprocess.run on Windows
     import subprocess
@@ -50,9 +50,15 @@ def test_subprocess_text_survives_any_code_page():
         assert r.stdout.startswith('ok ') and r.stdout.endswith(' end')
     # a caller that chose strict decoding keeps it; on Windows the decode error
     # dies in communicate()'s reader thread and stdout comes back as None,
-    # which is what every default text-mode call used to get
+    # which is what every default text-mode call used to get. That reader-thread
+    # error is the expected outcome here, so it is caught and checked instead of
+    # surfacing as PytestUnhandledThreadExceptionWarning.
+    import threading
+    thread_errors = []
+    monkeypatch.setattr(threading, 'excepthook', lambda a: thread_errors.append(a.exc_type))
     r = subprocess.run([sys.executable, '-c', code], capture_output=True, encoding='utf-8', errors='strict')
     assert r.stdout is None
+    assert thread_errors == [UnicodeDecodeError]
 
 
 def test_windows_launcher_uses_utf8_mode():
