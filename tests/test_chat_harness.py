@@ -116,9 +116,21 @@ def test_litellm_router_config_is_0600(tmp_path, monkeypatch):
     assert mode == 0o600  # the file embeds every cloud API key
 
 
-def test_litellm_harness_kind_and_loopback_cmd():
+def test_litellm_harness_kind_and_loopback_cmd(tmp_path):
     assert 'litellm' in app.CHAT_HARNESS_KINDS
-    cmd, cwd, env = app._media_backend_cmd('litellm', Path('/x'), 4000)
-    assert cmd[0] == str(Path('/x') / 'venv/bin/litellm')
+    # The launcher is looked up on disk (installer.litellm_binary): give the
+    # gateway dir a vendored venv so the test does not depend on the machine.
+    launcher = tmp_path / 'venv' / 'bin' / 'litellm'
+    launcher.parent.mkdir(parents=True)
+    launcher.write_text('')
+    cmd, cwd, env = app._media_backend_cmd('litellm', tmp_path, 4000)
+    assert cmd[0] == str(launcher)
     assert '--host' in cmd and '127.0.0.1' in cmd  # never an open relay on the LAN
     assert env.get('HOST') == '127.0.0.1'
+
+
+def test_litellm_cmd_is_none_when_not_installed(tmp_path, monkeypatch):
+    import installer
+    monkeypatch.setattr(installer.shutil, 'which', lambda name: None)
+    monkeypatch.setattr(installer.os.path, 'expanduser', lambda p: str(tmp_path / 'nohome' / p.lstrip('~/')))
+    assert app._media_backend_cmd('litellm', tmp_path, 4000) is None
