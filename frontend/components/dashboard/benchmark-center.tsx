@@ -69,10 +69,30 @@ const SERIES_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#
 
 // ------------------------------------------------------------------ button
 
+// Opens the Center from elsewhere on the dashboard (the Benchmarks card),
+// optionally with a target preselected: the Center reads its target from
+// localStorage when it mounts.
+const OPEN_EVENT = 'benchcenter:open';
+export function openBenchmarkCenter(targetId?: string) {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail: { target: targetId } }));
+}
+
 export function BenchmarkCenterButton() {
   const { t } = useLang();
   const [open, setOpen] = useState(false);
   const [running, setRunning] = useState(false);
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const target = (e as CustomEvent<{ target?: string }>).detail?.target;
+      if (target) {
+        try { localStorage.setItem('bc.target', target); } catch { /* private mode */ }
+      }
+      setOpen(true);
+    };
+    window.addEventListener(OPEN_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_EVENT, onOpen);
+  }, []);
   useEffect(() => {
     let stop = false;
     const tick = async () => {
