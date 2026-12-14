@@ -201,8 +201,11 @@ def load(rid):
         return None
     kind, stem = m.groups()
     gdir, bdir = dirs()
-    f = (bdir if kind == 'basalt' else gdir) / f'{stem}.json'
-    if not f.is_file():
+    d = bdir if kind == 'basalt' else gdir
+    # Pick the file among the archive's own files instead of building a path
+    # from the request: nothing outside the folder can ever be opened.
+    f = next((x for x in d.glob('*.json') if x.stem == stem), None) if d.is_dir() else None
+    if f is None or not f.is_file():
         return None
     raw, p = _parsed(f, 'basalt' if kind == 'basalt' else 'guidellm')
     if not p or p['kind'] != kind:
