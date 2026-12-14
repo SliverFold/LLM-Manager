@@ -15,8 +15,8 @@ from pathlib import Path
 
 from flask import Blueprint, Response, jsonify, request
 
-from . import (adapters, apply as applymod, client, presets, quality, recommend, schema, stats,
-               store, telemetry, tuning, workloads)
+from . import (adapters, apply as applymod, client, legacy_suites, presets, quality, recommend, schema,
+               stats, store, telemetry, tuning, workloads)
 
 bp = Blueprint('benchcenter', __name__, url_prefix='/api/benchcenter')
 CTX = {}
@@ -91,6 +91,7 @@ def list_targets():
                             'gpu': 0})
     for t in out:
         t['running'] = _port_open(t['port'])
+        t['legacy_suites'] = legacy_suites.suites_for(t)
     return out
 
 
@@ -362,6 +363,34 @@ def r_run():
         req = _common_request(t, body, rec, 'benchmark')
         job = _start_job(rec, req)
     return jsonify({'success': True, 'run_id': rec['id'], 'job': job})
+
+
+@bp.route('/legacy/suites')
+def r_legacy_suites():
+    return jsonify({'success': True, 'suites': {k: {'label': s['label'], 'target': s['target'], 'source': s['source']}
+                                                for k, s in legacy_suites.SUITES.items()}})
+
+
+@bp.route('/legacy/run', methods=['POST'])
+def r_legacy_run():
+    """Run one of the older benchmark suites (GuideLLM, Brains/Tools/LiveBench,
+    basalt-bench) through the manager's own endpoint, tracked as a Center run."""
+    body = request.get_json(silent=True) or {}
+    t = get_target(body.get('target') or '')
+    if not t:
+        return jsonify({'success': False, 'message': 'unknown target'}), 404
+    with _RUN_LOCK:
+        act = active_runs()
+        if act:
+            return jsonify({'success': False, 'message': f'a benchmark is already running ({act[0]["run_id"]}); '
+                                                         'one at a time keeps the measurements clean'}), 409
+        rec, err = legacy_suites.start(t, body.get('suite') or '', _manager_url(), CTX.get('installer'),
+                                       name=body.get('name'))
+        if err:
+            return jsonify({'success': False, 'message': err}), 409
+    threading.Thread(target=_bind_pid, args=(rec['job_id'], rec['id']), daemon=True).start()
+    legacy_suites.follow_in_background(rec['id'], CTX['installer'])
+    return jsonify({'success': True, 'run_id': rec['id'], 'job': rec['job_id']})
 
 
 @bp.route('/autotune', methods=['POST'])
