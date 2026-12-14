@@ -1417,8 +1417,15 @@ def detect_openviking(profile=''):
         pass
     # 'installed' must survive the card's Stop toggle: venv on disk is the
     # install evidence; server health is the RUN state shown separately.
+    # The host stack + per-profile wiring: if the probed profile isn't wired
+    # but others are, the machine clearly runs OpenViking — report installed
+    # and name the gap (the dropdown shows per-profile state; auto-wiring
+    # closes it for new profiles).
     out['running'] = out['server']
-    out['installed'] = (out['server'] or venv_present) and out['plugin'] and out['hermes_configured']
+    wired_here = out['plugin'] and out['hermes_configured']
+    wired_any = [] if wired_here else [
+        p['id'] for p in detect_openviking_profiles() if p['plugin'] and p['configured']]
+    out['installed'] = (out['server'] or venv_present) and (wired_here or bool(wired_any))
     if not out['installed']:
         missing = []
         if not (out['server'] or venv_present):
@@ -1428,6 +1435,9 @@ def detect_openviking(profile=''):
         if not out['hermes_configured']:
             missing.append('Hermes memory config')
         out['detail'] = 'missing: ' + ', '.join(missing) if missing else ''
+    elif wired_any:
+        out['detail'] = (f"not wired on '{name}'; active on: " +
+                         ', '.join(wired_any[:4]))
     return out
 
 
@@ -1892,6 +1902,91 @@ def copy_vcc_plugin(profile=''):
     except OSError as e:
         return False, f'copy failed: {e}'
     return True, 'plugin copied from an installed profile'
+
+
+def provision_openviking(profile=''):
+    """Wire OpenViking into a Hermes profile with zero network — the same
+    end-state the installer card produces: plugin copied from a profile that
+    already has it, memory.provider=openviking (built-in MEMORY.md/USER.md
+    memory disabled, files kept), and the OPENVIKING_* vars in the profile's
+    .env read from ~/.openviking/ov.conf. Only fills gaps: existing plugin,
+    provider choice, and env values are never overwritten. Returns (ok, note).
+    Safe to call on every profile open — like _ensure_hermes_profile re-binds
+    ports, this re-binds memory wiring if a profile lost it."""
+    home, _ = _hermes_profile_home(profile)
+    if not (home / 'config.yaml').exists():
+        return False, f'no Hermes profile config at {home}'
+    ov_conf = Path.home() / '.openviking' / 'ov.conf'
+    if not ov_conf.exists():
+        return False, 'OpenViking not installed on this host (~/.openviking/ov.conf missing)'
+    notes = []
+    # 1. plugin: copy from a donor profile — no network, no CLI (the plugin
+    #    dir IS the install; deps are the Hermes runtime's own).
+    if not (home / 'plugins' / 'openviking' / '__init__.py').exists():
+        root = Path.home() / '.hermes'
+        cands = [root] if (root / 'config.yaml').exists() else []
+        pdir = root / 'profiles'
+        if pdir.is_dir():
+            cands += [d for d in sorted(pdir.iterdir())
+                      if d.is_dir() and not d.name.startswith('.')]
+        donor = None
+        for d in cands:
+            if d == home:
+                continue
+            if (d / 'plugins' / 'openviking' / '__init__.py').exists():
+                donor = d / 'plugins' / 'openviking'
+                break
+        if donor is None:
+            return False, ('no profile has the openviking plugin to copy from — '
+                           'install it once from the OpenViking card')
+        try:
+            (home / 'plugins').mkdir(parents=True, exist_ok=True)
+            shutil.copytree(str(donor), str(home / 'plugins' / 'openviking'))
+            notes.append('plugin copied')
+        except OSError as e:
+            return False, f'plugin copy failed: {e}'
+    # 2. memory provider (HERMES_HOME pinned so the CLI can't land in the
+    #    wrong profile). Only set when absent/different: a profile that
+    #    deliberately chose another provider is left alone.
+    binp = _hermes_bin()
+    if not binp:
+        return False, 'hermes CLI not found — install Hermes first'
+    env = dict(os.environ, HERMES_HOME=str(home))
+    if _hermes_memory_provider(profile) != 'openviking':
+        rc, txt = _run([binp, 'config', 'set', 'memory.provider', 'openviking'],
+                       timeout=60, env=env)
+        if rc != 0:
+            return False, (txt or '').strip()[:200] or f'hermes config set failed (rc {rc})'
+        notes.append('memory.provider=openviking')
+    _run([binp, 'config', 'set', 'memory.memory_enabled', 'false'], timeout=60, env=env)
+    _run([binp, 'config', 'set', 'memory.user_profile_enabled', 'false'], timeout=60, env=env)
+    # 3. env vars -> the profile's .env (append only; never overwrite existing).
+    port, key = 1934, ''
+    try:
+        conf = json.loads(ov_conf.read_text())
+        port = int(conf['server'].get('port', 1934))
+        key = str(conf['server'].get('root_api_key', ''))
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    user = os.environ.get('USER') or os.environ.get('USERNAME') or ''
+    pairs = [('OPENVIKING_ENDPOINT', f'http://127.0.0.1:{port}')]
+    if key:
+        pairs.append(('OPENVIKING_API_KEY', key))
+    if user:
+        pairs += [('OPENVIKING_ACCOUNT', user), ('OPENVIKING_USER', user)]
+    envf = home / '.env'
+    try:
+        existing = envf.read_text() if envf.exists() else ''
+        missing = [f'{k}={v}' for k, v in pairs if f'{k}=' not in existing]
+        if missing:
+            with envf.open('a', encoding='utf-8') as fh:
+                if existing and not existing.endswith('\n'):
+                    fh.write('\n')
+                fh.write('\n'.join(missing) + '\n')
+            notes.append(f"{len(missing)} env var(s) added")
+    except OSError as e:
+        return False, f'.env write failed: {e}'
+    return True, '; '.join(notes) or 'already wired'
 
 
 def _job_worker(job_id, log_file, cmd, cwd=None):

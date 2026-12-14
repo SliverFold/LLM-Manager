@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.495] - 2026-12-14
+- **OpenViking auto-wires new profiles** — Hermes profiles created by the Manager now wire themselves into OpenViking when the host has it: plugin copied from a profile that already has it (zero network), `memory.provider=openviking` (built-in MEMORY.md/USER.md disabled, files kept), and `OPENVIKING_*` vars written into the profile's `.env` from `ov.conf`. New profiles used to silently run with no long-term memory, since plugins are never inherited.
+- **OpenViking card status is host-aware** — if the probed profile (sticky default) isn't wired but others are, the card now reports installed and names the gap (`not wired on 'default'; active on: …`) instead of showing a machine that clearly runs OpenViking as not installed.
+
 # [0.5.494] - 2026-12-14
 
 - **Settings scrollbar spacing.** The options list keeps an 8px gutter

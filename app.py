@@ -5847,6 +5847,7 @@ def _point_hermes_profile_at_gateway(service_key, service):
     _apply_profile_settings(profile, pdir, settings, env, force=created)
     if created:
         _apply_vcc_auto(profile)
+        _apply_ov_auto(profile)
     return profile
 
 
@@ -6036,6 +6037,7 @@ def _ensure_cloud_hermes_profile(eid, ep, model_id):
     _apply_profile_settings(profile, pdir, settings, env, force=created)
     if created:
         _apply_vcc_auto(profile)
+        _apply_ov_auto(profile)
     if eps.get(eid) is not None and (eps[eid].get('hermes_profile') or '') != profile:
         eps[eid]['hermes_profile'] = profile
         _cloud_save(eps)
@@ -8177,6 +8179,20 @@ def _apply_vcc_auto(profile):
         pass
 
 
+def _apply_ov_auto(profile):
+    """OpenViking auto-wire policy: when the host has OpenViking installed,
+    fresh Hermes profiles get wired into it automatically (plugin copied from
+    a profile that has it, memory.provider=openviking, OPENVIKING_* env from
+    ov.conf) before their first chat. New profiles do NOT inherit plugins, so
+    without this they silently run with no long-term memory at all. Only NEW
+    profiles are touched here — an existing profile's provider choice is its
+    own. Best-effort: a chat must never fail because memory wiring failed."""
+    try:
+        installer.provision_openviking(profile)
+    except Exception:
+        pass
+
+
 def _ensure_hermes_profile(service_key, service):
     """Create + configure a Hermes profile for a paiton/vllm/lmstudio service on
     first use, so the chat button can open a Hermes chat bound to this service's
@@ -8223,6 +8239,7 @@ def _ensure_hermes_profile(service_key, service):
     _apply_profile_settings(profile, pdir, settings, env, force=created)
     if created:
         _apply_vcc_auto(profile)
+        _apply_ov_auto(profile)
     return profile
 
 
@@ -8301,6 +8318,7 @@ def _ensure_strata_hermes_profile(service_key, service):
     _apply_profile_settings(profile, pdir, settings, env, force=created)
     if created:
         _apply_vcc_auto(profile)
+        _apply_ov_auto(profile)
     return profile
 
 

@@ -1,9 +1,10 @@
 # Changelog archive
 
-Release notes for versions **0.5.403 and older**. The current releases are
+Release notes for versions **0.5.467 and older**. The current releases are
 listed in the [README changelog](README.md#changelog) and the curated
 [CHANGELOG.md](CHANGELOG.md). Newest first.
 
+- 0.5.455–0.5.467 (2026-12-10/12): VCC on all profiles with install-time policy, Getting Started popout refreshed; Flags/Options vendor defaults + full flag re-verification; Total/Throughput/Cloud-Comparison math fixes; Remove Service moved to Settings; unload-all force-purge; Appearance frontends extended to Hermes Web UI, ComfyUI and the Media UIs. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.454 (2026-12-10): **Language pill tucked closer** under the Getting Started button in the sidebar. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.453 (2026-12-10): **Appearance picker redesigned** — a Frontend dropdown (Manager | Hermes) reveals that frontend's style options in a dropdown below it, plus a new Force all Light/Dark that sets one tone across Manager and Hermes at once. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.452 (2026-12-10): **Language pill → sidebar** — moved out of the top bar to sit directly under the Getting Started pill; menu-coordinator exclusivity unchanged. Details in [CHANGELOG.md](CHANGELOG.md).

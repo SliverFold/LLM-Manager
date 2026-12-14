@@ -694,6 +694,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.495 (2026-12-14): **OpenViking auto-wiring** — new Hermes profiles get the plugin, memory provider and OPENVIKING_* env wired automatically when the host runs OpenViking; the card's status is now host-aware (installed on the machine beats one unwired profile). Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.494 (2026-12-14): **Settings scrollbar spacing** — an 8px gutter between the options and the scrollbar in the Settings dialog. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.493 (2026-12-14): **Experimental badges** — Phone access and Start-at-login now carry the amber Experimental tag. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.492 (2026-12-14): **Settings dialog tightened + scrollable** — compact rows, and the options list scrolls inside the dialog so bottom rows can't get cut off on short windows. Details in [CHANGELOG.md](CHANGELOG.md).
@@ -707,7 +708,6 @@ MIT — see [LICENSE](LICENSE).
 - 0.5.476–0.5.479 (2026-12-12): **Silent failures now ring the bell** — every non-fatal internal failure lands in the alert bell + journal, and **Settings → Diagnostics Bundle** zips redacted bug-report evidence (logs, config, GPU summary, browser console). Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.473–0.5.475 (2026-12-12): **Strata per-card VRAM floors** (different headroom per GPU, holder runs inside the container), the `auto` drafter silently-off bug fixed (~2x back), 1.5 GiB/card reserve default; VCC installer self-heals on Hermes ≥1.0.2. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.468–0.5.472 (2026-12-11): **PRs #8–#11 merged (Windows/Blackwell line)** — Basalt packs as normal service cards + install/tune/bench on Windows, GB/s download progress in job logs; Benchmark Center VRAM guard is baseline-aware (runs work against loaded GPUs), and dropdowns everywhere became themed CustomSelect pickers. Details in [CHANGELOG.md](CHANGELOG.md).
-- 0.5.455–0.5.467 (2026-12-10/12): VCC on all profiles with install-time policy, Getting Started popout refreshed; Flags/Options vendor defaults + full flag re-verification; Total/Throughput/Cloud-Comparison math fixes; Remove Service moved to Settings; unload-all force-purge; Appearance frontends extended to Hermes Web UI, ComfyUI and the Media UIs. Details in [CHANGELOG.md](CHANGELOG.md).
 
-- Older releases (0.5.454 and before) live on their own page:
+- Older releases (0.5.467 and before) live on their own page:
   **[CHANGELOG-archive.md](CHANGELOG-archive.md)** — the full per-release history.
