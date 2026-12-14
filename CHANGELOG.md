@@ -2,6 +2,12 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.494] - 2026-12-14
+
+- **Settings scrollbar spacing.** The options list keeps an 8px gutter
+  between the text/controls and the scrollbar — the bar no longer sits
+  right on top of the selection options.
+
 # [0.5.493] - 2026-12-14
 
 - **Experimental badges on Phone access and autostart.** The two newest

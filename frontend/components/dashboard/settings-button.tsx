@@ -251,7 +251,7 @@ export function SettingsButton() {
             </DialogTitle>
           </DialogHeader>
 
-          <div className="flex max-h-[70vh] flex-col overflow-y-auto">
+          <div className="flex max-h-[70vh] flex-col overflow-y-auto pr-2">
             <div className={rowCls}>
               <div>
                 <div className={labelCls}>{t('page.setRestart')}</div>
