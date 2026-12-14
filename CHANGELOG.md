@@ -2,6 +2,18 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.484] - 2026-12-14
+
+- **Benchmark moved off the service cards into the Benchmark Center.**
+  The per-card Benchmark button and its GuideLLM/lm_eval dialog are gone;
+  the Center gains a **Classic Suites** tab (Quick / Full / Brains / Tools
+  / LiveBench) with the same service picker, live job log, run history and
+  score chips, seeded from the Center's current target. The legacy
+  `/api/benchmarks/*` backend is untouched — only the entry point moved,
+  so benchmarks now start, watch and read in one place. All copy reuses
+  the existing translated `sd.bench*` keys; only the new tab label needed
+  translations (added in all 10 locales).
+
 # [0.5.483] - 2026-12-12
 
 - **Phone access, LAN dashboard fix.** With phone access on, browsers on

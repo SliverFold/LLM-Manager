@@ -2,14 +2,7 @@
 
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Play, Square, FileText, HardDrive, Gauge, Loader2, ChevronDown, RotateCcw } from 'lucide-react';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
+import { Play, Square, FileText, HardDrive, Loader2, ChevronDown, RotateCcw } from 'lucide-react';
 import type { ServiceInfo, GPUInfo } from '@/lib/types';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useLoaders, useSystemInfo, pollMs } from '@/hooks/use-dashboard-data';
@@ -18,8 +11,6 @@ import { getApiUrl, readJson } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
 import { ServiceNamePicker } from '@/components/dashboard/service-picker';
 import { VENDOR_CHIP } from '@/components/dashboard/installer-section';
-import { ctxGpuLine, ctxTip } from '@/components/dashboard/benchmark-scores-card';
-import type { RunCtx } from '@/components/dashboard/benchmark-scores-card';
 import { HoverNote } from '@/components/dashboard/hover-note';
 import { CustomSelect } from '@/components/ui/custom-select';
 
@@ -46,46 +37,6 @@ function phaseText(
     default:
       return t('sd.phaseTuning');
   }
-}
-
-interface BenchLevel {
-  concurrency: number;
-  reqs: number | null;
-  ok: number | null;
-  err: number | null;
-  incomplete?: number | null;
-  rps?: number | null;
-  total_tps?: number | null;
-  prompt_tokens?: number | null;
-  output_tokens?: number | null;
-  total_tokens?: number | null;
-  output_tps: number | null;
-  output_tps_p50: number | null;
-  ttft_ms: number | null;
-  ttft_ms_p95: number | null;
-  ttft_ms_min?: number | null;
-  ttft_ms_max?: number | null;
-  itl_ms: number | null;
-  itl_ms_p50?: number | null;
-  itl_ms_p95: number | null;
-  duration_s?: number | null;
-}
-
-interface BenchRun {
-  file: string;
-  ts: string;
-  suite: string | null;
-  perf_preset?: string | null;
-  perf_flags?: { args: string[]; env: Record<string, string> };
-  // Hardware + options snapshot stamped at run start (GPU names with VRAM
-  // and power caps, CPU, non-default options, tokenizer) — the context that
-  // makes two runs comparable.
-  run_ctx?: RunCtx | null;
-  model: string | null;
-  levels: BenchLevel[];
-  headlines?: { output_tps: number | null; ttft_ms: number | null };
-  scores?: { label: string; value: number }[];
-  total_seconds?: number | null;
 }
 
 interface ServiceDetailProps {
@@ -140,19 +91,6 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
   // pure defaults instead of re-reading service props that the poller
   // hasn't refreshed yet (they'd restore the just-cleared values).
   const justResetRef = useRef(false);
-  // Benchmark (GuideLLM): dialog + live job log + saved results.
-  const [benchOpen, setBenchOpen] = useState(false);
-  const [benchSuite, setBenchSuite] = useState<'quick' | 'full' | 'brains' | 'tools' | 'livebench'>('quick');
-  const [benchStarting, setBenchStarting] = useState(false);
-  const [benchStopping, setBenchStopping] = useState(false);
-  const [benchJob, setBenchJob] = useState<string | null>(null);
-  const [benchLog, setBenchLog] = useState('');
-  const [benchStatus, setBenchStatus] = useState<'running' | 'done' | 'failed' | 'cancelled'>('running');
-  const [benchRuns, setBenchRuns] = useState<BenchRun[]>([]);
-  // The results list follows the selected test: clicking a suite button above
-  // shows only that test's recent runs (runs predate the sidecar stamp? they
-  // all carry one; a missing stamp is treated as a quick perf run).
-  const shownRuns = benchRuns.filter((r) => ((r as any).suite || 'quick') === benchSuite);
   // Collapsed service card: just the name (still the model/service picker),
   // the loaded model on one line, and the action row. The choice is stored
   // per service; picking a service through the name picker clears its entry
@@ -169,94 +107,6 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
       } catch {}
       return !c;
     });
-
-  const refreshBenchRuns = useCallback(async () => {
-    try {
-      const res = await fetch(getApiUrl(`/api/benchmarks/results?service=${encodeURIComponent(serviceKey)}`));
-      const data = await res.json();
-      if (data.success) setBenchRuns(data.runs || []);
-    } catch {
-      // non-fatal: results panel just stays empty
-    }
-  }, [serviceKey]);
-
-  useEffect(() => {
-    if (benchOpen) refreshBenchRuns();
-  }, [benchOpen, refreshBenchRuns]);
-
-  // Poll the benchmark job: one endpoint gives both the tail log and status.
-  useEffect(() => {
-    if (!benchJob) return;
-    let stop = false;
-    const tick = async () => {
-      try {
-        const res = await fetch(getApiUrl(`/api/installer/logs?job=${benchJob}`));
-        const data = await res.json();
-        if (stop || !data.success) return;
-        setBenchLog((data.logs || '').slice(-20000));
-        if (data.status === 'done' || data.status === 'failed' || data.status === 'cancelled') {
-          setBenchStatus(data.status);
-          if (data.status === 'done') refreshBenchRuns();
-        }
-      } catch {
-        // transient poll error — next tick retries
-      }
-    };
-    tick();
-    const iv = setInterval(tick, 2500);
-    return () => {
-      stop = true;
-      clearInterval(iv);
-    };
-  }, [benchJob, refreshBenchRuns]);
-
-  // true only while a job is actually in flight (fresh tab = no job = not busy)
-  const benchBusy = !!benchJob && benchStatus === 'running';
-
-  // Stop the in-flight benchmark: the backend kills the job's whole process
-  // group (wrapper script + lm_eval/GuideLLM children), so a wedged run
-  // doesn't pin the model service forever. The poll loop then flips the
-  // badge to failed and the log tail shows 'cancelled by user'.
-  const stopBench = useCallback(async () => {
-    if (!benchJob) return;
-    setBenchStopping(true);
-    try {
-      const res = await fetch(getApiUrl('/api/installer/cancel'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ job: benchJob }),
-      });
-      const data = await res.json();
-      if (!data.success) toast.error(data.message || t('sd.benchStartFailed'));
-    } catch {
-      // transient — the button stays, user can retry
-    } finally {
-      setBenchStopping(false);
-    }
-  }, [benchJob, t]);
-
-  const startBench = useCallback(async () => {
-    setBenchStarting(true);
-    setBenchStatus('running');
-    setBenchLog('');
-    try {
-      const res = await fetch(getApiUrl('/api/benchmarks/run'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ service_key: serviceKey, suite: benchSuite }),
-      });
-      const data = await res.json();
-      if (data.success && data.job) {
-        setBenchJob(data.job);
-      } else {
-        toast.error(data.message || t('sd.benchStartFailed'));
-      }
-    } catch (e: any) {
-      toast.error(t('sd.benchStartFailed', { msg: e?.message || String(e) }));
-    } finally {
-      setBenchStarting(false);
-    }
-  }, [serviceKey, benchSuite, t]);
 
   // Chat harness selection (the dropdown next to Start/Stop). Only installed
   // harnesses are offered; whatever is picked here is what the sidebar Chat
@@ -1469,11 +1319,12 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             already prints the selected service's backend + model file, so a
             second copy of the name was just noise. */}
         {/* Actions live on ONE line: Start/Stop, the chat harness picker,
-            Logs, Benchmark and the live context readout, in that order —
-            Remove pinned to the far right (ml-auto) so a stray click next
+            Logs and the live context readout, in that order — Remove
+            pinned to the far right (ml-auto) so a stray click next
             to the control you use most can't delete a running service.
             flex-wrap is only the safety valve for a very narrow card
-            column. */}
+            column. The Benchmark button moved into the Benchmark Center
+            (0.5.484): one place to start, watch and read every benchmark. */}
         <div className="flex flex-wrap items-center gap-1.5">
           <Button
             size="sm"
@@ -1513,17 +1364,6 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
           >
             <FileText className="h-3 w-3" />
             {t('sd.logs')}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-6 gap-1 px-2 text-[11px]"
-            onClick={() => setBenchOpen(true)}
-            disabled={isLoading || !isRunning}
-            title={!isRunning ? t('sd.benchNeedRunning') : collapsed ? t('sd.benchmark') : undefined}
-          >
-            <Gauge className="h-3 w-3" />
-            {t('sd.benchmark')}
           </Button>
           {/* Live context window — the number the engine actually serves
               with, so a wrong slider or a silently-clamped KV cache is
@@ -1606,7 +1446,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
             under the card pick), then the %VRAM budget, then KV cache
             quantization, then the Context Window slider at the bottom — the
             lower controls are computed from the upper ones, so they read in
-            cause-then-effect order. (Logs and Benchmark live on
+            cause-then-effect order. (Logs lives on
             the action line under the name, so there is no second header row.)
             The KV strip is one shared fragment (kvStrip) rendered by both
             backend branches instead of a copy per branch. */}
@@ -2182,183 +2022,6 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
       </CardContent>
       )}
 
-      {/* Benchmark dialog (GuideLLM) */}
-      <Dialog open={benchOpen} onOpenChange={setBenchOpen}>
-        <DialogContent className="sm:max-w-4xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>{t('sd.benchTitle', { model: service.model || service.name })}</DialogTitle>
-            <DialogDescription>{t('sd.benchDesc')}</DialogDescription>
-          </DialogHeader>
-
-          <div className="grid grid-cols-2 gap-2">
-            {(['quick', 'full', 'brains', 'tools', 'livebench'] as const).map((su) => (
-              <button
-                key={su}
-                type="button"
-                onClick={() => setBenchSuite(su)}
-                className={`rounded-md border p-2 text-left transition-colors ${
-                  benchSuite === su
-                    ? 'border-primary bg-primary/5'
-                    : 'border-border hover:bg-accent/50'
-                } ${benchBusy ? 'opacity-50' : ''}`}
-              >
-                <div className="text-sm font-medium">
-                  {t(su === 'quick' ? 'sd.benchQuick' : su === 'full' ? 'sd.benchFull' : su === 'brains' ? 'sd.benchBrains' : su === 'tools' ? 'sd.benchTools' : 'sd.benchLivebench')}
-                </div>
-                <div className="text-xs text-muted-foreground">
-                  {t(su === 'quick' ? 'sd.benchQuickDesc' : su === 'full' ? 'sd.benchFullDesc' : su === 'brains' ? 'sd.benchBrainsDesc' : su === 'tools' ? 'sd.benchToolsDesc' : 'sd.benchLivebenchDesc')}
-                </div>
-              </button>
-            ))}
-          </div>
-
-          <div className="flex gap-2">
-            <Button onClick={startBench} disabled={benchBusy || benchStarting || !isRunning} className="flex-1">
-              <Gauge className="h-3 w-3 mr-1" />
-              {benchStarting ? t('sd.benchStarting') : t('sd.benchStart')}
-            </Button>
-            {benchBusy && (
-              <Button variant="outline" onClick={stopBench} disabled={benchStopping} className="flex-1">
-                <Square className="h-3 w-3 mr-1" />
-                {t('sd.benchStop')}
-              </Button>
-            )}
-          </div>
-
-          {benchJob && (
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 text-xs">
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    benchStatus === 'running'
-                      ? 'bg-amber-500 animate-pulse'
-                      : benchStatus === 'done'
-                        ? 'bg-emerald-500'
-                        : benchStatus === 'cancelled'
-                          ? 'bg-muted-foreground/50'
-                          : 'bg-red-500'
-                  }`}
-                />
-                <span className="font-mono">{benchJob}</span>
-                <span className="text-muted-foreground">
-                  {t(benchStatus === 'done' ? 'sd.benchDone' : benchStatus === 'failed' ? 'sd.benchFailed' : benchStatus === 'cancelled' ? 'sd.benchCancelled' : 'sd.benchRunning')}
-                </span>
-              </div>
-              <pre className="max-h-56 overflow-auto rounded-md bg-muted p-2 text-[10px] font-mono whitespace-pre-wrap">
-                {benchLog || '…'}
-              </pre>
-            </div>
-          )}
-
-          {shownRuns.length > 0 && (
-            <div className="space-y-2">
-              <div className="text-xs font-semibold uppercase text-muted-foreground">{t('sd.benchResults')}</div>
-              {shownRuns.slice(0, 5).map((r) => {
-                const wps = r.headlines?.output_tps != null ? r.headlines.output_tps / 1.3 : null;
-                const intel = Array.isArray(r.scores) && r.scores.length > 0;
-                return (
-                  <div key={r.file} className="space-y-1.5 rounded-md border p-2 text-xs">
-                    <div className="flex justify-between gap-2">
-                      <span className="font-mono text-muted-foreground">{r.ts}</span>
-                      <span className="flex items-center gap-1">
-                        {r.run_ctx && (
-                          <span
-                            title={ctxTip(r.run_ctx)}
-                            className="rounded bg-muted px-1.5 py-0.5 text-[10px]"
-                          >{ctxGpuLine(r.run_ctx)}</span>
-                        )}
-                        {r.perf_preset && (
-                          <span
-                            title={r.perf_flags ? [...r.perf_flags.args, ...Object.entries(r.perf_flags.env).map(([k, v]) => `${k}=${v}`)].join('  ') : undefined}
-                            className="rounded bg-muted px-1.5 py-0.5 text-[10px]"
-                          >{r.perf_preset}</span>
-                        )}
-                        <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase">{r.suite || '—'}</span>
-                      </span>
-                    </div>
-                    {intel && (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {r.scores!.map((s) => (
-                          <span
-                            key={s.label}
-                            className={`rounded px-1.5 py-0.5 text-[11px] font-mono ${
-                              s.value >= 85 ? 'bg-emerald-500/15 text-emerald-400'
-                                : s.value >= 60 ? 'bg-amber-500/15 text-amber-400'
-                                  : 'bg-red-500/15 text-red-400'
-                            }`}
-                          >
-                            {s.label} {s.value.toFixed(1)}
-                          </span>
-                        ))}
-                        {r.total_seconds != null && (
-                          <span className="text-[10px] text-muted-foreground">
-                            {r.total_seconds < 60 ? `${r.total_seconds} s` : `${(r.total_seconds / 60).toFixed(1)} min`}
-                          </span>
-                        )}
-                      </div>
-                    )}
-                    {wps != null ? (
-                      <div className="text-[13px] leading-snug">
-                        {t('sd.benchHeadline', {
-                          wps: Math.round(wps),
-                          x: Math.max(1, Math.round(wps / 3)),
-                          ttft: r.headlines?.ttft_ms != null ? Math.round(r.headlines.ttft_ms / 10) / 100 : '—',
-                        })}
-                      </div>
-                    ) : r.levels.length > 0 ? (
-                      <div className="text-[11px] text-red-400">{t('sd.benchFailedRun')}</div>
-                    ) : null}
-                    {r.levels.length > 0 && (
-                      <table className="w-full text-[10px]">
-                        <thead>
-                          <tr className="text-muted-foreground">
-                            <th className="text-left font-medium">{t('sd.benchUsers')}</th>
-                            <th className="text-right font-medium">{t('sd.benchSpeed')}</th>
-                            <th className="text-right font-medium">{t('sd.benchTotal')}</th>
-                            <th className="text-right font-medium">{t('sd.benchFirstWord')} <span className="text-muted-foreground">(avg/p95)</span></th>
-                            <th className="text-right font-medium">{t('sd.benchGap')} <span className="text-muted-foreground">(avg/p95)</span></th>
-                            <th className="text-right font-medium">{t('sd.benchTokens')}</th>
-                            <th className="text-right font-medium">{t('sd.benchTime')}</th>
-                            <th className="text-right font-medium">{t('sd.benchOk')}</th>
-                          </tr>
-                        </thead>
-                        <tbody className="font-mono">
-                          {r.levels.map((l) => (
-                            <tr key={l.concurrency}>
-                              <td className="py-0.5">{l.concurrency}</td>
-                              <td className="text-right">{l.output_tps != null ? l.output_tps.toFixed(1) : '—'}</td>
-                              <td className="text-right">{l.total_tps != null ? l.total_tps.toFixed(1) : '—'}</td>
-                              <td className="text-right">{l.ttft_ms != null
-                                ? `${Math.round(l.ttft_ms)}${l.ttft_ms_p95 != null ? ` / ${Math.round(l.ttft_ms_p95)}` : ''} ms` : '—'}</td>
-                              <td className="text-right">{l.itl_ms != null
-                                ? `${l.itl_ms.toFixed(1)}${l.itl_ms_p95 != null ? ` / ${l.itl_ms_p95.toFixed(1)}` : ''} ms` : '—'}</td>
-                              <td className="text-right">{l.output_tokens != null
-                                ? Math.round(l.output_tokens).toLocaleString() : '—'}</td>
-                              <td className="text-right">{l.duration_s != null
-                                ? (l.duration_s < 60 ? `${Math.round(l.duration_s)} s` : `${(l.duration_s / 60).toFixed(1)} min`) : '—'}</td>
-                              <td className="text-right">{l.ok != null ? `${Math.round(l.ok)}/${Math.round(l.reqs || l.ok)}` : '—'}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    )}
-                  </div>
-                );
-              })}
-              <div className="space-y-0.5 rounded-md bg-muted/50 p-2 text-[11px] text-muted-foreground">
-                <div className="font-medium">{t('sd.benchRead')}</div>
-                <div>{t('sd.benchReadTps')}</div>
-                <div>{t('sd.benchReadTtft')}</div>
-                <div>{t('sd.benchReadItl')}</div>
-                <div>{t('sd.benchReadTotal')}</div>
-              </div>
-            </div>
-          )}
-          {shownRuns.length === 0 && !benchJob && (
-            <div className="text-xs text-muted-foreground">{t('sd.benchNone')}</div>
-          )}
-        </DialogContent>
-      </Dialog>
     </Card>
   );
 }
