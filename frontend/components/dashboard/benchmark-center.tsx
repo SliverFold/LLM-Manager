@@ -123,7 +123,11 @@ export function BenchmarkCenterButton() {
 
 function BenchmarkCenter() {
   const { t } = useLang();
-  const [tab, setTab] = useState<Tab>('overview');
+  const [tab, setTab] = useState<Tab>(() => {
+    // Reopen the Center on the tab you last used.
+    try { const v = localStorage.getItem('bc.tab'); return (TABS as readonly string[]).includes(v || '') ? (v as Tab) : 'overview'; } catch { return 'overview'; }
+  });
+  useEffect(() => { try { localStorage.setItem('bc.tab', tab); } catch { /* private mode */ } }, [tab]);
   const [targets, setTargets] = useState<any[]>([]);
   const [busy, setBusy] = useState<Record<string, string>>({});
   const [tid, setTid] = useState<string>(() => (typeof window !== 'undefined' && localStorage.getItem('bc.target')) || '');
@@ -370,9 +374,12 @@ const LEGACY_SUITE_LABELS: Record<string, string> = {
 function LegacySuites({ target, disabled, onStarted }: { target: any; disabled: boolean; onStarted: () => void }) {
   const { t } = useLang();
   const suites: string[] = target?.legacy_suites || [];
-  const [suite, setSuite] = useState('');
+  const [suite, setSuite] = useState(() => { try { return localStorage.getItem('bc.suite') || ''; } catch { return ''; } });
   const [starting, setStarting] = useState(false);
   const cur = suites.includes(suite) ? suite : suites[0] || '';
+  // Last suite picked for this target survives reloads (kept after the
+  // fallback so an id that no longer exists isn't re-saved).
+  useEffect(() => { if (cur) { try { localStorage.setItem('bc.suite', cur); } catch { /* private mode */ } } }, [cur]);
   if (!suites.length) return null;
   const basalt = cur.startsWith('basalt-');
   const blocked = basalt ? !!target.running : !target.running;

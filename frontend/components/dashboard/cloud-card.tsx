@@ -49,8 +49,9 @@ export function CloudCard() {
   const { t } = useLang();
   const [eps, setEps] = useState<CloudEp[]>([]);
   const [probes, setProbes] = useState<Record<string, Probe | null>>({});
-  const [sel, setSel] = useState('');
+  const [sel, setSel] = useState(() => { try { return localStorage.getItem('dashboard.cloudSel') || ''; } catch { return ''; } });
   const [model, setModel] = useState('');
+  useEffect(() => { if (sel) { try { localStorage.setItem('dashboard.cloudSel', sel); } catch {} } }, [sel]);
   const [installedHarnesses, setInstalledHarnesses] = useState<string[]>([]);
   const [opening, setOpening] = useState(false);
   const [savingChoice, setSavingChoice] = useState(false);

@@ -71,8 +71,9 @@ function valOf(r: LBRow, key: string): number {
 export function LiveBenchCard() {
   const { t } = useLang();
   const [data, setData] = useState<LBData | null>(null);
-  const [sortKey, setSortKey] = useState('overall');
-  const [sortDir, setSortDir] = useState<-1 | 1>(-1);
+  const [sortKey, setSortKey] = useState<string>(() => { try { return localStorage.getItem('dashboard.lbSortKey') || 'overall'; } catch { return 'overall'; } });
+  const [sortDir, setSortDir] = useState<-1 | 1>(() => { try { return localStorage.getItem('dashboard.lbSortDir') === '1' ? 1 : -1; } catch { return -1; } });
+  useEffect(() => { try { localStorage.setItem('dashboard.lbSortKey', sortKey); localStorage.setItem('dashboard.lbSortDir', String(sortDir)); } catch {} }, [sortKey, sortDir]);
   const [expanded, setExpanded] = useState(() => {
     try { return (localStorage.getItem('dashboard.livebenchOpen') ?? '1') === '1'; } catch { return true; }
   });

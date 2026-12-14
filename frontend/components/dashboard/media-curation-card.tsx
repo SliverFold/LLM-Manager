@@ -93,9 +93,14 @@ export function MediaCurationCard() {
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [err, setErr] = useState('');
-  const [type, setType] = useState<'all' | 'image' | 'video' | 'audio'>('all');
+  const [type, setType] = useState<'all' | 'image' | 'video' | 'audio'>(() => {
+    try { const v = localStorage.getItem('mc.type'); return v === 'image' || v === 'video' || v === 'audio' ? v : 'all'; } catch { return 'all'; }
+  });
   const [app, setApp] = useState('');
-  const [sort, setSort] = useState<'newest' | 'oldest' | 'largest'>('newest');
+  const [sort, setSort] = useState<'newest' | 'oldest' | 'largest'>(() => {
+    try { const v = localStorage.getItem('mc.sort'); return v === 'oldest' || v === 'largest' ? v : 'newest'; } catch { return 'newest'; }
+  });
+  useEffect(() => { try { localStorage.setItem('mc.type', type); localStorage.setItem('mc.sort', sort); } catch {} }, [type, sort]);
   const [q, setQ] = useState('');
   const [shown, setShown] = useState(BATCH);
   // Frame Sequences section: its own fold inside the card (the sequence list

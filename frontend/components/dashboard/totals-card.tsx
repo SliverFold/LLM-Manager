@@ -85,7 +85,8 @@ export function TotalsCard({ pollSeconds }: { pollSeconds?: number }) {
   useEffect(() => {
     try { localStorage.setItem('dashboard.totalsOpen', expanded ? '1' : '0'); } catch {}
   }, [expanded]);
-  const [archivesOpen, setArchivesOpen] = useState(false);
+  const [archivesOpen, setArchivesOpen] = useState(() => { try { return localStorage.getItem('dashboard.totalsArchives') === '1'; } catch { return false; } });
+  useEffect(() => { try { localStorage.setItem('dashboard.totalsArchives', archivesOpen ? '1' : '0'); } catch {} }, [archivesOpen]);
 
   // Wipe the ledger (backend) and re-pull the fresh state immediately —
   // the 10 s poll would pick it up anyway, but this makes the reset feel

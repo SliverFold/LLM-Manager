@@ -272,8 +272,14 @@ export function BenchmarkScoresCard({ activeServiceKey, pollSeconds }: { activeS
   // switching sources returns to the option last used there.
   type Source = 'center' | 'classic' | 'livebench';
   const source: Source = isCenter ? 'center' : isLB ? 'livebench' : 'classic';
+  // Last option picked inside each source — kept in localStorage so source
+  // switching lands on your choice across reloads, not just in-session.
   const lastBySource = useRef<Record<string, string>>({});
-  lastBySource.current[source] = metric;
+  if (typeof window !== 'undefined') {
+    try { lastBySource.current = JSON.parse(localStorage.getItem('dashboard.benchLastSrc') || '{}'); } catch { /* fresh */ }
+    lastBySource.current[source] = metric;
+    try { localStorage.setItem('dashboard.benchLastSrc', JSON.stringify(lastBySource.current)); } catch { /* private mode */ }
+  }
   const pickSource = (s: Source) => setMetric(
     lastBySource.current[s] ?? (s === 'center' ? 'C:overall' : s === 'livebench' ? 'LiveBench' : 'IFEval'));
 

@@ -2,6 +2,19 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.491] - 2026-12-14
+
+- **Preference persistence sweep across the dashboard.** State that was
+  resetting on every reload now survives them (all localStorage, matching
+  the existing pattern): Benchmark Center reopens on the last tab and
+  remembers the last classic suite; the Benchmarks card's Source dropdown
+  remembers the last option used inside each source; the LiveBench table
+  keeps its sort column/direction; the Media gallery keeps its type filter
+  and sort order; the Cost Ledger's archive drawer keeps its open/closed
+  state; the Cloud card re-selects your last endpoint. (Card collapses,
+  service collapses, card order, poll interval, theme/language and the
+  comparison picks were already persisted — audited, not changed.)
+
 # [0.5.490] - 2026-12-14
 
 - **Benchmarks card: the "Latest speed" strip is collapsible.** Clicking its
