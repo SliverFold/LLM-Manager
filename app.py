@@ -12944,7 +12944,28 @@ def benchmarks_scores():
             lbl, ctx = _stamp_of(f.with_name(f.name + '.preset'))
             allruns.setdefault((key, suite), []).append(
                 (mt, raw.get('scores') or [], lbl, ctx))
-    for key in sorted({k for k, _ in latest} | set(latest_perf)):
+    # Latest finished Benchmark Center run per service key. Its baseline
+    # quality score feeds the card's 'Benchmark Center' options: overall /
+    # strict pass rates, tool-call validity, unit-test pass rate, and every
+    # capability category (pass rate over that category's tasks).
+    _bcstore = None
+    center_latest = {}  # service_key -> (finished_ts, run_id)
+    try:
+        from benchcenter import store as _bcstore
+        for s in _bcstore.list_runs(include_legacy=False):
+            if s.get('kind') != 'benchmark' or s.get('status') != 'done':
+                continue
+            tid = (s.get('target') or {}).get('id') or ''
+            if not tid.startswith('service:'):
+                continue
+            ck = tid[len('service:'):]
+            fin = s.get('finished') or s.get('created') or 0
+            cur = center_latest.get(ck)
+            if cur is None or fin > cur[0]:
+                center_latest[ck] = (fin, s['id'])
+    except Exception:
+        center_latest = {}
+    for key in sorted({k for k, _ in latest} | set(latest_perf) | set(center_latest)):
         ent = {'key': key}
         for suite in ('brains', 'tools', 'livebench'):
             hit = latest.get((key, suite))
@@ -12966,6 +12987,25 @@ def benchmarks_scores():
                 perf['runs'] = [{k: v for k, v in e.items() if k != 'model'}
                                 for _mt, e in runs[:12]]
             ent['perf'] = perf
+        if _bcstore is not None and key in center_latest:
+            fin, rid = center_latest[key]
+            try:
+                rec = _bcstore.load_run(rid) or {}
+                qs = None
+                for c in rec.get('configs') or []:
+                    q = ((c.get('results') or {}).get('quality') or {}).get('score')
+                    if q:
+                        qs = q
+                        break
+                if qs:
+                    ent['center'] = {
+                        'ts': _time.strftime('%Y-%m-%d %H:%M', _time.localtime(fin)),
+                        'run_id': rid,
+                        'run_name': rec.get('name') or '',
+                        'scores': qs,
+                    }
+            except Exception:
+                pass
         # Serving model name (the report's own field) so the UI can label
         # bars with the full model/file name instead of the service key.
         for suite in ('livebench', 'tools', 'brains'):

@@ -2,6 +2,23 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.486] - 2026-12-14
+
+- **Benchmark Center + LiveBench categories in the Benchmark Results card.**
+  The single Test dropdown became two: a Source picker (Benchmark Center /
+  Classic suites / LiveBench) and an option picker for that source. Benchmark
+  Center options come from each service's newest finished Center run
+  (`/api/benchmarks/scores` now carries it as `center`): quality overall,
+  strict, tool-call validity, unit-test pass, plus every capability category
+  the run scored (discovered, not hardcoded). LiveBench gains its published
+  category subscores as plottable options (labels discovered from local runs,
+  cloud references resolve through the official leaderboard subscores), and
+  each selection shows an explanation line under the pickers. All options
+  plot in the bar chart; the comparison table gained a Benchmark Center
+  block (fixed metrics + categories, run-dated) and LiveBench metrics now
+  land in the LiveBench section. Source switches restore the last option
+  used per source; saved 'LiveBench'/'IFEval'/... selections keep working.
+
 # [0.5.485] - 2026-12-14
 
 - **Autostart-at-login toggle for the AppImage (Settings).** A new row in

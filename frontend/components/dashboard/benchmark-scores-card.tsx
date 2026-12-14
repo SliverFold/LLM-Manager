@@ -76,7 +76,16 @@ interface PerfRun {
   ts: string; output_tps: number | null; ttft_ms: number | null;
   model?: string; preset?: string | null; ctx?: RunCtx | null; runs?: PerfRun[];
 }
-interface IntelModel { key: string; model?: string; brains?: IntelRun; tools?: IntelRun; livebench?: IntelRun; perf?: PerfRun }
+// Benchmark Center quality score from the newest finished Center run:
+// the same numbers the Center shows, as a flat dict.
+interface CenterScore {
+  overall?: number; strict_overall?: number;
+  tool_call_validity?: number; unit_test_pass_rate?: number;
+  categories?: Record<string, number>;
+  strict_categories?: Record<string, number>;
+}
+interface CenterRun { ts: string; run_id: string; run_name?: string; scores: CenterScore }
+interface IntelModel { key: string; model?: string; brains?: IntelRun; tools?: IntelRun; livebench?: IntelRun; center?: CenterRun; perf?: PerfRun }
 interface RefModel {
   id: string; vendor: string; label: string;
   scores: Record<string, number>;
@@ -90,9 +99,57 @@ interface ScoresData {
   reference?: { as_of?: string; note?: string; tasks?: string[]; models?: RefModel[] } | null;
 }
 
-const BRAIN_TASKS = ['IFEval', 'GSM8K', 'MMLU-Pro', 'LiveBench'];
+// Metric ids selectable in the card. Classic suite labels pass through
+// as-is; Benchmark Center options carry a 'C:' prefix (C:overall, C:tool,
+// C:cat:coding, ...) and LiveBench category subscores an 'LB:' prefix
+// (LB:Math, ...) — the prefixes drive the source dropdown. 'LiveBench'
+// stays the LiveBench-overall id so saved selections keep working.
+const CLASSIC_TASKS = ['IFEval', 'GSM8K', 'MMLU-Pro'];
 const TOOLS_METRIC = 'TOOLS';
 const PERF_METRIC = 'GUIDELLM';
+const CENTER_PREFIX = 'C:';
+const LB_PREFIX = 'LB:';
+const CENTER_OPTIONS: [string, string][] = [
+  ['C:overall', 'bc.cOverall'], ['C:strict', 'bc.cStrict'],
+  ['C:tool', 'bc.cTool'], ['C:tests', 'bc.cTests'],
+];
+const CENTER_FIXED: Record<string, 'overall' | 'strict_overall' | 'tool_call_validity' | 'unit_test_pass_rate'> =
+  { overall: 'overall', strict: 'strict_overall', tool: 'tool_call_validity', tests: 'unit_test_pass_rate' };
+function centerVal(cs: CenterScore | null | undefined, metric: string): number | null {
+  if (!cs) return null;
+  const sfx = metric.slice(CENTER_PREFIX.length);
+  if (sfx.startsWith('cat:')) return cs.categories?.[sfx.slice(4)] ?? null;
+  const k = CENTER_FIXED[sfx];
+  return k ? cs[k] ?? null : null;
+}
+const cap1 = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+// Official LiveBench category subscores (ref 'sub') mapped onto the row
+// labels local livebench runs use ('Math', 'Data_Analysis', ...).
+const LB_SUBS: [string, string][] = [
+  ['Reasoning', 'Reasoning'], ['Mathematics', 'Math'], ['Coding', 'Coding'],
+  ['Agentic Coding', 'Agentic Coding'], ['Data Analysis', 'Data_Analysis'],
+  ['Language', 'Language'], ['IF', 'Instruction_following'],
+];
+// One-line explanation for a LiveBench category (reuses the table tips).
+const LB_TIP: Record<string, string> = {
+  Reasoning: 'bc.tipLbReasoning', Math: 'bc.tipLbMath',
+  Data_Analysis: 'bc.tipLbData', Data_analysis: 'bc.tipLbData',
+  Instruction_following: 'bc.tipLbIf', Coding: 'bc.tipLbIf',
+  'Agentic Coding': 'bc.tipLbIf', Language: 'bc.tipLbLang',
+};
+function lbLabel(metric: string): string {
+  return metric === 'LiveBench' ? 'LiveBench' : metric.slice(LB_PREFIX.length);
+}
+// A cloud reference's score for a metric: overall scores pass through,
+// LB:<category> resolves through the published subscore table.
+function refScore(c: RefModel, metric: string): number | undefined {
+  if (metric === 'LiveBench') return c.scores[metric];
+  if (metric.startsWith(LB_PREFIX)) {
+    const key = LB_SUBS.find(([, row]) => row === metric.slice(LB_PREFIX.length))?.[0];
+    return key != null ? c.sub?.[key] : undefined;
+  }
+  return c.scores[metric];
+}
 
 function shortLabel(key: string): string {
   // Fallback label when a report carries no model name: service keys look
@@ -205,10 +262,26 @@ export function BenchmarkScoresCard({ activeServiceKey, pollSeconds }: { activeS
   const ref = data?.reference ?? null;
   const isTools = metric === TOOLS_METRIC;
   const isPerf = metric === PERF_METRIC;
+  const isCenter = metric.startsWith(CENTER_PREFIX);
+  const isLB = metric === 'LiveBench' || metric.startsWith(LB_PREFIX);
   const isIntel = !isTools && !isPerf;
 
+  // Source dropdown: Benchmark Center / classic suites / LiveBench. The
+  // second dropdown lists the concrete options of the selected source;
+  // switching sources returns to the option last used there.
+  type Source = 'center' | 'classic' | 'livebench';
+  const source: Source = isCenter ? 'center' : isLB ? 'livebench' : 'classic';
+  const lastBySource = useRef<Record<string, string>>({});
+  lastBySource.current[source] = metric;
+  const pickSource = (s: Source) => setMetric(
+    lastBySource.current[s] ?? (s === 'center' ? 'C:overall' : s === 'livebench' ? 'LiveBench' : 'IFEval'));
+
   const localName = (m: IntelModel) => m.model || shortLabel(m.key);
-  const metricLabel = isPerf ? 'GuideLLM' : isTools ? t('bc.toolsMetric') : metric;
+  const centerMetricLabel = (CENTER_OPTIONS.find(([v, k]) => v === metric))
+    ? t((CENTER_OPTIONS.find(([v]) => v === metric) as [string, string])[1])
+    : cap1(metric.slice(metric.lastIndexOf(':') + 1));
+  const metricLabel = isPerf ? 'GuideLLM' : isTools ? t('bc.toolsMetric')
+    : isCenter ? centerMetricLabel : lbLabel(metric);
 
   // One row per model that has a score for the selected metric. GuideLLM is
   // local-only (published cloud leaderboards don't carry speed numbers).
@@ -226,9 +299,17 @@ export function BenchmarkScoresCard({ activeServiceKey, pollSeconds }: { activeS
                    active: m.key === activeServiceKey, color: companyColor(name) });
         continue;
       }
-      const run = isTools ? m.tools : metric === 'LiveBench' ? m.livebench : m.brains;
+      if (isCenter) {
+        const v = centerVal(m.center?.scores, metric);
+        if (typeof v !== 'number') continue;
+        const cname = localName(m);
+        out.push({ id: `loc:${m.key}`, name: cname, value: v, kind: 'local', ts: m.center?.ts,
+                   active: m.key === activeServiceKey, color: companyColor(cname) });
+        continue;
+      }
+      const run = isTools ? m.tools : isLB ? m.livebench : m.brains;
       if (!run) continue;
-      const hit = run.scores.find((s) => s.label === (isTools ? 'Overall' : metric));
+      const hit = run.scores.find((s) => s.label === (isTools ? 'Overall' : lbLabel(metric)));
       if (!hit || typeof hit.value !== 'number') continue;
       const name = localName(m);
       out.push({ id: `loc:${m.key}`, name, value: hit.value, kind: 'local', ts: run.ts,
@@ -239,7 +320,7 @@ export function BenchmarkScoresCard({ activeServiceKey, pollSeconds }: { activeS
       // Every published reference with a score for this metric rides in the
       // chart; the comparison pickers only highlight the chosen ones.
       for (const c of ref.models) {
-        const v = c.scores[metric];
+        const v = refScore(c, metric);
         if (typeof v === 'number') {
           out.push({ id: `ref:${c.id}`, name: c.label, value: v, kind: 'cloud',
                      source: c.source, color: companyColor(`${c.label} ${c.vendor}`) });
@@ -271,25 +352,23 @@ export function BenchmarkScoresCard({ activeServiceKey, pollSeconds }: { activeS
 
   // Score breakdown of a model: runs grouped by suite type; runIdx 1 = that
   // suite's previous run (run-vs-run mode).
-  type RunKind = 'brains' | 'livebench' | 'tools';
-  const KIND_ORDER: RunKind[] = ['brains', 'livebench', 'tools'];
+  type RunKind = 'brains' | 'livebench' | 'tools' | 'center';
+  const KIND_ORDER: RunKind[] = ['brains', 'livebench', 'tools', 'center'];
   const HOME_GROUP: Record<string, RunKind> = {
     // Which comparison section a selected test's overall score belongs to.
     // A cloud reference must never sprinkle its overall into every group.
     IFEval: 'brains', GSM8K: 'brains', 'MMLU-Pro': 'brains',
     LiveBench: 'livebench', TOOLS: 'tools',
   };
-  // Official LiveBench v1 category subscores (ref "sub") mapped onto the row
-  // labels local livebench runs use ('Math', 'Data_Analysis', ...).
-  const LB_SUBS: [string, string][] = [
-    ['Reasoning', 'Reasoning'], ['Mathematics', 'Math'], ['Coding', 'Coding'],
-    ['Agentic Coding', 'Agentic Coding'], ['Data Analysis', 'Data_Analysis'],
-    ['Language', 'Language'], ['IF', 'Instruction_following'],
-  ];
+  const homeOf = (m: string): RunKind =>
+    m.startsWith(CENTER_PREFIX) ? 'center'
+      : (m === 'LiveBench' || m.startsWith(LB_PREFIX)) ? 'livebench'
+      : HOME_GROUP[m] ?? 'brains';
   const KIND_LABEL: Record<RunKind, string> = {
     brains: 'bc.kindBrains', livebench: 'bc.kindLiveBench', tools: 'bc.kindTools',
+    center: 'bc.srcCenter',
   };
-  const runOf = (m: IntelModel, k: RunKind, idx: number): IntelRun | null => {
+  const runOf = (m: IntelModel, k: Exclude<RunKind, 'center'>, idx: number): IntelRun | null => {
     const r = m[k];
     if (!r) return null;
     if (idx <= 0) return r;
@@ -332,10 +411,11 @@ export function BenchmarkScoresCard({ activeServiceKey, pollSeconds }: { activeS
   // its OWN history so any dated run of either side can be picked, no matter
   // which model that column holds (same model on different hardware, or two
   // different models entirely).
-  const histKey: 'brains' | 'livebench' | 'tools' | 'perf' =
-    isPerf ? 'perf' : isTools ? 'tools' : metric === 'LiveBench' ? 'livebench' : 'brains';
+  const histKey: 'brains' | 'livebench' | 'tools' | 'perf' | 'center' =
+    isPerf ? 'perf' : isTools ? 'tools' : isCenter ? 'center' : isLB ? 'livebench' : 'brains';
   const histOf = (m: IntelModel): { ts?: string; preset?: string | null; ctx?: RunCtx | null }[] => {
-    const r: any = histKey === 'perf' ? m.perf : m[histKey];
+    // Center runs keep their own history inside the Benchmark Center.
+    const r: any = histKey === 'perf' ? m.perf : histKey === 'center' ? null : m[histKey];
     if (!r) return [];
     return r.runs && r.runs.length ? r.runs : [r];
   };
@@ -382,6 +462,25 @@ export function BenchmarkScoresCard({ activeServiceKey, pollSeconds }: { activeS
       return out;
     }
     for (const k of KIND_ORDER) {
+      if (k === 'center') {
+        // The Center side of the table: fixed metrics plus every category
+        // either side's newest run scored. Cloud references have no Center.
+        const ca = A.kind === 'local' ? A.model.center ?? null : null;
+        const cb = B && B.kind === 'local' ? B.model.center ?? null : null;
+        if (!ca && !cb) continue;
+        const defs: [string, string][] = CENTER_OPTIONS.map(([m, key]) => [m, t(key)]);
+        const cats = new Set<string>();
+        for (const c of [ca, cb]) for (const x of Object.keys(c?.scores.categories ?? {})) cats.add(x);
+        for (const c of [...cats].sort()) defs.push([CENTER_PREFIX + 'cat:' + c, cap1(c)]);
+        out.push({
+          key: 'center', label: t('bc.srcCenter'),
+          aMeta: ca ? `run ${ca.ts}` : undefined, bMeta: cb ? `run ${cb.ts}` : undefined,
+          rows: defs.map(([m, label]) => ({
+            label, a: centerVal(ca?.scores, m), b: centerVal(cb?.scores, m),
+          })),
+        });
+        continue;
+      }
       const ra = A.kind === 'local' ? runOf(A.model, k, aIdx) : null;
       const rb = B && B.kind === 'local' ? runOf(B.model, k, bIdx) : null;
       if (!ra && !rb && aCloud == null && bCloud == null) continue;
@@ -392,20 +491,21 @@ export function BenchmarkScoresCard({ activeServiceKey, pollSeconds }: { activeS
       // row's cell instead of getting its own block, and the test belongs to
       // exactly ONE section (its overall already shows there; repeating it at
       // the bottom of the other sections is noise).
-      if ((aCloud != null || bCloud != null) && HOME_GROUP[metric] === k &&
-          !labels.includes(metric)) labels.push(metric);
+      const metricRow = lbLabel(metric);
+      if ((aCloud != null || bCloud != null) && homeOf(metric) === k &&
+          !labels.includes(metricRow)) labels.push(metricRow);
       // LiveBench additionally carries published per-category subscores for
       // the cloud references (official v1 release table) — surface them as
       // rows so a cloud side is more than one overall number.
-      if (k === 'livebench' && metric === 'LiveBench' &&
+      if (k === 'livebench' && isLB &&
           (A.kind === 'cloud' ? A.refm.sub
            : B?.kind === 'cloud' ? B.refm.sub : undefined)) {
         for (const [, row] of LB_SUBS) if (!labels.includes(row)) labels.push(row);
       }
       if (!labels.length) continue;
       const cloudVal = (s: RefModel, lb: string): number | null => {
-        if (lb === metric) return s.scores[metric] ?? null;
-        if (metric === 'LiveBench') {
+        if (lb === lbLabel(metric)) return refScore(s, metric) ?? null;
+        if (isLB) {
           const key = LB_SUBS.find(([, row]) => row === lb)?.[0];
           return (key != null ? s.sub?.[key] : undefined) ?? null;
         }
@@ -455,9 +555,10 @@ export function BenchmarkScoresCard({ activeServiceKey, pollSeconds }: { activeS
     for (const m of models) {
       let v: number | null = null;
       if (isPerf) v = typeof m.perf?.output_tps === 'number' ? m.perf.output_tps : null;
+      else if (isCenter) v = centerVal(m.center?.scores, metric);
       else {
-        const run = isTools ? m.tools : metric === 'LiveBench' ? m.livebench : m.brains;
-        const hit = run?.scores.find((s) => s.label === (isTools ? 'Overall' : metric));
+        const run = isTools ? m.tools : isLB ? m.livebench : m.brains;
+        const hit = run?.scores.find((s) => s.label === (isTools ? 'Overall' : lbLabel(metric)));
         v = hit && typeof hit.value === 'number' ? hit.value : null;
       }
       out.push({ id: `loc:${m.key}`, label: localName(m), score: v });
@@ -467,7 +568,7 @@ export function BenchmarkScoresCard({ activeServiceKey, pollSeconds }: { activeS
   }, [models, metric, isTools, isPerf]);
 
   const cloudVendors = useMemo(() => {
-    const list = (ref?.models ?? []).filter((c) => typeof c.scores[metric] === 'number');
+    const list = (ref?.models ?? []).filter((c) => typeof refScore(c, metric) === 'number');
     const byVendor = new Map<string, RefModel[]>();
     for (const c of list) {
       const arr = byVendor.get(c.vendor) ?? [];
@@ -476,6 +577,37 @@ export function BenchmarkScoresCard({ activeServiceKey, pollSeconds }: { activeS
     }
     return [...byVendor.entries()];
   }, [ref, metric]);
+
+  // Options for the second dropdown, per source. Center categories and
+  // LiveBench labels are discovered from the runs/references themselves, so
+  // the dropdown only offers what was actually scored.
+  const centerCats = useMemo(() => {
+    const s = new Set<string>();
+    for (const m of models) for (const k of Object.keys(m.center?.scores.categories ?? {})) s.add(k);
+    return [...s].sort();
+  }, [models]);
+  const lbCats = useMemo(() => {
+    const s = new Set<string>();
+    for (const m of models) for (const sc of m.livebench?.scores ?? []) if (sc.label !== 'LiveBench') s.add(sc.label);
+    if (!s.size) for (const [, row] of LB_SUBS) s.add(row);
+    return [...s].sort();
+  }, [models]);
+  const optionItems = useMemo(() => {
+    if (source === 'center') return [
+      ...CENTER_OPTIONS.map(([v, k]) => ({ value: v, label: t(k) })),
+      ...centerCats.map((c) => ({ value: `${CENTER_PREFIX}cat:${c}`, label: cap1(c) })),
+    ];
+    if (source === 'livebench') return [
+      { value: 'LiveBench', label: 'LiveBench' },
+      ...lbCats.map((c) => ({ value: `${LB_PREFIX}${c}`, label: c })),
+    ];
+    return [
+      ...CLASSIC_TASKS.map((k) => ({ value: k, label: k })),
+      { value: TOOLS_METRIC, label: t('bc.toolsMetric') },
+      { value: PERF_METRIC, label: 'GuideLLM' },
+    ];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source, centerCats, lbCats, t]);
 
   // The old optgroup captions became disabled header rows — as close as a div
   // listbox gets.
@@ -492,7 +624,7 @@ export function BenchmarkScoresCard({ activeServiceKey, pollSeconds }: { activeS
           ...tiers.map((tier) => ({
             value: `ref:${tier.id}`,
             title: tier.source,
-            label: <>{tier.label} ({fmt(tier.scores[metric])})</>,
+            label: <>{tier.label} ({fmt(refScore(tier, metric) ?? 0)})</>,
           })),
         ])
       : []),
@@ -599,6 +731,12 @@ export function BenchmarkScoresCard({ activeServiceKey, pollSeconds }: { activeS
 
   const descKey = isPerf ? 'bc.descPerf'
     : isTools ? 'bc.descTools'
+    : metric === 'C:overall' ? 'bc.descCenter'
+    : metric === 'C:strict' ? 'bc.descCenterStrict'
+    : metric === 'C:tool' ? 'bc.descCenterTool'
+    : metric === 'C:tests' ? 'bc.descCenterTests'
+    : isCenter ? 'bc.descCenterCat'
+    : metric.startsWith(LB_PREFIX) ? (LB_TIP[metric.slice(LB_PREFIX.length)] ?? 'bc.tipSimple')
     : metric === 'GSM8K' ? 'bc.descGsm8k'
     : metric === 'MMLU-Pro' ? 'bc.descMmupro'
     : metric === 'LiveBench' ? 'bc.descLiveBench'
@@ -619,18 +757,25 @@ export function BenchmarkScoresCard({ activeServiceKey, pollSeconds }: { activeS
       onToggle={() => setExpanded((v) => !v)}
     >
       <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px]">
+        <span className="text-muted-foreground">{t('bc.source')}</span>
+        <CustomSelect
+          value={source}
+          onChange={(v) => pickSource(v as Source)}
+          triggerClassName="py-0.5 border border-border bg-background px-1.5 font-mono text-[11px]"
+          items={[
+            { value: 'center', label: t('bc.srcCenter') },
+            { value: 'classic', label: t('bc.srcClassic') },
+            { value: 'livebench', label: t('bc.srcLiveBench') },
+          ]}
+        />
         <span className="text-muted-foreground">{t('bc.test')}</span>
         <CustomSelect
           value={metric}
           onChange={(v) => setMetric(v)}
           triggerClassName="py-0.5 border border-border bg-background px-1.5 font-mono text-[11px]"
-          items={[
-            ...BRAIN_TASKS.map((k) => ({ value: k, label: k })),
-            { value: TOOLS_METRIC, label: t('bc.toolsMetric') },
-            { value: PERF_METRIC, label: 'GuideLLM' },
-          ]}
+          items={optionItems}
         />
-        {metric === 'LiveBench' ? (
+        {isLB ? (
           <span className="text-muted-foreground italic">{t('bc.livebenchNote')}</span>
         ) : null}
       </div>
