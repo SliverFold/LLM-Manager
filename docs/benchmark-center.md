@@ -152,6 +152,13 @@ Balanced, Low Memory, Long Context, Multi-Agent, Background Dev, Gaming and Cust
   aggregate throughput (`aggregate_tps_best`). basalt-bench prefill is the longest
   `pp` test. Intel brains/tools reports keep their quality scores on their own card
   and are not offered for comparison.
+- **Summary** (`GET /api/benchcenter/summary`) gives, per service, the newest
+  finished run that measured something, across Center runs and the legacy archives
+  (`latest`), and the newest one from each source (`by_source`: `benchcenter`,
+  `guidellm`, `basalt-bench`), newest service first. Legacy basalt-bench rows are
+  grouped by model. Intel reports have no performance numbers and are left out.
+  `running` lists the runs going on now with their target, stage, percent and ETA.
+  It is meant for the dashboard's Benchmarks card.
 - **Export** downloads a run or a single configuration as JSON with secrets removed
   (whole-key matching, so `max_tokens` survives).
 - Runs are stored in `~/logs/benchcenter/<run id>.json`, together with `.progress.json`,
@@ -165,7 +172,7 @@ Override the storage locations with `BENCHCENTER_DIR` and `BENCHCENTER_LEGACY_HO
 ## Tests
 
 ```
-.venv/Scripts/python.exe -m pytest -q tests/test_benchcenter_core.py tests/test_benchcenter_integration.py
+.venv/Scripts/python.exe -m pytest -q tests/test_benchcenter_core.py tests/test_benchcenter_integration.py tests/test_benchcenter_legacy.py tests/test_benchcenter_summary.py
 ```
 
 The tests run against `tests/bench_mock.py`, a mock OpenAI-compatible engine with
