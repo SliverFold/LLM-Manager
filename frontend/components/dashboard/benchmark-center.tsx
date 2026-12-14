@@ -20,7 +20,6 @@ import { Progress } from '@/components/ui/progress';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
-import { LegacyBenchTab } from '@/components/dashboard/legacy-bench-tab';
 
 const api = (p: string) => getApiUrl(`/api/benchcenter${p}`);
 async function getJ(p: string) { const r = await fetch(api(p)); return r.json(); }
@@ -62,7 +61,7 @@ function StatusBadge({ s }: { s?: string }) {
   return <Badge className={`${STATUS_COLOR[s || ''] || 'bg-zinc-500'} text-white text-[10px]`}>{s || NA}</Badge>;
 }
 
-const TABS = ['overview', 'performance', 'longctx', 'multiagent', 'quality', 'memory', 'suites', 'autotune',
+const TABS = ['overview', 'performance', 'longctx', 'multiagent', 'quality', 'memory', 'autotune',
   'recommendations', 'comparison', 'history'] as const;
 type Tab = typeof TABS[number];
 
@@ -219,7 +218,9 @@ function BenchmarkCenter() {
         {tab === 'multiagent' && <MultiAgent run={run} />}
         {tab === 'quality' && <Quality run={run} />}
         {tab === 'memory' && <Memory run={run} />}
-        {tab === 'suites' && <LegacyBenchTab targets={targets} seedKey={target?.service_key} />}
+        {/* 'Classic Suites' tab (our legacy-bench-tab) removed in 0.5.489:
+            the Center's built-in LegacySuites launcher (PR #17) is now the
+            single entry point for GuideLLM/Brains/Tools/LiveBench/basalt. */}
         {tab === 'autotune' && <AutoTune target={target} meta={meta} run={run} active={active}
                                          onApply={(c: any) => setApplyFor({ run, config: c })}
                                          onStarted={() => { setRunId(''); void loadRuns(); }} />}

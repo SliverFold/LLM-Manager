@@ -2,6 +2,16 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.489] - 2026-12-14
+
+- **Benchmark Center: one way to run the classic suites.** Removed our
+  'Classic Suites' tab (legacy-bench-tab.tsx) and its tab labels — PR #17's
+  built-in LegacySuites launcher (Overview tab) is now the single entry
+  point for GuideLLM, Brains/Tools/LiveBench and basalt-bench, and its runs
+  already appear in Center History. The Benchmark Results card keeps the
+  0.5.486-488 source/option dropdowns and the card summary from #16.
+  The sd.bench* copy keys stay in i18n for future use.
+
 # [0.5.488] - 2026-12-14
 
 - **Benchmark Results card: Center table is populated by default.** The A
