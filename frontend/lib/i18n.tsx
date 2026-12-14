@@ -22,6 +22,9 @@ export const LANGS: { code: Lang; label: string }[] = [
 const en: Record<string, string> = {
   // Benchmark & Auto-Tuning Center (bcc.*; bc.* belongs to the Benchmark Results card)
   'bcc.title': 'Benchmark & Auto-Tuning Center', 'bcc.button': 'Benchmark Center',
+  'bcc.legacy.title': 'Older runners', 'bcc.legacy.run': 'Run',
+  'bcc.legacy.note': 'Same job as the old Benchmark buttons; tracked here and saved to the same archive.',
+  'bcc.legacy.stopBasalt': 'Stop the Basalt server first: basalt-bench needs the GPU to itself.',
   'bcc.tab.overview': 'Overview', 'bcc.tab.performance': 'Performance', 'bcc.tab.longctx': 'Long Context',
   'bcc.tab.multiagent': 'Multi-Agent', 'bcc.tab.quality': 'Coding & Quality', 'bcc.tab.memory': 'Memory & Stability',
   'bcc.tab.autotune': 'Auto-Tuning', 'bcc.tab.recommendations': 'Recommendations', 'bcc.tab.comparison': 'Comparison',

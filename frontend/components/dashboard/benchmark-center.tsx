@@ -355,6 +355,47 @@ function Overview({ target, meta, run, active, onStarted }: any) {
   );
 }
 
+// The older runners (GuideLLM, Brains/Tools/LiveBench, basalt-bench) started
+// from here: the manager runs the same job as before, the Center tracks it as
+// a run and reads its archive. A service must be running; basalt-bench needs
+// the Basalt server stopped (it wants the GPU to itself).
+const LEGACY_SUITE_LABELS: Record<string, string> = {
+  'guidellm-quick': 'GuideLLM quick', 'guidellm-full': 'GuideLLM full', brains: 'Brains', tools: 'Tools',
+  livebench: 'LiveBench', 'basalt-quick': 'basalt-bench quick', 'basalt-full': 'basalt-bench full',
+};
+
+function LegacySuites({ target, disabled, onStarted }: { target: any; disabled: boolean; onStarted: () => void }) {
+  const { t } = useLang();
+  const suites: string[] = target?.legacy_suites || [];
+  const [suite, setSuite] = useState('');
+  const [starting, setStarting] = useState(false);
+  const cur = suites.includes(suite) ? suite : suites[0] || '';
+  if (!suites.length) return null;
+  const basalt = cur.startsWith('basalt-');
+  const blocked = basalt ? !!target.running : !target.running;
+  const run = async () => {
+    setStarting(true);
+    try {
+      const d = await postJ('/legacy/run', { target: target.id, suite: cur });
+      if (d.success) { toast.success(t('bcc.started')); onStarted(); } else toast.error(d.message);
+    } finally { setStarting(false); }
+  };
+  return (
+    <div className="flex flex-wrap items-end gap-2 border-t border-border pt-2">
+      <div className="flex flex-col gap-0.5"><span className="text-muted-foreground">{t('bcc.legacy.title')}</span>
+        <CustomSelect triggerClassName="h-7 border border-input bg-background px-1.5 text-xs"
+          value={cur} onChange={setSuite}
+          items={suites.map((s) => ({ value: s, label: LEGACY_SUITE_LABELS[s] || s }))} /></div>
+      <Button size="sm" variant="outline" className="h-7 gap-1" disabled={disabled || starting || blocked} onClick={run}>
+        <Play className="h-3 w-3" /> {t('bcc.legacy.run')}
+      </Button>
+      <span className="text-muted-foreground">
+        {blocked ? (basalt ? t('bcc.legacy.stopBasalt') : t('bcc.startServiceFirst')) : t('bcc.legacy.note')}
+      </span>
+    </div>
+  );
+}
+
 function StartPanel({ target, meta, disabled, onStarted }: any) {
   const { t } = useLang();
   const [preset, setPreset] = useState('quick');
@@ -408,6 +449,7 @@ function StartPanel({ target, meta, disabled, onStarted }: any) {
       </div>
       {target && !target.running && <p className="text-amber-600">{t('bcc.startServiceFirst')}</p>}
       {disabled && <p className="text-muted-foreground">{t('bcc.oneAtATime')}</p>}
+      <LegacySuites target={target} disabled={disabled} onStarted={onStarted} />
       {(adv || preset === 'custom') && (
         <div className="flex flex-wrap gap-2">
           {preset === 'custom' && <>

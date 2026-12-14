@@ -106,7 +106,10 @@ def list_runs(q=None, tag=None, favorite=None, backend=None, status=None,
         if isinstance(rec, dict) and rec.get('id'):
             rows.append(_summary(rec))
     if include_legacy:
-        rows += legacy_runs()
+        # An archive started from the Center already has its own record
+        # (legacy.file points at it): list it once, as that record.
+        owned = {str((r.get('legacy') or {}).get('file')) for r in rows if (r.get('legacy') or {}).get('file')}
+        rows += [r for r in legacy_runs() if str((r.get('legacy') or {}).get('file')) not in owned]
     ql = (q or '').lower().strip()
 
     def keep(r):
