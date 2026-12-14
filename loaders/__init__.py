@@ -17,6 +17,7 @@ from .paiton import PaitonLoader
 from .strata import StrataLoader
 from .radiance import RadianceLoader
 from .basalt import BasaltLoader
+from .unsloth import UnslothLoader
 
 _REGISTRY = {
     VllmLoader.key: VllmLoader,
@@ -27,6 +28,7 @@ _REGISTRY = {
     StrataLoader.key: StrataLoader,
     RadianceLoader.key: RadianceLoader,
     BasaltLoader.key: BasaltLoader,
+    UnslothLoader.key: UnslothLoader,
 }
 
 

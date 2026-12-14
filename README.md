@@ -694,6 +694,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.497 (2026-12-14): **Unsloth serving backend** — Unsloth Studio now appears in Add Service: serve GGUF models (UD quants, context/KV/parallel/offload controls) with an OpenAI /v1 API, launch API key auto-captured onto the card and stable across restarts; one Studio shared with the Training Center, refusing to start over foreign port owners. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.496 (2026-12-14): **Training Center** — LoRA/QLoRA fine-tuning card: one-click Unsloth backend install (ROCm-pinned), dataset library with HF downloader, method presets, live VRAM-fit estimate, run logs with loss/step progress, adapter library. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.495 (2026-12-14): **OpenViking auto-wiring** — new Hermes profiles get the plugin, memory provider and OPENVIKING_* env wired automatically when the host runs OpenViking; the card's status is now host-aware (installed on the machine beats one unwired profile). Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.492–0.5.494 (2026-12-14): **Settings dialog polish** — compact scrollable options list, amber Experimental badges on Phone access and Start-at-login, scrollbar gutter. Details in [CHANGELOG.md](CHANGELOG.md).
@@ -706,7 +707,5 @@ MIT — see [LICENSE](LICENSE).
 - 0.5.480–0.5.483 (2026-12-12): **Phone access** — drive the Manager from your phone on the LAN (Settings → Phone access: pairing QR/token, rotate, LAN origin fixes, VPN-safe pairing addresses, no more self-DoS throttle); LiteLLM Gateway gets its violet sidebar tag and can run a system-installed litellm; AppImage tab strip trimmed and labels enlarged. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.476–0.5.479 (2026-12-12): **Silent failures now ring the bell** — every non-fatal internal failure lands in the alert bell + journal, and **Settings → Diagnostics Bundle** zips redacted bug-report evidence (logs, config, GPU summary, browser console). Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.473–0.5.475 (2026-12-12): **Strata per-card VRAM floors** (different headroom per GPU, holder runs inside the container), the `auto` drafter silently-off bug fixed (~2x back), 1.5 GiB/card reserve default; VCC installer self-heals on Hermes ≥1.0.2. Details in [CHANGELOG.md](CHANGELOG.md).
-- 0.5.468–0.5.472 (2026-12-11): **PRs #8–#11 merged (Windows/Blackwell line)** — Basalt packs as normal service cards + install/tune/bench on Windows, GB/s download progress in job logs; Benchmark Center VRAM guard is baseline-aware (runs work against loaded GPUs), and dropdowns everywhere became themed CustomSelect pickers. Details in [CHANGELOG.md](CHANGELOG.md).
-
-- Older releases (0.5.467 and before) live on their own page:
+- Older releases (0.5.472 and before) live on their own page:
   **[CHANGELOG-archive.md](CHANGELOG-archive.md)** — the full per-release history.

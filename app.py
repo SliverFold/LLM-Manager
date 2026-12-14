@@ -232,7 +232,7 @@ def _reconcile_service_keys():
         if not api_key:
             continue
         loader = str(svc.get('loader') or '')
-        if loader not in ('strata', 'radiance'):
+        if loader not in ('strata', 'radiance', 'unsloth'):
             continue
         try:
             path = service_key_file(loader, key)
@@ -3260,6 +3260,54 @@ def _docker_claim_guard(service, gpus, gmu, service_key=None, own_cards=None):
              + f'. Using {int(trimmed * 100)}% for this start (a smaller KV cache); the saved setting is unchanged.'],
             trimmed)
 
+def _capture_studio_launch(service_key):
+    """Pick up the Unsloth Studio launch marker lines onto the card after start.
+
+    Studio owns its OpenAI API keys (hashed in studio/auth.db, cached per
+    launch name and REUSED across restarts, so clients don't churn). The
+    loader launches with _UNSLOTH_START_API_KEY_MARKER=1, which makes the CLI
+    print `UNSLOTH_START_PORT: <bound port>` and `UNSLOTH_START_API_KEY: ***`
+    once the server is up. The key lands on the card like the strata cards'
+    (clients — Hermes, the chat page — read it from there); a port the server
+    had to shift to is followed instead of leaving the card dialing blind.
+    The key is stable across launches, so an older marker in the same log is
+    the same value — reading the last one early is harmless."""
+    svc = SERVICES.get(service_key)
+    log_file = (svc or {}).get('log_file') or ''
+    if not svc or not log_file:
+        return
+
+    def poll():
+        deadline = time.time() + 150
+        while time.time() < deadline:
+            text = tail_file(log_file, 400) or ''
+            mk = re.findall(r'UNSLOTH_START_API_KEY: (\S+)', text)
+            if mk:
+                s = SERVICES.get(service_key)
+                if s:
+                    s['api_key'] = mk[-1]
+                    mp = re.findall(r'UNSLOTH_START_PORT: (\d+)', text)
+                    if mp:
+                        port = int(mp[-1])
+                        dp = s.setdefault('default_params', {})
+                        if int(dp.get('port') or 0) != port:
+                            print(f'studio {service_key}: card follows shifted port '
+                                  f'{dp.get("port")} -> {port}', flush=True)
+                            dp['port'] = port
+                    save_services_config()
+                    try:
+                        # Re-bind the Hermes chat profile with the fresh key
+                        # (generate ran before the key existed; the next
+                        # backend start would also do it, but chat can open
+                        # before then).
+                        _ensure_hermes_profile(service_key, s)
+                    except Exception:
+                        pass
+                return
+            time.sleep(2)
+    threading.Thread(target=poll, daemon=True).start()
+
+
 @app.route('/api/service/<service_key>/start', methods=['POST'])
 def start_service(service_key):
     """Start a service (supports dynamic parameters)"""
@@ -3564,6 +3612,10 @@ echo "Starting service, log: {log_file}"
             result = pc.run_script(start_script, timeout=300, env=env)
 
             if result.returncode == 0:
+                if service.get('loader') == 'unsloth':
+                    # Studio mints its own OpenAI key at launch — pull it off
+                    # the log onto the card (clients dial with it).
+                    _capture_studio_launch(service_key)
                 return jsonify({'success': True, 'message': 'Service started', 'output': result.stdout,
                                 'warnings': vram_warnings})
             else:

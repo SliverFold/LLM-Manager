@@ -11,6 +11,7 @@ export const LOADER_LABELS: Record<string, string> = {
   lmstudio: 'LM Studio',
   llama_cpp: 'llama.cpp',
   ollama: 'Ollama',
+  unsloth: 'Unsloth Studio',
 };
 
 // Display name for a service's engine: mapped label, else the loader key

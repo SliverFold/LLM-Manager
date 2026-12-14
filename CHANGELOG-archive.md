@@ -1,8 +1,10 @@
 # Changelog archive
 
-Release notes for versions **0.5.467 and older**. The current releases are
+Release notes for versions **0.5.472 and older**. The current releases are
 listed in the [README changelog](README.md#changelog) and the curated
 [CHANGELOG.md](CHANGELOG.md). Newest first.
+
+- 0.5.468–0.5.472 (2026-12-11): **PRs #8–#11 merged (Windows/Blackwell line)** — Basalt packs as normal service cards + install/tune/bench on Windows, GB/s download progress in job logs; Benchmark Center VRAM guard is baseline-aware (runs work against loaded GPUs), and dropdowns everywhere became themed CustomSelect pickers. Details in [CHANGELOG.md](CHANGELOG.md).
 
 - 0.5.455–0.5.467 (2026-12-10/12): VCC on all profiles with install-time policy, Getting Started popout refreshed; Flags/Options vendor defaults + full flag re-verification; Total/Throughput/Cloud-Comparison math fixes; Remove Service moved to Settings; unload-all force-purge; Appearance frontends extended to Hermes Web UI, ComfyUI and the Media UIs. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.454 (2026-12-10): **Language pill tucked closer** under the Getting Started button in the sidebar. Details in [CHANGELOG.md](CHANGELOG.md).
