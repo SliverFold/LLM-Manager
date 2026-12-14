@@ -2,6 +2,9 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.499] - 2026-12-14
+- **Unsloth Studio joins the backend installers** — the backend group's picker now lists **Unsloth Studio (llm/train)** with its own card: install (pinned snapshot into ~/unsloth), update (git pull + ./install.sh --local, also picked up by Update All) and uninstall, with installed/version/dir badges and the shared log viewer. Detection is filesystem-only, so the Training Center card and the installer card now report the same state. New /api/installer/unsloth route; update + uninstall kind whitelists extended; copy in en/zh/fr/es.
+
 # [0.5.498] - 2026-12-14
 - **Training card move arrow fixed** — the ↑ handle on the Training Center card silently did nothing: the backend's card-order whitelist still predated the card and dropped it from every saved order, so the swap reverted on reload. The card now reorders and remembers like the others.
 

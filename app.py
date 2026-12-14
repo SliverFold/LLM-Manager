@@ -12704,6 +12704,7 @@ def _installer_detect_snapshot(venv, comfy_dir, tools_venv, vcc_profile, ov_prof
         'comfyui': installer.detect_comfyui(comfy_dir),
         'lmstudio': installer.detect_lmstudio(),
         'llamacpp': installer.detect_llamacpp(),
+        'unsloth': installer.detect_unsloth(),
         'ollama': installer.detect_ollama(),
         'guidellm': installer.detect_guidellm(guidellm_venv),
         'intel': installer.detect_intel_venv(intel_venv),
@@ -12777,6 +12778,17 @@ def install_comfyui():
     """Start a ComfyUI install job. Body: {dir?}."""
     body = request.get_json(silent=True) or {}
     job_id, err = installer.start_job('comfyui', body)
+    if err:
+        return jsonify({'success': False, 'message': err}), 400
+    return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
+
+@app.route('/api/installer/unsloth', methods=['POST'])
+def install_unsloth():
+    """Start an Unsloth (Training Center backend + Studio) install job. Body: {dir?}.
+    Idempotent: re-running pulls the checkout and re-runs ./install.sh --local,
+    which is also the update path."""
+    body = request.get_json(silent=True) or {}
+    job_id, err = installer.start_job('unsloth', body)
     if err:
         return jsonify({'success': False, 'message': err}), 400
     return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
@@ -13655,8 +13667,8 @@ def update_tool():
     """
     body = request.get_json(silent=True) or {}
     kind = body.get('kind')
-    if kind not in ('vllm', 'hermes', 'comfyui', 'lmstudio', 'openviking', 'strata', 'qwen', 'codex', 'aider', 'llamacpp', 'ollama', 'intel', 'opencode', 'openclaw', 'openhands', 'guidellm') and kind not in installer.MEDIA_BACKENDS:
-        return jsonify({'success': False, 'message': 'kind must be vllm, hermes, comfyui, lmstudio, openviking, strata, qwen, codex, aider, llamacpp, ollama, intel, opencode, openclaw, openhands, or guidellm'}), 400
+    if kind not in ('vllm', 'hermes', 'comfyui', 'lmstudio', 'openviking', 'strata', 'qwen', 'codex', 'aider', 'llamacpp', 'ollama', 'intel', 'opencode', 'openclaw', 'openhands', 'guidellm', 'unsloth') and kind not in installer.MEDIA_BACKENDS:
+        return jsonify({'success': False, 'message': 'kind must be vllm, hermes, comfyui, lmstudio, openviking, strata, qwen, codex, aider, llamacpp, ollama, intel, opencode, openclaw, openhands, guidellm, or unsloth'}), 400
     job_id, err = installer.start_update_job(kind, body)
     if err:
         return jsonify({'success': False, 'message': err}), 400
@@ -14233,8 +14245,8 @@ def uninstall():
     """
     body = request.get_json(silent=True) or {}
     kind = body.get('kind')
-    if kind not in ('vllm', 'hermes', 'comfyui', 'lmstudio', 'openviking', 'strata', 'qwen', 'codex', 'aider', 'llamacpp', 'ollama', 'intel', 'opencode', 'openclaw', 'openhands', 'guidellm', 'vcc') and kind not in installer.MEDIA_BACKENDS:
-        return jsonify({'success': False, 'message': 'kind must be vllm, hermes, comfyui, lmstudio, openviking, strata, qwen, codex, aider, llamacpp, ollama, intel, opencode, openclaw, openhands, guidellm, or vcc'}), 400
+    if kind not in ('vllm', 'hermes', 'comfyui', 'lmstudio', 'openviking', 'strata', 'qwen', 'codex', 'aider', 'llamacpp', 'ollama', 'intel', 'opencode', 'openclaw', 'openhands', 'guidellm', 'vcc', 'unsloth') and kind not in installer.MEDIA_BACKENDS:
+        return jsonify({'success': False, 'message': 'kind must be vllm, hermes, comfyui, lmstudio, openviking, strata, qwen, codex, aider, llamacpp, ollama, intel, opencode, openclaw, openhands, guidellm, vcc, or unsloth'}), 400
     job_id, err = installer.start_uninstall_job(kind, body)
     if err:
         return jsonify({'success': False, 'message': err}), 400

@@ -160,6 +160,7 @@ interface InstallerStatus {
     detail: string;
   };
   comfyui: { installed: boolean; dir: string; version: string | null; installed_at?: string | null; detail: string; gpus?: Record<string, string> | null; active?: { vendor: string; stack?: string } | null };
+  unsloth: { installed: boolean; dir?: string; venv?: string | null; version: string | null; installed_at?: string | null; detail: string };
   lmstudio: {
     installed: boolean;
     lms: string | null;
@@ -638,7 +639,7 @@ function InstallerLogsButton({ kind, label, t }: {
 const SHOW_MODEL_TOOLS = false;
 // Installer groups — a loaded card renders directly under its group's picker
 // row, pushing the other rows below it.
-const BACKEND_KEYS = new Set(['vllm', 'paiton', 'radiance', 'lmstudio', 'llamacpp', 'ollama', 'strata', 'comfyui', 'invokeai', 'wangp', 'fugue', 'localai', 'litellm', 'acestep', 'diffrhythm', 'musicgpt', 'sglang', 'tensorrt', 'koboldcpp', 'llamafile', 'basalt']);
+const BACKEND_KEYS = new Set(['vllm', 'paiton', 'radiance', 'lmstudio', 'llamacpp', 'ollama', 'strata', 'comfyui', 'unsloth', 'invokeai', 'wangp', 'fugue', 'localai', 'litellm', 'acestep', 'diffrhythm', 'musicgpt', 'sglang', 'tensorrt', 'koboldcpp', 'llamafile', 'basalt']);
 // Media generation backends (backend installer cards + media service engines).
 // Their catalog lives in installer.MEDIA_BACKENDS; the FE renders ONE generic
 // card per open slug, formatted exactly like the ComfyUI card.
@@ -662,7 +663,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   const [channel, setChannel] = useState<'nightly' | 'stable'>('nightly');
   const [comfyDir, setComfyDir] = useState('~/ComfyUI-plain');
   const [qwenVenv, setQwenVenv] = useState('~/qwen-tools-venv');
-  const [installing, setInstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands' | 'searxng'>(null);
+  const [installing, setInstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands' | 'searxng' | 'unsloth'>(null);
   const [paitonInstalling, setPaitonInstalling] = useState(false);
   const [paitonDownloading, setPaitonDownloading] = useState(false);
   const [paitonDelete, setPaitonDelete] = useState(false);
@@ -796,8 +797,8 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   // /api/models/scan-roots). Shown as a picker when a drive is mounted.
   const [ggufDests, setGgufDests] = useState<string[]>([]);
   const [ggufDest, setGgufDest] = useState('');
-  const [uninstalling, setUninstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands' | 'searxng'>(null);
-  const [updating, setUpdating] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands'>(null);
+  const [uninstalling, setUninstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands' | 'searxng' | 'unsloth'>(null);
+  const [updating, setUpdating] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands' | 'unsloth'>(null);
   const [radianceInstalling, setRadianceInstalling] = useState(false);
   const [radianceUpdating, setRadianceUpdating] = useState(false);
   const [radianceDownloading, setRadianceDownloading] = useState(false);
@@ -1209,7 +1210,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
     status?.vllm?.version && /dev\d|nightly/i.test(status.vllm.version) ? 'nightly' : 'stable';
 
   const startInstall = useCallback(
-    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands' | 'searxng') => {
+    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands' | 'searxng' | 'unsloth') => {
       const body = kind === 'vllm' ? { venv, channel: vllm?.installed ? vllmChannel : channel } : kind === 'comfyui' ? { dir: comfyDir } : kind === 'qwen' ? { venv: qwenVenv } : kind === 'vcc' ? { profile: vccProfile } : kind === 'openviking' ? { profile: ovProfile } : {};
       setInstalling(kind);
       try {
@@ -1341,7 +1342,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   }, [hpData, checkProfiles, t]);
 
   const startUninstall = useCallback(
-    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands' | 'searxng') => {
+    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands' | 'searxng' | 'unsloth') => {
       if (kind === 'vllm') {
         if (!window.confirm(t('inst.uninstallConfirm', { venv: venv }))) return;
       } else if (kind === 'guidellm') {
@@ -1370,6 +1371,8 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
         if (!window.confirm(t('inst.ollamaUninstallConfirm', { dir: '~/ollama' }))) return;
       } else if (kind === 'searxng') {
         if (!window.confirm(t('inst.sxUninstallConfirm'))) return;
+      } else if (kind === 'unsloth') {
+        if (!window.confirm(t('inst.unslothUninstallConfirm', { dir: '~/unsloth' }))) return;
       } else {
         if (!window.confirm(t('inst.lmsUninstallConfirm'))) return;
       }
@@ -1381,6 +1384,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
           ...(kind === 'comfyui' ? { dir: comfyDir, remove_checkout: removeCheckout } : {}),
           ...(kind === 'openviking' ? { remove_workspace: removeWorkspace, profile: ovProfile } : {}),
           ...(kind === 'qwen' ? { venv: qwenVenv } : {}),
+          ...(kind === 'unsloth' ? { dir: '~/unsloth' } : {}),
         };
         const res = await fetch(getApiUrl('/api/installer/uninstall'), {
           method: 'POST',
@@ -1409,7 +1413,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   // re-resolves the latest vendor-correct PyTorch wheels (ROCm from AMD,
   // CUDA from NVIDIA) + the latest vLLM; the others do a quick refresh.
   const startUpdate = useCallback(
-    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands') => {
+    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands' | 'unsloth') => {
       if (kind === 'vllm') {
         if (!window.confirm(t('inst.vllmUpdateConfirm', { venv: venv }))) return;
       }
@@ -2275,6 +2279,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   const openhandsStatus = status?.openhands;
   const hermes = status?.hermes;
   const comfyui = status?.comfyui;
+  const unsloth = status?.unsloth;
   const lms = status?.lmstudio;
   const llamacpp = status?.llamacpp;
   const ollama = status?.ollama;
@@ -3364,6 +3369,63 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
             </DialogContent>
           </Dialog>
         </>)}
+
+        {/* Unsloth Studio card (Training Center backend) */}
+        {group.has('unsloth') && openCards.has('unsloth') && (
+          <CollapsibleCard
+            icon={<Sparkles className="h-4 w-4 text-primary" />}
+            title={t('inst.unslothTitle')}
+            headerRight={
+            <div className="flex items-center gap-2">
+              {siteLink('https://github.com/unslothai/unsloth')}
+            </div>
+          }
+            statusBadges={
+              unsloth?.installed ? (
+                <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                  <CheckCircle2 className="mr-1 h-3 w-3" />
+                  {t('inst.installed')} {unsloth.version}
+                </Badge>
+              ) : (
+                <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+              )
+            }
+            expanded
+            bare
+            onToggle={() => closeCard('unsloth')}
+          >
+            <CardDescription>{t('inst.unslothDesc')}</CardDescription>
+            <div className="flex flex-wrap items-center gap-2">
+              {unsloth?.installed_at && (
+                <Badge variant="outline">installed {new Date(unsloth.installed_at).toLocaleDateString()}</Badge>
+              )}
+              {unsloth?.dir && (
+                <span className="text-xs text-muted-foreground font-mono truncate">{unsloth.dir}</span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              {unsloth?.installed ? (
+                <Button variant="destructive" size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startUninstall('unsloth')} disabled={uninstalling !== null || installing !== null || updating !== null}>
+                  <Trash2 className="h-3 w-3" />
+                  {uninstalling === 'unsloth' ? t('inst.uninstalling') : t('inst.uninstall')}
+                </Button>
+              ) : (
+                <Button size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startInstall('unsloth')} disabled={installing !== null || uninstalling !== null || updating !== null}>
+                  <Download className="h-3 w-3" />
+                  {installing === 'unsloth' ? t('inst.installing') : t('inst.install')}
+                </Button>
+              )}
+              {unsloth?.installed && (
+                <Button variant="outline" size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startUpdate('unsloth')} disabled={updating !== null || installing !== null || uninstalling !== null}>
+                  <RefreshCw className={`h-3 w-3 ${updating === 'unsloth' ? 'animate-spin' : ''}`} />
+                  {updating === 'unsloth' ? t('inst.updating') : t('inst.update')}
+                </Button>
+              )}
+              <InstallerLogsButton kind="unsloth" label="Unsloth Studio" t={t} />
+              {updatedLine('unsloth')}
+            </div>
+          </CollapsibleCard>
+        )}
 
         {/* ComfyUI card */}
         {group.has('comfyui') && openCards.has('comfyui') && (
@@ -4659,6 +4721,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                 { key: 'llamacpp', name: 'llama.cpp (llm)', ...inst(status?.llamacpp?.installed) },
                 { key: 'ollama', name: 'Ollama (llm)', ...inst(status?.ollama?.installed) },
                 { key: 'strata', name: 'Strata (llm)', ...inst(status?.strata?.installed) },
+                { key: 'unsloth', name: 'Unsloth Studio (llm/train)', ...inst(status?.unsloth?.installed) },
                 ...mediaBackends.filter((b) => b.kind === 'llm').map((b) => ({ key: b.slug, name: `${b.name} (${b.kind})`, ...inst(b.installed) })),
                 { key: 'paiton', name: 'Paiton (llm/image/video/audio)', ...inst(status?.paiton_docker?.installed || status?.paiton?.installed) },
                 { key: 'radiance', name: 'Radiance (llm/image/video/audio)', ...inst(status?.radiance?.installed) },

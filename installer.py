@@ -1154,6 +1154,34 @@ def detect_lmstudio():
     return out
 
 
+def detect_unsloth():
+    """Unsloth + Unsloth Studio (Training Center backend): installed?
+    Filesystem-only — mirrors traincenter/engines.detect() paths, never
+    imports torch or spawns the CLI. Version comes from the dist-info dir
+    name; installed_at from its mtime (the install job writes it last).
+    """
+    unsloth_dir = Path(os.environ.get('UNSLOTH_CHECKOUT') or (Path.home() / 'unsloth')).expanduser()
+    studio_home = Path(os.environ.get('UNSLOTH_STUDIO_HOME') or (unsloth_dir / 'studio')).expanduser()
+    venv = studio_home / 'unsloth_studio'
+    cli = None
+    for name in ('unsloth', 'unsloth-studio'):
+        if (venv / 'bin' / name).exists():
+            cli = venv / 'bin' / name
+            break
+    version, installed_at = None, None
+    try:
+        infos = list((venv / 'lib').glob('python*/site-packages/unsloth-*.dist-info'))
+        if infos:
+            version = infos[0].name[len('unsloth-'):-len('.dist-info')]
+            installed_at = _iso_mtime(infos[0])
+    except OSError:
+        pass
+    installed = (venv / 'bin' / 'python').exists() and cli is not None
+    return {'installed': installed, 'version': version, 'installed_at': installed_at,
+            'dir': str(unsloth_dir), 'venv': str(venv) if (venv / 'bin' / 'python').exists() else None,
+            'detail': str(cli) if cli else ('no venv at ' + str(venv))}
+
+
 def detect_llamacpp():
     """llama.cpp (llama-server): installed? Filesystem-only.
 
@@ -2292,7 +2320,7 @@ _UPDATE_ALL_NAMES = {
     'hermes': 'Hermes', 'openviking': 'OpenViking', 'comfyui': 'ComfyUI',
     'qwen': 'Qwen Code', 'codex': 'Codex CLI', 'aider': 'Aider',
     'opencode': 'OpenCode', 'openclaw': 'OpenClaw', 'openhands': 'OpenHands',
-    'intel': 'Brains & Tools', 'searxng': 'SearXNG',
+    'intel': 'Brains & Tools', 'searxng': 'SearXNG', 'unsloth': 'Unsloth Studio',
 }
 
 
@@ -2335,6 +2363,7 @@ def _update_all_targets():
         ('openhands', detect_openhands),
         ('intel', lambda: detect_intel_venv()),
         ('searxng', detect_searxng),
+        ('unsloth', detect_unsloth),
     ]
     targets = []
     for kind, probe in probes:
