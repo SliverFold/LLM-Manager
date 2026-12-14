@@ -224,7 +224,7 @@ export function SettingsButton() {
     }
   };
 
-  const rowCls = 'flex items-center justify-between gap-3 py-2.5 border-b border-border last:border-b-0';
+  const rowCls = 'flex items-center justify-between gap-3 py-1.5 border-b border-border last:border-b-0';
   const labelCls = 'text-xs font-semibold text-foreground';
   const hintCls = 'text-[10px] text-muted-foreground mt-0.5 max-w-[46ch]';
 
@@ -250,7 +250,7 @@ export function SettingsButton() {
             </DialogTitle>
           </DialogHeader>
 
-          <div className="flex flex-col">
+          <div className="flex max-h-[70vh] flex-col overflow-y-auto">
             <div className={rowCls}>
               <div>
                 <div className={labelCls}>{t('page.setRestart')}</div>
@@ -284,9 +284,9 @@ export function SettingsButton() {
             </div>
             )}
 
-            <div className="py-2.5 border-b border-border last:border-b-0">
+            <div className="py-1.5 border-b border-border last:border-b-0">
               <div className={labelCls}>{t('page.setAppearance')}</div>
-              <div className={`${hintCls} mb-2.5`}>{t('page.setAppearanceHint')}</div>
+              <div className={`${hintCls} mb-1.5`}>{t('page.setAppearanceHint')}</div>
               <ThemeToggle />
             </div>
 
@@ -376,7 +376,7 @@ export function SettingsButton() {
               )}
             </div>
             {!!phone?.enabled && (
-              <div className="flex items-start gap-3 py-2.5 border-b border-border last:border-b-0">
+              <div className="flex items-start gap-3 py-1.5 border-b border-border last:border-b-0">
                 {phoneQr
                   ? <img src={phoneQr} alt="pairing QR" className="h-[104px] w-[104px] shrink-0 rounded bg-white p-1" />
                   : <div className="h-[104px] w-[104px] shrink-0 animate-pulse rounded bg-muted" />}

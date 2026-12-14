@@ -2,6 +2,14 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.492] - 2026-12-14
+
+- **Settings dialog rows tightened + scrollable.** The option list
+  (restart, updater, appearance, logs, diagnostics, backup,
+  unload-on-quit, Phone access, autostart) now uses compact row padding,
+  and the list scrolls inside the dialog — on short windows (AppImage)
+  the bottom rows can no longer get cut off below the screen.
+
 # [0.5.491] - 2026-12-14
 
 - **Preference persistence sweep across the dashboard.** State that was
