@@ -2,6 +2,15 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.488] - 2026-12-14
+
+- **Benchmark Results card: Center table is populated by default.** The A
+  side of the comparison defaulted to the currently loaded service, which
+  may have no Benchmark Center run (another instance of the same model
+  does) — the table then looked empty until the right entry was picked by
+  hand. With Benchmark Center selected, A now falls back to the local model
+  with the newest Center run. Other sources keep the loaded-model default.
+
 # [0.5.487] - 2026-12-14
 
 - **Benchmark Results card: bottom comparison table follows the source

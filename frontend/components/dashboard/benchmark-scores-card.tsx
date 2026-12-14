@@ -389,7 +389,19 @@ export function BenchmarkScoresCard({ activeServiceKey, pollSeconds }: { activeS
 
   // The two sides of the comparison table.
   type Side = { kind: 'local'; model: IntelModel; id: string } | { kind: 'cloud'; refm: RefModel; id: string };
-  const selfOptId = activeServiceKey ? `loc:${activeServiceKey}` : '';
+  // A-side default: the currently loaded service. Center is the exception —
+  // the loaded service may have no Center run (another instance of the same
+  // model does), and an empty Center table until the user finds the right
+  // entry reads as broken. Fall back to the newest Center run instead.
+  const selfOptId = (() => {
+    const own = activeServiceKey ? `loc:${activeServiceKey}` : '';
+    if (source !== 'center') return own;
+    const ownModel = activeServiceKey ? models.find((m) => m.key === activeServiceKey) : undefined;
+    if (ownModel?.center) return own;
+    const alt = models.filter((m) => m.center)
+      .sort((a, b) => ((b.center?.ts ?? '') > (a.center?.ts ?? '') ? 1 : -1))[0];
+    return alt ? `loc:${alt.key}` : own;
+  })();
   const sideFor = (id: string): Side | null => {
     if (!id) return null;
     if (id.startsWith('loc:')) {
@@ -399,9 +411,7 @@ export function BenchmarkScoresCard({ activeServiceKey, pollSeconds }: { activeS
     const c = (ref?.models ?? []).find((x) => `ref:${x.id}` === id);
     return c ? { kind: 'cloud', refm: c, id } : null;
   };
-  const activeModel = activeServiceKey ? models.find((m) => m.key === activeServiceKey) : undefined;
-  const A: Side | null = sideFor(cmpAId)
-    ?? (activeModel ? { kind: 'local', model: activeModel, id: selfOptId } : null);
+  const A: Side | null = sideFor(cmpAId) ?? sideFor(selfOptId);
   const B: Side | null = sideFor(cmpId);
   // Same model in both pickers = compare that model against its OWN previous
   // run (different perf presets, CUDA/ROCm versions, quant builds, ...).
