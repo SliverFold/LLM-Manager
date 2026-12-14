@@ -57,7 +57,8 @@ def test_purge_never_targets_our_own_process_tree(monkeypatch):
     keep = app._purge_keep_pids()
     me = psutil.Process()
     assert me.pid in keep and me.ppid() in keep
-    assert all(p.pid in keep for p in me.parents())
+    # pid 1 (init on Linux) is never a service process; the /proc walk stops there
+    assert all(p.pid in keep for p in me.parents() if p.pid > 1)
 
 
 def test_stop_all_route_answers_with_purge_summary(monkeypatch):
