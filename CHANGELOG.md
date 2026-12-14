@@ -2,6 +2,12 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.493] - 2026-12-14
+
+- **Experimental badges on Phone access and autostart.** The two newest
+  settings options now carry the same amber "Experimental" tag the
+  installer and media engines use, so it's clear they're early features.
+
 # [0.5.492] - 2026-12-14
 
 - **Settings dialog rows tightened + scrollable.** The option list

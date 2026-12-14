@@ -14,6 +14,7 @@
 import { useEffect, useState } from 'react';
 import { Download, FileText, Power, RefreshCw, Settings, Smartphone } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { getApiUrl, readJson } from '@/lib/api-config';
 import { installClientConsole, clientConsoleTail } from '@/lib/client-console';
@@ -354,7 +355,10 @@ export function SettingsButton() {
                 Unsupported installs (AppImage) show the reason instead. */}
             <div className={rowCls}>
               <div>
-                <div className={labelCls}>{t('page.setPhone')}</div>
+                <div className={`${labelCls} flex items-center gap-1.5`}>
+                  {t('page.setPhone')}
+                  <Badge variant="secondary" className="bg-amber-500/15 px-1.5 py-0 text-[9px] leading-4 text-amber-600 dark:text-amber-400">{t('inst.experimental')}</Badge>
+                </div>
                 <div className={hintCls}>
                   {phone && !phone.supported
                     ? (phone.message || t('page.setPhoneUnsupported'))
@@ -399,7 +403,10 @@ export function SettingsButton() {
             {autoStart?.supported && (
               <div className={rowCls}>
                 <div>
-                  <div className={labelCls}>{t('page.setAuto')}</div>
+                  <div className={`${labelCls} flex items-center gap-1.5`}>
+                    {t('page.setAuto')}
+                    <Badge variant="secondary" className="bg-amber-500/15 px-1.5 py-0 text-[9px] leading-4 text-amber-600 dark:text-amber-400">{t('inst.experimental')}</Badge>
+                  </div>
                   <div className={hintCls}>{t('page.setAutoHint')}</div>
                   {autoStart.appimage && (
                     <div className="mt-1 break-all font-mono text-[10px] text-muted-foreground select-all">
