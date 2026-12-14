@@ -5,7 +5,7 @@
 // archives), the runs going on now, and the way into the Benchmark Center.
 // Quality scores (Brains / Tools / LiveBench) stay in the chart below.
 import { useEffect, useRef, useState } from 'react';
-import { Gauge } from 'lucide-react';
+import { ChevronDown, ChevronRight, Gauge } from 'lucide-react';
 import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
 import { pollMs } from '@/hooks/use-dashboard-data';
@@ -47,6 +47,16 @@ export function BenchmarkCenterSummary({ activeServiceKey, pollSeconds }: { acti
   const { t } = useLang();
   const [data, setData] = useState<Summary | null>(null);
   const [all, setAll] = useState(false);
+  // Whole strip collapsible (the card below is the main event); persisted so
+  // the choice survives reloads. Default open.
+  const [open, setOpen] = useState(() => {
+    try { return localStorage.getItem('dashboard.benchSummaryOpen') !== '0'; } catch { return true; }
+  });
+  const toggleOpen = () => {
+    const next = !open;
+    try { localStorage.setItem('dashboard.benchSummaryOpen', next ? '1' : '0'); } catch { /* private mode */ }
+    setOpen(next);
+  };
   const jsonRef = useRef('');
   const busy = (data?.running ?? []).length > 0;
 
@@ -84,13 +94,25 @@ export function BenchmarkCenterSummary({ activeServiceKey, pollSeconds }: { acti
   return (
     <div className="mb-2 rounded border border-border/60 p-1.5">
       <div className="flex items-center gap-2 text-[11px]">
-        <span className="font-medium">{t('bc.sum.title')}</span>
+        <button type="button" onClick={toggleOpen}
+                className="inline-flex items-center gap-1 font-medium hover:text-foreground/80">
+          {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+          {t('bc.sum.title')}
+        </button>
+        {!open && running.length > 0 ? (
+          <span className="flex items-center gap-1 text-[10px] text-emerald-500">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+            {running.length} {t('bc.sum.running')}
+          </span>
+        ) : null}
         <button type="button" onClick={() => openBenchmarkCenter()}
                 className="ml-auto inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[10px] hover:bg-muted/50">
           <Gauge className="h-3 w-3" />{t('bc.sum.open')}
         </button>
       </div>
 
+      {open ? (
+      <>
       {orphanRuns.map((r) => (
         <button key={r.run_id} type="button" onClick={() => openBenchmarkCenter(openable(r.target?.id) ? r.target?.id ?? undefined : undefined)}
                 className="mt-1 flex w-full items-center gap-1.5 rounded px-1 py-0.5 text-left font-mono text-[10px] hover:bg-muted/40">
@@ -150,6 +172,8 @@ export function BenchmarkCenterSummary({ activeServiceKey, pollSeconds }: { acti
           ) : null}
           <div className="mt-0.5 px-1 text-[9px] text-muted-foreground">{t('bc.sum.units')}</div>
         </div>
+      ) : null}
+      </>
       ) : null}
     </div>
   );

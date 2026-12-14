@@ -2,6 +2,13 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.490] - 2026-12-14
+
+- **Benchmarks card: the "Latest speed" strip is collapsible.** Clicking its
+  title folds the table away (chevron toggles); the choice persists across
+  reloads. While folded, a still-running benchmark shows a live "N Running"
+  badge so nothing in flight gets hidden.
+
 # [0.5.489] - 2026-12-14
 
 - **Benchmark Center: one way to run the classic suites.** Removed our
