@@ -79,7 +79,7 @@ export default function DashboardPage() {
   // 'comfy' is deliberately NOT part of the reorderable set — the Media
   // Generation card is pinned to the top of the left column (the installer
   // section always renders it first, without a handle).
-  const CARD_LEFT_DEFAULT = ['cloud', 'backend', 'frontend', 'system', 'media'];
+  const CARD_LEFT_DEFAULT = ['cloud', 'backend', 'frontend', 'training', 'system', 'media'];
   const CARD_RIGHT_DEFAULT = ['totals', 'throughput', 'benchmark', 'livebench'];
   const mergeOrder = (saved: string[] | undefined, dflt: string[]) => {
     const s = Array.isArray(saved) ? saved.filter((id) => dflt.includes(id)) : [];

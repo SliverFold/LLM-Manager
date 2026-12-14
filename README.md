@@ -694,10 +694,9 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.496 (2026-12-14): **Training Center** — LoRA/QLoRA fine-tuning card: one-click Unsloth backend install (ROCm-pinned), dataset library with HF downloader, method presets, live VRAM-fit estimate, run logs with loss/step progress, adapter library. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.495 (2026-12-14): **OpenViking auto-wiring** — new Hermes profiles get the plugin, memory provider and OPENVIKING_* env wired automatically when the host runs OpenViking; the card's status is now host-aware (installed on the machine beats one unwired profile). Details in [CHANGELOG.md](CHANGELOG.md).
-- 0.5.494 (2026-12-14): **Settings scrollbar spacing** — an 8px gutter between the options and the scrollbar in the Settings dialog. Details in [CHANGELOG.md](CHANGELOG.md).
-- 0.5.493 (2026-12-14): **Experimental badges** — Phone access and Start-at-login now carry the amber Experimental tag. Details in [CHANGELOG.md](CHANGELOG.md).
-- 0.5.492 (2026-12-14): **Settings dialog tightened + scrollable** — compact rows, and the options list scrolls inside the dialog so bottom rows can't get cut off on short windows. Details in [CHANGELOG.md](CHANGELOG.md).
+- 0.5.492–0.5.494 (2026-12-14): **Settings dialog polish** — compact scrollable options list, amber Experimental badges on Phone access and Start-at-login, scrollbar gutter. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.491 (2026-12-14): **Preference persistence sweep** — Benchmark Center tab/suite, Benchmarks source options, LiveBench sort, Media gallery filter/sort, Cost Ledger drawer and Cloud endpoint all survive reloads now. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.490 (2026-12-14): **Collapsible “Latest speed” strip** on the Benchmarks card, with a live running badge while folded. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.489 (2026-12-14): **One way to run classic suites** — the Center's built-in LegacySuites launcher is now the single entry point (GuideLLM, Brains/Tools/LiveBench, basalt-bench). Details in [CHANGELOG.md](CHANGELOG.md).

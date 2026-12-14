@@ -14296,6 +14296,15 @@ _benchcenter_api.init_app(app, {
     'service_gpu_vendor': _service_gpu_vendor,
 })
 
+# Training Center (LoRA/QLoRA fine-tuning on the Unsloth engine). Same
+# self-contained pattern as benchcenter: the package only sees what we hand
+# it — installer jobs + the live GPU snapshot for VRAM-fit estimates.
+import traincenter.api as _traincenter_api  # noqa: E402
+_traincenter_api.init_app(app, {
+    'installer': installer,
+    'gpu_info': get_gpu_info,
+})
+
 if __name__ == '__main__':
     # Start the service
     if pc.IS_WINDOWS and not sys.flags.utf8_mode:

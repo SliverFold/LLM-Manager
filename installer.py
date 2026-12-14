@@ -2207,6 +2207,9 @@ def _build_install_cmd(kind, params):
     elif kind == 'vcc':
         profile = (params.get('profile') or '').strip()
         return ['bash', str(SCRIPTS_DIR / 'install_vcc.sh'), profile]
+    elif kind == 'unsloth':  # Training Center backend (Unsloth + Studio)
+        d = (params.get('dir') or '~/unsloth').strip()
+        return ['bash', str(SCRIPTS_DIR / 'install_unsloth.sh'), d]
     elif kind == 'llamacpp':
         d = os.path.expanduser(params.get('dir') or '~/llama.cpp')
         return ['bash', str(SCRIPTS_DIR / 'install_llamacpp.sh'), d]
@@ -3635,6 +3638,9 @@ def start_uninstall_job(kind, params):
     elif kind == 'vcc':
         profile = (params.get('profile') or '').strip()
         cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_vcc.sh'), profile]
+    elif kind == 'unsloth':
+        d = os.path.expanduser(params.get('dir') or '~/unsloth')
+        cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_unsloth.sh'), d]
     elif kind == 'strata':
         cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_strata.sh')]
     elif kind == 'qwen':
