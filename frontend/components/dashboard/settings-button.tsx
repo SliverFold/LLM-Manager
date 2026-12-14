@@ -12,7 +12,7 @@
 // All rows embed the ORIGINAL components — no logic is duplicated here,
 // only the Restart action (whose confirm+poll lives on in this file).
 import { useEffect, useState } from 'react';
-import { Download, FileText, RefreshCw, Settings, Smartphone } from 'lucide-react';
+import { Download, FileText, Power, RefreshCw, Settings, Smartphone } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { getApiUrl, readJson } from '@/lib/api-config';
@@ -191,6 +191,39 @@ export function SettingsButton() {
     }
   };
 
+  // -- Autostart at login (AppImage only) ----------------------------------
+  // Served by the Next server itself (app/api/autostart/route.ts): the
+  // AppImage's own frontend is the only dashboard that has APPIMAGE in its
+  // env, so supported=false (row hidden) on repo/service installs. Enabling
+  // writes the same XDG autostart .desktop entry AppRun's do_autostart()
+  // uses; nothing starts at boot for service installs — those use systemctl.
+  interface AutoState { success: boolean; supported: boolean; enabled: boolean; appimage: string; path: string; message: string }
+  const [autoStart, setAutoStart] = useState<AutoState | null>(null);
+  const [autoBusy, setAutoBusy] = useState(false);
+  useEffect(() => {
+    fetch(getApiUrl('/api/autostart'))
+      .then(r => readJson<AutoState>(r))
+      .then(d => { if (d.success) setAutoStart(d); })
+      .catch(() => { /* pre-route frontend build: row stays hidden */ });
+  }, []);
+  const setAutostart = async (enabled: boolean) => {
+    setAutoBusy(true);
+    try {
+      const res = await fetch(getApiUrl('/api/autostart'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled }),
+      });
+      const d = await readJson<AutoState>(res);
+      if (!d.success) { toast.error(d.message || t('page.setAutoFailed')); return; }
+      setAutoStart(p => p ? { ...p, enabled } : p);
+      toast.success(d.message || t(enabled ? 'page.setAutoOn' : 'page.setAutoOff'));
+    } catch (e) {
+      toast.error(`${t('page.setAutoFailed')}: ${(e as Error).message}`);
+    } finally {
+      setAutoBusy(false);
+    }
+  };
+
   const rowCls = 'flex items-center justify-between gap-3 py-2.5 border-b border-border last:border-b-0';
   const labelCls = 'text-xs font-semibold text-foreground';
   const hintCls = 'text-[10px] text-muted-foreground mt-0.5 max-w-[46ch]';
@@ -358,6 +391,33 @@ export function SettingsButton() {
                     {t('page.setPhoneRotate')}
                   </Button>
                 </div>
+              </div>
+            )}
+
+            {/* Autostart at login — AppImage only (the row itself is hidden
+                unless the Next server reports APPIMAGE, see route.ts). */}
+            {autoStart?.supported && (
+              <div className={rowCls}>
+                <div>
+                  <div className={labelCls}>{t('page.setAuto')}</div>
+                  <div className={hintCls}>{t('page.setAutoHint')}</div>
+                  {autoStart.appimage && (
+                    <div className="mt-1 break-all font-mono text-[10px] text-muted-foreground select-all">
+                      {autoStart.appimage}
+                    </div>
+                  )}
+                </div>
+                <label className="flex h-7 shrink-0 cursor-pointer select-none items-center gap-1.5 text-[11px] text-muted-foreground"
+                       title={t('page.setAuto')}>
+                  <input
+                    type="checkbox"
+                    className="h-3 w-3 cursor-pointer"
+                    checked={!!autoStart.enabled}
+                    disabled={autoBusy}
+                    onChange={e => setAutostart(e.target.checked)}
+                  />
+                  <Power className="h-3 w-3" />
+                </label>
               </div>
             )}
           </div>

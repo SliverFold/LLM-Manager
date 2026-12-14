@@ -2,6 +2,19 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.485] - 2026-12-14
+
+- **Autostart-at-login toggle for the AppImage (Settings).** A new row in
+  the Settings dialog flips the XDG autostart entry (`~/.config/autostart/
+  llm-manager.desktop`, same file AppRun's first-run "menu+autostart"
+  choice writes) so the Manager window opens by itself at login; off
+  removes only the login entry and keeps the app-menu shortcut. It is
+  served by the Next server itself (`app/api/autostart/route.ts`), because
+  the AppImage's own frontend is the only dashboard that carries
+  `APPIMAGE` in its env — repo/service installs report
+  `supported:false`, hide the row, and refuse the POST (those start via
+  `systemctl --user enable`). Labels added in all 10 locales.
+
 # [0.5.484] - 2026-12-14
 
 - **Benchmark moved off the service cards into the Benchmark Center.**
