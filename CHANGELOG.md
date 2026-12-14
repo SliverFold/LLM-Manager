@@ -2,6 +2,8 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.501] - 2026-12-14
+- **Second training engine: LLaMA-Factory** — the Training Center card now has an Engine picker (like the frontend pickers): **Unsloth Studio | LLaMA-Factory**, remembered between sessions. Switching re-targets the backend card (install/update/uninstall), the Studio/Board web-UI toggle, and the run path; LLaMA-Factory gets its own installer card too (official checkout + dedicated venv at ~/llama-factory, ROCm/CUDA wheels picked per GPU, LLaMA Board server stays off at boot). Runs go headless through `llamafactory-cli train` from a generated YAML (LoRA/QLoRA SFT, the card's sharegpt datasets, a per-model **chat template** picker in the run form); adapters land in the same ~/train/adapters library and attach to base models the same way. AMD runs follow the official RDNA advice (fp16 + plain adamw). Also hardened: an unknown `engine` in the backend uninstall POST now 400s instead of defaulting to an Unsloth uninstall.
 # [0.5.500] - 2026-12-14
 - **Training Center marked Experimental** — the card title now carries the same amber Experimental badge used by the Phone and autostart rows; the fine-tuning flow is still a work in progress.
 

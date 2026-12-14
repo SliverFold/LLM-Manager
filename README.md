@@ -694,6 +694,9 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.501 (2026-12-14): **Second training engine — LLaMA-Factory** — Training Center Engine picker (Unsloth Studio | LLaMA-Factory) switches backend install, Board/Studio UI and headless runs; installer card, chat-template picker, shared adapter library. Details in [CHANGELOG.md](CHANGELOG.md).
+- 0.5.500 (2026-12-14): **Training Center marked Experimental** — amber Experimental badge on the card title; the fine-tuning flow is still a work in progress. Details in [CHANGELOG.md](CHANGELOG.md).
+- 0.5.499 (2026-12-14): **Unsloth Studio joins the backend installers** — picker entry + card with install/update/uninstall, installed/version/dir badges and shared log viewer; detection is filesystem-only so Training Center and installer agree on state. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.498 (2026-12-14): **Training card move arrow fixed** — the card-order whitelist dropped 'training', so its ↑ handle silently reverted on reload; reordering now sticks like every other card. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.497 (2026-12-14): **Unsloth serving backend** — Unsloth Studio now appears in Add Service: serve GGUF models (UD quants, context/KV/parallel/offload controls) with an OpenAI /v1 API, launch API key auto-captured onto the card and stable across restarts; one Studio shared with the Training Center, refusing to start over foreign port owners. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.496 (2026-12-14): **Training Center** — LoRA/QLoRA fine-tuning card: one-click Unsloth backend install (ROCm-pinned), dataset library with HF downloader, method presets, live VRAM-fit estimate, run logs with loss/step progress, adapter library. Details in [CHANGELOG.md](CHANGELOG.md).
@@ -702,10 +705,8 @@ MIT — see [LICENSE](LICENSE).
 - 0.5.491 (2026-12-14): **Preference persistence sweep** — Benchmark Center tab/suite, Benchmarks source options, LiveBench sort, Media gallery filter/sort, Cost Ledger drawer and Cloud endpoint all survive reloads now. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.490 (2026-12-14): **Collapsible “Latest speed” strip** on the Benchmarks card, with a live running badge while folded. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.489 (2026-12-14): **One way to run classic suites** — the Center's built-in LegacySuites launcher is now the single entry point (GuideLLM, Brains/Tools/LiveBench, basalt-bench). Details in [CHANGELOG.md](CHANGELOG.md).
-- 0.5.486–0.5.488 (2026-12-14): **Benchmark Results card upgrade** — Source (Benchmark Center / Classic suites / LiveBench) + option dropdowns, LiveBench category subscores and Benchmark Center metrics plot in the bar charts with explanation lines, and the comparison table follows the source (defaulting to the newest Center run). Details in [CHANGELOG.md](CHANGELOG.md).
-- 0.5.485 (2026-12-14): **Autostart-at-login toggle** (AppImage only) in Settings — flips the XDG autostart entry; Start-at-login row with all 10 locales. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.484 (2026-12-14): **Benchmark moved off the service cards** into the Benchmark Center — one place to start, watch and read benchmark runs. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.480–0.5.483 (2026-12-12): **Phone access** — drive the Manager from your phone on the LAN (Settings → Phone access: pairing QR/token, rotate, LAN origin fixes, VPN-safe pairing addresses, no more self-DoS throttle); LiteLLM Gateway gets its violet sidebar tag and can run a system-installed litellm; AppImage tab strip trimmed and labels enlarged. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.476–0.5.479 (2026-12-12): **Silent failures now ring the bell** — every non-fatal internal failure lands in the alert bell + journal, and **Settings → Diagnostics Bundle** zips redacted bug-report evidence (logs, config, GPU summary, browser console). Details in [CHANGELOG.md](CHANGELOG.md).
-- Older releases (0.5.475 and before) live on their own page:
+- Older releases (0.5.488 and before) live on their own page:
   **[CHANGELOG-archive.md](CHANGELOG-archive.md)** — the full per-release history.

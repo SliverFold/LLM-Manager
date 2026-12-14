@@ -183,3 +183,134 @@ def stop_studio(port=None):
 def studio_log_tail(lines=120):
     text = tail_text(_LOGFILE, 120_000)
     return '\n'.join(text.splitlines()[-lines:])
+
+
+# ---------------------------------------------------------------------------
+# Engine #2: LLaMA-Factory (CLI + LLaMA Board gradio UI).
+# Install layout (scripts/install_llamafactory.sh):
+#     ~/llama-factory                repo checkout
+#     ~/llama-factory/.venv          venv (bin/llamafactory-cli)
+# Board runs on port 7860; headless runs use `llamafactory-cli train <yaml>`
+# straight from the Training Center card (runs.py).
+# ---------------------------------------------------------------------------
+LLAMAFACTORY_DIR = Path(os.environ.get('LLAMAFACTORY_CHECKOUT') or (Path.home() / 'llama-factory')).expanduser()
+LF_VENV = LLAMAFACTORY_DIR / '.venv'
+LF_BOARD_PORT = int(os.environ.get('LLM_MANAGER_LF_BOARD_PORT') or 7860)
+_LF_PIDFILE = HOME / 'llamafactory_board.pid'
+_LF_LOGFILE = LOGS / 'llamafactory_board.log'
+
+
+def detect_llamafactory():
+    py = LF_VENV / 'bin' / 'python'
+    cli = LF_VENV / 'bin' / 'llamafactory-cli'
+    version = None
+    try:
+        for d in (LF_VENV / 'lib').glob('python*/site-packages/llamafactory-*.dist-info'):
+            version = d.name[len('llamafactory-'):-len('.dist-info')]
+            break
+    except OSError:
+        pass
+    installed = py.exists() and cli.exists()
+    return {'tool': 'llamafactory', 'installed': installed,
+            'checkout': str(LLAMAFACTORY_DIR),
+            'venv': str(LF_VENV) if py.exists() else None,
+            'version': version, 'ui': 'LLaMA Board'}
+
+
+def detect_all():
+    """Every Training Center engine, keyed for the card's engine picker."""
+    return {'unsloth': detect(), 'llamafactory': detect_llamafactory()}
+
+
+def detect_engine(name='unsloth'):
+    return detect_llamafactory() if name == 'llamafactory' else detect()
+
+
+def board_status(port=None):
+    port = port or LF_BOARD_PORT
+    try:
+        pid = int(_LF_PIDFILE.read_text().strip())
+    except (OSError, ValueError):
+        pid = None
+    running = (pid is not None and _pid_alive(pid)) or port_open(port)
+    return {'running': bool(running), 'port': port, 'pid': pid,
+            'url': f'http://127.0.0.1:{port}'}
+
+
+def start_board(gpu=None, port=None):
+    d = detect_llamafactory()
+    if not d['installed']:
+        return {'success': False, 'message': 'LLaMA-Factory is not installed yet.'}
+    port = port or LF_BOARD_PORT
+    st = board_status(port)
+    if st['running']:
+        return {'success': True, 'already_running': True, 'studio': st}
+    ensure_dirs()
+    env = dict(os.environ)
+    if gpu is not None:
+        env['HIP_VISIBLE_DEVICES'] = str(gpu)
+        env['CUDA_VISIBLE_DEVICES'] = str(gpu)
+    cmd = [str(LF_VENV / 'bin' / 'llamafactory-cli'), 'webui',
+           '--host', '127.0.0.1', '--port', str(port)]
+    with open(_LF_LOGFILE, 'ab') as logf:
+        p = subprocess.Popen(cmd, cwd=str(LLAMAFACTORY_DIR), env=env,
+                             stdout=logf, stderr=subprocess.STDOUT,
+                             start_new_session=True)
+    _LF_PIDFILE.write_text(str(p.pid))
+    # gradio cold-start imports torch — allow more time than Studio
+    deadline = time.time() + 90
+    while time.time() < deadline:
+        if port_open(port):
+            return {'success': True, 'studio': board_status(port)}
+        if not _pid_alive(p.pid):
+            return {'success': False,
+                    'message': 'LLaMA Board exited at startup — see its log.',
+                    'log': tail_text(_LF_LOGFILE, 4000)}
+        time.sleep(1.0)
+    return {'success': False,
+            'message': f'LLaMA Board did not open port {port} within 90s.',
+            'log': tail_text(_LF_LOGFILE, 4000)}
+
+
+def stop_board(port=None):
+    port = port or LF_BOARD_PORT
+    pid = None
+    try:
+        pid = int(_LF_PIDFILE.read_text().strip())
+    except (OSError, ValueError):
+        pass
+    stopped = False
+    targets = [pid]
+    owner = _port_owner_pid(port)
+    if owner and owner != pid:
+        targets.append(owner)
+    for p in targets:
+        if p is None or not _pid_alive(p):
+            continue
+        try:
+            os.killpg(p, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError):
+            try:
+                os.kill(p, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                pass
+        for _ in range(10):
+            if not _pid_alive(p):
+                break
+            time.sleep(0.5)
+        else:
+            try:
+                os.killpg(p, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+        stopped = True
+    try:
+        _LF_PIDFILE.unlink()
+    except OSError:
+        pass
+    return {'success': True, 'stopped': stopped, 'studio': board_status(port)}
+
+
+def board_log_tail(lines=120):
+    text = tail_text(_LF_LOGFILE, 120_000)
+    return '\n'.join(text.splitlines()[-lines:])

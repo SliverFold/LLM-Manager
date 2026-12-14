@@ -1,8 +1,10 @@
 # Changelog archive
 
-Release notes for versions **0.5.475 and older**. The current releases are
+Release notes for versions **0.5.488 and older**. The current releases are
 listed in the [README changelog](README.md#changelog) and the curated
 [CHANGELOG.md](CHANGELOG.md). Newest first.
+
+- 0.5.485–0.5.488 (2026-12-14): **Benchmark Results card upgrade** — Source (Benchmark Center / Classic suites / LiveBench) + option dropdowns, LiveBench category subscores and Benchmark Center metrics in the bar charts, comparison table follows the source; **Autostart-at-login toggle** (AppImage only) in Settings flipping the XDG entry, all 10 locales. Details in [CHANGELOG.md](CHANGELOG.md).
 
 - 0.5.473–0.5.475 (2026-12-12): **Strata per-card VRAM floors** (different headroom per GPU, holder runs inside the container), the `auto` drafter silently-off bug fixed (~2x back), 1.5 GiB/card reserve default; VCC installer self-heals on Hermes ≥1.0.2. Details in [CHANGELOG.md](CHANGELOG.md).
 

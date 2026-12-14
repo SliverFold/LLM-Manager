@@ -43,10 +43,16 @@ def _gpus():
 
 @_bp.route('/status')
 def status():
-    backend = engines.detect()
+    engine = request.args.get('engine') or 'unsloth'
+    if engine not in ('unsloth', 'llamafactory'):
+        engine = 'unsloth'
+    backend = engines.detect_engine(engine)
     return jsonify({'ok': True,
+                    'engine': engine,
+                    'engines': engines.detect_all(),
                     'backend': backend,
-                    'studio': engines.studio_status(),
+                    'studio': (engines.board_status() if engine == 'llamafactory'
+                               else engines.studio_status()),
                     'gpus': _gpus(),
                     'jobs': runs.list_jobs(),
                     'active_run': next((r for r in runs.list_runs()
@@ -60,9 +66,13 @@ def backend_install():
     inst = _installer()
     if not inst:
         return jsonify({'error': 'installer unavailable'}), 500
-    kind = 'unsloth'
-    params = {'dir': str(engines.UNSLOTH_DIR)}
+    kind = request.args.get('engine') or 'unsloth'
     body = request.get_json(silent=True) or {}
+    kind = body.get('engine') or kind
+    if kind not in ('unsloth', 'llamafactory'):
+        return jsonify({'error': 'engine must be unsloth or llamafactory'}), 400
+    params = {'dir': str(engines.LLAMAFACTORY_DIR if kind == 'llamafactory'
+                          else engines.UNSLOTH_DIR)}
     if body.get('update'):
         job_id, err = inst.start_update_job(kind, params)
     else:
@@ -77,8 +87,16 @@ def backend_uninstall():
     inst = _installer()
     if not inst:
         return jsonify({'error': 'installer unavailable'}), 500
-    engines.stop_studio()
-    job_id, err = inst.start_uninstall_job('unsloth', {'dir': str(engines.UNSLOTH_DIR)})
+    body = request.get_json(silent=True) or {}
+    kind = body.get('engine') or 'unsloth'
+    if kind not in ('unsloth', 'llamafactory'):
+        return jsonify({'error': 'engine must be unsloth or llamafactory'}), 400
+    if kind == 'llamafactory':
+        engines.stop_board()
+        job_id, err = inst.start_uninstall_job('llamafactory', {'dir': str(engines.LLAMAFACTORY_DIR)})
+    else:
+        engines.stop_studio()
+        job_id, err = inst.start_uninstall_job('unsloth', {'dir': str(engines.UNSLOTH_DIR)})
     if err:
         return jsonify({'error': err}), 400
     return jsonify({'success': True, 'job': job_id})
@@ -88,17 +106,22 @@ def backend_uninstall():
 def studio():
     body = request.get_json(silent=True) or {}
     action = body.get('action')
-    if action == 'start':
-        res = engines.start_studio()
-    elif action == 'stop':
-        res = engines.stop_studio()
+    engine = body.get('engine') or 'unsloth'
+    if engine == 'llamafactory':
+        res = engines.start_board() if action == 'start' else (
+            engines.stop_board() if action == 'stop' else {'error': 'action start|stop'})
     else:
-        return jsonify({'error': 'action start|stop'}), 400
+        res = engines.start_studio() if action == 'start' else (
+            engines.stop_studio() if action == 'stop' else {'error': 'action start|stop'})
     return jsonify(res)
 
 
 @_bp.route('/studio/log')
 def studio_log():
+    # engine so the LLaMA Board tail is reachable too
+    if request.args.get('engine') == 'llamafactory':
+        return jsonify({'ok': True, 'log': engines.board_log_tail(
+            int(request.args.get('lines', 120)))})
     return jsonify({'ok': True, 'log': engines.studio_log_tail(
         int(request.args.get('lines', 120)))})
 
@@ -293,8 +316,11 @@ def runs_start():
               'gpu': body.get('gpu'), 'seq': body.get('seq'), 'batch': body.get('batch'),
               'epochs': body.get('epochs'), 'max_steps': body.get('max_steps'),
               'name': body.get('name') or m['name'], 'force': bool(body.get('force')),
-              'estimate': est}
-    rec, err = runs.create_run(params, engines.detect())
+              'template': str(body.get('template') or 'qwen3'), 'estimate': est}
+    engine = str(body.get('engine') or 'unsloth')
+    if engine not in ('unsloth', 'llamafactory'):
+        engine = 'unsloth'
+    rec, err = runs.create_run(params, engines.detect_engine(engine), engine=engine)
     if err:
         return jsonify({'error': err}), 400
     return jsonify({'success': True, 'run': rec})

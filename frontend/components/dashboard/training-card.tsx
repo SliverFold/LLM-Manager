@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  BookOpen, Download, FileText, FlaskConical, GraduationCap, Play, Plus,
+  BookOpen, Boxes, Download, FileText, FlaskConical, GraduationCap, Play, Plus,
   RefreshCw, Square, Trash2, ExternalLink,
 } from 'lucide-react';
 import { useLang } from '@/lib/i18n';
@@ -11,6 +11,7 @@ import { openWebUI } from '@/lib/open-webui';
 import { Button } from '@/components/ui/button';
 import { CustomSelect } from '@/components/ui/custom-select';
 import { CollapsibleCard } from './collapsible-card';
+import { ModelPicker } from './installer-section';
 import { toast } from 'sonner';
 
 // Training Center card — LoRA/QLoRA fine-tuning on the Unsloth engine.
@@ -25,7 +26,8 @@ interface Studio { running: boolean; port: number; url: string }
 interface Gpu { index: number; name: string; vendor: string; memory_total: number; memory_used: number }
 interface Job { id: string; kind: string; status: string; started_at: string }
 interface Status {
-  ok: boolean; backend: Backend; studio: Studio; gpus: Gpu[]; jobs: Job[];
+  ok: boolean; engine?: string; engines?: Record<string, Backend>;
+  backend: Backend; studio: Studio; gpus: Gpu[]; jobs: Job[];
   active_run: Run | null;
 }
 interface Model { name: string; path: string; size_gb: number; source: string; trainable: boolean; reason?: string | null }
@@ -61,6 +63,9 @@ export function TrainingCard() {
   const [dataset, setDataset] = useState(() => lsGet('lm_train_dataset'));
   const [preset, setPreset] = useState(() => lsGet('lm_train_preset', 'qlora-r16'));
   const [gpu, setGpu] = useState(() => lsGet('lm_train_gpu'));
+  // engine selector (Unsloth Studio | LLaMA-Factory) — persisted like the rest
+  const [engine, setEngine] = useState(() => (lsGet('lm_train_engine', 'unsloth') === 'llamafactory' ? 'llamafactory' : 'unsloth'));
+  const [template, setTemplate] = useState(() => lsGet('lm_train_template', 'qwen3'));
   const [seq, setSeq] = useState(() => Number(lsGet('lm_train_seq', '1024')) || 1024);
   const [batch, setBatch] = useState(() => Number(lsGet('lm_train_batch', '4')) || 4);
   const [hfId, setHfId] = useState('');
@@ -70,6 +75,8 @@ export function TrainingCard() {
   useEffect(() => { lsSet('lm_train_gpu', gpu); }, [gpu]);
   useEffect(() => { lsSet('lm_train_seq', String(seq)); }, [seq]);
   useEffect(() => { lsSet('lm_train_batch', String(batch)); }, [batch]);
+  useEffect(() => { lsSet('lm_train_engine', engine); }, [engine]);
+  useEffect(() => { lsSet('lm_train_template', template); }, [template]);
 
   const [busy, setBusy] = useState('');           // backend install/update/uninstall in flight
   const [installJob, setInstallJob] = useState('');
@@ -81,7 +88,7 @@ export function TrainingCard() {
 
   const refreshStatus = useCallback(async () => {
     try {
-      const r = await fetch(getApiUrl('/api/traincenter/status'));
+      const r = await fetch(getApiUrl(`/api/traincenter/status?engine=${engine}`));
       const d = await r.json();
       setStatus(d);
       if (d.backend?.installed && models.length === 0) {
@@ -89,7 +96,7 @@ export function TrainingCard() {
         setModels(m.models || []);
       }
     } catch { /* backend offline — keep last state */ }
-  }, [models.length]);
+  }, [models.length, engine]);
 
   useEffect(() => {
     refreshStatus();
@@ -181,7 +188,7 @@ export function TrainingCard() {
     try {
       const r = await (await fetch(getApiUrl('/api/traincenter/backend/install'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(update ? { update: true } : {}),
+        body: JSON.stringify({ engine, ...(update ? { update: true } : {}) }),
       })).json();
       if (r.error) { toast.error(r.error); setBusy(''); return; }
       setInstallJob(r.job);
@@ -191,7 +198,9 @@ export function TrainingCard() {
     if (!confirm(t('tr.uninstallConfirm'))) return;
     setBusy('uninstall');
     try {
-      const r = await (await fetch(getApiUrl('/api/traincenter/backend/uninstall'), { method: 'POST' })).json();
+      const r = await (await fetch(getApiUrl('/api/traincenter/backend/uninstall'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ engine }),
+      })).json();
       if (r.error) { toast.error(r.error); } else { setInstallJob(r.job); return; }
     } catch { toast.error(t('tr.startFailed')); }
     setBusy('');
@@ -200,7 +209,7 @@ export function TrainingCard() {
     setBusy(`studio-${action}`);
     try {
       const r = await (await fetch(getApiUrl('/api/traincenter/studio'), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, engine }),
       })).json();
       if (r.error || r.success === false) toast.error(r.message || r.error || t('tr.startFailed'));
       else if (action === 'start') toast.success(t('tr.studioStarted'));
@@ -240,7 +249,8 @@ export function TrainingCard() {
     try {
       const r = await (await fetch(getApiUrl('/api/traincenter/runs'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: q, dataset, preset, gpu: gpu === '' ? null : Number(gpu), seq, batch }),
+        body: JSON.stringify({ model: q, dataset, preset, gpu: gpu === '' ? null : Number(gpu), seq, batch,
+          engine, template: engine === 'llamafactory' ? template : undefined }),
       })).json();
       if (r.error) toast.error(r.error);
       else { setHubId(''); toast.success(t('tr.runStarted')); }
@@ -291,7 +301,7 @@ export function TrainingCard() {
             </Button>
             {studio.running && (
               <Button variant="outline" size="sm" className="h-6 gap-1 px-2 text-[11px]"
-                onClick={() => openWebUI(studio.url, 'Unsloth Studio')}>
+                onClick={() => openWebUI(studio.url, engine === 'llamafactory' ? 'LLaMA Board' : 'Unsloth Studio')}>
                 <ExternalLink className="h-3 w-3" /> UI
               </Button>
             )}
@@ -301,11 +311,30 @@ export function TrainingCard() {
       expanded={expanded}
       onToggle={() => setExpanded((o) => !o)}
     >
+      {/* ── Engine ── */}
+      <div className="flex flex-wrap items-center gap-2">
+        <Boxes className="h-4 w-4 shrink-0 text-muted-foreground" />
+        <span className="text-sm text-foreground">{t('tr.engineLabel')}</span>
+        <ModelPicker
+          width="w-[320px] max-w-full"
+          placeholder=""
+          showFamilyHeader={false}
+          entries={[
+            { key: 'unsloth', name: 'Unsloth Studio',
+              installed: status?.engines?.unsloth?.installed ? t('inst.installed') : undefined },
+            { key: 'llamafactory', name: 'LLaMA-Factory',
+              installed: status?.engines?.llamafactory?.installed ? t('inst.installed') : undefined },
+          ]}
+          value={engine}
+          onChange={(v) => setEngine(v === 'llamafactory' ? 'llamafactory' : 'unsloth')}
+        />
+      </div>
+
       {/* ── Backend ── */}
       <div className="flex flex-wrap items-center gap-2">
         <FlaskConical className="h-4 w-4 shrink-0 text-muted-foreground" />
         <span className="text-sm text-foreground">{t('tr.backendTitle')}</span>
-        <span className="text-xs text-muted-foreground">{t('tr.backendBlurb')}</span>
+        <span className="text-xs text-muted-foreground">{engine === 'llamafactory' ? t('tr.backendBlurbLf') : t('tr.backendBlurb')}</span>
         {!backend?.installed && !installJob && (
           <Button size="sm" className="h-7 gap-1 text-xs" onClick={() => startBackend(false)} disabled={installBusy}>
             <Download className="h-3 w-3" /> {t('tr.install')}
@@ -405,6 +434,18 @@ export function TrainingCard() {
               triggerClassName="h-8 w-full rounded-md border border-border/60 bg-muted/40 px-2 text-xs text-foreground hover:bg-muted/60 flex items-center justify-between gap-2"
             />
             {selectedPreset && <p className="text-[11px] leading-snug text-muted-foreground">{selectedPreset.note}</p>}
+            {engine === 'llamafactory' && (
+              <div className="flex flex-col gap-1">
+                <label className="text-[11px] font-medium text-muted-foreground">{t('tr.template')}</label>
+                <CustomSelect
+                  items={['qwen3', 'qwen3_moe', 'qwen2_5', 'qwen2', 'llama3', 'gemma3', 'gemma',
+                    'mistral', 'deepseek', 'phi3', 'chatml', 'glm4', 'yi'].map((v) => ({ value: v, label: v }))}
+                  value={template}
+                  onChange={setTemplate}
+                  triggerClassName="h-8 w-full rounded-md border border-border/60 bg-muted/40 px-2 text-xs text-foreground hover:bg-muted/60 flex items-center justify-between gap-2"
+                />
+              </div>
+            )}
           </div>
           <div className="flex flex-col gap-1">
             <label className="text-[11px] font-medium text-muted-foreground">{t('tr.gpu')}</label>

@@ -1182,6 +1182,26 @@ def detect_unsloth():
             'detail': str(cli) if cli else ('no venv at ' + str(venv))}
 
 
+def detect_llamafactory():
+    """LLaMA-Factory (Training Center engine #2): installed?
+    Filesystem-only, same convention as detect_unsloth."""
+    lf_dir = Path(os.environ.get('LLAMAFACTORY_CHECKOUT') or (Path.home() / 'llama-factory')).expanduser()
+    venv = lf_dir / '.venv'
+    cli = venv / 'bin' / 'llamafactory-cli'
+    version, installed_at = None, None
+    try:
+        infos = list((venv / 'lib').glob('python*/site-packages/llamafactory-*.dist-info'))
+        if infos:
+            version = infos[0].name[len('llamafactory-'):-len('.dist-info')]
+            installed_at = _iso_mtime(infos[0])
+    except OSError:
+        pass
+    installed = (venv / 'bin' / 'python').exists() and cli.exists()
+    return {'installed': installed, 'version': version, 'installed_at': installed_at,
+            'dir': str(lf_dir), 'venv': str(venv) if (venv / 'bin' / 'python').exists() else None,
+            'detail': str(cli) if cli.exists() else ('no venv at ' + str(venv))}
+
+
 def detect_llamacpp():
     """llama.cpp (llama-server): installed? Filesystem-only.
 
@@ -2238,6 +2258,9 @@ def _build_install_cmd(kind, params):
     elif kind == 'unsloth':  # Training Center backend (Unsloth + Studio)
         d = (params.get('dir') or '~/unsloth').strip()
         return ['bash', str(SCRIPTS_DIR / 'install_unsloth.sh'), d]
+    elif kind == 'llamafactory':  # Training Center engine #2 (LLaMA-Factory)
+        d = (params.get('dir') or '~/llama-factory').strip()
+        return ['bash', str(SCRIPTS_DIR / 'install_llamafactory.sh'), d]
     elif kind == 'llamacpp':
         d = os.path.expanduser(params.get('dir') or '~/llama.cpp')
         return ['bash', str(SCRIPTS_DIR / 'install_llamacpp.sh'), d]
@@ -2321,6 +2344,7 @@ _UPDATE_ALL_NAMES = {
     'qwen': 'Qwen Code', 'codex': 'Codex CLI', 'aider': 'Aider',
     'opencode': 'OpenCode', 'openclaw': 'OpenClaw', 'openhands': 'OpenHands',
     'intel': 'Brains & Tools', 'searxng': 'SearXNG', 'unsloth': 'Unsloth Studio',
+    'llamafactory': 'LLaMA-Factory',
 }
 
 
@@ -2364,6 +2388,7 @@ def _update_all_targets():
         ('intel', lambda: detect_intel_venv()),
         ('searxng', detect_searxng),
         ('unsloth', detect_unsloth),
+        ('llamafactory', detect_llamafactory),
     ]
     targets = []
     for kind, probe in probes:
@@ -3670,6 +3695,9 @@ def start_uninstall_job(kind, params):
     elif kind == 'unsloth':
         d = os.path.expanduser(params.get('dir') or '~/unsloth')
         cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_unsloth.sh'), d]
+    elif kind == 'llamafactory':
+        d = os.path.expanduser(params.get('dir') or '~/llama-factory')
+        cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_llamafactory.sh'), d]
     elif kind == 'strata':
         cmd = ['bash', str(SCRIPTS_DIR / 'uninstall_strata.sh')]
     elif kind == 'qwen':
