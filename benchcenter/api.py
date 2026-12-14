@@ -15,8 +15,8 @@ from pathlib import Path
 
 from flask import Blueprint, Response, jsonify, request
 
-from . import (adapters, apply as applymod, client, presets, quality, recommend, schema, stats,
-               store, telemetry, tuning, workloads)
+from . import (adapters, apply as applymod, client, legacy_suites, presets, quality, recommend, schema,
+               stats, store, telemetry, tuning, workloads)
 
 bp = Blueprint('benchcenter', __name__, url_prefix='/api/benchcenter')
 CTX = {}
@@ -91,6 +91,7 @@ def list_targets():
                             'gpu': 0})
     for t in out:
         t['running'] = _port_open(t['port'])
+        t['legacy_suites'] = legacy_suites.suites_for(t)
     return out
 
 
@@ -364,6 +365,34 @@ def r_run():
     return jsonify({'success': True, 'run_id': rec['id'], 'job': job})
 
 
+@bp.route('/legacy/suites')
+def r_legacy_suites():
+    return jsonify({'success': True, 'suites': {k: {'label': s['label'], 'target': s['target'], 'source': s['source']}
+                                                for k, s in legacy_suites.SUITES.items()}})
+
+
+@bp.route('/legacy/run', methods=['POST'])
+def r_legacy_run():
+    """Run one of the older benchmark suites (GuideLLM, Brains/Tools/LiveBench,
+    basalt-bench) through the manager's own endpoint, tracked as a Center run."""
+    body = request.get_json(silent=True) or {}
+    t = get_target(body.get('target') or '')
+    if not t:
+        return jsonify({'success': False, 'message': 'unknown target'}), 404
+    with _RUN_LOCK:
+        act = active_runs()
+        if act:
+            return jsonify({'success': False, 'message': f'a benchmark is already running ({act[0]["run_id"]}); '
+                                                         'one at a time keeps the measurements clean'}), 409
+        rec, err = legacy_suites.start(t, body.get('suite') or '', _manager_url(), CTX.get('installer'),
+                                       name=body.get('name'))
+        if err:
+            return jsonify({'success': False, 'message': err}), 409
+    threading.Thread(target=_bind_pid, args=(rec['job_id'], rec['id']), daemon=True).start()
+    legacy_suites.follow_in_background(rec['id'], CTX['installer'])
+    return jsonify({'success': True, 'run_id': rec['id'], 'job': rec['job_id']})
+
+
 @bp.route('/autotune', methods=['POST'])
 def r_autotune():
     out, code = start_autotune(request.get_json(silent=True) or {})
@@ -557,6 +586,61 @@ def r_runs():
     return jsonify({'success': True, 'runs': rows})
 
 
+def _source(row):
+    return (row.get('legacy') or {}).get('source') or 'benchcenter'
+
+
+def _service_key(row):
+    """Group rows by the service they measured. Legacy basalt-bench rows all
+    carry target 'media:basalt', so they are told apart by model."""
+    t = row.get('target') or {}
+    tid = t.get('id') or ''
+    if tid == 'media:basalt':
+        return f'media:basalt|{t.get("model") or ""}'
+    return tid
+
+
+def _measured(row):
+    return row.get('status') == 'done' and any(v is not None for v in (row.get('headline') or {}).values())
+
+
+def summary():
+    """Newest measured run per service across the Center and the legacy
+    archives (each source also on its own), plus the runs going on now.
+    Intel brains/tools reports carry no performance numbers and stay out."""
+    services = {}
+    for row in store.list_runs(sort='created', desc=True, limit=100000):
+        if not _measured(row):
+            continue
+        key = _service_key(row)
+        if not key:
+            continue
+        s = services.setdefault(key, {'key': key, 'target': row.get('target'), 'latest': None, 'by_source': {}})
+        if s['latest'] is None:
+            s['latest'] = row
+        s['by_source'].setdefault(_source(row), row)
+
+    def when(row):
+        return row.get('finished') or row.get('created') or 0
+
+    out = sorted(services.values(), key=lambda s: when(s['latest']), reverse=True)
+    running = []
+    for p in active_runs():
+        rec = store.load_run(p['run_id']) or {}
+        t = rec.get('target') or {}
+        running.append({'run_id': p['run_id'], 'kind': p.get('kind') or rec.get('kind'),
+                        'stage': p.get('stage'), 'phase': p.get('phase'), 'percent': p.get('percent'),
+                        'eta_s': p.get('eta_s'), 'started': p.get('started'),
+                        'target': {k: t.get(k) for k in ('id', 'name', 'backend', 'model')} if t
+                        else {'id': None, 'name': p.get('target')}})
+    return {'services': out, 'running': running}
+
+
+@bp.route('/summary')
+def r_summary():
+    return jsonify({'success': True, **summary()})
+
+
 @bp.route('/runs/<rid>')
 def r_run_get(rid):
     rec = store.load_run(rid) if store.valid_id(rid) else None
@@ -652,6 +736,7 @@ def compare(recs, base_id=None):
         cache_state = 'engine cache not cleared'
         rows.append({
             'id': r['id'], 'name': r.get('name'), 'created': r.get('created'), 'is_baseline': r is base,
+            'source': (r.get('legacy') or {}).get('source') or 'benchcenter',
             'summary': s,
             'diff': {k: {'abs': (s.get(k) - bs.get(k)) if isinstance(s.get(k), (int, float)) and isinstance(bs.get(k), (int, float)) and not isinstance(s.get(k), bool) else None,
                          'pct': stats.pct_change(s.get(k), bs.get(k)) if not isinstance(s.get(k), bool) else None}
@@ -698,7 +783,7 @@ def series(c):
 @bp.route('/compare', methods=['POST'])
 def r_compare():
     b = request.get_json(silent=True) or {}
-    recs = [store.load_run(i) for i in (b.get('ids') or []) if store.valid_id(i)]
+    recs = [store.load_any(i) for i in (b.get('ids') or [])]
     recs = [r for r in recs if r]
     if not recs:
         return jsonify({'success': False, 'message': 'pick runs of the Benchmark Center to compare'}), 400

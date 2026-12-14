@@ -70,10 +70,30 @@ const SERIES_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#
 
 // ------------------------------------------------------------------ button
 
+// Opens the Center from elsewhere on the dashboard (the Benchmarks card),
+// optionally with a target preselected: the Center reads its target from
+// localStorage when it mounts.
+const OPEN_EVENT = 'benchcenter:open';
+export function openBenchmarkCenter(targetId?: string) {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail: { target: targetId } }));
+}
+
 export function BenchmarkCenterButton() {
   const { t } = useLang();
   const [open, setOpen] = useState(false);
   const [running, setRunning] = useState(false);
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const target = (e as CustomEvent<{ target?: string }>).detail?.target;
+      if (target) {
+        try { localStorage.setItem('bc.target', target); } catch { /* private mode */ }
+      }
+      setOpen(true);
+    };
+    window.addEventListener(OPEN_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_EVENT, onOpen);
+  }, []);
   useEffect(() => {
     let stop = false;
     const tick = async () => {
@@ -337,6 +357,47 @@ function Overview({ target, meta, run, active, onStarted }: any) {
   );
 }
 
+// The older runners (GuideLLM, Brains/Tools/LiveBench, basalt-bench) started
+// from here: the manager runs the same job as before, the Center tracks it as
+// a run and reads its archive. A service must be running; basalt-bench needs
+// the Basalt server stopped (it wants the GPU to itself).
+const LEGACY_SUITE_LABELS: Record<string, string> = {
+  'guidellm-quick': 'GuideLLM quick', 'guidellm-full': 'GuideLLM full', brains: 'Brains', tools: 'Tools',
+  livebench: 'LiveBench', 'basalt-quick': 'basalt-bench quick', 'basalt-full': 'basalt-bench full',
+};
+
+function LegacySuites({ target, disabled, onStarted }: { target: any; disabled: boolean; onStarted: () => void }) {
+  const { t } = useLang();
+  const suites: string[] = target?.legacy_suites || [];
+  const [suite, setSuite] = useState('');
+  const [starting, setStarting] = useState(false);
+  const cur = suites.includes(suite) ? suite : suites[0] || '';
+  if (!suites.length) return null;
+  const basalt = cur.startsWith('basalt-');
+  const blocked = basalt ? !!target.running : !target.running;
+  const run = async () => {
+    setStarting(true);
+    try {
+      const d = await postJ('/legacy/run', { target: target.id, suite: cur });
+      if (d.success) { toast.success(t('bcc.started')); onStarted(); } else toast.error(d.message);
+    } finally { setStarting(false); }
+  };
+  return (
+    <div className="flex flex-wrap items-end gap-2 border-t border-border pt-2">
+      <div className="flex flex-col gap-0.5"><span className="text-muted-foreground">{t('bcc.legacy.title')}</span>
+        <CustomSelect triggerClassName="h-7 border border-input bg-background px-1.5 text-xs"
+          value={cur} onChange={setSuite}
+          items={suites.map((s) => ({ value: s, label: LEGACY_SUITE_LABELS[s] || s }))} /></div>
+      <Button size="sm" variant="outline" className="h-7 gap-1" disabled={disabled || starting || blocked} onClick={run}>
+        <Play className="h-3 w-3" /> {t('bcc.legacy.run')}
+      </Button>
+      <span className="text-muted-foreground">
+        {blocked ? (basalt ? t('bcc.legacy.stopBasalt') : t('bcc.startServiceFirst')) : t('bcc.legacy.note')}
+      </span>
+    </div>
+  );
+}
+
 function StartPanel({ target, meta, disabled, onStarted }: any) {
   const { t } = useLang();
   const [preset, setPreset] = useState('quick');
@@ -390,6 +451,7 @@ function StartPanel({ target, meta, disabled, onStarted }: any) {
       </div>
       {target && !target.running && <p className="text-amber-600">{t('bcc.startServiceFirst')}</p>}
       {disabled && <p className="text-muted-foreground">{t('bcc.oneAtATime')}</p>}
+      <LegacySuites target={target} disabled={disabled} onStarted={onStarted} />
       {(adv || preset === 'custom') && (
         <div className="flex flex-wrap gap-2">
           {preset === 'custom' && <>
@@ -905,7 +967,9 @@ function Comparison({ runs, ids, setIds }: any) {
   const { t } = useLang();
   const [base, setBase] = useState('');
   const [out, setOut] = useState<any>(null);
-  const mine = runs.filter((r: any) => !r.legacy);
+  // Legacy archives with performance numbers compare too; intel reports hold
+  // quality scores on another ruler and stay out.
+  const mine = runs.filter((r: any) => !r.legacy || r.legacy.source !== 'intel');
   useEffect(() => {
     if (ids.length < 1) { setOut(null); return; }
     postJ('/compare', { ids, baseline: base || ids[0] }).then((d) => setOut(d.success ? d : null)).catch(() => {});
@@ -924,6 +988,7 @@ function Comparison({ runs, ids, setIds }: any) {
           <label key={r.id} className="flex items-center gap-1.5">
             <input type="checkbox" checked={ids.includes(r.id)} onChange={(e) => setIds(e.target.checked ? [...ids, r.id] : ids.filter((x: string) => x !== r.id))} />
             <input type="radio" name="bcbase" checked={(base || ids[0]) === r.id} disabled={!ids.includes(r.id)} onChange={() => setBase(r.id)} title={t('bcc.c.baseline')} />
+            {r.legacy && <Badge variant="outline">{r.legacy.source}</Badge>}
             {r.name} · {when(r.created)} · <StatusBadge s={r.status} />
           </label>))}
         {!mine.length && <p className="text-muted-foreground">{t('bcc.noRuns')}</p>}
@@ -978,8 +1043,9 @@ function History({ runs, reload, open, compare }: any) {
     });
   const meta = async (id: string, body: any) => { const d = await postJ(`/runs/${id}/meta`, body); if (d.success) reload(); else toast.error(d.message); };
   const del = async () => {
-    if (!sel.length || !confirm(t('bcc.h.deleteConfirm').replace('{n}', String(sel.length)))) return;
-    const d = await postJ('/runs/delete', { ids: sel });
+    const ids = sel.filter((x) => !x.startsWith('legacy-'));  // legacy archives are never deleted here
+    if (!ids.length || !confirm(t('bcc.h.deleteConfirm').replace('{n}', String(ids.length)))) return;
+    const d = await postJ('/runs/delete', { ids });
     toast.success(`${d.deleted?.length || 0} deleted`); setSel([]); reload();
   };
   return (
@@ -1001,7 +1067,10 @@ function History({ runs, reload, open, compare }: any) {
         rows={rows.map((r: any) => {
           const h = r.headline || {};
           return [
-            r.legacy ? <Badge key="l" variant="outline">{r.legacy.source}</Badge> : <input key="c" type="checkbox" checked={sel.includes(r.id)} onChange={(e) => setSel(e.target.checked ? [...sel, r.id] : sel.filter((x) => x !== r.id))} />,
+            <span key="c" className="flex items-center gap-1">
+              {(!r.legacy || r.legacy.source !== 'intel') && <input type="checkbox" checked={sel.includes(r.id)} onChange={(e) => setSel(e.target.checked ? [...sel, r.id] : sel.filter((x) => x !== r.id))} />}
+              {r.legacy && <Badge variant="outline">{r.legacy.source}</Badge>}
+            </span>,
             r.legacy ? '' : <button key="f" onClick={() => meta(r.id, { favorite: !r.favorite })}><Star className={`h-3 w-3 ${r.favorite ? 'fill-amber-400 text-amber-400' : ''}`} /></button>,
             r.legacy ? r.name : <button key="n" className="underline" title={t('bcc.h.rename')} onDoubleClick={() => { const n = prompt(t('bcc.h.rename'), r.name); if (n) void meta(r.id, { name: n }); }} onClick={() => open(r.id)}>{r.name}</button>,
             r.target?.name || NA, r.preset || NA, <StatusBadge key="s" s={r.status} />, when(r.created),

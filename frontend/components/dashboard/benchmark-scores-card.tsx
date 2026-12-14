@@ -20,6 +20,7 @@ import { CollapsibleCard } from './collapsible-card';
 import { HoverNote } from './hover-note';
 import { CustomSelect, type SelectItem } from '@/components/ui/custom-select';
 import { pollMs } from '@/hooks/use-dashboard-data';
+import { BenchmarkCenterSummary } from './benchmark-center-summary';
 
 interface IntelScore { label: string; value: number }
 // Hardware + launch-options snapshot baked into a run when it starts (the
@@ -766,6 +767,7 @@ export function BenchmarkScoresCard({ activeServiceKey, pollSeconds }: { activeS
       expanded={expanded}
       onToggle={() => setExpanded((v) => !v)}
     >
+      <BenchmarkCenterSummary activeServiceKey={activeServiceKey} pollSeconds={pollSeconds} />
       <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px]">
         <span className="text-muted-foreground">{t('bc.source')}</span>
         <CustomSelect

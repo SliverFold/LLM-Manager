@@ -3814,6 +3814,63 @@ def _shmem_kb():
         pass
     return 0
 
+_HAS_PROC = os.path.isdir('/proc') and hasattr(os, 'getuid')
+
+
+def _purge_keep_pids():
+    """Our own pid and its ancestor chain: never kill our own launcher."""
+    me = os.getpid()
+    keep = {me, os.getppid()}
+    if not _HAS_PROC:
+        try:
+            keep.update(p.pid for p in psutil.Process(me).parents())
+        except psutil.Error:
+            pass
+        return keep
+    p = me
+    for _ in range(16):
+        try:
+            p = int(open(f'/proc/{p}/stat').read().split(')')[-1].split()[1])
+        except (OSError, IndexError, ValueError):
+            break
+        if p <= 1:
+            break
+        keep.add(p)
+    return keep
+
+
+def _purge_owned_rss_kb(pid):
+    """RSS in kB of a process run by our own user, or None if it belongs to
+    someone else or is gone. /proc on Linux, psutil elsewhere (Windows has no
+    uid: the owner is compared by user name)."""
+    if _HAS_PROC:
+        if os.stat(f'/proc/{pid}').st_uid != os.getuid():
+            return None
+        for ln in open(f'/proc/{pid}/status'):
+            if ln.startswith('VmRSS:'):
+                return int(ln.split()[1])
+        return 0
+    try:
+        proc = psutil.Process(pid)
+        if proc.username() != psutil.Process().username():
+            return None
+        return proc.memory_info().rss // 1024
+    except psutil.Error:
+        return None
+
+
+def _purge_cmdline(pid):
+    """Current command line of a pid, or None once it has exited."""
+    if _HAS_PROC:
+        if not os.path.exists(f'/proc/{pid}'):
+            return None
+        return open(f'/proc/{pid}/cmdline', 'rb').read().replace(b'\x00', b' ').decode('utf-8', 'replace')
+    try:
+        return ' '.join(psutil.Process(pid).cmdline())
+    except psutil.Error:
+        return None
+
+
 def _purge_strays(dry_run=False):
     """Force-kill leftover model backends after a graceful stop-all.
 
@@ -3827,17 +3884,7 @@ def _purge_strays(dry_run=False):
     user 2026-12-10). Process kills are same-UID only and exclude our own
     tree; reports freed Shmem — that's where MoE caches live."""
     before = _shmem_kb()
-    keep, me = {os.getpid(), os.getppid()}, os.getpid()
-    p = me
-    for _ in range(16):  # ancestor chain: never kill our own launcher
-        try:
-            p = int(open(f'/proc/{p}/stat').read().split(')')[-1].split()[1])
-        except (OSError, IndexError, ValueError):
-            break
-        if p <= 1:
-            break
-        keep.add(p)
-    my_uid = os.getuid()
+    keep = _purge_keep_pids()
     killed = []
     for key, service in SERVICES.items():
         pattern = service.get('process_pattern')
@@ -3853,14 +3900,10 @@ def _purge_strays(dry_run=False):
             if any(x in cmd.lower() for x in PURGE_EXCLUDES):
                 continue
             try:
-                if os.stat(f'/proc/{pid}').st_uid != my_uid:
-                    continue
-                rss = 0
-                for ln in open(f'/proc/{pid}/status'):
-                    if ln.startswith('VmRSS:'):
-                        rss = int(ln.split()[1])
-                        break
+                rss = _purge_owned_rss_kb(pid)
             except (OSError, ValueError):
+                continue
+            if rss is None:
                 continue
             if dry_run:
                 killed.append({'pid': pid, 'service': key, 'rss_kb': rss,
@@ -3888,12 +3931,13 @@ def _purge_strays(dry_run=False):
         # Escalate survivors (re-check the pattern so a recycled pid can't be hit).
         for k in killed:
             try:
-                if not os.path.exists(f'/proc/{k["pid"]}'):
+                cmd = _purge_cmdline(k['pid'])
+                if cmd is None:
                     continue
-                cmd = open(f'/proc/{k["pid"]}/cmdline', 'rb').read().replace(b'\x00', b' ').decode('utf-8', 'replace')
                 rx = pc.process_regex(SERVICES[k['service']]['process_pattern'])
                 if rx.search(cmd) and not any(x in cmd.lower() for x in PURGE_EXCLUDES):
-                    os.kill(int(k['pid']), signal.SIGKILL)
+                    # Windows has no SIGKILL; os.kill there always terminates.
+                    os.kill(int(k['pid']), getattr(signal, 'SIGKILL', signal.SIGTERM))
             except (OSError, KeyError, re.error):
                 pass
         time.sleep(1)
@@ -5355,7 +5399,10 @@ def _log_janitor_scan():
             try:
                 # st_blocks = real blocks on disk — immune to the sparseness
                 # a previous copytruncate leaves behind.
-                if os.stat(p).st_blocks * 512 > LOG_MAX_BYTES and _rotate_log_tail(p):
+                # Windows has no st_blocks: fall back to the file size.
+                st = os.stat(p)
+                on_disk = st.st_blocks * 512 if hasattr(st, 'st_blocks') else st.st_size
+                if on_disk > LOG_MAX_BYTES and _rotate_log_tail(p):
                     n += 1
             except OSError:
                 pass

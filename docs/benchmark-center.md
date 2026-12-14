@@ -144,7 +144,31 @@ Balanced, Low Memory, Long Context, Multi-Agent, Background Dev, Gaming and Cust
   rename/tags and delete. Runs from the old GuideLLM (`~/logs/benchmarks`) and
   basalt-bench (`~/logs/basalt-bench`) archives are listed read-only; their files are
   never changed.
-- **Comparison** puts selected runs or configurations side by side.
+- **Comparison** puts selected runs or configurations side by side, including the
+  legacy archives, labelled by source. Their numbers are converted to the Center's
+  units (`benchcenter/legacy.py`): GuideLLM decode is 1000 / inter-token latency and
+  TTFT comes from the synchronous (concurrency 1) level, prefill is estimated as
+  prompt tokens / TTFT, and output tok/s under concurrent requests counts only as
+  aggregate throughput (`aggregate_tps_best`). basalt-bench prefill is the longest
+  `pp` test. Intel brains/tools reports keep their quality scores on their own card
+  and are not offered for comparison.
+- **Older runners** run from the Overview tab (`POST /api/benchcenter/legacy/run
+  {target, suite}`, `benchcenter/legacy_suites.py`): GuideLLM quick/full,
+  Brains, Tools and LiveBench for services, basalt-bench quick/full for Basalt
+  models. The Center calls the manager's own endpoints (`/api/benchmarks/run`,
+  `/api/basalt/bench`), so the same installer job runs and writes the same
+  archive file, and `/api/benchmarks/scores` keeps working unchanged. The run
+  gets a native record whose `legacy.file` points at that archive (History lists
+  it once, as that record), its progress follows the job log, **Cancel** stops
+  the job, and the archive's numbers fill the record when the job ends.
+  Services must be running; basalt-bench needs the Basalt server stopped.
+- **Summary** (`GET /api/benchcenter/summary`) gives, per service, the newest
+  finished run that measured something, across Center runs and the legacy archives
+  (`latest`), and the newest one from each source (`by_source`: `benchcenter`,
+  `guidellm`, `basalt-bench`), newest service first. Legacy basalt-bench rows are
+  grouped by model. Intel reports have no performance numbers and are left out.
+  `running` lists the runs going on now with their target, stage, percent and ETA.
+  It is meant for the dashboard's Benchmarks card.
 - **Export** downloads a run or a single configuration as JSON with secrets removed
   (whole-key matching, so `max_tokens` survives).
 - Runs are stored in `~/logs/benchcenter/<run id>.json`, together with `.progress.json`,
@@ -158,7 +182,7 @@ Override the storage locations with `BENCHCENTER_DIR` and `BENCHCENTER_LEGACY_HO
 ## Tests
 
 ```
-.venv/Scripts/python.exe -m pytest -q tests/test_benchcenter_core.py tests/test_benchcenter_integration.py
+.venv/Scripts/python.exe -m pytest -q tests/test_benchcenter_core.py tests/test_benchcenter_integration.py tests/test_benchcenter_legacy.py tests/test_benchcenter_summary.py tests/test_benchcenter_legacy_suites.py
 ```
 
 The tests run against `tests/bench_mock.py`, a mock OpenAI-compatible engine with
