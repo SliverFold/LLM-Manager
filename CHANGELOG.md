@@ -2,6 +2,15 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.487] - 2026-12-14
+
+- **Benchmark Results card: bottom comparison table follows the source
+  picker.** Selecting Benchmark Center / LiveBench in the Source dropdown now
+  swaps the table below to just that suite's rows instead of stacking every
+  suite at once (Center added ~10 rows on top of Brains/LiveBench/Tools —
+  too much at once). Classic suites keep their own sections and drop the
+  Center block.
+
 # [0.5.486] - 2026-12-14
 
 - **Benchmark Center + LiveBench categories in the Benchmark Results card.**

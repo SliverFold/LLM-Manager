@@ -894,7 +894,13 @@ export function BenchmarkScoresCard({ activeServiceKey, pollSeconds }: { activeS
               })}
             </div>
           ) : null}
-          {groups.map((g) => (
+          {/* The bottom table swaps to the source picked above — showing every
+              suite at once buries the one you actually selected. Classic keeps
+              its own groups (Brains/LiveBench/Tools/perf) and just drops the
+              Center block. */}
+          {groups.filter((g) => source === 'center' ? g.key === 'center'
+                                  : source === 'livebench' ? g.key === 'livebench'
+                                  : g.key !== 'center').map((g) => (
             <div key={g.key} className="mt-1">
               <div className={`${CMP_GRID} px-1 text-[10px]`}>
                 <span className="text-muted-foreground">{g.label}</span>
