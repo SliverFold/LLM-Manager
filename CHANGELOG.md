@@ -2,6 +2,9 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.511] - 2026-12-15
+- **Compaction row finally on the LM Studio card** — the service-card "context" section is written twice: once in the LM Studio branch of the card, once in the shared branch for every other loader. The 0.5.506 Compaction row went into the shared copy only, and within the LM Studio copy it would additionally have sat under the GPU-strategy block, which hides entirely when LM Studio itself owns card placement. The row now renders in both branches directly under the context slider, independent of any GPU-strategy guard; the mapped profile (`lmstudio_<model>` → Hermes profile by model slug) and the API were verified live — the backend already answered for that service in 0.09 s.
+
 # [0.5.510] - 2026-12-15
 - **Compaction card populates instantly** — the card used to sit empty for 10-15 s because reading it fired seven `hermes config get` subprocesses, and each one pays the full CLI startup (~2-3 s). Reads now parse the profile's `config.yaml` directly in-process (`_hermes_yaml`/`_yaml_walk`); writes still go through the CLI for validated edits. `GET /api/frontends/compaction`: 10.4 s → 0.09 s, values verified identical to CLI ground truth.
 

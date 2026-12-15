@@ -708,6 +708,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.511 (2026-12-15): **Compaction row on the LM Studio card** — the service-card context section exists twice (once per loader branch); the compaction row was added to the shared branch only, so LM Studio-based services never showed it. Both branches now render it under the context slider, independent of the GPU-strategy block (which hides when LM Studio owns the strategy). Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.510 (2026-12-15): **Instant compaction card** — reading it used to fire seven Hermes-CLI subprocesses (~10-15 s of pure boot time); reads now parse profile YAML in-process (0.09 s), writes still go via the CLI. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.509 (2026-12-15): **Compaction % dropdown fix** — the native `<select>` rendered as an un-themed white box with a black inner combo and tiny text in the AppImage's Qt window; it's now a themed custom listbox like the app's other pickers. No native selects remain. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.508 (2026-12-15): **Training hardware badges** — the Training Center now judges each engine against your actual GPUs from a sourced support matrix (Unsloth and LLaMA-Factory both officially support RDNA 4 / your R9700; RDNA 2 = limited/untested): per-engine chips, your gfx target in the engine picker, and Radeon caveat lines. Unsloth runs also drop `paged_adamw_8bit` on AMD (paged optimizers silently corrupt RDNA4 training). Details in [CHANGELOG.md](CHANGELOG.md).

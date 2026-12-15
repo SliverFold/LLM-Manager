@@ -1653,6 +1653,11 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   {t('sd.ctxExceeds', { k: (contextLength / 1000).toFixed(1), max: (estimatedMaxCtx / 1000).toFixed(1) })}
                 </p>
               )}
+              {/* Compaction lives next to the context slider on every card —
+                  it governs how the chat frontend trims THIS service's window,
+                  so it must render even when LM Studio owns the GPU strategy
+                  (the block above is hidden then). */}
+              <CompactionControls serviceKey={serviceKey} />
               {hwFitBlock}
             </div>
           ) : (
