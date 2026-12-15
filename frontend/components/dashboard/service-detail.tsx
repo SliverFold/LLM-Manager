@@ -12,6 +12,7 @@ import { useLang } from '@/lib/i18n';
 import { ServiceNamePicker } from '@/components/dashboard/service-picker';
 import { VENDOR_CHIP } from '@/components/dashboard/installer-section';
 import { HoverNote } from '@/components/dashboard/hover-note';
+import { CompactionControls } from '@/components/dashboard/compaction-controls';
 import { CustomSelect } from '@/components/ui/custom-select';
 
 // What a Strata container is doing before its API answers, in one line, from
@@ -1995,6 +1996,7 @@ export function ServiceDetail({ serviceKey, service, availableGpus = [], onViewL
                   </Button>
                 </div>
               </div>
+              <CompactionControls serviceKey={serviceKey} />
               {/* Static budgets mean the sliders can be set past what is free
                   right now — this is where that honesty surfaces: an amber
                   advisory when a START at these settings wouldn't fit the

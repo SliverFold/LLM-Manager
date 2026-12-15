@@ -1216,6 +1216,70 @@ def set_service_max_model_len(service_key):
 
     return jsonify({'success': True, 'message': 'Max model length set', 'max_model_len': mml})
 
+# --- Per-frontend compaction controls (see frontends.py) --------------------
+# One control for every chat frontend: Hermes/VCC share config.yaml (edited
+# via `hermes config set/unset`, per profile); the other frontends keep their
+# own files. GET reports each frontend's current knobs; POST applies a choice
+# to one profile (the service card's Hermes profile) or all of them.
+
+def _compaction_profile(data):
+    if data.get('service') and data['service'] in SERVICES:
+        try:
+            return _hermes_profile_for_service(data['service'], SERVICES[data['service']])
+        except Exception:
+            pass
+    return data.get('profile') or 'default'
+
+@app.route('/api/frontends/compaction')
+def get_frontends_compaction():
+    import frontends as F
+    svc = request.args.get('service')
+    if svc and svc in SERVICES:
+        profile = _compaction_profile({'service': svc})
+    else:
+        profile = request.args.get('profile') or 'default'
+    state = {'profile': profile,
+             'hermes': F.hermes_get(profile),
+             'vcc': F.vcc_get(profile),
+             'profiles': [p for p in F.hermes_profiles() if not p.startswith('.')]}
+    for slug in ('aider', 'codex', 'opencode', 'openhands', 'openclaw'):
+        getter = getattr(F, f'{slug}_get', None)
+        if getter:
+            state[slug] = getter()
+        else:
+            state[slug] = {'present': F.frontend_present(slug), 'supported': False}
+    return jsonify(state)
+
+@app.route('/api/frontends/compaction', methods=['POST'])
+def set_frontends_compaction():
+    import frontends as F
+    data = request.get_json(silent=True) or {}
+    targets = [x for x in (data.get('targets') or ['hermes']) if isinstance(x, str)]
+    if data.get('apply_all'):
+        profiles = [p for p in F.hermes_profiles() if not p.startswith('.')]
+    else:
+        profiles = [_compaction_profile(data)]
+    out = {}
+    ok_all = True
+    for tgt in targets:
+        if tgt == 'hermes':
+            results = [F.hermes_set(p, threshold=data.get('threshold'),
+                                    enabled=data.get('enabled'),
+                                    null_token_counters=bool(data.get('null_token_counters', True)))
+                       for p in profiles]
+        elif tgt == 'vcc':
+            results = [F.vcc_set(p, active=data.get('active'),
+                                 idle_compaction=data.get('idle_compaction'),
+                                 cold_cache_prune=data.get('cold_cache_prune'))
+                       for p in profiles]
+        else:
+            setter = getattr(F, f'{tgt}_set', None)
+            results = [setter(data) if setter else {'success': False, 'errors': ['not supported yet']}]
+        out[tgt] = results
+        ok_all = ok_all and all(r.get('success') for r in results)
+    return jsonify({'success': ok_all, 'results': out})
+
+
 def _strata_gpu_order(gpus):
     """Order a Strata card list biggest-card-first.
 

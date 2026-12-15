@@ -1,0 +1,164 @@
+'use client';
+
+// One compaction control for every chat frontend the manager installs.
+// Hermes + VCC live in the profile's config.yaml (edited through
+// `hermes config set/unset`); Aider/Codex/OpenCode/OpenHands/OpenClaw each
+// keep their own file, detected here and wired as the backend gains setters.
+// Renders on the service card (under the context slider) and, compact, on
+// installer cards.
+
+import { useCallback, useEffect, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { HoverNote } from '@/components/dashboard/hover-note';
+import { getApiUrl, readJson } from '@/lib/api-config';
+import { useLang } from '@/lib/i18n';
+import { toast } from 'sonner';
+import { Info, Loader2 } from 'lucide-react';
+
+interface HermesState { threshold: number; enabled: boolean; threshold_tokens: number | null; default_threshold: number; }
+interface VccState { engine: string; active: boolean; idle_compaction: boolean; cold_cache_prune: boolean; budget_ratio: number; }
+interface OtherState { present?: boolean; supported?: boolean; error?: string; }
+interface CompactionState {
+  profile: string;
+  profiles: string[];
+  hermes: HermesState;
+  vcc: VccState;
+  aider?: OtherState; codex?: OtherState; opencode?: OtherState; openhands?: OtherState; openclaw?: OtherState;
+}
+
+const EXTERNAL = ['aider', 'codex', 'opencode', 'openhands', 'openclaw'] as const;
+
+export function CompactionControls({ serviceKey, compact }: { serviceKey?: string; compact?: boolean }) {
+  const { t } = useLang();
+  const [state, setState] = useState<CompactionState | null>(null);
+  const [targets, setTargets] = useState<string[]>(['hermes', 'vcc']);
+  const [threshold, setThreshold] = useState<number>(0.9);
+  const [off, setOff] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [loadErr, setLoadErr] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const qs = serviceKey ? `?service=${encodeURIComponent(serviceKey)}` : '';
+      const res = await fetch(getApiUrl(`/api/frontends/compaction${qs}`));
+      const data = await readJson(res);
+      if (res.ok && data) {
+        const st = data as unknown as CompactionState;
+        setState(st);
+        setThreshold(st.hermes?.threshold ?? 0.9);
+        setOff(!st.hermes?.enabled);
+        setLoadErr(false);
+      } else setLoadErr(true);
+    } catch {
+      setLoadErr(true);
+    }
+  }, [serviceKey]);
+
+  useEffect(() => { load(); }, [load]);
+
+  if (loadErr) return null;
+
+  const toggleTarget = (slug: string) =>
+    setTargets((cur) => (cur.includes(slug) ? cur.filter((x) => x !== slug) : [...cur, slug]));
+
+  const apply = async (applyAll: boolean) => {
+    if (!targets.length) return;
+    setBusy(true);
+    try {
+      const res = await fetch(getApiUrl('/api/frontends/compaction'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          targets,
+          service: serviceKey,
+          apply_all: applyAll,
+          threshold: off ? null : threshold,
+          enabled: !off,
+          null_token_counters: true,
+        }),
+      });
+      const data = await readJson(res);
+      if (res.ok && data?.success) {
+        toast.success(applyAll ? t('cmp.appliedAll') : t('cmp.applied'));
+      } else {
+        toast.error(t('cmp.failed'));
+      }
+      load();
+    } catch {
+      toast.error(t('cmp.failed'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const chip = (slug: string, label: string, dim: boolean, supported: boolean) => (
+    <button
+      key={slug}
+      type="button"
+      onClick={() => supported && toggleTarget(slug)}
+      disabled={!supported || busy}
+      title={dim ? t('cmp.notInstalled') : supported ? undefined : t('cmp.soon')}
+      className={`px-2 py-1 rounded-md border text-xs transition-colors ${
+        targets.includes(slug)
+          ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-500'
+          : 'border-border text-muted-foreground'
+      } ${dim || !supported ? 'opacity-45' : ''}`}
+    >
+      {label}
+    </button>
+  );
+
+  return (
+    <div className="mt-3 rounded-lg border border-border/60 bg-muted/30 p-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-medium text-muted-foreground">{t('cmp.title')}</span>
+        <HoverNote
+          label={<span className="text-muted-foreground"><Info className="h-3.5 w-3.5" /></span>}
+          text={t('cmp.explain')}
+        />
+        {state && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {chip('hermes', 'Hermes', false, true)}
+            {chip('vcc', `VCC${state.vcc.active ? '' : ' ✕'}`, !state.vcc.active, true)}
+            {EXTERNAL.map((slug) => {
+              const st = state[slug];
+              return chip(slug, slug[0].toUpperCase() + slug.slice(1), !st?.present, !!st?.supported);
+            })}
+          </div>
+        )}
+        <div className="ml-auto flex items-center gap-1.5">
+          <select
+            value={off ? 'off' : String(threshold)}
+            onChange={(e) => {
+              if (e.target.value === 'off') setOff(true);
+              else { setOff(false); setThreshold(parseFloat(e.target.value)); }
+            }}
+            disabled={busy}
+            className="h-7 rounded-md border border-border bg-background px-1.5 text-xs"
+          >
+            <option value="off">{t('cmp.off')}</option>
+            <option value="0.5">50%</option>
+            <option value="0.7">70%</option>
+            <option value="0.9">90%</option>
+            <option value="0.95">95%</option>
+          </select>
+          <Button size="sm" variant="outline" disabled={busy || !targets.length} onClick={() => apply(false)}>
+            {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : t('cmp.apply')}
+          </Button>
+          {!compact && (
+            <Button size="sm" variant="outline" disabled={busy || !targets.length} onClick={() => apply(true)}>
+              {t('cmp.applyAll')}
+            </Button>
+          )}
+        </div>
+      </div>
+      {state && !compact && (
+        <p className="mt-1.5 text-[10px] text-muted-foreground/80">
+          {t('cmp.now')}: {state.profile} → {Math.round(state.hermes.threshold * 100)}%
+          {state.hermes.threshold_tokens != null && ` · token cap ${state.hermes.threshold_tokens.toLocaleString()}`}
+          {state.vcc.active ? ` · VCC ${t('cmp.on')}` : ''}
+        </p>
+      )}
+    </div>
+  );
+}
