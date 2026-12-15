@@ -141,7 +141,7 @@ Status and plan:
 ## What you can do
 <details>
 
-<summary>Click to expand — run and watch models, chat, cloud providers, downloads, benchmarks, Model Map, installers, themes</summary>
+<summary>Click to expand — run and watch models, chat, cloud providers, downloads, benchmarks, fine-tuning, Model Map, installers, themes</summary>
 
 ### Start, stop, and watch your models
 
@@ -242,17 +242,28 @@ and download models before adding a service.
 
 ### Benchmark your model
 
-Every service card has a **Benchmark** button that runs a
-[GuideLLM](https://github.com/lecl0429/GuideLLM) load test against the live
-service and explains the results in plain language: throughput (tokens/sec),
-time to first token, how fast it answers per user at each concurrency level,
-and the point where the GPU saturates. Pick a suite — **Quick** (~6 requests,
-about a minute) or **Full** (a concurrency sweep, ~10 minutes) — watch the
-live log in the dialog (it's safe to close and reopen; the run keeps going in
-the background), and past runs stay listed under **Recent runs** with their
-numbers. Install the engine itself from the **Speed** installer card; the
-button on the service card appears once it's installed and the service is
-running.
+The **Benchmark Center** card runs [GuideLLM](https://github.com/lecl0429/GuideLLM)
+load tests against a live service and explains the results in plain language:
+throughput (tokens/sec), time to first token, how fast it answers per user at
+each concurrency level, and the point where the GPU saturates. Pick a suite —
+**Quick** (~6 requests, about a minute) or **Full** (a concurrency sweep,
+~10 minutes) — watch the live log in the dialog (it's safe to close and
+reopen; the run keeps going in the background), and past runs stay listed
+under **Recent runs** with their numbers. The Center also hosts the classic
+suites (Brains, Tools, LiveBench, basalt-bench) with their scores shown as
+comparison bars. Install the engine itself from the **Speed** installer card.
+
+### Fine-tune your own models (Experimental)
+
+The **Training Center** card trains LoRA/QLoRA adapters on top of your
+open-weight models. An **Engine** picker switches between two toolchains —
+**Unsloth Studio** (fast, memory-frugal; runs headless or opens its Studio
+web UI) and **LLaMA-Factory** (broad model/template coverage; runs headless
+or opens the LLaMA Board web UI) — each with its own one-click installer
+card. The card keeps a dataset library (with an Hugging Face downloader),
+method presets, a live VRAM-fit estimate before you start, run logs with
+loss/step progress, and an adapter library — finished adapters are saved and
+can be loaded back onto a running model.
 
 ### See where everything lives — the Model Map
 
@@ -438,9 +449,12 @@ touched.
 | **Ollama** | Popular local LLM runner | CPU · GPU |
 | **LM Studio** | GUI LLM runner with a built-in server | CPU · GPU |
 | **llama.cpp** | Lightweight CPU/GPU LLM inference | CPU · GPU |
+| **Unsloth** | Serve GGUF models (Unsloth Studio's llama.cpp server) with an OpenAI /v1 API and auto-captured API key | AMD (ROCm) |
 
 Anything with a start/stop script and a port works — the backends above get
-extra integration (model scanning, chat, etc.).
+extra integration (model scanning, chat, etc.). For fine-tuning, the
+Training Center (Experimental) offers two selectable engines with their own
+installers: **Unsloth Studio** and **LLaMA-Factory** (LLaMA Board).
 
 Beyond those service backends (and ComfyUI, above), the Installers section
 installs **media and extra engines** — image, video, audio and additional
