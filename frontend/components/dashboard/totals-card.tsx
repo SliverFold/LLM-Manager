@@ -678,7 +678,11 @@ export function TotalsCard({ pollSeconds }: { pollSeconds?: number }) {
             </button>
           </div>
           {archivesOpen && (
-            <div className="mt-1.5 space-y-1 max-h-48 overflow-y-auto pr-1">
+            // 5+ archives: cap the list and show a persistent right-side scrollbar
+            // (custom-scrollbar forces a visible thumb; overflow-y-auto alone stays
+            // invisible in Qt/Chromium until the user is mid-scroll). Below 5 the
+            // list sits at natural height with no bar.
+            <div className={`mt-1.5 space-y-1 pr-1 ${(data.archives?.length ?? 0) >= 5 ? "max-h-48 overflow-y-auto custom-scrollbar" : ""}`}>
               {data.archives!.map((a, i) => {
                 // Cost from the CURRENT $/kWh rate (same convention as the
                 // live card), avg cost/hour over the period's own span with

@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.512] - 2026-12-15
+- **Archives scrollbar on the totals card** — the archive list opens unclamped for under 5 entries (verified live with 4: natural height, no scroll affordance); at 5+ it caps at 192 px with a persistent right scrollbar — `overflow-y-auto` alone stays invisible in QtWebEngine until mid-scroll, so the custom-scrollbar thumb is forced visible.
+- **Compaction explainer: thresholds apply at process start** — the note now states that a Hermes compression change lands when a Hermes process (re)starts; chats in an app opened before the change keep compacting at the old trigger. Diagnosed the "still compacting at 74%" case: this profile runs the VCC context engine, which reads `compression.threshold` only when the engine is built (default 75%); the 95% in the profile config post-dates the running app's start.
+
 # [0.5.511] - 2026-12-15
 - **Compaction row finally on the LM Studio card** — the service-card "context" section is written twice: once in the LM Studio branch of the card, once in the shared branch for every other loader. The 0.5.506 Compaction row went into the shared copy only, and within the LM Studio copy it would additionally have sat under the GPU-strategy block, which hides entirely when LM Studio itself owns card placement. The row now renders in both branches directly under the context slider, independent of any GPU-strategy guard; the mapped profile (`lmstudio_<model>` → Hermes profile by model slug) and the API were verified live — the backend already answered for that service in 0.09 s.
 
