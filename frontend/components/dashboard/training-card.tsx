@@ -485,8 +485,11 @@ export function TrainingCard() {
 
       {/* ── Start a run ── */}
       {backend?.installed && (
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <div className="flex flex-col gap-1">
+        /* 0.5.514 layout: one selection per row, full card width — the 2-col
+           grid squeezed the dataset column into a cramped half. Order: base
+           model + model id, dataset, method, GPU, then start. */
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-col gap-1.5">
             <label className="text-[11px] font-medium text-muted-foreground">{t('tr.baseModel')}</label>
             <CustomSelect
               items={[
@@ -735,7 +738,7 @@ export function TrainingCard() {
               </label>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" className="h-8 gap-1.5 text-xs" onClick={startRun}
               disabled={!!activeRun || busyRun === 'start' || !(hubId || model) || !dataset || !preset}>
               <Play className="h-3.5 w-3.5" /> {t('tr.startRun')}
