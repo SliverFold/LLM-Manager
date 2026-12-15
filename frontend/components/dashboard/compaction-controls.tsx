@@ -7,13 +7,13 @@
 // Renders on the service card (under the context slider) and, compact, on
 // installer cards.
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { HoverNote } from '@/components/dashboard/hover-note';
 import { getApiUrl, readJson } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
 import { toast } from 'sonner';
-import { Info, Loader2 } from 'lucide-react';
+import { Check, ChevronDown, Info, Loader2 } from 'lucide-react';
 
 interface HermesState { threshold: number; enabled: boolean; threshold_tokens: number | null; default_threshold: number; }
 interface VccState { engine: string; active: boolean; idle_compaction: boolean; cold_cache_prune: boolean; budget_ratio: number; }
@@ -36,6 +36,17 @@ export function CompactionControls({ serviceKey, compact, defaultTargets }: { se
   const [off, setOff] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loadErr, setLoadErr] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [menuOpen]);
 
   const load = useCallback(async () => {
     try {
@@ -127,21 +138,35 @@ export function CompactionControls({ serviceKey, compact, defaultTargets }: { se
           </div>
         )}
         <div className="ml-auto flex items-center gap-1.5">
-          <select
-            value={off ? 'off' : String(threshold)}
-            onChange={(e) => {
-              if (e.target.value === 'off') setOff(true);
-              else { setOff(false); setThreshold(parseFloat(e.target.value)); }
-            }}
-            disabled={busy}
-            className="h-7 rounded-md border border-border bg-background px-1.5 text-xs"
-          >
-            <option value="off">{t('cmp.off')}</option>
-            <option value="0.5">50%</option>
-            <option value="0.7">70%</option>
-            <option value="0.9">90%</option>
-            <option value="0.95">95%</option>
-          </select>
+          {/* Custom listbox — a native <select> popup ignores theming under
+              QtWebEngine (white box with a black inner control). */}
+          <div className="relative" ref={menuRef}>
+            <button type="button" disabled={busy} onClick={() => setMenuOpen((o) => !o)}
+              className="flex h-7 items-center gap-1.5 rounded-md border border-border bg-muted/50 px-2 text-xs font-medium text-foreground hover:bg-muted">
+              {off ? t('cmp.off') : `${Math.round(threshold * 100)}%`}
+              <ChevronDown className="h-3 w-3 text-muted-foreground" />
+            </button>
+            {menuOpen && (
+              <div className="absolute right-0 top-full z-50 mt-1 min-w-[120px] rounded-md border border-border bg-popover p-1 shadow-lg">
+                {([['off', t('cmp.off')], ['0.5', '50%'], ['0.7', '70%'], ['0.9', '90%'], ['0.95', '95%']] as const).map(([v, label]) => {
+                  const cur = off ? 'off' : String(threshold);
+                  return (
+                    <button key={v} type="button"
+                      onClick={() => {
+                        if (v === 'off') setOff(true);
+                        else { setOff(false); setThreshold(parseFloat(v)); }
+                        setMenuOpen(false);
+                      }}
+                      className={`flex w-full items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-left text-xs hover:bg-accent hover:text-accent-foreground ${
+                        cur === v ? 'font-medium text-foreground' : 'text-muted-foreground'}`}>
+                      {label}
+                      {cur === v && <Check className="h-3.5 w-3.5 text-emerald-500" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
           <Button size="sm" variant="outline" disabled={busy || !targets.length} onClick={() => apply(false)}>
             {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : t('cmp.apply')}
           </Button>

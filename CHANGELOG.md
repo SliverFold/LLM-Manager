@@ -2,6 +2,9 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.509] - 2026-12-15
+- **Compaction % dropdown, no more black-in-white box** — the control used a native `<select>`, which QtWebEngine renders un-themed: a white box with a black inner combo and tiny cramped text in the AppImage window. It's now a custom listbox like the app's other pickers: the current value + chevron as the trigger, a themed popover menu with 28 px rows, a check on the current choice, legible 12 px text. That was the app's last native select — none remain.
+
 # [0.5.508] - 2026-12-15
 - **Hardware badges for the Training engines** — new `traincenter/hardware.py` scores Unsloth and LLaMA-Factory against THIS machine from a sourced support matrix: Unsloth has official AMD support (RDNA 4 Full incl. gfx1201), and AMD publishes an official LLaMA-Factory playbook for RDNA 4 — so both engines badge green on the R9700/9070 with their caveats listed; RDNA 2 badges limited/untested. `GET /api/traincenter/hardware` + a `hardware` block in `/status` carry GPU names, gfx targets, verdicts and caveats; the card shows a chip per engine, the engine picker lists your gfx target, and Radeon caveat lines render under the Backend row.
 - **Radeon-safe optimizer** — the Unsloth run script no longer hardcodes `paged_adamw_8bit`: on AMD it uses `adamw_8bit`, since paged optimizers silently corrupt training on RDNA4 (loss→0, grad_norm→NaN per RadeonForge) — the same rule LLaMA-Factory's generated config already followed. The QLoRA preset note now says so instead of promising a paged optimizer.
