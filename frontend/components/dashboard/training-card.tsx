@@ -13,6 +13,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { CustomSelect } from '@/components/ui/custom-select';
 import { CollapsibleCard } from './collapsible-card';
 import { ModelPicker } from './installer-section';
+import { HoverNote } from './hover-note';
 import { toast } from 'sonner';
 
 // Training Center card — LoRA/QLoRA fine-tuning on the Unsloth engine.
@@ -36,6 +37,11 @@ interface Status {
 interface Model { name: string; path: string; size_gb: number; source: string; trainable: boolean; reason?: string | null }
 interface Preset { id: string; label: string; note: string; quant: string; rank: number; seq: number; batch: number; epochs: number }
 interface Dataset { id: string; kind: string; records: number; source: string; created: string }
+interface CatItem {
+  id: string; cat: string; blurb: string; subset?: string; split?: string;
+  license?: string; rows?: string; downloads?: number; likes?: number; updated?: string;
+  downloaded?: boolean; local_id?: string;
+}
 interface Run {
   id: string; status: string; model_name: string; preset: string; started: string;
   seq: number; batch: number; epochs: number; gpu: number | null;
@@ -80,6 +86,11 @@ export function TrainingCard() {
   const [addName, setAddName] = useState('');
   const [addText, setAddText] = useState('');
   const [adding, setAdding] = useState(false);
+  // Curated dataset catalog (labeled HF sets — download/delete from the card)
+  const [cat, setCat] = useState<CatItem[]>([]);
+  const [catOpen, setCatOpen] = useState(false);
+  const [catQ, setCatQ] = useState('');
+  const [catBusy, setCatBusy] = useState(false);
   useEffect(() => { lsSet('lm_train_model', model); }, [model]);
   useEffect(() => { lsSet('lm_train_dataset', dataset); }, [dataset]);
   useEffect(() => { lsSet('lm_train_preset', preset); }, [preset]);
@@ -285,6 +296,29 @@ export function TrainingCard() {
     await fetch(getApiUrl(`/api/traincenter/datasets/${id}`), { method: 'DELETE' });
     if (dataset === id) setDataset('');
     refreshDatasets();
+    if (catOpen) fetchCatalog();  // clear the "on disk" flag in the catalog list
+  };
+  // Curated catalog: the backend list is static; sizes/licenses refresh from HF
+  // (24h server cache), on-disk state is recomputed fresh on every call.
+  const fetchCatalog = useCallback(async (refresh = false) => {
+    setCatBusy(true);
+    try {
+      const d = await (await fetch(getApiUrl(
+        `/api/traincenter/datasets/catalog${refresh ? '?refresh=1' : ''}`))).json();
+      setCat(d.datasets || []);
+    } catch { /* keep the last list */ }
+    setCatBusy(false);
+  }, []);
+  const downloadCat = async (e: CatItem) => {
+    try {
+      const r = await (await fetch(getApiUrl('/api/traincenter/datasets/download'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hf_id: e.id, split: e.split || 'train',
+          subset: e.subset || '', max_records: 10000 }),
+      })).json();
+      if (r.error) toast.error(r.error);
+      else toast.success(t('tr.dlStarted'));
+    } catch { toast.error(t('tr.startFailed')); }
   };
 
   const startRun = async () => {
@@ -316,6 +350,14 @@ export function TrainingCard() {
   const freeGb = (g: Gpu) => Math.round(((g.memory_total || 0) - (g.memory_used || 0)) / 1024);
   const selectedPreset = presets.find((p) => p.id === preset);
   const dlJobs = (status?.jobs || []).filter((j) => j.kind === 'dataset_download');
+  // When a download job finishes, refresh both the dataset library and the
+  // catalog's on-disk flags (status polling keeps jobs visible for a while).
+  const dlRunning = dlJobs.some((j) => j.status === 'running');
+  const dlWasRunning = useRef(false);
+  useEffect(() => {
+    if (dlWasRunning.current && !dlRunning) { refreshDatasets(); if (catOpen) fetchCatalog(); }
+    dlWasRunning.current = dlRunning;
+  }, [dlRunning, catOpen, refreshDatasets, fetchCatalog]);
 
   const statusChip = (s: Run) => {
     const cls = s.status === 'running' ? 'border-emerald-400/70 bg-emerald-500/25 text-emerald-300'
@@ -389,18 +431,31 @@ export function TrainingCard() {
           value={engine}
           onChange={(v) => setEngine(v === 'llamafactory' ? 'llamafactory' : 'unsloth')}
         />
+        {/* What a run does — the card intro used to print this under the
+            engine row; it rides on a hover now (0.5.514 wordiness pass). */}
+        <HoverNote label={<Info className="h-3.5 w-3.5" />} className="text-muted-foreground"
+          text={t('tr.blurb')} />
       </div>
 
       {/* ── Backend ── */}
       <div className="flex flex-wrap items-center gap-2">
         <FlaskConical className="h-4 w-4 shrink-0 text-muted-foreground" />
         <span className="text-sm text-foreground">{t('tr.backendTitle')}</span>
-        <span className="text-xs text-muted-foreground">{engine === 'llamafactory' ? t('tr.backendBlurbLf') : t('tr.backendBlurb')}</span>
+        <HoverNote label={<Info className="h-3.5 w-3.5" />} className="text-muted-foreground"
+          text={engine === 'llamafactory' ? t('tr.backendBlurbLf') : t('tr.backendBlurb')} />
         {hw && (
-          <span className={`inline-flex items-center shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${hwClass(hw.badge)}`}
-            title={[hw.note, ...hw.caveats].join(' — ')}>
-            {hwLabel(hw.status)}
-          </span>
+          <HoverNote
+            className=""
+            label={<span className={`inline-flex items-center shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${hwClass(hw.badge)}`}>
+              {hwLabel(hw.status)}
+            </span>}
+            text={<div className="flex flex-col gap-1">
+              <span>{hw.note}</span>
+              {hw.caveats.map((c, i) => (
+                <div key={i} className="flex gap-1.5">
+                  <span className="shrink-0">•</span><span>{c}</span></div>
+              ))}
+            </div>} />
         )}
         {!backend?.installed && !installJob && (
           <Button size="sm" className="h-7 gap-1 text-xs" onClick={() => startBackend(false)} disabled={installBusy}>
@@ -419,16 +474,6 @@ export function TrainingCard() {
           </>
         )}
       </div>
-      {hw && (hw.caveats.length > 0 || hw.status !== 'works') && (
-        <div className="text-[11px] leading-snug text-muted-foreground">
-          {hw.status !== 'works' && <div>{hw.note}</div>}
-          {hw.caveats.map((c, i) => (
-            <div key={i} className="flex gap-1.5">
-              <span className="shrink-0">•</span><span>{c}</span>
-            </div>
-          ))}
-        </div>
-      )}
       {installJob && (
         <div className="space-y-1">
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -437,9 +482,6 @@ export function TrainingCard() {
           <pre ref={logRef} className="max-h-40 overflow-y-auto rounded-md border border-border/50 bg-black/40 p-2 text-[10px] leading-tight text-muted-foreground custom-scrollbar">{installLog}</pre>
         </div>
       )}
-
-      {/* ── What a run does, once ── */}
-      <p className="text-xs text-muted-foreground">{t('tr.blurb')}</p>
 
       {/* ── Start a run ── */}
       {backend?.installed && (
@@ -498,6 +540,10 @@ export function TrainingCard() {
                       <div className="truncate text-[11px] text-foreground" title={r.tags.join(', ')}>{r.id}</div>
                       <div className="text-[10px] text-muted-foreground">{r.downloads.toLocaleString()} dl · {r.likes.toLocaleString()} ♥{r.updated ? ` · ${r.updated}` : ''}</div>
                     </div>
+                    <button className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                      title={t('tr.catLink')} onClick={() => openWebUI(`https://huggingface.co/datasets/${r.id}`, r.id)}>
+                      <ExternalLink className="h-3 w-3" />
+                    </button>
                     <Button variant="outline" size="sm" className="h-6 shrink-0 gap-1 px-2 text-[10px]"
                       onClick={() => downloadHf(r.id)} disabled={!backend?.installed}>
                       <Download className="h-3 w-3" /> {t('tr.download')}
@@ -506,13 +552,80 @@ export function TrainingCard() {
                 ))}
               </div>
             )}
-            <div className="flex items-center gap-1.5">
-              <Button variant="outline" size="sm" className="h-7 gap-1 text-[11px]" onClick={() => setShowAdd((v) => !v)}
-                title={t('tr.addOwnTitle')}>
-                <Plus className="h-3 w-3" /> {t('tr.addOwn')}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button variant="outline" size="sm" className="h-7 gap-1 text-[11px]"
+                onClick={() => { setCatOpen((v) => !v); if (!cat.length) fetchCatalog(); }}
+                title={t('tr.catalogTitle')}>
+                <BookOpen className="h-3 w-3" /> {t('tr.catalog')}
               </Button>
-              <span className="text-[10px] text-muted-foreground">{t('tr.addOwnHint')}</span>
+              <HoverNote className=""
+                label={<Button variant="outline" size="sm" className="h-7 gap-1 text-[11px]"
+                  onClick={() => setShowAdd((v) => !v)} title={t('tr.addOwnTitle')}>
+                  <Plus className="h-3 w-3" /> {t('tr.addOwn')}
+                </Button>}
+                text={t('tr.addOwnHint')} />
             </div>
+            {catOpen && (
+              <div className="flex flex-col gap-1.5 rounded-md border border-border/50 bg-muted/20 p-2">
+                <div className="flex items-center gap-1.5">
+                  <input value={catQ} onChange={(e) => setCatQ(e.target.value)} placeholder={t('tr.catSearch')}
+                    className="h-7 min-w-0 flex-1 rounded-md border border-border/60 bg-muted/40 px-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary" />
+                  <Button variant="outline" size="sm" className="h-7 shrink-0 px-2" onClick={() => fetchCatalog(true)}
+                    disabled={catBusy} title={t('tr.catRefresh')}>
+                    <RefreshCw className={`h-3 w-3 ${catBusy ? 'animate-spin' : ''}`} />
+                  </Button>
+                </div>
+                <p className="text-[10px] leading-snug text-muted-foreground">{t('tr.catNote')}</p>
+                <div className="max-h-72 overflow-y-auto custom-scrollbar">
+                  {(['Chat', 'Code', 'Math', 'Tool-calling', 'Reasoning', 'Multilingual', 'Domain (medical)'] as const).map((cg) => {
+                    const q = catQ.trim().toLowerCase();
+                    const items = cat.filter((e) => e.cat === cg &&
+                      (!q || `${e.id} ${e.cat} ${e.blurb}`.toLowerCase().includes(q)));
+                    if (!items.length) return null;
+                    return (
+                      <div key={cg} className="mb-1">
+                        <div className="px-1 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70">{cg}</div>
+                        {items.map((e) => (
+                          <div key={e.id} className="flex items-center gap-2 border-b border-border/30 px-1 py-1 last:border-b-0">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate text-[11px] text-foreground" title={e.id}>{e.id.split('/').pop()}</span>
+                                {e.downloaded && (
+                                  <span className="shrink-0 rounded bg-emerald-500/15 px-1 text-[9px] text-emerald-400">{t('tr.catOnDisk')}</span>
+                                )}
+                              </div>
+                              <div className="text-[10px] text-muted-foreground">
+                                {[e.rows, e.license, e.likes ? `${e.likes.toLocaleString()} ♥` : '', e.updated]
+                                  .filter(Boolean).join(' · ')}
+                              </div>
+                              <div className="text-[10px] leading-snug text-muted-foreground/80">{e.blurb}</div>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                                title={t('tr.catLink')}
+                                onClick={() => openWebUI(`https://huggingface.co/datasets/${e.id}`, e.id)}>
+                                <ExternalLink className="h-3 w-3" />
+                              </button>
+                              {e.downloaded ? (
+                                <button className="rounded p-1 text-muted-foreground hover:text-red-400"
+                                  title={t('tr.delete')} onClick={() => e.local_id && delDataset(e.local_id)}>
+                                  <Trash2 className="h-3 w-3" />
+                                </button>
+                              ) : (
+                                <Button variant="outline" size="sm" className="h-6 shrink-0 gap-1 px-2 text-[10px]"
+                                  onClick={() => downloadCat(e)} disabled={!backend?.installed}>
+                                  <Download className="h-3 w-3" /> {t('tr.download')}
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
             {showAdd && (
               <div className="flex flex-col gap-1.5 rounded-md border border-border/50 bg-muted/20 p-2">
                 <div className="flex items-center gap-1.5">
@@ -563,7 +676,8 @@ export function TrainingCard() {
           </div>
           <div className="flex flex-col gap-1">
             <div className="flex items-center gap-1">
-              <label className="text-[11px] font-medium text-muted-foreground">{t('tr.preset')}</label>
+              <HoverNote label={t('tr.preset')} className="text-[11px] font-medium text-muted-foreground"
+                text={selectedPreset?.note || t('tr.presetNoteNone')} />
               <button type="button" onClick={() => setLoraHelp(true)} title={t('tr.loraHelp')}
                       className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground">
                 <Info className="h-3.5 w-3.5" />
@@ -575,7 +689,6 @@ export function TrainingCard() {
               onChange={setPreset}
               triggerClassName="h-8 w-full rounded-md border border-border/60 bg-muted/40 px-2 text-xs text-foreground hover:bg-muted/60 flex items-center justify-between gap-2"
             />
-            {selectedPreset && <p className="text-[11px] leading-snug text-muted-foreground">{selectedPreset.note}</p>}
             <Dialog open={loraHelp} onOpenChange={setLoraHelp}>
               <DialogContent className="max-w-md">
                 <DialogHeader>
@@ -628,10 +741,12 @@ export function TrainingCard() {
               <Play className="h-3.5 w-3.5" /> {t('tr.startRun')}
             </Button>
             {est && est.need_gb != null && (
-              <span className={`text-[11px] ${est.fit === 'no' ? 'text-red-400' : est.fit === 'warn' ? 'text-amber-400' : 'text-emerald-400'}`}>
-                {t('tr.fits')} ≈ {est.need_gb} GB{est.free_gb != null ? ` / ${est.free_gb} GB ${t('tr.freeOnCard')}` : ''}
-                {est.fit === 'no' ? ` · ${t('tr.fitNo')}` : est.fit === 'warn' ? ` · ${t('tr.fitWarn')}` : ''}
-              </span>
+              <HoverNote className=""
+                label={<span className={`text-[11px] ${est.fit === 'no' ? 'text-red-400' : est.fit === 'warn' ? 'text-amber-400' : 'text-emerald-400'}`}>
+                  {t('tr.fits')} ≈ {est.need_gb} GB{est.free_gb != null ? ` / ${est.free_gb} GB ${t('tr.freeOnCard')}` : ''}
+                  {est.fit === 'no' ? ` · ${t('tr.fitNo')}` : est.fit === 'warn' ? ` · ${t('tr.fitWarn')}` : ''}
+                </span>}
+                text={t('tr.fitHint')} />
             )}
             {(!est || est.need_gb == null) && (hubId || model) && (
               <span className="text-[11px] text-muted-foreground">{t('tr.sizeUnknown')}</span>

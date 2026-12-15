@@ -1,9 +1,10 @@
 # Changelog archive
 
-Release notes for versions **0.5.508 and older**. The current releases are
+Release notes for versions **0.5.509 and older**. The current releases are
 listed in the [README changelog](README.md#changelog) and the curated
 [CHANGELOG.md](CHANGELOG.md). Newest first.
 
+- 0.5.509 (2026-12-15): **Compaction % dropdown fix** — the native `<select>` rendered as an un-themed white box with a black inner combo and tiny text in the AppImage's Qt window; it's now a themed custom listbox like the app's other pickers. No native selects remain. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.508 (2026-12-15): **Training hardware badges** — the Training Center now judges each engine against your actual GPUs from a sourced support matrix (Unsloth and LLaMA-Factory both officially support RDNA 4 / your R9700; RDNA 2 = limited/untested): per-engine chips, your gfx target in the engine picker, and Radeon caveat lines. Unsloth runs also drop `paged_adamw_8bit` on AMD (paged optimizers silently corrupt RDNA4 training). Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.507 (2026-12-15): **OpenCode + Codex local-server fixes** — OpenCode's compaction chip is live (verified `compaction.auto/buffer` keys in opencode.json), and the Codex connect block now declares `remote_compaction = "unsupported"` so Codex compacts client-side against local engines (existing connect blocks are backfilled idempotently). Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.506 (2026-12-15): **Compaction, one control** — a Compaction row under every service card's context slider and inside each frontend installer card (Hermes, VCC, Codex, Aider, OpenClaw, OpenCode, OpenHands): pick frontends with chips, set the trigger (Off/50/70/90/95%) or Apply-to-all. Hermes/VCC edits ride `hermes config set` (comments preserved, stray token counters nullled — the '73% surprise' killer); Aider/Codex/OpenClaw write their own config files in place with a `.bak-manager`. Details in [CHANGELOG.md](CHANGELOG.md).

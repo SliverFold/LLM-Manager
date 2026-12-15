@@ -295,6 +295,15 @@ def datasets_add():
     return jsonify({'success': True, 'dataset': res})
 
 
+@_bp.route('/datasets/catalog')
+def datasets_catalog():
+    """Curated dataset library (Chat/Code/Math/Tool/Reasoning/Multilingual) with
+    live HF metadata, license + size band, page links and on-disk state. No
+    backend needed to list — only to download."""
+    return jsonify({'success': True,
+                    **datasets.catalog(refresh=request.args.get('refresh') == '1')})
+
+
 @_bp.route('/datasets/download', methods=['POST'])
 def datasets_download():
     body = request.get_json(silent=True) or {}
@@ -305,10 +314,14 @@ def datasets_download():
     if not backend.get('installed'):
         return jsonify({'error': 'Install the Unsloth backend first — downloads run '
                                  'inside its environment.'}), 400
+    try:
+        max_records = max(1, min(50000, int(body.get('max_records') or 2000)))
+    except (TypeError, ValueError):
+        max_records = 2000
     cmd, slug, log = datasets.download_cmd(
         Path(backend['venv']) / 'bin' / 'python', hf_id,
         body.get('split') or 'train', body.get('subset') or '',
-        int(body.get('max_records') or 2000))
+        max_records)
     job_id = runs.launch('dataset_download', cmd, log)
     return jsonify({'success': True, 'job': job_id, 'dataset': slug})
 

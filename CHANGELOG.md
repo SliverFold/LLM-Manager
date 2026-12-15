@@ -2,6 +2,13 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.514] - 2026-12-15
+- **Training Center wordiness pass** — inline paragraphs became hover popouts: the run overview and the per-engine backend explainer now ride "?" icons on their rows, the hardware-status chip carries its note + Radeon caveats (previously a paragraph under the row), the Method row's trade-off for the selected method sits in its label popout (the LoRA/QLoRA ⓘ dialog stays), and the VRAM estimate explains itself on hover. Only actionable lines stay inline.
+- **Dataset Catalog** — 30 curated HuggingFace training sets behind a Catalog button in the dataset picker (Chat / Code / Math / Tool-calling / Reasoning / Multilingual / Medical): every row lists size band, license, likes, last update and a one-line description so users know what they're getting; Download runs the existing normalize pipeline (chat rows kept, legacy from/value or instruction/output rows converted, first 10,000 rows), flips to an 'on disk' chip with one-click Delete, and every row links to its dataset page (in-app tab). License/rows are live-enriched with a 24 h server cache and static fallback; on-disk state is always fresh. All ids verified against the HF API (200) — the `anon8231489123/ShareGPT_Vicuna_unfiltered` mirror was replaced with `Aeala/ShareGPT_Vicuna_unfiltered` (the former has no machine-readable data files: 'No (supported) data files found' in the live test).
+- **`pick()` robustness** — datasets whose configs aren't named 'default' (gsm8k→`main`, smoltalk→`all`) now resolve a usable config automatically, and multi-config datasets cap at 2,000 rows per config so the 10,000-row ceiling holds.
+- **'Add your own' cleanup** — the unbounded inline format hint to the right of the button moved into a hover popout; the row no longer spills text.
+- Verified end-to-end on this machine: gsm8k (subset-aware) and Aeala ShareGPT (legacy from/value → role/content) downloads, on-disk chip, catalog filter, delete; 194 backend tests pass.
+
 # [0.5.513] - 2026-12-15
 - **Finer compaction triggers** — the % dropdown now steps every 5% from 70 up: Off / 50 / 70 / 75 / 80 / 85 / 90 / 95 (was Off / 50 / 70 / 90 / 95). The option list lives only in the frontend listbox; every setter already accepts any ratio (Hermes clamps 0.30–0.95, Codex keeps its ≤90% clamp), so the backend is untouched.
 

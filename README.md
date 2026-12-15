@@ -708,10 +708,10 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.514 (2026-12-15): **Training card: hover popouts + dataset catalog** — wordy explanations moved onto hover popouts (run overview, backend trade-offs, hardware caveats, VRAM estimate, method notes); a Catalog of 30 labeled, curated HuggingFace training sets with Download/Delete, dataset-page links and a filter joined the dataset picker; the 'Add your own' inline hint moved into a popout. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.513 (2026-12-15): **Finer compaction triggers** — the compaction % dropdown steps every 5% from 70 up: Off / 50 / 70 / 75 / 80 / 85 / 90 / 95 (setters already accept any ratio). Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.512 (2026-12-15): **Visible archives scrollbar + honest compaction timing** — the totals card's archive list caps at 192 px with a forced-visible scrollbar at 5+ entries; the compaction explainer now states that trigger changes land when a Hermes process (re)starts. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.511 (2026-12-15): **Compaction row on the LM Studio card** — the service-card context section exists twice (once per loader branch); the compaction row was added to the shared branch only, so LM Studio-based services never showed it. Both branches now render it under the context slider, independent of the GPU-strategy block (which hides when LM Studio owns the strategy). Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.510 (2026-12-15): **Instant compaction card** — reading it used to fire seven Hermes-CLI subprocesses (~10-15 s of pure boot time); reads now parse profile YAML in-process (0.09 s), writes still go via the CLI. Details in [CHANGELOG.md](CHANGELOG.md).
-- 0.5.509 (2026-12-15): **Compaction % dropdown fix** — the native `<select>` rendered as an un-themed white box with a black inner combo and tiny text in the AppImage's Qt window; it's now a themed custom listbox like the app's other pickers. No native selects remain. Details in [CHANGELOG.md](CHANGELOG.md).
-- Older releases (0.5.508 and before) live on their own page:
+- Older releases (0.5.509 and before) live on their own page:
   **[CHANGELOG-archive.md](CHANGELOG-archive.md)** — the full per-release history.
