@@ -70,7 +70,9 @@ def _hermes_env(profile):
 
 
 def _hermes_config(profile, key):
-    """Resolved value of a config key for one profile ('' when unset)."""
+    """Resolved value of a config key for one profile ('' when unset).
+    CLI-backed and slow (~2-3 s per call: full CLI boot) — use _hermes_yaml
+    for reads; this remains for one-off/validated checks."""
     try:
         r = subprocess.run([HERMES_BIN, 'config', 'get', key], env=_hermes_env(profile),
                            capture_output=True, text=True, timeout=30)
@@ -98,20 +100,58 @@ def _as_bool(s):
     return str(s).strip().lower() in ('true', '1', 'yes', 'on')
 
 
+def _hermes_yaml(profile):
+    """Parsed config.yaml for one profile's home; {} on any error.
+
+    Reads must not go through `hermes config get`: every call pays the full
+    CLI startup (~2-3 s) and the compaction card needed seven of them
+    (~10 s to populate). Writes still use the CLI for validated edits.
+    """
+    home = (HERMES_ROOT / 'profiles' / profile) if profile and profile != 'default' else HERMES_ROOT
+    try:
+        import yaml
+        with open(home / 'config.yaml', encoding='utf-8') as fh:
+            data = yaml.safe_load(fh)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _yaml_walk(data, dotted):
+    """Follow 'a.b.c' through nested dicts; None when any part is absent."""
+    cur = data
+    for part in dotted.split('.'):
+        if not isinstance(cur, dict) or part not in cur:
+            return None
+        cur = cur[part]
+    return cur
+
+
 def _is_unset(v):
     """`hermes config get` prints 'null'/'None'/'' for absent keys."""
     return v is None or str(v).strip().lower() in ('', 'null', 'none')
 
 
 def hermes_get(profile='default'):
-    """Current Hermes compaction state for one profile."""
-    th = _hermes_config(profile, 'compression.threshold')
-    en = _hermes_config(profile, 'compression.enabled')
-    tt = _hermes_config(profile, 'compression.threshold_tokens')
+    """Current Hermes compaction state for one profile (reads config.yaml)."""
+    data = _hermes_yaml(profile)
+    th = _yaml_walk(data, 'compression.threshold')
+    en = _yaml_walk(data, 'compression.enabled')
+    tt = _yaml_walk(data, 'compression.threshold_tokens')
+    try:
+        threshold = float(th)
+    except (TypeError, ValueError):
+        threshold = 0.50
+    tokens = None
+    if not _is_unset(tt):
+        try:
+            tokens = int(float(str(tt).strip()))
+        except ValueError:
+            tokens = None
     return {
-        'threshold': float(th) if not _is_unset(th) else 0.50,
-        'enabled': _as_bool(en) if not _is_unset(en) else True,
-        'threshold_tokens': int(tt) if not _is_unset(tt) else None,
+        'threshold': threshold,
+        'enabled': True if en is None else _as_bool(en),
+        'threshold_tokens': tokens,
         'default_threshold': 0.50,
     }
 
@@ -138,14 +178,15 @@ def hermes_set(profile='default', threshold=None, enabled=None, null_token_count
 
 
 def vcc_get(profile='default'):
-    """VCC engine state: is it the active context engine + its knobs."""
-    engine = _hermes_config(profile, 'context.engine') or 'compressor'
-    idle = _hermes_config(profile, 'context.vcc.idle_compaction')
-    prune = _hermes_config(profile, 'context.vcc.cold_cache_prune')
-    ratio = _hermes_config(profile, 'context.vcc.budget_ratio')
+    """VCC engine state: is it the active context engine + its knobs (reads config.yaml)."""
+    data = _hermes_yaml(profile)
+    engine = _yaml_walk(data, 'context.engine') or 'compressor'
+    idle = _yaml_walk(data, 'context.vcc.idle_compaction')
+    prune = _yaml_walk(data, 'context.vcc.cold_cache_prune')
+    ratio = _yaml_walk(data, 'context.vcc.budget_ratio')
     return {
-        'engine': engine,
-        'active': engine == 'vcc',
+        'engine': str(engine),
+        'active': str(engine) == 'vcc',
         'idle_compaction': _as_bool(idle) if not _is_unset(idle) else False,
         'cold_cache_prune': _as_bool(prune) if not _is_unset(prune) else False,
         'budget_ratio': float(ratio) if not _is_unset(ratio) else 0.06,

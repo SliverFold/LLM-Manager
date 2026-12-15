@@ -13,21 +13,25 @@ def test_is_unset_covers_cli_spellings():
         assert not F._is_unset(v), v
 
 
-def test_hermes_get_parses_cli_output(monkeypatch):
-    table = {
-        'compression.threshold': '0.93',
-        'compression.enabled': 'True',
-        'compression.threshold_tokens': 'null',
-    }
-    monkeypatch.setattr(F, '_hermes_config', lambda p, k: table.get(k))
+def test_hermes_get_parses_profile_yaml(monkeypatch):
+    monkeypatch.setattr(F, '_hermes_yaml', lambda p: {'compression': {
+        'threshold': 0.93, 'enabled': True, 'threshold_tokens': None}})
     st = F.hermes_get('x')
     assert st['threshold'] == 0.93
     assert st['enabled'] is True
     assert st['threshold_tokens'] is None  # token counter absent = ratio rules
 
+def test_hermes_get_parses_string_and_int_values(monkeypatch):
+    # YAML may hold real ints or quoted strings; both must parse.
+    monkeypatch.setattr(F, '_hermes_yaml', lambda p: {'compression': {
+        'threshold': '0.75', 'enabled': 'false', 'threshold_tokens': 120000}})
+    st = F.hermes_get('x')
+    assert st['threshold'] == 0.75
+    assert st['enabled'] is False
+    assert st['threshold_tokens'] == 120000
 
 def test_hermes_get_defaults_when_everything_unset(monkeypatch):
-    monkeypatch.setattr(F, '_hermes_config', lambda p, k: None)
+    monkeypatch.setattr(F, '_hermes_yaml', lambda p: {})
     st = F.hermes_get('x')
     assert st['threshold'] == st['default_threshold'] == 0.50
     assert st['enabled'] is True
@@ -49,8 +53,7 @@ def test_hermes_set_clamps_threshold_and_unsets_counters(monkeypatch):
 
 
 def test_vcc_get_engine_active(monkeypatch):
-    monkeypatch.setattr(F, '_hermes_config',
-                        lambda p, k: 'vcc' if k == 'context.engine' else None)
+    monkeypatch.setattr(F, '_hermes_yaml', lambda p: {'context': {'engine': 'vcc'}})
     st = F.vcc_get('x')
     assert st['active'] is True
     assert st['idle_compaction'] is False  # plugin default

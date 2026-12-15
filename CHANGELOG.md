@@ -2,6 +2,9 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.510] - 2026-12-15
+- **Compaction card populates instantly** — the card used to sit empty for 10-15 s because reading it fired seven `hermes config get` subprocesses, and each one pays the full CLI startup (~2-3 s). Reads now parse the profile's `config.yaml` directly in-process (`_hermes_yaml`/`_yaml_walk`); writes still go through the CLI for validated edits. `GET /api/frontends/compaction`: 10.4 s → 0.09 s, values verified identical to CLI ground truth.
+
 # [0.5.509] - 2026-12-15
 - **Compaction % dropdown, no more black-in-white box** — the control used a native `<select>`, which QtWebEngine renders un-themed: a white box with a black inner combo and tiny cramped text in the AppImage window. It's now a custom listbox like the app's other pickers: the current value + chevron as the trigger, a themed popover menu with 28 px rows, a check on the current choice, legible 12 px text. That was the app's last native select — none remain.
 
