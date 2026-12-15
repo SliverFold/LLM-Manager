@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CardDescription } from '@/components/ui/card';
 import { CollapsibleCard } from '@/components/dashboard/collapsible-card';
+import { CompactionControls } from '@/components/dashboard/compaction-controls';
 import { HoverNote } from '@/components/dashboard/hover-note';
 import { ModelMapCard } from '@/components/dashboard/model-map-card';
 import { MediaCurationCard } from '@/components/dashboard/media-curation-card';
@@ -4274,7 +4275,8 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                 )}
                 {updatedLine('codex')}
               </div>
-            </CollapsibleCard>
+                        <CompactionControls compact defaultTargets={['codex']} />
+          </CollapsibleCard>
             )}
             {group.has('aider') && openCards.has('aider') && (
             <CollapsibleCard
@@ -4325,7 +4327,8 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                 )}
                 {updatedLine('aider')}
               </div>
-            </CollapsibleCard>
+                        <CompactionControls compact defaultTargets={['aider']} />
+          </CollapsibleCard>
             )}
           </div>
         )}
@@ -4410,6 +4413,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                 </Button>
               )}
             </div>
+                      <CompactionControls compact defaultTargets={['hermes']} />
           </CollapsibleCard>
         )}
 
@@ -4464,6 +4468,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
               )}
               {updatedLine('opencode')}
             </div>
+                      <CompactionControls compact defaultTargets={['opencode']} />
           </CollapsibleCard>
         )}
         {group.has('openclaw') && openCards.has('openclaw') && (
@@ -4514,6 +4519,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
               )}
               {updatedLine('openclaw')}
             </div>
+                      <CompactionControls compact defaultTargets={['openclaw']} />
           </CollapsibleCard>
         )}
         {group.has('openhands') && openCards.has('openhands') && (
@@ -4564,6 +4570,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
               )}
               {updatedLine('openhands')}
             </div>
+                      <CompactionControls compact defaultTargets={['openhands']} />
           </CollapsibleCard>
         )}
 
@@ -4928,6 +4935,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                 {t('inst.vccAfterInstall')}
               </div>
             )}
+                      <CompactionControls compact defaultTargets={['vcc']} />
           </CollapsibleCard>
         )}
     </>

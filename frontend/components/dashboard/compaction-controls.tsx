@@ -28,10 +28,10 @@ interface CompactionState {
 
 const EXTERNAL = ['aider', 'codex', 'opencode', 'openhands', 'openclaw'] as const;
 
-export function CompactionControls({ serviceKey, compact }: { serviceKey?: string; compact?: boolean }) {
+export function CompactionControls({ serviceKey, compact, defaultTargets }: { serviceKey?: string; compact?: boolean; defaultTargets?: string[] }) {
   const { t } = useLang();
   const [state, setState] = useState<CompactionState | null>(null);
-  const [targets, setTargets] = useState<string[]>(['hermes', 'vcc']);
+  const [targets, setTargets] = useState<string[]>(defaultTargets ?? ['hermes', 'vcc']);
   const [threshold, setThreshold] = useState<number>(0.9);
   const [off, setOff] = useState(false);
   const [busy, setBusy] = useState(false);

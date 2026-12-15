@@ -1255,6 +1255,15 @@ def set_frontends_compaction():
     import frontends as F
     data = request.get_json(silent=True) or {}
     targets = [x for x in (data.get('targets') or ['hermes']) if isinstance(x, str)]
+    import frontends as _F
+    if not data.get('context_length'):
+        prof = _compaction_profile(data)
+        ctx = _F._hermes_config(prof, 'model.context_length')
+        try:
+            ctx = int(ctx) if ctx and int(ctx) > 0 else 131072
+        except ValueError:
+            ctx = 131072
+        data['context_length'] = ctx
     if data.get('apply_all'):
         profiles = [p for p in F.hermes_profiles() if not p.startswith('.')]
     else:

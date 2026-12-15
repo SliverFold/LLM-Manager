@@ -169,3 +169,126 @@ def vcc_set(profile='default', active=None, idle_compaction=None, cold_cache_pru
         if not ok:
             errs.append(f'cold_cache_prune: {err}')
     return {'success': not errs, 'errors': errs}
+
+
+# --- External frontends (verified against official docs, 2026-12) -----------
+# aider   .aider.conf.yml   max-chat-history-tokens: soft token limit before
+#                           chat history is summarized (defaults to the model's).
+# codex   config.toml       model_context_window + model_auto_compact_token_limit
+#                           (limit >90% of the window is silently ignored by Codex
+#                           itself — we clamp), scope 'total'.
+# openclaw openclaw.json    agents.defaults.compaction.enabled (+keepRecentTokens);
+#                           OpenClaw's trigger is fixed (85% of window or
+#                           window-reserve), so only enable/disable is exposed.
+# opencode / openhands keep their chips on 'coming soon' until verified.
+
+import re
+
+
+def _backup(path):
+    if path.exists():
+        shutil.copy2(path, str(path) + '.bak-manager')
+
+
+def _replace_or_insert(lines, pattern, newline, anchor=None):
+    """Swap the first line matching `pattern`; otherwise insert `newline`
+    before the first line matching `anchor` (or append). Comment-preserving."""
+    for i, ln in enumerate(lines):
+        if re.match(pattern, ln):
+            lines[i] = newline
+            return lines
+    if anchor:
+        for i, ln in enumerate(lines):
+            if re.match(anchor, ln):
+                lines.insert(i, newline)
+                return lines
+    lines.append(newline)
+    return lines
+
+
+def aider_get():
+    p = FRONTEND_CONFIG_PATHS['aider']
+    if not p.exists():
+        return {'present': False, 'supported': True}
+    m = re.search(r'^max-chat-history-tokens:\s*(\d+)', p.read_text(), re.M)
+    return {'present': True, 'supported': True,
+            'max_chat_history_tokens': int(m.group(1)) if m else None}
+
+
+def aider_set(data):
+    p = FRONTEND_CONFIG_PATHS['aider']
+    tokens = data.get('aider_tokens')
+    if tokens is None:
+        ctx = int(data.get('context_length') or 131072)
+        th = data.get('threshold')
+        tokens = 0 if data.get('enabled') is False else int(ctx * (th if th is not None else 0.9))
+    _backup(p)
+    lines = p.read_text().splitlines() if p.exists() else []
+    lines = _replace_or_insert(lines, r'^max-chat-history-tokens:',
+                               f'max-chat-history-tokens: {int(tokens)}')
+    p.write_text('\n'.join(lines) + '\n')
+    return {'success': True, 'errors': [], 'aider_tokens': int(tokens)}
+
+
+def codex_get():
+    p = FRONTEND_CONFIG_PATHS['codex']
+    if not p.exists():
+        return {'present': False, 'supported': True}
+    txt = p.read_text()
+    w = re.search(r'^model_context_window\s*=\s*(\d+)', txt, re.M)
+    l = re.search(r'^model_auto_compact_token_limit\s*=\s*(\d+)', txt, re.M)
+    return {'present': True, 'supported': True,
+            'context_window': int(w.group(1)) if w else None,
+            'auto_compact_limit': int(l.group(1)) if l else None}
+
+
+def codex_set(data):
+    p = FRONTEND_CONFIG_PATHS['codex']
+    ctx = int(data.get('context_length') or 131072)
+    th = data.get('threshold') if data.get('threshold') is not None else 0.9
+    # Codex silently ignores limits above 90% of the window — clamp to its rule.
+    limit = 0 if data.get('enabled') is False else min(int(ctx * th), int(ctx * 0.9))
+    _backup(p)
+    lines = p.read_text().splitlines() if p.exists() else []
+    lines = _replace_or_insert(lines, r'^model_context_window\s*=',
+                               f'model_context_window = {ctx}', anchor=r'^\[')
+    lines = _replace_or_insert(lines, r'^model_auto_compact_token_limit\s*=',
+                               f'model_auto_compact_token_limit = {limit}', anchor=r'^\[')
+    lines = _replace_or_insert(lines, r'^model_auto_compact_token_limit_scope\s*=',
+                               'model_auto_compact_token_limit_scope = "total"', anchor=r'^\[')
+    p.write_text('\n'.join(lines) + '\n')
+    return {'success': True, 'errors': [], 'auto_compact_limit': limit}
+
+
+def openclaw_get():
+    p = FRONTEND_CONFIG_PATHS['openclaw']
+    if not p.exists():
+        return {'present': False, 'supported': True}
+    try:
+        cfg = json.loads(p.read_text())
+    except (OSError, ValueError):
+        return {'present': True, 'supported': True, 'error': 'config unreadable'}
+    comp = ((cfg.get('agents') or {}).get('defaults') or {}).get('compaction') or {}
+    return {'present': True, 'supported': True,
+            'enabled': comp.get('enabled', True),
+            'keep_recent_tokens': comp.get('keepRecentTokens', 20000),
+            'note': 'trigger fixed at 85% of window (or window-reserve)'}
+
+
+def openclaw_set(data):
+    p = FRONTEND_CONFIG_PATHS['openclaw']
+    if not p.exists():
+        return {'success': False, 'errors': ['openclaw.json not found']}
+    try:
+        cfg = json.loads(p.read_text())
+    except (OSError, ValueError) as e:
+        return {'success': False, 'errors': [f'cannot parse config: {e}']}
+    _backup(p)
+    agents = cfg.setdefault('agents', {})
+    defaults = agents.setdefault('defaults', {})
+    comp = defaults.setdefault('compaction', {})
+    if data.get('enabled') is not None:
+        comp['enabled'] = bool(data['enabled'])
+    comp.setdefault('keepRecentTokens', 20000)
+    p.write_text(json.dumps(cfg, indent=2) + '\n')
+    return {'success': True, 'errors': []}
