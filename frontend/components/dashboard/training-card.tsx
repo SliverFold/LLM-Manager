@@ -3,12 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BookOpen, Boxes, Download, FileText, FlaskConical, GraduationCap, Play, Plus,
-  RefreshCw, Search, Square, Trash2, Upload, ExternalLink,
+  RefreshCw, Search, Square, Trash2, Upload, ExternalLink, Info,
 } from 'lucide-react';
 import { useLang } from '@/lib/i18n';
 import { getApiUrl } from '@/lib/api-config';
 import { openWebUI } from '@/lib/open-webui';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { CustomSelect } from '@/components/ui/custom-select';
 import { CollapsibleCard } from './collapsible-card';
 import { ModelPicker } from './installer-section';
@@ -62,6 +63,7 @@ export function TrainingCard() {
   const [hubId, setHubId] = useState('');
   const [dataset, setDataset] = useState(() => lsGet('lm_train_dataset'));
   const [preset, setPreset] = useState(() => lsGet('lm_train_preset', 'qlora-r16'));
+  const [loraHelp, setLoraHelp] = useState(false);
   const [gpu, setGpu] = useState(() => lsGet('lm_train_gpu'));
   // engine selector (Unsloth Studio | LLaMA-Factory) — persisted like the rest
   const [engine, setEngine] = useState(() => (lsGet('lm_train_engine', 'unsloth') === 'llamafactory' ? 'llamafactory' : 'unsloth'));
@@ -526,7 +528,13 @@ export function TrainingCard() {
             )}
           </div>
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] font-medium text-muted-foreground">{t('tr.preset')}</label>
+            <div className="flex items-center gap-1">
+              <label className="text-[11px] font-medium text-muted-foreground">{t('tr.preset')}</label>
+              <button type="button" onClick={() => setLoraHelp(true)} title={t('tr.loraHelp')}
+                      className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground">
+                <Info className="h-3.5 w-3.5" />
+              </button>
+            </div>
             <CustomSelect
               items={presets.map((p) => ({ value: p.id, label: p.label }))}
               value={preset}
@@ -534,6 +542,18 @@ export function TrainingCard() {
               triggerClassName="h-8 w-full rounded-md border border-border/60 bg-muted/40 px-2 text-xs text-foreground hover:bg-muted/60 flex items-center justify-between gap-2"
             />
             {selectedPreset && <p className="text-[11px] leading-snug text-muted-foreground">{selectedPreset.note}</p>}
+            <Dialog open={loraHelp} onOpenChange={setLoraHelp}>
+              <DialogContent className="max-w-md">
+                <DialogHeader>
+                  <DialogTitle className="text-sm">{t('tr.loraHelpTitle')}</DialogTitle>
+                </DialogHeader>
+                <div className="flex flex-col gap-2 text-[12px] leading-relaxed text-muted-foreground">
+                  <p>{t('tr.loraHelpIntro')}</p>
+                  <p><span className="font-medium text-foreground">{t('tr.loraHelpWhereH')}</span> {t('tr.loraHelpWhere')}</p>
+                  <p><span className="font-medium text-foreground">{t('tr.loraHelpLimitsH')}</span> {t('tr.loraHelpLimits')}</p>
+                </div>
+              </DialogContent>
+            </Dialog>
             {engine === 'llamafactory' && (
               <div className="flex flex-col gap-1">
                 <label className="text-[11px] font-medium text-muted-foreground">{t('tr.template')}</label>

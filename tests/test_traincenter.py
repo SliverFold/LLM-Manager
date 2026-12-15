@@ -176,12 +176,40 @@ def test_run_script_templates_format():
     cfg = dict(run_id='r1', model='Qwen/Qwen3-0.6B', preset_id='qlora-r16',
                quant='4bit', rank=16, alpha=32, seq=1024, lr=2e-4, epochs=3.0,
                batch=4, grad_accum=4, max_steps=0, data_file='/tmp/d.jsonl',
-               adapter_dir='/tmp/ad', runs_dir='/tmp/runs', created='now',
+               adapter_dir='/tmp/ad', runs_dir='/tmp/runs', created='now', full=False,
                dataset_id='sample')
     src = runs._run_script(cfg)
     assert 'FastLanguageModel' in src and 'TRAINING COMPLETE' in src
     compile(src, '<run>', 'exec')  # generated code must at least parse
 
+
+
+
+def test_full_finetune_preset_and_scripts(tmp_path):
+    p = presets.preset('full-ft')
+    assert p['full'] is True and p['rank'] == 0
+    full = presets.estimate(1.2, p, 1024, 2)
+    qlora = presets.estimate(1.2, presets.preset('qlora-r16'), 1024, 4)
+    assert full['need_gb'] > qlora['need_gb']  # whole-model costs strictly more
+    cfg = dict(run_id='r1', model='Qwen/Qwen3-0.6B', preset_id='full-ft',
+               quant='none', rank=0, alpha=0, seq=1024, lr=1e-5, epochs=2.0,
+               batch=2, grad_accum=8, max_steps=-1, data_file='/tmp/d.jsonl',
+               adapter_dir='/tmp/ad', runs_dir='/tmp/runs', created='now',
+               dataset_id='sample', full=True)
+    src = runs._run_script(cfg)
+    assert 'FULL = True' in src and 'full_finetuning=FULL' in src
+    compile(src, '<run>', 'exec')
+    (tmp_path / 'bin').mkdir(exist_ok=True)
+    (tmp_path / 'bin' / 'llamafactory-cli').touch()
+    data = tmp_path / 'data.jsonl'
+    data.write_text('{"messages":[{"role":"user","content":"a"},'
+                    '{"role":"assistant","content":"b"}]}\n', encoding='utf-8')
+    cmd, err = runs._lf_command(tmp_path, 'Qwen/Qwen3-0.6B', p, 1024, 2, 2.0, -1,
+                                data, tmp_path / 'ad', 'qwen3',
+                                {'checkout': str(tmp_path), 'venv': str(tmp_path)})
+    assert cmd and err is None
+    yaml = (tmp_path / 'run.yaml').read_text(encoding='utf-8')
+    assert 'finetuning_type: full' in yaml and 'lora_rank' not in yaml
 
 # --------------------------------------------------------------- stores
 

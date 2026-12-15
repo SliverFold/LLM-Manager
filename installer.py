@@ -4810,6 +4810,95 @@ MEDIA_MODELS = {
     },
 }
 
+# ---------------------------------------------------------------------------
+# GGUF/safetensors media backends reuse the curated model catalog
+# (model_catalog.py) instead of hand-maintained short lists: koboldcpp,
+# llamafile and LocalAI serve any GGUF natively; SGLang and TensorRT-LLM
+# serve safetensors. The expansion is filtered to what the single-card rigs
+# these cards target can hold (GGUF <= 40 GB, safetensors <= 64 GB) and to
+# exact repo paths (multipart glob repos are skipped by the downloader).
+# basalt stays vendor-pack-only on purpose — .basalt packs are its own format.
+
+from model_catalog import LMSTUDIO_MODELS as _CAT_GGUF, VLLM_MODELS as _CAT_HF
+
+
+def _cat_size_gb(entry):
+    s = (entry.get('size') or '').replace('~', '').strip()
+    num = ''
+    for ch in s:
+        if ch.isdigit() or ch == '.':
+            num += ch
+        elif num:
+            break
+    try:
+        return float(num) if num else None
+    except ValueError:
+        return None
+
+
+def _expand_media_from_catalog(slug, catalog, *, gguf, max_gb, note):
+    existing = MEDIA_MODELS.setdefault(slug, {})
+    seen = set()
+    for _cfg in existing.values():
+        for _trip in (_cfg.get('files') or []):  # ty: ignore[not-iterable]
+            if isinstance(_trip, (list, tuple)) and len(_trip) >= 2:
+                seen.add((_trip[0], _trip[1]))
+    for m in catalog:
+        gb = _cat_size_gb(m)
+        if gb is None or gb > max_gb:
+            continue
+        if gguf:
+            f = str(m.get('file') or '')
+            if not f or '*' in f or not f.endswith('.gguf'):
+                continue
+            files = [[m['repo'], f, f]]
+        else:
+            files = [[m['repo'], m.get('file') or '', m['repo'].split('/')[1]]]
+        if any((r, f) in seen for r, f, _d in files):
+            continue
+        seen.update((r, f) for r, f, _d in files)
+        mid = 'cat-' + str(m.get('slug') or m['name']).lower().replace(' ', '-')
+        existing[mid] = {'name': m['name'], 'family': m.get('family') or m['name'],  # ty: ignore[invalid-assignment]
+                         'kind': 'llm', 'size': m.get('size') or '',
+                         'note': note, 'files': files}
+
+
+_expand_media_from_catalog('koboldcpp', _CAT_GGUF, gguf=True, max_gb=40,
+                           note='GGUF from the curated catalog — runs natively in KoboldCpp')
+_expand_media_from_catalog('llamafile', _CAT_GGUF, gguf=True, max_gb=40,
+                           note='GGUF from the curated catalog — llamafile serves any GGUF')
+_expand_media_from_catalog('localai', _CAT_GGUF, gguf=True, max_gb=40,
+                           note='GGUF from the curated catalog — LocalAI serves any GGUF')
+_expand_media_from_catalog('sglang', _CAT_HF, gguf=False, max_gb=64,
+                           note='safetensors from the curated catalog — SGLang serves it directly')
+_expand_media_from_catalog('tensorrt', _CAT_HF, gguf=False, max_gb=64,
+                           note='safetensors from the curated catalog — needs a TRT-LLM-compatible quant')
+
+
+def _expand_media_from_comfy(slug, note):
+    """Image/video/audio models from the ComfyUI catalog for backends that
+    consume the same single-file checkpoints (InvokeAI: diffusion only)."""
+    existing = MEDIA_MODELS.setdefault(slug, {})
+    seen = set()
+    for _cfg in existing.values():
+        for _trip in (_cfg.get('files') or []):  # ty: ignore[not-iterable]
+            if isinstance(_trip, (list, tuple)) and len(_trip) >= 2:
+                seen.add((_trip[0], _trip[1]))
+    for k, m in COMFY_MODELS.items():
+        if m.get('kind') != 'image':
+            continue
+        src = m['files'][0]
+        if any((src[0], src[1]) == p for p in seen):
+            continue
+        seen.add((src[0], src[1]))
+        mid = 'cat-' + k
+        existing[mid] = {'name': m['name'], 'family': m['family'], 'kind': 'image',  # ty: ignore[invalid-assignment]
+                         'size': m['size'], 'note': note,
+                         'files': [[src[0], src[1], 'default/' + src[1].split('/')[-1]]]}
+
+
+_expand_media_from_comfy('invokeai', 'checkpoint from the ComfyUI catalog — load via InvokeAI model manager')
+
 
 def media_models_dir(slug, params=None):
     """Where a media backend keeps its models (created on demand)."""

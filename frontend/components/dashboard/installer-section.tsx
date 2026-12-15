@@ -822,7 +822,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   // /api/models/scan-roots). Shown as a picker when a drive is mounted.
   const [ggufDests, setGgufDests] = useState<string[]>([]);
   const [ggufDest, setGgufDest] = useState('');
-  const [uninstalling, setUninstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands' | 'searxng' | 'unsloth' | 'llamafactory'>(null);
+  const [uninstalling, setUninstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands' | 'searxng' | 'unsloth' | 'llamafactory' | 'vcc'>(null);
   const [updating, setUpdating] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands' | 'unsloth' | 'llamafactory'>(null);
   const [radianceInstalling, setRadianceInstalling] = useState(false);
   const [radianceUpdating, setRadianceUpdating] = useState(false);
@@ -1382,7 +1382,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   }, [hpData, checkProfiles, t]);
 
   const startUninstall = useCallback(
-    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands' | 'searxng' | 'unsloth' | 'llamafactory') => {
+    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'strata' | 'radiance' | 'qwen' | 'codex' | 'aider' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands' | 'searxng' | 'unsloth' | 'llamafactory' | 'vcc') => {
       if (kind === 'vllm') {
         if (!window.confirm(t('inst.uninstallConfirm', { venv: venv }))) return;
       } else if (kind === 'guidellm') {
@@ -1415,6 +1415,8 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
         if (!window.confirm(t('inst.unslothUninstallConfirm', { dir: '~/unsloth' }))) return;
       } else if (kind === 'llamafactory') {
         if (!window.confirm(t('inst.lfUninstallConfirm', { dir: '~/llama-factory' }))) return;
+      } else if (kind === 'vcc') {
+        if (!window.confirm(t('inst.vccUninstallConfirm', { profile: vcc?.profile || 'default' }))) return;
       } else {
         if (!window.confirm(t('inst.lmsUninstallConfirm'))) return;
       }
@@ -1428,6 +1430,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
           ...(kind === 'qwen' ? { venv: qwenVenv } : {}),
           ...(kind === 'unsloth' ? { dir: '~/unsloth' } : {}),
           ...(kind === 'llamafactory' ? { dir: '~/llama-factory' } : {}),
+          ...(kind === 'vcc' ? { profile: vccProfile } : {}),
         };
         const res = await fetch(getApiUrl('/api/installer/uninstall'), {
           method: 'POST',
@@ -4057,10 +4060,17 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
           >
             <CardDescription>{t('inst.glDesc')}</CardDescription>
             <div className="flex items-center gap-2 flex-wrap">
-              <Button size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startInstall('guidellm')} disabled={installing !== null || uninstalling !== null || updating !== null}>
-                <Download className="h-3 w-3 mr-1" />
-                {installing === 'guidellm' ? t('inst.installing') : gl?.installed ? t('inst.update') : t('inst.install')}
-              </Button>
+              {!gl?.installed ? (
+                <Button size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startInstall('guidellm')} disabled={installing !== null || uninstalling !== null || updating !== null}>
+                  <Download className="h-3 w-3 mr-1" />
+                  {installing === 'guidellm' ? t('inst.installing') : t('inst.install')}
+                </Button>
+              ) : (
+                <Button variant="outline" size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startInstall('guidellm')} disabled={installing !== null || uninstalling !== null || updating !== null}>
+                  <RefreshCw className={`h-3 w-3 mr-1 ${installing === 'guidellm' ? 'animate-spin' : ''}`} />
+                  {installing === 'guidellm' ? t('inst.updating') : t('inst.update')}
+                </Button>
+              )}
               <InstallerLogsButton kind="guidellm" label="GuidLLM" t={t} />
               {updatedLine('guidellm')}
               {gl?.installed && (
@@ -4104,10 +4114,17 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
           >
             <CardDescription>{t('inst.intelDesc')}</CardDescription>
             <div className="flex items-center gap-2 flex-wrap">
-              <Button size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startInstall('intel')} disabled={installing !== null || uninstalling !== null || updating !== null}>
-                <Download className="h-3 w-3 mr-1" />
-                {installing === 'intel' ? t('inst.installing') : iv?.installed ? t('inst.update') : t('inst.install')}
-              </Button>
+              {!iv?.installed ? (
+                <Button size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startInstall('intel')} disabled={installing !== null || uninstalling !== null || updating !== null}>
+                  <Download className="h-3 w-3 mr-1" />
+                  {installing === 'intel' ? t('inst.installing') : t('inst.install')}
+                </Button>
+              ) : (
+                <Button variant="outline" size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startInstall('intel')} disabled={installing !== null || uninstalling !== null || updating !== null}>
+                  <RefreshCw className={`h-3 w-3 mr-1 ${installing === 'intel' ? 'animate-spin' : ''}`} />
+                  {installing === 'intel' ? t('inst.updating') : t('inst.update')}
+                </Button>
+              )}
               <InstallerLogsButton kind="intel" label="Brains & Tools" t={t} />
               {updatedLine('intel')}
               {iv?.installed && (
@@ -4354,14 +4371,18 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
             <p className="text-xs text-muted-foreground">{t('inst.hermesDesc')}</p>
 
             <div className="flex items-center gap-2 flex-wrap">
-              {/* Hermes is deliberately NOT merged. Its uninstall handler is
-                  the "disable the Web UI" action (the confirm text says so), so
-                  folding it into an Install/Uninstall switch would both hide the
-                  webapp toggle and imply Hermes can be removed from here. */}
-              <Button size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startInstall('hermes')} disabled={installing !== null || updating !== null}>
-                <Download className="h-3 w-3 mr-1" />
-                {installing === 'hermes' ? t('inst.installing') : t('inst.install')}
-              </Button>
+              {/* Install only when absent; when Hermes is present the button
+                  swaps to Update/Uninstall like every other card. The
+                  uninstall is scoped on purpose (see uninstall_hermes.sh):
+                  removing the Hermes Agent would remove the process serving
+                  this manager, so Uninstall reverses the webapp enable and
+                  the confirm text says so. */}
+              {(!hermes?.installed || hermes?.webapp_enabled === false) && (
+                <Button size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startInstall('hermes')} disabled={installing !== null || updating !== null}>
+                  <Download className="h-3 w-3 mr-1" />
+                  {installing === 'hermes' ? t('inst.installing') : t('inst.install')}
+                </Button>
+              )}
               <InstallerLogsButton kind="hermes" label="Hermes" t={t} />
               {hermes?.installed && (
                 <Button variant="outline" size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startUpdate('hermes')} disabled={updating !== null || installing !== null || uninstalling !== null}>
@@ -4379,7 +4400,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
               {hermes?.installed && hermes.webapp_enabled === true && (
                 <Button variant="outline" onClick={() => startUninstall('hermes')} size="sm" className="h-6 gap-1 px-2 text-[11px]" disabled={uninstalling !== null || installing !== null || updating !== null}>
                   <XCircle className="h-3 w-3 mr-1" />
-                  {uninstalling === 'hermes' ? t('inst.uninstalling') : t('inst.disableWebapp')}
+                  {uninstalling === 'hermes' ? t('inst.uninstalling') : t('inst.uninstall')}
                 </Button>
               )}
               {hermes?.webapp_reachable && (
@@ -4888,6 +4909,10 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                       {t('inst.vccEnable')}
                     </Button>
                   )}
+                  <Button variant="destructive" size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startUninstall('vcc')} disabled={uninstalling !== null || installing !== null || vccToggling !== null}>
+                    <Trash2 className="h-3 w-3 mr-1" />
+                    {uninstalling === 'vcc' ? t('inst.uninstalling') : t('inst.uninstall')}
+                  </Button>
                 </>
               )}
               <InstallerLogsButton kind="vcc" label="VCC" t={t} />

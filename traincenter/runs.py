@@ -150,6 +150,7 @@ MODEL = {model!r}
 DATA = {data_file!r}
 OUT = {adapter_dir!r}
 QUANT = {quant!r}
+FULL = {full!r}
 RANK, ALPHA = {rank}, {alpha}
 SEQ = {seq}
 LR = {lr}
@@ -160,20 +161,24 @@ MAX_STEPS = {max_steps}
 print("== unsloth train:", MODEL, "preset quant=", QUANT, "rank=", RANK, flush=True)
 model, tokenizer = FastLanguageModel.from_pretrained(
     model_name=MODEL,
+    full_finetuning=FULL,
     load_in_4bit=(QUANT == "4bit"),
     max_seq_length=SEQ,
 )
-model = FastLanguageModel.get_peft_model(
-    model,
-    r=RANK,
-    lora_alpha=ALPHA,
-    target_modules=["q_proj", "k_proj", "v_proj", "o_proj",
-                    "gate_proj", "up_proj", "down_proj"],
-    lora_dropout=0,
-    bias="none",
-    use_gradient_checkpointing="unsloth",  # memory saver; falls back to True
-    random_state=42,
-)
+if FULL:
+    print("== full fine-tune: every weight trains; out is a full model", flush=True)
+else:
+    model = FastLanguageModel.get_peft_model(
+        model,
+        r=RANK,
+        lora_alpha=ALPHA,
+        target_modules=["q_proj", "k_proj", "v_proj", "o_proj",
+                        "gate_proj", "up_proj", "down_proj"],
+        lora_dropout=0,
+        bias="none",
+        use_gradient_checkpointing="unsloth",  # memory saver; falls back to True
+        random_state=42,
+    )
 
 rows = [json.loads(l) for l in open(DATA, encoding="utf-8") if l.strip()]
 if rows and "messages" in rows[0]:
@@ -210,7 +215,7 @@ trainer.train()
 model.save_pretrained(OUT)
 tokenizer.save_pretrained(OUT)
 with open(os.path.join(OUT, "trainmeta.json"), "w", encoding="utf-8") as f:
-    json.dump({{"model": MODEL, "preset": {preset_id!r}, "rank": RANK,
+    json.dump({{"model": MODEL, "preset": {preset_id!r}, "rank": RANK, "full": FULL,
                "created": {created!r}, "run": {run_id!r},
                "dataset": {dataset_id!r}}}, f, indent=2)
 print("== adapter saved ->", OUT, flush=True)
@@ -280,6 +285,10 @@ def _lf_command(run_dir, model, preset, seq, batch, epochs, max_steps,
     # consumer Radeon, plain adamw_torch (8-bit/paged optimizers unreliable).
     lines += ['fp16: true' if Path('/dev/kfd').exists() else 'bf16: true',
               'optim: adamw_torch']
+    if preset.get('full'):
+        # whole-model fine-tune: every weight trains, output is a full model
+        lines = [('finetuning_type: full' if l == 'finetuning_type: lora' else l)
+                 for l in lines if not l.startswith('lora_')]
     (run_dir / 'run.yaml').write_text('\n'.join(lines) + '\n', encoding='utf-8')
     return [str(cli), 'train', str(run_dir / 'run.yaml')], None
 
@@ -334,6 +343,7 @@ def create_run(params, backend, free_mb=None, engine='unsloth'):
                    {'engine': engine, 'model': model, 'preset_id': preset['id'],
                     'rank': preset['rank'], 'seq': seq, 'batch': batch,
                     'epochs': epochs, 'template': params.get('template') or 'qwen3',
+                    'full': bool(preset.get('full')),
                     'adapter_dir': str(ADAPTERS / adapter_id)})
     else:
         cfg = {'run_id': run_id, 'model': model, 'preset_id': preset['id'],
@@ -341,6 +351,7 @@ def create_run(params, backend, free_mb=None, engine='unsloth'):
                'seq': seq, 'lr': preset['lr'], 'epochs': epochs, 'batch': batch,
                'grad_accum': preset['grad_accum'], 'max_steps': max_steps,
                'data_file': data, 'dataset_id': params.get('dataset') or '',
+               'full': bool(preset.get('full')),
                'runs_dir': str(run_dir / 'trainer-out'),
                'adapter_dir': str(ADAPTERS / adapter_id),
                'created': created}
