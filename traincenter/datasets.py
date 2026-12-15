@@ -131,6 +131,74 @@ def install_sample():
     return {'id': slug, 'kind': 'alpaca', 'records': len(_SAMPLE) * 3}
 
 
+def hf_search(q: str, limit: int = 18):
+    """Search Hugging Face datasets for one-click training-data downloads.
+    Gated/private repos are skipped — the downloader has no HF login, so they
+    could never fetch."""
+    import json as _json
+    import urllib.parse
+    import urllib.request
+    url = ('https://huggingface.co/api/datasets?search=' + urllib.parse.quote(q)
+           + '&sort=downloads&direction=-1&limit=' + str(int(limit)))
+    req = urllib.request.Request(url, headers={'User-Agent': 'llm-manager'})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        data = _json.loads(r.read().decode('utf-8', 'replace'))
+    out = []
+    for m in data:
+        if m.get('gated') or m.get('private'):
+            continue
+        out.append({'id': m.get('id') or m.get('_id') or '',
+                    'downloads': m.get('downloads') or 0,
+                    'likes': m.get('likes') or 0,
+                    'tags': (m.get('tags') or [])[:4],
+                    'updated': (m.get('lastModified') or '')[:10]})
+    return [m for m in out if m['id']]
+
+
+def add_content(name: str, content: str, source: str = 'pasted'):
+    """Own training data: pasted or uploaded text (JSON array or JSONL, chat
+    or alpaca rows) becomes a library dataset through the same validation as
+    every other import — bad JSON fails with the offending line, not silently."""
+    txt = (content or '').strip()
+    if not txt:
+        raise ValueError('no data — paste JSONL/JSON rows or pick a .jsonl/.json file')
+    if len(txt) > 40_000_000:
+        raise ValueError('data too large (over 40 MB) — copy it to disk and import by path instead')
+    rows = None
+    if txt.startswith('['):
+        try:
+            data = json.loads(txt)
+            if isinstance(data, list) and data:
+                rows = [json.dumps(r, ensure_ascii=False) for r in data if isinstance(r, dict)]
+        except ValueError:
+            rows = None
+    if rows is None:
+        rows = []
+        for i, ln in enumerate((ln for ln in txt.splitlines() if ln.strip()), 1):
+            try:
+                obj = json.loads(ln)
+            except ValueError:
+                raise ValueError(f'line {i} is not valid JSON: {ln[:70]}')
+            if not isinstance(obj, dict):
+                raise ValueError(f'line {i} is not a JSON object')
+            rows.append(json.dumps(obj, ensure_ascii=False))
+    if not rows:
+        raise ValueError('no JSON rows found')
+    import tempfile
+    with tempfile.NamedTemporaryFile('w', suffix='.jsonl', delete=False, encoding='utf-8') as fh:
+        fh.write('\n'.join(rows) + '\n')
+        tmp = Path(fh.name)
+    try:
+        res = import_path(str(tmp), name)
+    finally:
+        tmp.unlink(missing_ok=True)
+    meta = read_json(DATASETS / res['id'] / 'meta.json', {})
+    if meta:
+        meta['source'] = source or 'pasted'
+        write_json(DATASETS / res['id'] / 'meta.json', meta)
+    return res
+
+
 def download_cmd(venv_python: Path, hf_id: str, split: str = 'train',
                  subset: str = '', max_records: int = 2000):
     """Command that runs inside the Unsloth venv (its `datasets` package) and

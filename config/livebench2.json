@@ -3,7 +3,7 @@
  "release": "20261106",
  "license": "CC BY 4.0",
  "source": "https://livebench.ai/#/",
- "fetched": 1796855544,
+ "fetched": 1797292348,
  "models": [
   {
    "model": "gemini-4-neon",
@@ -17,6 +17,20 @@
     "data_analysis": 85.3,
     "research": 94.5,
     "design": 81.5
+   }
+  },
+  {
+   "model": "gpt-6.3-astra",
+   "overall": 85.0,
+   "cost": 2.758,
+   "cats": {
+    "long_agentic": 74.4,
+    "reasoning": 90.1,
+    "coding": 89.1,
+    "browser": 96.6,
+    "data_analysis": 82.9,
+    "research": 86.8,
+    "design": 84.3
    }
   },
   {
@@ -213,6 +227,20 @@
     "data_analysis": 78.8,
     "research": 86.8,
     "design": 77.3
+   }
+  },
+  {
+   "model": "deepseek-v4.1-flash-1214",
+   "overall": 72.6,
+   "cost": 0.151,
+   "cats": {
+    "long_agentic": 45.8,
+    "reasoning": 91.1,
+    "coding": 81.1,
+    "browser": 70.8,
+    "data_analysis": 79.4,
+    "research": 82.4,
+    "design": 77.4
    }
   },
   {

@@ -3771,7 +3771,7 @@ def _windows_model_download_cmd(kind, repo, file_arg, slug, dest_root=None):
     home = Path.home()
     if kind == 'vllm':
         dest = home / 'vllm-models' / slug
-    elif kind == 'llamacpp':
+    elif kind in ('llamacpp', 'unsloth'):
         dest = Path(dest_root or home / 'models' / 'gguf') / slug
     else:
         dest = home / '.lmstudio' / 'models' / slug
@@ -3784,13 +3784,29 @@ def _windows_model_download_cmd(kind, repo, file_arg, slug, dest_root=None):
 def _start_model_job(kind, params):
     """Start a model download job for vLLM or LM Studio.
     params: {model: slug, dest?: gguf scan root for llamacpp downloads}.
+    For kind='unsloth' the params are {repo, file} and the entry comes from
+    the LIVE Unsloth catalog (model_catalog.get_unsloth_models) — repo/file
+    must be real catalog entries, so this can never download an arbitrary repo.
     Returns (job_id, error)."""
     from model_catalog import VLLM_MODELS, LMSTUDIO_MODELS
     model = params.get('model')
-    catalog = VLLM_MODELS if kind == 'vllm' else LMSTUDIO_MODELS
-    entry = next((m for m in catalog if m['slug'] == model), None)
-    if not entry:
-        return None, f'unknown model slug {model!r}'
+    if kind == 'unsloth':
+        from model_catalog import get_unsloth_models
+        cat = get_unsloth_models()
+        hit = next((m for m in cat.get('models', [])
+                    if m['repo'] == params.get('repo') and m.get('files')), None)
+        if not hit:
+            return None, 'unknown unsloth model (not in the download catalog)'
+        qhit = next((f for f in hit['files'] if f['file'] == params.get('file')), None)
+        if not qhit:
+            return None, 'unknown unsloth quantization (not in the download catalog)'
+        entry = {'repo': hit['repo'], 'file': qhit['file'], 'slug': hit['slug'],
+                 'name': f"{hit['name']} ({qhit['quant']})"}
+    else:
+        catalog = VLLM_MODELS if kind == 'vllm' else LMSTUDIO_MODELS
+        entry = next((m for m in catalog if m['slug'] == model), None)
+        if not entry:
+            return None, f'unknown model slug {model!r}'
     # llama.cpp and Ollama reuse the curated GGUF catalog: llama.cpp downloads
     # the same repo/file into its own scanned dir (~/models/gguf); Ollama
     # pulls the repo natively (ollama pull hf.co/<repo>:<QUANT> — the quant
@@ -3800,7 +3816,7 @@ def _start_model_job(kind, params):
     elif kind == 'ollama':
         script = 'download_ollama_model.sh'
     else:
-        script = 'download_gguf_model.sh' if kind == 'llamacpp' else 'download_lmstudio_model.sh'
+        script = 'download_gguf_model.sh' if kind in ('llamacpp', 'unsloth') else 'download_lmstudio_model.sh'
     file_arg = gguf_quant_tag(entry.get('file', '')) if kind == 'ollama' else entry.get('file', '')
     extra_args = []
     if kind == 'llamacpp':
@@ -3852,6 +3868,14 @@ def start_llamacpp_model_job(params):
     return _start_model_job('llamacpp', params)
 
 
+def start_unsloth_model_job(params):
+    """Unsloth card: download a GGUF from the LIVE Unsloth HF catalog into
+    ~/models/gguf — the scan dir the Unsloth GGUF picker also reads, so the
+    model is immediately servable. repo/file are validated against the
+    catalog, so arbitrary repos can't be injected."""
+    return _start_model_job('unsloth', params)
+
+
 def start_ollama_model_job(params):
     """Start an Ollama model pull job (ollama pull hf.co/<repo>:<QUANT>)."""
     return _start_model_job('ollama', params)
@@ -3894,7 +3918,7 @@ def check_model_download_status(models, kind='vllm'):
     # (which can hold hundreds of GB) made this endpoint take minutes.
     gguf_index: set = set()
     gguf_dir_index: set = set()
-    if kind == 'llamacpp':
+    if kind in ('llamacpp', 'unsloth'):
         from loaders.base import gguf_scan_roots, MODEL_MAP_SKIP_DIRS
         _gguf_roots = gguf_scan_roots() or [os.path.expanduser('~/models/gguf')]
         for _root in _gguf_roots:
@@ -3968,18 +3992,24 @@ def check_model_download_status(models, kind='vllm'):
                     found = len(matches) > 0
                 m['downloaded'] = found
                 m['download_pct'] = 100 if found else 0
-        elif kind == 'llamacpp':
+        elif kind in ('llamacpp', 'unsloth'):
             # llama.cpp scans gguf_dirs + scanned drive mounts; the downloader
             # puts the file at <root>/<slug>/<file>. Match against the index
             # built once above (wildcard file names fnmatch against it).
+            # Unsloth entries come from the live catalog: flat repos match by
+            # file name, quant-subfolder repos (file = 'UD-IQ4_XS/model.gguf')
+            # match by the slug directory the downloader created.
             file = m.get('file', '')
             found = False
             if file:
+                base = file.rsplit('/', 1)[-1]
                 if any(ch in file for ch in '*?['):
                     import fnmatch
                     found = any(fnmatch.fnmatch(n, file) for n in gguf_index)
                 else:
-                    found = file in gguf_index
+                    found = file in gguf_index or base in gguf_index
+                if not found and slug:
+                    found = slug in gguf_dir_index
             else:
                 _org, _, repo_name = repo.partition('/')
                 found = bool(repo_name) and repo_name in gguf_dir_index
@@ -5881,6 +5911,12 @@ def find_model_catalog_entry(kind, model):
         for m in LMSTUDIO_MODELS:
             if m.get('slug') == model:
                 return dict(m)
+    elif kind == 'unsloth':
+        # Live Unsloth catalog (name-based slug).
+        from model_catalog import get_unsloth_models
+        for m in get_unsloth_models().get('models', []):
+            if m.get('slug') == model:
+                return dict(m)
     elif kind == 'paiton':
         info = PAITON_MODEL_DIRS.get(model)
         if info:
@@ -5970,7 +6006,7 @@ def delete_downloaded_model(kind, params):
         paiton_cache = os.path.expanduser('~/paiton-vllm-plugin/model-cache')
         base = paiton_cache
         targets = [os.path.join(paiton_cache, d) for d in entry['dirs'] if os.path.isdir(os.path.join(paiton_cache, d))]
-    elif kind == 'llamacpp':
+    elif kind in ('llamacpp', 'unsloth'):
         import glob
         from loaders.base import gguf_scan_roots
         roots = gguf_scan_roots() or [os.path.expanduser('~/models/gguf')]

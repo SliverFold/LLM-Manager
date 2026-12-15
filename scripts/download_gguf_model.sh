@@ -43,5 +43,16 @@ fi
 log "Downloading $REPO/$FILE → $DEST"
 $HF download "$REPO" --include "$FILE" --local-dir "$DEST"
 
+# New Unsloth repos organize quants into subfolders (UD-IQ4_XS/model.gguf) and
+# the hf CLI preserves that layout; the model scan reads files at the top of
+# each slug dir — flatten, naming bare model.gguf files after the repo+quant.
+while IFS= read -r f; do
+  d=$(basename "$(dirname "$f")")
+  b=$(basename "$f")
+  case "$b" in model.gguf) b="${SLUG}-${d}.gguf" ;; esac
+  mv -f "$f" "$DEST/$b"
+done < <(find "$DEST" -mindepth 2 -type f -name '*.gguf')
+find "$DEST" -mindepth 1 -type d -empty -delete 2>/dev/null || true
+
 log "GGUF model $SLUG ready at $DEST"
 log "Pick it on any llama.cpp service card (model browser scans ~/models/gguf)."

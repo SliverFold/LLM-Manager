@@ -14161,6 +14161,35 @@ def ollama_model():
     return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
 
 
+@app.route('/api/installer/unsloth-models')
+def unsloth_models():
+    """LIVE Unsloth catalog: the 30 most-downloaded unsloth/* GGUF repos on
+    Hugging Face, newest release first, each with its quantizations + real
+    file sizes. 'downloaded' comes from the shared ~/models/gguf scan (the
+    dir the Unsloth GGUF picker reads), so downloads appear in Add Service.
+    ?refresh=1 forces a re-fetch."""
+    from model_catalog import get_unsloth_models
+    cat = get_unsloth_models(refresh=request.args.get('refresh') == '1')
+    entries = [{'kind': 'llm', **m, 'file': m.get('recommended') or ''}
+               for m in cat['models']]
+    entries = installer.check_model_download_status(entries, kind='unsloth')
+    return jsonify({'success': True, 'models': entries,
+                    'fetched_at': cat.get('fetched_at', ''),
+                    'source': cat.get('source', ''),
+                    'error': cat.get('error')})
+
+
+@app.route('/api/installer/unsloth-model', methods=['POST'])
+def unsloth_model():
+    """Download an Unsloth GGUF (HF → ~/models/gguf). Body: {repo, file} —
+    both validated against the live catalog."""
+    body = request.get_json(silent=True) or {}
+    job_id, err = installer.start_unsloth_model_job(body)
+    if err:
+        return jsonify({'success': False, 'message': err}), 409
+    return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
+
+
 # Which registry loaders may reference a card's downloaded model files. Scoped
 # per kind so a same-named service from another loader can't block a delete
 # (and llama.cpp counts for LM Studio GGUFs, which it also runs by filename).

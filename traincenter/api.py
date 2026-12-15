@@ -261,6 +261,33 @@ def datasets_sample():
     return jsonify({'success': True, 'dataset': datasets.install_sample()})
 
 
+@_bp.route('/datasets/hf_search')
+def datasets_hf_search():
+    """Search HuggingFace datasets (name/downloads/tags) — feeds the one-click
+    download in the Training card's data library. No backend needed: this is
+    just a search."""
+    q = (request.args.get('q') or '').strip()
+    if not q:
+        return jsonify({'error': 'q required'}), 400
+    try:
+        return jsonify({'success': True, 'results': datasets.hf_search(q)})
+    except Exception as exc:
+        return jsonify({'error': f'HuggingFace search failed: {str(exc)[:160]}'}), 502
+
+
+@_bp.route('/datasets/add', methods=['POST'])
+def datasets_add():
+    """Add your own training data: {name, content} where content is pasted or
+    uploaded JSONL/JSON (chat or alpaca rows). Validated like any import."""
+    body = request.get_json(silent=True) or {}
+    try:
+        res = datasets.add_content(body.get('name') or '', body.get('content') or '',
+                                   body.get('source') or 'pasted')
+    except (ValueError, OSError) as exc:
+        return jsonify({'error': str(exc)}), 400
+    return jsonify({'success': True, 'dataset': res})
+
+
 @_bp.route('/datasets/download', methods=['POST'])
 def datasets_download():
     body = request.get_json(silent=True) or {}

@@ -315,6 +315,15 @@ function useChips(t: (k: string) => string, uses: string[]) {
   ];
 }
 
+// Human-readable byte sizes for the live Unsloth catalog (HF returns exact
+// byte counts; catalogs elsewhere store pre-formatted strings).
+function fmtBytes(n: number): string {
+  if (!n || n <= 0) return '?';
+  if (n >= 1e9) return `${(n / 1e9).toFixed(1)} GB`;
+  if (n >= 1e6) return `${Math.round(n / 1e6)} MB`;
+  return `${n} B`;
+}
+
 // The selected model's page (Hugging Face) at the bottom of every installer
 // card, outside the picker menu — click opens it in a new tab so the user can
 // verify the weights/quant/README before downloading.
@@ -794,6 +803,21 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   const [ollamaModelDownloading, setOllamaModelDownloading] = useState(false);
   const [llamacppModelDeleting, setLlamacppModelDeleting] = useState(false);
   const [ollamaModelDeleting, setOllamaModelDeleting] = useState(false);
+  // Unsloth card: LIVE HuggingFace catalog (30 most-downloaded unsloth/* GGUF
+  // repos, newest release first) with real per-quant sizes; downloads land in
+  // ~/models/gguf — the scan dir the Unsloth GGUF picker reads — so a model
+  // downloaded here can be served right away.
+  const [unslothModels, setUnslothModels] = useState<{
+    repo: string; name: string; slug: string; updated: string; tier: string; size: number;
+    downloads: number; likes: number; recommended?: string | null;
+    files: { file: string; size: number; quant: string }[];
+    downloaded?: boolean; download_pct?: number;
+  }[]>([]);
+  const [unslothModel, setUnslothModel] = useState('');
+  const [unslothQuant, setUnslothQuant] = useState('');
+  const [unslothModelDownloading, setUnslothModelDownloading] = useState(false);
+  const [unslothModelDeleting, setUnslothModelDeleting] = useState(false);
+  const [unslothRefreshing, setUnslothRefreshing] = useState(false);
   // GGUF download destinations: gguf_dirs + scanned drive mounts (from
   // /api/models/scan-roots). Shown as a picker when a drive is mounted.
   const [ggufDests, setGgufDests] = useState<string[]>([]);
@@ -1078,16 +1102,28 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
     return () => { active = false; };
   }, []);
 
+  // Unsloth GGUF catalog (top 30 HF repos, newest first): fetched on its own
+  // because a cold catalog means ~30 HuggingFace tree calls (~5-8 s) and must
+  // never delay the other cards' lists. Fetched once; the card's refresh
+  // button re-hits it with ?refresh=1.
+  useEffect(() => {
+    fetch(getApiUrl('/api/installer/unsloth-models'))
+      .then((r) => r.json())
+      .then((d) => { if (d?.success && Array.isArray(d.models)) setUnslothModels(d.models); })
+      .catch(() => { /* offline — the endpoint serves its last-good cache anyway */ });
+  }, []);
+
   // Live log while an install job is running (or just finished).
   // Re-fetch one card's model catalog (same endpoint the card loads on mount)
   // so a finished download/delete flips the picker's downloaded badge and the
   // Download/Delete button without a full reload. Selection is kept as-is.
   // Declared before the job-polling effect below, which calls it on completion.
-  const refreshModelCatalog = useCallback((kind: 'vllm' | 'lmstudio' | 'llamacpp' | 'ollama' | 'paiton' | 'radiance' | 'strata' | 'comfyui') => {
+  const refreshModelCatalog = useCallback((kind: 'vllm' | 'lmstudio' | 'llamacpp' | 'ollama' | 'unsloth' | 'paiton' | 'radiance' | 'strata' | 'comfyui') => {
     const url = kind === 'vllm' ? '/api/installer/vllm-models'
       : kind === 'lmstudio' ? '/api/installer/lmstudio-models'
       : kind === 'llamacpp' ? '/api/installer/llamacpp-models'
       : kind === 'ollama' ? '/api/installer/ollama-models'
+      : kind === 'unsloth' ? '/api/installer/unsloth-models'
       : kind === 'paiton' ? '/api/installer/paiton-models'
       : kind === 'radiance' ? '/api/installer/radiance/models'
       : kind === 'comfyui' ? `/api/installer/comfyui/models?dir=${encodeURIComponent(comfyDir)}`
@@ -1100,6 +1136,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
         else if (kind === 'lmstudio') setLmstudioModels(d.models);
         else if (kind === 'llamacpp') setLlamacppModels(d.models);
         else if (kind === 'ollama') setOllamaModels(d.models);
+        else if (kind === 'unsloth') setUnslothModels(d.models);
         else if (kind === 'paiton') setPaitonModels(d.models);
         else if (kind === 'radiance') setRadianceModels(d.models);
         else if (kind === 'comfyui') setComfyuiModels(d.models);
@@ -1138,6 +1175,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
             setLmstudioModelDownloading(false);
             setLlamacppModelDownloading(false);
             setOllamaModelDownloading(false);
+            setUnslothModelDownloading(false);
             setMediaInstalling(null);
             setMediaUninstalling(null);
             setMediaUpdating(null);
@@ -1151,6 +1189,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
               else if (logJob.startsWith('lmstudio-model')) refreshModelCatalog('lmstudio');
               else if (logJob.startsWith('llamacpp-model')) refreshModelCatalog('llamacpp');
               else if (logJob.startsWith('ollama-model')) refreshModelCatalog('ollama');
+              else if (logJob.startsWith('unsloth-model')) refreshModelCatalog('unsloth');
               else if (logJob.startsWith('media_dl')) refreshMediaModels(logJob.replace('media_dl-', '').split('-')[0]);
               else if (/-(invokeai|wangp|fugue|localai|acestep|diffrhythm|musicgpt)/.test(logJob)) refreshMedia();
             }
@@ -2059,6 +2098,38 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
     [t, llamacppModel, ggufDests, ggufDest]
   );
 
+  // Unsloth card: download the selected repo + quant from the live HF catalog.
+  // repo/file must exist in the catalog — the backend validates both.
+  const startUnslothModel = useCallback(
+    async () => {
+      const m = unslothModels.find((x) => x.repo === unslothModel);
+      const file = unslothQuant || m?.recommended || m?.files?.[0]?.file || '';
+      if (!m || !file) return;
+      setUnslothModelDownloading(true);
+      try {
+        const res = await fetch(getApiUrl('/api/installer/unsloth-model'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ repo: m.repo, file, ...(ggufDests.length > 1 && ggufDest ? { dest: ggufDest } : {}) }),
+        });
+        const data: { success: boolean; job?: string; message?: string } = await res.json();
+        if (data.success && data.job) {
+          setLogJobType('install');
+          setLogJob(data.job);
+          setLogText('');
+          setLogStatus('running');
+        } else {
+          toast.error(data.message || t('inst.startFailed'));
+          setUnslothModelDownloading(false);
+        }
+      } catch (e: any) {
+        toast.error(t('inst.startFailed', { msg: e?.message || String(e) }));
+        setUnslothModelDownloading(false);
+      }
+    },
+    [t, unslothModel, unslothQuant, unslothModels, ggufDests, ggufDest]
+  );
+
   const startOllamaModel = useCallback(
     async () => {
       if (!ollamaModel) return;
@@ -2093,7 +2164,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   // carries kind + the catalog identifier; the backend resolves the files from
   // its curated catalogs and refuses while a service is using the model.
   const deleteDownloadedModel = useCallback(
-    async (kind: 'vllm' | 'lmstudio' | 'llamacpp' | 'ollama' | 'paiton' | 'radiance' | 'strata' | 'comfyui', model: string, name: string, setBusy: (b: boolean) => void) => {
+    async (kind: 'vllm' | 'lmstudio' | 'llamacpp' | 'ollama' | 'unsloth' | 'paiton' | 'radiance' | 'strata' | 'comfyui', model: string, name: string, setBusy: (b: boolean) => void) => {
       if (!model) return;
       if (!window.confirm(t('inst.modelDeleteConfirm', { name }))) return;
       setBusy(true);
@@ -3429,6 +3500,93 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
               <InstallerLogsButton kind="unsloth" label="Unsloth Studio" t={t} />
               {updatedLine('unsloth')}
             </div>
+            {/* Model downloader: LIVE HuggingFace catalog — the 30 most
+                downloaded unsloth/* GGUF repos, newest release first, each
+                with its real per-quant file sizes. Files land in
+                ~/models/gguf, the scan dir the Unsloth GGUF picker (and
+                llama.cpp / LM Studio) read, so a download here is servable
+                right away. */}
+            {unsloth?.installed && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-medium text-muted-foreground">{t('inst.unslothModelsTitle')}</label>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] text-muted-foreground">{unslothModels.length ? t('inst.unslothModelsHint') : t('inst.unslothModelsLoading')}</span>
+                    <Button variant="ghost" size="sm" className="h-5 px-1.5" title={t('inst.unslothRefreshTip')}
+                      onClick={() => {
+                        setUnslothRefreshing(true);
+                        fetch(getApiUrl('/api/installer/unsloth-models?refresh=1'))
+                          .then((r) => r.json())
+                          .then((d) => { if (d?.success && Array.isArray(d.models)) setUnslothModels(d.models); })
+                          .catch(() => {})
+                          .finally(() => setUnslothRefreshing(false));
+                      }}>
+                      <RefreshCw className={`h-3 w-3 ${unslothRefreshing ? 'animate-spin' : ''}`} />
+                    </Button>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <ModelPicker
+                    entries={unslothModels.map((m) => ({ key: m.repo, name: m.name, tag: m.tier, meta: `${fmtBytes(m.size)} · ${m.updated}`, downloaded: m.downloaded, pct: m.download_pct }))}
+                    value={unslothModel}
+                    onChange={(v) => {
+                      setUnslothModel(v);
+                      const mm = unslothModels.find((x) => x.repo === v);
+                      setUnslothQuant(mm?.recommended || mm?.files?.[0]?.file || '');
+                    }}
+                    width="flex-1 min-w-[240px]"
+                  />
+                  {(() => {
+                    const m = unslothModels.find((x) => x.repo === unslothModel);
+                    if (!m) return null;
+                    if (!m.files.length) return <span className="text-[11px] text-muted-foreground">{t('inst.unslothNoQuants')}</span>;
+                    return (
+                      <CustomSelect
+                        value={unslothQuant || m.recommended || m.files[0].file}
+                        onChange={setUnslothQuant}
+                        className="min-w-[180px]"
+                        triggerClassName="h-6 border border-input bg-transparent px-2 text-[11px]"
+                        items={m.files.map((f) => ({ value: f.file, label: `${f.quant || f.file.split('/').pop()} · ${fmtBytes(f.size)}` }))}
+                      />
+                    );
+                  })()}
+                  {unslothModels.find((m) => m.repo === unslothModel)?.downloaded ? (
+                    <Button
+                      variant="destructive" size="sm"
+                      className="h-6 gap-1 px-2 text-[11px]"
+                      onClick={() => deleteDownloadedModel('unsloth', unslothModels.find((m) => m.repo === unslothModel)?.slug || unslothModel, unslothModels.find((m) => m.repo === unslothModel)?.name || unslothModel, setUnslothModelDeleting)}
+                      disabled={unslothModelDeleting || !unslothModel}
+                    >
+                      <Trash2 className="h-3 w-3 mr-1" />
+                      {unslothModelDeleting ? t('inst.deleting') : t('inst.delete')}
+                    </Button>
+                  ) : (
+                    <Button
+                      size="sm"
+                      className="h-6 gap-1 px-2 text-[11px]"
+                      onClick={startUnslothModel}
+                      disabled={!unslothModel || unslothModelDownloading || !!(unslothModels.find((m) => m.repo === unslothModel) && !unslothModels.find((m) => m.repo === unslothModel)!.files.length)}
+                    >
+                      <Download className="h-3 w-3 mr-1" />
+                      {unslothModelDownloading ? t('inst.downloading') : t('inst.download')}
+                    </Button>
+                  )}
+                </div>
+                {ggufDests.length > 1 && (
+                  <div className="flex items-center gap-2 pt-0.5">
+                    <label className="text-[11px] text-muted-foreground shrink-0">{t('inst.gDestLabel')}</label>
+                    <CustomSelect
+                      value={ggufDest}
+                      onChange={(v) => setGgufDest(v)}
+                      className="flex-1 min-w-[200px]"
+                      triggerClassName="h-6 w-full border border-input bg-transparent px-2 text-[11px]"
+                      items={ggufDests.map((r) => ({ value: r, label: r }))}
+                    />
+                  </div>
+                )}
+                {unslothModel && <ModelSourceLink url={`https://huggingface.co/${unslothModel}`} name={unslothModel} />}
+              </div>
+            )}
           </CollapsibleCard>
         )}
 

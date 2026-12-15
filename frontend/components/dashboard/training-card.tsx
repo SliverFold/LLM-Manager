@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BookOpen, Boxes, Download, FileText, FlaskConical, GraduationCap, Play, Plus,
-  RefreshCw, Square, Trash2, ExternalLink,
+  RefreshCw, Search, Square, Trash2, Upload, ExternalLink,
 } from 'lucide-react';
 import { useLang } from '@/lib/i18n';
 import { getApiUrl } from '@/lib/api-config';
@@ -69,6 +69,13 @@ export function TrainingCard() {
   const [seq, setSeq] = useState(() => Number(lsGet('lm_train_seq', '1024')) || 1024);
   const [batch, setBatch] = useState(() => Number(lsGet('lm_train_batch', '4')) || 4);
   const [hfId, setHfId] = useState('');
+  // Data library extras: HuggingFace dataset search + adding your own data.
+  const [hfResults, setHfResults] = useState<{ id: string; downloads: number; likes: number; updated: string; tags: string[] }[]>([]);
+  const [hfSearching, setHfSearching] = useState(false);
+  const [showAdd, setShowAdd] = useState(false);
+  const [addName, setAddName] = useState('');
+  const [addText, setAddText] = useState('');
+  const [adding, setAdding] = useState(false);
   useEffect(() => { lsSet('lm_train_model', model); }, [model]);
   useEffect(() => { lsSet('lm_train_dataset', dataset); }, [dataset]);
   useEffect(() => { lsSet('lm_train_preset', preset); }, [preset]);
@@ -222,19 +229,53 @@ export function TrainingCard() {
     const r = await (await fetch(getApiUrl('/api/traincenter/datasets/sample'), { method: 'POST' })).json();
     if (r.dataset) { setDataset(r.dataset.id); refreshDatasets(); toast.success(t('tr.sampleAdded')); }
   };
-  const downloadHf = async () => {
-    if (!hfId.trim()) return;
+  const downloadHf = async (idArg?: string) => {
+    const id = (typeof idArg === 'string' ? idArg : hfId).trim();
+    if (!id) return;
     try {
       const r = await (await fetch(getApiUrl('/api/traincenter/datasets/download'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ hf_id: hfId.trim() }),
+        body: JSON.stringify({ hf_id: id }),
       })).json();
       if (r.error) toast.error(r.error);
-      else { toast.success(t('tr.dlStarted')); setHfId(''); setTimeout(refreshDatasets, 8000); }
+      else { toast.success(t('tr.dlStarted')); if (typeof idArg !== 'string') setHfId(''); setTimeout(refreshDatasets, 8000); }
     } catch { toast.error(t('tr.startFailed')); }
   };
   const refreshDatasets = async () => {
     try { setDatasets((await (await fetch(getApiUrl('/api/traincenter/datasets'))).json()).datasets || []); } catch { /* ignore */ }
+  };
+  // Search HuggingFace datasets (name + download count) — one click then
+  // queues the same download+normalize job as typing an exact id.
+  const searchHf = async () => {
+    const q = hfId.trim();
+    if (!q) return;
+    setHfSearching(true);
+    try {
+      const r = await (await fetch(getApiUrl(`/api/traincenter/datasets/hf_search?q=${encodeURIComponent(q)}`))).json();
+      if (r.error) { toast.error(r.error); setHfResults([]); }
+      else setHfResults(r.results || []);
+    } catch { toast.error(t('tr.startFailed')); }
+    setHfSearching(false);
+  };
+  // Your own data: pasted rows or a picked .jsonl/.json file, validated and
+  // normalized by the backend (same import path as the other sources).
+  const addOwn = async () => {
+    if (!addText.trim()) return;
+    setAdding(true);
+    try {
+      const r = await (await fetch(getApiUrl('/api/traincenter/datasets/add'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: addName.trim(), content: addText }),
+      })).json();
+      if (r.error) toast.error(r.error);
+      else {
+        toast.success(t('tr.ownAdded'));
+        setAddText(''); setAddName(''); setShowAdd(false);
+        if (r.dataset?.id) setDataset(r.dataset.id);
+        refreshDatasets();
+      }
+    } catch { toast.error(t('tr.startFailed')); }
+    setAdding(false);
   };
   const delDataset = async (id: string) => {
     await fetch(getApiUrl(`/api/traincenter/datasets/${id}`), { method: 'DELETE' });
@@ -401,14 +442,73 @@ export function TrainingCard() {
             </div>
             <div className="flex items-center gap-1.5">
               <input value={hfId} onChange={(e) => setHfId(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && downloadHf()}
+                onKeyDown={(e) => e.key === 'Enter' && (hfResults.length ? searchHf() : downloadHf())}
                 placeholder={t('tr.hfDlPlaceholder')}
                 className="h-8 min-w-0 flex-1 rounded-md border border-border/60 bg-muted/40 px-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary" />
-              <Button variant="outline" size="sm" className="h-8 shrink-0 gap-1 text-xs" onClick={downloadHf}
+              <Button variant="outline" size="sm" className="h-8 shrink-0 gap-1 text-xs" onClick={searchHf}
+                disabled={!hfId.trim() || hfSearching} title={t('tr.hfSearchTitle')}>
+                <Search className={`h-3 w-3 ${hfSearching ? 'animate-pulse' : ''}`} /> {t('tr.hfSearch')}
+              </Button>
+              <Button variant="outline" size="sm" className="h-8 shrink-0 gap-1 text-xs" onClick={() => downloadHf()}
                 disabled={!hfId.trim() || !backend?.installed} title={t('tr.hfDlTitle')}>
                 <Download className="h-3 w-3" />
               </Button>
             </div>
+            {hfResults.length > 0 && (
+              <div className="max-h-40 overflow-y-auto rounded-md border border-border/50 bg-muted/20">
+                {hfResults.map((r) => (
+                  <div key={r.id} className="flex items-center gap-2 border-b border-border/30 px-2 py-1 last:border-b-0">
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[11px] text-foreground" title={r.tags.join(', ')}>{r.id}</div>
+                      <div className="text-[10px] text-muted-foreground">{r.downloads.toLocaleString()} dl · {r.likes.toLocaleString()} ♥{r.updated ? ` · ${r.updated}` : ''}</div>
+                    </div>
+                    <Button variant="outline" size="sm" className="h-6 shrink-0 gap-1 px-2 text-[10px]"
+                      onClick={() => downloadHf(r.id)} disabled={!backend?.installed}>
+                      <Download className="h-3 w-3" /> {t('tr.download')}
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="flex items-center gap-1.5">
+              <Button variant="outline" size="sm" className="h-7 gap-1 text-[11px]" onClick={() => setShowAdd((v) => !v)}
+                title={t('tr.addOwnTitle')}>
+                <Plus className="h-3 w-3" /> {t('tr.addOwn')}
+              </Button>
+              <span className="text-[10px] text-muted-foreground">{t('tr.addOwnHint')}</span>
+            </div>
+            {showAdd && (
+              <div className="flex flex-col gap-1.5 rounded-md border border-border/50 bg-muted/20 p-2">
+                <div className="flex items-center gap-1.5">
+                  <input value={addName} onChange={(e) => setAddName(e.target.value)}
+                    placeholder={t('tr.ownNamePlaceholder')}
+                    className="h-7 min-w-0 flex-1 rounded-md border border-border/60 bg-muted/40 px-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary" />
+                  <label className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-border/60 bg-muted/40 px-2 text-[11px] text-muted-foreground hover:bg-muted/60" title={t('tr.ownFileTitle')}>
+                    <Upload className="h-3 w-3" /> {t('tr.ownFile')}
+                    <input type="file" accept=".jsonl,.json,.txt" className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        f.text().then((txt) => {
+                          setAddText(txt);
+                          if (!addName) setAddName(f.name.replace(/\.(jsonl|json|txt)$/i, ''));
+                        });
+                        e.target.value = '';
+                      }} />
+                  </label>
+                </div>
+                <textarea value={addText} onChange={(e) => setAddText(e.target.value)}
+                  placeholder={t('tr.ownTextPlaceholder')} spellCheck={false}
+                  className="h-24 w-full resize-y rounded-md border border-border/60 bg-muted/40 px-2 py-1.5 font-mono text-[11px] text-foreground focus:outline-none focus:ring-1 focus:ring-primary" />
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] text-muted-foreground">{t('tr.ownFormat')}</span>
+                  <Button size="sm" className="h-7 gap-1 text-[11px]" onClick={addOwn}
+                    disabled={!addText.trim() || adding}>
+                    <Plus className="h-3 w-3" /> {adding ? t('tr.adding') : t('tr.ownAdd')}
+                  </Button>
+                </div>
+              </div>
+            )}
             {dlJobs.map((j) => (
               <div key={j.id} className="text-[10px] text-muted-foreground">
                 {j.kind === 'dataset_download' ? t('tr.dlJob') : j.kind}: <span className={j.status === 'running' ? 'text-emerald-400' : j.status === 'failed' ? 'text-red-400' : ''}>{j.status}</span>

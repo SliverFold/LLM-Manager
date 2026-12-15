@@ -708,6 +708,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.502 (2026-12-14): **Unsloth model downloads + dataset freedom** — the Unsloth installer card downloads the top 30 GGUF repos from Hugging Face (quant picker incl. multi-shard UD groups, live progress, delete with freed GB); the Training Center adds live HF dataset search and paste-your-own datasets. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.501 (2026-12-14): **Second training engine — LLaMA-Factory** — Training Center Engine picker (Unsloth Studio | LLaMA-Factory) switches backend install, Board/Studio UI and headless runs; installer card, chat-template picker, shared adapter library. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.500 (2026-12-14): **Training Center marked Experimental** — amber Experimental badge on the card title; the fine-tuning flow is still a work in progress. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.499 (2026-12-14): **Unsloth Studio joins the backend installers** — picker entry + card with install/update/uninstall, installed/version/dir badges and shared log viewer; detection is filesystem-only so Training Center and installer agree on state. Details in [CHANGELOG.md](CHANGELOG.md).
@@ -719,7 +720,6 @@ MIT — see [LICENSE](LICENSE).
 - 0.5.491 (2026-12-14): **Preference persistence sweep** — Benchmark Center tab/suite, Benchmarks source options, LiveBench sort, Media gallery filter/sort, Cost Ledger drawer and Cloud endpoint all survive reloads now. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.490 (2026-12-14): **Collapsible “Latest speed” strip** on the Benchmarks card, with a live running badge while folded. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.489 (2026-12-14): **One way to run classic suites** — the Center's built-in LegacySuites launcher is now the single entry point (GuideLLM, Brains/Tools/LiveBench, basalt-bench). Details in [CHANGELOG.md](CHANGELOG.md).
-- 0.5.484 (2026-12-14): **Benchmark moved off the service cards** into the Benchmark Center — one place to start, watch and read benchmark runs. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.480–0.5.483 (2026-12-12): **Phone access** — drive the Manager from your phone on the LAN (Settings → Phone access: pairing QR/token, rotate, LAN origin fixes, VPN-safe pairing addresses, no more self-DoS throttle); LiteLLM Gateway gets its violet sidebar tag and can run a system-installed litellm; AppImage tab strip trimmed and labels enlarged. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.476–0.5.479 (2026-12-12): **Silent failures now ring the bell** — every non-fatal internal failure lands in the alert bell + journal, and **Settings → Diagnostics Bundle** zips redacted bug-report evidence (logs, config, GPU summary, browser console). Details in [CHANGELOG.md](CHANGELOG.md).
 - Older releases (0.5.488 and before) live on their own page:

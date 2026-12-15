@@ -94,3 +94,171 @@ LMSTUDIO_MODELS = [
     {'slug': 'ivonnet-0.8b',     'name': 'Ivonnet-0.8B (Q4_K_M)',        'repo': 'Hansda/Ivonnet-0.8B-GGUF',        'file': 'Ivonnet-0.8B-Q4_K_M.gguf',        'size': '~0.4 GB',  'vram': None, 'family': 'Ivonnet (illuin)'},
     {'slug': 'gpt-oss-20b',      'name': 'GPT-OSS 20B (Q4_K_M)',        'repo': 'unsloth/gpt-oss-20b-GGUF',       'file': 'gpt-oss-20b-Q4_K_M.gguf',         'size': '~11.6 GB', 'vram': 16, 'family': 'GPT-OSS'},
 ]
+
+
+# ---------------------------------------------------------------------------
+# Dynamic Unsloth GGUF catalog (Backend Installers → Unsloth card).
+#
+# A curated list goes stale fast — Unsloth re-ships quantizations weekly.
+# This is fetched LIVE from the HuggingFace API: the 30 most-downloaded
+# unsloth/* repos that contain GGUF files, presented newest-release-first.
+# Per-file sizes come from the repo tree API so the quant dropdown shows
+# real numbers, with a recommended default (Unsloth's own UD quants first,
+# then classic 4-bit). Cached in memory for 30 min and persisted to
+# data/unsloth_catalog.json so the card still opens offline.
+
+import json as _json
+import os as _os
+import re as _re
+import time as _time
+import urllib.request as _url
+
+_UNSLOTH_TTL = 1800
+_UNSLOTH_CACHE_FILE = _os.path.join(_os.path.dirname(__file__), 'data', 'unsloth_catalog.json')
+_unsloth_cache = {'ts': 0.0, 'models': None, 'fetched_at': ''}
+
+# Unsloth's dynamic quants first, then classic 4-bit, then anything 4-bit-ish.
+_UNSLOTH_PREF = ['UD-IQ4_XS', 'UD-Q4_K_XL', 'UD-Q4_K_M', 'UD-Q3_K_XL', 'IQ4_XS',
+                 'Q4_K_XL', 'Q4_K_M', 'Q5_K_M', 'IQ3_XXS', 'Q4_K_S', 'Q3_K_M', 'Q8_0']
+
+
+def _hf_json(url, timeout=20):
+    req = _url.Request(url, headers={'User-Agent': 'llm-manager-catalog'})
+    with _url.urlopen(req, timeout=timeout) as r:
+        return _json.loads(r.read().decode('utf-8', 'replace'))
+
+
+def _unsloth_sidecar(fn):
+    """mmproj vision projectors and MTP/dflash heads are not standalone model
+    files — the picker never offers them. BF16 copies are excluded too (raw
+    weights, not a practical local download). Multi-part shards ARE offered,
+    as a whole-quant group (see _fetch_unsloth_models)."""
+    b = fn.rsplit('/', 1)[-1].lower()
+    d = fn.lower()
+    return (b.startswith('mmproj') or b.startswith('mtp-') or b.startswith('dflash-')
+            or 'shared-' in b or d.startswith('mtp/') or d.startswith('bf16/')
+            or '-bf16' in b)
+
+
+def _unsloth_quant(stem, fn):
+    """Quant tag. Newer Unsloth repos organize by directory (UD-IQ4_XS/model.gguf)
+    — the directory is the quant; older ones use one flat file per quant, where
+    the tag is the file name after the repo's common stem."""
+    if '/' in fn:
+        return fn.split('/', 1)[0]
+    q = fn[:-5]
+    if stem and q.lower().startswith(stem.lower()):
+        q = q[len(stem):]
+    return q.lstrip('-_') or fn[:-5]
+
+
+def _fetch_unsloth_models():
+    repos = _hf_json('https://huggingface.co/api/models?author=unsloth'
+                     '&sort=downloads&direction=-1&limit=150&full=true', timeout=30)
+    picked = [m for m in repos
+              if any((s.get('rfilename') or '').lower().endswith('.gguf')
+                     for s in (m.get('siblings') or []))][:30]
+    out = []
+    for m in picked:
+        rid = m.get('modelId') or m.get('_id') or ''
+        name = _re.sub(r'-GGUF$', '', rid.split('/', 1)[-1], flags=_re.I)
+        files = []
+        try:
+            tree = _hf_json(f'https://huggingface.co/api/models/{rid}/tree/main?recursive=true',
+                            timeout=20)
+            ggufs = [t for t in tree
+                     if t.get('type') == 'file'
+                     and (t.get('path') or '').lower().endswith('.gguf')
+                     and not _unsloth_sidecar(t['path'])]
+
+            def _tsize(t):
+                return int((t.get('lfs') or {}).get('size') or t.get('size') or 0)
+
+            # Newer Unsloth repos keep big quants as multi-part shards, one
+            # folder per quant (UD-Q4_K_XL/model-00001-of-00006.gguf). A
+            # single shard is useless — offer the whole group as an include
+            # glob; download_gguf_model.sh passes it to `hf --include` and
+            # flattens the shards into the slug dir, where llama.cpp stitches
+            # them back by name.
+            singles, groups = [], {}
+            for t in ggufs:
+                p = t['path']
+                if '-of-' in p.rsplit('/', 1)[-1].lower():
+                    if '/' in p:
+                        key = ('dir', p.rsplit('/', 1)[0])
+                    else:
+                        key = ('root', _re.sub(r'-\d{4,5}-of-\d{4,5}.*$', '', p))
+                    groups.setdefault(key, []).append(t)
+                else:
+                    singles.append(t)
+            stem = ''
+            paths = [t['path'] for t in singles]
+            if paths:
+                stem = _os.path.commonprefix(paths)
+                stem = stem[:stem.rfind('.') + 1] if '.' in stem else stem
+            for t in singles:
+                files.append({'file': t['path'], 'size': _tsize(t),
+                              'quant': _unsloth_quant(stem, t['path'])})
+            for (gkind, key), parts in groups.items():
+                if len(parts) < 2 and gkind == 'dir':
+                    continue  # lone shard in a folder: skip, something is off
+                quant = key.rsplit('/', 1)[-1] if gkind == 'dir' else \
+                    _re.sub(r'^.*?(?=(UD-|SFT-|IQ?\d_|Q\d_))', '', key).rstrip('-_') or key
+                glob = f'{key}/*' if gkind == 'dir' else f'{key}-*-of-*.gguf'
+                files.append({'file': glob, 'size': sum(_tsize(p) for p in parts),
+                              'quant': _re.sub(r'^(UD-|SFT-)', '', quant),
+                              'shards': len(parts)})
+        except Exception:
+            files = []  # tree fetch failed: row shows, download disabled
+        files.sort(key=lambda f: f['size'])
+        recommended = None
+        byq = {f['quant'].upper(): f for f in files}
+        for pref in _UNSLOTH_PREF:
+            for q, f in byq.items():
+                if pref in q:
+                    recommended = f
+                    break
+            if recommended:
+                break
+        if not recommended and files:
+            mid = [f for f in files if f['size'] >= 3e9]
+            recommended = mid[0] if mid else files[0]
+        rec_bytes = recommended['size'] if recommended else 0
+        tier = ('small' if rec_bytes < 3e9 else 'medium' if rec_bytes < 12e9 else 'large')
+        out.append({'repo': rid, 'name': name,
+                    'slug': _re.sub(r'[^a-z0-9._-]+', '-', rid.split('/', 1)[-1].lower()),
+                    'downloads': m.get('downloads') or 0,
+                    'likes': m.get('likes') or 0,
+                    'updated': (m.get('lastModified') or '')[:10],
+                    'files': files,
+                    'recommended': (recommended or {}).get('file'),
+                    'size': rec_bytes, 'tier': tier})
+    out.sort(key=lambda e: e.get('updated') or '', reverse=True)  # newest releases first
+    return out
+
+
+def get_unsloth_models(refresh=False):
+    now = _time.time()
+    if not refresh and _unsloth_cache['models'] and now - _unsloth_cache['ts'] < _UNSLOTH_TTL:
+        return {'models': _unsloth_cache['models'], 'fetched_at': _unsloth_cache['fetched_at'],
+                'source': 'cache'}
+    try:
+        models = _fetch_unsloth_models()
+        fetched_at = _time.strftime('%Y-%m-%dT%H:%M:%S')
+        _unsloth_cache.update({'ts': now, 'models': models, 'fetched_at': fetched_at})
+        try:
+            _os.makedirs(_os.path.dirname(_UNSLOTH_CACHE_FILE), exist_ok=True)
+            with open(_UNSLOTH_CACHE_FILE, 'w', encoding='utf-8') as fh:
+                _json.dump({'fetched_at': fetched_at, 'models': models}, fh)
+        except OSError:
+            pass
+        return {'models': models, 'fetched_at': fetched_at, 'source': 'live'}
+    except Exception as e:
+        # Offline / HF hiccup: serve the last good catalog from disk.
+        try:
+            with open(_UNSLOTH_CACHE_FILE, encoding='utf-8') as fh:
+                blob = _json.load(fh)
+            return {'models': blob['models'], 'fetched_at': blob.get('fetched_at', ''),
+                    'source': 'stale', 'error': str(e)[:120]}
+        except (OSError, ValueError, KeyError):
+            return {'models': [], 'fetched_at': '', 'source': 'none', 'error': str(e)[:120]}
