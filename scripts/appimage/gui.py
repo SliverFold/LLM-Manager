@@ -511,9 +511,26 @@ def _webui_bridge():
         def open(self, url, title):
             o = urlsplit(url)
             host = o.hostname or ""
-            if o.scheme not in ("http", "https") or not (
-                host in ("localhost", "127.0.0.1", "::1") or host == dash_host
-            ):
+            local = (host in ("localhost", "127.0.0.1", "::1")
+                     or host == dash_host)
+            if o.scheme in ("http", "https") and not local:
+                # External site (e.g. the HuggingFace dataset pages linked
+                # from the Training card): the in-app tab renderer stays
+                # loopback-only (phishing guard), but a deliberate click on
+                # an external link goes to the system default browser —
+                # previously these were refused into silence (0.5.514).
+                try:
+                    try:
+                        from qtpy.QtGui import QDesktopServices
+                    except ImportError:
+                        from PyQt6.QtGui import QDesktopServices
+                    ok = QDesktopServices.openUrl(QUrl(url))
+                except Exception as e:  # noqa: BLE001
+                    _plog(f"[gui] external open failed: {e}")
+                    ok = False
+                _plog(f"[gui] external url -> system browser (ok={ok}): {url}")
+                return
+            if o.scheme not in ("http", "https") or not local:
                 _plog(f"[gui] refused non-local webui url: {url}")
                 return
             if self.tabs is not None:
