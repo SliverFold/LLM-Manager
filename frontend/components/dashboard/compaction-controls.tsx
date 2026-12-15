@@ -148,7 +148,7 @@ export function CompactionControls({ serviceKey, compact, defaultTargets }: { se
             </button>
             {menuOpen && (
               <div className="absolute right-0 top-full z-50 mt-1 min-w-[120px] rounded-md border border-border bg-popover p-1 shadow-lg">
-                {([['off', t('cmp.off')], ['0.5', '50%'], ['0.7', '70%'], ['0.9', '90%'], ['0.95', '95%']] as const).map(([v, label]) => {
+                {([['off', t('cmp.off')], ['0.5', '50%'], ['0.7', '70%'], ['0.75', '75%'], ['0.8', '80%'], ['0.85', '85%'], ['0.9', '90%'], ['0.95', '95%']] as const).map(([v, label]) => {
                   const cur = off ? 'off' : String(threshold);
                   return (
                     <button key={v} type="button"

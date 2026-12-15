@@ -2,6 +2,9 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.513] - 2026-12-15
+- **Finer compaction triggers** — the % dropdown now steps every 5% from 70 up: Off / 50 / 70 / 75 / 80 / 85 / 90 / 95 (was Off / 50 / 70 / 90 / 95). The option list lives only in the frontend listbox; every setter already accepts any ratio (Hermes clamps 0.30–0.95, Codex keeps its ≤90% clamp), so the backend is untouched.
+
 # [0.5.512] - 2026-12-15
 - **Archives scrollbar on the totals card** — the archive list opens unclamped for under 5 entries (verified live with 4: natural height, no scroll affordance); at 5+ it caps at 192 px with a persistent right scrollbar — `overflow-y-auto` alone stays invisible in QtWebEngine until mid-scroll, so the custom-scrollbar thumb is forced visible.
 - **Compaction explainer: thresholds apply at process start** — the note now states that a Hermes compression change lands when a Hermes process (re)starts; chats in an app opened before the change keep compacting at the old trigger. Diagnosed the "still compacting at 74%" case: this profile runs the VCC context engine, which reads `compression.threshold` only when the engine is built (default 75%); the 95% in the profile config post-dates the running app's start.
