@@ -9,6 +9,7 @@
 #   $1 = checkout dir (default ~/llama-factory); venv lives at $1/.venv.
 set -uo pipefail
 DIR="${1:-$HOME/llama-factory}"
+DIR="${DIR/#\~/$HOME}"   # bash never expands ~ inside arguments; do it here
 log() { printf '%s\n' "$*"; }
 
 command -v git >/dev/null 2>&1 || { log "ERROR: git is required"; exit 2; }

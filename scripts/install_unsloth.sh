@@ -9,6 +9,7 @@
 # The manager owns start/stop for Studio, so installer autostart is skipped.
 set -uo pipefail
 DIR="${1:-$HOME/unsloth}"
+DIR="${DIR/#\~/$HOME}"   # bash never expands ~ inside arguments; do it here
 log() { printf '%s\n' "$*"; }
 
 command -v git >/dev/null 2>&1 || { log "ERROR: git is required"; exit 2; }
