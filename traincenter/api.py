@@ -10,7 +10,7 @@ from pathlib import Path
 
 from flask import Blueprint, jsonify, request
 
-from . import adapters, datasets, engines, hardware, presets, runs
+from . import adapters, datasets, engines, hardware, presets, runs, security
 from .paths import DATASETS, ensure_dirs
 
 _bp = Blueprint('traincenter', __name__, url_prefix='/api/traincenter')
@@ -307,9 +307,19 @@ def datasets_catalog():
 @_bp.route('/datasets/download', methods=['POST'])
 def datasets_download():
     body = request.get_json(silent=True) or {}
-    hf_id = (body.get('hf_id') or '').strip()
-    if not hf_id:
+    if not (body.get('hf_id') or '').strip():
         return jsonify({'error': 'hf_id required (e.g. "tatsu-lab/alpaca")'}), 400
+    # Allow-list the values that land in the downloader's argv (CodeQL
+    # #218: py/command-line-injection). 'hf_id' is arbitrary user input —
+    # the HF search box can pick any repo — so it gets a strict id class,
+    # and split/subset get name classes. This raises -> 400 before any
+    # subprocess is built.
+    try:
+        hf_id = security.safe_id(body.get('hf_id'), 'hf_id')
+        split = security.safe_token(body.get('split'), 'split', default='train')
+        subset = security.safe_token(body.get('subset'), 'subset')
+    except security.UnsafeValue as exc:
+        return jsonify({'error': str(exc)}), 400
     backend = engines.detect()
     if not backend.get('installed'):
         return jsonify({'error': 'Install the Unsloth backend first — downloads run '
@@ -320,14 +330,17 @@ def datasets_download():
         max_records = 2000
     cmd, slug, log = datasets.download_cmd(
         Path(backend['venv']) / 'bin' / 'python', hf_id,
-        body.get('split') or 'train', body.get('subset') or '',
-        max_records)
+        split, subset, max_records)
     job_id = runs.launch('dataset_download', cmd, log)
     return jsonify({'success': True, 'job': job_id, 'dataset': slug})
 
 
 @_bp.route('/datasets/<dsid>', methods=['DELETE'])
 def datasets_delete(dsid):
+    try:
+        dsid = security.safe_slug(dsid, 'dataset id')
+    except security.UnsafeValue:
+        return jsonify({'error': 'invalid dataset id'}), 400
     d = DATASETS / dsid
     if not d.is_dir():
         return jsonify({'error': 'not found'}), 404

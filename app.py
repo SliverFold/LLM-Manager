@@ -11914,7 +11914,19 @@ def start_comfyui():
     except Exception:
         pass
 
-    comfy_dir = Path(os.path.expanduser(body.get('dir') or '~/ComfyUI-plain'))
+    # Allow-list the request-supplied dir (CodeQL #157: py/command-line-injection
+    # — comfy_dir feeds BOTH the script path and the venv python in argv, so
+    # an unchecked 'dir' let the caller pick any executable python on disk).
+    # strict id class + home containment: no spaces/shell metachars, no
+    # traversal out of the user's own tree.
+    from traincenter import security as tc_security
+    try:
+        comfy_dir = Path(tc_security.safe_path(body.get('dir') or '~/ComfyUI-plain', 'dir'))
+    except tc_security.UnsafeValue as exc:
+        return jsonify({'success': False, 'message': str(exc)}), 400
+    if not tc_security.under_root(comfy_dir, Path.home()):
+        return jsonify({'success': False,
+                        'message': 'dir must live under your home folder'}), 400
     if not (comfy_dir / 'main.py').exists():
         return jsonify({'success': False, 'message': f'No ComfyUI checkout at {comfy_dir} — install it first'}), 400
     venv_python = Path(pc.venv_python(comfy_dir / '.venv'))

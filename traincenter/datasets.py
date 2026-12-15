@@ -14,6 +14,7 @@ import urllib.request
 from pathlib import Path
 
 from .paths import DATASETS, LOGS, read_json, slugify, unique_slug, write_json
+from . import security
 
 _KINDS = ('alpaca', 'sharegpt')
 
@@ -203,7 +204,15 @@ def add_content(name: str, content: str, source: str = 'pasted'):
 def download_cmd(venv_python: Path, hf_id: str, split: str = 'train',
                  subset: str = '', max_records: int = 2000):
     """Command that runs inside the Unsloth venv (its `datasets` package) and
-    writes a normalized dataset folder. Returns (cmd, expected_id, log_file)."""
+    writes a normalized dataset folder. Returns (cmd, expected_id, log_file).
+
+    Defense in depth: every value that goes into argv is re-validated here
+    (the API route already allow-lists; CodeQL #218 is satisfied by the
+    sanitizer on the flow, and this keeps direct callers honest too).
+    """
+    hf_id = security.safe_id(hf_id, 'hf_id')
+    split = security.safe_token(split, 'split', default='train')
+    subset = security.safe_token(subset, 'subset')
     slug = unique_slug(DATASETS, hf_id.split('/')[-1] or 'hf-dataset')
     d = DATASETS / slug
     script = LOGS / f'hfget-{slug}.py'
