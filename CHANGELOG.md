@@ -2,6 +2,8 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.503] - 2026-12-14
+- **Quant lineup in the model picker** — Unsloth model download rows now show **size · recommended bit rating · quant count** (e.g. `32 GB · IQ4_XS rec · 24 quants`) instead of the repo's update date, so the interesting choice — how big and which quants — reads at a glance.
 # [0.5.502] - 2026-12-14
 - **Model downloads on the Unsloth installer card** — the Unsloth Studio card grew a **Model downloads** section: a live Hugging Face catalog of the **top 30 unsloth GGUF repos, newest first** (each with size + last update), a quantization picker built from the repo's real files (multi-shard UD groups like `UD-Q4_K_XL/*` download as a set; a recommended quant is pre-picked), one-click download with live byte progress and model/discussion source links, a "downloaded" check once files land in `~/models/gguf`, and a Delete action that reports freed GB (refusing to delete a model a running service uses). Catalog is cached on disk with a refresh button, and `hf` CLI or plain `huggingface_hub` works as the downloader (no pinned python dep in the Manager venv).
 - **Training Center datasets: search Hugging Face + add your own** — the dataset row grows a **Search** dialog that queries the live Hugging Face dataset hub (name, downloads, likes, updated) and adds any hit with one click (downloaded as a tracked job into the shared `~/train/datasets` library, normalized like everything else), plus **Add your own**: paste JSONL/sharegpt records or plain text (or pick a local `.json/.jsonl/.txt` file), name it, and it lands in the same library ready for a run; datasets can be deleted from the card.

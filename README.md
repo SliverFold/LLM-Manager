@@ -708,6 +708,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.503 (2026-12-14): **Quant lineup in the model picker** — Unsloth download rows show size · recommended bit rating · quant count (e.g. `32 GB · IQ4_XS rec · 24 quants`) instead of the update date. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.502 (2026-12-14): **Unsloth model downloads + dataset freedom** — the Unsloth installer card downloads the top 30 GGUF repos from Hugging Face (quant picker incl. multi-shard UD groups, live progress, delete with freed GB); the Training Center adds live HF dataset search and paste-your-own datasets. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.501 (2026-12-14): **Second training engine — LLaMA-Factory** — Training Center Engine picker (Unsloth Studio | LLaMA-Factory) switches backend install, Board/Studio UI and headless runs; installer card, chat-template picker, shared adapter library. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.500 (2026-12-14): **Training Center marked Experimental** — amber Experimental badge on the card title; the fine-tuning flow is still a work in progress. Details in [CHANGELOG.md](CHANGELOG.md).
@@ -718,8 +719,7 @@ MIT — see [LICENSE](LICENSE).
 - 0.5.495 (2026-12-14): **OpenViking auto-wiring** — new Hermes profiles get the plugin, memory provider and OPENVIKING_* env wired automatically when the host runs OpenViking; the card's status is now host-aware (installed on the machine beats one unwired profile). Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.492–0.5.494 (2026-12-14): **Settings dialog polish** — compact scrollable options list, amber Experimental badges on Phone access and Start-at-login, scrollbar gutter. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.491 (2026-12-14): **Preference persistence sweep** — Benchmark Center tab/suite, Benchmarks source options, LiveBench sort, Media gallery filter/sort, Cost Ledger drawer and Cloud endpoint all survive reloads now. Details in [CHANGELOG.md](CHANGELOG.md).
-- 0.5.490 (2026-12-14): **Collapsible “Latest speed” strip** on the Benchmarks card, with a live running badge while folded. Details in [CHANGELOG.md](CHANGELOG.md).
-- 0.5.489 (2026-12-14): **One way to run classic suites** — the Center's built-in LegacySuites launcher is now the single entry point (GuideLLM, Brains/Tools/LiveBench, basalt-bench). Details in [CHANGELOG.md](CHANGELOG.md).
+- 0.5.489–0.5.490 (2026-12-14): **One way to run classic suites** + **collapsible speed strip** — the Center's built-in LegacySuites launcher is the single entry point (GuideLLM, Brains/Tools/LiveBench, basalt-bench); the Benchmarks card's “Latest speed” strip folds with a live running badge. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.480–0.5.483 (2026-12-12): **Phone access** — drive the Manager from your phone on the LAN (Settings → Phone access: pairing QR/token, rotate, LAN origin fixes, VPN-safe pairing addresses, no more self-DoS throttle); LiteLLM Gateway gets its violet sidebar tag and can run a system-installed litellm; AppImage tab strip trimmed and labels enlarged. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.476–0.5.479 (2026-12-12): **Silent failures now ring the bell** — every non-fatal internal failure lands in the alert bell + journal, and **Settings → Diagnostics Bundle** zips redacted bug-report evidence (logs, config, GPU summary, browser console). Details in [CHANGELOG.md](CHANGELOG.md).
 - Older releases (0.5.488 and before) live on their own page:

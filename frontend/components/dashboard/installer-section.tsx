@@ -3527,7 +3527,11 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <ModelPicker
-                    entries={unslothModels.map((m) => ({ key: m.repo, name: m.name, tag: m.tier, meta: `${fmtBytes(m.size)} · ${m.updated}`, downloaded: m.downloaded, pct: m.download_pct }))}
+                    entries={unslothModels.map((m) => {
+                      const rec = (m.recommended || m.files?.[0]?.file || '').replace(/^UD-/, '').replace(/\/\*$/, '');
+                      const nq = m.files?.length || 0;
+                      return { key: m.repo, name: m.name, tag: m.tier, meta: `${fmtBytes(m.size)} · ${rec ? `${rec} rec` : ''}${nq ? `${rec ? ' · ' : ''}${nq} quants` : ''}`, downloaded: m.downloaded, pct: m.download_pct };
+                    })}
                     value={unslothModel}
                     onChange={(v) => {
                       setUnslothModel(v);
