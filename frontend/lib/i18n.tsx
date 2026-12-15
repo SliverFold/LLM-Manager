@@ -944,6 +944,7 @@ const en: Record<string, string> = {
   'tr.st.running': 'running',
   'tr.st.done': 'done',
   'tr.st.failed': 'failed',
+  'tr.st.stopping': 'stopping',
   'tr.st.cancelled': 'cancelled',
   'tr.st.interrupted': 'interrupted',
   'tr.st.queued': 'queued',
