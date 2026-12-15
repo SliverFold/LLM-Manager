@@ -201,7 +201,7 @@ cfg = SFTConfig(
     learning_rate=LR,
     logging_steps=5,
     save_strategy="no",
-    optim="paged_adamw_8bit",
+    optim={optim!r},
     report_to=[],
     seed=42,
 )
@@ -354,6 +354,11 @@ def create_run(params, backend, free_mb=None, engine='unsloth'):
                'full': bool(preset.get('full')),
                'runs_dir': str(run_dir / 'trainer-out'),
                'adapter_dir': str(ADAPTERS / adapter_id),
+               # AMD/RDNA: paged optimizers (paged_adamw_*) silently corrupt
+               # training on Radeon (RadeonForge: loss->0, grad_norm->NaN).
+               # Non-paged 8-bit keeps the memory win without the bug.
+               'optim': ('adamw_8bit' if Path('/dev/kfd').exists()
+                         else 'paged_adamw_8bit'),
                'created': created}
         script = run_dir / 'script.py'
         script.write_text(_run_script(cfg), encoding='utf-8')

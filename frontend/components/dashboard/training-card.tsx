@@ -26,9 +26,11 @@ interface Backend { installed: boolean; checkout: string; venv: string | null; v
 interface Studio { running: boolean; port: number; url: string }
 interface Gpu { index: number; name: string; vendor: string; memory_total: number; memory_used: number }
 interface Job { id: string; kind: string; status: string; started_at: string }
+interface HwEngine { status: string; badge: string; note: string; caveats: string[]; arches: string[] }
 interface Status {
   ok: boolean; engine?: string; engines?: Record<string, Backend>;
   backend: Backend; studio: Studio; gpus: Gpu[]; jobs: Job[];
+  hardware?: { arches: string[]; engines: Record<string, HwEngine> };
   active_run: Run | null;
 }
 interface Model { name: string; path: string; size_gb: number; source: string; trainable: boolean; reason?: string | null }
@@ -323,6 +325,20 @@ export function TrainingCard() {
     return <span className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${cls}`}>{t(`tr.st.${s.status}`)}</span>;
   };
 
+  // Hardware verdict for the selected engine — viability on THIS machine
+  // comes from /api/traincenter/hardware (sourced support matrix).
+  const hw = status?.hardware?.engines?.[engine];
+  const hwLabel = (s?: string) =>
+    s === 'works' ? t('tr.hwWorks') : s === 'limited' ? t('tr.hwLimited')
+    : s === 'untested' ? t('tr.hwUntested') : s === 'none' ? t('tr.hwNone') : '';
+  const hwClass = (b?: string) =>
+    b === 'emerald' ? 'text-emerald-400 border-emerald-500/30 bg-emerald-500/10'
+    : b === 'red' ? 'text-red-400 border-red-500/30 bg-red-500/10'
+    : 'text-amber-400 border-amber-500/30 bg-amber-500/10';
+  const hwMeta = (e?: HwEngine) =>
+    e ? (e.status === 'works' ? (e.arches.join('/') || 'GPU')
+       : e.status === 'none' ? t('tr.hwNone') : hwLabel(e.status)) : undefined;
+
   return (
     <CollapsibleCard
       icon={<GraduationCap className="h-5 w-5 shrink-0 text-primary" />}
@@ -364,9 +380,11 @@ export function TrainingCard() {
           showFamilyHeader={false}
           entries={[
             { key: 'unsloth', name: 'Unsloth Studio',
-              installed: status?.engines?.unsloth?.installed ? t('inst.installed') : undefined },
+              installed: status?.engines?.unsloth?.installed ? t('inst.installed') : undefined,
+              meta: hwMeta(status?.hardware?.engines?.unsloth) },
             { key: 'llamafactory', name: 'LLaMA-Factory',
-              installed: status?.engines?.llamafactory?.installed ? t('inst.installed') : undefined },
+              installed: status?.engines?.llamafactory?.installed ? t('inst.installed') : undefined,
+              meta: hwMeta(status?.hardware?.engines?.llamafactory) },
           ]}
           value={engine}
           onChange={(v) => setEngine(v === 'llamafactory' ? 'llamafactory' : 'unsloth')}
@@ -378,6 +396,12 @@ export function TrainingCard() {
         <FlaskConical className="h-4 w-4 shrink-0 text-muted-foreground" />
         <span className="text-sm text-foreground">{t('tr.backendTitle')}</span>
         <span className="text-xs text-muted-foreground">{engine === 'llamafactory' ? t('tr.backendBlurbLf') : t('tr.backendBlurb')}</span>
+        {hw && (
+          <span className={`inline-flex items-center shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${hwClass(hw.badge)}`}
+            title={[hw.note, ...hw.caveats].join(' — ')}>
+            {hwLabel(hw.status)}
+          </span>
+        )}
         {!backend?.installed && !installJob && (
           <Button size="sm" className="h-7 gap-1 text-xs" onClick={() => startBackend(false)} disabled={installBusy}>
             <Download className="h-3 w-3" /> {t('tr.install')}
@@ -395,6 +419,16 @@ export function TrainingCard() {
           </>
         )}
       </div>
+      {hw && (hw.caveats.length > 0 || hw.status !== 'works') && (
+        <div className="text-[11px] leading-snug text-muted-foreground">
+          {hw.status !== 'works' && <div>{hw.note}</div>}
+          {hw.caveats.map((c, i) => (
+            <div key={i} className="flex gap-1.5">
+              <span className="shrink-0">•</span><span>{c}</span>
+            </div>
+          ))}
+        </div>
+      )}
       {installJob && (
         <div className="space-y-1">
           <div className="flex items-center gap-2 text-xs text-muted-foreground">

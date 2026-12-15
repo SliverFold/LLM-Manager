@@ -2,6 +2,11 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.508] - 2026-12-15
+- **Hardware badges for the Training engines** — new `traincenter/hardware.py` scores Unsloth and LLaMA-Factory against THIS machine from a sourced support matrix: Unsloth has official AMD support (RDNA 4 Full incl. gfx1201), and AMD publishes an official LLaMA-Factory playbook for RDNA 4 — so both engines badge green on the R9700/9070 with their caveats listed; RDNA 2 badges limited/untested. `GET /api/traincenter/hardware` + a `hardware` block in `/status` carry GPU names, gfx targets, verdicts and caveats; the card shows a chip per engine, the engine picker lists your gfx target, and Radeon caveat lines render under the Backend row.
+- **Radeon-safe optimizer** — the Unsloth run script no longer hardcodes `paged_adamw_8bit`: on AMD it uses `adamw_8bit`, since paged optimizers silently corrupt training on RDNA4 (loss→0, grad_norm→NaN per RadeonForge) — the same rule LLaMA-Factory's generated config already followed. The QLoRA preset note now says so instead of promising a paged optimizer.
+- Re-verified the whole Training Center GET surface live: gfx1201 verdicts green for both cards, base-model resolution and QLoRA fit math confirmed (9B AWQ → 10.4 GB).
+
 # [0.5.507] - 2026-12-15
 - **OpenCode compaction writer** — verified against opencode.ai/docs: the chip is now live, writing the `compaction` object (`auto`, `buffer` — your 90% pick becomes `"buffer": "10%"`) into `opencode.json(c)` with a `.bak-manager`.
 - **Codex + local servers**: the manager's Codex connect block now declares `capabilities = { remote_compaction = "unsupported" }` (local engines don't implement Responses-API compaction; Codex now compacts client-side instead of calling the server), and the compaction control backfills that line into existing connect blocks — idempotently, inside the right `[model_providers.llm-manager]` section.

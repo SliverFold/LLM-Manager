@@ -10,7 +10,7 @@ from pathlib import Path
 
 from flask import Blueprint, jsonify, request
 
-from . import adapters, datasets, engines, presets, runs
+from . import adapters, datasets, engines, hardware, presets, runs
 from .paths import DATASETS, ensure_dirs
 
 _bp = Blueprint('traincenter', __name__, url_prefix='/api/traincenter')
@@ -47,6 +47,7 @@ def status():
     if engine not in ('unsloth', 'llamafactory'):
         engine = 'unsloth'
     backend = engines.detect_engine(engine)
+    hw = hardware.report(_gpus())
     return jsonify({'ok': True,
                     'engine': engine,
                     'engines': engines.detect_all(),
@@ -54,9 +55,15 @@ def status():
                     'studio': (engines.board_status() if engine == 'llamafactory'
                                else engines.studio_status()),
                     'gpus': _gpus(),
+                    'hardware': hw,
                     'jobs': runs.list_jobs(),
                     'active_run': next((r for r in runs.list_runs()
                                         if r.get('status') in ('running', 'stopping')), None)})
+
+
+@_bp.route('/hardware')
+def hardware_report():
+    return jsonify({'ok': True, **hardware.report(_gpus())})
 
 
 # ------------------------------------------------------------ backend ops

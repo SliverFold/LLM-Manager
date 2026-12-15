@@ -13,7 +13,8 @@ PRESETS = {
         'label': 'QLoRA · rank 16 (recommended)',
         'quant': '4bit', 'rank': 16, 'alpha': 32,
         'lr': 2e-4, 'epochs': 3, 'batch': 4, 'grad_accum': 4, 'seq': 1024,
-        'note': '4-bit NF4 weights + bf16 LoRA math with 8-bit paged optimizer: '
+        'note': '4-bit NF4 weights + bf16 LoRA math with an 8-bit optimizer '
+                '(paged on NVIDIA, plain on Radeon — paged corrupts on RDNA): '
                 'the smallest footprint that still learns well. Loops through your '
                 'dataset 3x; rank 16 is the standard capacity for style/behavior tuning.',
     },

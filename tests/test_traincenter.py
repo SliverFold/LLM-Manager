@@ -177,10 +177,35 @@ def test_run_script_templates_format():
                quant='4bit', rank=16, alpha=32, seq=1024, lr=2e-4, epochs=3.0,
                batch=4, grad_accum=4, max_steps=0, data_file='/tmp/d.jsonl',
                adapter_dir='/tmp/ad', runs_dir='/tmp/runs', created='now', full=False,
-               dataset_id='sample')
+               dataset_id='sample', optim='paged_adamw_8bit')
     src = runs._run_script(cfg)
     assert 'FastLanguageModel' in src and 'TRAINING COMPLETE' in src
+    assert "optim='paged_adamw_8bit'" in src
     compile(src, '<run>', 'exec')  # generated code must at least parse
+
+
+def test_hardware_matrix(monkeypatch):
+    from traincenter import hardware
+    monkeypatch.setattr(hardware, 'gfx_arches', lambda ttl=120.0: ['gfx1201'])
+    rep = hardware.report([{'name': 'Radeon R9700 OCM', 'vendor': 'amd',
+                            'memory_total': 32768}])
+    for eng in ('unsloth', 'llamafactory'):
+        assert rep['engines'][eng]['status'] == 'works', eng
+        assert rep['engines'][eng]['caveats'], eng  # Radeon caveats must show
+    # NVIDIA rig: plain works, no Radeon caveats
+    rep = hardware.report([{'name': 'RTX 4080', 'vendor': 'nvidia',
+                            'memory_total': 16384}])
+    assert all(e['status'] == 'works' and not e['caveats']
+               for e in rep['engines'].values())
+    # RDNA 2: unsloth limited, LF untested
+    monkeypatch.setattr(hardware, 'gfx_arches', lambda ttl=120.0: ['gfx1030'])
+    rep = hardware.report([{'name': 'RX 6800', 'vendor': 'amd',
+                            'memory_total': 16384}])
+    assert rep['engines']['unsloth']['status'] == 'limited'
+    assert rep['engines']['llamafactory']['status'] == 'untested'
+    # no GPUs at all
+    rep = hardware.report([])
+    assert rep['engines']['unsloth']['status'] == 'none'
 
 
 
@@ -195,7 +220,7 @@ def test_full_finetune_preset_and_scripts(tmp_path):
                quant='none', rank=0, alpha=0, seq=1024, lr=1e-5, epochs=2.0,
                batch=2, grad_accum=8, max_steps=-1, data_file='/tmp/d.jsonl',
                adapter_dir='/tmp/ad', runs_dir='/tmp/runs', created='now',
-               dataset_id='sample', full=True)
+               dataset_id='sample', full=True, optim='adamw_8bit')
     src = runs._run_script(cfg)
     assert 'FULL = True' in src and 'full_finetuning=FULL' in src
     compile(src, '<run>', 'exec')
