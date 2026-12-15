@@ -86,3 +86,6 @@ config/update_history.json
 config/alerts.json
 config/cloud.json
 config/keys/
+
+# runtime caches (regenerated on demand)
+data/
