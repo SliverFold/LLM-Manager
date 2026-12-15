@@ -230,6 +230,23 @@ def aider_set(data):
     return {'success': True, 'errors': [], 'aider_tokens': int(tokens)}
 
 
+def _insert_in_section(lines, header, newline):
+    """Insert `newline` at the end of the TOML table `header` unless the key
+    is already there."""
+    try:
+        i = next(k for k, ln in enumerate(lines) if ln.strip() == header)
+    except StopIteration:
+        return lines
+    key = newline.split('=', 1)[0].strip()
+    j = next((k for k in range(i + 1, len(lines)) if lines[k].strip().startswith('[')), len(lines))
+    if any(ln.strip().startswith(key + ' =') or ln.strip().startswith(key + '=') for ln in lines[i + 1:j]):
+        return lines
+    while j > i + 1 and not lines[j - 1].strip():
+        j -= 1
+    lines.insert(j, newline)
+    return lines
+
+
 def codex_get():
     p = FRONTEND_CONFIG_PATHS['codex']
     if not p.exists():
@@ -256,8 +273,53 @@ def codex_set(data):
                                f'model_auto_compact_token_limit = {limit}', anchor=r'^\[')
     lines = _replace_or_insert(lines, r'^model_auto_compact_token_limit_scope\s*=',
                                'model_auto_compact_token_limit_scope = "total"', anchor=r'^\[')
+    # Backfill for connect blocks written before the capability existed:
+    # local engines can't do Responses-API remote compaction.
+    lines = _insert_in_section(lines, '[model_providers.llm-manager]',
+                               'capabilities = { remote_compaction = "unsupported" }')
     p.write_text('\n'.join(lines) + '\n')
     return {'success': True, 'errors': [], 'auto_compact_limit': limit}
+
+
+# opencode (SST): top-level "compaction" object in opencode.json(c) —
+# auto (bool), buffer ("10%" = compact ~10% before the window fills;
+# default "15%"), keep.tokens (default 15000). Docs: opencode.ai/docs/config.
+def opencode_get():
+    p = FRONTEND_CONFIG_PATHS['opencode']
+    for path in (p, Path(str(p) + 'c')):
+        if path.exists():
+            try:
+                cfg = json.loads(path.read_text())
+            except (OSError, ValueError):
+                return {'present': True, 'supported': True,
+                        'error': 'config unreadable (JSONC comments? edit manually)'}
+            comp = cfg.get('compaction') or {}
+            return {'present': True, 'supported': True,
+                    'enabled': comp.get('auto', True),
+                    'buffer': comp.get('buffer', '15%'),
+                    'keep_recent_tokens': (comp.get('keep') or {}).get('tokens', 15000)}
+    return {'present': False, 'supported': True}
+
+
+def opencode_set(data):
+    p = FRONTEND_CONFIG_PATHS['opencode']
+    if not p.exists() and Path(str(p) + 'c').exists():
+        p = Path(str(p) + 'c')  # write back into whichever flavor exists
+    try:
+        cfg = json.loads(p.read_text()) if p.exists() else {}
+    except (OSError, ValueError) as e:
+        return {'success': False, 'errors': [f'cannot parse config: {e}']}
+    if p.exists():
+        _backup(p)
+    comp = cfg.setdefault('compaction', {})
+    if data.get('enabled') is not None:
+        comp['auto'] = bool(data['enabled'])
+    th = data.get('threshold')
+    if th is not None and data.get('enabled') is not False:
+        comp['buffer'] = f"{max(1, min(99, round(100 - float(th) * 100)))}%"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(cfg, indent=2) + '\n')
+    return {'success': True, 'errors': [], 'buffer': comp.get('buffer')}
 
 
 def openclaw_get():

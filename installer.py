@@ -433,6 +433,10 @@ def _build_tool_block(tool, model_id, port, api_key, service_key):
                  # "chat" was removed in recent codex versions (0.172+);
                  # the local engines serve the /v1/responses API.
                  'wire_api = "responses"',
+                 # Local engines don't implement Responses-API compaction; tell
+                 # Codex to compact client-side instead of calling into the
+                 # server for it (official config reference, capabilities).
+                 'capabilities = { remote_compaction = "unsupported" }',
                  tail]
     else:  # aider — YAML: last key wins, so appending our block is enough
         lines = [head,

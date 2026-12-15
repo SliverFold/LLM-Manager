@@ -93,6 +93,31 @@ def test_openclaw_set_creates_nested_block(tmp_path, monkeypatch):
     assert _j.loads(cfg.read_text())['gateway']['port'] == 8080  # untouched siblings
 
 
+def test_opencode_set_buffer_and_disable(tmp_path, monkeypatch):
+    cfg = tmp_path / 'opencode.json'
+    monkeypatch.setitem(F.FRONTEND_CONFIG_PATHS, 'opencode', cfg)
+    r = F.opencode_set({'threshold': 0.9, 'enabled': True})
+    assert r['buffer'] == '10%'
+    st = F.opencode_get()
+    assert st['enabled'] is True and st['keep_recent_tokens'] == 15000
+    F.opencode_set({'enabled': False})
+    assert F.opencode_get()['enabled'] is False
+
+
+def test_codex_backfills_capability_in_provider_section(tmp_path, monkeypatch):
+    cfg = tmp_path / 'config.toml'
+    cfg.write_text('model = "m"\n\n[model_providers.llm-manager]\nname = "x"\nwire_api = "responses"\n\n[other]\nx = 1\n')
+    monkeypatch.setitem(F.FRONTEND_CONFIG_PATHS, 'codex', cfg)
+    F.codex_set({'threshold': 0.9, 'context_length': 100000})
+    txt = cfg.read_text()
+    assert 'capabilities = { remote_compaction = "unsupported" }' in txt
+    assert txt.index('remote_compaction') < txt.index('[other]')
+    assert txt.index('remote_compaction') > txt.index('[model_providers.llm-manager]')
+    # idempotent: second run does not duplicate
+    F.codex_set({'threshold': 0.9, 'context_length': 100000})
+    assert cfg.read_text().count('remote_compaction') == 1
+
+
 def test_frontend_present(tmp_path, monkeypatch):
     monkeypatch.setitem(F.FRONTEND_CONFIG_PATHS, 'aider', tmp_path / 'nope.yml')
     assert F.frontend_present('aider') is False

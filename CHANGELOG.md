@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.507] - 2026-12-15
+- **OpenCode compaction writer** — verified against opencode.ai/docs: the chip is now live, writing the `compaction` object (`auto`, `buffer` — your 90% pick becomes `"buffer": "10%"`) into `opencode.json(c)` with a `.bak-manager`.
+- **Codex + local servers**: the manager's Codex connect block now declares `capabilities = { remote_compaction = "unsupported" }` (local engines don't implement Responses-API compaction; Codex now compacts client-side instead of calling the server), and the compaction control backfills that line into existing connect blocks — idempotently, inside the right `[model_providers.llm-manager]` section.
+
 # [0.5.506] - 2026-12-15
 - **Compaction controls on the cards** — every service card now has a Compaction row under the context slider, and every frontend installer card (Hermes, VCC, Codex, Aider, OpenClaw, OpenCode, OpenHands) carries a compact one under its own controls. Pick which frontends to target with chips, choose the trigger point (Off / 50% / 70% / 90% / 95% of the context window), Set or Apply to all. A hover popout explains what compaction does, why ~90% suits 200K+ windows, and when to drop lower.
 - **One YAML for Hermes + VCC, token counters nullled** — Hermes/VCC writes go through `hermes config set/unset` against the right profile (comment-preserving: the 2000-comment default config survives byte-identical round-trips), and `compression.threshold_tokens` / `threshold_tokens_cap` are always **un-set** so an absolute token counter can't silently override the percentage — the usual cause of "why did it compact at 73%?" surprises.
