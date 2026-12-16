@@ -12,7 +12,7 @@
 // All rows embed the ORIGINAL components — no logic is duplicated here,
 // only the Restart action (whose confirm+poll lives on in this file).
 import { useEffect, useState } from 'react';
-import { Download, FileText, Power, RefreshCw, Settings, Smartphone } from 'lucide-react';
+import { Download, FileText, Globe, Power, RefreshCw, Settings } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -134,7 +134,7 @@ export function SettingsButton() {
     }
   };
 
-  // -- Phone access (LAN pairing) -------------------------------------------
+  // -- Networking (phone/LAN access + Manager peers) ------------------------
   // One phone drive from the same network: the backend owns
   // config/security.env (HOST/HOSTNAME=0.0.0.0 + MANAGER_TOKEN) and the
   // security gate; this row just flips it and renders the pairing QR.
@@ -375,7 +375,7 @@ export function SettingsButton() {
                     disabled={phoneBusy}
                     onChange={e => setPhoneAccess(e.target.checked)}
                   />
-                  <Smartphone className="h-3 w-3" />
+                  <Globe className="h-3 w-3" />
                 </label>
               )}
             </div>

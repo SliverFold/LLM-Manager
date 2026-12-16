@@ -5100,7 +5100,7 @@ def phone_access_get():
         'token': tok if enabled else '',
         'pairing_url': _phone_pairing_url(tok) if enabled else '',
         'message': '' if supported else
-            'Phone access needs the service install — AppImage and ad-hoc '
+            'Networking needs the service install — AppImage and ad-hoc '
             'runs stay loopback-only.',
     })
 
@@ -5117,7 +5117,7 @@ def phone_access_set():
                         'pairing_url': _phone_pairing_url(cur_tok)})
     if not _systemd_units_active():
         return jsonify({'success': False, 'message':
-                        'Phone access needs the service install — AppImage '
+                        'Networking needs the service install — AppImage '
                         'and ad-hoc runs stay loopback-only.'}), 400
     import secrets
     for k in _PHONE_KEYS:
@@ -5150,12 +5150,12 @@ def phone_access_set():
             stderr=subprocess.DEVNULL)
     return jsonify({'success': True, 'enabled': want, 'token': tok,
                     'pairing_url': _phone_pairing_url(tok), 'restarting': True,
-                    'message': ('Phone access on — scan the QR (or open the '
-                                'link) on the phone. Both services restart '
+                    'message': ('Networking on — scan the QR (or open the '
+                                'link) on the device. Both services restart '
                                 'now; reload the dashboard after a few '
                                 'seconds.'
                                 if want else
-                                'Phone access off — LAN callers are refused '
+                                'Networking off — LAN callers are refused '
                                 'again; sockets re-bind to loopback shortly.')})
 
 
@@ -5165,7 +5165,7 @@ def phone_access_rotate():
     kv, order, _tok, enabled = _phone_state()
     if not enabled:
         return jsonify({'success': False,
-                        'message': 'Phone access is off.'}), 400
+                        'message': 'Networking is off.'}), 400
     import secrets
     tok = 'mk-' + secrets.token_urlsafe(24)
     kv['MANAGER_TOKEN'] = tok
