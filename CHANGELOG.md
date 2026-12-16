@@ -2,6 +2,11 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.523] - 2026-12-16
+
+- **Access-info panel in Settings → Networking** — a new 'Access info & firewall' popout (shown when networking is on) presents the live Manager key (masked until revealed, one-click copy), the pairing URL with its own copy button, the LAN address, every port that must be reachable (dashboard 3000, API/peers 9000, Hermes Web UI 9120), and the host firewall actually detected on the machine (ufw / firewalld / Windows Defender / none) with paste-ready rules scoped to the machine's real subnet. Backed by a new `/api/network-info` endpoint — behind the same token gate as everything else, detection deliberately unprivileged, cached 60 s. +2 tests pin the payload shape and the gate.
+- **Logs can finally be highlighted and copied** — tail-follow pollers replaced the log text every few seconds and React's re-render silently dropped whatever the user was mid-select on (the 'logs cannot be copied' complaint). A selection inside any log `<pre>` now pauses the poller until released (lib/selection). Copy buttons were added to every remaining log surface: the shared log dialog header (covers Manager log and all service cards), the Training Center install log and per-run log. Inside the AppImage window they route through the native clipboard bridge, where page-side APIs stay dead.
+
 # [0.5.522] - 2026-12-16
 
 - **Hermes Web UI links stop dead-ending at 127.0.0.1 on phones** — the chat card's 'Open Hermes Web UI' button minted a loopback launch link, which a phone can only ever fail on. `/api/hermes/webapp-link` now rewrites the host to the machine's LAN address when the request arrived from a non-loopback client (socket peer or the proxy's X-Manager-Remote stamp), one-use ticket fragment intact; loopback callers keep the local link. Serving the webapp on the LAN also requires `hermes webapp --host` (which forces webapp sign-in) and a firewall opening for 9120. New tests pin both caller classes.

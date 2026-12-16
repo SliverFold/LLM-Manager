@@ -12,11 +12,12 @@
 // All rows embed the ORIGINAL components — no logic is duplicated here,
 // only the Restart action (whose confirm+poll lives on in this file).
 import { useEffect, useState } from 'react';
-import { Download, FileText, Globe, Power, RefreshCw, Settings } from 'lucide-react';
+import { Check, Copy, Download, Eye, EyeOff, FileText, Globe, Power, RefreshCw, Settings, Shield } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { getApiUrl, readJson } from '@/lib/api-config';
+import { copyText } from '@/lib/clipboard';
 import { installClientConsole, clientConsoleTail } from '@/lib/client-console';
 import { getSettings, saveSettings } from '@/lib/dashboard-settings';
 import { useLang } from '@/lib/i18n';
@@ -177,6 +178,34 @@ export function SettingsButton() {
       setPhoneBusy(false);
     }
   };
+  // Access-info panel (0.5.523): everything a device that cannot reach
+  // this Manager needs — the live key (masked until revealed), the LAN
+  // address/ports, and the host firewall's kind + ready-to-paste rules.
+  // Fetched only when networking is on; the endpoint sits behind the same
+  // token gate, so a caller that can read this already passed the gate.
+  interface NetInfo {
+    success: boolean; enabled: boolean; token: string; pairing_url: string;
+    lan_ip: string; ports: { port: number; what: string }[];
+    firewall: { kind: string; status: string; subnet: string; commands: string[] };
+  }
+  const [netInfo, setNetInfo] = useState<NetInfo | null>(null);
+  const [netOpen, setNetOpen] = useState(false);
+  const [netReveal, setNetReveal] = useState(false);
+  const [netCopied, setNetCopied] = useState('');
+  const copyNet = async (id: string, text: string) => {
+    if (await copyText(text)) {
+      setNetCopied(id);
+      setTimeout(() => setNetCopied(''), 1500);
+    }
+  };
+  useEffect(() => {
+    if (!phone?.enabled) return;
+    fetch(getApiUrl('/api/network-info'))
+      .then(r => readJson<NetInfo>(r))
+      .then(d => { if (d.success) setNetInfo(d); })
+      .catch(() => { /* backend down: panel shows skeleton then nothing */ });
+  }, [phone?.enabled, phone?.pairing_url]);
+
   const rotatePhone = async () => {
     setPhoneBusy(true);
     try {
@@ -386,8 +415,15 @@ export function SettingsButton() {
                   : <div className="h-[104px] w-[104px] shrink-0 animate-pulse rounded bg-muted" />}
                 <div className="min-w-0 flex-1">
                   <div className={labelCls}>{t('page.setPhonePair')}</div>
-                  <div className="mt-1 break-all font-mono text-[10px] text-muted-foreground select-all">
-                    {phone.pairing_url}
+                  <div className="mt-1 flex items-start gap-1">
+                    <div className="min-w-0 flex-1 break-all font-mono text-[10px] text-muted-foreground select-all">
+                      {phone.pairing_url}
+                    </div>
+                    <button type="button" title={t('page.setNetCopy')}
+                            className="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground"
+                            onClick={() => copyNet('pair', phone.pairing_url)}>
+                      {netCopied === 'pair' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    </button>
                   </div>
                   <Button size="sm" variant="outline" onClick={rotatePhone}
                           disabled={phoneBusy} className="mt-2 h-7 gap-1 px-2 text-[11px]">
@@ -395,6 +431,91 @@ export function SettingsButton() {
                     {t('page.setPhoneRotate')}
                   </Button>
                 </div>
+              </div>
+            )}
+            {!!phone?.enabled && (
+              <div className="py-1.5 border-b border-border last:border-b-0">
+                <Button size="sm" variant="outline" onClick={() => setNetOpen(o => !o)}
+                        className="h-7 gap-1 px-2 text-[11px]">
+                  <Shield className="h-3 w-3" /> {t('page.setNetInfo')}
+                </Button>
+                {netOpen && (netInfo ? (
+                  <div className="mt-2 space-y-2.5 rounded-lg border border-border/60 bg-muted/30 p-3">
+                    {/* Manager key — masked by default, reveal + copy */}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className={labelCls}>{t('page.setNetKey')}</div>
+                      <code className="min-w-0 flex-1 break-all font-mono text-[10px] text-foreground select-all">
+                        {netInfo.token
+                          ? (netReveal ? netInfo.token
+                                       : netInfo.token.slice(0, 3) + '•'.repeat(Math.max(6, netInfo.token.length - 3)))
+                          : '—'}
+                      </code>
+                      <button type="button" title={t(netReveal ? 'page.setNetHide' : 'page.setNetShow')}
+                              className="rounded p-1 text-muted-foreground hover:text-foreground"
+                              onClick={() => setNetReveal(v => !v)}>
+                        {netReveal ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                      </button>
+                      <button type="button" title={t('page.setNetCopy')} disabled={!netInfo.token}
+                              className="rounded p-1 text-muted-foreground hover:text-foreground disabled:opacity-40"
+                              onClick={() => copyNet('key', netInfo.token)}>
+                        {netCopied === 'key' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                      </button>
+                    </div>
+                    {/* LAN address + open ports */}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className={labelCls}>{t('page.setNetAddr')}</div>
+                      <code className="break-all font-mono text-[10px] text-foreground select-all">{netInfo.lan_ip || '—'}</code>
+                      <button type="button" title={t('page.setNetCopy')} disabled={!netInfo.lan_ip}
+                              className="rounded p-1 text-muted-foreground hover:text-foreground disabled:opacity-40"
+                              onClick={() => copyNet('ip', netInfo.lan_ip)}>
+                        {netCopied === 'ip' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className={labelCls}>{t('page.setNetPorts')}</div>
+                      {netInfo.ports.map(p => (
+                        <span key={p.port} className="rounded bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] select-all">
+                          {p.port} <span className="text-muted-foreground">{p.what}</span>
+                        </span>
+                      ))}
+                    </div>
+                    {/* Firewall: what was detected + paste-ready rules */}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className={labelCls}>{t('page.setNetFw')}</div>
+                      <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
+                        {netInfo.firewall.kind} · {netInfo.firewall.status}
+                      </Badge>
+                      {netInfo.firewall.commands.length > 0 && (
+                        <button type="button" title={t('page.setNetCopyAll')}
+                                className="ml-auto rounded p-1 text-muted-foreground hover:text-foreground"
+                                onClick={() => copyNet('all', netInfo.firewall.commands.join('\n'))}>
+                          {netCopied === 'all' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                          <span className="ml-1 text-[10px]">{t('page.setNetCopyAll')}</span>
+                        </button>
+                      )}
+                    </div>
+                    {netInfo.firewall.commands.length > 0 ? (
+                      <div className="space-y-1">
+                        <div className={hintCls}>{t('page.setNetRules')}</div>
+                        {netInfo.firewall.commands.map((c, i) => (
+                          <div key={i} className="flex items-start gap-1">
+                            <code className="min-w-0 flex-1 break-all font-mono text-[10px] text-muted-foreground select-all">{c}</code>
+                            <button type="button" title={t('page.setNetCopy')}
+                                    className="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground"
+                                    onClick={() => copyNet(`cmd${i}`, c)}>
+                              {netCopied === `cmd${i}` ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                            </button>
+                          </div>
+                        ))}
+                        <div className={hintCls}>{t('page.setNetSubnetNote')}</div>
+                      </div>
+                    ) : (
+                      <div className={hintCls}>{t('page.setNetFwNone')}</div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="mt-2 h-24 animate-pulse rounded-lg bg-muted/40" />
+                ))}
               </div>
             )}
 

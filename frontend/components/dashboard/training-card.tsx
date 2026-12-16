@@ -2,11 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  BookOpen, Boxes, Download, FileText, FlaskConical, GraduationCap, Play, Plus,
+  BookOpen, Boxes, Check, Copy, Download, FileText, FlaskConical, GraduationCap, Play, Plus,
   RefreshCw, Search, Square, Trash2, Upload, ExternalLink, Info,
 } from 'lucide-react';
 import { useLang } from '@/lib/i18n';
 import { getApiUrl } from '@/lib/api-config';
+import { copyText } from '@/lib/clipboard';
+import { selectionInPre } from '@/lib/selection';
 import { openWebUI } from '@/lib/open-webui';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -150,7 +152,9 @@ export function TrainingCard() {
       try {
         const d = await (await fetch(getApiUrl(`/api/installer/logs?job=${encodeURIComponent(installJob)}`))).json();
         if (stop) return;
-        setInstallLog(String(d.log || '').split('\n').slice(-40).join('\n'));
+        // Never clobber a half-made selection (see lib/selection).
+        if (!selectionInPre())
+          setInstallLog(String(d.log || '').split('\n').slice(-40).join('\n'));
         if (d.status && d.status !== 'running') {
           setBusy('');
           setInstallJob('');
@@ -173,6 +177,9 @@ export function TrainingCard() {
       try {
         const d = await (await fetch(getApiUrl(`/api/traincenter/runs/${runLogId}/log?lines=80`))).json();
         if (!stop) {
+          // A selection inside the log pauses the follow-refresh; releasing
+          // the mouse resumes it (otherwise re-render kills the highlight).
+          if (selectionInPre()) return;
           setRunLog(d.log || '');
           requestAnimationFrame(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; });
         }
@@ -482,6 +489,8 @@ export function TrainingCard() {
         <div className="space-y-1">
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <RefreshCw className="h-3 w-3 animate-spin" /> {t('tr.backendWorking')}
+            <span className="flex-1" />
+            <LogCopy text={installLog} />
           </div>
           <pre ref={logRef} className="max-h-40 overflow-y-auto rounded-md border border-border/50 bg-black/40 p-2 text-[10px] leading-tight text-muted-foreground custom-scrollbar">{installLog}</pre>
         </div>
@@ -880,10 +889,37 @@ function RunList({ status, runLogId, setRunLogId, runLog, logRef, busyRun, stopR
             </div>
           ) : null}
           {runLogId === r.id && (
-            <pre ref={logRef} className="max-h-52 overflow-y-auto rounded-md border border-border/50 bg-black/40 p-2 text-[10px] leading-tight text-muted-foreground custom-scrollbar">{runLog}</pre>
+            <div className="flex flex-col gap-1">
+              <div className="flex justify-end">
+                <LogCopy text={runLog} />
+              </div>
+              <pre ref={logRef} className="max-h-52 overflow-y-auto rounded-md border border-border/50 bg-black/40 p-2 text-[10px] leading-tight text-muted-foreground custom-scrollbar">{runLog}</pre>
+            </div>
           )}
         </div>
       ))}
     </>
+  );
+}
+
+
+// Tiny Copy button above every log <pre> — highlight-then-Ctrl+C also
+// works (the pollers stop re-rendering while a selection is open), but
+// inside the AppImage window a button is the dependable path.
+function LogCopy({ text }: { text: string }) {
+  const { t } = useLang();
+  const [copied, setCopied] = useState(false);
+  return (
+    <Button size="sm" variant="ghost"
+            className="h-6 gap-1 px-1.5 text-[10px] text-muted-foreground"
+            disabled={!text}
+            onClick={async () => {
+              if (await copyText(text)) {
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1500);
+              }
+            }}>
+      {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />} {t('lv.copy')}
+    </Button>
   );
 }

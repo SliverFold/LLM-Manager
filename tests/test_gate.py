@@ -64,3 +64,28 @@ def test_cross_site_browser_origin_refused(tok):
     r = tok.get('/api/services', headers={
         'Origin': 'http://evil.example.com'})
     assert r.status_code == 403
+
+
+def test_network_info_shape(tok, monkeypatch):
+    # The access-info bundle: live key, pairing URL, ports, firewall block.
+    monkeypatch.setattr(appmod, '_phone_state', lambda: ({}, [], TOK, True))
+    monkeypatch.setattr(appmod, '_lan_ip', lambda: '192.168.1.50')
+    r = tok.get('/api/network-info')
+    assert r.status_code == 200
+    d = r.get_json()
+    assert d['success'] and d['token'] == TOK
+    assert d['pairing_url'] == 'http://192.168.1.50:3000/?token=' + TOK
+    assert d['lan_ip'] == '192.168.1.50'
+    assert [p['port'] for p in d['ports']] == [3000, 9000, 9120]
+    fw = d['firewall']
+    assert fw['kind'] in ('ufw', 'firewalld', 'windows', 'none')
+    assert isinstance(fw['commands'], list)
+    if fw['kind'] == 'ufw':
+        assert all('192.168.1.0/24' in c for c in fw['commands'])
+
+
+def test_network_info_lan_client_needs_token(tok):
+    r = tok.get('/api/network-info', headers={
+        'X-Manager-Proxy': '1', 'X-Manager-Remote': '192.168.1.99'},
+        environ_base={'REMOTE_ADDR': '192.168.1.99'})
+    assert r.status_code == 403

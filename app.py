@@ -5230,6 +5230,124 @@ def phone_access_rotate():
 # shared-token peering by design — set MANAGER_TOKEN to the SAME value on
 # both managers (security.env) to keep auto-pair, or re-paste a pairing URL.
 
+# --- Access info (Settings → Networking panel) ----------------------------
+# One read-only bundle the UI shows when a device cannot reach this Manager:
+# the live key, the address the pairing URL uses, the ports that must be
+# open, and the machine's firewall kind/status with copy-paste-ready rules.
+# Detection is deliberately unprivileged (config files + harmless probes):
+# an admin tool must not shell out with sudo; the commands are for the user.
+
+_FW_TS = 0.0
+_FW_DATA = None
+
+
+def _lan_subnet():
+    """CIDR of the interface _lan_ip() chose (prefix read from 'ip addr';
+    /24 assumed when unparseable — the UI tells the user to adjust)."""
+    ip = _lan_ip()
+    if not ip:
+        return ''
+    prefix = 24
+    try:
+        out = subprocess.run(['ip', '-4', '-o', 'addr'],
+                             capture_output=True, text=True, timeout=5).stdout
+        for line in out.splitlines():
+            parts = line.replace('\\', ' ').split()
+            if len(parts) >= 4 and parts[3].split('/')[0] == ip and '/' in parts[3]:
+                try:
+                    prefix = int(parts[3].split('/')[1])
+                except ValueError:
+                    pass
+                break
+    except Exception:
+        pass
+    octets = ip.split('.')
+    if len(octets) != 4:
+        return ''
+    if prefix <= 24:
+        return '.'.join(octets[:3]) + '.0/24'
+    return f'{ip}/{prefix}'
+
+
+def _firewall_info(api_port):
+    """Best-effort host firewall picture, cached 60 s. 'commands' is what
+    the user should run if a LAN device is otherwise unreachable."""
+    global _FW_TS, _FW_DATA
+    now = time.time()
+    if _FW_DATA is not None and now - _FW_TS < 60:
+        return _FW_DATA
+    api_port = int(api_port or 9000)
+    ports = (DASHBOARD_PORT, api_port, 9120)  # UI, API/peers, Hermes webapp
+    subnet = _lan_subnet()
+    src = f' from {subnet}' if subnet else ''
+    kind, status, commands = 'none', 'off', []
+    if pc.IS_WINDOWS:
+        kind, status = 'windows', 'unknown'
+        commands = [
+            f'netsh advfirewall firewall add rule name="LLM-Manager {p}" '
+            f'dir=in action=allow protocol=TCP localport={p}' for p in ports]
+    elif shutil.which('ufw'):
+        enabled = None
+        try:
+            enabled = 'ENABLED=yes' in Path('/etc/ufw/ufw.conf').read_text(encoding='utf-8')
+        except OSError:
+            try:
+                r = subprocess.run(['ufw', 'status'], capture_output=True,
+                                   text=True, timeout=4)
+                out = (r.stdout or '') + (r.stderr or '')
+                enabled = 'Status: active' in out
+            except Exception:
+                enabled = None
+        kind = 'ufw'
+        status = 'on' if enabled else ('off' if enabled is False else 'unknown')
+        if enabled is not False:
+            commands = [f'sudo ufw allow proto tcp{src} to any port {p} '
+                        f'comment "LLM-Manager"' for p in ports]
+    elif shutil.which('firewall-cmd'):
+        running = None
+        try:
+            r = subprocess.run(['firewall-cmd', '--state'],
+                               capture_output=True, text=True, timeout=4)
+            running = (r.stdout or '').strip() == 'running'
+        except Exception:
+            running = None
+        kind = 'firewalld'
+        status = 'on' if running else ('off' if running is False else 'unknown')
+        if running is not False:
+            src_opt = f' source address="{subnet}"' if subnet else ''
+            commands = [
+                "sudo firewall-cmd --permanent --add-rich-rule='rule "
+                f"family=ipv4{src_opt} port port={p} protocol=tcp'"
+                for p in ports]
+            commands.append('sudo firewall-cmd --reload')
+    _FW_TS = now
+    _FW_DATA = {'kind': kind, 'status': status, 'subnet': subnet,
+                'commands': commands}
+    return _FW_DATA
+
+
+@app.route('/api/network-info', methods=['GET'])
+def network_info_get():
+    """Everything a remote device needs to reach this Manager, in one call.
+    Behind the same gate as every other route: a LAN caller already had to
+    present the token to read any of this."""
+    _kv, _order, tok, enabled = _phone_state()
+    api_port = int(os.environ.get('PORT') or 9000)
+    return jsonify({
+        'success': True,
+        'enabled': enabled,
+        'token': tok if enabled else '',
+        'pairing_url': _phone_pairing_url(tok) if enabled else '',
+        'lan_ip': _lan_ip() or '',
+        'ports': [
+            {'port': DASHBOARD_PORT, 'what': 'dashboard'},
+            {'port': api_port, 'what': 'API + Manager peers'},
+            {'port': 9120, 'what': 'Hermes Web UI chat'},
+        ],
+        'firewall': _firewall_info(api_port),
+    })
+
+
 import peers as _peers_mod  # noqa: E402
 
 

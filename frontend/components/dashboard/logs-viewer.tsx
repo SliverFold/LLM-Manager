@@ -2,8 +2,12 @@
 
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { Check, Copy } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Button } from '@/components/ui/button';
 import { getApiUrl } from '@/lib/api-config';
+import { copyText } from '@/lib/clipboard';
+import { selectionInPre } from '@/lib/selection';
 import { useLang } from '@/lib/i18n';
 import { pollMs } from '@/hooks/use-dashboard-data';
 
@@ -21,6 +25,7 @@ export function LogsViewer({ logUrl, serviceName, isOpen, onClose, pollSeconds, 
   const { t } = useLang();
   const [logs, setLogs] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [copied, setCopied] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   // Follow the tail unless the user scrolls up to read older lines.
   const stickRef = useRef(true);
@@ -30,6 +35,10 @@ export function LogsViewer({ logUrl, serviceName, isOpen, onClose, pollSeconds, 
     return fetch(getApiUrl(logUrl))
       .then(res => res.json())
       .then(result => {
+        // While the user is highlighting text, skip the refresh entirely —
+        // replacing <pre> children drops the in-progress selection, which
+        // read as "logs cannot be copied". The next tick catches up.
+        if (selectionInPre()) return;
         if (result.success) {
           setLogs(result.logs || t('lv.empty'));
         } else {
@@ -37,6 +46,7 @@ export function LogsViewer({ logUrl, serviceName, isOpen, onClose, pollSeconds, 
         }
       })
       .catch(error => {
+        if (selectionInPre()) return;
         setLogs(t('lv.loadFailed', { msg: error.message }));
       });
   }, [logUrl, t]);
@@ -74,7 +84,20 @@ export function LogsViewer({ logUrl, serviceName, isOpen, onClose, pollSeconds, 
         <DialogHeader>
           <div className="flex flex-wrap items-center justify-between gap-2 pr-8">
             <DialogTitle className="font-display">{t('lv.logsTitle', { name: serviceName })}</DialogTitle>
-            {actions ? <div className="flex items-center gap-1">{actions}</div> : null}
+            <div className="flex items-center gap-1">
+              <Button size="sm" variant="ghost"
+                      className="h-7 gap-1 px-2 text-[11px] text-muted-foreground"
+                      disabled={!logs || isLoading}
+                      onClick={async () => {
+                        if (await copyText(logs)) {
+                          setCopied(true);
+                          setTimeout(() => setCopied(false), 1500);
+                        }
+                      }}>
+                {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />} {t('lv.copy')}
+              </Button>
+              {actions}
+            </div>
           </div>
         </DialogHeader>
         <div ref={scrollRef} onScroll={onScroll} className="mt-4 min-w-0 overflow-x-auto bg-black/50 rounded-lg p-4 max-h-[60vh] overflow-y-auto border border-border/50 custom-scrollbar">
