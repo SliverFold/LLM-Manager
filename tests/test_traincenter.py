@@ -236,6 +236,72 @@ def test_full_finetune_preset_and_scripts(tmp_path):
     yaml = (tmp_path / 'run.yaml').read_text(encoding='utf-8')
     assert 'finetuning_type: full' in yaml and 'lora_rank' not in yaml
 
+
+# ---------------------------------------------------- multi-GPU DDP launch
+
+def _finish_run(run_id):
+    rec_path = runs.RUNS / run_id / 'record.json'
+    rec = runs.read_json(rec_path, {})
+    rec['status'] = 'done'
+    runs.write_json(rec_path, rec)
+
+
+def test_multi_gpu_ddp_launch(tmp_path, monkeypatch):
+    captured = {}
+
+    def fake_launch(kind, cmd, log_file, run_id, env, cwd=None):
+        captured.clear()
+        captured.update(cmd=list(cmd), env=dict(env))
+        return 'job-x'
+
+    monkeypatch.setattr(runs, '_launch_with_env', fake_launch)
+    model = tmp_path / 'model'
+    model.mkdir()
+    (tmp_path / 'bin').mkdir(exist_ok=True)
+    (tmp_path / 'bin' / 'llamafactory-cli').touch()
+    data = tmp_path / 'data.jsonl'
+    data.write_text('{"messages":[]}\n', encoding='utf-8')
+    backend = {'installed': True, 'venv': str(tmp_path), 'checkout': str(tmp_path)}
+
+    def params(extra):
+        base = {'model': str(model), 'model_name': 'm', 'dataset': 'd',
+                'data_file': str(data), 'preset': presets.preset('qlora-r16'),
+                'estimate': {}}
+        base.update(extra)
+        return base
+
+    # Unsloth x2 cards: torchrun wrapper, comma device list, P2P off (Radeon)
+    rec, err = runs.create_run(params({'gpus': [0, 1]}), backend, engine='unsloth')
+    assert err is None and rec
+    assert captured['cmd'][1:5] == ['-m', 'torch.distributed.run',
+                                    '--nproc-per-node', '2']
+    assert captured['cmd'][-1].endswith('script.py')
+    assert captured['env']['HIP_VISIBLE_DEVICES'] == '0,1'
+    assert captured['env']['CUDA_VISIBLE_DEVICES'] == '0,1'
+    assert captured['env']['NCCL_P2P_DISABLE'] == '1'
+    assert rec['gpus'] == [0, 1] and rec['gpu'] is None
+    _finish_run(rec['id'])
+
+    # LLaMA-Factory x2: documented FORCE_TORCHRUN path, plain cli argv kept
+    rec, err = runs.create_run(params({'gpus': [2, 3]}), backend,
+                               engine='llamafactory')
+    assert err is None and rec
+    assert captured['cmd'][0].endswith('llamafactory-cli') and 'train' in captured['cmd']
+    assert captured['env']['FORCE_TORCHRUN'] == '1'
+    assert captured['env']['NPROC_PER_NODE'] == '2'
+    assert captured['env']['HIP_VISIBLE_DEVICES'] == '2,3'
+    _finish_run(rec['id'])
+
+    # Single GPU (new list form AND legacy int form): no torchrun, no P2P flag
+    for extra in ({'gpus': [1]}, {'gpu': 1}):
+        rec, err = runs.create_run(params(extra), backend, engine='unsloth')
+        assert err is None and rec
+        assert 'torch.distributed.run' not in captured['cmd']
+        assert captured['env']['HIP_VISIBLE_DEVICES'] == '1'
+        assert 'NCCL_P2P_DISABLE' not in captured['env']
+        assert rec['gpu'] == 1
+        _finish_run(rec['id'])
+
 # --------------------------------------------------------------- stores
 
 def test_slug_helpers(tmp_path):

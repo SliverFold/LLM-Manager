@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.516] - 2026-12-16
+
+- **Training Center: multi-GPU training (up to 4 cards)** — the GPU row is now a chip multi-select (one chip per card with its live free VRAM; up to 4 active, the rest dim past that). Multi-GPU runs are data-parallel (DDP): Unsloth launches under `torch.distributed.run`, LLaMA-Factory via its documented `FORCE_TORCHRUN` path, and `NCCL_P2P_DISABLE=1` is set because consumer Radeon cards have no PCIe P2P — gradient sync routes through host RAM, so a pair scales ~1.6–1.8x and the slowest card paces the run. Guards: the VRAM fit check now compares against the **least-free selected card, never the sum** (DDP replicates the model on every rank), mixed AMD+NVIDIA selections are rejected (DDP can't span vendors), and >4 or unknown indices 400 before anything launches. The row carries an amber Experimental badge while Unsloth's multi-GPU support matures. Verified: launch-command/env unit tests for both engines (plus the legacy single-GPU shape), min-free estimate proven against a stub GPU table (3.2 GB, not 34.2), 202 pytest green, card probe on the deployed payload.
+
 # [0.5.515] - 2026-12-16
 
 - **Notification stack no longer piles up** — the top-right toasts used sonner's default "pile": behind cards were scaled down and laid on top of the front card (20–40 px overlap measured), and the fourth-and-beyond toasts were invisible until you hovered the corner. That hover-expansion rarely happens in the AppImage window, so notifications looked like they were overlapping each other. The Toaster now pins a flat stack: always expanded, up to 6 visible, 10 px gap. Reproduced on the packaged payload before the fix (4 toasts → 38 px overlap, 4th `data-visible=false`) and verified after deploy (5 toasts → zero pairwise overlap, uniform 10 px gaps, all visible).

@@ -321,9 +321,22 @@ def create_run(params, backend, free_mb=None, engine='unsloth'):
     epochs = float(params.get('epochs') or preset['epochs'])
     max_steps = int(params.get('max_steps') or -1)  # -1 = use epochs
     est = params.get('estimate') or {}
+    # GPU selection: 'gpus' list (multi-GPU DDP, max 4 — validated in api) or
+    # legacy single 'gpu'. DDP REPLICATES the model per rank: the VRAM fit
+    # check stays per-card (min free across the set), never the sum.
+    gpus = params.get('gpus')
+    if gpus is None:
+        g = params.get('gpu')
+        gpus = [] if g in (None, '') else [int(g)]
+    gpus = [int(g) for g in gpus]
+    multi = len(gpus) > 1
     if est.get('fit') == 'no' and not params.get('force'):
-        return None, (f"Estimated need {est.get('need_gb')} GB exceeds this card's "
-                      f"{est.get('free_gb')} GB free. Lower seq/batch or rank, or pick "
+        card = ('least-free selected card' if multi else "this card")
+        return None, (f"Estimated need {est.get('need_gb')} GB exceeds the "
+                      f"{card}'s {est.get('free_gb')} GB free"
+                      + (' (multi-GPU replicates the model on every card).'
+                         if multi else '')
+                      + ". Lower seq/batch or rank, or pick "
                       "another card.")
     name = str(params.get('name') or params.get('model_name') or 'run')
     run_id = unique_slug(RUNS, name)
@@ -333,7 +346,6 @@ def create_run(params, backend, free_mb=None, engine='unsloth'):
     run_dir = RUNS / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     created = time.strftime('%Y-%m-%dT%H:%M:%S')
-    gpu = params.get('gpu')
     if engine == 'llamafactory':
         cmd, err = _lf_command(run_dir, model, preset, seq, batch, epochs, max_steps,
                                data, ADAPTERS / adapter_id,
@@ -344,7 +356,7 @@ def create_run(params, backend, free_mb=None, engine='unsloth'):
                    {'engine': engine, 'model': model, 'preset_id': preset['id'],
                     'rank': preset['rank'], 'seq': seq, 'batch': batch,
                     'epochs': epochs, 'template': params.get('template') or 'qwen3',
-                    'full': bool(preset.get('full')),
+                    'full': bool(preset.get('full')), 'gpus': gpus,
                     'adapter_dir': str(ADAPTERS / adapter_id)})
     else:
         cfg = {'run_id': run_id, 'model': model, 'preset_id': preset['id'],
@@ -365,17 +377,34 @@ def create_run(params, backend, free_mb=None, engine='unsloth'):
         script.write_text(_run_script(cfg), encoding='utf-8')
         write_json(run_dir / 'config.json', cfg)
         env_python = str(backend.get('venv') and Path(backend['venv']) / 'bin' / 'python')
-        cmd = [env_python, str(script)]
+        if multi:
+            # Unsloth multi-GPU is their own 'coming soon' — experimental.
+            # torchrun ranks make the HF Trainer inside the script DDP-aware.
+            cmd = [env_python, '-m', 'torch.distributed.run',
+                   '--nproc-per-node', str(len(gpus)), str(script)]
+        else:
+            cmd = [env_python, str(script)]
     env = dict(os.environ)
-    if gpu is not None:
-        env['HIP_VISIBLE_DEVICES'] = str(gpu)
-        env['CUDA_VISIBLE_DEVICES'] = str(gpu)
+    if gpus:
+        vis = ','.join(str(g) for g in gpus)
+        env['HIP_VISIBLE_DEVICES'] = vis
+        env['CUDA_VISIBLE_DEVICES'] = vis
+    if multi:
+        # Consumer Radeon (RDNA4 incl.) has no PCIe P2P: RCCL must route
+        # through host RAM. Expect ~1.6-1.8x for a pair, paced by the
+        # slowest card. LLaMA-Factory's documented multi-GPU path.
+        env['NCCL_P2P_DISABLE'] = '1'
+        if engine == 'llamafactory':
+            env['FORCE_TORCHRUN'] = '1'
+            env['NPROC_PER_NODE'] = str(len(gpus))
     env['PYTORCH_HIP_ALLOC_CONF'] = 'expandable_segments:True'
     env['PYTORCH_CUDA_ALLOC_CONF'] = 'expandable_segments:True'
     record = {'id': run_id, 'adapter_id': adapter_id, 'status': 'running',
               'started': created, 'model': model, 'model_name': params.get('model_name') or model,
               'preset': preset['id'], 'engine': engine, 'seq': seq, 'batch': batch,
-              'epochs': epochs, 'gpu': gpu, 'dataset': params.get('dataset') or '',
+              'epochs': epochs, 'gpus': gpus,
+              'gpu': gpus[0] if len(gpus) == 1 else None,
+              'dataset': params.get('dataset') or '',
               'estimate': est}
     write_json(run_dir / 'record.json', record)
     # Popen with env: launch() doesn't take env, so build it here.

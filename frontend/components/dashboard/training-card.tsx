@@ -193,7 +193,7 @@ export function TrainingCard() {
       try {
         const d = await (await fetch(getApiUrl(
           `/api/traincenter/estimate?model=${encodeURIComponent(q)}&preset=${preset}` +
-          `&gpu=${encodeURIComponent(gpu)}&seq=${seq}&batch=${batch}`), { signal: cancel.signal })).json();
+          `&gpus=${encodeURIComponent(gpu)}&seq=${seq}&batch=${batch}`), { signal: cancel.signal })).json();
         setEst(d.estimate || null);
       } catch { /* aborted */ }
     }, 350);
@@ -328,7 +328,8 @@ export function TrainingCard() {
     try {
       const r = await (await fetch(getApiUrl('/api/traincenter/runs'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: q, dataset, preset, gpu: gpu === '' ? null : Number(gpu), seq, batch,
+        body: JSON.stringify({ model: q, dataset, preset,
+          gpus: gpu === '' ? [] : gpuList.map(Number), seq, batch,
           engine, template: engine === 'llamafactory' ? template : undefined }),
       })).json();
       if (r.error) toast.error(r.error);
@@ -348,6 +349,9 @@ export function TrainingCard() {
   const trainable = models.filter((m) => m.trainable);
   const blocked = models.filter((m) => !m.trainable);
   const freeGb = (g: Gpu) => Math.round(((g.memory_total || 0) - (g.memory_used || 0)) / 1024);
+  // GPU form state stays a comma-joined string ('lm_train_gpu' = '0' or
+  // '0,2'): one localStorage key, and the estimate URL is a plain query.
+  const gpuList: string[] = gpu === '' ? [] : String(gpu).split(',');
   const selectedPreset = presets.find((p) => p.id === preset);
   const dlJobs = (status?.jobs || []).filter((j) => j.kind === 'dataset_download');
   // When a download job finishes, refresh both the dataset library and the
@@ -718,13 +722,39 @@ export function TrainingCard() {
             )}
           </div>
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] font-medium text-muted-foreground">{t('tr.gpu')}</label>
-            <CustomSelect
-              items={(status?.gpus || []).map((g) => ({ value: String(g.index), label: `${g.name} · ${freeGb(g)} GB free` }))}
-              value={gpu}
-              onChange={setGpu}
-              triggerClassName="h-8 w-full rounded-md border border-border/60 bg-muted/40 px-2 text-xs text-foreground hover:bg-muted/60 flex items-center justify-between gap-2"
-            />
+            <div className="flex items-center gap-1.5">
+              <label className="text-[11px] font-medium text-muted-foreground">{t('tr.gpu')}</label>
+              {gpuList.length > 1 && (
+                <span className="rounded-md border border-amber-500/30 bg-amber-500/15 px-1.5 py-0 text-[9px] leading-4 font-medium text-amber-600 dark:text-amber-400">{t('inst.experimental')}</span>
+              )}
+              <HoverNote label={<Info className="h-3.5 w-3.5" />} className="text-muted-foreground"
+                text={t('tr.multiGpuNote')} />
+            </div>
+            {/* Multi-select up to 4 (0.5.516): DDP via torchrun; every card
+                holds a full model copy, so selection is chips with live
+                free-VRAM, not a single picker. */}
+            <div className="flex flex-wrap gap-1.5">
+              {(status?.gpus || []).map((g) => {
+                const on = gpuList.includes(String(g.index));
+                const capped = !on && gpuList.length >= 4;
+                return (
+                  <button key={g.index} type="button" disabled={capped}
+                    title={capped ? t('tr.gpuMax') : `${g.name} · ${freeGb(g)} GB free`}
+                    onClick={() => setGpu(on
+                      ? gpuList.filter((x) => x !== String(g.index)).join(',')
+                      : [...gpuList, String(g.index)].join(','))}
+                    className={`rounded-md border px-2 py-1 text-xs transition-colors ${
+                      on ? 'border-primary/50 bg-primary/10 text-foreground'
+                         : 'border-border/60 bg-muted/40 text-muted-foreground hover:bg-muted/60'
+                    } ${capped ? 'cursor-not-allowed opacity-40' : ''}`}>
+                    {g.name} · {freeGb(g)} GB free
+                  </button>
+                );
+              })}
+            </div>
+            {gpuList.length > 1 && (
+              <div className="text-[10px] text-muted-foreground">{t('tr.ddpLine', { n: gpuList.length })}</div>
+            )}
             <div className="flex items-center gap-2">
               <label className="text-[11px] text-muted-foreground">{t('tr.seq')}
                 <input type="number" min={256} max={8192} step={256} value={seq}

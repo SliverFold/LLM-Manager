@@ -235,7 +235,21 @@ def _resolve_model(q):
     return None
 
 
-def _estimate_for(model_q, preset_id, gpu_index, seq=None, batch=None):
+def _gpu_sel_list(sel):
+    """Normalize a gpu/gpus selection into an ordered, unique list of index
+    strings. Accepts None/'' (no selection), an int, '0,2', or a JSON list."""
+    if sel is None or sel == '':
+        return []
+    parts = ([str(x).strip() for x in sel] if isinstance(sel, (list, tuple))
+             else str(sel).split(','))
+    out = []
+    for p in parts:
+        if p != '' and p not in out:
+            out.append(p)
+    return out
+
+
+def _estimate_for(model_q, preset_id, gpu_sel, seq=None, batch=None):
     p = presets.preset(preset_id)
     m = _resolve_model(model_q)
     if not p or not m:
@@ -250,18 +264,21 @@ def _estimate_for(model_q, preset_id, gpu_index, seq=None, batch=None):
             pass
         size = total / 1024 ** 3
     free_mb = None
-    if gpu_index is not None:
-        for g in _gpus():
-            if str(g.get('index')) == str(gpu_index):
-                free_mb = (g.get('memory_total') or 0) - (g.get('memory_used') or 0)
-                break
+    idxs = set(_gpu_sel_list(gpu_sel))
+    if idxs:
+        frees = [(g.get('memory_total') or 0) - (g.get('memory_used') or 0)
+                 for g in _gpus() if str(g.get('index')) in idxs]
+        if frees:
+            # Multi-GPU here is DDP: the model is REPLICATED per rank, so
+            # fit is judged against the least-free selected card — never the sum.
+            free_mb = min(frees)
     return presets.estimate(size, p, seq=seq, batch=batch, free_mb=free_mb)
 
 
 @_bp.route('/estimate')
 def estimate():
     est = _estimate_for(request.args.get('model'), request.args.get('preset'),
-                        request.args.get('gpu'),
+                        request.args.get('gpus') or request.args.get('gpu'),
                         request.args.get('seq'), request.args.get('batch'))
     return jsonify({'ok': bool(est), 'estimate': est})
 
@@ -396,11 +413,26 @@ def runs_start():
     ds = datasets.find(body.get('dataset') or '')
     if not ds:
         return jsonify({'error': 'unknown dataset'}), 400
-    est = _estimate_for(m['name'], p['id'], body.get('gpu'),
+    # GPU selection: one or more cards (max 4), one vendor — DDP replicates
+    # the model per rank; mixed AMD+NVIDIA DDP is impossible (guarded here).
+    gpu_sel = body.get('gpus') if body.get('gpus') is not None else body.get('gpu')
+    gpus = _gpu_sel_list(gpu_sel)
+    known = {str(g.get('index')): g for g in _gpus()}
+    unknown = [g for g in gpus if g not in known]
+    if unknown:
+        return jsonify({'error': f"unknown GPU index: {', '.join(unknown)}"}), 400
+    if len(gpus) > 4:
+        return jsonify({'error': 'at most 4 GPUs per training run'}), 400
+    if len({(known[g].get('vendor') or '').lower() for g in gpus}) > 1:
+        return jsonify({'error': 'mixed-vendor GPU sets cannot train together '
+                                 '(multi-GPU DDP needs one vendor)'}), 400
+    est = _estimate_for(m['name'], p['id'], gpus,
                         body.get('seq'), body.get('batch'))
     params = {'model': m['path'], 'model_name': m['name'], 'dataset': ds.name,
               'data_file': str(ds / 'data.jsonl'), 'preset': p,
-              'gpu': body.get('gpu'), 'seq': body.get('seq'), 'batch': body.get('batch'),
+              'gpus': [int(g) for g in gpus],
+              'gpu': int(gpus[0]) if len(gpus) == 1 else None,
+              'seq': body.get('seq'), 'batch': body.get('batch'),
               'epochs': body.get('epochs'), 'max_steps': body.get('max_steps'),
               'name': body.get('name') or m['name'], 'force': bool(body.get('force')),
               'template': str(body.get('template') or 'qwen3'), 'estimate': est}
