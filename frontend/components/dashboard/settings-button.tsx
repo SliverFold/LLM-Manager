@@ -22,6 +22,7 @@ import { installClientConsole, clientConsoleTail } from '@/lib/client-console';
 import { getSettings, saveSettings } from '@/lib/dashboard-settings';
 import { useLang } from '@/lib/i18n';
 import { toast } from 'sonner';
+import { CustomSelect } from '@/components/ui/custom-select';
 import { announceMenuOpen, MENU_OPEN_EVENT } from './menu-coordinator';
 import { LogsViewer } from './logs-viewer';
 import { StackBackupButtons } from './stack-backup-buttons';
@@ -215,6 +216,7 @@ export function SettingsButton() {
     serving: boolean; serving_host?: string; serving_port?: number;
     lan_serving: boolean; pending_host?: string; restart_argv?: string[];
     username: string; password_set: boolean; needs_restart: boolean;
+    portal_registered?: boolean;
   }
   const [waServices, setWaServices] = useState<[string, string][]>([]);
   const [waSvc, setWaSvc] = useState('');
@@ -224,6 +226,8 @@ export function SettingsButton() {
   const [waPass, setWaPass] = useState('');
   const [waBusy, setWaBusy] = useState(false);
   const [waConfirm, setWaConfirm] = useState(false);
+  const [waShowPw, setWaShowPw] = useState(false);
+  const [waConfirmDel, setWaConfirmDel] = useState(false);
   const loadWa = useCallback((key: string) => {
     if (!key) return;
     fetch(getApiUrl('/api/hermes/webapp-access?service=' + encodeURIComponent(key)))
@@ -297,6 +301,26 @@ export function SettingsButton() {
       if (d.success) toast.success(d.message || t('page.waRestarted'));
       else toast.error(d.message || t('page.waFailed'));
       loadWa(waSvc);
+    } finally {
+      setWaBusy(false);
+    }
+  };
+  const deleteWaGate = async () => {
+    if (!waConfirmDel) {
+      setWaConfirmDel(true);
+      setTimeout(() => setWaConfirmDel(false), 4000);
+      return;
+    }
+    setWaConfirmDel(false);
+    setWaBusy(true);
+    try {
+      const res = await fetch(getApiUrl('/api/hermes/webapp-access'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ service: waSvc, action: 'delete-gate' }),
+      });
+      const d = await readJson<WaState & { message?: string }>(res);
+      if (d.success) { toast.success(d.message || t('page.waDeleted')); loadWa(waSvc); }
+      else toast.error(d.message || t('page.waFailed'));
     } finally {
       setWaBusy(false);
     }
@@ -623,10 +647,14 @@ export function SettingsButton() {
               <div className="py-1.5 border-b border-border last:border-b-0">
                 <div className={labelCls}>{t('page.waTitle')}</div>
                 <div className={hintCls}>{t('page.waHint')}</div>
-                <select value={waSvc} onChange={e => setWaSvc(e.target.value)}
-                        className="mt-1.5 h-7 w-full max-w-[280px] rounded-md border border-border bg-background px-2 text-[11px]">
-                  {waServices.map(([k, name]) => <option key={k} value={k}>{name}</option>)}
-                </select>
+                <CustomSelect
+                  className="mt-1.5 w-full max-w-[280px]"
+                  triggerClassName="h-7 w-full rounded-md border border-border bg-background px-2 text-[11px]"
+                  menuClassName="max-h-52"
+                  items={waServices.map(([k, name]) => ({ value: k, label: name }))}
+                  value={waSvc}
+                  onChange={setWaSvc}
+                />
                 {wa && (
                   <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]">
                     <Badge variant={wa.serving ? 'secondary' : 'outline'} className="px-1.5 py-0 text-[10px]">
@@ -639,6 +667,21 @@ export function SettingsButton() {
                     </span>
                   </div>
                 )}
+                {wa && (wa.username || wa.password_set) && (
+                  <div className="mt-1.5 flex items-center gap-2 rounded-md border border-border/60 bg-muted/30 px-2 py-1.5">
+                    <Shield className="h-3 w-3 shrink-0 text-muted-foreground" />
+                    <div className="min-w-0 flex-1 text-[11px]">
+                      <span className="font-mono">{wa.username || '?'}</span>
+                      {wa.portal_registered && (
+                        <Badge variant="outline" className="ml-2 px-1 py-0 text-[9px]">{t('page.waPortal')}</Badge>
+                      )}
+                    </div>
+                    <Button size="sm" variant="outline" onClick={deleteWaGate} disabled={waBusy}
+                            className="h-6 shrink-0 px-2 text-[10px] text-destructive hover:text-destructive">
+                      {waConfirmDel ? t('page.waConfirm') : t('page.waDelete')}
+                    </Button>
+                  </div>
+                )}
                 <label className="mt-2 flex cursor-pointer items-center gap-2 text-[11px]">
                   <input type="checkbox" className="accent-primary" checked={waLan}
                          onChange={e => setWaLan(e.target.checked)} />
@@ -648,9 +691,17 @@ export function SettingsButton() {
                   <input value={waUser} onChange={e => setWaUser(e.target.value)}
                          placeholder={t('page.waUser')} maxLength={64}
                          className="h-7 w-28 rounded-md border border-border bg-background px-2 text-[11px]" />
-                  <input value={waPass} onChange={e => setWaPass(e.target.value)}
-                         placeholder={wa?.password_set ? t('page.waPwSet') : t('page.waPassPh')}
-                         className="h-7 w-40 rounded-md border border-border bg-background px-2 font-mono text-[11px]" />
+                  <div className="relative">
+                    <input value={waPass} onChange={e => setWaPass(e.target.value)}
+                           type={waShowPw ? 'text' : 'password'}
+                           placeholder={wa?.password_set ? t('page.waPwSet') : t('page.waPassPh')}
+                           className="h-7 w-40 rounded-md border border-border bg-background px-2 pr-7 font-mono text-[11px]" />
+                    <Button size="sm" variant="ghost" onClick={() => setWaShowPw(v => !v)}
+                            aria-label="Toggle password visibility"
+                            className="absolute right-0 top-0 h-7 w-7 p-0">
+                      {waShowPw ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                    </Button>
+                  </div>
                   <Button size="sm" variant="outline" onClick={genWaPass}
                           className="h-7 px-2 text-[11px]">{t('page.waGen')}</Button>
                   <Button size="sm" onClick={applyWa} disabled={waBusy || !waSvc}

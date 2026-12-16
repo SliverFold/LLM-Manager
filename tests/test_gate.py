@@ -206,6 +206,43 @@ def test_webapp_access_restart_uses_captured_argv_plus_force(tok, monkeypatch):
     assert rc and rc[0][0] == ['hermes', '-p', 'default', 'gateway', 'restart', '--yes']
 
 
+def test_webapp_access_delete_gate_clears_and_repulls_bind(tok, monkeypatch):
+    fake = _CliRun(cfg={'dashboard.basic_auth': "username: 'j'\npassword_hash: 'x'"})
+    monkeypatch.setattr(appmod.subprocess, 'run', fake)
+    r = tok.post('/api/hermes/webapp-access', json={'profile': 'strata-x',
+                                                    'action': 'delete-gate'})
+    assert r.status_code == 200
+    assert r.get_json()['applied'] == ['gate-cleared']
+    sets = [c for c in fake.calls if 'config set' in ' '.join(c[0])]
+    assert sets and sets[0][0][-2:] == ['dashboard.basic_auth.password_hash', '']
+    host = [c for c in fake.calls if 'webapp --host' in ' '.join(c[0])]
+    assert host and '127.0.0.1' in host[0][0]
+
+
+def test_webapp_access_rename_requires_password(tok, monkeypatch):
+    fake = _CliRun(cfg={'dashboard.basic_auth': "username: 'j'\npassword_hash: 'x'"})
+    monkeypatch.setattr(appmod.subprocess, 'run', fake)
+    r = tok.post('/api/hermes/webapp-access', json={'profile': 'strata-x',
+                                                    'username': 'jjj'})
+    assert r.status_code == 400
+    assert 'new password' in r.get_json()['message']
+    assert not [c for c in fake.calls if 'webapp password' in ' '.join(c[0])]
+
+
+def test_webapp_access_recovers_armed_lan_from_root_config(tok, monkeypatch):
+    # Backend restarted (in-memory pending lost) but root config still says
+    # LAN while the gateway serves loopback: the banner must come back.
+    fake = _CliRun(status='Serving at http://127.0.0.1:9120',
+                   cfg={'webapp.host': '0.0.0.0',
+                        'dashboard.basic_auth': "password_hash: 'x'"})
+    monkeypatch.setattr(appmod.subprocess, 'run', fake)
+    r = tok.get('/api/hermes/webapp-access?profile=strata-x')
+    d = r.get_json()
+    assert d['needs_restart'] is True
+    assert d['pending_host'] == '0.0.0.0'
+    assert d['restart_argv'] == ['hermes', '-p', 'default', 'gateway', 'restart']
+
+
 def test_webapp_access_lan_client_needs_token(tok):
     r = tok.get('/api/hermes/webapp-access', headers={
         'X-Manager-Proxy': '1', 'X-Manager-Remote': '192.168.1.99'},

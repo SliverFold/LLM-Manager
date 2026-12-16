@@ -137,6 +137,21 @@ def _route_blanks(view):
         page._lm_routed = True
     except Exception as e:  # noqa: BLE001
         _plog(f'[gui] blank routing failed: {e}')
+
+
+def _theme_bg(view, url):
+    """Paint the empty tab with the app's theme before the page renders,
+    so opening a chat doesn't flash a white page first. The frontend's
+    themedUrl already carries the user's chosen theme in the link."""
+    try:
+        try:
+            from qtpy.QtGui import QColor
+        except Exception:  # noqa: BLE001
+            from PyQt6.QtGui import QColor
+        dark = 'theme%3Ddark' in url or 'theme=dark' in url
+        view.setBackgroundColor(QColor('#0b0b10' if dark else '#fafafa'))
+    except Exception as e:  # noqa: BLE001
+        _plog(f'[gui] theme bg failed: {e}')
     if _LOGF:
         try:
             import datetime
@@ -636,6 +651,7 @@ def _webui_bridge():
                     _follow_dark(view)
                 _grant_clipboard(view)
                 _route_blanks(view)
+                _theme_bg(view, url)
                 self.tabs.addTab(view, title or host)
                 self.tabs.setCurrentWidget(view)
                 view.load(QUrl(url))
@@ -666,6 +682,7 @@ def _webui_bridge():
                 _follow_dark(view)
             _grant_clipboard(view)
             _route_blanks(view)
+            _theme_bg(view, url)
             w.setCentralWidget(view)
             w.setWindowTitle(title or url)
             w.resize(1200, 800)

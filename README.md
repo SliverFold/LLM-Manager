@@ -708,6 +708,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.526 (2026-12-16): **Phone sign-in block became account management** — masked password with eye toggle, change + delete in place, themed dropdown, on-theme chat-tab backgrounds, and the pending-restart banner now survives backend restarts. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.525 (2026-12-16): **AppImage links and selection fixed at the Qt layer** — text is selectable/copyable in the app window, links (chat replies included) open in the system browser, and the sidebar brand opens the GitHub repo. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.524 (2026-12-16): **Phone sign-in wired into the Manager** — Settings → Networking now sets the Hermes Web UI credentials, the LAN bind, and the (explicit, two-click) gateway restart through the `hermes` CLI — no terminal commands for the user, no password in argv, no accidental restarts. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.523 (2026-12-16): **Access info where you need it; logs you can actually copy** — Settings → Networking gained an 'Access info & firewall' panel: live Manager key (masked, copy button), pairing URL copy, LAN address, the ports that must be open, and paste-ready rules for the firewall actually detected on the machine. Log viewers now pause re-rendering while you highlight text, and every log has a Copy button. Details in [CHANGELOG.md](CHANGELOG.md).

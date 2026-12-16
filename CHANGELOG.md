@@ -2,6 +2,13 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.526] - 2026-12-16
+
+- **Phone sign-in area is now account management** — the block lists the sign-in account (Hermes keeps exactly one local basic-auth account per gateway home, plus optional Nous Portal sign-in, now surfaced as a badge), the password field is masked with an **eye toggle**, it can be changed in place, and **Delete account** clears the gate through the same CLI (`password_hash` set empty) — it also pulls the bind back to loopback, because Hermes deliberately refuses to serve the Webapp on a LAN with no gate. Renaming requires a fresh password (there is no rename-only path in Hermes).
+- **'White box with a small black box' dropdown fixed** — the profile picker in that block was a native `<select>`, which Chromium/QtWebEngine paints with OS chrome regardless of CSS. It is now the same themed `CustomSelect` used by the installer log picker.
+- **Chat tabs open on-theme** — new webtabs (and the fallback window) paint their background with the user's selected theme (`theme=dark|light` already rides in the themed link) *before* the page renders; no more white flash between click and chat.
+- **Pending-restart banner survives backend restarts** — the 'gateway must restart to apply LAN' state was memory-only; it is now re-derived from the root config (`webapp.host`) on every read, with the default gateway's restart command attached.
+
 # [0.5.525] - 2026-12-16
 
 - **Text selection in the AppImage window fixed** — pywebview's `text_select` defaults to **False**, and it injects a `user-select: none` layer over the main window. That silently overrode 0.5.523's selection fix inside the AppImage (logs copied fine in a real browser, not in the app window — exactly the report). `create_window(..., text_select=True)` now.

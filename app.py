@@ -5051,6 +5051,13 @@ def _webapp_access_state(profile):
         ('127.0.0.1', '::1', 'localhost', '0.0.0.0')
     user, pw = _webapp_gate(profile)
     out['username'], out['password_set'] = user, pw
+    # Nous Portal OAuth sign-in, when registered, is a second door — there
+    # is no per-user local list in Hermes: one basic-auth account per
+    # gateway home, plus optional Portal. Surface its presence honestly.
+    out['portal_registered'] = any(
+        (Path.home() / '.hermes' / (Path('profiles') / p if p else Path())
+         / 'webapp' / 'sign-in-registration.json').exists()
+        for p in ([profile] if profile else []))
     pending = _webapp_pending_restart.get(profile or '')
     if pending:
         # The CLI refused (or could not) restart the gateway when the host
@@ -5058,7 +5065,21 @@ def _webapp_access_state(profile):
         out['pending_host'] = pending['host']
         out['restart_argv'] = pending.get('argv') or []
         out['lan_serving'] = pending['host'] == '0.0.0.0' or out['lan_serving']
-    out['needs_restart'] = bool(pending)
+    elif out['serving']:
+        # The pending dict is memory-only; a backend restart must not make
+        # an armed-but-unapplied LAN bind invisible (the user would stare
+        # at a loopback badge while config says otherwise). The host
+        # gateway reads webapp.host from the DEFAULT root's config, so
+        # compare LAN-ness against that file. For dedicated-gateway
+        # profiles this can over-eagerly flag if the *root* config is odd
+        # — harmless: the restart offered is the default gateway's, which
+        # is exactly where that value lives.
+        root_host = _webapp_cfg_get('default', 'webapp.host')
+        if root_host and (root_host == '0.0.0.0') != out['lan_serving']:
+            out['pending_host'] = root_host
+            out['restart_argv'] = ['hermes', '-p', 'default', 'gateway', 'restart']
+            out['lan_serving'] = root_host == '0.0.0.0'
+    out['needs_restart'] = bool(pending or out.get('pending_host'))
     return out
 
 
@@ -5108,10 +5129,35 @@ def set_webapp_access():
 
     applied, errors = [], []
 
+    if data.get('action') == 'delete-gate':
+        # 'Delete user' in Hermes terms = clear the single basic-auth
+        # account (set password_hash empty through the same config CLI).
+        # A non-loopback bind without a gate makes the gateway refuse to
+        # serve the Webapp at all, so pull the bind back to loopback too.
+        try:
+            r = subprocess.run(_webapp_cli_argv(profile, ['config', 'set',
+                                                          'dashboard.basic_auth.password_hash', '']),
+                               capture_output=True, text=True, timeout=30, env=env)
+            if r.returncode != 0:
+                return jsonify({'success': False, 'message': ((r.stdout or '') + (r.stderr or '')).strip()[:200]}), 400
+            subprocess.run(_webapp_cli_argv(profile, ['webapp', '--host', '127.0.0.1',
+                                                      '--no-open', '--skip-build']),
+                           capture_output=True, text=True, timeout=180, env=env)
+            _webapp_pending_restart.pop(key, None)
+            state = _webapp_access_state(profile)
+            state['applied'] = ['gate-cleared']
+            state['message'] = 'Sign-in account cleared; webapp bind returned to localhost.'
+            return jsonify(state)
+        except Exception as e:
+            return jsonify({'success': False, 'message': str(e)[:300]}), 500
+
     password = str(data.get('password') or '')
     username = str(data.get('username') or '').strip()
     if username and not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", username):
         errors.append('Username may only use letters, digits, dot, dash, underscore.')
+    cur_user = _webapp_gate(profile)[0]
+    if username and cur_user and username != cur_user and not password:
+        errors.append('Renaming the account also requires setting a new password.')
     if password and not username:
         username = _webapp_gate(profile)[0] or 'admin'
     if password and not errors:
