@@ -12016,9 +12016,14 @@ def start_comfyui():
         comfy_dir = Path(tc_security.safe_path(body.get('dir') or '~/ComfyUI-plain', 'dir'))
     except tc_security.UnsafeValue as exc:
         return jsonify({'success': False, 'message': str(exc)}), 400
-    if not tc_security.under_root(comfy_dir, Path.home()):
+    # Contain to real install territory: home + the same external data roots
+    # the Model Map scan accepts (/data, /mnt, /media). System paths (/etc,
+    # /usr, …) stay unreachable; the main.py/venv gates below further limit
+    # the flow to actual ComfyUI checkouts.
+    _comfy_roots = [Path.home()] + [Path(r) for r in ('/data', '/mnt', '/media')]
+    if not any(tc_security.under_root(comfy_dir, r) for r in _comfy_roots):
         return jsonify({'success': False,
-                        'message': 'dir must live under your home folder'}), 400
+                        'message': 'dir must live under your home folder or a /data, /mnt, /media mount'}), 400
     if not (comfy_dir / 'main.py').exists():
         return jsonify({'success': False, 'message': f'No ComfyUI checkout at {comfy_dir} — install it first'}), 400
     if not Path(pc.venv_python(comfy_dir / '.venv')).exists():

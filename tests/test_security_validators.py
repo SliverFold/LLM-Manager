@@ -36,8 +36,12 @@ def test_safe_slug_no_separators():
 
 
 def test_safe_path_expands_and_rejects_shell():
-    assert s.safe_path('~/ComfyUI-plain').endswith('/ComfyUI-plain')
-    assert s.safe_path('/home/j/ComfyUI-plain') == '/home/j/ComfyUI-plain'
+    # Compare basename/Path, not separator-literal strings: safe_path returns
+    # native separators, so '/ComfyUI-plain' literals only hold on POSIX.
+    import os
+    from pathlib import Path as _P
+    assert os.path.basename(s.safe_path('~/ComfyUI-plain')) == 'ComfyUI-plain'
+    assert _P(s.safe_path('/home/j/ComfyUI-plain')) == _P('/home/j/ComfyUI-plain')
     for bad in ['/home/j/C x', '/home/j/x;ls', '/a b', '~', 'x$(id)', '']:
         with pytest.raises(s.UnsafeValue):
             s.safe_path(bad)
@@ -57,7 +61,11 @@ def test_download_argv_is_constant():
     cmd, slug, log = datasets.download_cmd(
         __import__('pathlib').Path('/venv/bin/python'),
         'iamtarun/python_code_instructions_18k_alpaca', 'train', '', 5)
-    assert cmd == ['/venv/bin/python', str(datasets.HF_GET)]
+    # Path-compare, not string: on Windows str(Path('/venv/bin/python')) has
+    # backslashes, so the literal only matches on POSIX.
+    import pathlib as _pl
+    assert _pl.Path(cmd[0]) == _pl.Path('/venv/bin/python')
+    assert _pl.Path(cmd[1]) == datasets.HF_GET
     assert not any('python_code' in part for part in cmd)
     env = datasets.download_env('openai/gsm8k', 'train', 'main', 10, '/tmp/x')
     assert env['HF_ID'] == 'openai/gsm8k' and env['HF_MAX'] == '10'

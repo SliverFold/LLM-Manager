@@ -20,6 +20,11 @@ class _FakePopen:
 
 def _prep(tmp_path, monkeypatch):
     _FakePopen.launched = []
+    # The start route contains the checkout to home or /data,/mnt,/media
+    # roots. Point HOME (POSIX) / USERPROFILE (Windows) at the tmp sandbox so
+    # the test checkout lives inside an allowed root.
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('USERPROFILE', str(tmp_path))
     d = tmp_path / 'comfy'
     d.mkdir()
     (d / 'main.py').write_text('')
