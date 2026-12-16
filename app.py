@@ -13,6 +13,7 @@ import sys
 import atexit
 import glob
 import shutil
+import socket
 import psutil
 import json
 import signal
@@ -5121,6 +5122,8 @@ def phone_access_set():
         MANAGER_TOKEN = tok
     else:
         MANAGER_TOKEN = ''
+        _peers_mod.configure(token='')   # shared-token probes stop
+        _peers_mod.stop()                # silent: no announce/browse offline
     _write_security_env(kv, order)
     if pc.IS_WINDOWS:
         pc.restart_manager_windows('backend', delay=1)
@@ -5157,10 +5160,75 @@ def phone_access_rotate():
     kv['MANAGER_TOKEN'] = tok
     _write_security_env(kv, order)
     MANAGER_TOKEN = tok  # gate reads the global per-request: old tokens die now
+    _peers_mod.configure(token=tok)  # future shared-token probes use the new one
     return jsonify({'success': True, 'token': tok,
                     'pairing_url': _phone_pairing_url(tok),
                     'message': 'New token issued — old pairings stop '
                                'immediately; scan the new link on phones.'})
+
+
+# --- Peer Managers (LAN) ----------------------------------------------------
+# Serving side: /api/peer/* is what OTHER managers may fetch — both views
+# are allow-list projections (peers.project_services / hello_payload), so
+# start scripts, commands and key material structurally cannot leave this
+# box. The existing security gate already requires MANAGER_TOKEN from any
+# non-local caller. Local side: /api/peers* drives the Network card;
+# tokens never appear in those responses. Rotating the token breaks
+# shared-token peering by design — set MANAGER_TOKEN to the SAME value on
+# both managers (security.env) to keep auto-pair, or re-paste a pairing URL.
+
+import peers as _peers_mod  # noqa: E402
+
+
+@app.route('/api/peer/hello')
+def peer_hello():
+    return jsonify(_peers_mod.hello_payload())
+
+
+@app.route('/api/peer/services')
+def peer_services():
+    rows = {}
+    for key, svc in SERVICES.items():
+        st = check_service_status(key)
+        dp = svc.get('default_params', {})
+        rows[key] = {'name': svc.get('name'),
+                     'port': dp.get('port', svc.get('port', 8000)),
+                     'loader': svc.get('loader'),
+                     'model': svc.get('model'),
+                     'full_name': svc.get('full_name') or svc.get('model'),
+                     'status': st.get('status')}
+    return jsonify({'success': True,
+                    'services': _peers_mod.project_services(rows)})
+
+
+@app.route('/api/peers')
+def peers_list():
+    return jsonify(_peers_mod.snapshot())
+
+
+@app.route('/api/peers/pair', methods=['POST'])
+def peers_pair():
+    body = request.get_json(silent=True) or {}
+    r = _peers_mod.pair_url(str(body.get('url') or ''))
+    return jsonify(r), (200 if r.get('success') else 400)
+
+
+@app.route('/api/peers/add', methods=['POST'])
+def peers_add():
+    body = request.get_json(silent=True) or {}
+    r = _peers_mod.add_manual(str(body.get('url') or ''))
+    return jsonify(r), (200 if r.get('success') else 400)
+
+
+@app.route('/api/peers/<pid>/forget', methods=['POST'])
+def peers_forget(pid):
+    return jsonify({'success': _peers_mod.forget(pid)})
+
+
+@app.route('/api/peers/<pid>/retry', methods=['POST'])
+def peers_retry(pid):
+    r = _peers_mod.retry(pid)
+    return jsonify(r), (200 if r.get('success') else 404)
 
 
 # --- Whole-stack backup / restore ---
@@ -14620,6 +14688,22 @@ if __name__ == '__main__':
     # dashboard is closed). Daemon thread: ends with the process.
     threading.Thread(target=_totals_background_poller, daemon=True,
                      name='totals-poller').start()
+
+    # Peer Managers: when Phone/LAN access is on we're reachable anyway —
+    # announce on mDNS, browse for peers and poll paired peers' redacted
+    # service views. Loopback-only installs stay silent (configure only).
+    try:
+        _pkv, _porder, _ptok, _penabled = _phone_state()
+        _peers_mod.configure(api_port=port, token=_ptok,
+                             lan_ip=(_lan_ip() or ''),
+                             version=VERSION_FILE.read_text(
+                                 encoding='utf-8').strip(),
+                             machine=socket.gethostname(),
+                             gpu_fn=get_gpu_info)
+        if _penabled:
+            _peers_mod.start()
+    except Exception as e:
+        log_issue('peers', f'boot wiring failed: {e}')
 
     # Refresh the ~/media-models symlink hub on boot (catalog links + the
     # machine-wide model index): GGUFs added while the manager was down

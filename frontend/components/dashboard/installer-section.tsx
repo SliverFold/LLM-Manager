@@ -8,6 +8,7 @@ import { HoverNote } from '@/components/dashboard/hover-note';
 import { ModelMapCard } from '@/components/dashboard/model-map-card';
 import { MediaCurationCard } from '@/components/dashboard/media-curation-card';
 import { TrainingCard } from '@/components/dashboard/training-card';
+import { NetworkCard } from '@/components/dashboard/network-card';
 import { CloudCard } from './cloud-card';
 import { Orderable } from '@/components/dashboard/orderable';
 import { ComfyUIStats } from '@/components/dashboard/comfyui-stats';
@@ -4953,7 +4954,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   // Orderable left-column units: the page owns the saved order; the picker
   // card IS the unit (its expanded installer rides inside it via loadedCard)
   // so shuffling pickers keeps the expanded state attached to its card.
-  const LEFT_IDS = ['comfy', 'cloud', 'backend', 'frontend', 'training', 'system', 'media'];
+  const LEFT_IDS = ['comfy', 'cloud', 'backend', 'frontend', 'training', 'network', 'system', 'media'];
   const backendPickerCard = (
         <div className="rounded-xl border bg-card shadow-sm">
           <div className="flex min-h-[89px] items-center gap-3 pl-1 pr-4 py-3">
@@ -5100,6 +5101,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
     : id === 'system' ? systemPickerCard
     : id === 'media' ? <MediaCurationCard />
     : id === 'training' ? <TrainingCard />
+    : id === 'network' ? <NetworkCard />
     : null;
   const leftSeq = (() => {
     // 'comfy' is pinned first (no reorder handle) — same rule as the service
