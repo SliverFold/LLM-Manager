@@ -513,7 +513,16 @@ export default function DashboardPage() {
         onRemoved={handleServiceRemoved}
       />
 
-      <Toaster position="top-right" offset={{ top: '90px', right: '16px' }} />
+      {/* Flat, always-expanded stack (0.5.515): sonner's default 'pile' scaled
+          the cards down on top of each other (20-40 px overlap, the 4th toast
+          invisible) — in the AppImage window that read as broken popouts. */}
+      <Toaster
+        position="top-right"
+        offset={{ top: '90px', right: '16px' }}
+        expand
+        visibleToasts={6}
+        gap={10}
+      />
     </div>
   );
 }
