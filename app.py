@@ -4919,7 +4919,25 @@ def get_hermes_webapp_link():
             m = re.search(r'https?://\S+', output)
         if not m:
             return jsonify({'success': False, 'message': f'No webapp link found: {output.strip()[:300]}'}), 500
-        return jsonify({'success': True, 'url': m.group(0)})
+        url = m.group(0)
+        # A phone/LAN client cannot open 127.0.0.1 — when this request
+        # arrived from a non-loopback caller (socket peer, or the proxy's
+        # X-Manager-Remote stamp), hand the same one-use link back aimed
+        # at this machine's LAN address instead. Serving the webapp there
+        # additionally needs webapp.host bound to the LAN (hermes webapp
+        # --host, which forces sign-in) and a firewall opening for the
+        # port; the ticket fragment rides along unchanged either way.
+        peer = (request.remote_addr or '').removeprefix('::ffff:')
+        stamped = (request.headers.get('X-Manager-Remote')
+                   or '').removeprefix('::ffff:')
+        if (peer and peer not in ('127.0.0.1', '::1')) or \
+           (stamped and stamped not in ('127.0.0.1', '::1')):
+            lan = _lan_ip()
+            if lan:
+                url = re.sub(
+                    r'^(https?://)(?:127\.0\.0\.1|\[::1\]|localhost)(?=[:/]|$)',
+                    lambda g: g.group(1) + lan, url, count=1)
+        return jsonify({'success': True, 'url': url})
     except subprocess.TimeoutExpired:
         return jsonify({'success': False, 'message': 'Timed out minting the webapp link'}), 500
     except Exception as e:

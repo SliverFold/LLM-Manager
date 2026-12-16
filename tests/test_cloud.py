@@ -306,6 +306,36 @@ def test_webapp_link_cloud():
         app._ensure_cloud_hermes_profile, app.subprocess.run = orig_ensure, orig_run
 
 
+def test_webapp_link_host_rewrite():
+    print('test_webapp_link_host_rewrite')
+    client, base = setup()
+    eid = _add(client, base).get_json()['id']
+
+    orig_ensure, orig_run, orig_lan = (app._ensure_cloud_hermes_profile,
+                                       app.subprocess.run, app._lan_ip)
+    try:
+        app._ensure_cloud_hermes_profile = lambda e, ep, model: 'lan-fake'
+        app._lan_ip = lambda: '10.9.8.7'
+
+        def fake_run(cmd, **kw):
+            class R:
+                returncode, stdout, stderr = 0, \
+                    'http://127.0.0.1:9120/webapp/launch#ticket=tok123&query=%3Fprofile%3Dp', ''
+            return R()
+        app.subprocess.run = fake_run
+        r = client.get(f'/api/hermes/webapp-link?cloud={eid}')
+        u = r.get_json().get('url', '')
+        check(u.startswith('http://127.0.0.1:9120/'), 'loopback caller keeps 127.0.0.1')
+        r = client.get(f'/api/hermes/webapp-link?cloud={eid}',
+                       headers={'X-Manager-Remote': '192.168.1.146'})
+        u = r.get_json().get('url', '')
+        check(u.startswith('http://10.9.8.7:9120/'), 'LAN-stamped caller gets the LAN host')
+        check('#ticket=tok123' in u, 'one-use ticket survives the rewrite')
+    finally:
+        app._ensure_cloud_hermes_profile, app.subprocess.run, app._lan_ip = (
+            orig_ensure, orig_run, orig_lan)
+
+
 def test_set_and_frontend_choice():
     print('test_set_and_frontend_choice')
     client, base = setup()

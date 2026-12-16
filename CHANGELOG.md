@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.522] - 2026-12-16
+
+- **Hermes Web UI links stop dead-ending at 127.0.0.1 on phones** — the chat card's 'Open Hermes Web UI' button minted a loopback launch link, which a phone can only ever fail on. `/api/hermes/webapp-link` now rewrites the host to the machine's LAN address when the request arrived from a non-loopback client (socket peer or the proxy's X-Manager-Remote stamp), one-use ticket fragment intact; loopback callers keep the local link. Serving the webapp on the LAN also requires `hermes webapp --host` (which forces webapp sign-in) and a firewall opening for 9120. New tests pin both caller classes.
+
 # [0.5.521] - 2026-12-16
 
 - **No more double scrollbar on the far right** — the dashboard shell used `min-h-screen`, which let it grow with the content instead of being viewport-height: the document *and* the inner `<main>` both scrolled, stacking two scrollbar tracks at the right edge (obvious in the AppImage window, hidden by overlay scrollbars in most browsers). The shell is now `h-dvh` with `overflow-hidden`, so `<main>`'s own scroller is the only scrollbar — content-independent, at any window size. The layout quirk dates to the original frontend; taller content (Network card, multi-GPU rows) made it visible.
