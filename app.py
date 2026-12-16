@@ -4941,7 +4941,11 @@ def get_hermes_webapp_link():
     except subprocess.TimeoutExpired:
         return jsonify({'success': False, 'message': 'Timed out minting the webapp link'}), 500
     except Exception as e:
-        return jsonify({'success': False, 'message': str(e)}), 500
+        # Raw exception text goes to the log, not the wire (CodeQL stack-trace
+        # exposure: responses are reachable by any paired LAN device).
+        app.logger.exception('webapp-link failed')
+        return jsonify({'success': False,
+                        'message': f'Internal error ({type(e).__name__}); see Manager log'}), 500
 
 
 # --- Hermes Webapp phone sign-in (0.5.524) -----------------------------------
@@ -4966,6 +4970,12 @@ def get_hermes_webapp_link():
 _webapp_pending_restart = {}  # profile|'' -> {'host': target, 'argv': [restart cmd]}
 
 
+def _hermes_profiles_root():
+    """Root of Hermes profile dirs. One seam so tests (and odd installs)
+    can point it somewhere else without patching Path.home globally."""
+    return Path.home() / '.hermes' / 'profiles'
+
+
 def _webapp_profile_from_args(service_key='', profile=''):
     """Resolve the request args to a hermes profile name ('' = default).
     Mirrors webapp-link's mapping so Settings shows the same gate the
@@ -4987,6 +4997,14 @@ def _webapp_profile_from_args(service_key='', profile=''):
         try:
             _tcs.safe_token(profile, 'profile')
         except _tcs.UnsafeValue:
+            raise ValueError(f'Unknown Hermes profile: {profile}')
+        # Charset alone was not enough: safe_token allows '.', so a bare
+        # '..' sailed through and resolved OUT of the profiles dir into the
+        # default home (CodeQL #262). Require the name to be a real profile
+        # directly under ~/.hermes/profiles — an on-disk allow-list.
+        proot = _hermes_profiles_root().resolve()
+        pdir = (proot / profile).resolve()
+        if pdir.parent != proot or not pdir.is_dir():
             raise ValueError(f'Unknown Hermes profile: {profile}')
     return profile
 
@@ -5134,7 +5152,7 @@ def _webapp_access_state(profile):
     # is no per-user local list in Hermes: one basic-auth account per
     # gateway home, plus optional Portal. Surface its presence honestly.
     out['portal_registered'] = any(
-        (Path.home() / '.hermes' / (Path('profiles') / p if p else Path())
+        (_hermes_profiles_root() / (p if p else Path())
          / 'webapp' / 'sign-in-registration.json').exists()
         for p in ([profile] if profile else []))
     pending = _webapp_pending_restart.get(profile or '')
@@ -5165,7 +5183,9 @@ def get_webapp_access():
     except ValueError as e:
         return jsonify({'success': False, 'message': str(e)}), 400
     except Exception as e:
-        return jsonify({'success': False, 'message': str(e)[:300]}), 500
+        app.logger.exception('webapp-access GET failed')
+        return jsonify({'success': False,
+                        'message': f'Internal error ({type(e).__name__}); see Manager log'}), 500
 
 
 @app.route('/api/hermes/webapp-access', methods=['POST'])
@@ -5198,7 +5218,9 @@ def set_webapp_access():
             return jsonify({'success': ok, 'message': out or
                             ('Gateway restarted.' if ok else 'Gateway restart failed.')})
         except Exception as e:
-            return jsonify({'success': False, 'message': str(e)[:300]}), 500
+            app.logger.exception('webapp gateway restart failed')
+            return jsonify({'success': False,
+                            'message': f'Internal error ({type(e).__name__}); see Manager log'}), 500
 
     applied, errors = [], []
 
@@ -5229,7 +5251,9 @@ def set_webapp_access():
             state['message'] = 'Sign-in account cleared; webapp bind returned to localhost.'
             return jsonify(state)
         except Exception as e:
-            return jsonify({'success': False, 'message': str(e)[:300]}), 500
+            app.logger.exception('webapp gate clear failed')
+            return jsonify({'success': False,
+                            'message': f'Internal error ({type(e).__name__}); see Manager log'}), 500
 
     password = str(data.get('password') or '')
     username = str(data.get('username') or '').strip()
@@ -5337,7 +5361,9 @@ def restart_manager():
             )
         return jsonify({'success': True, 'message': 'Manager backend restarting. The UI will reconnect in a few seconds.'})
     except Exception as e:
-        return jsonify({'success': False, 'message': f'Failed to restart manager: {e}'}), 500
+        app.logger.exception('manager restart failed')
+        return jsonify({'success': False,
+                        'message': f'Failed to restart manager ({type(e).__name__}); see Manager log'}), 500
 
 
 # --- Phone / LAN access ------------------------------------------------------

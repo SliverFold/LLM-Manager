@@ -149,7 +149,10 @@ def _get_json(url, token=None, timeout=HTTP_TIMEOUT):
     except urllib.error.HTTPError as e:
         return {'_http': e.code}
     except Exception as e:
-        return {'_err': str(e)[:120]}
+        # Structured reason only: raw exception strings (which can embed
+        # URLs/paths) must not ride into API responses (CodeQL).
+        why = getattr(e, 'reason', None) or type(e).__name__
+        return {'_err': str(why)[:120]}
 
 
 def parse_pairing(url):

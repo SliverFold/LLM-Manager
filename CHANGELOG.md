@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.529] - 2026-12-16
+
+- **Security: closed a profile-path traversal and stopped leaking exception text.** The sign-in endpoints accepted a free-form `profile` argument validated only by character class — which let a bare `..` escape the profiles directory and treat the *default* Hermes home as the target profile (read state, and write a gate, there). Profile names are now allow-listed against the real on-disk profiles: the name must be a directory directly under `~/.hermes/profiles`. Separately, the sign-in / webapp-link / restart endpoints used to return raw `str(exception)` in their 500 responses — fine on localhost, but these endpoints are reachable by any paired LAN device, and exception text can embed paths, URLs and library internals. Those now log the full traceback server-side and answer the wire with just the exception class. (CodeQL: 1 high path-injection + 11 stack-trace exposures triaged; the remaining curated `ValueError` messages — which are API contract text, not leaks — dismissed with justification.)
+
 # [0.5.528] - 2026-12-16
 
 - **The chat sign-in password is now seeable, copyable, and changeable.** The account panel's Generate button now **reveals** the password it just made (a generated password you can't see is a password you can't use) and a copy button sits right beside the eye toggle so a revealed value can go straight into a password manager. With an account already in place the Apply button reads **change password**, and the field placeholder says *new password* in every language, so the change flow is obvious instead of implicit. One honest limit stated in the UI rather than worked around: a **stored** password can never be displayed — Hermes keeps only a one-way scrypt hash — so "see the password" means the one you're typing or generating now; an existing one can only be replaced.

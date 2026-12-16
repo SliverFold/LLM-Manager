@@ -10,8 +10,15 @@ TOK = 'mk-test-token'
 
 
 @pytest.fixture
-def tok(monkeypatch):
+def tok(monkeypatch, tmp_path):
     monkeypatch.setattr(appmod, 'MANAGER_TOKEN', TOK)
+    # Free-form profile names are allow-listed against the real on-disk
+    # profiles dir (CodeQL #262 fix); tests get a deterministic stand-in
+    # with the one profile they reference.
+    proot = tmp_path / 'profiles'
+    proot.mkdir()
+    (proot / 'strata-x').mkdir()
+    monkeypatch.setattr(appmod, '_hermes_profiles_root', lambda: proot)
     return appmod.app.test_client()
 
 
@@ -154,6 +161,12 @@ def test_webapp_access_gate_reads_the_serving_home(tok, monkeypatch):
 def test_webapp_access_rejects_bad_profile(tok, monkeypatch):
     monkeypatch.setattr(appmod.subprocess, 'run', _CliRun())
     r = tok.get('/api/hermes/webapp-access?profile=a/..b')
+    assert r.status_code == 400
+    # '..' passes the charset check but escapes the profiles dir — the
+    # on-disk containment check must stop it (CodeQL #262).
+    r = tok.get('/api/hermes/webapp-access?profile=..')
+    assert r.status_code == 400
+    r = tok.get('/api/hermes/webapp-access?profile=does-not-exist')
     assert r.status_code == 400
     r = tok.get('/api/hermes/webapp-access?service=nope')
     assert r.status_code == 400
