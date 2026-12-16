@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.521] - 2026-12-16
+
+- **No more double scrollbar on the far right** — the dashboard shell used `min-h-screen`, which let it grow with the content instead of being viewport-height: the document *and* the inner `<main>` both scrolled, stacking two scrollbar tracks at the right edge (obvious in the AppImage window, hidden by overlay scrollbars in most browsers). The shell is now `h-dvh` with `overflow-hidden`, so `<main>`'s own scroller is the only scrollbar — content-independent, at any window size. The layout quirk dates to the original frontend; taller content (Network card, multi-GPU rows) made it visible.
+
 # [0.5.520] - 2026-12-16
 
 - **Networking works on pure AppImage service installs too** — the backend only ever looked at `vllm-manager-*` systemd units, but the AppImage's install-service names its units `llm-manager-*`: on such a machine Networking reported "needs the service install" even when it was installed, and every restart path (restart button, the Networking toggle itself, backup restore, updater apply/rollback) fired at non-existent units as a silent no-op. The backend now resolves which unit family is actually live and uses it for all restart, autostart and log-tail calls; plain AppImage runs (no service install) stay loopback-only by design. Three new unit tests pin the resolution (tests/test_unit_family.py).

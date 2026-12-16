@@ -326,8 +326,12 @@ export default function DashboardPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [services, selectedService, cardOrder]);
 
+  // h-dvh (not min-h-screen): the shell must be viewport-height so <main>'s
+  // overflow-y-auto is the one scroller. With min-h-screen the shell grew
+  // with content and BOTH the document and <main> scrolled — two stacked
+  // scrollbar tracks on the far right, plain in the AppImage window.
   return (
-    <div className="min-h-screen bg-background flex">
+    <div className="h-dvh bg-background flex overflow-hidden">
       <SystemSidebar
         // collapsed={sidebarCollapsed}
         // onToggleCollapsed={toggleSidebar}
