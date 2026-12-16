@@ -631,7 +631,9 @@ def write_scripts(start_content, stop_content, key, cfg=None, *, encoding=None):
     with open(stop_path, 'w', encoding=encoding) as f:
         f.write(_with_path_header(stop_content))
     for p in (start_path, stop_path):
-        os.chmod(p, 0o755)
+        # 0700, not 0755: these scripts can embed service API keys in their
+        # env exports / argv, so no group/other access (CodeQL CWE-312).
+        os.chmod(p, 0o700)
     return start_path, stop_path
 
 

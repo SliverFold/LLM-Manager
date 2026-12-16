@@ -287,8 +287,14 @@ class Shim:
                         return
                     self.send_response(resp.status, resp.reason)
                     for k, v in resp.getheaders():
-                        if k.lower() not in HOP_BY_HOP:
-                            self.send_header(k, v)
+                        if k.lower() in HOP_BY_HOP:
+                            continue
+                        # CodeQL py/http-response-splitting: never relay a
+                        # header value containing CR/LF — that is how a bogus
+                        # upstream smuggles extra response lines to the client.
+                        if any(c in k or c in v for c in '\r\n'):
+                            continue
+                        self.send_header(k, v)
                     if ctype_orig:
                         self.send_header('Content-Type', ctype_orig)
                     if not streaming:

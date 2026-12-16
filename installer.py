@@ -22,9 +22,32 @@ from datetime import datetime
 from pathlib import Path
 
 import platform_compat as pc
+from traincenter import security as _sec
 
 SCRIPTS_DIR = Path(__file__).parent / 'scripts'
 LOG_DIR = Path.home() / 'logs'
+
+
+def _bounded_path(value, default, field):
+    """Bound a request-supplied installer path (the status route's venv /
+    comfy_dir / tools_venv args) before it picks a directory to probe.
+
+    Character allow-list + home containment — the same bound the ComfyUI
+    checkout route applies. Without it a caller points detection at ANY
+    bin/python on disk: detect_vllm/detect_paiton/detect_qwen execute
+    <venv>/bin/python, so the "which venv" parameter decides WHICH binary
+    the manager runs. A bad or escaping override falls back to the card's
+    default instead of raising: status is polled every few seconds and one
+    typo in a card field must not take the whole dashboard down; the
+    probed default is always safe.
+    """
+    if not value:
+        return default
+    try:
+        p = _sec.safe_path(value, field)
+    except _sec.UnsafeValue:
+        return default
+    return p if _sec.under_root(p, Path.home()) else default
 
 # Windows: PowerShell installers for the tools that have a native Windows
 # build. Every other kind answers "not available on Windows yet".
@@ -157,7 +180,10 @@ def detect_vllm(venv=None):
     torch.__version__'s '+rocmX.Y.Z' local tag (the pip-bundled ROCm SDK).
     That is the meaningful version — not the system ROCm in /opt/rocm.
     """
-    venv_path = Path(venv or os.path.expanduser('~/vllm-venv')).expanduser()
+    # CodeQL path-injection bound: 'venv' is the request's venv dropdown —
+    # bounded (allow-list + home containment) before it becomes the python
+    # binary this probe executes.
+    venv_path = Path(_bounded_path(venv, os.path.expanduser('~/vllm-venv'), 'venv'))
     out = {'installed': False, 'venv': str(venv_path), 'version': None, 'rocm_version': None, 'cuda_version': None, 'installed_at': None, 'detail': ''}
     if (venv_path / 'bin' / 'python').exists():
         # vLLM version + torch version (carries the +rocmX.Y.Z tag).
@@ -206,7 +232,8 @@ def detect_vllm(venv=None):
 
 def detect_paiton(venv=None):
     """Is the Paiton plugin installed in the given venv? (AMD-only, fast MXFP4/NVFP4 kernels)"""
-    venv_path = Path(venv or os.path.expanduser('~/vllm-venv')).expanduser()
+    # Bounded like detect_vllm: the venv arg picks the python binary to run.
+    venv_path = Path(_bounded_path(venv, os.path.expanduser('~/vllm-venv'), 'venv'))
     out = {'installed': False, 'version': None, 'detail': ''}
     if (venv_path / 'bin' / 'python').exists():
         py = str(venv_path / 'bin' / 'python')
@@ -224,7 +251,9 @@ def detect_paiton(venv=None):
 
 def detect_qwen(venv=None):
     """Are the Qwen tools installed? (qwen-agent in the venv + qwen-code global CLI)"""
-    venv_path = Path(venv or os.path.expanduser('~/vllm-venv')).expanduser()
+    # Bounded like detect_vllm: the venv arg (the card's qwen-venv field)
+    # picks the python binary this probe executes.
+    venv_path = Path(_bounded_path(venv, os.path.expanduser('~/vllm-venv'), 'venv'))
     out = {'installed': False, 'agent': False, 'code': False, 'version': None, 'installed_at': None, 'detail': '',
            'connected_to': tool_connected_to('qwen')}
     if (venv_path / 'bin' / 'python').exists():
@@ -452,6 +481,12 @@ def _atomic_write(path, text):
     with open(tmp, 'w', encoding='utf-8') as f:
         f.write(text)
     os.replace(tmp, path)
+    # Every caller writes a tool connect config (aider embeds openai_api_key,
+    # qwen/codex provider entries) — keep those files owner-only.
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
 
 def _probe_model_id(port, api_key):
     """The model id the server actually serves (/v1/models), if reachable
@@ -1081,7 +1116,9 @@ def detect_hermes():
 
 def detect_comfyui(venv=None):
     """ComfyUI: installed? (checkout + venv present)."""
-    comfy_dir = Path((venv or os.path.expanduser('~/ComfyUI-plain'))).expanduser()
+    # Bounded request path: this arg (the card's comfy_dir) decides which
+    # checkout is probed and which .venv python later feeds git probes.
+    comfy_dir = Path(_bounded_path(venv, os.path.expanduser('~/ComfyUI-plain'), 'comfy_dir'))
     out = {'installed': False, 'dir': str(comfy_dir), 'version': None, 'installed_at': None, 'detail': ''}
     if comfy_dir.exists() and (comfy_dir / 'main.py').exists():
         out['installed'] = True
@@ -3752,9 +3789,11 @@ def _validate_gguf_dest(dest):
     GGUF loader's model dropdown — and it blocks arbitrary-path writes."""
     from loaders.base import gguf_scan_roots
     try:
-        d = os.path.realpath(os.path.expanduser(dest))
+        # Allow-list the path string first (no spaces/metacharacters), then
+        # the exact-membership test below is the real bound.
+        d = os.path.realpath(_sec.safe_path(dest, 'dest'))
         allowed = [os.path.realpath(os.path.expanduser(r)) for r in gguf_scan_roots()]
-    except (OSError, RuntimeError, TypeError):
+    except (OSError, RuntimeError, TypeError, _sec.UnsafeValue):
         return 'invalid download destination'
     if d not in allowed:
         return f'download destination must be a scanned model location ({", ".join(allowed)})'
@@ -3804,8 +3843,15 @@ def _start_model_job(kind, params):
         qhit = next((f for f in hit['files'] if f['file'] == params.get('file')), None)
         if not qhit:
             return None, 'unknown unsloth quantization (not in the download catalog)'
-        entry = {'repo': hit['repo'], 'file': qhit['file'], 'slug': hit['slug'],
-                 'name': f"{hit['name']} ({qhit['quant']})"}
+        try:
+            # Live catalog = remote data: bound every field that becomes a
+            # download path / script argument before use.
+            entry = {'repo': _sec.safe_id(hit['repo'], 'repo'),
+                     'file': _safe_cat_relpath(qhit['file'], 'file'),
+                     'slug': _safe_cat_component(hit['slug'], 'slug'),
+                     'name': f"{hit['name']} ({qhit['quant']})"}
+        except _sec.UnsafeValue:
+            return None, 'unsloth catalog entry refused (invalid path characters)'
     else:
         catalog = VLLM_MODELS if kind == 'vllm' else LMSTUDIO_MODELS
         entry = next((m for m in catalog if m['slug'] == model), None)
@@ -3826,6 +3872,13 @@ def _start_model_job(kind, params):
     if kind == 'llamacpp':
         dest = (params.get('dest') or '').strip()
         if dest:
+            # Bound the request path before it becomes a script argument /
+            # download root; the scanned-root check below stays the real
+            # containment bound.
+            try:
+                dest = _sec.safe_path(dest, 'dest')
+            except _sec.UnsafeValue:
+                return None, 'invalid download destination (no spaces or shell metacharacters)'
             err = _validate_gguf_dest(dest)
             if err:
                 return None, err
@@ -4983,10 +5036,20 @@ def _model_family_name(s):
     global _MODEL_QUANT_TAIL
     if _MODEL_QUANT_TAIL is None:
         import re as _re
+        # No nested quantifiers: the old q[0-9]([_-][a-z0-9]+)* inside the
+        # (…)+ loop backtracked exponentially on adversarial names (ReDoS).
+        # Each branch now has at most one plain star over a single-char
+        # class (separators INSIDE the class, plus a fixed-length lookbehind
+        # so it can't end on a dash) — the old q[0-9]([_-][a-z0-9]+)*
+        # inside the (…)+ loop backtracked exponentially on adversarial
+        # names. The while loop below peels one tail per pass, so the outer
+        # + was never load-bearing. The iq branch keeps the old tight class
+        # (old iq had no separator-spanning group); only the q branch spans
+        # separators, exactly like old 'Q8_0-of-00002' did.
         _MODEL_QUANT_TAIL = _re.compile(
-            r'(?i)[-\s._](iq[0-9][0-9a-z_]*|q[0-9]([_-][a-z0-9]+)*|[0-9]+bit|'
-            r'awq|gptq|fp8|fp16|fp32|bf16|mxfp4|nvfp4|int4|int8|w[0-9]a[0-9]+|'
-            r'mmproj|gguf|ggml|dynamic|merged|latest|main)+$')
+            r'(?i)[-\s._](?:iq[0-9][0-9a-z_]*|q[0-9][0-9a-z_-]*(?<![-_])|'
+            r'[0-9]+bit|awq|gptq|fp8|fp16|fp32|bf16|mxfp4|nvfp4|int4|int8|'
+            r'w[0-9]a[0-9]+|mmproj|gguf|ggml|dynamic|merged|latest|main)$')
     prev = None
     while s != prev:
         prev = s
@@ -5883,7 +5946,15 @@ def _comfy_models_dir(params):
     cands = []
     d = (params.get('dir') or '').strip()
     if d:
-        cands.append(Path(os.path.expanduser(d)))
+        # The delete flow resolves its removal base through this param, so
+        # bound it like the ComfyUI route does: allow-list + home containment.
+        try:
+            p = _sec.safe_path(d, 'dir')
+        except _sec.UnsafeValue:
+            return None, 'invalid ComfyUI dir (no spaces or shell metacharacters)'
+        if not _sec.under_root(p, Path.home()):
+            return None, 'invalid ComfyUI dir (must be inside the home directory)'
+        cands.append(Path(p))
     cands += [Path(os.path.expanduser(p)) for p in
               ('~/ComfyUI-Shared', '~/ComfyUI-plain', '~/ComfyUI', '~/comfyui')]
     for c in cands:
@@ -5982,7 +6053,67 @@ def start_comfy_download_job(params):
     return job_id, None
 
 
+# One filesystem component sourced from a model-catalog entry (curated table
+# or the LIVE Unsloth catalog). No separators; first char alnum, or a leading
+# glob '*' as the curated 'file' patterns use — so '..' can never be a
+# component and `base + component` can never leave base. The resolved-path
+# containment pass in delete_downloaded_model stays as defence in depth.
+_CAT_COMP_RE = re.compile(r'[A-Za-z0-9*][A-Za-z0-9.*_-]{0,190}')
+
+
+def _safe_cat_component(value, field):
+    m = _CAT_COMP_RE.fullmatch('' if value is None else str(value))
+    if not m:
+        raise _sec.UnsafeValue(f'invalid catalog {field}: {value!r}')
+    return m.group(0)
+
+
+def _safe_cat_relpath(value, field):
+    """Relative catalog path ('checkpoints/foo.gguf'); every component checked."""
+    return '/'.join(_safe_cat_component(c, field) for c in str(value or '').split('/'))
+
+
+def _bounded_catalog_entry(entry):
+    """Validate + return the path-bearing fields of a catalog entry, or None
+    if any of them could escape its base dir. Every entry that later feeds
+    glob/join/remove paths passes through here: the live Unsloth catalog is
+    remote data, and the curated tables are only as trustworthy as their
+    next edit, so the bound is enforced at lookup, not assumed."""
+    try:
+        for field in ('slug', 'file', 'gallery'):
+            if entry.get(field):
+                entry[field] = _safe_cat_component(entry[field], field)
+        if entry.get('repo'):
+            entry['repo'] = _sec.safe_id(entry['repo'], 'repo')
+        if entry.get('dirs'):
+            entry['dirs'] = [_safe_cat_component(d, 'dir') for d in entry['dirs']]
+        files = entry.get('files')
+        if isinstance(files, list):
+            fixed = []
+            for tup in files:
+                if isinstance(tup, (list, tuple)) and len(tup) == 3:
+                    fixed.append((tup[0], tup[1], _safe_cat_relpath(tup[2], 'dest')))
+                elif isinstance(tup, dict) and tup.get('file'):
+                    d = dict(tup)
+                    d['file'] = _safe_cat_relpath(d['file'], 'file')
+                    fixed.append(d)
+                else:
+                    fixed.append(tup)
+            entry['files'] = fixed
+    except (_sec.UnsafeValue, TypeError, ValueError):
+        return None
+    return entry
+
+
 def find_model_catalog_entry(kind, model):
+    """Catalog lookup with the path-field bounds applied (see
+    _bounded_catalog_entry); an entry with an escape-capable field is
+    refused as if unknown."""
+    entry = _find_model_catalog_entry_raw(kind, model)
+    return _bounded_catalog_entry(entry) if entry else None
+
+
+def _find_model_catalog_entry_raw(kind, model):
     """Look up one entry in the curated catalog for `kind` by the identifier
     that card's picker sends (slug for vllm/lmstudio/paiton, display name for
     radiance/strata). Returns a dict copy, or None for an unknown kind/model —
@@ -6164,6 +6295,13 @@ def delete_downloaded_model(kind, params):
         if models_dir and info and info.get('files'):
             base = str(models_dir)
             for rel in info['files']:
+                # Fingerprint list comes from the installed Strata app dir —
+                # bound each relative path before joining (containment below
+                # still catches anything that resolves out).
+                try:
+                    rel = _safe_cat_relpath(rel, 'strata file')
+                except _sec.UnsafeValue:
+                    continue
                 p = models_dir / rel
                 if p.is_file():
                     targets.append(str(p))
@@ -6272,7 +6410,15 @@ _LAST_LOG_KINDS = (
 
 
 def _installer_log_pattern(kind):
-    return _INSTALLER_LOG_PATTERNS.get(kind, rf'^(install|update|uninstall)_{kind}_(\d+)\.log$')
+    """Regex matching one kind's install/update/uninstall log names.
+
+    'kind' can reach here from the URL (CodeQL regex-injection / ReDoS), so
+    every metacharacter is escaped — a kind is a literal name, never a
+    pattern. (The route already allow-lists [a-z0-9]+; escaping keeps the
+    builder honest for every caller.)
+    """
+    return _INSTALLER_LOG_PATTERNS.get(
+        kind, rf'^(install|update|uninstall)_{re.escape(str(kind))}_(\d+)\.log$')
 
 
 def latest_installer_log_times():

@@ -21,6 +21,7 @@ import time
 import re
 import urllib.request
 import urllib.error
+import urllib.parse
 from datetime import datetime, date
 from pathlib import Path
 
@@ -241,9 +242,12 @@ def _reconcile_service_keys():
             with open(path, 'w') as f:
                 f.write(api_key)
             os.chmod(path, 0o600)
-            print(f"service key: {key} -> {path} (card value wins, shared tree)", flush=True)
+            # 'key' is the card name (the key VALUE is only ever written to
+            # the 0600 file above) — still mask it in logs as a convention:
+            # never print anything key-shaped in the clear.
+            print(f"service key: {key[:4]}… -> {path} (card value wins, shared tree)", flush=True)
         except Exception as e:
-            print(f"service key reconcile failed for {key}: {e}", flush=True)
+            print(f"service key reconcile failed for {key[:4]}…: {e}", flush=True)
 
 
 _reconcile_service_keys()
@@ -868,6 +872,11 @@ def save_services_config():
     """Save the service config to file"""
     with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
         json.dump(SERVICES, f, indent=4, ensure_ascii=False)
+    # services.json holds every card's api_key — keep it owner-only.
+    try:
+        os.chmod(CONFIG_FILE, 0o600)
+    except OSError:
+        pass
 
 # Sidebar chat-button order. Lives server-side (NOT browser localStorage) so
 # the order survives a reboot/ephemeral profile and is identical from every
@@ -1911,6 +1920,25 @@ def estimate_max_context():
     # GGUF models store their architecture + RoPE scaling in the file header, not in a
     # config.json, so we read the GGUF metadata directly for those backends.
     service = SERVICES.get(data.get('service_key') or '')
+    # Path bound for the request-supplied 'model' (one guard, here, for every
+    # file touch below): it reaches _find_gguf_file/_get_gguf_config, which
+    # Path()-stat it directly, and GGUF cards carry it as a real path. Bare
+    # ids/names can't traverse; '..' is rejected outright; an absolute or
+    # '~' path must sit under a scanned model root or be this card's own
+    # saved model/model_path (the picker saves exactly that).
+    model = str(model)
+    if len(model) > 1024 or '..' in Path(model).parts:
+        return jsonify({'success': False,
+                        'message': 'invalid model: no path traversal allowed'}), 400
+    if model[:1] in ('/', '~'):
+        roots = set(MODEL_SCAN_ROOTS) | set(_model_scan_known_dirs())
+        mnorm = os.path.normpath(os.path.expanduser(model))
+        if not any(mnorm == r or mnorm.startswith(r + os.sep) for r in roots) \
+                and model not in ((service or {}).get('model'),
+                                  (service or {}).get('model_path')):
+            return jsonify({'success': False,
+                            'message': 'invalid model: path must live under a '
+                                       'scanned model root'}), 400
     is_radiance = bool(service) and service.get('loader') == 'radiance'
     is_vllm = bool(service) and service.get('loader') == 'vllm'
     is_paiton = bool(service) and service.get('loader') == 'paiton'
@@ -4591,7 +4619,13 @@ def _start_harness(kind, service_key, service):
             if model_id:
                 conf['provider']['llmmanager']['models'] = {model_id: {'name': model_id}}
                 conf['model'] = f'llmmanager/{model_id}'
-            (cfg / 'opencode.json').write_text(json.dumps(conf, indent=2))
+            oc_conf = cfg / 'opencode.json'
+            oc_conf.write_text(json.dumps(conf, indent=2))
+            # The provider config carries the card's apiKey inline — owner-only.
+            try:
+                os.chmod(oc_conf, 0o600)
+            except OSError:
+                pass
             p = subprocess.Popen([binp, 'serve', '--port', str(port)], cwd=str(cfg),
                                  start_new_session=True,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -5407,9 +5441,15 @@ def _send_alert(tag, title, body):
     text = f'LLM-Manager: {title} — {body}'
     url = cfg['webhook_url']
     try:
-        if 'hooks.slack.com' in url:
+        # Host-checked webhook routing (never substring-match a URL: an
+        # attacker-registered 'hooks.slack.com.evil.test' must not be treated
+        # as Slack and receive the alert payload).
+        u = urllib.parse.urlsplit(url)
+        host = (u.hostname or '').lower()
+        if host == 'hooks.slack.com' or host.endswith('.hooks.slack.com'):
             payload, ctype = json.dumps({'text': text}), 'application/json'
-        elif 'discord.com/api/webhooks' in url:
+        elif (host == 'discord.com' or host.endswith('.discord.com')) \
+                and u.path.startswith('/api/webhooks'):
             payload, ctype = json.dumps({'content': text}), 'application/json'
         else:  # ntfy topics and most DIY hooks take a plain-text POST body
             payload, ctype = text, 'text/plain'
@@ -5418,7 +5458,10 @@ def _send_alert(tag, title, body):
         urllib.request.urlopen(req, timeout=8)
         return True
     except Exception as e:
-        print(f'alert webhook failed: {e}', flush=True)
+        # A webhook URL IS a credential (slack/ntfy embed the token in it) —
+        # mask it if the exception text came back carrying it.
+        msg = str(e).replace(url, url[:4] + '…')
+        print(f'alert webhook failed: {msg}', flush=True)
         return False
 
 
@@ -5460,6 +5503,15 @@ def _sys_excepthook(t, v, tb):
 
 
 sys.excepthook = _sys_excepthook
+
+
+from traincenter.security import UnsafeValue  # noqa: E402
+
+
+@app.errorhandler(UnsafeValue)
+def _bad_user_input(e):
+    """A security validator rejected user-supplied junk: 400, not 500."""
+    return jsonify({'success': False, 'message': str(e)}), 400
 
 
 @app.errorhandler(Exception)
@@ -5698,6 +5750,12 @@ def set_alerts():
     try:
         ALERTS_FILE.parent.mkdir(parents=True, exist_ok=True)
         ALERTS_FILE.write_text(json.dumps(cfg, indent=2) + '\n')
+        # webhook_url embeds the provider token (slack path / ntfy topic) —
+        # keep the file owner-only.
+        try:
+            os.chmod(ALERTS_FILE, 0o600)
+        except OSError:
+            pass
     except OSError as e:
         return jsonify({'success': False, 'message': str(e)}), 500
     test_sent = False
@@ -5788,6 +5846,11 @@ def _cloud_load():
 def _cloud_save(endpoints):
     CLOUD_FILE.parent.mkdir(parents=True, exist_ok=True)
     CLOUD_FILE.write_text(json.dumps(endpoints, indent=2) + '\n')
+    # Endpoint records carry the provider api keys — owner-only.
+    try:
+        os.chmod(CLOUD_FILE, 0o600)
+    except OSError:
+        pass
 
 
 def _cloud_norm_base(url):
@@ -10650,6 +10713,15 @@ def model_map_delete():
     p = (data.get('path') or '').strip()
     if not p or not p.startswith('/'):
         return jsonify({'success': False, 'error': 'absolute path required'}), 400
+    # Containment: the Model Map only ever lists files under MODEL_SCAN_ROOTS,
+    # so deletion (and the group listing around it) is bounded to the same
+    # roots. normpath, not realpath: group *links* may sit inside the roots
+    # while their targets are elsewhere, and unlink only ever removes the
+    # link itself.
+    pnorm = os.path.normpath(p)
+    if not any(pnorm == r or pnorm.startswith(r + os.sep) for r in MODEL_SCAN_ROOTS):
+        return jsonify({'success': False,
+                        'error': 'path is outside the scanned model roots'}), 400
     if not os.path.isfile(p):
         return jsonify({'success': False, 'error': 'file not found'}), 404
     files = sorted(set(_model_group_files(p)))
@@ -11261,6 +11333,11 @@ def browse_models():
     import os
     d = request.args.get('dir') or os.path.expanduser('~')
     d = os.path.expanduser(d.strip())
+    # Browsing the tree is the point of this picker (it must reach any drive
+    # the auto-scan missed), so no containment — but the string must stay a
+    # sane path: no NUL/control characters, bounded length.
+    if len(d) > 4096 or any(ord(c) < 32 or ord(c) == 0x7f for c in d):
+        return jsonify({'success': False, 'message': 'Invalid directory.'}), 400
     if not os.path.isdir(d):
         return jsonify({'success': False, 'message': f'Not a directory: {d}'}), 400
     files, dirs = [], []

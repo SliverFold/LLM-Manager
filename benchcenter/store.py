@@ -32,14 +32,20 @@ def run_path(rid):
 
 
 def progress_path(rid):
+    if not valid_id(rid):
+        raise ValueError('bad run id')
     return root() / f'{rid}.progress.json'
 
 
 def log_path(rid):
+    if not valid_id(rid):
+        raise ValueError('bad run id')
     return root() / f'{rid}.log'
 
 
 def cancel_path(rid):
+    if not valid_id(rid):
+        raise ValueError('bad run id')
     return root() / f'{rid}.cancel'
 
 

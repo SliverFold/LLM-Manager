@@ -87,7 +87,16 @@ def find(dataset_id):
 
 
 def import_path(src: str, name: str = ''):
-    p = Path(src).expanduser().resolve()
+    # request-supplied source path: bounded length, and the file-type
+    # contract (.jsonl/.json) is enforced on the name as well as on the
+    # content (validate_file) below — no arbitrary-file reads by name.
+    s = str(src or '')
+    if not s or len(s) > 500 or '\x00' in s:
+        raise ValueError('import path missing or too long')
+    p = Path(s).expanduser().resolve()
+    if p.suffix.lower() not in ('.jsonl', '.json'):
+        raise ValueError('import a .jsonl or .json file — the path must end '
+                         'in .jsonl or .json')
     kind, count = validate_file(p)
     slug = unique_slug(DATASETS, name or p.stem)
     d = DATASETS / slug

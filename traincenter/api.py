@@ -4,6 +4,7 @@ app.py calls init_app(app, ctx) with:
     ctx = {'installer': installer_module, 'gpu_info': get_gpu_info}
 so this package never reaches into app.py globals.
 """
+import os
 import shutil
 import time
 from pathlib import Path
@@ -202,9 +203,30 @@ def get_presets():
     return jsonify({'ok': True, 'presets': list(presets.PRESETS.values())})
 
 
+def _local_model_dir(q):
+    """Contain a request-supplied local model path: expanduser + resolve, then
+    require it under the user's home. Every configured model root (hf_cache,
+    gguf_dirs, extra/model_map dirs, LM Studio, ollama) lives there, so the
+    honest contract 'a folder on this machine' still holds while /etc, /root,
+    etc. are out. Drive-mount models (scan_drive_mounts) keep resolving via
+    the scanned-list branch below. Never raises; None = not usable."""
+    s = str(q or '')
+    if not s or len(s) > 300 or '\x00' in s:
+        return None
+    try:
+        rp = Path(os.path.expanduser(s)).resolve()
+        home = Path.home().resolve()
+    except (OSError, ValueError):
+        return None
+    if rp == home or not str(rp).startswith(str(home) + os.sep):
+        return None
+    return rp
+
+
 def _resolve_model(q):
-    if q and Path(q).is_dir():
-        return {'name': Path(q).name, 'path': q, 'size_gb': 0.0}
+    d = _local_model_dir(q)
+    if d is not None and d.is_dir():
+        return {'name': d.name, 'path': str(d), 'size_gb': 0.0}
     for m in (_scan_models or []):
         if m['name'] == q or m['path'] == q:
             return m
@@ -393,11 +415,23 @@ def runs_start():
 
 @_bp.route('/runs/<rid>/stop', methods=['POST'])
 def runs_stop(rid):
+    # run ids are unique_slug() outputs; anything else (e.g. '..') must never
+    # reach RUNS / rid / 'record.json'
+    try:
+        rid = security.safe_slug(rid, 'run id')
+    except security.UnsafeValue:
+        return jsonify({'success': False, 'error': 'invalid run id',
+                        'message': 'invalid run id'}), 400
     return jsonify(runs.stop_run(rid))
 
 
 @_bp.route('/runs/<rid>/log')
 def runs_log(rid):
+    try:
+        rid = security.safe_slug(rid, 'run id')
+    except security.UnsafeValue:
+        return jsonify({'success': False, 'error': 'invalid run id',
+                        'message': 'invalid run id'}), 400
     return jsonify({'ok': True, 'log': runs.run_log(rid, int(request.args.get('lines', 300)))})
 
 

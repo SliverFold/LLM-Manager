@@ -31,8 +31,26 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from traincenter import security as _sec
+
 HERMES_ROOT = Path(os.path.expanduser('~/.hermes'))
 HERMES_BIN = os.environ.get('HERMES_BIN') or str(HERMES_ROOT / 'hermes-agent' / '.hermes' / 'bin' / 'hermes')
+
+
+def _safe_profile(profile):
+    """Bound a request-supplied Hermes profile name before it picks a config
+    path or HERMES_HOME (CodeQL py/path-injection on config.yaml reads):
+    token allow-list (no '/' and no '..' — a token starts alnum), plus
+    containment of the profile dir under ~/.hermes. Raises UnsafeValue;
+    routes turn that into a 400 with the field named. Empty/'default'
+    normalizes to 'default' (the shared ~/.hermes home)."""
+    s = str(profile or '').strip()
+    if not s or s == 'default':
+        return 'default'
+    name = _sec.safe_token(s, 'profile')
+    if not _sec.under_root(HERMES_ROOT / 'profiles' / name, HERMES_ROOT):
+        raise _sec.UnsafeValue(f'invalid profile: {profile}')
+    return name
 
 # Where each external frontend keeps its config (presence = installed-ish).
 # Key names/format for compaction are filled in per frontend as they get
@@ -134,6 +152,7 @@ def _is_unset(v):
 
 def hermes_get(profile='default'):
     """Current Hermes compaction state for one profile (reads config.yaml)."""
+    profile = _safe_profile(profile)  # route-supplied name: bound before use
     data = _hermes_yaml(profile)
     th = _yaml_walk(data, 'compression.threshold')
     en = _yaml_walk(data, 'compression.enabled')
@@ -161,6 +180,7 @@ def hermes_set(profile='default', threshold=None, enabled=None, null_token_count
     (0.3..0.95) or None to leave alone; enabled True/False/None;
     null_token_counters=True removes compression.threshold_tokens /
     threshold_tokens_cap so only the ratio governs."""
+    profile = _safe_profile(profile)  # route-supplied name: bound before use
     errs = []
     if threshold is not None:
         t = max(0.3, min(0.95, float(threshold)))
@@ -179,6 +199,7 @@ def hermes_set(profile='default', threshold=None, enabled=None, null_token_count
 
 def vcc_get(profile='default'):
     """VCC engine state: is it the active context engine + its knobs (reads config.yaml)."""
+    profile = _safe_profile(profile)  # route-supplied name: bound before use
     data = _hermes_yaml(profile)
     engine = _yaml_walk(data, 'context.engine') or 'compressor'
     idle = _yaml_walk(data, 'context.vcc.idle_compaction')
@@ -194,6 +215,7 @@ def vcc_get(profile='default'):
 
 
 def vcc_set(profile='default', active=None, idle_compaction=None, cold_cache_prune=None):
+    profile = _safe_profile(profile)  # route-supplied name: bound before use
     errs = []
     if active is not None:
         ok, err = _hermes_set(profile, 'context.engine', 'vcc' if active else 'compressor')

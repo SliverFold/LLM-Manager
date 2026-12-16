@@ -535,6 +535,9 @@ def r_internal_apply():
     run's token and that the run is the active one for this target."""
     body = request.get_json(silent=True) or {}
     rid = body.get('run_id') or ''
+    if not store.valid_id(rid):
+        # bound the id before it is interpolated into a path (CodeQL path-injection)
+        return jsonify({'success': False, 'message': 'unknown run'}), 403
     try:
         req = json.loads((store.root() / f'{rid}.request.json').read_text(encoding='utf-8'))
     except (OSError, ValueError):
