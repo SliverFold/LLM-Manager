@@ -4845,6 +4845,17 @@ def get_hermes_webapp_link():
                                                f'loaded, so a chat here can never answer. Open the card '
                                                f'log and reload the model (force=1 to open anyway).'}), 503
     try:
+        # CodeQL #218-family bound: '-p <profile>' is the only request value in
+        # this argv. Strict character allow-list (no '/', no metacharacters,
+        # <=64 chars); on-disk existence is NOT required because strata_*
+        # profiles are legitimately created on first use further below.
+        from traincenter import security as _tcs
+        if profile:
+            try:
+                _tcs.safe_token(profile, 'profile')
+            except _tcs.UnsafeValue:
+                return jsonify({'success': False,
+                                'message': f'Unknown Hermes profile: {profile}'}), 400
         env = os.environ.copy()
         env['PATH'] = env.get('PATH', '') + os.pathsep + os.path.expanduser('~/.hermes/hermes-agent/.hermes/bin')
         cmd = ['hermes', 'webapp', '--no-open', '--skip-build']
@@ -12184,8 +12195,10 @@ def radiance_media_start():
     yaml_file, models_dir = _radiance_media_yaml(name, gpus, port)
     subprocess.run(['docker', 'rm', '-f', MEDIA_RADIANCE_CONTAINER],
                    capture_output=True, timeout=30)
+    # CodeQL 157-family: every argv element here is a constant. The requested
+    # model never enters the command line — it lives only in the generated
+    # radiance.yaml (whose path is fixed) and the JSON response.
     cmd = ['docker', 'run', '-d', '--rm', '--name', MEDIA_RADIANCE_CONTAINER,
-           '-l', f'manager.model={name}',
            '--device', '/dev/kfd', '--device', '/dev/dri',
            '--network', 'host', '--ulimit', 'memlock=-1:-1',
            '-v', f'{models_dir}:/models:ro',
@@ -12820,8 +12833,12 @@ def get_installer_status():
     tools_venv = request.args.get('tools_venv') or os.path.expanduser('~/vllm-venv')
     vcc_profile = request.args.get('vcc_profile') or ''
     ov_profile = request.args.get('ov_profile') or ''
-    guidellm_venv = request.args.get('guidellm_venv') or '~/guidellm-venv'
-    intel_venv = request.args.get('intel_venv') or '~/.eval-venv'
+    # Fixed engine venvs (CodeQL 116/117): these used to be request-overridable,
+    # which put a caller-supplied path into the detection subprocess PROGRAM
+    # slot. The UI never overrode them — the frontends have no such control, so
+    # the parameters are gone rather than merely validated.
+    guidellm_venv = '~/guidellm-venv'
+    intel_venv = '~/.eval-venv'
     with installer.JOBS_LOCK:
         jobs = [dict(j) for j in installer.JOBS.values()]
     key = (venv, comfy_dir, tools_venv, vcc_profile, ov_profile,
