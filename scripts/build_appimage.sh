@@ -108,6 +108,10 @@ say "assembling AppDir"
 rm -rf "$APPDIR"
 mkdir -p "$APPDIR/payload/app" "$APPDIR/payload/runtime"
 git -C "$REPO" archive HEAD | tar -x -C "$APPDIR/payload/app"   # tracked files only
+# scripts/appimage/ ships the AppImage parts at fixed paths (AppRun at the
+# root, gui.py at the app root just below) — the archived copy inside
+# payload/app/scripts is dead weight that survives payload syncs forever.
+rm -rf "$APPDIR/payload/app/scripts/appimage"
 
 if [ ! -f "$REPO/frontend/.next/standalone/server.js" ]; then
   echo "frontend not built — run:  cd frontend && ./build.sh   first" >&2
