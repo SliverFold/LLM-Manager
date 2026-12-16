@@ -39,13 +39,16 @@ app = Flask(__name__, static_folder='static', template_folder='templates')
 # (:3000) proxy, which stamps every request with X-Manager-Proxy: 1. So:
 #   * MANAGER_TOKEN unset  -> loopback only (proxy, CLI, self-calls). Any
 #     non-local caller is refused, even if HOST was opened by mistake.
-#   * MANAGER_TOKEN set    -> PROXIED (dashboard) traffic must carry the
-#     token — every dashboard browser pairs once by opening
-#     http://<host>:<dashboard-port>/?token=<token> (token-catcher keeps it
-#     in localStorage from then on). Direct loopback calls (CLI/scripts/
-#     self-calls) stay token-free; a LAN caller cannot fake that because
-#     the proxy stamp is only believed from a loopback socket peer. Bind
-#     stays a second wall: HOST defaults to 127.0.0.1.
+#   * MANAGER_TOKEN set    -> PROXIED traffic from REMOTE browsers must
+#     carry the token — every remote dashboard browser pairs once by
+#     opening http://<host>:<dashboard-port>/?token=<token> (token-catcher
+#     keeps it in localStorage from then on). The Manager's OWN browser
+#     (loopback client behind the proxy, per the proxy's X-Manager-Remote
+#     stamp) and direct loopback calls (CLI/scripts/self-calls) stay
+#     token-free; a LAN caller cannot fake that because the stamp is only
+#     believed from a loopback socket peer and the proxy overwrites any
+#     client-supplied value. Bind stays a second wall: HOST defaults to
+#     127.0.0.1.
 # Mutating requests from a browser must carry an Origin matching the
 # dashboard (CORS alone does NOT stop drive-by POSTs to localhost).
 MANAGER_TOKEN = os.environ.get('MANAGER_TOKEN', '').strip()
@@ -130,8 +133,16 @@ def _security_gate():
         if hmac.compare_digest(supplied, MANAGER_TOKEN):
             _token_fails.pop(remote, None)
             return None
-        if not proxied and local:
-            return None  # local CLI/scripts/self-calls need no token
+        # Own-browser exemption: the user's dashboard on the Manager
+        # machine arrives THROUGH the proxy, whose loopback socket would
+        # otherwise hide it. The proxy overwrites X-Manager-Remote with
+        # the real client address, and the stamp is only consulted when
+        # the socket peer is itself loopback — a LAN caller cannot forge
+        # its way behind the proxy, so phones still need the token.
+        xr = (request.headers.get('X-Manager-Remote')
+              or '').removeprefix('::ffff:')
+        if local and (not proxied or xr in ('127.0.0.1', '::1')):
+            return None  # local CLI/scripts/self-calls and local browsers
         # Throttle wrong-token attempts only. No-token requests (an
         # unpaired dashboard polling away) must not accumulate toward a
         # 429 — that just DoSes the user's own browser. Brute-forcers send

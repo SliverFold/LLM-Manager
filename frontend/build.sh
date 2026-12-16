@@ -24,6 +24,15 @@ if [ -d public ]; then
   cp -r public .next/standalone/public
 fi
 
+echo "==> installing gateway wrapper (X-Manager-Remote socket stamp)"
+# manager-server.js stamps the real client socket before Next sees the
+# request (see its header comment); the systemd unit keeps pointing at
+# server.js, which is now the wrapper.
+if [ -f manager-server.js ] && [ -f .next/standalone/server.js ]; then
+  cp .next/standalone/server.js .next/standalone/server-real.js
+  cp manager-server.js .next/standalone/server.js
+fi
+
 echo "==> restarting frontend service"
 if systemctl --user cat vllm-manager-frontend.service >/dev/null 2>&1; then
   systemctl --user restart vllm-manager-frontend.service
