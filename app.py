@@ -4927,7 +4927,7 @@ def get_hermes_webapp_link():
 
 @app.route('/api/manager/restart', methods=['POST'])
 def restart_manager():
-    """Restart the manager backend (vllm-manager-backend) to reload config (e.g. services.json).
+    """Restart the manager backend (vllm-manager-backend / llm-manager-backend) to reload config (e.g. services.json).
 
     The backend loads config/services.json only at import, so an on-disk edit is invisible
     until the backend restarts. This endpoint triggers that restart. The backend is a user
@@ -4939,7 +4939,7 @@ def restart_manager():
             pc.restart_manager_windows('backend')
         else:
             subprocess.Popen(
-                ['systemctl', '--user', 'restart', 'vllm-manager-backend'],
+                ['systemctl', '--user', 'restart', *_unit_names('backend')],
                 start_new_session=True,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -4967,16 +4967,40 @@ SECURITY_ENV_FILE = Path(__file__).resolve().parent / 'config' / 'security.env'
 _PHONE_KEYS = ('HOST', 'HOSTNAME', 'MANAGER_TOKEN')
 
 
+_UNIT_FAMILIES = ('vllm-manager', 'llm-manager')  # repo/installer vs AppImage install-service
+
+
+def _active_unit_family():
+    """Which systemd user unit family is actually live. The repo installer
+    names its units vllm-manager-*, the AppImage install-service names
+    them llm-manager-*; every restart path must aim at whichever exists.
+    '' when neither is active (ad-hoc run)."""
+    if pc.IS_WINDOWS:
+        return _UNIT_FAMILIES[0]  # no units on Windows; restart_manager_windows handles it
+    for fam in _UNIT_FAMILIES:
+        try:
+            r = subprocess.run(['systemctl', '--user', 'is-active',
+                                f'{fam}-backend'],
+                               capture_output=True, text=True, timeout=10)
+            if (r.stdout or '').strip() == 'active':
+                return fam
+        except Exception:
+            continue
+    return ''
+
+
+def _unit_names(*components):
+    """Resolved unit names ('backend', 'frontend') for the live family;
+    falls back to the installer family when nothing is active, which
+    preserves the old no-op error surface."""
+    fam = _active_unit_family() or _UNIT_FAMILIES[0]
+    return [f'{fam}-{c}' for c in components]
+
+
 def _systemd_units_active():
     if pc.IS_WINDOWS:
         return True  # pc.restart_manager_windows handles those
-    try:
-        r = subprocess.run(['systemctl', '--user', 'is-active',
-                            'vllm-manager-backend', 'vllm-manager-frontend'],
-                           capture_output=True, text=True, timeout=10)
-        return 'active' in (r.stdout or '')
-    except Exception:
-        return False
+    return bool(_active_unit_family())
 
 
 def _read_security_env():
@@ -5144,8 +5168,8 @@ def phone_access_set():
         # response (token + QR URL) flush to the browser first
         subprocess.Popen(
             ['bash', '-c',
-             'sleep 1.5; systemctl --user restart vllm-manager-backend '
-             'vllm-manager-frontend'],
+             'sleep 1.5; systemctl --user restart ' +
+             ' '.join(_unit_names('backend', 'frontend'))],
             start_new_session=True, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL)
     return jsonify({'success': True, 'enabled': want, 'token': tok,
@@ -5446,7 +5470,7 @@ def restore_stack_backup():
                         out.write(src.read())
         def _restart_after_restore():
             time.sleep(1.0)
-            subprocess.Popen(['systemctl', '--user', 'restart', 'vllm-manager-backend'],
+            subprocess.Popen(['systemctl', '--user', 'restart', *_unit_names('backend')],
                              start_new_session=True,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         threading.Thread(target=_restart_after_restore, daemon=True,
@@ -6970,7 +6994,7 @@ def updater_apply():
             pc.restart_manager_windows('backend')
         else:
             subprocess.Popen(
-                ['systemctl', '--user', 'restart', 'vllm-manager-backend'],
+                ['systemctl', '--user', 'restart', *_unit_names('backend')],
                 start_new_session=True,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -7082,7 +7106,7 @@ def updater_rollback():
         build_out = str(e)
     try:
         subprocess.Popen(
-            ['systemctl', '--user', 'restart', 'vllm-manager-backend'],
+            ['systemctl', '--user', 'restart', *_unit_names('backend')],
             start_new_session=True,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -7133,16 +7157,19 @@ def get_logs(service_key):
 # The manager's own log = its systemd user journal (the units install no
 # stdout redirect and the app writes no log file). Keys are the button's
 # choices; the unit names are a fixed allowlist, never user input.
-MANAGER_LOG_UNITS = {'backend': 'vllm-manager-backend', 'frontend': 'vllm-manager-frontend'}
+def _log_units():
+    fam = _active_unit_family() or _UNIT_FAMILIES[0]
+    return {'backend': f'{fam}-backend', 'frontend': f'{fam}-frontend'}
 
 @app.route('/api/manager/logs')
 def get_manager_logs():
     """Tail the manager's own log (backend or frontend unit) for the
     'Getting started' → Logs button."""
-    unit = MANAGER_LOG_UNITS.get(request.args.get('unit', 'backend'))
+    _units = _log_units()
+    unit = _units.get(request.args.get('unit', 'backend'))
     if not unit:
         return jsonify({'success': False,
-                        'message': f"Unknown unit (choose {' or '.join(MANAGER_LOG_UNITS)})"}), 400
+                        'message': f"Unknown unit (choose {' or '.join(_units)})"}), 400
     lines = min(max(request.args.get('lines', 300, type=int) or 300, 20), 2000)
     if pc.IS_WINDOWS:
         component = 'frontend' if 'frontend' in unit else 'backend'
@@ -7289,9 +7316,9 @@ def diagnostics_bundle():
     member('meta.json', json.dumps(meta, indent=2))
 
     member('logs/manager-backend.log',
-           _manager_log_tail(MANAGER_LOG_UNITS['backend'], DIAG_LOG_LINES))
+           _manager_log_tail(_log_units()['backend'], DIAG_LOG_LINES))
     member('logs/manager-frontend.log',
-           _manager_log_tail(MANAGER_LOG_UNITS['frontend'], DIAG_LOG_LINES))
+           _manager_log_tail(_log_units()['frontend'], DIAG_LOG_LINES))
 
     try:
         member('config/services.json', CONFIG_FILE.read_text())
@@ -11827,7 +11854,7 @@ def generate_service():
 
 # --- Autostart (systemd user units) ---
 
-MANAGER_UNITS = ['vllm-manager-backend', 'vllm-manager-frontend']
+MANAGER_UNITS = ['vllm-manager-backend', 'vllm-manager-frontend']  # Windows task names; Linux uses _unit_names()
 
 @app.route('/api/autostart')
 def get_autostart():
@@ -11841,7 +11868,7 @@ def get_autostart():
             out[u] = {'enabled': u in states and states[u] != 'Disabled',
                       'active': _port_in_use(ports[u])}
         return jsonify(out)
-    for u in MANAGER_UNITS:
+    for u in _unit_names('backend', 'frontend'):
         enabled = subprocess.run(['systemctl', '--user', 'is-enabled', f'{u}.service'],
                                 capture_output=True, text=True, timeout=10)
         active = subprocess.run(['systemctl', '--user', 'is-active', f'{u}.service'],
@@ -11860,7 +11887,8 @@ def set_autostart():
         ok, output = pc.set_win_tasks_enabled(enabled)
         return jsonify({'success': ok, 'output': output})
     verb = 'enable' if enabled else 'disable'
-    r = subprocess.run(['systemctl', '--user', verb] + [f'{u}.service' for u in MANAGER_UNITS],
+    r = subprocess.run(['systemctl', '--user', verb] +
+                       [f'{u}.service' for u in _unit_names('backend', 'frontend')],
                        capture_output=True, text=True, timeout=15)
     return jsonify({'success': r.returncode == 0, 'output': (r.stdout + r.stderr).strip()})
 

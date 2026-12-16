@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.520] - 2026-12-16
+
+- **Networking works on pure AppImage service installs too** — the backend only ever looked at `vllm-manager-*` systemd units, but the AppImage's install-service names its units `llm-manager-*`: on such a machine Networking reported "needs the service install" even when it was installed, and every restart path (restart button, the Networking toggle itself, backup restore, updater apply/rollback) fired at non-existent units as a silent no-op. The backend now resolves which unit family is actually live and uses it for all restart, autostart and log-tail calls; plain AppImage runs (no service install) stay loopback-only by design. Three new unit tests pin the resolution (tests/test_unit_family.py).
+
 # [0.5.519] - 2026-12-16
 
 - **Settings row "Phone access" relabeled "Networking"** — the toggle has long since grown past phones (Manager↔Manager peers, 0.5.517), so the setting, its hint, the pairing/QR copy, the Network card's hint and the backend toast messages now all say Networking; the row's icon is a globe, and the relabel ships translated in all 10 locales (71 strings touched). Endpoints, config files and the pairing flow are unchanged — labels and wording only.
