@@ -4954,6 +4954,14 @@ def get_hermes_webapp_link():
 # restarted by a config/credential change: on this machine it hosts the
 # user's live Hermes sessions, so applying is a separate, explicit
 # action=restart call the UI confirms twice.
+#
+# Both knobs resolve to the SAME home (0.5.527): the one whose gateway
+# serves the Webapp. The CLI resolves that for the bind (`_gateway_home`),
+# and Hermes resolves it for sign-in by LAUNCH scope — a named profile has
+# its own gate only when it runs its own gateway (gateway.standalone).
+# Writing the account to a host-gateway-served profile while the bind goes
+# to the root config leaves a LAN bind with no auth provider registered,
+# and Hermes then refuses to serve the Webapp anywhere, loopback included.
 
 _webapp_pending_restart = {}  # profile|'' -> {'host': target, 'argv': [restart cmd]}
 
@@ -5006,27 +5014,88 @@ def _webapp_cfg_get(profile, key):
     return (r.stdout or '').strip()
 
 
+def _webapp_creds(profile):
+    """(username, has_credential) exactly as *profile*'s own config.yaml
+    holds them ('default' = the default root home). Raw read with no
+    opinion about which home the serving gateway uses."""
+    ba = _webapp_cfg_get(profile, 'dashboard.basic_auth')
+    um = re.search(r"^username:\s*'?([^'\n]*)'?", ba, re.M)
+    user = um.group(1).strip() if um else ''
+    for key in ('password_hash', 'password'):
+        pm = re.search(rf"^{key}:\s*'?([^'\n]*)'?", ba, re.M)
+        if pm and pm.group(1).strip():
+            return user or '', True
+    return user or '', False
+
+
+def _webapp_auth_profile(profile):
+    """Which config.yaml the SERVING gateway reads for sign-in.
+
+    Hermes gives dashboard auth to the home the gateway was LAUNCHED from,
+    not to the profile whose chat is being served: a named profile runs its
+    own gateway (and so uses its own gate) only after it authored
+    ``gateway.standalone: true``; otherwise the default root gateway serves
+    it and the profile's own credentials are ignored — the gateway logs say
+    so ("Plugin 'basic' … ignoring it because dashboard auth is owned by
+    launch scope …"). So the webapp BIND resolves to the root config (the
+    CLI's own ``_gateway_home`` does that), and the GATE resolves the same
+    way. Writing the gate into a host-served profile while ``webapp.host:
+    0.0.0.0`` lands in the root config is the 0.5.526 half-state: a
+    non-loopback bind with no auth provider registered makes the gateway
+    refuse to serve the Webapp at all — the LAN AND the local tab."""
+    if not profile or profile == 'default':
+        return 'default'
+    standalone = (_webapp_cfg_get(profile, 'gateway.standalone') or '').strip().lower()
+    return profile if standalone in ('true', 'yes', '1', 'on') else 'default'
+
+
 def _webapp_gate(profile):
-    """Sign-in gate (username/password_set). The webapp password command
-    writes to whichever home its gateway reads — profile-scoped for a
-    dedicated gateway, the default root for a host-gateway-served profile —
-    so check both homes rather than guess which one applies."""
-    for p in (([profile] if profile else []) + ['default']):
-        ba = _webapp_cfg_get(p, 'dashboard.basic_auth')
-        um = re.search(r"^username:\s*'?([^'\n]*)'?", ba, re.M)
-        user = um.group(1).strip() if um else ''
-        for key in ('password_hash', 'password'):
-            pm = re.search(rf"^{key}:\s*'?([^'\n]*)'?", ba, re.M)
-            if pm and pm.group(1).strip():
-                return user or '', True
-    return '', False
+    """(username, password_set, gate_home, dead_gate_home) for *profile*.
+
+    password_set is True only for a credential the SERVING gateway will
+    actually use (``_webapp_auth_profile``). A credential parked in another
+    home comes back as dead_gate_home — reported, but it no longer passes
+    the LAN-bind guard the way it did before 0.5.527, which is what let the
+    bind go out with no provider registered."""
+    auth = _webapp_auth_profile(profile)
+    user, has = _webapp_creds(auth)
+    if has:
+        return user, True, auth, ''
+    for other in [p for p in (profile, 'default') if p and p != auth]:
+        o_user, o_has = _webapp_creds(other)
+        if o_has:
+            return o_user, False, auth, other
+    return user, False, auth, ''
+
+
+def _webapp_lan_reachable(port):
+    """Is the Webapp actually dialable on this machine's LAN address? A
+    wildcard (``0.0.0.0``) bind makes ``webapp --status`` print the LOOPBACK
+    url with no address marker, so parsing 'Serving at …' alone reports a
+    live LAN bind as still pending — a restart banner that never clears.
+    The socket answers the question the CLI cannot."""
+    if not port:
+        return False
+    ip = _lan_ip()
+    if not ip:
+        return False
+    try:
+        with socket.create_connection((ip, int(port)), timeout=1.5):
+            return True
+    except (OSError, ValueError):
+        return False
+
+
+def _webapp_wants_lan(root_host):
+    return bool(root_host) and root_host not in ('127.0.0.1', '::1', 'localhost')
 
 
 def _webapp_access_state(profile):
     """What a phone needs to know about this profile's webapp gate. All
     reads go through the hermes CLI: it resolves profile -> gateway home
     (a host-gateway-served profile's webapp lives in the default root's
-    config), which the Manager cannot recompute reliably on its own."""
+    config), which the Manager cannot recompute reliably on its own. The
+    sign-in gate resolves the same way — see _webapp_auth_profile."""
     out = {'success': True, 'profile': profile or 'default'}
     try:
         r = subprocess.run(_webapp_cli_argv(profile, ['webapp', '--status']),
@@ -5049,8 +5118,18 @@ def _webapp_access_state(profile):
         out['status_line'] = text.strip()[:160]
     out['lan_serving'] = bool(out['serving']) and out['serving_host'] not in \
         ('127.0.0.1', '::1', 'localhost', '0.0.0.0')
-    user, pw = _webapp_gate(profile)
+    # The host gateway reads webapp.host from the DEFAULT root's config, so
+    # 'wants LAN' is judged there (for a dedicated-gateway profile this can
+    # over-eagerly ask the question — harmless: the probe is a local socket
+    # connect and the restart offered is the default gateway's, which is
+    # exactly where that value lives).
+    root_host = _webapp_cfg_get('default', 'webapp.host')
+    if out['serving'] and not out['lan_serving'] and _webapp_wants_lan(root_host):
+        out['lan_serving'] = _webapp_lan_reachable(out['serving_port'] or 9120)
+    user, pw, gate_home, dead_home = _webapp_gate(profile)
     out['username'], out['password_set'] = user, pw
+    out['gate_home'] = gate_home
+    out['dead_gate_home'] = dead_home
     # Nous Portal OAuth sign-in, when registered, is a second door — there
     # is no per-user local list in Hermes: one basic-auth account per
     # gateway home, plus optional Portal. Surface its presence honestly.
@@ -5062,23 +5141,17 @@ def _webapp_access_state(profile):
     if pending:
         # The CLI refused (or could not) restart the gateway when the host
         # was saved; hand back its own restart command instead of guessing.
+        # 'lan_serving' stays whatever the socket/URL says — a saved bind
+        # the gateway has not applied yet is not something a phone can dial.
         out['pending_host'] = pending['host']
         out['restart_argv'] = pending.get('argv') or []
-        out['lan_serving'] = pending['host'] == '0.0.0.0' or out['lan_serving']
-    elif out['serving']:
-        # The pending dict is memory-only; a backend restart must not make
-        # an armed-but-unapplied LAN bind invisible (the user would stare
-        # at a loopback badge while config says otherwise). The host
-        # gateway reads webapp.host from the DEFAULT root's config, so
-        # compare LAN-ness against that file. For dedicated-gateway
-        # profiles this can over-eagerly flag if the *root* config is odd
-        # — harmless: the restart offered is the default gateway's, which
-        # is exactly where that value lives.
-        root_host = _webapp_cfg_get('default', 'webapp.host')
-        if root_host and (root_host == '0.0.0.0') != out['lan_serving']:
-            out['pending_host'] = root_host
-            out['restart_argv'] = ['hermes', '-p', 'default', 'gateway', 'restart']
-            out['lan_serving'] = root_host == '0.0.0.0'
+    elif _webapp_wants_lan(root_host) and not out['lan_serving']:
+        # Nothing is listening on the LAN yet while the config asks for it —
+        # either the gateway restarted since (in-memory pending lost) or the
+        # bind was saved and the restart refused. Derive it from the config
+        # so the banner cannot be hidden by a backend restart.
+        out['pending_host'] = root_host
+        out['restart_argv'] = ['hermes', '-p', 'default', 'gateway', 'restart']
     out['needs_restart'] = bool(pending or out.get('pending_host'))
     return out
 
@@ -5132,14 +5205,21 @@ def set_webapp_access():
     if data.get('action') == 'delete-gate':
         # 'Delete user' in Hermes terms = clear the single basic-auth
         # account (set password_hash empty through the same config CLI).
-        # A non-loopback bind without a gate makes the gateway refuse to
-        # serve the Webapp at all, so pull the bind back to loopback too.
+        # The account that counts lives in the SERVING gateway's home, so
+        # clear that one first — and the profile's own too, otherwise a
+        # dead gate survives the delete and comes back to life the day the
+        # profile runs a gateway of its own. A non-loopback bind without a
+        # gate makes the gateway refuse to serve the Webapp at all, so pull
+        # the bind back to loopback as well.
+        auth = _webapp_auth_profile(profile)
+        homes = [auth] + [p for p in (profile,) if p and p != auth]
         try:
-            r = subprocess.run(_webapp_cli_argv(profile, ['config', 'set',
-                                                          'dashboard.basic_auth.password_hash', '']),
-                               capture_output=True, text=True, timeout=30, env=env)
-            if r.returncode != 0:
-                return jsonify({'success': False, 'message': ((r.stdout or '') + (r.stderr or '')).strip()[:200]}), 400
+            for home in homes:
+                r = subprocess.run(_webapp_cli_argv(home, ['config', 'set',
+                                                              'dashboard.basic_auth.password_hash', '']),
+                                   capture_output=True, text=True, timeout=30, env=env)
+                if r.returncode != 0:
+                    return jsonify({'success': False, 'message': ((r.stdout or '') + (r.stderr or '')).strip()[:200]}), 400
             subprocess.run(_webapp_cli_argv(profile, ['webapp', '--host', '127.0.0.1',
                                                       '--no-open', '--skip-build']),
                            capture_output=True, text=True, timeout=180, env=env)
@@ -5155,21 +5235,38 @@ def set_webapp_access():
     username = str(data.get('username') or '').strip()
     if username and not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", username):
         errors.append('Username may only use letters, digits, dot, dash, underscore.')
-    cur_user = _webapp_gate(profile)[0]
+    cur_user, cur_pw, cur_home, dead_home = _webapp_gate(profile)
     if username and cur_user and username != cur_user and not password:
         errors.append('Renaming the account also requires setting a new password.')
     if password and not username:
-        username = _webapp_gate(profile)[0] or 'admin'
+        username = cur_user or 'admin'
     if password and not errors:
         # --password-stdin: the CLI refuses credentials on argv by design;
         # the value lives only in this pipe, never in the process list.
-        r = subprocess.run(_webapp_cli_argv(profile, ['webapp', 'password',
-                                                      '--username', username,
-                                                      '--password-stdin']),
+        # Aim it at the home whose gateway actually signs people in
+        # (_webapp_auth_profile): a host-gateway-served profile's own gate
+        # is dead config, and writing the account there while the LAN bind
+        # lands in the root config is what took the whole Webapp down.
+        auth = cur_home or _webapp_auth_profile(profile)
+        pw_argv = ['webapp', 'password', '--username', username, '--password-stdin']
+        r = subprocess.run(_webapp_cli_argv(auth, pw_argv),
                            input=password, capture_output=True, text=True,
                            timeout=60, env=env)
         if r.returncode == 0:
             applied.append('credentials')
+            out = ((r.stdout or '') + (r.stderr or ''))
+            # Backstop for a profile that claims gateway.standalone but is
+            # in fact served by the host gateway: the CLI names the home
+            # that signs people in, so write there too rather than leave
+            # the half-state behind.
+            if auth != 'default' and 'signs in with that home' in out:
+                r2 = subprocess.run(_webapp_cli_argv('default', pw_argv),
+                                    input=password, capture_output=True, text=True,
+                                    timeout=60, env=env)
+                if r2.returncode == 0:
+                    applied.append('credentials@default')
+                else:
+                    errors.append(((r2.stdout or '') + (r2.stderr or '')).strip()[:200])
         else:
             errors.append(((r.stdout or '') + (r.stderr or '')).strip()[:200])
 
@@ -5179,9 +5276,14 @@ def set_webapp_access():
         # LAN binding without a sign-in gate leaves the gateway refusing to
         # serve the Webapp at all (by Hermes' own boundary rule) — refuse
         # the half-state here instead, and let the CLI write the config.
-        if want_lan and not password and not _webapp_gate(profile)[1]:
+        # 'gate' means a credential in the SERVING home: credentials the
+        # gateway ignores must not open this door.
+        if want_lan and not password and not (cur_pw or (applied and 'credentials' in applied)):
             errors.append('Pick a username and password first — LAN serving '
-                          'always requires a sign-in gate.')
+                          'always requires a sign-in gate.'
+                          + (f' (the saved account is in the {dead_home} config, '
+                             f'which this gateway does not read for sign-in)'
+                             if dead_home else ''))
         elif not errors:
             # `webapp --host` is the documented knob: it writes webapp.host
             # to whichever home the serving gateway reads, explains the

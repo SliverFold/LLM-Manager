@@ -100,9 +100,10 @@ class _CliRun:
     """Stand-in for subprocess.run of the hermes CLI; records every call."""
 
     def __init__(self, cfg=None, status='Serving at http://127.0.0.1:9120',
-                 host_rc=0, host_out=''):
+                 host_rc=0, host_out='', pw_out=''):
         self.calls, self.cfg, self.status = [], cfg or {}, status
         self.host_rc, self.host_out = host_rc, host_out
+        self.pw_out = pw_out
 
     def __call__(self, argv, **kw):
         self.calls.append((list(argv), kw))
@@ -114,7 +115,11 @@ class _CliRun:
         if 'webapp --status' in s:
             r.stdout = self.status + '\n'
         elif 'config get' in s:
-            r.stdout = str(self.cfg.get(argv[-1], '')) + '\n'
+            prof = ' '.join(argv[1:argv.index('config')])
+            r.stdout = str(self.cfg.get((argv[-1], prof),
+                                        self.cfg.get(argv[-1], ''))) + '\n'
+        elif 'webapp password' in s:
+            r.stdout = self.pw_out
         elif 'webapp --host' in s:
             r.returncode, r.stdout = self.host_rc, self.host_out
         elif 'gateway restart' in s:
@@ -134,14 +139,16 @@ def test_webapp_access_shape(tok, monkeypatch):
     assert d['needs_restart'] is False
 
 
-def test_webapp_access_gate_reads_either_home(tok, monkeypatch):
+def test_webapp_access_gate_reads_the_serving_home(tok, monkeypatch):
     # Host-gateway-served profiles keep the gate in the DEFAULT home's
-    # config; the state must find it there, not only in the profile.
+    # config; the state finds it there. (Credentials in a home the serving
+    # gateway ignores are NOT accepted — pinned below.)
     fake = _CliRun(cfg={'dashboard.basic_auth': "username: 'j'\npassword_hash: 'x'"})
     monkeypatch.setattr(appmod.subprocess, 'run', fake)
     r = tok.get('/api/hermes/webapp-access?profile=strata-x')
     d = r.get_json()
     assert d['password_set'] is True and d['username'] == 'j'
+    assert d['gate_home'] == 'default' and d['dead_gate_home'] == ''
 
 
 def test_webapp_access_rejects_bad_profile(tok, monkeypatch):
@@ -230,17 +237,103 @@ def test_webapp_access_rename_requires_password(tok, monkeypatch):
 
 
 def test_webapp_access_recovers_armed_lan_from_root_config(tok, monkeypatch):
-    # Backend restarted (in-memory pending lost) but root config still says
-    # LAN while the gateway serves loopback: the banner must come back.
+    # Backend restarted (in-memory pending lost), root config still says
+    # LAN and NOTHING is listening on the LAN yet: the banner must come back.
     fake = _CliRun(status='Serving at http://127.0.0.1:9120',
                    cfg={'webapp.host': '0.0.0.0',
                         'dashboard.basic_auth': "password_hash: 'x'"})
     monkeypatch.setattr(appmod.subprocess, 'run', fake)
+    monkeypatch.setattr(appmod, '_webapp_lan_reachable', lambda port: False)
     r = tok.get('/api/hermes/webapp-access?profile=strata-x')
     d = r.get_json()
     assert d['needs_restart'] is True
     assert d['pending_host'] == '0.0.0.0'
     assert d['restart_argv'] == ['hermes', '-p', 'default', 'gateway', 'restart']
+
+
+def test_webapp_access_wildcard_bind_is_not_pending(tok, monkeypatch):
+    # A 0.0.0.0 bind makes `webapp --status` print the LOOPBACK url with no
+    # address marker, so the old config-vs-URL comparison reported a live
+    # LAN bind as still pending — a restart banner that never cleared. The
+    # socket probe is the answer: reachable means applied.
+    fake = _CliRun(status='Serving at http://127.0.0.1:9120',
+                   cfg={'webapp.host': '0.0.0.0',
+                        'dashboard.basic_auth': "username: 'j'\npassword_hash: 'x'"})
+    monkeypatch.setattr(appmod.subprocess, 'run', fake)
+    monkeypatch.setattr(appmod, '_webapp_lan_reachable', lambda port: port == 9120)
+    d = tok.get('/api/hermes/webapp-access?profile=strata-x').get_json()
+    assert d['lan_serving'] is True and d['needs_restart'] is False
+
+
+def test_credentials_land_in_the_serving_gateway_home(tok, monkeypatch):
+    # The 0.5.526 outage: this profile is served by the DEFAULT root
+    # gateway, whose sign-in lives in the root config. Writing the account
+    # into the profile's config is dead config — the LAN bind then has no
+    # auth provider, and Hermes refuses to serve the Webapp anywhere.
+    fake = _CliRun()
+    monkeypatch.setattr(appmod.subprocess, 'run', fake)
+    r = tok.post('/api/hermes/webapp-access', json={
+        'profile': 'strata-x', 'username': 'j', 'password': 'sup3r-s3cret'})
+    assert r.status_code == 200 and r.get_json()['applied'] == ['credentials']
+    pw = [c[0] for c in fake.calls if 'webapp password' in ' '.join(c[0])]
+    assert pw == [['hermes', '-p', 'default', 'webapp', 'password',
+                   '--username', 'j', '--password-stdin']]
+
+
+def test_standalone_profile_keeps_its_own_gate(tok, monkeypatch):
+    # A profile that authored gateway.standalone runs its own gateway, so
+    # its own config is the one that signs people in.
+    fake = _CliRun(cfg={'gateway.standalone': 'true'})
+    monkeypatch.setattr(appmod.subprocess, 'run', fake)
+    tok.post('/api/hermes/webapp-access', json={
+        'profile': 'strata-x', 'username': 'j', 'password': 'sup3r-s3cret'})
+    pw = [c[0] for c in fake.calls if 'webapp password' in ' '.join(c[0])]
+    assert pw == [['hermes', '-p', 'strata-x', 'webapp', 'password',
+                   '--username', 'j', '--password-stdin']]
+
+
+def test_gate_in_a_host_served_profile_home_is_dead(tok, monkeypatch):
+    # The half-state seen from the read side: an account exists, but only
+    # in the profile the serving gateway ignores — so password_set is False
+    # and the LAN bind still refuses to open the door.
+    fake = _CliRun(cfg={('dashboard.basic_auth', '-p strata-x'):
+                        "username: 'j'\npassword_hash: 'x'",
+                        'dashboard.basic_auth': ''})
+    monkeypatch.setattr(appmod.subprocess, 'run', fake)
+    d = tok.get('/api/hermes/webapp-access?profile=strata-x').get_json()
+    assert d['password_set'] is False and d['dead_gate_home'] == 'strata-x'
+    r = tok.post('/api/hermes/webapp-access', json={'profile': 'strata-x', 'lan': True})
+    assert r.status_code == 400
+    assert 'strata-x' in r.get_json()['message']
+
+
+def test_password_backstop_follows_the_cli_verdict(tok, monkeypatch):
+    # A profile that CLAIMS gateway.standalone but is in fact served by the
+    # host gateway: the CLI says the running gateway signs in from its own
+    # launch home, so write the account there too instead of leaving the
+    # half-state behind.
+    fake = _CliRun(cfg={'gateway.standalone': 'true'},
+                   pw_out='⚠ The running gateway serves this profile from '
+                          "/home/j/.hermes and signs in with that home's "
+                          'credentials, not these: change them with hermes '
+                          '-p default webapp password.')
+    monkeypatch.setattr(appmod.subprocess, 'run', fake)
+    r = tok.post('/api/hermes/webapp-access', json={
+        'profile': 'strata-x', 'username': 'j', 'password': 'sup3r-s3cret'})
+    assert r.get_json()['applied'] == ['credentials', 'credentials@default']
+    pw = [' '.join(c[0]) for c in fake.calls if 'webapp password' in ' '.join(c[0])]
+    assert any('-p default' in p for p in pw)
+
+
+def test_delete_gate_clears_the_serving_home_too(tok, monkeypatch):
+    fake = _CliRun()
+    monkeypatch.setattr(appmod.subprocess, 'run', fake)
+    r = tok.post('/api/hermes/webapp-access',
+                 json={'profile': 'strata-x', 'action': 'delete-gate'})
+    assert r.status_code == 200
+    sets = [' '.join(c[0]) for c in fake.calls
+            if 'config set dashboard.basic_auth.password_hash' in ' '.join(c[0])]
+    assert sets[0].startswith('hermes -p default') and any('strata-x' in s for s in sets)
 
 
 def test_webapp_access_lan_client_needs_token(tok):

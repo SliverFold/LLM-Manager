@@ -217,6 +217,10 @@ export function SettingsButton() {
     lan_serving: boolean; pending_host?: string; restart_argv?: string[];
     username: string; password_set: boolean; needs_restart: boolean;
     portal_registered?: boolean;
+    // Which config.yaml the SERVING gateway reads for sign-in, plus any
+    // home holding credentials it ignores (the 0.5.526 half-state: account
+    // written into a profile the host gateway doesn't consult for login).
+    gate_home?: string; dead_gate_home?: string;
   }
   const [waServices, setWaServices] = useState<[string, string][]>([]);
   const [waSvc, setWaSvc] = useState('');
@@ -667,6 +671,11 @@ export function SettingsButton() {
                     </span>
                   </div>
                 )}
+                {wa && wa.dead_gate_home && (
+                  <div className="mt-1.5 max-w-[52ch] rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-[10px]">
+                    {t('page.waGateDead', { home: wa.dead_gate_home })}
+                  </div>
+                )}
                 {wa && (wa.username || wa.password_set) && (
                   <div className="mt-1.5 flex items-center gap-2 rounded-md border border-border/60 bg-muted/30 px-2 py-1.5">
                     <Shield className="h-3 w-3 shrink-0 text-muted-foreground" />
@@ -725,7 +734,7 @@ export function SettingsButton() {
                     <code className="font-mono select-all">
                       http://{netInfo?.lan_ip || window.location.hostname}:{wa.serving_port || 9120}
                     </code>{' '}
-                    · {waUser || 'admin'}
+                    · {wa.username || waUser || 'admin'}
                   </div>
                 )}
               </div>
