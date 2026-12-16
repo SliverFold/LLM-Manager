@@ -5260,6 +5260,31 @@ def media_model_adopt(slug, model_slug):
 _MEDIA_VER_MEMO = {}  # str(tell) -> (launcher mtime, parsed version)
 
 
+def _ver_memo_file():
+    """Version memo lives beside the app's other runtime state (config/) so
+    it survives backend restarts - the AppImage restarts the backend on every
+    desktop launch, and an in-process-only memo meant paying litellm's ~6s
+    `--version` cold start each time."""
+    return Path(__file__).resolve().parent / 'config' / 'cli_versions.json'
+
+
+def _ver_memo_load():
+    try:
+        raw = json.loads(_ver_memo_file().read_text(encoding='utf-8'))
+        for k, v in (raw.get('versions') or {}).items():
+            if isinstance(v, dict) and 'mtime' in v and 'version' in v:
+                _MEDIA_VER_MEMO.setdefault(k, (float(v['mtime']), v['version']))
+    except Exception:
+        pass
+
+
+def _ver_memo_save():
+    _proxy_memo_save()  # one file, one writer shape
+
+
+_ver_memo_load()
+
+
 def _cli_version(tell, timeout=25):
     """`tell --version` parsed. Heavyweight Python CLIs (litellm imports the
     world: ~6s cold) make every installer/status recompute crawl, and the
@@ -5282,6 +5307,7 @@ def _cli_version(tell, timeout=25):
         pass
     if ver:  # never cache a failed probe — a transient timeout must retry next time
         _MEDIA_VER_MEMO[str(tell)] = (mt, ver)
+        _ver_memo_save()
     return ver
 
 
@@ -5292,7 +5318,38 @@ def _cli_version(tell, timeout=25):
 # `pip install litellm` ships the CLI but cannot serve — so only trust a
 # binary whose interpreter can import litellm.proxy. Checked once per path
 # (the import is slow, like --version).
-_LITELLM_PROXY_MEMO = {}
+_LITELLM_PROXY_MEMO = {}  # str(exe) -> bool; disk-backed (import litellm.proxy is as slow as --version)
+
+
+def _proxy_memo_load():
+    try:
+        raw = json.loads(_ver_memo_file().read_text(encoding='utf-8'))
+        for k, ok in (raw.get('proxy') or {}).items():
+            if isinstance(ok, bool):
+                _LITELLM_PROXY_MEMO.setdefault(k, ok)
+    except Exception:
+        pass
+
+
+def _proxy_memo_save():
+    try:
+        f = _ver_memo_file()
+        f.parent.mkdir(parents=True, exist_ok=True)
+        raw = {}
+        try:
+            raw = json.loads(f.read_text(encoding='utf-8'))
+        except Exception:
+            raw = {}
+        raw['versions'] = {k: {'mtime': v[0], 'version': v[1]} for k, v in _MEDIA_VER_MEMO.items()}
+        raw['proxy'] = dict(_LITELLM_PROXY_MEMO)
+        tmp = f.with_suffix('.tmp')
+        tmp.write_text(json.dumps(raw), encoding='utf-8')
+        os.replace(tmp, f)
+    except Exception:
+        pass
+
+
+_proxy_memo_load()
 
 
 def _litellm_has_proxy(exe):
@@ -5314,6 +5371,7 @@ def _litellm_has_proxy(exe):
     except Exception:
         ok = False
     _LITELLM_PROXY_MEMO[key] = ok
+    _proxy_memo_save()
     return ok
 
 

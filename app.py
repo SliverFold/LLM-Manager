@@ -13503,50 +13503,134 @@ import installer
 # venv/profile dropdowns — one shared slot thrashed between the two keys.
 _INSTALLER_STATUS_TTL = 30.0
 _INSTALLER_STATUS_CACHE = {}   # key -> (ts, data)
+_INSTALLER_REFRESHING = set()  # keys with an in-flight background refresh
+
+
+def _installer_snapshot_file():
+    return Path(__file__).resolve().parent / 'config' / 'installer_status_snapshot.json'
+
+
+def _installer_snapshot_is_default(key):
+    """Persist only the default-args snapshot - that is the key the first
+    dashboard load asks for. A custom-dropdown snapshot must never become
+    the boot seed."""
+    return (key[0] == os.path.expanduser('~/vllm-venv')
+            and key[1] == os.path.expanduser('~/ComfyUI-plain')
+            and key[2] == os.path.expanduser('~/vllm-venv')
+            and key[3] == '' and key[4] == '')
+
+
+def _installer_snapshot_save(key, data):
+    try:
+        f = _installer_snapshot_file()
+        f.parent.mkdir(parents=True, exist_ok=True)
+        tmp = f.with_suffix('.tmp')
+        tmp.write_text(json.dumps({'key': list(key[:-2]), 'data': data}),
+                       encoding='utf-8')
+        os.replace(tmp, f)
+    except Exception:
+        pass
+
+
+def _installer_snapshot_load():
+    """Seed the cache with the last persisted snapshot so a cold backend
+    (the AppImage restarts it on every desktop launch) answers
+    /api/installer/status immediately - the installer icons used to wait
+    seconds for the probe sweep every launch. The entry seeds expired, so
+    the first request serves it and refreshes in the background."""
+    try:
+        raw = json.loads(_installer_snapshot_file().read_text(encoding='utf-8'))
+        if isinstance(raw, dict) and isinstance(raw.get('data'), dict):
+            key = tuple(raw.get('key') or ()) + (0, '')
+            if len(key) == 9:
+                _INSTALLER_STATUS_CACHE[key] = (0.0, raw['data'])
+    except Exception:
+        pass
+
+
+def _installer_status_refresh(key, args):
+    """Stale-while-revalidate: the route serves the stale snapshot now and
+    swaps the fresh one in when this thread is done."""
+    if key in _INSTALLER_REFRESHING:
+        return
+    _INSTALLER_REFRESHING.add(key)
+
+    def _work():
+        try:
+            data = _installer_detect_snapshot(*args)
+            _INSTALLER_STATUS_CACHE[key] = (time.time(), dict(data))
+            if _installer_snapshot_is_default(key):
+                _installer_snapshot_save(key, data)
+        except Exception:
+            app.logger.exception('background installer refresh failed')
+        finally:
+            _INSTALLER_REFRESHING.discard(key)
+
+    threading.Thread(target=_work, daemon=True, name='installer-refresh').start()
+
+
+_installer_snapshot_load()
 
 def _installer_detect_snapshot(venv, comfy_dir, tools_venv, vcc_profile, ov_profile,
                                guidellm_venv, intel_venv):
     """All tool detections + GPU support matrix (the expensive part of
-    /api/installer/status — cached by the route)."""
-    data = {
-        'system': installer.detect_system(),
-        'docker': installer.detect_docker(),
-        'vllm': installer.detect_vllm(venv),
-        'paiton': installer.detect_paiton(venv),
-        'qwen': installer.detect_qwen(venv),
-        'qwen_tools': installer.detect_qwen(tools_venv),
-        'codex': installer.detect_codex(),
-        'aider': installer.detect_aider(),
-        'opencode': installer.detect_opencode(),
-        'openclaw': installer.detect_openclaw(),
-        'localai': installer.detect_media_backend('localai'),
-        'litellm': installer.detect_media_backend('litellm'),
-        'openhands': installer.detect_openhands(),
-        'paiton_docker': installer.detect_paiton_docker(),
-        'strata': installer.detect_strata(),
-        'radiance': installer.detect_radiance(),
-        'hermes': installer.detect_hermes(),
-        'comfyui': installer.detect_comfyui(comfy_dir),
-        'lmstudio': installer.detect_lmstudio(),
-        'llamacpp': installer.detect_llamacpp(),
-        'unsloth': installer.detect_unsloth(),
-        'llamafactory': installer.detect_llamafactory(),
-        'ollama': installer.detect_ollama(),
-        'guidellm': installer.detect_guidellm(guidellm_venv),
-        'intel': installer.detect_intel_venv(intel_venv),
-        'openviking': {**installer.detect_openviking(ov_profile),
-                        'profiles': installer.detect_openviking_profiles()},
-        'searxng': installer.detect_searxng(),
-        'vcc': {**installer.detect_vcc(vcc_profile), 'profiles': installer.detect_vcc_profiles(),
-                 'service_profiles': _service_profile_map()},
+    /api/installer/status — cached by the route). The probes are
+    independent subprocess/`which` calls: run them concurrently. They
+    were ~2.7s serial and dominated cold-start (dashboard icons only
+    appear after this); concurrently the wall time is the slowest probe."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    tasks = {
+        'system': (installer.detect_system, ()),
+        'docker': (installer.detect_docker, ()),
+        'vllm': (installer.detect_vllm, (venv,)),
+        'paiton': (installer.detect_paiton, (venv,)),
+        'qwen': (installer.detect_qwen, (venv,)),
+        'qwen_tools': (installer.detect_qwen, (tools_venv,)),
+        'codex': (installer.detect_codex, ()),
+        'aider': (installer.detect_aider, ()),
+        'opencode': (installer.detect_opencode, ()),
+        'openclaw': (installer.detect_openclaw, ()),
+        'localai': (installer.detect_media_backend, ('localai',)),
+        'litellm': (installer.detect_media_backend, ('litellm',)),
+        'openhands': (installer.detect_openhands, ()),
+        'paiton_docker': (installer.detect_paiton_docker, ()),
+        'strata': (installer.detect_strata, ()),
+        'radiance': (installer.detect_radiance, ()),
+        'hermes': (installer.detect_hermes, ()),
+        'comfyui': (installer.detect_comfyui, (comfy_dir,)),
+        'lmstudio': (installer.detect_lmstudio, ()),
+        'llamacpp': (installer.detect_llamacpp, ()),
+        'unsloth': (installer.detect_unsloth, ()),
+        'llamafactory': (installer.detect_llamafactory, ()),
+        'ollama': (installer.detect_ollama, ()),
+        'guidellm': (installer.detect_guidellm, (guidellm_venv,)),
+        'intel': (installer.detect_intel_venv, (intel_venv,)),
+        'openviking': (installer.detect_openviking, (ov_profile,)),
+        'openviking_profiles': (installer.detect_openviking_profiles, ()),
+        'searxng': (installer.detect_searxng, ()),
+        'vcc': (installer.detect_vcc, (vcc_profile,)),
+        'vcc_profiles': (installer.detect_vcc_profiles, ()),
+        'service_profiles': (_service_profile_map, ()),
     }
-    # Vendor chips for the main installer cards: support matrix + which stack
-    # an installed tool actually runs on (installer.main_gpu_info).
-    for slug in ('vllm', 'paiton', 'paiton_docker', 'strata', 'radiance',
-                 'lmstudio', 'llamacpp', 'ollama', 'comfyui'):
-        info = installer.main_gpu_info(slug, data.get(slug))
-        if info:
-            data[slug].update(info)
+    with ThreadPoolExecutor(max_workers=12) as ex:
+        futs = {k: ex.submit(fn, *a)  # type: ignore[reportGeneralTypeIssues]
+                for k, (fn, a) in tasks.items()}
+        res = {k: f.result() for k, f in futs.items()}  # first exception propagates, as before
+        data = {k: res[k] for k in tasks if not k.endswith('_profiles')
+                and k != 'service_profiles'}
+        data['openviking'] = {**res['openviking'], 'profiles': res['openviking_profiles']}
+        data['vcc'] = {**res['vcc'], 'profiles': res['vcc_profiles'],
+                       'service_profiles': res['service_profiles']}
+        # Vendor chips for the main installer cards: support matrix + which stack
+        # an installed tool actually runs on (installer.main_gpu_info).
+        gpu_futs = {s: ex.submit(installer.main_gpu_info, s, data.get(s))
+                    for s in ('vllm', 'paiton', 'paiton_docker', 'strata', 'radiance',
+                              'lmstudio', 'llamacpp', 'ollama', 'comfyui')}
+        for s, f in gpu_futs.items():
+            info = f.result()
+            if info:
+                data[s].update(info)
     return data
 
 @app.route('/api/installer/status')
@@ -13571,16 +13655,25 @@ def get_installer_status():
     now = time.time()
     cache = _INSTALLER_STATUS_CACHE
     hit = cache.get(key)
-    if (not any(j.get('status') == 'running' for j in jobs)
-            and hit and now - hit[0] < _INSTALLER_STATUS_TTL):
+    no_running = not any(j.get('status') == 'running' for j in jobs)
+    snap_args = (venv, comfy_dir, tools_venv, vcc_profile, ov_profile,
+                 guidellm_venv, intel_venv)
+    if no_running and hit and now - hit[0] < _INSTALLER_STATUS_TTL:
         data = dict(hit[1])
+    elif no_running and hit:
+        # Stale-while-revalidate: icons render from the last snapshot
+        # (persisted across restarts) while the fresh sweep lands in the
+        # background; the section's own polling picks the update up.
+        data = dict(hit[1])
+        _installer_status_refresh(key, snap_args)
     else:
-        data = _installer_detect_snapshot(venv, comfy_dir, tools_venv, vcc_profile,
-                                          ov_profile, guidellm_venv, intel_venv)
+        data = _installer_detect_snapshot(*snap_args)
         if len(cache) > 6:  # long-lived tabs with edited dropdowns can't grow it forever
             for old in sorted(cache, key=lambda k: cache[k][0])[:len(cache) - 6]:
                 cache.pop(old, None)
         cache[key] = (now, dict(data))
+        if _installer_snapshot_is_default(key):
+            _installer_snapshot_save(key, data)
     data['jobs'] = jobs  # type: ignore[reportArgumentType]  # jobs is a list, not a detect dict
     if pc.IS_WINDOWS:  # the dashboard shows only these installer cards
         data['windows_kinds'] = list(installer.WIN_INSTALLER_KINDS)  # type: ignore[reportArgumentType]
@@ -15299,6 +15392,20 @@ if __name__ == '__main__':
         except Exception:
             pass
     threading.Thread(target=_thumbs_gc, daemon=True, name='thumbs-gc').start()
+
+    # Installer cards: warm the detect snapshot against the boot-seeded
+    # (persisted) one, so the first dashboard load answers instantly with
+    # fresh-or-nearly-fresh data instead of waiting on the probe sweep.
+    def _installer_boot_warm():
+        try:
+            venv = os.path.expanduser('~/vllm-venv')
+            comfy = os.path.expanduser('~/ComfyUI-plain')
+            key = (venv, comfy, venv, '', '', '~/guidellm-venv', '~/.eval-venv', 0, '')
+            _installer_status_refresh(key, key[:7])
+        except Exception:
+            pass
+    threading.Thread(target=_installer_boot_warm, daemon=True,
+                     name='installer-warm').start()
 
     # Metrics shim: universal throughput capture for backends with no
     # native telemetry (enrolled cards; see shim.py). Background thread —

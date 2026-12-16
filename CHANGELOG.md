@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.530] - 2026-12-16
+
+- **Performance: the installer cards' installed-icons no longer wait seconds on every launch.** Determining what is installed used to be a serial sweep of ~30 subprocess probes (~2.7 s; `litellm --version` alone is ~5-6 s of Python cold start), and because the AppImage restarts the backend on every desktop launch, every launch paid it again — the dashboard sat blank where the icons should be. Now: the probes run **concurrently** (wall time = slowest probe), the expensive CLI version/proxy checks are **memoized to disk** so they're paid once per machine, and the last snapshot is **persisted and served instantly** at boot (stale-while-revalidate: the cards render from the saved state and swap in the fresh sweep when it lands, seconds later, via the section's own polling). Measured cold-start: 2.7 s → **0.7 ms** for the first status call after the first launch.
+
 # [0.5.529] - 2026-12-16
 
 - **Security: closed a profile-path traversal and stopped leaking exception text.** The sign-in endpoints accepted a free-form `profile` argument validated only by character class — which let a bare `..` escape the profiles directory and treat the *default* Hermes home as the target profile (read state, and write a gate, there). Profile names are now allow-listed against the real on-disk profiles: the name must be a directory directly under `~/.hermes/profiles`. Separately, the sign-in / webapp-link / restart endpoints used to return raw `str(exception)` in their 500 responses — fine on localhost, but these endpoints are reachable by any paired LAN device, and exception text can embed paths, URLs and library internals. Those now log the full traceback server-side and answer the wire with just the exception class. (CodeQL: 1 high path-injection + 11 stack-trace exposures triaged; the remaining curated `ValueError` messages — which are API contract text, not leaks — dismissed with justification.)
