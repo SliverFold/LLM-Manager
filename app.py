@@ -11785,6 +11785,10 @@ def _comfyui_cmdline_match(cmd):
         return False
     if 'main.py' in cmd and ('ComfyUI' in cmd or 'comfyui' in cmd):
         return True
+    # Headless launches from this manager use a CONSTANT relative argv
+    # ('.venv/bin/python … main.py', cwd=<checkout>) — see start_comfyui / CodeQL #157.
+    if cmd.split()[:1] == ['.venv/bin/python'] and 'main.py' in cmd:
+        return True
     if 'comfyui-desktop' in cmd or 'comfyui-standalone' in cmd:
         return True
     if 'ComfyUI-Installs' in cmd:
@@ -11914,11 +11918,11 @@ def start_comfyui():
     except Exception:
         pass
 
-    # Allow-list the request-supplied dir (CodeQL #157: py/command-line-injection
-    # — comfy_dir feeds BOTH the script path and the venv python in argv, so
-    # an unchecked 'dir' let the caller pick any executable python on disk).
-    # strict id class + home containment: no spaces/shell metachars, no
-    # traversal out of the user's own tree.
+    # CodeQL #157 (py/command-line-injection): the request-supplied dir must
+    # never appear in argv — not as the interpreter, not as the script path.
+    # We validate it (strict id class + home containment), verify the venv,
+    # then launch with cwd=comfy_dir and RELATIVE constant program/script
+    # entries ('.venv/bin/python main.py'), so the command line is a constant.
     from traincenter import security as tc_security
     try:
         comfy_dir = Path(tc_security.safe_path(body.get('dir') or '~/ComfyUI-plain', 'dir'))
@@ -11929,12 +11933,11 @@ def start_comfyui():
                         'message': 'dir must live under your home folder'}), 400
     if not (comfy_dir / 'main.py').exists():
         return jsonify({'success': False, 'message': f'No ComfyUI checkout at {comfy_dir} — install it first'}), 400
-    venv_python = Path(pc.venv_python(comfy_dir / '.venv'))
-    if not venv_python.exists():
-        return jsonify({'success': False, 'message': f'No venv at {comfy_dir} — install ComfyUI first'}), 400
+    if not Path(pc.venv_python(comfy_dir / '.venv')).exists():
+        return jsonify({'success': False, 'message': f'No venv at {comfy_dir} — install ComfyUI first'})
 
     cmd = [
-        str(venv_python), '-s', '-u', str(comfy_dir / 'main.py'),
+        '.venv/bin/python', '-s', '-u', 'main.py',
         '--disable-assets', '--reserve-vram', '3',
     ]
     # Comfy Desktop instance model paths (same as the launch scripts)

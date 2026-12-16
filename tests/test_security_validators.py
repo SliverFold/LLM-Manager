@@ -48,3 +48,18 @@ def test_under_root_blocks_traversal():
     assert not s.under_root('/home/joe/x', '/home/j')
     assert not s.under_root('/etc/passwd', '/home/j')
     assert not s.under_root('/home/j/../etc', '/home/j')
+
+
+def test_download_argv_is_constant():
+    """CodeQL #218 regression: user input must never appear in argv — the
+    downloader runs a checked-in fixed script and takes data via env."""
+    from traincenter import datasets
+    cmd, slug, log = datasets.download_cmd(
+        __import__('pathlib').Path('/venv/bin/python'),
+        'iamtarun/python_code_instructions_18k_alpaca', 'train', '', 5)
+    assert cmd == ['/venv/bin/python', str(datasets.HF_GET)]
+    assert not any('python_code' in part for part in cmd)
+    env = datasets.download_env('openai/gsm8k', 'train', 'main', 10, '/tmp/x')
+    assert env['HF_ID'] == 'openai/gsm8k' and env['HF_MAX'] == '10'
+    with pytest.raises(s.UnsafeValue):
+        datasets.download_env('a;rm -rf /')

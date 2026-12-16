@@ -27,14 +27,15 @@ def _set_job(job_id, **kw):
             JOBS[job_id].update(kw)
 
 
-def launch(kind, cmd, log_file, run_id=None):
-    """Start a detached job; returns job_id."""
+def launch(kind, cmd, log_file, run_id=None, env=None):
+    """Start a detached job; returns job_id. env=None inherits os.environ."""
     job_id = f'{kind}-{int(time.time())}'
     log_file = Path(log_file)
     log_file.parent.mkdir(parents=True, exist_ok=True)
     with open(log_file, 'ab') as logf:
         p = subprocess.Popen(cmd, stdout=logf, stderr=subprocess.STDOUT,
-                             start_new_session=True, cwd=str(log_file.parent))
+                             start_new_session=True, cwd=str(log_file.parent),
+                             env=env)
     with JOBS_LOCK:
         JOBS[job_id] = {'id': job_id, 'kind': kind, 'status': 'running',
                         'started_at': time.strftime('%Y-%m-%dT%H:%M:%S'),

@@ -331,7 +331,12 @@ def datasets_download():
     cmd, slug, log = datasets.download_cmd(
         Path(backend['venv']) / 'bin' / 'python', hf_id,
         split, subset, max_records)
-    job_id = runs.launch('dataset_download', cmd, log)
+    # Data args travel via HF_* env vars — the request body never reaches
+    # argv (CodeQL #218 closed structurally; validators stay as defense in
+    # depth). out_dir must match the slug download_cmd reserved.
+    env = datasets.download_env(hf_id, split, subset, max_records,
+                                out_dir=datasets.DATASETS / slug)
+    job_id = runs.launch('dataset_download', cmd, log, env=env)
     return jsonify({'success': True, 'job': job_id, 'dataset': slug})
 
 

@@ -8,6 +8,7 @@ The run script feeds both to TRL's SFTTrainer (messages pass through the
 model's chat template; alpaca rows are converted to messages first).
 """
 import json
+import os
 import shutil
 import time
 import urllib.request
@@ -201,97 +202,44 @@ def add_content(name: str, content: str, source: str = 'pasted'):
     return res
 
 
+# The downloader is a CHECKED-IN constant program (traincenter/hf_get.py);
+# user values travel via HF_* environment variables, never argv, so no
+# request-derived string ever appears on the command line (CodeQL #218,
+# py/command-line-injection). Callers export the env in download_env().
+HF_GET = Path(__file__).resolve().parent / 'hf_get.py'
+
+
 def download_cmd(venv_python: Path, hf_id: str, split: str = 'train',
                  subset: str = '', max_records: int = 2000):
     """Command that runs inside the Unsloth venv (its `datasets` package) and
-    writes a normalized dataset folder. Returns (cmd, expected_id, log_file).
+    writes a normalized dataset folder. Returns (cmd, expected_id, log_file);
+    export the data args with download_env() before launching.
 
-    Defense in depth: every value that goes into argv is re-validated here
-    (the API route already allow-lists; CodeQL #218 is satisfied by the
-    sanitizer on the flow, and this keeps direct callers honest too).
+    Defense in depth: every value is allow-listed again here even though the
+    fixed-script/env design keeps them out of argv entirely.
     """
     hf_id = security.safe_id(hf_id, 'hf_id')
     split = security.safe_token(split, 'split', default='train')
     subset = security.safe_token(subset, 'subset')
     slug = unique_slug(DATASETS, hf_id.split('/')[-1] or 'hf-dataset')
     d = DATASETS / slug
-    script = LOGS / f'hfget-{slug}.py'
-    script.parent.mkdir(parents=True, exist_ok=True)
-    script.write_text(_HF_SCRIPT, encoding='utf-8')
-    cmd = [str(venv_python), str(script), hf_id, split, subset or '', str(int(max_records)), str(d)]
+    cmd = [str(venv_python), str(HF_GET)]
     return cmd, slug, LOGS / f'hfget-{slug}.log'
 
 
-_HF_SCRIPT = '''"""Fetch a HuggingFace dataset and normalize it to alpaca-style jsonl."""
-import json, sys
-from datasets import load_dataset
+def download_env(hf_id: str, split: str = 'train', subset: str = '',
+                 max_records: int = 2000, out_dir: str = '') -> dict:
+    """Environment carrying the downloader's data args (see download_cmd):
+    user input reaches the script through the environment, never argv."""
+    env = dict(os.environ)
+    env.update({'HF_ID': security.safe_id(hf_id, 'hf_id'),
+                'HF_SPLIT': security.safe_token(split, 'split', default='train'),
+                'HF_SUBSET': security.safe_token(subset, 'subset'),
+                'HF_MAX': str(int(max_records)),
+                'HF_OUT': str(out_dir)})
+    return env
 
-hf_id, split, subset, max_records, out_dir = sys.argv[1:6]
-max_records = max(1, int(max_records))
-import os, pathlib
-out = pathlib.Path(out_dir); (out / "stage").mkdir(parents=True, exist_ok=True)
 
-def pick(row):
-    keys = {k.lower(): k for k in row.keys()}
-    def g(*names):
-        for n in names:
-            if n in keys: return row[keys[n]]
-        return None
-    msgs = g("messages", "conversations")
-    if isinstance(msgs, list) and msgs:
-        # Normalize turn keys: legacy ShareGPT rows use {"from","value"}
-        # which the chat template rejects; map to role/content, drop rows
-        # with roles we can't render.
-        norm, ok = [], True
-        for m in msgs:
-            if not isinstance(m, dict):
-                ok = False; break
-            r = m.get("role") or m.get("from")
-            c = m.get("content")
-            if c is None:
-                c = m.get("value")
-            rmap = {"human": "user", "gpt": "assistant", "chatgpt": "assistant",
-                    "bing": "assistant", "bard": "assistant", "model": "assistant"}
-            if isinstance(r, str):
-                r = rmap.get(r.lower(), r.lower())
-            if r not in ("system", "user", "assistant", "tool") or c is None:
-                ok = False; break
-            norm.append({"role": r, "content": str(c)})
-        if ok and norm:
-            return {"messages": norm}
-    instr = g("instruction", "question", "prompt", "input_prompt", "problem", "query")
-    inp = g("input", "context")
-    outp = g("output", "answer", "response", "completion", "solution",
-             "generated_solution", "complex_cot")
-    if outp is None and isinstance(row.get("messages"), list):
-        return None
-    if instr is None or outp is None:
-        return None
-    return {"instruction": str(instr), "input": str(inp or ""), "output": str(outp)}
-
-kw = {"split": split}
-if subset: kw["name"] = subset
-ds = load_dataset(hf_id, **kw)
-kind, n = None, 0
-tmp = out / "stage" / "data.jsonl"
-with open(tmp, "w", encoding="utf-8") as f:
-    for row in ds:
-        rec = pick(row)
-        if not rec: continue
-        if kind is None:
-            kind = "sharegpt" if "messages" in rec else "alpaca"
-        f.write(json.dumps(rec, ensure_ascii=False) + "\\n")
-        n += 1
-        if n >= max_records: break
-if n == 0:
-    print("ERROR: no usable rows (columns not recognized)")
-    sys.exit(3)
-tmp.replace(out / "data.jsonl")
-with open(out / "meta.json", "w", encoding="utf-8") as f:
-    json.dump({"kind": kind, "count": n, "source": f"hf:{hf_id}/{split}",
-               "created": __import__("datetime").datetime.now().isoformat()}, f)
-print(f"OK {n} rows ({kind}) -> {out}")
-'''
 
 
 def _now():
@@ -302,7 +250,7 @@ def _now():
 # Curated, hand-verified list of open HuggingFace training datasets that this
 # card's downloader can actually use: public + non-gated (gated/private repos
 # answer 401 without an HF login, so they are deliberately not listed), and
-# whose columns normalize through _HF_SCRIPT's pick(). cat/blurb are UI
+# whose columns normalize through hf_get.py's pick(). cat/blurb are UI
 # labels — "what you're getting" — while licenses, row-count bands and
 # popularity are pulled live from the HF API and cached (24h sidecar).
 _CATALOG = [
