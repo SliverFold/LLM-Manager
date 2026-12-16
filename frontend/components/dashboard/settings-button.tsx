@@ -11,7 +11,7 @@
 //   - Diagnostics bundle   (one-click redacted zip for bug reports)
 // All rows embed the ORIGINAL components — no logic is duplicated here,
 // only the Restart action (whose confirm+poll lives on in this file).
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Check, Copy, Download, Eye, EyeOff, FileText, Globe, Power, RefreshCw, Settings, Shield } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -205,6 +205,107 @@ export function SettingsButton() {
       .then(d => { if (d.success) setNetInfo(d); })
       .catch(() => { /* backend down: panel shows skeleton then nothing */ });
   }, [phone?.enabled, phone?.pairing_url]);
+
+  // Phone sign-in for the Hermes Web UI (0.5.524): credentials + LAN bind
+  // driven from here instead of telling the user to run `hermes webapp`.
+  // Saving never touches the running gateway — applying is an explicit,
+  // two-click restart because it interrupts that profile's live chats.
+  interface WaState {
+    success: boolean; message?: string; profile: string; applied?: string[];
+    serving: boolean; serving_host?: string; serving_port?: number;
+    lan_serving: boolean; pending_host?: string; restart_argv?: string[];
+    username: string; password_set: boolean; needs_restart: boolean;
+  }
+  const [waServices, setWaServices] = useState<[string, string][]>([]);
+  const [waSvc, setWaSvc] = useState('');
+  const [wa, setWa] = useState<WaState | null>(null);
+  const [waLan, setWaLan] = useState(false);
+  const [waUser, setWaUser] = useState('');
+  const [waPass, setWaPass] = useState('');
+  const [waBusy, setWaBusy] = useState(false);
+  const [waConfirm, setWaConfirm] = useState(false);
+  const loadWa = useCallback((key: string) => {
+    if (!key) return;
+    fetch(getApiUrl('/api/hermes/webapp-access?service=' + encodeURIComponent(key)))
+      .then(r => readJson<WaState>(r))
+      .then(d => {
+        if (!d.success) { toast.error(d.message || 'webapp-access failed'); return; }
+        setWa(d);
+        setWaLan(d.lan_serving || d.pending_host === '0.0.0.0');
+        setWaUser(d.username || '');
+      })
+      .catch(() => { /* backend down */ });
+  }, []);
+  useEffect(() => {
+    if (!phone?.enabled || waServices.length) return;
+    fetch(getApiUrl('/api/services'))
+      .then(r => readJson<Record<string, { name?: string; chat_harness?: string }>>(r))
+      .then(d => {
+        const entries = Object.entries(d || {})
+          .filter(([, s]) => ['hermes', 'litellm'].includes(s?.chat_harness || 'hermes'))
+          .map(([k, s]) => [k, s?.name || k] as [string, string]);
+        if (entries.length) {
+          setWaServices(entries);
+          // Default to a Strata profile when one exists — that is what the
+          // phone chat flow has been using — else the first listed service.
+          setWaSvc(entries.find(([k]) => k.startsWith('strata_'))?.[0] || entries[0][0]);
+        }
+      })
+      .catch(() => { /* backend down */ });
+  }, [phone?.enabled, waServices.length]);
+  useEffect(() => { loadWa(waSvc); }, [waSvc, loadWa]);
+  const applyWa = async () => {
+    if (!waSvc) return;
+    setWaBusy(true);
+    try {
+      const body: Record<string, unknown> = { service: waSvc, lan: waLan };
+      if (waUser.trim()) body.username = waUser.trim();
+      if (waPass) body.password = waPass;
+      const res = await fetch(getApiUrl('/api/hermes/webapp-access'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      });
+      const d = await readJson<WaState>(res);
+      if (d.success) {
+        setWaPass('');
+        toast.success((d.applied || []).length ? t('page.waSaved') : t('page.waNoChange'));
+        loadWa(waSvc);
+      } else {
+        toast.error(d.message || t('page.waFailed'));
+      }
+    } catch (e) {
+      toast.error(`${t('page.waFailed')}: ${(e as Error).message}`);
+    } finally {
+      setWaBusy(false);
+    }
+  };
+  const restartWa = async () => {
+    if (!waConfirm) {
+      setWaConfirm(true);
+      setTimeout(() => setWaConfirm(false), 4000);
+      return;
+    }
+    setWaConfirm(false);
+    setWaBusy(true);
+    try {
+      const res = await fetch(getApiUrl('/api/hermes/webapp-access'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        // Second click IS the consent: force appends --yes to the CLI's
+        // restart command, which is what interrupts live sessions.
+        body: JSON.stringify({ service: waSvc, action: 'restart', force: true }),
+      });
+      const d = await readJson<{ success: boolean; message?: string }>(res);
+      if (d.success) toast.success(d.message || t('page.waRestarted'));
+      else toast.error(d.message || t('page.waFailed'));
+      loadWa(waSvc);
+    } finally {
+      setWaBusy(false);
+    }
+  };
+  const genWaPass = () => {
+    const abc = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789';
+    const g = crypto.getRandomValues(new Uint32Array(16));
+    setWaPass(Array.from(g, v => abc[v % abc.length]).join(''));
+  };
 
   const rotatePhone = async () => {
     setPhoneBusy(true);
@@ -516,6 +617,66 @@ export function SettingsButton() {
                 ) : (
                   <div className="mt-2 h-24 animate-pulse rounded-lg bg-muted/40" />
                 ))}
+              </div>
+            )}
+            {!!phone?.enabled && waServices.length > 0 && (
+              <div className="py-1.5 border-b border-border last:border-b-0">
+                <div className={labelCls}>{t('page.waTitle')}</div>
+                <div className={hintCls}>{t('page.waHint')}</div>
+                <select value={waSvc} onChange={e => setWaSvc(e.target.value)}
+                        className="mt-1.5 h-7 w-full max-w-[280px] rounded-md border border-border bg-background px-2 text-[11px]">
+                  {waServices.map(([k, name]) => <option key={k} value={k}>{name}</option>)}
+                </select>
+                {wa && (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]">
+                    <Badge variant={wa.serving ? 'secondary' : 'outline'} className="px-1.5 py-0 text-[10px]">
+                      {wa.serving
+                        ? `${wa.serving_host}:${wa.serving_port} · ${wa.lan_serving ? t('page.waLanOn') : t('page.waLocal')}`
+                        : t('page.waNotServing')}
+                    </Badge>
+                    <span className={wa.password_set ? 'text-muted-foreground' : 'text-amber-500'}>
+                      {wa.password_set ? t('page.waPwSet') : t('page.waPwUnset')}
+                    </span>
+                  </div>
+                )}
+                <label className="mt-2 flex cursor-pointer items-center gap-2 text-[11px]">
+                  <input type="checkbox" className="accent-primary" checked={waLan}
+                         onChange={e => setWaLan(e.target.checked)} />
+                  {t('page.waLan')}
+                </label>
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  <input value={waUser} onChange={e => setWaUser(e.target.value)}
+                         placeholder={t('page.waUser')} maxLength={64}
+                         className="h-7 w-28 rounded-md border border-border bg-background px-2 text-[11px]" />
+                  <input value={waPass} onChange={e => setWaPass(e.target.value)}
+                         placeholder={wa?.password_set ? t('page.waPwSet') : t('page.waPassPh')}
+                         className="h-7 w-40 rounded-md border border-border bg-background px-2 font-mono text-[11px]" />
+                  <Button size="sm" variant="outline" onClick={genWaPass}
+                          className="h-7 px-2 text-[11px]">{t('page.waGen')}</Button>
+                  <Button size="sm" onClick={applyWa} disabled={waBusy || !waSvc}
+                          className="h-7 gap-1 px-2 text-[11px]">
+                    {waBusy && <RefreshCw className="h-3 w-3 animate-spin" />}
+                    {t('page.waApply')}
+                  </Button>
+                </div>
+                {wa?.needs_restart && (
+                  <div className="mt-2 max-w-[52ch] rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-[10px]">
+                    <div>{t('page.waNeedsRestart')}</div>
+                    <Button size="sm" variant="outline" onClick={restartWa}
+                            className="mt-1.5 h-6 px-2 text-[10px]">
+                      {waConfirm ? t('page.waConfirm') : t('page.waRestartNow')}
+                    </Button>
+                  </div>
+                )}
+                {wa?.lan_serving && (
+                  <div className={hintCls}>
+                    {t('page.waPhoneUrl')}:{' '}
+                    <code className="font-mono select-all">
+                      http://{netInfo?.lan_ip || window.location.hostname}:{wa.serving_port || 9120}
+                    </code>{' '}
+                    · {waUser || 'admin'}
+                  </div>
+                )}
               </div>
             )}
 

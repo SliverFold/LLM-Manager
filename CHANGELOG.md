@@ -2,6 +2,11 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.524] - 2026-12-16
+
+- **Phone sign-in for the Hermes Web UI, from the Manager** — Settings → Networking gains a 'Phone sign-in (Hermes Web UI)' block: pick the service (its Hermes profile), set the sign-in username/password (Generate makes a strong one), tick 'Allow from LAN', and Save. No terminal involved. New `/api/hermes/webapp-access` endpoint (GET state / POST apply) that **delegates every knob to the `hermes` CLI** — `webapp --host`, `webapp password`, `gateway restart` — because the CLI owns the profile→gateway-home resolution (a host-gateway-served profile's webapp bind lives in the default root's config while its gate lives in the profile's). The password rides to the CLI on **stdin only**, never in argv, and the LAN checkbox refuses to apply until a sign-in gate exists (Hermes refuses to serve a non-loopback webapp without one).
+- **Gateway restarts are explicit** — saving config or credentials never touches the running gateway. When the CLI's own live-session guard blocks its automatic restart, the Manager captures the CLI's exact restart command and offers it in a needs-restart banner; the button is two-click and only then appends `--yes`, because restarting interrupts every live chat that gateway hosts.
+
 # [0.5.523] - 2026-12-16
 
 - **Access-info panel in Settings → Networking** — a new 'Access info & firewall' popout (shown when networking is on) presents the live Manager key (masked until revealed, one-click copy), the pairing URL with its own copy button, the LAN address, every port that must be reachable (dashboard 3000, API/peers 9000, Hermes Web UI 9120), and the host firewall actually detected on the machine (ufw / firewalld / Windows Defender / none) with paste-ready rules scoped to the machine's real subnet. Backed by a new `/api/network-info` endpoint — behind the same token gate as everything else, detection deliberately unprivileged, cached 60 s. +2 tests pin the payload shape and the gate.

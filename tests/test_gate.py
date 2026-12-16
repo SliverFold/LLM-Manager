@@ -89,3 +89,125 @@ def test_network_info_lan_client_needs_token(tok):
         'X-Manager-Proxy': '1', 'X-Manager-Remote': '192.168.1.99'},
         environ_base={'REMOTE_ADDR': '192.168.1.99'})
     assert r.status_code == 403
+
+
+# --- webapp-access: phone sign-in integration (0.5.524) -----------------------
+# The endpoint delegates to the hermes CLI (which owns profile->gateway-home
+# resolution), so the tests pin the delegation contract: which argv gets
+# built, where the password rides, and how a blocked restart comes back.
+
+class _CliRun:
+    """Stand-in for subprocess.run of the hermes CLI; records every call."""
+
+    def __init__(self, cfg=None, status='Serving at http://127.0.0.1:9120',
+                 host_rc=0, host_out=''):
+        self.calls, self.cfg, self.status = [], cfg or {}, status
+        self.host_rc, self.host_out = host_rc, host_out
+
+    def __call__(self, argv, **kw):
+        self.calls.append((list(argv), kw))
+
+        class R:
+            returncode, stderr, stdout = 0, '', ''
+        r = R()
+        s = ' '.join(argv)
+        if 'webapp --status' in s:
+            r.stdout = self.status + '\n'
+        elif 'config get' in s:
+            r.stdout = str(self.cfg.get(argv[-1], '')) + '\n'
+        elif 'webapp --host' in s:
+            r.returncode, r.stdout = self.host_rc, self.host_out
+        elif 'gateway restart' in s:
+            r.stdout = 'ok'
+        return r
+
+
+def test_webapp_access_shape(tok, monkeypatch):
+    fake = _CliRun(status='Serving at http://192.168.1.50:9120 (this machine uses http://127.0.0.1:9120)',
+                   cfg={'dashboard.basic_auth': "username: 'j'\npassword_hash: 'x'"})
+    monkeypatch.setattr(appmod.subprocess, 'run', fake)
+    r = tok.get('/api/hermes/webapp-access?profile=strata-x')
+    assert r.status_code == 200
+    d = r.get_json()
+    assert d['success'] and d['serving'] and d['lan_serving']
+    assert d['username'] == 'j' and d['password_set'] is True
+    assert d['needs_restart'] is False
+
+
+def test_webapp_access_gate_reads_either_home(tok, monkeypatch):
+    # Host-gateway-served profiles keep the gate in the DEFAULT home's
+    # config; the state must find it there, not only in the profile.
+    fake = _CliRun(cfg={'dashboard.basic_auth': "username: 'j'\npassword_hash: 'x'"})
+    monkeypatch.setattr(appmod.subprocess, 'run', fake)
+    r = tok.get('/api/hermes/webapp-access?profile=strata-x')
+    d = r.get_json()
+    assert d['password_set'] is True and d['username'] == 'j'
+
+
+def test_webapp_access_rejects_bad_profile(tok, monkeypatch):
+    monkeypatch.setattr(appmod.subprocess, 'run', _CliRun())
+    r = tok.get('/api/hermes/webapp-access?profile=a/..b')
+    assert r.status_code == 400
+    r = tok.get('/api/hermes/webapp-access?service=nope')
+    assert r.status_code == 400
+
+
+def test_webapp_access_password_never_on_argv(tok, monkeypatch):
+    fake = _CliRun()
+    monkeypatch.setattr(appmod.subprocess, 'run', fake)
+    r = tok.post('/api/hermes/webapp-access', json={
+        'profile': 'strata-x', 'username': 'j', 'password': 'sup3r-s3cret'})
+    assert r.status_code == 200
+    assert r.get_json()['applied'] == ['credentials']
+    pw_calls = [c for c in fake.calls if 'webapp password' in ' '.join(c[0])]
+    assert pw_calls and 'sup3r-s3cret' not in pw_calls[0][0]
+    assert pw_calls[0][1].get('input') == 'sup3r-s3cret'
+    assert '--password-stdin' in pw_calls[0][0]
+
+
+def test_webapp_access_lan_without_gate_refused(tok, monkeypatch):
+    fake = _CliRun(cfg={'dashboard.basic_auth': ''})
+    monkeypatch.setattr(appmod.subprocess, 'run', fake)
+    r = tok.post('/api/hermes/webapp-access', json={'profile': 'strata-x', 'lan': True})
+    assert r.status_code == 400
+    assert 'username and password' in r.get_json()['message']
+    assert not [c for c in fake.calls if 'webapp --host' in ' '.join(c[0])]
+
+
+def test_webapp_access_lan_delegates_and_captures_restart_hint(tok, monkeypatch):
+    # The live-session case: the CLI saved webapp.host but would not force
+    # a restart; the payload must carry the CLI's OWN restart command.
+    hint = ('The gateway reads webapp.host and webapp.port when it starts. '
+            'Restarting it to apply them...\nThe restart failed (live sessions). '
+            'Run hermes -p default gateway restart to serve the Webapp at the new address.')
+    fake = _CliRun(host_rc=1, host_out=hint,
+                   cfg={'dashboard.basic_auth': "username: 'j'\npassword_hash: 'x'"})
+    monkeypatch.setattr(appmod.subprocess, 'run', fake)
+    r = tok.post('/api/hermes/webapp-access', json={'profile': 'strata-x', 'lan': True})
+    assert r.status_code == 200
+    d = r.get_json()
+    assert d['applied'] == ['host'] and d['needs_restart'] is True
+    assert d['restart_argv'] == ['hermes', '-p', 'default', 'gateway', 'restart']
+    host_calls = [c for c in fake.calls if 'webapp --host' in ' '.join(c[0])]
+    assert host_calls and '0.0.0.0' in host_calls[0][0]
+
+
+def test_webapp_access_restart_uses_captured_argv_plus_force(tok, monkeypatch):
+    fake = _CliRun(host_rc=1,
+                   host_out='Run hermes -p default gateway restart to serve the Webapp.',
+                   cfg={'dashboard.basic_auth': "password_hash: 'x'"})
+    monkeypatch.setattr(appmod.subprocess, 'run', fake)
+    tok.post('/api/hermes/webapp-access', json={'profile': 'strata-x', 'lan': True})
+    fake.calls.clear()
+    r = tok.post('/api/hermes/webapp-access', json={'profile': 'strata-x',
+                                                    'action': 'restart', 'force': True})
+    assert r.status_code == 200 and r.get_json()['success']
+    rc = [c for c in fake.calls if 'gateway restart' in ' '.join(c[0])]
+    assert rc and rc[0][0] == ['hermes', '-p', 'default', 'gateway', 'restart', '--yes']
+
+
+def test_webapp_access_lan_client_needs_token(tok):
+    r = tok.get('/api/hermes/webapp-access', headers={
+        'X-Manager-Proxy': '1', 'X-Manager-Remote': '192.168.1.99'},
+        environ_base={'REMOTE_ADDR': '192.168.1.99'})
+    assert r.status_code == 403

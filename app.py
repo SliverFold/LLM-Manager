@@ -4943,6 +4943,231 @@ def get_hermes_webapp_link():
     except Exception as e:
         return jsonify({'success': False, 'message': str(e)}), 500
 
+
+# --- Hermes Webapp phone sign-in (0.5.524) -----------------------------------
+# Settings → Networking wants the phone-login story wired up without a
+# terminal: bind the webapp host, set the sign-in credentials, and show
+# what is actually serving. All three knobs are first-class `hermes` CLI
+# calls (config set / webapp password / gateway restart) aimed at the
+# right profile — never a shell string, and the password rides on stdin
+# only (the CLI deliberately refuses argv for it). The gateway is NEVER
+# restarted by a config/credential change: on this machine it hosts the
+# user's live Hermes sessions, so applying is a separate, explicit
+# action=restart call the UI confirms twice.
+
+_webapp_pending_restart = {}  # profile|'' -> {'host': target, 'argv': [restart cmd]}
+
+
+def _webapp_profile_from_args(service_key='', profile=''):
+    """Resolve the request args to a hermes profile name ('' = default).
+    Mirrors webapp-link's mapping so Settings shows the same gate the
+    Chat-tab button the phone will actually use. The free-form profile
+    arg is allow-listed here (it rides in argv); service keys resolve
+    through SERVICES so they cannot carry anything."""
+    if service_key:
+        service = SERVICES.get(service_key)
+        if service is None:
+            raise ValueError(f'Unknown service: {service_key}')
+        harness = (service.get('chat_harness') or 'hermes')
+        if harness not in ('hermes', 'litellm'):
+            raise ValueError(f'{service_key} chats through {harness}, not a Hermes webapp')
+        if service_key.startswith('strata_'):
+            return _ensure_strata_hermes_profile(service_key, service)
+        return _ensure_hermes_profile(service_key, service)
+    if profile:
+        from traincenter import security as _tcs
+        try:
+            _tcs.safe_token(profile, 'profile')
+        except _tcs.UnsafeValue:
+            raise ValueError(f'Unknown Hermes profile: {profile}')
+    return profile
+
+
+def _webapp_cli_argv(profile, tail):
+    cmd = ['hermes']
+    if profile:
+        cmd += ['-p', profile]
+    return cmd + tail
+
+
+def _webapp_cli_env():
+    env = os.environ.copy()
+    env['PATH'] = env.get('PATH', '') + os.pathsep + \
+        os.path.expanduser('~/.hermes/hermes-agent/.hermes/bin')
+    return env
+
+
+def _webapp_cfg_get(profile, key):
+    r = subprocess.run(_webapp_cli_argv(profile, ['config', 'get', key]),
+                       capture_output=True, text=True, timeout=15,
+                       env=_webapp_cli_env())
+    if r.returncode != 0:
+        return ''
+    return (r.stdout or '').strip()
+
+
+def _webapp_gate(profile):
+    """Sign-in gate (username/password_set). The webapp password command
+    writes to whichever home its gateway reads — profile-scoped for a
+    dedicated gateway, the default root for a host-gateway-served profile —
+    so check both homes rather than guess which one applies."""
+    for p in (([profile] if profile else []) + ['default']):
+        ba = _webapp_cfg_get(p, 'dashboard.basic_auth')
+        um = re.search(r"^username:\s*'?([^'\n]*)'?", ba, re.M)
+        user = um.group(1).strip() if um else ''
+        for key in ('password_hash', 'password'):
+            pm = re.search(rf"^{key}:\s*'?([^'\n]*)'?", ba, re.M)
+            if pm and pm.group(1).strip():
+                return user or '', True
+    return '', False
+
+
+def _webapp_access_state(profile):
+    """What a phone needs to know about this profile's webapp gate. All
+    reads go through the hermes CLI: it resolves profile -> gateway home
+    (a host-gateway-served profile's webapp lives in the default root's
+    config), which the Manager cannot recompute reliably on its own."""
+    out = {'success': True, 'profile': profile or 'default'}
+    try:
+        r = subprocess.run(_webapp_cli_argv(profile, ['webapp', '--status']),
+                           capture_output=True, text=True, timeout=20,
+                           env=_webapp_cli_env())
+        text = (r.stdout or '') + (r.stderr or '')
+    except Exception as e:
+        text = f'error: {e}'
+    # 'Serving at http://0.0.0.0-spin:9120 (this machine's own clients use ...)'
+    m = re.search(r'Serving at (https?://\S+)', text)
+    if m:
+        url = m.group(1)
+        hm = re.match(r'https?://([^:/]+)(?::(\d+))?', url)
+        out['serving'] = True
+        out['serving_host'] = hm.group(1) if hm else ''
+        out['serving_port'] = int(hm.group(2)) if hm and hm.group(2) else 9120
+        out['serving_url'] = url
+    else:
+        out['serving'] = False
+        out['status_line'] = text.strip()[:160]
+    out['lan_serving'] = bool(out['serving']) and out['serving_host'] not in \
+        ('127.0.0.1', '::1', 'localhost', '0.0.0.0')
+    user, pw = _webapp_gate(profile)
+    out['username'], out['password_set'] = user, pw
+    pending = _webapp_pending_restart.get(profile or '')
+    if pending:
+        # The CLI refused (or could not) restart the gateway when the host
+        # was saved; hand back its own restart command instead of guessing.
+        out['pending_host'] = pending['host']
+        out['restart_argv'] = pending.get('argv') or []
+        out['lan_serving'] = pending['host'] == '0.0.0.0' or out['lan_serving']
+    out['needs_restart'] = bool(pending)
+    return out
+
+
+@app.route('/api/hermes/webapp-access', methods=['GET'])
+def get_webapp_access():
+    try:
+        profile = _webapp_profile_from_args(request.args.get('service', ''),
+                                            request.args.get('profile', ''))
+        return jsonify(_webapp_access_state(profile))
+    except ValueError as e:
+        return jsonify({'success': False, 'message': str(e)}), 400
+    except Exception as e:
+        return jsonify({'success': False, 'message': str(e)[:300]}), 500
+
+
+@app.route('/api/hermes/webapp-access', methods=['POST'])
+def set_webapp_access():
+    data = request.get_json(silent=True) or {}
+    try:
+        profile = _webapp_profile_from_args(str(data.get('service') or ''),
+                                            str(data.get('profile') or ''))
+    except ValueError as e:
+        return jsonify({'success': False, 'message': str(e)}), 400
+    env = _webapp_cli_env()
+    key = profile or ''
+
+    # Explicit, double-confirmed apply: restarting the gateway interrupts
+    # every live chat it hosts — deliberately its own action. The argv is
+    # the CLI's own restart hint captured at save time (it names the
+    # gateway profile), so a host-gateway-served profile restarts the
+    # right process. force appends --yes after the UI confirmed twice.
+    if data.get('action') == 'restart':
+        pending = _webapp_pending_restart.get(key) or {}
+        argv = pending.get('argv') or _webapp_cli_argv(profile, ['gateway', 'restart'])
+        if data.get('force'):
+            argv = argv + ['--yes']
+        try:
+            r = subprocess.run(argv, capture_output=True, text=True, timeout=120, env=env)
+            out = ((r.stdout or '') + (r.stderr or '')).strip()[:300]
+            ok = r.returncode == 0
+            if ok:
+                _webapp_pending_restart.pop(key, None)
+            return jsonify({'success': ok, 'message': out or
+                            ('Gateway restarted.' if ok else 'Gateway restart failed.')})
+        except Exception as e:
+            return jsonify({'success': False, 'message': str(e)[:300]}), 500
+
+    applied, errors = [], []
+
+    password = str(data.get('password') or '')
+    username = str(data.get('username') or '').strip()
+    if username and not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", username):
+        errors.append('Username may only use letters, digits, dot, dash, underscore.')
+    if password and not username:
+        username = _webapp_gate(profile)[0] or 'admin'
+    if password and not errors:
+        # --password-stdin: the CLI refuses credentials on argv by design;
+        # the value lives only in this pipe, never in the process list.
+        r = subprocess.run(_webapp_cli_argv(profile, ['webapp', 'password',
+                                                      '--username', username,
+                                                      '--password-stdin']),
+                           input=password, capture_output=True, text=True,
+                           timeout=60, env=env)
+        if r.returncode == 0:
+            applied.append('credentials')
+        else:
+            errors.append(((r.stdout or '') + (r.stderr or '')).strip()[:200])
+
+    want_lan = data.get('lan')
+    if want_lan is not None:
+        target = '0.0.0.0' if want_lan else '127.0.0.1'
+        # LAN binding without a sign-in gate leaves the gateway refusing to
+        # serve the Webapp at all (by Hermes' own boundary rule) — refuse
+        # the half-state here instead, and let the CLI write the config.
+        if want_lan and not password and not _webapp_gate(profile)[1]:
+            errors.append('Pick a username and password first — LAN serving '
+                          'always requires a sign-in gate.')
+        elif not errors:
+            # `webapp --host` is the documented knob: it writes webapp.host
+            # to whichever home the serving gateway reads, explains the
+            # sign-in requirement, and restarts the gateway itself when
+            # that is safe. When live sessions block the restart it prints
+            # the exact command — captured into pending below so the UI's
+            # restart button runs the right one.
+            r = subprocess.run(_webapp_cli_argv(profile, ['webapp', '--host', target,
+                                                          '--no-open', '--skip-build']),
+                               capture_output=True, text=True, timeout=180, env=env)
+            out = ((r.stdout or '') + (r.stderr or ''))
+            applied.append('host')
+            hint = re.search(r'Run (hermes[^.]*?) to serve', out)
+            if hint:
+                import shlex
+                _webapp_pending_restart[key] = {'host': target,
+                                                'argv': shlex.split(hint.group(1))}
+            elif r.returncode != 0:
+                errors.append(out.strip()[:200])
+            else:
+                # rc 0 means the CLI got the gateway serving at the new
+                # address (it restarts when needed and safe).
+                _webapp_pending_restart.pop(key, None)
+
+    state = _webapp_access_state(profile)
+    state['applied'] = applied
+    if errors:
+        state['success'] = bool(applied)
+        state['message'] = '; '.join(errors)[:400]
+    return jsonify(state), (200 if not errors or applied else 400)
+
+
 @app.route('/api/manager/restart', methods=['POST'])
 def restart_manager():
     """Restart the manager backend (vllm-manager-backend / llm-manager-backend) to reload config (e.g. services.json).
