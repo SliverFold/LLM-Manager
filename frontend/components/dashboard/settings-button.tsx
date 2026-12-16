@@ -333,6 +333,9 @@ export function SettingsButton() {
     const abc = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789';
     const g = crypto.getRandomValues(new Uint32Array(16));
     setWaPass(Array.from(g, v => abc[v % abc.length]).join(''));
+    // A generated password you cannot see is a password you cannot use:
+    // reveal it so the copy button right next to it does something.
+    setWaShowPw(true);
   };
 
   const rotatePhone = async () => {
@@ -703,8 +706,16 @@ export function SettingsButton() {
                   <div className="relative">
                     <input value={waPass} onChange={e => setWaPass(e.target.value)}
                            type={waShowPw ? 'text' : 'password'}
-                           placeholder={wa?.password_set ? t('page.waPwSet') : t('page.waPassPh')}
-                           className="h-7 w-40 rounded-md border border-border bg-background px-2 pr-7 font-mono text-[11px]" />
+                           placeholder={t('page.waPassPh')}
+                           className="h-7 w-40 rounded-md border border-border bg-background px-2 pr-14 font-mono text-[11px]" />
+                    {/* copy lives next to the eye so a revealed (or generated)
+                        password can be parked in a password manager */}
+                    <Button size="sm" variant="ghost" disabled={!waPass}
+                            onClick={() => copyNet('wapw', waPass)}
+                            aria-label="Copy password"
+                            className="absolute right-7 top-0 h-7 w-7 p-0">
+                      {netCopied === 'wapw' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    </Button>
                     <Button size="sm" variant="ghost" onClick={() => setWaShowPw(v => !v)}
                             aria-label="Toggle password visibility"
                             className="absolute right-0 top-0 h-7 w-7 p-0">
@@ -716,7 +727,7 @@ export function SettingsButton() {
                   <Button size="sm" onClick={applyWa} disabled={waBusy || !waSvc}
                           className="h-7 gap-1 px-2 text-[11px]">
                     {waBusy && <RefreshCw className="h-3 w-3 animate-spin" />}
-                    {t('page.waApply')}
+                    {wa?.password_set && !waUser ? t('page.waChange') : t('page.waApply')}
                   </Button>
                 </div>
                 {wa?.needs_restart && (
