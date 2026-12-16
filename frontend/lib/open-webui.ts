@@ -7,6 +7,7 @@
 // the browser fallback, which pywebview also turns into a window.
 type PyBridge = {
   open_webui?: (url: string, title?: string) => Promise<unknown> | unknown;
+  open_external?: (url: string) => Promise<unknown> | unknown;
 };
 declare global {
   interface Window {
@@ -58,4 +59,16 @@ export function openWebUI(url: string, title = '', feId?: string): void {
     return;
   }
   window.open(themed, '_blank', 'noopener');
+}
+
+// Always-external navigation (brand click -> GitHub repo). In the AppImage
+// the GUI opens it in the SYSTEM browser via the bridge; in a real browser
+// it is just a new tab. (0.5.524 also routes target=_blank away from stray
+// in-app windows, but bridge-first keeps intent explicit.)
+export function openExternal(url: string): void {
+  if (isInApp() && window.pywebview?.api?.open_external) {
+    void window.pywebview.api.open_external(url);
+    return;
+  }
+  window.open(url, '_blank', 'noopener');
 }

@@ -81,6 +81,62 @@ except Exception:  # noqa: BLE001  logging is best-effort
 
 def _plog(msg: str) -> None:
     print(msg, flush=True)
+
+
+_EXT_KEEP = []  # proxy pages: Qt owns the C++ side only while we reference them
+
+
+def _lm_open_external(url):
+    """Hand a URL to the SYSTEM browser (webbrowser first, xdg-open for
+    minimal desktops where its lookup comes up empty)."""
+    import webbrowser
+    try:
+        if not webbrowser.open(str(url)):
+            raise RuntimeError('webbrowser.open() said no')
+    except Exception as e:  # noqa: BLE001
+        try:
+            import subprocess
+            subprocess.Popen(['xdg-open', str(url)], start_new_session=True)
+        except Exception as e2:  # noqa: BLE001
+            _plog(f'[gui] external open failed: {e} / {e2}')
+
+
+def _route_blanks(view):
+    """target=_blank / window.open clicks inside this Qt view go to the
+    SYSTEM browser — GitHub links from the brand, reply links in a Hermes
+    chat tab. Qt's default silently drops them (the 'links do nothing'
+    report), and pywebview would fabricate stray windows. createWindow
+    must answer synchronously with a page: the standard recipe is a
+    throwaway proxy page whose acceptNavigationRequest opens the URL and
+    refuses to render. Normal same-tab navigation (OAuth redirects, webapp
+    route changes) is deliberately untouched. """
+    try:
+        page = view.page()
+        if getattr(page, '_lm_routed', False):
+            return
+        try:
+            from qtpy.QtWebEngineWidgets import QWebEnginePage
+        except Exception:  # noqa: BLE001
+            from PyQt6.QtWebEngineWidgets import QWebEnginePage
+
+        class _Proxy(QWebEnginePage):
+            def acceptNavigationRequest(self, url, nav_type, is_main):  # noqa: N802
+                s = url.toString()
+                if s.split(':', 1)[0].lower() in ('http', 'https', 'mailto'):
+                    _lm_open_external(s)
+                return False
+
+        def _create(_flags):
+            proxy = _Proxy(page.profile())
+            _EXT_KEEP.append(proxy)
+            if len(_EXT_KEEP) > 32:
+                del _EXT_KEEP[:-32]
+            return proxy
+
+        page.createWindow = _create
+        page._lm_routed = True
+    except Exception as e:  # noqa: BLE001
+        _plog(f'[gui] blank routing failed: {e}')
     if _LOGF:
         try:
             import datetime
@@ -211,6 +267,9 @@ def _webui_bridge():
                 return False
 
             def copy_text(self, text):  # noqa: ARG002
+                return False
+
+            def open_external(self, url):  # noqa: ARG002
                 return False
         return _NoQt()
     view_cls = QWebEngineView  # narrowed: guard above ruled out None
@@ -356,6 +415,9 @@ def _webui_bridge():
 
             def copy_text(self, text):  # noqa: ARG002
                 return False
+
+            def open_external(self, url):  # noqa: ARG002
+                return False
         return _NoQt()
 
     windows = {}  # url -> QMainWindow (legacy fallback, reuse + keep refs)
@@ -488,6 +550,7 @@ def _webui_bridge():
                 self.host = host_window
                 self.home = home
                 _grant_clipboard(home)
+                _route_blanks(home)
                 self.tabs = tabs
                 self._style_tabs()
                 tabs.tabCloseRequested.connect(self._close)
@@ -572,6 +635,7 @@ def _webui_bridge():
                 if "theme%3Ddark" in url or "theme=dark" in url:
                     _follow_dark(view)
                 _grant_clipboard(view)
+                _route_blanks(view)
                 self.tabs.addTab(view, title or host)
                 self.tabs.setCurrentWidget(view)
                 view.load(QUrl(url))
@@ -601,6 +665,7 @@ def _webui_bridge():
             if "theme%3Ddark" in url or "theme=dark" in url:
                 _follow_dark(view)
             _grant_clipboard(view)
+            _route_blanks(view)
             w.setCentralWidget(view)
             w.setWindowTitle(title or url)
             w.resize(1200, 800)
@@ -672,6 +737,14 @@ def _webui_bridge():
                 Q_ARG(str, str(mode)))
             return True
 
+        def open_external(self, url):
+            """Page-callable 'open in the system browser' (brand click ->
+            GitHub repo). http/https only; no in-app window."""
+            if not str(url).startswith(("http://", "https://")):
+                return False
+            _lm_open_external(str(url))
+            return True
+
         def copy_text(self, text):
             """Page-callable clipboard write (see Launcher.copy_clip)."""
             QMetaObject.invokeMethod(
@@ -694,7 +767,7 @@ try:
     (_home / "webcache" / "main").mkdir(parents=True, exist_ok=True)
     win = webview.create_window(
         a.title, a.url, width=a.width, height=a.height, resizable=True,
-        js_api=_webui_bridge(),
+        js_api=_webui_bridge(), text_select=True,
     )
     webview.start(private_mode=False,
                   storage_path=str(_home / "webcache" / "main"))  # blocks

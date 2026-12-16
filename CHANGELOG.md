@@ -2,6 +2,12 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.525] - 2026-12-16
+
+- **Text selection in the AppImage window fixed** — pywebview's `text_select` defaults to **False**, and it injects a `user-select: none` layer over the main window. That silently overrode 0.5.523's selection fix inside the AppImage (logs copied fine in a real browser, not in the app window — exactly the report). `create_window(..., text_select=True)` now.
+- **Links inside the app now open in the SYSTEM browser** — Qt WebEngine silently drops `target=_blank`/`window.open` (this is why links in Hermes chat replies did nothing), and pywebview would fabricate stray windows for them. Every Qt view the app owns (dashboard + webtabs + fallback windows) gets a `createWindow` proxy that opens the clicked URL externally and refuses to render — same-tab navigation (OAuth redirects, webapp route changes) is deliberately untouched.
+- **Brand click** — the sidebar's icon + "LLM" title now opens the GitHub repo (system browser inside the AppImage via a new `open_external` bridge call; a new tab in a real browser).
+
 # [0.5.524] - 2026-12-16
 
 - **Phone sign-in for the Hermes Web UI, from the Manager** — Settings → Networking gains a 'Phone sign-in (Hermes Web UI)' block: pick the service (its Hermes profile), set the sign-in username/password (Generate makes a strong one), tick 'Allow from LAN', and Save. No terminal involved. New `/api/hermes/webapp-access` endpoint (GET state / POST apply) that **delegates every knob to the `hermes` CLI** — `webapp --host`, `webapp password`, `gateway restart` — because the CLI owns the profile→gateway-home resolution (a host-gateway-served profile's webapp bind lives in the default root's config while its gate lives in the profile's). The password rides to the CLI on **stdin only**, never in argv, and the LAN checkbox refuses to apply until a sign-in gate exists (Hermes refuses to serve a non-loopback webapp without one).

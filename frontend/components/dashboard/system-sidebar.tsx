@@ -4,7 +4,7 @@ import { useState, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import type { SystemInfo, GPUInfo } from '@/lib/types';
 import { getApiUrl } from '@/lib/api-config';
-import { openWebUI, isInApp } from '@/lib/open-webui';
+import { openExternal, openWebUI, isInApp } from '@/lib/open-webui';
 import { engineLabel } from '@/lib/engine-label';
 import { LanguageToggle } from './language-toggle';
 import { SystemStats } from './system-stats';
@@ -246,6 +246,15 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
         <div className="flex items-center gap-3">
           {/* The manager-log button that used to ride under this icon moved
               into the header's Settings dialog (2026-12-10 declutter). */}
+          <div
+            role="link"
+            tabIndex={0}
+            onClick={() => openExternal('https://github.com/SliverFold/LLM-Manager')}
+            onKeyDown={e => { if (e.key === 'Enter') openExternal('https://github.com/SliverFold/LLM-Manager'); }}
+            title="LLM Manager on GitHub"
+            aria-label="Open the LLM Manager GitHub page"
+            className="contents cursor-pointer"
+          >
           <div className="relative flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10">
             <Server className="h-6 w-6 text-primary" />
             <span className="absolute right-0 top-0 flex h-3 w-3">
@@ -258,6 +267,7 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
               LLM
               <span className="block text-muted-foreground text-xs font-normal">{t('app.titleBottom')}</span>
             </h1>
+          </div>
           </div>
           <div className="ml-auto flex flex-col items-end gap-1">
             <button
