@@ -284,7 +284,11 @@ def api(mock, tmp_path, monkeypatch):
 def _wait(c, rid, timeout=120):
     end = time.time() + timeout
     while time.time() < end:
-        p = c.get(f'/api/benchcenter/progress/{rid}').get_json()['progress']
+        body = c.get(f'/api/benchcenter/progress/{rid}').get_json() or {}
+        p = body.get('progress')
+        if p is None:  # run row not visible yet on slow runners - keep polling
+            time.sleep(0.3)
+            continue
         if p['status'] != 'running':
             return p
         time.sleep(0.3)
