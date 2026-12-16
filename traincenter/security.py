@@ -34,6 +34,11 @@ _SLUG_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}')
 # contain the resolved path under an expected root (under_root below).
 _PATH_RE = re.compile(r'~?[A-Za-z0-9+@._/-]{1,300}')
 
+# Windows variant: same class plus ':' (drive letters). Backslashes are
+# normalized to '/' before matching, so 'C:\Users\me\ComfyUI' validates and
+# os.path.abspath keeps the drive. No shell metacharacters either way.
+_PATH_RE_NT = re.compile(r'~?[A-Za-z0-9+@._/:-]{1,300}')
+
 class UnsafeValue(ValueError):
     """Raised when a user-supplied value fails an allow-list check."""
 
@@ -73,7 +78,8 @@ def safe_path(value, field='path'):
     The class excludes spaces and shell metacharacters; trust still requires
     containment, so pair with ``under_root`` below.
     """
-    m = _PATH_RE.fullmatch(str(value or ''))
+    m = (_PATH_RE_NT if os.name == 'nt' else _PATH_RE).fullmatch(
+        str(value or '').replace('\\', '/') if os.name == 'nt' else str(value or ''))
     if not m:
         raise UnsafeValue(
             f'invalid {field}: no spaces or shell metacharacters allowed')

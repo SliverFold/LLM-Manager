@@ -41,7 +41,7 @@ def test_safe_path_expands_and_rejects_shell():
     import os
     from pathlib import Path as _P
     assert os.path.basename(s.safe_path('~/ComfyUI-plain')) == 'ComfyUI-plain'
-    assert _P(s.safe_path('/home/j/ComfyUI-plain')) == _P('/home/j/ComfyUI-plain')
+    assert _P(s.safe_path('/home/j/ComfyUI-plain')) == _P(os.path.abspath('/home/j/ComfyUI-plain'))
     for bad in ['/home/j/C x', '/home/j/x;ls', '/a b', '~', 'x$(id)', '']:
         with pytest.raises(s.UnsafeValue):
             s.safe_path(bad)
