@@ -26,8 +26,9 @@ def test_instance_id_stable_and_0600(store):
     a = peers.instance_id()
     b = peers.instance_id()
     assert a == b and len(a) == 16
-    mode = stat.S_IMODE(os.stat(store / 'instance.id').st_mode)
-    assert mode == 0o600
+    if os.name != 'nt':  # Windows has no POSIX mode bits; 0600 is a POSIX guarantee
+        mode = stat.S_IMODE(os.stat(store / 'instance.id').st_mode)
+        assert mode == 0o600
 
 
 def test_instance_id_regenerated_on_garbage(store):
@@ -61,7 +62,8 @@ def test_pair_url_stores_token_but_snapshot_strips_it(store, monkeypatch):
     # the token lives ONLY in the 0600 file
     raw = json.loads((store / 'peers.json').read_text(encoding='utf-8'))
     assert raw[0]['token'] == 'mk-abc'
-    assert stat.S_IMODE(os.stat(store / 'peers.json').st_mode) == 0o600
+    if os.name != 'nt':  # Windows has no POSIX mode bits; 0600 is a POSIX guarantee
+        assert stat.S_IMODE(os.stat(store / 'peers.json').st_mode) == 0o600
 
 
 def test_pair_url_refuses_self(store, monkeypatch):
