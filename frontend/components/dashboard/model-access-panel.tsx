@@ -30,6 +30,11 @@ interface MaStatus {
   db?: { registered: boolean; running: boolean; port: number };
 }
 
+interface FriendRow {
+  id: string; name: string; viking_user: string;
+  models: string[]; rpm: number | null; created: string; has_key: boolean;
+}
+
 export function ModelAccessPanel() {
   const { t } = useLang();
   const [st, setSt] = useState<MaStatus | null>(null);
@@ -56,7 +61,70 @@ export function ModelAccessPanel() {
       setTimeout(() => setCopied(''), 1500);
     }
   };
+  const [friends, setFriends] = useState<FriendRow[]>([]);
+  const [fName, setFName] = useState('');
+  const [fRpm, setFRpm] = useState('');
+  const [scriptOpen, setScriptOpen] = useState('');
+  const [scriptText, setScriptText] = useState('');
+  const refreshFriends = useCallback(() => {
+    fetch(getApiUrl('/api/model-access/friends'))
+      .then(r => readJson<{ success: boolean; friends?: FriendRow[] }>(r))
+      .then(d => { if (d.success) setFriends(d.friends || []); })
+      .catch(() => { /* friends list keeps its last shape */ });
+  }, []);
+  const mintFriend = async () => {
+    if (!fName.trim()) return;
+    setBusy(true);
+    try {
+      const body: Record<string, unknown> = { name: fName.trim() };
+      const r = parseInt(fRpm, 10);
+      body.rpm = r > 0 ? r : 30;
+      if (selModel) body.models = [selModel];
+      const res = await fetch(getApiUrl('/api/model-access/friend'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const d = await readJson<{ success: boolean; message?: string; script?: string; friend?: { id: string } }>(res);
+      if (d.success) {
+        toast.success(t('ma.frMinted'));
+        setFName(''); setFRpm('');
+        refreshFriends();
+        if (d.script) { setScriptText(d.script); setScriptOpen(d.friend?.id || 'new'); }
+      } else {
+        toast.error(`${t('ma.frMintFail')}: ${(d.message || '').slice(0, 160)}`);
+      }
+    } catch (e) {
+      toast.error(`${t('ma.frMintFail')}: ${(e as Error).message}`);
+    }
+    setBusy(false);
+  };
+  const revokeFriend = async (f: FriendRow) => {
+    if (armed !== f.id) { setArmed(f.id); setTimeout(() => setArmed(''), 4000); return; }
+    setArmed(''); setBusy(true);
+    try {
+      const res = await fetch(getApiUrl('/api/model-access/friend/revoke'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: f.id }),
+      });
+      const d = await readJson<{ success: boolean; message?: string }>(res);
+      if (d.success) { toast.success(t('ma.revoked')); refreshFriends(); }
+      else toast.error(`${t('ma.revokeFail')}: ${(d.message || '').slice(0, 160)}`);
+    } catch (e) {
+      toast.error(`${t('ma.revokeFail')}: ${(e as Error).message}`);
+    }
+    setBusy(false);
+  };
+  const showScript = async (id: string) => {
+    setBusy(true);
+    try {
+      const res = await fetch(getApiUrl(`/api/model-access/friend/script?id=${encodeURIComponent(id)}`));
+      const d = await readJson<{ success: boolean; script?: string }>(res);
+      if (d.success && d.script) { setScriptText(d.script); setScriptOpen(id); }
+    } catch { /* modal simply does not open */ }
+    setBusy(false);
+  };
   const reload = useCallback(() => {
+    refreshFriends();
     fetch(getApiUrl('/api/model-access/status'))
       .then(r => readJson<MaStatus>(r))
       .then(d => { if (d.success) setSt(d); })
@@ -76,7 +144,7 @@ export function ModelAccessPanel() {
             label: (v?.name || k) + (v?.status === 'running' ? ' · running' : ''),
           }))))
       .catch(() => { /* picker keeps last options */ });
-  }, []);
+  }, [refreshFriends]);
   useEffect(() => {
     reload();
     const iv = setInterval(reload, 20000);
@@ -327,10 +395,73 @@ export function ModelAccessPanel() {
                   )}
                 </div>
               )}
+              {/* Friends: full Hermes on THEIR box — one click mints model key +
+                  Viking account and pops the setup script to send them. */}
+              <div className="mt-2 border-t border-border pt-2">
+                <div className={labelCls}>{t('ma.frTitle')}</div>
+                <div className="mt-1 max-h-[12rem] space-y-1.5 overflow-y-auto pr-1">
+                  {friends.length === 0 && <div className={hintCls}>{t('ma.frNone')}</div>}
+                  {friends.map(f => (
+                    <div key={f.id} className="flex items-center gap-2 rounded-md border border-border bg-muted/20 px-2 py-1 text-[11px]">
+                      <span className="min-w-0 flex-1 truncate font-medium">{f.name}</span>
+                      <code className="font-mono text-[10px] text-muted-foreground">{f.viking_user}</code>
+                      {!!f.rpm && <span className="text-[10px] text-muted-foreground">{f.rpm}/min</span>}
+                      <Button size="sm" variant="ghost" title={t('ma.frSetup')}
+                              className="h-6 gap-1 px-2 text-[11px] text-muted-foreground"
+                              onClick={() => showScript(f.id)}>
+                        <Copy className="h-3 w-3" />{t('ma.frSetup')}
+                      </Button>
+                      <Button size="sm" variant="ghost"
+                              className={`h-6 gap-1 px-2 text-[11px] ${armed === f.id ? 'text-rose-500' : 'text-muted-foreground'}`}
+                              onClick={() => revokeFriend(f)}>
+                        <Trash2 className="h-3 w-3" />{armed === f.id ? t('ma.confirmRevoke') : t('ma.revoke')}
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-2">
+                  <input type="text" value={fName} aria-label={t('ma.frName')} placeholder={t('ma.frName')}
+                         onChange={e => setFName(e.target.value.slice(0, 48))}
+                         className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-[11px]" />
+                  <input type="text" inputMode="numeric" value={fRpm} aria-label={t('ma.rpm')} placeholder={t('ma.rpm')}
+                         onChange={e => setFRpm(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                         className="h-7 w-24 rounded-md border border-border bg-background px-2 text-[11px] font-mono" />
+                  <Button size="sm" variant="outline" className="h-7 gap-1 px-2 text-[11px]"
+                          disabled={busy || !fName.trim()} onClick={mintFriend}>
+                    <KeyRound className="h-3 w-3" />{t('ma.frMint')}
+                  </Button>
+                </div>
+                <div className={hintCls}>{t('ma.frHint')}</div>
+              </div>
                 </>
               )}
             </>
           )}
+        </div>
+      )}
+      {scriptOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+             onClick={() => setScriptOpen('')}>
+          <div className="w-[560px] max-w-full space-y-2 rounded-lg border border-border bg-card p-3 shadow-xl"
+               onClick={e => e.stopPropagation()}>
+            <div className="flex items-center gap-2">
+              <KeyRound className="h-4 w-4 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate text-[12px] font-medium">{t('ma.frScriptTitle')}</span>
+              <button type="button" title={t('ma.pairClose')}
+                      className="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground"
+                      onClick={() => setScriptOpen('')}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <pre className="max-h-[46vh] select-all overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted/30 p-2 font-mono text-[10px] leading-snug">{scriptText}</pre>
+            <div className="flex items-center gap-2">
+              <Button size="sm" variant="outline" className="h-6 shrink-0 gap-1 px-2 text-[11px]"
+                      onClick={() => copy('frs', scriptText)}>
+                {copied === 'frs' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}{t('ma.frCopy')}
+              </Button>
+              <div className="min-w-0 text-[10px] text-muted-foreground">{t('ma.frScriptHint')}</div>
+            </div>
+          </div>
         </div>
       )}
       {pairOpen && pairUri && (

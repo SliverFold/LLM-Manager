@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.545] - 2026-12-16
+
+- **Friend accounts (Model access panel).** One click mints a friend a complete account for running Hermes on THEIR machine: a scoped LiteLLM key (model picker + RPM cap), a long-term-memory account on a friends-only OpenViking instance reached through a new authenticated proxy (it pins the memory namespace per friend; the personal Viking server and its root key are structurally unreachable from there), and a one-shot setup script they run on their box (Tailscale + provider + memory config baked in). Revoke kills key + memory access together. Ships with `scripts/viking_proxy.py`, `openviking-friends.service` + `viking-proxy.service` units, and Tailscale Serve route :19443.
+
 # [0.5.544] - 2026-12-16
 
 - **Chat opens inside the Manager window again.** Registering a public webapp URL (Tailscale) made `hermes webapp` hand out the tailnet hostname, and the window's tab renderer is loopback-only by design — so local Chat clicks went to the system browser. Loopback callers now get the link aimed back at the live loopback webapp (LAN callers keep their existing behaviour).

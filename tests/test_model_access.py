@@ -240,3 +240,28 @@ def test_db_setup_argv_is_constant(monkeypatch, tmp_path):
     assert any(a.startswith('127.0.0.1:5434:') for a in run)  # loopback bind
     joined = ' '.join(run)
     assert 'POSTGRES_PASSWORD_FILE' in joined and 'POSTGRES_PASSWORD=' not in joined
+
+
+def test_friend_slug_and_serve_url():
+    assert appmod._friend_slug('Demo Pal!!') == 'demo-pal'
+    assert appmod._friend_slug('///') == ''
+    ts = {'serve': [
+        {'url': 'https://h.ts.net', 'target': 'http://127.0.0.1:4000', 'port': '443'},
+        {'url': 'https://h.ts.net:19443', 'target': 'http://127.0.0.1:1935'},
+    ]}
+    # 443-style URL without a port still gets :8443 appended when the route says so
+    assert appmod._serve_url(ts, 4000, '8443') == 'https://h.ts.net:8443'
+    assert appmod._serve_url(ts, 1935, '19443') == 'https://h.ts.net:19443'
+    assert appmod._serve_url(ts, 9999) == ''
+
+
+def test_friend_script_bakes_values(monkeypatch):
+    monkeypatch.setattr(appmod, '_ts_state', lambda: {'serve': [
+        {'url': 'https://h.ts.net', 'target': 'http://127.0.0.1:4000', 'port': '8443'},
+        {'url': 'https://h.ts.net:19443', 'target': 'http://127.0.0.1:1935'}]})
+    f = {'name': 'Al', 'viking_user': 'al', 'secret': 'fk-x',
+         'litellm_key': 'sk-x', 'models': ['svc-m']}
+    s = appmod._friend_script_text(f, 'h')
+    assert 'sk-x' in s and 'fk-x' in s
+    assert 'https://h.ts.net:8443/v1' in s
+    assert 'FM_VIKING_USER="al"' in s and 'FM_MODEL_NAME="svc-m"' in s
