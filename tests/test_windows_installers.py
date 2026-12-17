@@ -1,6 +1,7 @@
 """Windows installer jobs: commands, unsupported kinds, cancel, script syntax,
 and dry runs (read-only: GitHub release lookup, winget list). Windows only."""
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -23,6 +24,35 @@ def _syntax_errors(path):
            f'{pc.ps_quote(path)}, [ref]$null, [ref]$e) | Out-Null; $e.Count')
     r = subprocess.run(['powershell', '-NoProfile', '-Command', cmd], capture_output=True, text=True, timeout=60)
     return int(r.stdout.strip())
+
+
+def _github_refused(r):
+    """True when a live dry run failed because GitHub's API refused to answer,
+    not because the installer is broken.
+
+    api.github.com serves 60 requests/hour per IP and runners share IPs, so a
+    quota blip lands on whichever test happens to ask first -- and the earlier
+    form of these tests only matched the literal 'api.github.com' in stderr,
+    which PowerShell's Invoke-RestMethod failure text does NOT contain (it says
+    WebCmdletWebResponseException). That gap is what failed the v0.5.563 Windows
+    shard. The scripts also honour GITHUB_TOKEN (tests.yml supplies the
+    workflow-scoped read-only token) so this skip should be rare, not routine.
+    """
+    out = (r.stdout or '') + (r.stderr or '')
+    return ('WebCmdletWebResponseException' in out or 'api.github.com' in out
+            or 'rate limit' in out.lower() or 'WinError 10053' in out
+            or 'No such host is known' in out)
+
+
+def _dry_run(script, tmp_path, sub, *extra):
+    """Run a Windows installer's -DryRun (resolves the real upstream release,
+    writes nothing) and skip honestly if the network is the thing that failed."""
+    r = subprocess.run(pc.script_argv(os.path.join(WIN, script))
+                       + ['-Dir', str(tmp_path / sub), '-DryRun', *extra],
+                       capture_output=True, text=True, timeout=180)
+    if r.returncode != 0 and _github_refused(r):
+        pytest.skip('GitHub API refused the live dry run (quota or aborted connection)')
+    return r
 
 
 def test_comfyui_dry_run(tmp_path):
@@ -48,7 +78,10 @@ def test_comfyui_commands():
                                   'install_comfyui.ps1', 'uninstall_comfyui.ps1',
                                   'install_basalt.ps1', 'uninstall_basalt.ps1',
                                   'install_litellm.ps1', 'uninstall_litellm.ps1',
-                                  'install_koboldcpp.ps1', 'uninstall_koboldcpp.ps1'])
+                                  'install_koboldcpp.ps1', 'uninstall_koboldcpp.ps1',
+                                  'install_localai.ps1', 'uninstall_localai.ps1',
+                                  'install_llamafile.ps1', 'uninstall_llamafile.ps1',
+                                  'install_invokeai.ps1', 'uninstall_invokeai.ps1'])
 def test_scripts_parse(name):
     assert _syntax_errors(os.path.join(WIN, name)) == 0
 
@@ -80,13 +113,30 @@ def test_litellm_commands_and_card():
 def test_koboldcpp_dry_run(tmp_path):
     """Read-only against GitHub: resolves the release and picks the build for
     this box's GPU without downloading or writing anything."""
-    r = subprocess.run(pc.script_argv(os.path.join(WIN, 'install_koboldcpp.ps1'))
-                       + ['-Dir', str(tmp_path / 'koboldcpp'), '-DryRun'],
-                       capture_output=True, text=True, timeout=120)
+    r = _dry_run('install_koboldcpp.ps1', tmp_path, 'koboldcpp')
     assert r.returncode == 0, r.stdout + r.stderr
     assert 'latest release: v' in r.stdout, r.stdout
     assert 'build: koboldcpp' in r.stdout, r.stdout
     assert not (tmp_path / 'koboldcpp').exists()
+
+
+def test_localai_dry_run(tmp_path):
+    """The asset name is derived from the tag, so a live resolve is the only way
+    to prove the derivation still matches upstream."""
+    r = _dry_run('install_localai.ps1', tmp_path, 'localai')
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert 'latest release: v' in r.stdout, r.stdout
+    assert re.search(r'asset: local-ai-v.+-windows-amd64\.exe', r.stdout), r.stdout
+    assert 'dry run: nothing downloaded' in r.stdout
+    assert not (tmp_path / 'localai').exists()
+
+
+def test_llamafile_dry_run(tmp_path):
+    r = _dry_run('install_llamafile.ps1', tmp_path, 'llamafile')
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert re.search(r'asset: llamafile-\S+ -> llamafile\.exe', r.stdout), r.stdout
+    assert 'dry run: nothing downloaded' in r.stdout
+    assert not (tmp_path / 'llamafile').exists()
 
 
 def test_koboldcpp_commands_and_default_dir():
@@ -181,8 +231,8 @@ def test_cancel_kills_the_job_tree(tmp_path):
 def test_llamacpp_dry_run_picks_a_build():
     r = subprocess.run(pc.script_argv(os.path.join(WIN, 'install_llamacpp.ps1')) + ['-DryRun'],
                        capture_output=True, text=True, timeout=120)
-    if 'api.github.com' in r.stderr or 'rate limit' in r.stderr.lower():
-        pytest.skip('GitHub API unreachable or rate-limited')
+    if _github_refused(r):
+        pytest.skip('GitHub API refused the live dry run (quota or aborted connection)')
     assert r.returncode == 0, r.stderr
     assert 'build: llama-' in r.stdout and '-x64.zip' in r.stdout
 
@@ -252,8 +302,8 @@ def test_basalt_dry_run():
                        capture_output=True, text=True, timeout=120)
     if 'nvidia-smi was not found' in r.stderr or 'compute capability 12' in r.stderr:
         pytest.skip('no Blackwell GPU here')
-    if 'api.github.com' in r.stderr or 'rate limit' in r.stderr.lower():
-        pytest.skip('GitHub API unreachable or rate-limited')
+    if _github_refused(r):
+        pytest.skip('GitHub API refused the live dry run (quota or aborted connection)')
     assert r.returncode == 0, r.stderr
     assert 'asset: basalt-' in r.stdout and '-windows-x64.zip' in r.stdout
 

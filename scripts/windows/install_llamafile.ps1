@@ -23,6 +23,10 @@ $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest crawls with the p
 
 $exe = 'llamafile.exe'
 $hdr = @{ 'User-Agent' = 'llm-manager' }
+# api.github.com serves 60 requests/hour per IP unauthenticated; CI runners share
+# IPs, and a 403 there reads exactly like a broken installer. Honour a
+# caller-supplied GITHUB_TOKEN (which also helps users behind shared NATs).
+if ($env:GITHUB_TOKEN) { $hdr['Authorization'] = "Bearer $env:GITHUB_TOKEN" }
 
 $rel = Invoke-RestMethod 'https://api.github.com/repos/mozilla-ai/llamafile/releases/latest' -Headers $hdr
 $asset = "llamafile-$($rel.tag_name)"      # the tag-derived asset name

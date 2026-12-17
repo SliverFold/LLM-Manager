@@ -18,8 +18,13 @@ if (-not ($caps | Where-Object { $_ -match '^\s*12\.' })) {
 }
 Write-Output "GPU compute capability: $($caps -join ', ')"
 
-$releases = Invoke-RestMethod 'https://api.github.com/repos/jesdga95/basalt/releases?per_page=10' `
-    -Headers @{ 'User-Agent' = 'llm-manager' }
+$hdr = @{ 'User-Agent' = 'llm-manager' }
+# api.github.com serves 60 requests/hour per IP unauthenticated; CI runners share
+# IPs, and a 403 there reads exactly like a broken installer. Honour a
+# caller-supplied GITHUB_TOKEN (which also helps users behind shared NATs).
+if ($env:GITHUB_TOKEN) { $hdr['Authorization'] = "Bearer $env:GITHUB_TOKEN" }
+
+$releases = Invoke-RestMethod 'https://api.github.com/repos/jesdga95/basalt/releases?per_page=10' -Headers $hdr
 $rel = $null
 $asset = $null
 foreach ($r in $releases) {

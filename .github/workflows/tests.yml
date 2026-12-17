@@ -20,7 +20,14 @@ jobs:
           cache: pip
           cache-dependency-path: requirements*.txt
       - run: python -m pip install -r requirements-dev.txt
+      # The Windows installer dry-run tests resolve real GitHub releases through
+      # api.github.com, which serves 60 requests/hour per IP -- and runners share
+      # IPs, so an unauthenticated run eventually reads as a broken installer
+      # (that is what failed the v0.5.563 shard). The scripts honour GITHUB_TOKEN;
+      # this is the workflow-scoped read-only token, not a personal one.
       - run: python -m pytest -q
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - if: runner.os == 'Linux'
         run: python tests/test_gpu_and_logs.py
       - run: python scripts/smoke_test.py

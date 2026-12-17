@@ -22,8 +22,13 @@ if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
 }
 Write-Output "build: $asset ($why)"
 
-$rel = Invoke-RestMethod 'https://api.github.com/repos/LostRuins/koboldcpp/releases/latest' `
-    -Headers @{ 'User-Agent' = 'llm-manager' }
+$hdr = @{ 'User-Agent' = 'llm-manager' }
+# api.github.com serves 60 requests/hour per IP unauthenticated; CI runners share
+# IPs, and a 403 there reads exactly like a broken installer. Honour a
+# caller-supplied GITHUB_TOKEN (which also helps users behind shared NATs).
+if ($env:GITHUB_TOKEN) { $hdr['Authorization'] = "Bearer $env:GITHUB_TOKEN" }
+
+$rel = Invoke-RestMethod 'https://api.github.com/repos/LostRuins/koboldcpp/releases/latest' -Headers $hdr
 $names = @($rel.assets | ForEach-Object { $_.name })
 if ($names -notcontains $asset) {
     throw "release $($rel.tag_name) ships no $asset asset (found: $($names -join ', '))"

@@ -11,8 +11,13 @@ $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest is very slow with
 # Not /releases/latest: that can point at a non-build release (seen: v1.1.1
 # with only nightly-tag.txt). Take the newest bNNNN build that ships Windows
 # zips (GitHub marks every bNNNN build as a prerelease, so that flag is ignored).
-$releases = Invoke-RestMethod 'https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=20' `
-    -Headers @{ 'User-Agent' = 'llm-manager' }
+$hdr = @{ 'User-Agent' = 'llm-manager' }
+# api.github.com serves 60 requests/hour per IP unauthenticated; CI runners share
+# IPs, and a 403 there reads exactly like a broken installer. Honour a
+# caller-supplied GITHUB_TOKEN (which also helps users behind shared NATs).
+if ($env:GITHUB_TOKEN) { $hdr['Authorization'] = "Bearer $env:GITHUB_TOKEN" }
+
+$releases = Invoke-RestMethod 'https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=20' -Headers $hdr
 
 # NVIDIA detection is per-machine, not per-release -- do it once.
 $nvidiaDriver = $null
