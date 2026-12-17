@@ -130,3 +130,52 @@ def test_dashboard_serve_avoids_taken_bare_route(monkeypatch, tmp_path):
     assert r.status_code == 200
     assert '--https=9443' in seen[-1]
     assert str(appmod.DASHBOARD_PORT) in seen[-1]
+
+
+def _scrypt_hash(pw: str) -> str:
+    import base64, hashlib, secrets
+    salt = secrets.token_bytes(16)
+    dk = hashlib.scrypt(pw.encode(), salt=salt, n=1024, r=8, p=1,
+                        dklen=32, maxmem=0)
+    return ('scrypt$1024$8$1$' + base64.b64encode(salt).decode()
+            + '$' + base64.b64encode(dk).decode())
+
+
+def test_chat_password_unlocks_network_gate(monkeypatch, tmp_path):
+    """0.5.548: the Hermes chat sign-in password (verified against the stored
+    scrypt hash) also opens the network Manager."""
+    monkeypatch.setattr(appmod, 'AUTH_FILE', tmp_path / 'auth.json')
+    monkeypatch.setattr(appmod, 'MANAGER_TOKEN', 'env-key-12345678')
+    monkeypatch.setattr(appmod, '_CHAT_PW_CACHE', None)
+    monkeypatch.setattr(appmod, '_chat_pw_hashes',
+                        lambda: [_scrypt_hash('chat-pw-987')])
+    c = appmod.app.test_client()
+    ok = c.get('/api/nonexistent',
+               environ_base={'REMOTE_ADDR': '192.168.1.5'},
+               query_string={'token': 'chat-pw-987'})
+    assert ok.status_code == 404            # chat password passes the gate
+    bad = c.get('/api/nonexistent',
+                environ_base={'REMOTE_ADDR': '192.168.1.5'},
+                query_string={'token': 'nope-not-it'})
+    assert bad.status_code == 403
+    env = c.get('/api/nonexistent',
+                environ_base={'REMOTE_ADDR': '192.168.1.5'},
+                query_string={'token': 'env-key-12345678'})
+    assert env.status_code == 404           # env key still works too
+
+
+def test_chat_pw_cache_invalidates_on_file_change(tmp_path, monkeypatch):
+    """hash list is re-read when a config file changes (mtime/size signature)"""
+    home = tmp_path / '.hermes'
+    (home / 'profiles').mkdir(parents=True)
+    cfg = home / 'config.yaml'
+    cfg.write_text('dashboard:\n  basic_auth:\n    password_hash: "scrypt$1$2$3$aa$bb"\n')
+    monkeypatch.setattr(appmod.os.path, 'expanduser',
+                        lambda p: str(home) if p == '~/.hermes' else p)
+    monkeypatch.setattr(appmod, '_CHAT_PW_CACHE', None)
+    assert appmod._chat_pw_hashes() == ['scrypt$1$2$3$aa$bb']
+    cfg.write_text('dashboard:\n  basic_auth: {}\n')
+    # touch forward so mtime changes even on coarse clocks
+    import os as _os, time as _t
+    st = cfg.stat(); _os.utime(cfg, ns=(st.st_atime_ns + 10**9, st.st_mtime_ns + 10**9))
+    assert appmod._chat_pw_hashes() == []

@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.548] - 2026-12-16
+
+- **One password: the Hermes chat sign-in also unlocks the network Manager.** When the gate demands a password (LAN/tailnet callers), it now accepts, in addition to `MANAGER_TOKEN` and the UI-set password, the machine's Hermes chat sign-in password — verified on the spot against the `scrypt$…` hash stored in `~/.hermes/config.yaml` / every profile's, so the chat password is never copied anywhere and changing it in Settings (`hermes webapp password`) flows to the Manager automatically. Hash lists are cached by file signature and re-read on change. Tests: two more in tests/test_manager_auth.py. Also `scripts/make_pairing_link.py`: writes the `:9443` tailnet pairing link (live key) to `~/Desktop/manager-pairing-link.txt` (0600) — keep secrets file-to-file; they never travel through agent tool text.
+
 # [0.5.547] - 2026-12-16
 
 - **Route removal finally works on the bare route, and the dashboard yields 443.** Deleting a tailnet Serve route resolves its HTTPS front and runs `tailscale serve --https=<front> off` — the previous `serve remove <port>` argument dies with 'invalid argument format' on current tailscale, and bare `https://host` routes (parsed front port empty) were undeletable from the panel. Serving the dashboard while bare 443 is taken (the phone-chat webui usually owns it) now lands on `:9443` automatically instead of colliding. Tests: two more in tests/test_manager_auth.py.

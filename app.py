@@ -93,6 +93,63 @@ def _auth_clear() -> None:
 def _net_key_active() -> bool:
     return bool(MANAGER_TOKEN or _auth_hash())
 
+_CHAT_PW_CACHE = None
+
+def _chat_pw_hashes() -> list[str]:
+    """scrypt hash strings from every Hermes sign-in on this machine
+    (root config.yaml + each profile's), refreshed when the files change."""
+    global _CHAT_PW_CACHE
+    root = Path(os.path.expanduser('~/.hermes'))
+    paths = [root / 'config.yaml']
+    try:
+        paths += sorted((root / 'profiles').glob('*/config.yaml'))
+    except OSError:
+        pass
+    sig = []
+    for p in paths:
+        try:
+            st = p.stat()
+            sig.append((str(p), st.st_mtime_ns, st.st_size))
+        except OSError:
+            continue
+    if _CHAT_PW_CACHE and _CHAT_PW_CACHE[0] == tuple(sig):
+        return _CHAT_PW_CACHE[1]
+    found = []
+    try:
+        import yaml as _yaml
+    except ImportError:
+        return []
+    for p in paths:
+        try:
+            cfg = _yaml.safe_load(p.read_text()) or {}
+        except (OSError, Exception):  # noqa: BLE001 - a broken profile config never gates
+            continue
+        ba = ((cfg.get('dashboard') or {}).get('basic_auth') or {})
+        h = str(ba.get('password_hash') or '') if isinstance(ba, dict) else ''
+        if h.startswith('scrypt$'):
+            found.append(h)
+    _CHAT_PW_CACHE = (tuple(sig), found)
+    return found
+
+def _chat_pw_ok(supplied: str) -> bool:
+    """True when *supplied* matches this machine's Hermes chat sign-in password
+    (verified against the stored scrypt hash — the password is never copied).
+    Lets one password open both the Webapp chat and the network Manager."""
+    import base64, hmac
+    for enc in _chat_pw_hashes():
+        try:
+            scheme, n_s, r_s, p_s, salt_b64, dk_b64 = enc.split('$')
+            dk_want = base64.b64decode(dk_b64)
+            dk = hashlib.scrypt(supplied.encode('utf-8'),
+                                salt=base64.b64decode(salt_b64),
+                                n=int(n_s), r=int(r_s), p=int(p_s),
+                                dklen=len(dk_want), maxmem=0)
+            if hmac.compare_digest(dk, dk_want):
+                return True
+        except Exception:  # noqa: BLE001 - malformed hash entry: keep trying others
+            continue
+    return False
+
 def _net_token_ok(supplied: str) -> bool:
     import hmac
     if not supplied:
@@ -100,8 +157,10 @@ def _net_token_ok(supplied: str) -> bool:
     if MANAGER_TOKEN and hmac.compare_digest(supplied, MANAGER_TOKEN):
         return True
     want = _auth_hash()
-    return bool(want) and hmac.compare_digest(
-        hashlib.sha256(supplied.encode()).hexdigest(), want)
+    if want and hmac.compare_digest(
+            hashlib.sha256(supplied.encode()).hexdigest(), want):
+        return True
+    return _chat_pw_ok(supplied)
 
 def _ts_host() -> str:
     try:
