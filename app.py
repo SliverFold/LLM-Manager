@@ -4433,9 +4433,10 @@ _harness_procs = {}          # service_key (or '__openhands__') -> Popen we star
 def _harness_bin(kind):
     if kind == 'localai':
         # LocalAI is a media-catalog engine, not an npm tool: the binary is
-        # there whenever its card shows installed.
+        # there whenever its card shows installed. Windows name comes from the
+        # installer (local-ai.exe), matching installer.detect_media_backend.
         d = os.path.expanduser(str(installer.MEDIA_BACKENDS['localai']['dir']))
-        p = os.path.join(d, 'local-ai')
+        p = os.path.join(d, 'local-ai.exe' if pc.IS_WINDOWS else 'local-ai')
         return p if os.access(p, os.X_OK) else None
     bins = {'opencode': 'opencode', 'openclaw': 'openclaw', 'openhands': 'agent-canvas'}
     name = bins.get(kind)
@@ -14196,7 +14197,11 @@ def _media_backend_cmd(slug, d, port, model=None):
         return ([str(d / '.venv/bin/acestep'), '--server_port', str(port)],
                 str(d), {'GRADIO_SERVER_NAME': '127.0.0.1'})
     if slug == 'localai':
-        return ([str(d / 'local-ai'), '--address', f'127.0.0.1:{port}'],
+        # Same single binary, one name per platform (mudler/LocalAI ships
+        # local-ai-<tag>-windows-amd64.exe; the installer saves it as
+        # local-ai.exe). The CLI is identical either way.
+        exe = 'local-ai.exe' if pc.IS_WINDOWS else 'local-ai'
+        return ([str(d / exe), '--address', f'127.0.0.1:{port}'],
                 str(d), {'LOCALAI_MODULES': 'all'})
     if slug == 'litellm':
         # config.yaml (routes) is regenerated right before every start —

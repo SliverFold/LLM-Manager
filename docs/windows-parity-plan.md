@@ -207,18 +207,55 @@ Start → KoboldCpp's own UI answers on `:5001` and the Chat page can use it →
 Update re-downloads in place → Uninstall removes the binaries and keeps
 `models\`.
 
-**5b — the rest, port or hide, grounded in upstream's actual release assets:**
+**5b — the rest, port or hide, grounded in upstream's actual release assets**
+(re-read 2026-12-17 with `gh api .../releases/latest --jq '.assets[].name'`
+rather than memory; the verbatim strings are in the rows that quote them):
 
-| backend | Windows story | call |
+| backend | Windows story (verified) | call |
 |---|---|---|
-| LocalAI | `local-ai-v5.2.0-windows-amd64.exe` exists upstream — single binary, same shape as KoboldCpp | PORT (cheap, second) |
-| InvokeAI | venv + `uv`; InvokeAI supports Windows officially, but `bin/` → `Scripts/` touches install, tell and Start | PORT (medium) |
-| llamafile | the current `mozilla-ai/llamafile` 0.10.7 assets are POSIX (`bin/`, `share/man` in the zip) — no `.exe`; older Mozilla bundles ran on Windows via the single-file format, unverified for 0.10.x | INVESTIGATE before promising |
-| sglang | no Windows wheels story (CUDA-only pip + Linux) | HIDE with reason |
-| TensorRT-LLM | NVIDIA Linux wheels only | HIDE with reason |
+| LocalAI | upstream is **`mudler/LocalAI`** (`LocalAI/LocalAI` 404s, and `install_localai.sh` already resolves mudler/). Latest tag `v5.2.0`, 27 assets, Windows among them: `local-ai-v5.2.0-windows-amd64.exe` (224,007,680 bytes) + `LocalAI-v5.2.0-checksums.txt`; there is also a desktop `LocalAI-Launcher-Setup-x64.exe` we do not use | **PORTED (0.5.563)** |
+| InvokeAI | releases carry **zero assets** on every platform (checked the five newest) — do not build an asset-download installer against InvokeAI releases. Windows is a supported platform through `uv` + PyPI (and the Invoke Launcher EXE on invoke.ai), with broader vendor support than our POSIX script wires: CUDA, AMD ROCm *on Windows*, Intel Arc XPU wheels | PORT (medium, next) |
+| llamafile | `0.10.7` ships 8 assets, none named `.exe` — but that is the wrong tell: `llamafile-0.10.7` and the `bin/llamafile` inside `llamafile-0.10.7.zip` are Cosmopolitan/APE polyglots, byte-identical in size (367,091,253), and upstream's own Windows instruction is "rename the file by adding '.exe' on the end". The fat binary bundles `ggml-cuda.dll` + `ggml-vulkan.dll` for x86_64 Windows (driver-only, compute >= 7.5, IQ quants stay on CPU; `llamafile-0.10.7-thin` omits the GPU libs; ROCm is a separate `ggml-rocm.dll` from HF `mozilla-ai/llamafile_0.10`) | PORT (cheap — save the asset as `llamafile.exe`) |
+| sglang | `v1.0.0` release has **0 assets**; PyPI `sglang==1.0.0` ships only `cp311/312/313-manylinux_2_34_{x86_64,aarch64}.whl` — no Windows wheel anywhere | HIDE with reason |
+| TensorRT-LLM | `v1.3.0` release has **0 assets**; PyPI `tensorrt-llm` is sdist-only (binary wheels live on pypi.nvidia.com, Linux only); support matrix says "requires Linux x86_64 or aarch64" and the release notes carry **"[BREAKING CHANGE] Windows platform support is deprecated as of v0.18.0"** | HIDE with reason |
 | ACE-Step, MusicGen, WanGP, DiffRhythm, Fugue | POSIX/AppImage-shaped launchers (Fugue is literally an AppImage) | HIDE with reason |
 | Paiton, Radiance | Docker containers on the host | separate decision — Docker Desktop is a different dependency, not a port |
 | vLLM / Strata | vLLM has no native Windows (WSL only); Strata/Paiton ride on it | OUT (WSL is its own plan) |
+
+**5b-i — LocalAI: PORTED (0.5.563).** Same one-binary shape as KoboldCpp, with
+two differences worth writing down. LocalAI's asset name is **derived from the
+resolved tag** (`local-ai-$($rel.tag_name)-windows-amd64.exe`), so the script
+must never pin a version; and the Windows binary is ~214 MB, which buys two
+things the POSIX script does not do: the download is verified against the
+release's `LocalAI-<tag>-checksums.txt` (failing closed — a missing checksum
+line for the asset aborts the install rather than skipping the check), and the
+version is recorded in `local-ai.version` by the installer instead of obtained
+by running the binary. `detect_media_backend` reads that stamp on Windows, so no
+status poll ever spawns a 214 MB Go process. Uninstall mirrors
+`scripts/uninstall_media.sh` for this slug: path-anchored stop, delete the whole
+managed dir (LocalAI keeps its weights inside it), then the gallery model dir —
+`~/.local/share/local-ai/models` on POSIX, `%LOCALAPPDATA%\local-ai\models`
+here.
+
+Verified here: the tag/asset resolution against the live release (`v5.2.0`, the
+asset URL answers 200 with `content-length: 224007680`), the checksum line the
+script parses, and the `--address 127.0.0.1:<port>` CLI carried over unchanged
+from the POSIX launch because it is the same binary built for Windows.
+**Not** run: the `-DryRun` of the new `.ps1` under `pwsh` (the turn that tried it
+started from a background notification, so interpreter execution was blocked).
+What replaced it is a permanent gate: `test_windows_script_hygiene.py` now
+AST-parses **every** shipped `.ps1` with `pwsh -NoProfile -Command
+[Parser]::ParseFile(...)` whenever a PowerShell exists (on PATH, or via
+`LLM_MANAGER_PWSH`). That gate paid for itself before it was even committed:
+`throw "... for $asset: expected ..."` is a PowerShell **scope-variable
+reference** (`$asset:`), the file did not parse, and the ASCII check alone never
+would have said so. All 21 scripts parse under pwsh 7.5.2.
+
+Check for whoever sits at the Windows box: Install → `local-ai.exe` +
+`local-ai.version` land in `%USERPROFILE%\localai` → Start → LocalAI's UI
+answers on its port and the Model picker can pull from the gallery → Update
+re-downloads when the tag moves → Uninstall removes the dir and the gallery
+models.
 
 **5c — Hermes desktop: launched (0.5.562); OpenViking + Training Center pending.**
 Hermes Agent supports Windows as a Tier 1 platform, so the Manager's old

@@ -90,6 +90,13 @@ def _windows_job_cmd(kind, params, operation):
         d = os.path.expanduser(str(params.get('dir') or MEDIA_BACKENDS['koboldcpp']['dir']))
         script = 'uninstall_koboldcpp.ps1' if operation == 'uninstall' else 'install_koboldcpp.ps1'
         return pc.script_argv(str(WIN_SCRIPTS_DIR / script)) + ['-Dir', d]
+    if kind == 'localai':
+        # One release binary like KoboldCpp, but mudler/LocalAI names its asset
+        # after the tag (local-ai-<tag>-windows-amd64.exe) and the installer
+        # verifies it against the release checksums file.
+        d = os.path.expanduser(str(params.get('dir') or MEDIA_BACKENDS['localai']['dir']))
+        script = 'uninstall_localai.ps1' if operation == 'uninstall' else 'install_localai.ps1'
+        return pc.script_argv(str(WIN_SCRIPTS_DIR / script)) + ['-Dir', d]
     if kind in WIN_WINGET_APPS:
         pkg, name, url = WIN_WINGET_APPS[kind]
         cmd = pc.script_argv(str(WIN_SCRIPTS_DIR / 'install_winget.ps1')) + [
@@ -100,7 +107,7 @@ def _windows_job_cmd(kind, params, operation):
 
 # Kinds _windows_job_cmd can install; the dashboard hides the other cards.
 WIN_INSTALLER_KINDS = ('comfyui', 'llamacpp', 'basalt', 'litellm', 'koboldcpp',
-                       *WIN_WINGET_APPS)
+                       'localai', *WIN_WINGET_APPS)
 
 
 def _windows_unsupported(kind):
@@ -5664,7 +5671,7 @@ def detect_media_backend(slug):
         'wangp': d / 'wgp.py',
         'acestep': d / '.venv' / 'bin' / 'acestep',
         'diffrhythm': d / 'infer' / 'infer.py',
-        'localai': d / 'local-ai',
+        'localai': d / ('local-ai.exe' if pc.IS_WINDOWS else 'local-ai'),
         'litellm': d / 'venv' / 'bin' / 'litellm',
         'musicgpt': d / 'musicgpt',
         'sglang': d / '.venv' / 'bin' / 'sglang',
@@ -5700,6 +5707,15 @@ def detect_media_backend(slug):
             # version comes from the CLI itself (pip install, no git checkout);
             # memoized because litellm --version cold-starts ~6s
             out['version'] = _cli_version(tell)
+        if slug == 'localai' and pc.IS_WINDOWS:
+            # The installer records the tag it downloaded. Running a 200 MB Go
+            # binary to print --version on every status poll is not worth it,
+            # and a child that hangs would wedge the route.
+            try:
+                out['version'] = ((d / 'local-ai.version').read_text(encoding='utf-8').strip()
+                                  or None)
+            except OSError:
+                pass
         if (d / '.git').exists():
             try:
                 _, vtxt = _run(['git', '-C', str(d), 'describe', '--tags', '--always'], timeout=10)
