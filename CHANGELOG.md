@@ -2,6 +2,11 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.549] - 2026-12-16
+
+- **An unpaired Manager now asks for its password instead of dying.** A dashboard opened from LAN/tailnet without a stored token used to storm the gate with 403s, crash the React tree, and leave the browser on Next's generic "This page couldn't load" wall with no login path (the phone bug). Now the fetch layer notices the 403 and raises an in-page sign-in card: the password field takes any accepted credential (MANAGER_TOKEN, the UI-set network password, or the Hermes chat sign-in password), probes it against a gated endpoint, stores it and reloads on success, and explains wrong/429 answers inline. A custom `global-error.tsx` boundary replaces the built-in crash wall and re-raises the card if the error boundary rebuilds the document.
+- **The Hermes chat sign-in password is now also the Manager network password** (0.5.548 — folded into this release's rollout notes): the gate scrypt-verifies it in place, nothing is copied, and changing it via `hermes webapp password` flows to the Manager automatically.
+
 # [0.5.548] - 2026-12-16
 
 - **One password: the Hermes chat sign-in also unlocks the network Manager.** When the gate demands a password (LAN/tailnet callers), it now accepts, in addition to `MANAGER_TOKEN` and the UI-set password, the machine's Hermes chat sign-in password — verified on the spot against the `scrypt$…` hash stored in `~/.hermes/config.yaml` / every profile's, so the chat password is never copied anywhere and changing it in Settings (`hermes webapp password`) flows to the Manager automatically. Hash lists are cached by file signature and re-read on change. Tests: two more in tests/test_manager_auth.py. Also `scripts/make_pairing_link.py`: writes the `:9443` tailnet pairing link (live key) to `~/Desktop/manager-pairing-link.txt` (0600) — keep secrets file-to-file; they never travel through agent tool text.
