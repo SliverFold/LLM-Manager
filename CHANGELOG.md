@@ -2,7 +2,11 @@
 
 Notable changes to LLM-Manager. Newest first.
 
-## 0.5.546
+# [0.5.547] - 2026-12-16
+
+- **Route removal finally works on the bare route, and the dashboard yields 443.** Deleting a tailnet Serve route resolves its HTTPS front and runs `tailscale serve --https=<front> off` — the previous `serve remove <port>` argument dies with 'invalid argument format' on current tailscale, and bare `https://host` routes (parsed front port empty) were undeletable from the panel. Serving the dashboard while bare 443 is taken (the phone-chat webui usually owns it) now lands on `:9443` automatically instead of colliding. Tests: two more in tests/test_manager_auth.py.
+
+# [0.5.546] - 2026-12-16
 - Network password on the Network card (Tailscale section): set/change/remove
   a Manager password from the UI (stored SHA-256-hashed in the state dir;
   `MANAGER_TOKEN` env still wins). The gate now treats Tailscale Serve hops

@@ -1,9 +1,13 @@
 # Changelog archive
 
-Release notes for versions **0.5.523 and older**. The current releases are
+Release notes for versions **0.5.531 and older**. The current releases are
 listed in the [README changelog](README.md#changelog) and the curated
 [CHANGELOG.md](CHANGELOG.md). Newest first.
 
+- 0.5.531 (2026-12-16): **Remote access without opening the router** — Settings → Networking grows a Tailscale section: live install/daemon/tailnet status with per-distro setup commands, one-click `tailscale serve` HTTPS routes (tailnet-only URLs the Hermes Mobile/Desktop apps connect to directly), the firewall rules UFW needs for the WireGuard path, and surfaced TLS-cert approval links. Details in [CHANGELOG.md](CHANGELOG.md).
+- 0.5.530 (2026-12-16): **Installed-icons are instant on launch** — the "what's installed" sweep now runs its probes in parallel, remembers expensive CLI checks on disk, and boots from a saved snapshot (refreshing in the background). First status answer after launch: ~2.7 s → under a millisecond. Details in [CHANGELOG.md](CHANGELOG.md).
+- 0.5.529 (2026-12-16): **Security hardening from the CodeQL sweep** — free-form profile names are now allow-listed against the real on-disk profiles (a bare `..` used to escape into the default Hermes home), and sign-in/restart 500 responses carry only the exception class, with the full traceback logged server-side instead of riding to any paired LAN device. Details in [CHANGELOG.md](CHANGELOG.md).
+- 0.5.524–0.5.528 (2026-12-16): **Phone sign-in grew from a settings block into account management — and landed at the right gateway** — Hermes Web UI credentials, LAN bind and (two-click) restart driven by the `hermes` CLI; masked password with eye toggle, change + delete, copy button, and 'change password' once an account exists (stored passwords are one-way hashes — replace, never display); credentials now written where the serving gateway actually reads them, with dead-gate warnings surfaced; AppImage window text selectable, links open in the system browser. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.523 (2026-12-16): **Access info where you need it; logs you can actually copy** — Settings → Networking gained an 'Access info & firewall' panel: live Manager key (masked, copy button), pairing URL copy, LAN address, the ports that must be open, and paste-ready rules for the firewall actually detected on the machine. Log viewers now pause re-rendering while you highlight text, and every log has a Copy button. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.521–0.5.522 (2026-12-16): double-scrollbar removal and the phone-chat 127.0.0.1 dead-end fix. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.519–0.5.520 (2026-12-16): security-gate hardening (caller classes, DNS-rebinding refusals) and peer-to-peer Manager discovery groundwork. Details in [CHANGELOG.md](CHANGELOG.md).
