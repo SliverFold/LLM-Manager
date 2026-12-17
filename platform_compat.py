@@ -6,13 +6,119 @@ Linux, so the Linux behaviour stays the same and Windows gets its own branch.
 """
 import json
 import os
+import signal
 import subprocess
 import sys
+import time
 
 import psutil
 
 IS_WINDOWS = sys.platform == 'win32'
 REPO_DIR = os.path.dirname(os.path.abspath(__file__))
+
+# Signals that exist on BOTH shards, resolved once. Windows has no SIGKILL, and
+# its os.kill() terminates unconditionally for any value outside
+# CTRL_C_EVENT/CTRL_BREAK_EVENT — so an escalation step has to name SIGTERM
+# there instead of a signal that does not exist (a bare signal.SIGKILL is an
+# AttributeError the moment the Windows shard reaches it).
+SIG_TERM = signal.SIGTERM
+SIG_KILL = getattr(signal, 'SIGKILL', signal.SIGTERM)
+
+
+def pid_alive(pid):
+    """Cross-platform 'is this pid still there' probe. Do NOT use the usual
+    os.kill(pid, 0): on Windows that path goes through TerminateProcess, so the
+    liveness check kills the process it was asking about."""
+    try:
+        return psutil.pid_exists(int(pid))
+    except (TypeError, ValueError):
+        return False
+
+
+def group_alive(pgid):
+    """Is that process group still there? Never os.killpg(pgid, 0), and never
+    os.getpgid: neither exists on Windows, and killpg is a process-killer on the
+    Windows paths where the equivalent call exists at all."""
+    try:
+        pgid = int(pgid)
+    except (TypeError, ValueError):
+        return False
+    if IS_WINDOWS:
+        return psutil.pid_exists(pgid)
+    try:
+        os.getpgid(pgid)
+        return True
+    except OSError:
+        return False
+
+
+def kill_group(pgid, grace=5.0, escalate=True):
+    """SIGTERM a process group, then (after `grace` seconds, if `escalate`) the
+    hard kill. POSIX: real groups, one signal reaches the tree. Windows:
+    killpg/getpgid do not exist, so the tree is walked with psutil from the group
+    leader instead. grace=0 asks for the polite term only. Returns False when
+    the group was already gone."""
+    try:
+        pgid = int(pgid)
+    except (TypeError, ValueError):
+        return False
+    if IS_WINDOWS:
+        if not psutil.pid_exists(pgid):
+            return False
+        return kill_tree(pgid, grace=grace if escalate else 0.0)
+    try:
+        os.killpg(pgid, SIG_TERM)
+    except (ProcessLookupError, PermissionError):
+        return False
+    if grace <= 0 or not escalate:
+        return True
+    deadline = time.time() + grace
+    while time.time() < deadline:
+        time.sleep(0.1)
+        if not group_alive(pgid):
+            return True
+    try:
+        os.killpg(pgid, SIG_KILL)
+    except OSError:
+        pass
+    return True
+
+
+def kill_tree(pid, grace=5.0):
+    """Stop a process and everything it spawned; False if it was already gone.
+    Our long-running jobs start with start_new_session=True, so on POSIX the pid
+    IS the group and one signal covers the tree. Windows has no process groups
+    (os.getpgid/os.killpg raise AttributeError there), so walk the children with
+    psutil, terminate bottom-up, and kill whatever is left after the grace."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if not IS_WINDOWS:
+        if not group_alive(pid):
+            return False
+        kill_group(pid, grace=grace)
+        return True
+    try:
+        parent = psutil.Process(pid)
+        tree = parent.children(True)
+    except psutil.NoSuchProcess:
+        return False
+    except psutil.Error:
+        return False
+    for proc in tree + [parent]:
+        try:
+            proc.terminate()
+        except psutil.Error:
+            pass
+    if grace > 0:
+        _gone, alive = psutil.wait_procs(tree + [parent], timeout=grace)
+        for proc in alive:
+            try:
+                proc.kill()
+            except psutil.Error:
+                pass
+    return True
 
 
 def _tolerant_subprocess_text():

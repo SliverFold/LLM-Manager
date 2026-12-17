@@ -10,11 +10,12 @@ for the dashboard poll. The manager owns start/stop (autostart is disabled at
 install time), so Studio is a managed child process, not a systemd unit.
 """
 import os
-import signal
 import socket
 import subprocess
 import time
 from pathlib import Path
+
+import platform_compat as pc
 
 from .paths import HOME, LOGS, ensure_dirs, tail_text
 
@@ -58,15 +59,11 @@ def _launch_cmd():
 
 
 def _pid_alive(pid):
-    try:
-        os.killpg(pid, 0)
-        return True
-    except (ProcessLookupError, PermissionError):
-        try:
-            os.kill(pid, 0)
-            return True
-        except (ProcessLookupError, PermissionError):
-            return False
+    """Group first (engines are launched as their own session), then the bare
+    pid. Through pc because the usual probe - os.killpg(pid, 0) / os.kill(pid, 0)
+    - does not exist on Windows and terminates the process where an equivalent
+    does."""
+    return pc.group_alive(pid) or pc.pid_alive(pid)
 
 
 def port_open(port, timeout=0.35):
@@ -156,22 +153,9 @@ def stop_studio(port=None):
     for p in targets:
         if p is None or not _pid_alive(p):
             continue
-        try:
-            os.killpg(p, signal.SIGTERM)
-        except (ProcessLookupError, PermissionError):
-            try:
-                os.kill(p, signal.SIGTERM)
-            except (ProcessLookupError, PermissionError):
-                pass
-        for _ in range(10):
-            if not _pid_alive(p):
-                break
-            time.sleep(0.5)
-        else:
-            try:
-                os.killpg(p, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
+        # pc.kill_group: os.killpg/getpgid do not exist on Windows, and the
+        # escalation has to name a signal that exists there (pc.SIG_KILL).
+        pc.kill_group(p, grace=5.0)
         stopped = True
     try:
         _PIDFILE.unlink()
@@ -287,22 +271,9 @@ def stop_board(port=None):
     for p in targets:
         if p is None or not _pid_alive(p):
             continue
-        try:
-            os.killpg(p, signal.SIGTERM)
-        except (ProcessLookupError, PermissionError):
-            try:
-                os.kill(p, signal.SIGTERM)
-            except (ProcessLookupError, PermissionError):
-                pass
-        for _ in range(10):
-            if not _pid_alive(p):
-                break
-            time.sleep(0.5)
-        else:
-            try:
-                os.killpg(p, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
+        # pc.kill_group: os.killpg/getpgid do not exist on Windows, and the
+        # escalation has to name a signal that exists there (pc.SIG_KILL).
+        pc.kill_group(p, grace=5.0)
         stopped = True
     try:
         _LF_PIDFILE.unlink()

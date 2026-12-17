@@ -8,6 +8,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import basalt_tools as bt
+import platform_compat as pc
 
 
 def test_clean_options_validates_and_drops_empty():
@@ -23,6 +24,24 @@ def test_save_and_load_per_model(tmp_path):
     assert bt.load_options(tmp_path, 'a.basalt') == {'kv': 'q4_0'}
     assert bt.load_options(tmp_path, 'b.basalt') == {'spec': 0}
     assert bt.load_options(tmp_path, 'c.basalt') == {}
+
+
+def test_bench_exe_finds_the_platform_name(tmp_path):
+    """The '.exe' tell, untested on either shard until now: a Windows basalt
+    install has basalt-bench.exe, and asking for the extension-less name there
+    means the Bench center silently benches nothing. Both spellings are created
+    in both places so each shard proves it picks its own AND prefers bin/."""
+    (tmp_path / 'bin').mkdir()
+    for name in ('basalt-bench', 'basalt-bench.exe'):
+        for base in (tmp_path, tmp_path / 'bin'):
+            (base / name).write_bytes(b'')
+    got = bt.bench_exe(tmp_path)
+    assert got is not None
+    assert got.name == ('basalt-bench.exe' if pc.IS_WINDOWS else 'basalt-bench')
+    assert got.parent == tmp_path / 'bin'
+    empty = tmp_path / 'no-basalt-here'
+    empty.mkdir()
+    assert bt.bench_exe(empty) is None
 
 
 def test_bench_command_leaves_out_server_options():

@@ -4295,7 +4295,7 @@ def _purge_strays(dry_run=False):
                 rx = pc.process_regex(SERVICES[k['service']]['process_pattern'])
                 if rx.search(cmd) and not any(x in cmd.lower() for x in PURGE_EXCLUDES):
                     # Windows has no SIGKILL; os.kill there always terminates.
-                    os.kill(int(k['pid']), getattr(signal, 'SIGKILL', signal.SIGTERM))
+                    os.kill(int(k['pid']), pc.SIG_KILL)
             except (OSError, KeyError, re.error):
                 pass
         time.sleep(1)
@@ -4765,7 +4765,10 @@ def _start_harness(kind, service_key, service):
         for _ in range(30):
             if _port_listening(8123):
                 reg = str(REPO_DIR / 'scripts' / 'register_ov_mcp.sh')
-                if os.path.exists(reg):
+                # POSIX-only helper: the canvas itself runs on Windows (uvx), but
+                # this MCP registration is a bash script, and spawning bash there
+                # raises FileNotFoundError after the canvas already came up.
+                if os.path.exists(reg) and not pc.IS_WINDOWS:
                     subprocess.Popen(['bash', reg, 'openhands', '30'],
                                      start_new_session=True)
                 _openhands_point_at(service_key, service)
@@ -4786,7 +4789,7 @@ def _start_harness(kind, service_key, service):
                 pass
         if alive:
             reg = str(REPO_DIR / 'scripts' / 'register_ov_mcp.sh')
-            if os.path.exists(reg):
+            if os.path.exists(reg) and not pc.IS_WINDOWS:  # bash helper, see above
                 subprocess.Popen(['bash', reg, 'openhands', '30'],
                                  start_new_session=True)
             return 'http://127.0.0.1:8123'
@@ -8062,9 +8065,10 @@ _LITELLM_SYNC_DEBOUNCE_S = 5.0
 
 def _litellm_bounce(reason=''):
     """Restart the proxy so it loads the freshly written config.yaml. SIGTERM,
-    wait for the port to drop, escalate to SIGKILL if it ignores the term: a
-    proxy that never went down would keep serving the OLD table while every
-    caller believes the new one is live. Returns (ok, message)."""
+    wait for the port to drop, escalate to the hard kill where one exists (there
+    is no SIGKILL on Windows, and os.kill there terminates regardless — see
+    pc.SIG_KILL): a proxy that never went down would keep serving the OLD table
+    while every caller believes the new one is live. Returns (ok, message)."""
     spec = installer.MEDIA_BACKENDS['litellm']
 
     def _kill(sig):
@@ -8080,12 +8084,12 @@ def _litellm_bounce(reason=''):
             time.sleep(0.3)
         return not installer._port_listening(spec['port'], ttl=0)
 
-    _kill(signal.SIGTERM)
+    _kill(pc.SIG_TERM)
     if not _gone(6):
-        _kill(signal.SIGKILL)
+        _kill(pc.SIG_KILL)
         if not _gone(6):
-            return False, ('the gateway ignored SIGTERM and SIGKILL — it is still '
-                           'routing the old table')
+            return False, ('the gateway ignored SIGTERM and the escalation kill — '
+                           'it is still routing the old table')
     return _litellm_ensure_running()
 
 
@@ -9197,20 +9201,29 @@ def updater_rollback():
             trimmed.append(h)
     _save_update_history(trimmed)
     # Rebuild + redeploy the frontend, then restart the backend detached —
-    # same shape as updater_apply (the restart kills this process).
+    # same shape as updater_apply (the restart kills this process), including
+    # its Windows arms: without them a rollback on a Windows box reports
+    # 'Rolled back — the UI is reloading' while build.sh and systemctl both
+    # failed inside their except arms and the running code stayed where it was.
     try:
-        r = subprocess.run(['bash', 'build.sh'], cwd=str(REPO_DIR / 'frontend'),
-                           capture_output=True, text=True, timeout=600)
+        if pc.IS_WINDOWS:
+            r = pc.run_script(str(REPO_DIR / 'frontend' / 'build.ps1'), timeout=600)
+        else:
+            r = subprocess.run(['bash', 'build.sh'], cwd=str(REPO_DIR / 'frontend'),
+                               capture_output=True, text=True, timeout=600)
         build_out = (r.stdout + r.stderr).strip()
     except Exception as e:
         build_out = str(e)
     try:
-        subprocess.Popen(
-            ['systemctl', '--user', 'restart', *_unit_names('backend')],
-            start_new_session=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        if pc.IS_WINDOWS:
+            pc.restart_manager_windows('backend', delay=1)
+        else:
+            subprocess.Popen(
+                ['systemctl', '--user', 'restart', *_unit_names('backend')],
+                start_new_session=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
     except Exception:
         pass
     return jsonify({'success': True, 'message': 'Rolled back — the UI is reloading.',
@@ -10907,15 +10920,13 @@ def _ensure_shim():
                     return
                 if pid:
                     try:
-                        os.kill(pid, signal.SIGTERM)
+                        os.kill(pid, pc.SIG_TERM)
                         for _ in range(12):
                             time.sleep(0.25)
-                            try:
-                                os.kill(pid, 0)
-                            except ProcessLookupError:
+                            if not pc.pid_alive(pid):
                                 break
                         else:
-                            os.kill(pid, signal.SIGKILL)
+                            os.kill(pid, pc.SIG_KILL)
                             time.sleep(0.3)
                     except Exception:
                         pass
@@ -10970,11 +10981,7 @@ def _ensure_shim():
                 # write the pid of whoever is actually listening.
                 tracked = False
                 if pid:
-                    try:
-                        os.kill(pid, 0)
-                        tracked = True
-                    except Exception:
-                        tracked = False
+                    tracked = pc.pid_alive(pid)
                 if not tracked:
                     for holder in _port_holder_pids(SHIM_ADMIN_PORT):
                         try:
@@ -16909,8 +16916,10 @@ def restart_hermes_gateway():
     if not hermes:
         return jsonify({'success': False, 'message': 'hermes not found — install Hermes first'}), 400
     try:
+        # No shell: the command is one program plus arguments, and a bash
+        # wrapper would not exist on a Windows box (where `hermes` itself does).
         subprocess.Popen(
-            ['bash', '-c', f'{hermes} gateway restart'],
+            [hermes, 'gateway', 'restart'],
             start_new_session=True,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

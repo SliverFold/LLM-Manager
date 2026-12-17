@@ -10,7 +10,6 @@ in background threads. Each job writes to its own log file; the UI polls
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import threading
@@ -2455,26 +2454,15 @@ def cancel_job(job_id):
         except OSError:
             pass
         return None
-    try:
-        pgid = os.getpgid(pid)
-    except OSError:
+    # No os.getpgid/killpg here: neither exists on Windows, and the escalation
+    # needs the guarded signal. pc.kill_tree covers both shapes and says False
+    # when the process is already gone.
+    if not pc.kill_tree(pid, grace=5.0):
         with JOBS_LOCK:
             job = JOBS.get(job_id)
             if job:
                 job.pop('cancel_requested', None)
         return 'job process already exited'
-    try:
-        os.killpg(pgid, signal.SIGTERM)
-        for _ in range(50):  # up to 5 s grace
-            time.sleep(0.1)
-            try:
-                os.getpgid(pid)
-            except OSError:
-                break
-        else:
-            os.killpg(pgid, signal.SIGKILL)
-    except OSError:
-        pass  # group gone between checks — cancelled either way
     try:
         with open(log_file, 'a') as lf:
             lf.write(f'\n=== cancelled by user {datetime.now():%Y-%m-%d %H:%M:%S} ===\n')

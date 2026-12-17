@@ -1,0 +1,181 @@
+"""Portability guards for the Windows shard that do not need a Windows runner.
+
+The windows-latest job runs the code; this test reads it, so the two classic
+POSIX-isms cannot come back quietly:
+
+  * a bare signal.SIGKILL - does not exist on win32, so the escalation step
+    raises AttributeError the moment the Windows shard reaches it. The guarded
+    constants in platform_compat (SIG_TERM / SIG_KILL) are the only legal form.
+  * os.kill(pid, 0) as an 'is it alive' probe - on Windows that path goes
+    through TerminateProcess, so the probe kills the process it was asking
+    about. platform_compat.pid_alive() is the legal form.
+
+Written after the 0.5.569 Windows audit, which found both (the LiteLLM gateway
+bounce used a bare SIGKILL, and the shim liveness probes used kill-0).
+"""
+import ast
+import pathlib
+import signal
+import sys
+import time
+
+import pytest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import platform_compat as pc  # noqa: E402
+
+
+def _attr(node, mod, attr):
+    """True when node is `mod.attr` written exactly (no aliasing)."""
+    return (isinstance(node, ast.Attribute) and node.attr == attr
+            and isinstance(node.value, ast.Name) and node.value.id == mod)
+
+
+def _walk_for(tree, predicate):
+    hits = []
+    for node in ast.walk(tree):
+        if predicate(node):
+            hits.append(node)
+    return hits
+
+
+def _py_files():
+    """Every repo source file (not tests, not the venvs): the guards below are
+    source scans, so they have to see the whole tree, not just app.py."""
+    skip = {'.venv', 'node_modules', '.next', '__pycache__', '.git', 'dist'}
+    for path in ROOT.rglob('*.py'):
+        if skip & set(path.relative_to(ROOT).parts):
+            continue
+        yield path
+
+
+def _rel(path):
+    return str(path.relative_to(ROOT))
+
+
+def test_constants_exist_and_are_cross_platform():
+    """SIG_KILL must be a real signal number on THIS box, and must fall back to
+    SIGTERM where SIGKILL is absent - which is the whole point of the constant."""
+    assert pc.SIG_TERM == signal.SIGTERM
+    assert isinstance(pc.SIG_KILL, int)
+    if hasattr(signal, 'SIGKILL'):
+        assert pc.SIG_KILL == signal.SIGKILL
+    else:                                   # what the Windows shard sees
+        assert pc.SIG_KILL == signal.SIGTERM
+
+
+def test_no_bare_sigkill_outside_the_guard():
+    """`signal.SIGKILL` may only appear as the getattr fallback in platform_compat
+    (and in this file, which has to name the signal to assert the fallback works)."""
+    for path in _py_files():
+        if _rel(path) == 'tests/test_windows_portability.py':
+            continue
+        for node in _walk_for(ast.parse(path.read_text(encoding='utf-8')),
+                              lambda n: _attr(n, 'signal', 'SIGKILL')):
+            assert _rel(path) == 'platform_compat.py', \
+                f'{_rel(path)}:{node.lineno} uses signal.SIGKILL directly; use pc.SIG_KILL'
+            src = path.read_text(encoding='utf-8').splitlines()[node.lineno - 1]
+            assert 'getattr' in src, (f'{_rel(path)}:{node.lineno} reads SIGKILL without '
+                                      f'the getattr fallback: {src.strip()}')
+
+
+def test_no_kill_zero_liveness_probe():
+    """os.kill(pid, 0) is a process-killer on Windows, not a probe."""
+    def is_kill0(node):
+        if not isinstance(node, ast.Call) or not _attr(node.func, 'os', 'kill'):
+            return False
+        return (len(node.args) == 2 and isinstance(node.args[1], ast.Constant)
+                and node.args[1].value == 0)
+    for path in _py_files():
+        for node in _walk_for(ast.parse(path.read_text(encoding='utf-8')), is_kill0):
+            raise AssertionError(f'{_rel(path)}:{node.lineno} uses os.kill(pid, 0); '
+                                 'use pc.pid_alive(pid)')
+
+
+def test_no_raw_process_group_calls_outside_the_guard():
+    """os.getpgid/os.killpg raise AttributeError on Windows: pc.kill_group and
+    pc.group_alive are the only legal way to touch a process group."""
+    for path in _py_files():
+        if _rel(path) == 'platform_compat.py':
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+            for name in ('getpgid', 'killpg'):
+                if isinstance(node, ast.Call) and _attr(node.func, 'os', name):
+                    raise AssertionError(
+                        f'{_rel(path)}:{node.lineno} calls os.{name}(); Windows has no '
+                        'process groups - use pc.kill_group()/pc.group_alive()')
+
+
+def test_kill_group_and_tree_work_here():
+    """The POSIX arms must really take the tree down (the Windows arms are
+    exercised only on the windows-latest shard, like everything else there).
+    The reaps matter: a killed-but-unreaped child is a zombie, and a zombie
+    still answers to getpgid/pid_exists."""
+    import subprocess as sp
+
+    def reap(proc):
+        try:
+            proc.wait(timeout=5)
+        except sp.TimeoutExpired:
+            pass
+
+    # start_new_session=True makes the child the group leader, so one signal
+    # covers it and the sleeps it backgrounded
+    proc = sp.Popen(['sh', '-c', 'sleep 120 & sleep 120'], start_new_session=True)
+    assert pc.group_alive(proc.pid) is True
+    assert pc.kill_group(proc.pid, grace=3.0) is True
+    reap(proc)
+    assert pc.group_alive(proc.pid) is False
+
+    proc = sp.Popen(['sleep', '120'], start_new_session=True)
+    assert pc.kill_tree(proc.pid, grace=3.0) is True
+    reap(proc)
+    assert pc.pid_alive(proc.pid) is False
+    assert pc.kill_tree(proc.pid, grace=0.5) is False   # already gone
+    assert pc.kill_tree(None) is False
+    assert pc.kill_group('nope') is False
+    assert pc.group_alive(None) is False
+
+
+def test_pid_alive_probe_behaves_on_this_platform():
+    import os
+    assert pc.pid_alive(os.getpid()) is True
+    # a pid nobody can own, and the shapes a config/json pidfile can hand us
+    assert pc.pid_alive(2 ** 30) is False
+    assert pc.pid_alive(None) is False
+    assert pc.pid_alive('') is False
+    assert pc.pid_alive('not a pid') is False
+
+
+def test_gateway_bounce_uses_the_guarded_signals(tmp_path, monkeypatch):
+    """Behavioural twin of the audit finding: the bounce must ask for TERM and
+    then escalate with the guarded constant - never a signal name win32 lacks.
+
+    Both fake gateways ignore TERM (the port never drops), so the escalation is
+    the only way this can end, and the fake clock keeps the two 6-second waits
+    from actually costing six seconds each."""
+    import app as appmod
+
+    class Clock:
+        def __init__(self):
+            self.t = 1000.0
+
+        def __call__(self):
+            self.t += 3.0
+            return self.t
+
+    asked = []
+    monkeypatch.setattr(appmod, '_find_media_backend_pids', lambda slug: [4242, 4243])
+    monkeypatch.setattr(appmod.installer, '_port_listening', lambda port, ttl=0: True)
+    monkeypatch.setattr(appmod.time, 'time', Clock())
+    monkeypatch.setattr(appmod.time, 'sleep', lambda s: None)
+
+    def fake_kill(pid, sig):
+        asked.append(sig)
+
+    monkeypatch.setattr(appmod.os, 'kill', fake_kill)
+    ok, info = appmod._litellm_bounce('test')
+    assert ok is False                                   # the port never dropped
+    assert 'SIGTERM' in info
+    assert asked == [pc.SIG_TERM, pc.SIG_TERM, pc.SIG_KILL, pc.SIG_KILL]

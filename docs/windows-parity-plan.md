@@ -183,12 +183,14 @@ future surface lists backends regardless of platform, derive the flag from
 `_windows_job_cmd(slug, {}, 'install') is not None` — never a hand-maintained
 list.)
 
-Detection tells to keep honest when Section 5 adds Windows installers:
-`installer.detect_media_backend`'s tell dict is POSIX-layout (`.venv/bin/<cli>`,
-`d/local-ai`). Only litellm (`litellm_binary`) and basalt (`basalt.exe`) branch
-today, which is correct *as long as* no other media backend is installable on
-Windows — Section 5 changes that per backend, and each one needs its tell
-branched in the same breath as its `.ps1`.
+Detection tells branched the way Section 5 required: `installer.detect_media_backend`'s
+tell dict is POSIX-layout (`.venv/bin/<cli>`, `d/local-ai`), and every Windows
+installer branches its tell in the same breath as its `.ps1` — litellm
+(`litellm_binary`), basalt (`basalt.exe`), invokeai, localai, llamafile and
+koboldcpp (`installer.MEDIA_PROCESS_TELL`). The sentence that used to sit here —
+"only litellm and basalt branch today" — was an audit snapshot from before
+Section 5 shipped; it is replaced by the fact, because a stale instruction in
+this doc is exactly how a later pass ends up "fixing" something already fixed.
 
 ## Section 5 — Media backends + Hermes/OpenViking/Training — DONE pending hardware checks
 
@@ -422,3 +424,64 @@ Owed on hardware: run the one-liner end to end (prerequisites via
 (`clocks.gr`, no `power.limit`) are already in `platform_compat.py`; the Dec 7
 finding that `/api/gpu` came back empty on Windows was that field list. Confirm
 the Bench center runs a committed suite there before calling this closed.
+
+## Section 8 — POSIX-isms the port left running (0.5.570) — FIXED, needs the box
+
+Sections 1-7 branched the *visible* platform logic. This section is about the
+calls that were copied straight through from the Linux code and only misbehave on
+a Windows desktop — found by reading the shipped paths line by line rather than
+by testing (which is all this box can do; see the rule at the top).
+
+| path | the POSIX-ism | what Windows would have done |
+|---|---|---|
+| gateway bounce (`app._litellm_bounce`) | bare `signal.SIGKILL` | AttributeError → the proxy is never bounced, so it keeps routing the **old** table while every caller believes the new one is live — the exact failure 0.5.569 set out to end |
+| shim pidfile ×2 (`app`) | `os.kill(pid, 0)` as "is it alive" | on Windows that path is `TerminateProcess`: the liveness probe **kills** the metrics shim it was asking about |
+| install-job Cancel (`installer.cancel_job`) | `os.getpgid` / `os.killpg` | neither name exists on win32 → Cancel on a running install 500s |
+| engine stop ×2 + probe (`traincenter/engines.py`), `runs.stop_job` | same | AttributeError when stopping a host engine |
+| updater rollback (`app.rollback_apply`) | `build.sh` + `systemctl`, unbranched | both fail inside their `except` arms while the response says "Rolled back — the UI is reloading"; the running code never changed (`updater_apply` was already branched — the rollback was written after it and copied the pre-branch shape) |
+| Hermes gateway restart (`app`) | `bash -c '<hermes> gateway restart'` | no bash on Windows → restart broken; the string never needed a shell, so it is exec'd directly now |
+| Agent Canvas MCP registration (`app`) | `Popen(['bash', 'register_ov_mcp.sh'])` | FileNotFoundError *after* the canvas came up; the `.sh` is POSIX-only, the canvas itself (uvx) is not |
+
+**Fix shape.** `platform_compat.py` is now the only place that touches these:
+`SIG_TERM`/`SIG_KILL` (the escalation names SIGTERM where SIGKILL does not
+exist), `pid_alive`, `group_alive`, `kill_group(grace, escalate)` and
+`kill_tree` (POSIX: one group signal, because jobs start with
+`start_new_session=True`; Windows: walk the child tree with psutil, terminate
+bottom-up, kill the survivors after the grace). Call sites went to those
+helpers, and three files lost a now-unused `import signal`.
+
+**Guards, because reading found one class and the same class will come back.**
+`tests/test_windows_portability.py` scans every repo `.py` with `ast` (comments
+cannot fake it) and fails the build on: a bare `signal.SIGKILL`, an
+`os.kill(pid, 0)` probe, or a raw `os.getpgid`/`os.killpg` outside the guard. It
+earns its keep in its first minute — it caught `installer.py`'s escalation, which
+the hand pass had missed, then caught its own test file. Plus behavioural tests
+for the POSIX arms of `kill_group`/`kill_tree`/`pid_alive` (reaping before the
+liveness assert, or a zombie answers "alive") and a fake-pid test that the
+gateway bounce asks for `SIG_TERM` then `SIG_KILL`.
+
+**Coverage gaps closed from the same audit.** `install_invokeai.ps1` was the one
+ported media installer with no `-DryRun` test on either shard (it resolves a
+python and the torch backend rather than a release asset — now tested on the
+Windows shard). `basalt_tools.bench_exe`'s `.exe` tell had no test anywhere;
+`test_bench_exe_finds_the_platform_name` creates both spellings in both
+locations so each shard must pick its own and prefer `bin/`.
+
+**Checked and deliberately not changed.** `windows/install-manager.ps1` is not in
+`test_windows_scripts.py`'s parse list but **is** covered by the hygiene glob
+(`scripts/windows/*.ps1` + `windows/*.ps1` + `frontend/build.ps1`), so it is
+ASCII-checked on both shards and parsed wherever pwsh exists — no gap.
+`platform_compat.windows_disks`' sort key trips the type checker
+(`-(d['size_gb'] or 0)`) but every append puts a float: inference artifact, not
+a bug. `_port_holder_pids` already uses psutil. `traincenter/engines.py` still
+builds the unsloth path as `VENV/'bin'/unsloth`, which is POSIX-only, but the
+Training card on Windows is container-only, so it is unreachable rather than
+wrong — that stays a hardware check, not a branch.
+
+**Owed on hardware (the arms CI cannot reach).** (1) Cancel a real running install
+job — the `kill_tree` Windows arm has never run anywhere. (2) Stop a host engine
+via `kill_group` on Windows. (3) Updater rollback end to end on a Windows git
+checkout (the zip install has no `.git`, so this path is dev-only there). (4) The
+Section 6 one-liner first run, and the Section 7 bench run. Everything else in
+this section is CI-verified as far as Linux can verify it: the source scans run
+on both shards.

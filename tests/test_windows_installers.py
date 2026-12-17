@@ -131,6 +131,22 @@ def test_localai_dry_run(tmp_path):
     assert not (tmp_path / 'localai').exists()
 
 
+def test_invokeai_dry_run(tmp_path):
+    """InvokeAI was the one ported media installer with no dry-run test on either
+    shard. It matters in a different way from the others: it does not resolve a
+    GitHub release asset, it picks a python (uv, then py -3.12/-3.11/-3.10, then
+    plain python), decides the torch backend from nvidia-smi and then clones and
+    builds a venv. The dry run is the cheap proof that all of that resolving
+    still works on this box, with none of the multi-gigabyte side effects."""
+    r = _dry_run('install_invokeai.ps1', tmp_path, 'invokeai')
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert str(tmp_path / 'invokeai') in r.stdout, r.stdout
+    assert 'venv: ' in r.stdout and 'python: ' in r.stdout, r.stdout
+    assert re.search(r'(No )?NVIDIA GPU detected', r.stdout), r.stdout
+    assert 'dry run: nothing cloned, no venv, no install' in r.stdout, r.stdout
+    assert not (tmp_path / 'invokeai').exists()
+
+
 def test_llamafile_dry_run(tmp_path):
     r = _dry_run('install_llamafile.ps1', tmp_path, 'llamafile')
     assert r.returncode == 0, r.stdout + r.stderr

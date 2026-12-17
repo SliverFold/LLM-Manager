@@ -9,11 +9,12 @@ import json
 import shutil
 import os
 import re
-import signal
 import subprocess
 import threading
 import time
 from pathlib import Path
+
+import platform_compat as pc
 
 from .paths import ADAPTERS, LOGS, RUNS, ensure_dirs, read_json, tail_text, unique_slug, write_json
 
@@ -74,13 +75,9 @@ def stop_job(job_id):
     if not j or j['status'] != 'running':
         return False
     pid = j.get('pid')
-    try:
-        os.killpg(pid, signal.SIGTERM)
-    except (ProcessLookupError, PermissionError, TypeError):
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except (ProcessLookupError, PermissionError, TypeError):
-            return False
+    # pc.kill_group because os.killpg/os.getpgid do not exist on Windows
+    if not pc.kill_group(pid, grace=0.0, escalate=False):
+        return False
     return True
 
 
