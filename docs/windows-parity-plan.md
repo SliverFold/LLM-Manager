@@ -214,7 +214,7 @@ rather than memory; the verbatim strings are in the rows that quote them):
 | backend | Windows story (verified) | call |
 |---|---|---|
 | LocalAI | upstream is **`mudler/LocalAI`** (`LocalAI/LocalAI` 404s, and `install_localai.sh` already resolves mudler/). Latest tag `v5.2.0`, 27 assets, Windows among them: `local-ai-v5.2.0-windows-amd64.exe` (224,007,680 bytes) + `LocalAI-v5.2.0-checksums.txt`; there is also a desktop `LocalAI-Launcher-Setup-x64.exe` we do not use | **PORTED (0.5.563)** |
-| InvokeAI | releases carry **zero assets** on every platform (checked the five newest) — do not build an asset-download installer against InvokeAI releases. Windows is a supported platform through `uv` + PyPI (and the Invoke Launcher EXE on invoke.ai), with broader vendor support than our POSIX script wires: CUDA, AMD ROCm *on Windows*, Intel Arc XPU wheels | PORT (medium, next) |
+| InvokeAI | releases carry **zero assets** on every platform (checked the five newest) — do not build an asset-download installer against InvokeAI releases. Windows is a supported platform through `uv` + PyPI (and the Invoke Launcher EXE on invoke.ai), with broader vendor support than our POSIX script wires: CUDA, AMD ROCm *on Windows*, Intel Arc XPU wheels | **PORTED (0.5.563)**, AMD/Intel GPU accel not wired |
 | llamafile | `0.10.7` ships 8 assets, none named `.exe` — but that is the wrong tell: `llamafile-0.10.7` and the `bin/llamafile` inside `llamafile-0.10.7.zip` are Cosmopolitan/APE polyglots, byte-identical in size (367,091,253), and upstream's own Windows instruction is "rename the file by adding '.exe' on the end". The fat binary bundles `ggml-cuda.dll` + `ggml-vulkan.dll` for x86_64 Windows (driver-only, compute >= 7.5, IQ quants stay on CPU; `llamafile-0.10.7-thin` omits the GPU libs; ROCm is a separate `ggml-rocm.dll` from HF `mozilla-ai/llamafile_0.10`) | **PORTED (0.5.563)** |
 | sglang | `v1.0.0` release has **0 assets**; PyPI `sglang==1.0.0` ships only `cp311/312/313-manylinux_2_34_{x86_64,aarch64}.whl` — no Windows wheel anywhere | HIDE with reason |
 | TensorRT-LLM | `v1.3.0` release has **0 assets**; PyPI `tensorrt-llm` is sdist-only (binary wheels live on pypi.nvidia.com, Linux only); support matrix says "requires Linux x86_64 or aarch64" and the release notes carry **"[BREAKING CHANGE] Windows platform support is deprecated as of v0.18.0"** | HIDE with reason |
@@ -265,7 +265,42 @@ Wine/.NET prompt); on Windows the same binary is simply native.
 `tests/test_llamafile_parity.py` pins the name agreement and that the CLI keeps
 `--port` (llama.cpp's `-p` is the *prompt* — a real burn).
 
-**5b-iii — the version stamps (0.5.563).** KoboldCpp, LocalAI and llamafile now
+**5b-iii — InvokeAI: PORTED (0.5.563), and the plan's premise was wrong.** The
+table said "venv + `uv`", which is right about the mechanism but the row implied
+an asset hunt that cannot happen: InvokeAI's five newest releases carry **zero
+assets**, on every platform. The Windows job is therefore the same git checkout
+plus venv that `install_invokeai.sh` builds — what changes is layout, not
+distribution: `Scripts/invokeai-web.exe` instead of `bin/invokeai-web` (tell and
+launch changed in the same breath), `--root <dir>` still keeps the model store
+inside the managed dir so uninstall removes one directory, and the uninstaller
+also drops `%USERPROFILE%\.invokeai`, the root InvokeAI uses when `--root` is
+missing (POSIX removes the same `~/.invokeai`). Two things this port fixed for
+**both** platforms:
+
+- `_torch_stack` globbed only `lib/python*/site-packages`, so a Windows venv
+  (`Lib/site-packages`, no version dir) would have rendered "installed, no
+  stack" and the card would have under-reported the GPU vendor forever.
+- Start/Stop were already portable (`psutil` + the port probe; `os.kill` with
+  SIGTERM maps to `TerminateProcess` on Windows), so no branch was needed — but
+  that means **Stop on Windows is a hard kill**, not a graceful shutdown. Worth
+  knowing before blaming InvokeAI for a half-written file after Stop; our own
+  installers are safe because single binaries land via `.part` + move.
+
+GPU vendors on Windows: NVIDIA gets `uv`'s automatic CUDA pick, same as POSIX.
+AMD and Intel install **CPU torch** and the script logs that plainly. POSIX wires
+AMD only, by pre-seeding the ROCm torch trio from AMD's index, and there is no
+Windows build of that trio we have verified — wiring an unverified index URL
+would fail in the user's house, not ours. InvokeAI's own docs say AMD ROCm on
+Windows and Intel Arc are supported, so this is a known gap, not a verdict.
+`tests/test_invokeai_parity.py` pins the venv layout on both shards, that the
+torch probe sees both layouts, and that the script *says* what it does not wire.
+
+Check for whoever sits at the Windows box: Install → clone + venv run to
+completion → card shows installed with a torch stack line naming the vendor →
+Start → InvokeAI answers on 9090 → Uninstall removes `%USERPROFILE%\invokeai`
+and `%USERPROFILE%\.invokeai`.
+
+**5b-iv — the version stamps (0.5.563).** KoboldCpp, LocalAI and llamafile now
 all record the release tag they downloaded in `<dir>\<slug>.version`, and
 `detect_media_backend` reads it on Windows via `installer.WIN_VERSION_STAMPS`.
 The KoboldCpp port claimed "the version comes from the release tag" while its

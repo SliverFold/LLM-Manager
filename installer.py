@@ -104,6 +104,13 @@ def _windows_job_cmd(kind, params, operation):
         d = os.path.expanduser(str(params.get('dir') or MEDIA_BACKENDS['llamafile']['dir']))
         script = 'uninstall_llamafile.ps1' if operation == 'uninstall' else 'install_llamafile.ps1'
         return pc.script_argv(str(WIN_SCRIPTS_DIR / script)) + ['-Dir', d]
+    if kind == 'invokeai':
+        # InvokeAI publishes no release assets on any platform, so the Windows
+        # job is the same git checkout + venv the POSIX script builds (only
+        # bin -> Scripts and the vendor wiring differ).
+        d = os.path.expanduser(str(params.get('dir') or MEDIA_BACKENDS['invokeai']['dir']))
+        script = 'uninstall_invokeai.ps1' if operation == 'uninstall' else 'install_invokeai.ps1'
+        return pc.script_argv(str(WIN_SCRIPTS_DIR / script)) + ['-Dir', d]
     if kind in WIN_WINGET_APPS:
         pkg, name, url = WIN_WINGET_APPS[kind]
         cmd = pc.script_argv(str(WIN_SCRIPTS_DIR / 'install_winget.ps1')) + [
@@ -114,7 +121,7 @@ def _windows_job_cmd(kind, params, operation):
 
 # Kinds _windows_job_cmd can install; the dashboard hides the other cards.
 WIN_INSTALLER_KINDS = ('comfyui', 'llamacpp', 'basalt', 'litellm', 'koboldcpp',
-                       'localai', 'llamafile', *WIN_WINGET_APPS)
+                       'localai', 'llamafile', 'invokeai', *WIN_WINGET_APPS)
 
 # Tag files the Windows single-binary installers write next to their .exe. The
 # card shows the version from here; see detect_media_backend for why these three
@@ -5683,7 +5690,8 @@ def detect_media_backend(slug):
     d = Path(os.path.expanduser(MEDIA_BACKENDS[slug]['dir']))
     out = {'installed': False, 'dir': str(d), 'version': None, 'detail': ''}
     tell = {
-        'invokeai': d / '.venv' / 'bin' / 'invokeai-web',
+        'invokeai': (d / '.venv' / 'Scripts' / 'invokeai-web.exe') if pc.IS_WINDOWS \
+            else (d / '.venv' / 'bin' / 'invokeai-web'),
         'wangp': d / 'wgp.py',
         'acestep': d / '.venv' / 'bin' / 'acestep',
         'diffrhythm': d / 'infer' / 'infer.py',
@@ -5828,7 +5836,12 @@ def _torch_stack(venv_path):
     """Vendor + stack version from a venv's torch/version.py (file read only,
     no python spawn): __version__ carries +rocm6.4 / +cu128 / +xpu tags."""
     try:
-        for vf in Path(venv_path).expanduser().glob('lib/python*/site-packages/torch/version.py'):
+        # POSIX venvs: lib/python3.12/site-packages. Windows venvs: Lib\site-packages
+        # (no version dir), and the tell/launcher live under Scripts, not bin.
+        vp = Path(venv_path).expanduser()
+        paths = (list(vp.glob('lib/python*/site-packages/torch/version.py'))
+                 + list(vp.glob('Lib/site-packages/torch/version.py')))
+        for vf in paths:
             txt = vf.read_text(errors='ignore')
             m = re.search(r"__version__\s*=\s*['\"]([^'\"]+)", txt)
             if not m:

@@ -14187,7 +14187,11 @@ def _media_backend_cmd(slug, d, port, model=None):
     model = artifact path for the LLM-serving backends (resolved by the
     start endpoint from the model catalog)."""
     if slug == 'invokeai':
-        return ([str(d / '.venv/bin/invokeai-web'), '--root', str(d),
+        # Windows venvs put launchers in Scripts, not bin, and pip/uv generate an
+        # .exe shim for the same entry point. --root keeps the model store inside
+        # the managed dir, which is what uninstall_invokeai.ps1 removes.
+        web = d / '.venv' / ('Scripts/invokeai-web.exe' if pc.IS_WINDOWS else 'bin/invokeai-web')
+        return ([str(web), '--root', str(d),
                  '--host', '127.0.0.1', '--port', str(port)], str(d), {})
     if slug == 'wangp':
         return ([str(d / '.venv/bin/python'), str(d / 'wgp.py'),
