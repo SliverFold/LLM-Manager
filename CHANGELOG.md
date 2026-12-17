@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.544] - 2026-12-16
+
+- **Chat opens inside the Manager window again.** Registering a public webapp URL (Tailscale) made `hermes webapp` hand out the tailnet hostname, and the window's tab renderer is loopback-only by design — so local Chat clicks went to the system browser. Loopback callers now get the link aimed back at the live loopback webapp (LAN callers keep their existing behaviour).
+
 # [0.5.543] - 2026-12-16
 
 - **The Model row copies a model that actually answers.** It used to fall back to the first service in the registry (alphabetical), which was often a stopped model. Now running/loaded services sort first: the popup default and the dropdown lead with the live model, and running entries are marked "· running".

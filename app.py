@@ -4930,6 +4930,30 @@ def get_hermes_webapp_link():
         peer = (request.remote_addr or '').removeprefix('::ffff:')
         stamped = (request.headers.get('X-Manager-Remote')
                    or '').removeprefix('::ffff:')
+        # 0.5.544: a registered public URL (hermes webapp register) makes
+        # `hermes webapp` print the tailnet hostname; the Manager window
+        # opens in-app tabs only for loopback (phishing guard in gui.py), so
+        # a local Chat click was being handed to the system browser. This box
+        # always reaches its own webapp directly — aim loopback callers' links
+        # back at the live loopback base (path/profile/ticket kept verbatim).
+        m_auth = re.match(r'https?://[^/]+', url)
+        u_host = re.sub(r'(:\d+|]\d*)$', '', (m_auth.group(0)[url.index('//') + 2:]
+                                              if m_auth else ''))
+        if peer in ('127.0.0.1', '::1', None, '') and \
+           stamped in ('127.0.0.1', '::1', None, '') and \
+           u_host not in ('127.0.0.1', 'localhost', '[::1]', '::1', ''):
+            base = ''
+            try:
+                st = subprocess.run(['hermes', 'webapp', '--status'],
+                                    capture_output=True, text=True, timeout=8,
+                                    env=env)
+                mb = re.search(r'https?://(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?',
+                               (st.stdout or '') + (st.stderr or ''))
+                base = mb.group(0) if mb else ''
+            except Exception:
+                base = ''
+            if base and m_auth:
+                url = base + url[m_auth.end():]
         if (peer and peer not in ('127.0.0.1', '::1')) or \
            (stamped and stamped not in ('127.0.0.1', '::1')):
             lan = _lan_ip()
