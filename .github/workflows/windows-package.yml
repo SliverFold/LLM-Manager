@@ -37,15 +37,19 @@ jobs:
 
       - name: Check the package shape before publishing
         run: |
-          unzip -l dist/LLM-Manager-windows.zip >listing.txt
+          # -Z1 lists NAMES one per line. (Grepping `unzip -l` output instead is a
+          # trap that bit this file on its first run: those lines are padded with
+          # size/date/time, so every '^name' anchor silently matched nothing and
+          # the release died on a check meant to protect it.)
+          unzip -Z1 dist/LLM-Manager-windows.zip >names.txt
           # The bootstrap refuses a package without setup.ps1 at the root, so a
           # silent rename would turn the release into a broken download.
-          grep -E ' windows/setup\.ps1$' listing.txt
-          grep -E ' windows/manager\.ps1$' listing.txt
-          grep -E ' windows/install-manager\.ps1$' listing.txt
-          grep -E ' ^(app|installer|platform_compat)\.py$' listing.txt
-          grep -E ' ^scripts/windows/' listing.txt
-          ! grep -E ' (node_modules|\.venv|\.next)/' listing.txt
+          grep -E '^windows/setup\.ps1$' names.txt
+          grep -E '^windows/manager\.ps1$' names.txt
+          grep -E '^windows/install-manager\.ps1$' names.txt
+          grep -E '^(app|installer|platform_compat)\.py$' names.txt
+          grep -E '^scripts/windows/' names.txt
+          ! grep -E '(^|/)(node_modules|\.venv|\.next)/' names.txt
           size=$(stat -c%s dist/LLM-Manager-windows.zip)
           echo "archive size: $size bytes"
           # 0.5.563 measured ~6 MB from git archive; anything far under this is a

@@ -54,6 +54,10 @@ def test_package_root_holds_what_the_bootstrap_requires():
     wf = _read('.github', 'workflows', 'windows-package.yml')
     for need in ('setup\\.ps1', 'manager\\.ps1', 'install-manager\\.ps1'):
         assert need in wf, f'workflow shape check no longer verifies {need}'
+    # Pinned because the first run of this workflow failed here: `unzip -l` lines
+    # are padded with size/date/time, so '^name' anchors match nothing and the
+    # "protective" check became the thing that broke the release.
+    assert 'unzip -Z1' in wf, 'shape check must grep a name-only listing (-Z1)'
 
 
 def test_release_workflows_stay_independent_but_same_tag():
