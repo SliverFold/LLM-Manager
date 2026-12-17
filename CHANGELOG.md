@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.543] - 2026-12-16
+
+- **The Model row copies a model that actually answers.** It used to fall back to the first service in the registry (alphabetical), which was often a stopped model. Now running/loaded services sort first: the popup default and the dropdown lead with the live model, and running entries are marked "· running".
+
 # [0.5.542] - 2026-12-16
 
 - **The QR popup now unpacks the connection.** Below the code: **Base URL**, **API key** and **Model** as separate rows, each with its own copy button — the exact three fields any "custom provider" screen asks for. No more digging values out of one long link.

@@ -62,11 +62,19 @@ export function ModelAccessPanel() {
       .then(d => { if (d.success) setSt(d); })
       .catch(() => { /* backend down; panel keeps its last shape */ });
     // gateway model ids are 'svc-<service key>' (app.py gateway config); the
-    // picker shows the human service names so nobody types an id by hand
+    // picker shows the human service names so nobody types an id by hand.
+    // A model only answers if its service is loaded — sort running first so
+    // the picker and the QR popup default (modelOptions[0]) is a live model.
     fetch(getApiUrl('/api/services'))
-      .then(r => readJson<Record<string, { name?: string }>>(r))
-      .then(d => setModelOptions(Object.entries(d || {})
-        .map(([k, v]) => ({ id: `svc-${k}`, label: v?.name || k }))))
+      .then(r => readJson<Record<string, { name?: string; status?: string }>>(r))
+      .then(d => setModelOptions(
+        Object.entries(d || {})
+          .sort(([, a], [, b]) =>
+            (a?.status === 'running' ? 0 : 1) - (b?.status === 'running' ? 0 : 1))
+          .map(([k, v]) => ({
+            id: `svc-${k}`,
+            label: (v?.name || k) + (v?.status === 'running' ? ' · running' : ''),
+          }))))
       .catch(() => { /* picker keeps last options */ });
   }, []);
   useEffect(() => {
