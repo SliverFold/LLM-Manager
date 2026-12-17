@@ -23,6 +23,7 @@ import { openWebUI, isInApp } from '@/lib/open-webui';
 import { pollMs } from '@/hooks/use-dashboard-data';
 import { useLang } from '@/lib/i18n';
 import { copyText } from '@/lib/clipboard';
+import { useSectionOpen } from './card-section';
 import { Cpu, Bot, Download, ExternalLink, Play, PowerOff, RefreshCw, CheckCircle2, AlertCircle, Trash2, XCircle, Image as ImageIcon, Sparkles, Brain, ChevronDown, Search, Zap, Gauge, Terminal, Boxes, FileText, Copy, Palette, Link2, SlidersHorizontal } from 'lucide-react';
 
 export type VendorState = {
@@ -1015,6 +1016,13 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   useEffect(() => {
     try { localStorage.setItem('dashboard.installerOpen', JSON.stringify([...openCards])); } catch {}
   }, [openCards]);
+  // 0.5.557: the LiteLLM gateway installer is a named, collapsible SECTION at
+  // the top of the Network card body — its own persisted open/closed state, no
+  // header dropdown and no entry in the installer picker groups. It belongs
+  // there because the gateway is what LAN and tailnet model access both run
+  // through (Model access publishes it, peers route through it).
+  const gwRow = mediaBackends.find((b) => b.slug === 'litellm');
+  const [gwOpen, setGwOpen] = useSectionOpen('netGateway', true);
   // On Windows only the kinds the backend lists have an installer there.
   // Remembered across reloads: the first status after a backend restart can
   // take seconds, and the Linux-only cards must not flash up meanwhile.
@@ -3914,11 +3922,21 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
             DiffRhythm / MusicGPT) — one generic card per open slug, formatted
             exactly like the ComfyUI card: install/update/uninstall, logs,
             and the model downloader at the bottom. */}
-        {MEDIA_SLUGS.filter((s) => group.has(s) && openCards.has(s)).map((s) => {
+        {MEDIA_SLUGS.filter((s) => group.has(s) && (GATEWAY_KEYS.has(s) ? !!gwRow : openCards.has(s))).map((s) => {
           const b = mediaBackends.find((x) => x.slug === s);
           if (!b) return null;
           const models = mediaModels[s] || [];
           const sel = models.find((m) => m.slug === mediaModelSel[s]);
+          // 0.5.557: the gateway renders as a SECTION of the Network card, so
+          // its open/closed state is the section's own (persisted), not the
+          // picker-driven openCards set — nothing opens it through a dropdown
+          // any more. It keeps the card-level chrome on purpose: the installed
+          // version and the Running :4000 chip stay visible while collapsed,
+          // which is the status that matters when the body is parked. The title
+          // stays the backend row's own name ('LiteLLM Gateway'); the old header
+          // picker appended '(gateway)' to it, which read as 'LiteLLM Gateway
+          // (gateway)' the moment it became a section header.
+          const gwSection = GATEWAY_KEYS.has(s);
           return (
             <CollapsibleCard
               key={s}
@@ -3943,9 +3961,9 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                 )}
               </>
               }
-              expanded
+              expanded={gwSection ? gwOpen : true}
               bare
-              onToggle={() => closeCard(s)}
+              onToggle={gwSection ? () => setGwOpen(v => !v) : () => closeCard(s)}
             >
               <CardDescription>{b.note}</CardDescription>
 
@@ -5276,24 +5294,13 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
           )}
         </div>
   );
-  const gwRow = mediaBackends.find((b) => b.slug === 'litellm');
   const networkPickerCard = (
+    // 0.5.557: no header dropdown here any more. The gateway installer is the
+    // first SECTION of the card body (openKeyFor no longer gates it — see the
+    // media renderer, where GATEWAY_KEYS slugs follow the section's persisted
+    // state), so the card header is back to title + paired badge + help chip.
     <NetworkCard
-      headerPicker={gwRow ? (
-        // stopPropagation, same as the Media Curation search box: clicks on
-        // the picker must not toggle (collapse) the card underneath them.
-        <span className="flex min-w-[90px] flex-1 items-center" onClick={(e) => e.stopPropagation()}>
-          <ModelPicker
-            entries={[{ key: 'litellm', name: `${gwRow.name} (gateway)`, ...inst(gwRow.installed) }]}
-            value={openKeyFor(GATEWAY_KEYS) || lastKeyFor('network')}
-            onChange={pickInstaller}
-            width="w-full"
-            placeholder={t('inst.pickInstaller')}
-            showFamilyHeader={false}
-          />
-        </span>
-      ) : undefined}
-      gateway={openKeyFor(GATEWAY_KEYS) ? loadedCard(GATEWAY_KEYS) : null}
+      gateway={gwRow ? loadedCard(GATEWAY_KEYS) : null}
     />
   );
   const leftCard = (id: string) =>

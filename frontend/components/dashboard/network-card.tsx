@@ -56,24 +56,18 @@ const fmtAge = (s?: number) => {
 };
 
 export function NetworkCard({
-  headerPicker,
   gateway,
 }: {
-  // The LiteLLM gateway installer picker, hosted in this card's header row
-  // (0.5.535) — the Network rail answers gateway + serve + keys + peers as ONE
-  // card so its header height matches the other rails.
-  headerPicker?: ReactNode;
-  // Open gateway installer card body, rendered at the top of this body.
+  // The LiteLLM gateway installer card, as this card's FIRST section (0.5.557).
+  // It used to be summoned from a picker in the card header; the gateway is
+  // what both LAN peers and tailnet Model access run through, so it now sits
+  // open at the top of the body under its own header instead of behind a
+  // dropdown nobody opens.
   gateway?: ReactNode;
 } = {}) {
   const { t } = useLang();
   const [expanded, setExpanded] = useState(() => lsGet('dashboard.networkOpen', '1') === '1');
   useEffect(() => { lsSet('dashboard.networkOpen', expanded ? '1' : '0'); }, [expanded]);
-  // If the gateway card gets picked while this card is collapsed, open it so
-  // the body isn't hidden behind the header. Only the false→true edge fires,
-  // so collapsing with the gateway still picked stays collapsed.
-  const gatewayOpen = !!gateway;
-  useEffect(() => { if (gatewayOpen) setExpanded(true); }, [gatewayOpen]);
   const [data, setData] = useState<PeersResp | null>(null);
   const [pairUrl, setPairUrl] = useState('');
   const [busy, setBusy] = useState(false);
@@ -132,7 +126,6 @@ export function NetworkCard({
         <HoverNote label={<RefreshCw className="h-3.5 w-3.5" />} className="text-muted-foreground"
           text={t('network.howItWorks')} />
       }
-      headerMiddle={headerPicker}
       expanded={expanded}
       onToggle={() => setExpanded(v => !v)}
     >
