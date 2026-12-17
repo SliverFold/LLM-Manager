@@ -231,6 +231,48 @@ frontend — including a full **Hermes** agent session bound to the endpoint
 (tools and memory included, the key never leaves the backend). Up to 12
 endpoints.
 
+### Share your models with other devices — the gateway & Model access
+
+The **LiteLLM Gateway** puts one **OpenAI-compatible URL** (`:4000`) in front
+of your whole rig: every running service card **and** every saved cloud
+endpoint, with local-first routing (your GPUs answer; cloud APIs only catch a
+failure) and dialect translation — a Claude-style `/v1/messages` or OpenAI
+`/v1/responses` app can talk to it too. You control it from the **Network**
+card, where its installer card lives: Install/Update/Uninstall plus **Start**
+/ **Stop** / **Open UI**, with a **Running :4000** chip while it's up. Start
+rebuilds the gateway's model list from what is actually running — start or
+stop a service, restart the gateway, and its model list follows. There are no
+router config files to edit by hand.
+
+The **Model access** panel on the same card turns that URL into something you
+can hand out safely:
+
+- **Keys** — mint an API key with a name, an optional requests-per-minute
+  cap, and an optional model scope (pick the served models from a list; you
+  never type model ids). The plaintext key is shown **exactly once**, so
+  store it when it appears. Keys never expire on their own — you revoke them
+  from the same panel. A one-click **key database** (a small local database
+  the Manager runs for it) keeps keys durable across gateway restarts.
+- **QR pairing** — every key row opens a QR popup. Point a phone camera at it
+  and it lands on your Hermes chat sign-in over the tailnet — if the chat
+  isn't served yet, the QR falls back to the pairing link and the popup says
+  which. The popup also breaks the connection into **Base URL**, **API key**
+  and **Model** rows you can copy one at a time into any app's
+  "custom provider" settings — that is all a phone needs to chat with your
+  rig.
+- **Friends** — after inviting a friend to your tailnet, one click mints them
+  a full account: a key scoped to the models you choose, their own OpenViking
+  memory space, and a setup script for their machine. Revoking kills the key
+  and the memory account together.
+
+Getting that URL to other machines is the **Tailscale** section on the same
+card: publishing the gateway port with *tailscale serve* yields
+`https://<machine>.<tailnet>.ts.net:4000` — reachable only from your tailnet.
+Tailnet membership is the per-device gate, which is exactly why the keys are
+scoped and why the dashboard refuses to be served at all until you set a
+**network password**. The Manager only ever guides tailnet-only routes — it
+never opens a port to the public internet.
+
 ### Add a new model
 
 Click **Add Service** and pick a backend (e.g. vLLM), a model, and the GPU(s)
@@ -710,10 +752,10 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.554 (2026-12-17): **The sharing story is now written down** — a new user-facing README section, *Share your models with other devices*, walks the LiteLLM gateway, Model access keys, QR pairing, tailnet serving and friend accounts end to end. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.553 (2026-12-17): **The LiteLLM gateway fully moved onto the Network card** — its installer card now also hosts Start/Stop and Open UI (with a Running :4000 chip), and the Media Generation card's engine dropdown never lists the gateway again; Start still regenerates the router table from live Manager state. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.552 (2026-12-17): **The model search boxes never come up empty** — installer model catalogs now retry themselves after a cold/backend-restarting load, and opening an empty picker re-hits the endpoint so the list fills in under your cursor. Details in [CHANGELOG.md](CHANGELOG.md).
-- 0.5.551 (2026-12-16): **The pairing QR now opens the chat** — aim a phone camera at the QR in the Model access popup, tap, and it lands on the Hermes chat sign-in over your tailnet (auto-detected webapp Serve route). Base URL / key / Model rows still copy each, and the `hermes://` pairing link keeps its own copy row; if chat isn't served the QR falls back to pairing and the popup labels which. Details in [CHANGELOG.md](CHANGELOG.md).
-- 0.5.548–0.5.550 (2026-12-16): **One password, a real sign-in screen, and a phone-friendly layout** — your Hermes chat sign-in password is now also the Manager's network password (verified where it lives; change it once, it flows to both); an unpaired Manager over LAN/tailnet shows a password card instead of a dead "couldn't load" wall; and on phones the sidebar became an off-canvas drawer (grab-tab tap or press-and-drag, full-width content in portrait, desktop untouched). Details in [CHANGELOG.md](CHANGELOG.md).
+- 0.5.548–0.5.551 (2026-12-16): **One password, a real sign-in screen, a phone-friendly layout, and a QR that opens the chat** — your Hermes chat sign-in password is now also the Manager's network password (verified where it lives; change it once, it flows to both); an unpaired Manager over LAN/tailnet shows a password card instead of a dead "couldn't load" wall; on phones the sidebar became an off-canvas drawer; and the pairing QR in the Model access popup now lands a phone camera straight on the Hermes chat sign-in over your tailnet (Base URL / key / Model rows still copy each). Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.532–0.5.547 (2026-12-16): **Friend accounts, pairing in the Manager, tailnet Model access, and the Manager itself over Tailscale with a password** — mint friends a full account (scoped LiteLLM key + pinned OpenViking memory) with a scannable `hermes://connect` QR whose Base URL / key / Model rows copy individually; serve the dashboard itself on the tailnet behind a hashed network password (chat sign-in doubles as the Manager password; a Serve hop can no longer masquerade as local); Tailscale Serve moved to the Network card, Hermes Desktop gained Build/Launch, and served-model pickers default to running services. Details in [CHANGELOG.md](CHANGELOG.md).
 - Older releases (0.5.531 and before) live on their own page:
   **[CHANGELOG-archive.md](CHANGELOG-archive.md)** — the full per-release history.

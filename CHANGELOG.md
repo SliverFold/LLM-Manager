@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.554] - 2026-12-17
+
+- **The sharing story is now written down.** The gateway, Model access keys, QR pairing, tailnet serving and friend accounts had grown into a whole capability that lived only in code and changelog bullets. The README gained a user-facing section — **Share your models with other devices** — that walks it end to end: what the one OpenAI-compatible URL fronts, where the gateway's Start/Stop/Open UI live now, how minting a scoped key works (shown once, never auto-expiring, durable key database), what the QR popup gives a phone, how friend accounts come and go, and why the tailnet + network password are the gate.
+
 # [0.5.553] - 2026-12-17
 
 - **The LiteLLM gateway fully moved onto the Network card — installer and runtime together.** The gateway had outgrown its slot in the Media Generation card's engine dropdown: it generates no media, it fronts everything. Its **Start/Stop** buttons (plus **Open UI** while running) now live on the gateway's installer card on the Network card, next to Install/Update/Uninstall, Serve and Model access; a **Running :4000** chip shows while the proxy holds the port. Start still regenerates the router table from live Manager state before launching, and the button flips itself as the port comes up. The Media Generation card no longer lists the gateway at all — and an old saved pick falls back to ComfyUI instead of resurrecting it there.
