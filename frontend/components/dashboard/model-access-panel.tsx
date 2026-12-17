@@ -77,6 +77,9 @@ export function ModelAccessPanel() {
   // Manager can sit on Linux while the friend is the Windows box. A bash script
   // on that box cannot even start, so the choice is part of the UI, not a nicety.
   const [scriptPlatform, setScriptPlatform] = useState<'unix' | 'windows'>('unix');
+  // Fetch URLs for the script (0.5.567): a friend at their own machine often has
+  // nothing to paste into, so the dialog also offers one line they can type.
+  const [dlUrls, setDlUrls] = useState<{ windows?: string; linux?: string }>({});
   const refreshFriends = useCallback(() => {
     fetch(getApiUrl('/api/model-access/friends'))
       .then(r => readJson<{ success: boolean; friends?: FriendRow[] }>(r))
@@ -95,13 +98,14 @@ export function ModelAccessPanel() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
-      const d = await readJson<{ success: boolean; message?: string; script?: string; friend?: { id: string } }>(res);
+      const d = await readJson<{ success: boolean; message?: string; script?: string; friend?: { id: string }; dl_urls?: { windows?: string; linux?: string } }>(res);
       if (d.success) {
         toast.success(t('ma.frMinted'));
         setFName(''); setFRpm('');
         refreshFriends();
         if (d.script) {
           setScriptText(d.script);
+          setDlUrls(d.dl_urls || {});
           const fid = d.friend?.id || 'new';
           setScriptOpen(fid);
           if (scriptPlatform === 'windows' && fid !== 'new') {
@@ -138,9 +142,9 @@ export function ModelAccessPanel() {
     setBusy(true);
     try {
       const res = await fetch(getApiUrl(`/api/model-access/friend/script?id=${encodeURIComponent(id)}`));
-      const d = await readJson<{ success: boolean; script?: string }>(res);
+      const d = await readJson<{ success: boolean; script?: string; dl_urls?: { windows?: string; linux?: string } }>(res);
       if (d.success && d.script) {
-        setScriptText(d.script); setScriptOpen(id);
+        setScriptText(d.script); setScriptOpen(id); setDlUrls(d.dl_urls || {});
         // The last choice is remembered across openings, so honour it here too.
         if (scriptPlatform === 'windows') await fetchScript(id, 'windows');
       }
@@ -505,6 +509,27 @@ export function ModelAccessPanel() {
                 </button>
               ))}
             </div>
+            {(() => {
+              // The one line a friend types when their machine has nothing to
+              // paste into (0.5.567). The token in that URL hands out their model
+              // key, so the warning is part of the feature, not fine print.
+              const u = scriptPlatform === 'windows' ? dlUrls.windows : dlUrls.linux;
+              if (!u) return null;
+              const line = scriptPlatform === 'windows' ? `iwr ${u} | iex` : `curl -fsSL ${u} | bash`;
+              return (
+                <div className="min-w-0 space-y-1">
+                  <div className="min-w-0 text-[10px] uppercase tracking-wide text-muted-foreground">{t('ma.frTypeLine')}</div>
+                  <div className="flex items-center gap-2">
+                    <code className="min-w-0 flex-1 break-all rounded-md bg-muted/30 p-2 font-mono text-[10px] leading-snug">{line}</code>
+                    <Button size="sm" variant="outline" className="h-6 shrink-0 gap-1 px-2 text-[11px]"
+                            onClick={() => copy('frdl', line)}>
+                      {copied === 'frdl' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}{t('ma.frCopy')}
+                    </Button>
+                  </div>
+                  <div className="min-w-0 text-[10px] text-muted-foreground">{t('ma.frLinkWarn')}</div>
+                </div>
+              );
+            })()}
             <pre className="max-h-[46vh] select-all overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted/30 p-2 font-mono text-[10px] leading-snug">{scriptText}</pre>
             <div className="flex items-center gap-2">
               <Button size="sm" variant="outline" className="h-6 shrink-0 gap-1 px-2 text-[11px]"

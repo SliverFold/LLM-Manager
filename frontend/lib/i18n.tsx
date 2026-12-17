@@ -210,6 +210,8 @@ const en: Record<string, string> = {
   "ma.frScriptUnix": "Linux / macOS",
   "ma.frScriptWin": "Windows",
   "ma.frCopy": "Copy script",
+  "ma.frTypeLine": "No way to paste? Type this one line on their PC",
+  "ma.frLinkWarn": "That link is a password: it carries their model key, so keep it to them. Revoking the friend kills it.",
   "ma.frScriptHint": "Pick the script for the machine the FRIEND runs — not the one you are browsing from. A native Windows Hermes (its data lives in %LOCALAPPDATA%/hermes) needs the Windows script; Hermes inside WSL2 uses the Linux one. Revoking removes their model key and memory access.",
   "ma.frHint": "Scoped to the model picked above (or all). Mint = LiteLLM key + Viking account + setup script in one step.",
   "ma.minted": "Key minted",

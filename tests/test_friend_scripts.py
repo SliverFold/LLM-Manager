@@ -313,6 +313,48 @@ def test_windows_rewrite_lands_on_disk_and_survives_being_run_again(tmp_path):
 
 
 @needs_pwsh
+def test_windows_rewrite_finds_a_data_folder_it_did_not_expect(tmp_path):
+    """The source installer documents %LOCALAPPDATA%\\hermes; a Store/MSIX bundle
+    documents only "platform default". So the script takes the first candidate
+    that already exists rather than writing into a folder that install never
+    reads -- a config in the wrong place looks exactly like a successful run."""
+    _, win = _scripts()
+    code = _ps_vars(win) + '\n' + _extract(win, 'config-step')
+    roaming = tmp_path / 'roaming'
+    (roaming / 'hermes').mkdir(parents=True)
+    (roaming / 'hermes' / 'config.yaml').write_text(CFG_FIXTURE, encoding='utf-8')
+    env = {k: v for k, v in os.environ.items() if k not in ('HERMES_HOME', 'APPDATA')}
+    env['LOCALAPPDATA'] = str(tmp_path / 'local-but-no-hermes')   # exists, empty
+    env['APPDATA'] = str(roaming)
+    r = _run(code, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert str(roaming / 'hermes') in r.stdout, r.stdout
+    cfg = (roaming / 'hermes' / 'config.yaml').read_text(encoding='utf-8')
+    assert 'provider: custom' in cfg and 'provider: openviking' in cfg, cfg
+    assert 'some-local-model' not in cfg, cfg
+    assert not (tmp_path / 'local-but-no-hermes' / 'hermes').exists(), \
+        'it invented a folder instead of using the real one'
+
+
+@needs_pwsh
+def test_windows_rewrite_prefers_localappdata_when_both_exist(tmp_path):
+    """The documented Windows home wins when both candidates are on disk, so a
+    stray Roaming folder cannot silently take over a source-installed Hermes."""
+    _, win = _scripts()
+    code = _ps_vars(win) + '\n' + _extract(win, 'config-step')
+    local, roaming = tmp_path / 'local', tmp_path / 'roaming'
+    for d in (local, roaming):
+        (d / 'hermes').mkdir(parents=True)
+        (d / 'hermes' / 'config.yaml').write_text(CFG_FIXTURE, encoding='utf-8')
+    env = {k: v for k, v in os.environ.items() if k not in ('HERMES_HOME',)}
+    env['LOCALAPPDATA'], env['APPDATA'] = str(local), str(roaming)
+    r = _run(code, env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert 'provider: custom' in (local / 'hermes' / 'config.yaml').read_text(encoding='utf-8')
+    assert 'provider: custom' not in (roaming / 'hermes' / 'config.yaml').read_text(encoding='utf-8')
+
+
+@needs_pwsh
 def test_windows_rewrite_stops_with_a_reason_when_there_is_no_hermes_folder(tmp_path):
     """Pasted into the wrong shell (or a session with no LOCALAPPDATA), the old
     shape printed 'config written' while writing nothing. Now it stops."""

@@ -4,10 +4,12 @@ LLM Model Manager
 A web management system for managing and monitoring LLM model services
 """
 
-from flask import Flask, render_template, jsonify, request, send_file
+from flask import Flask, render_template, jsonify, request, send_file, Response
 from flask_cors import CORS
 import subprocess
 import hashlib
+import hmac
+import secrets
 import os
 import sys
 import atexit
@@ -251,6 +253,13 @@ def _security_gate():
         return jsonify({'success': False, 'message':
             'blocked: request Host is not a local address '
             '(DNS-rebinding protection)'}), 403
+    # /api/fs/<slug>/<token> is a bearer-URL route: the path token IS the
+    # credential, and the friend fetching it has no Manager token to give -- that
+    # is the entire point (they are at a machine they cannot paste into). Its own
+    # constant-time check is in the handler; the Origin and rebinding walls above
+    # still apply, and the response is no-store.
+    if request.path.startswith('/api/fs/'):
+        return None
     if _net_key_active():
         supplied = request.headers.get('X-Manager-Token') or request.args.get('token') or ''
         if _net_token_ok(supplied):
@@ -6472,6 +6481,46 @@ def _friend_slug(name):
     return s
 
 
+# A friend standing at a different machine -- a phone, a Linux laptop, a Windows
+# box with nothing to copy into -- cannot paste a 5 KB script. So the same script
+# is also fetchable by one short typed line. The token in the path IS the
+# credential: it hands out a LiteLLM key and the memory secret, so it is long,
+# typed without ambiguity (no 0/o/1/l/i), compared in constant time, and dies when
+# the friend is revoked. The URL is a password; say so in the UI.
+FRIEND_DL_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789'
+FRIEND_DL_LEN = 10
+
+
+def _friend_dl_token():
+    return ''.join(secrets.choice(FRIEND_DL_ALPHABET) for _ in range(FRIEND_DL_LEN))
+
+
+def _friend_with_dl(f, rows):
+    """Older friend rows predate the link; give them one on first use."""
+    if not f.get('dl'):
+        f['dl'] = _friend_dl_token()
+        _friends_save(rows)
+    return f
+
+
+def _serve_host_label(target_port):
+    """'host:port' of the serve route in front of target_port, '' if unserved."""
+    url = _serve_url(_ts_state(), target_port)
+    return re.sub(r'^https?://', '', url).split('/')[0] if url else ''
+
+
+def _friend_dl_urls(f):
+    """Fetch URLs for the two script shapes. They live under /api/ on purpose:
+    that is the only path the Next.js front end forwards to this backend, so it
+    is the only shape that works through the tailnet dashboard URL."""
+    base = _serve_url(_ts_state(), DASHBOARD_PORT)
+    slug, tok = str(f.get('viking_user') or ''), str(f.get('dl') or '')
+    if not base or not slug or not tok:
+        return {}
+    return {'windows': f'{base}/api/fs/{slug}/{tok}.ps1',
+            'linux': f'{base}/api/fs/{slug}/{tok}.sh'}
+
+
 def _serve_url(ts, target_port, fallback_port=''):
     """Public https URL of the serve route proxying target_port (target match
     first — 1.9x prints bare host URLs — then URL-port match for 1.7x style).
@@ -6633,19 +6682,30 @@ if ($LASTEXITCODE -ne 0) {
 # it and run it under PowerShell against a throwaway Hermes folder: once with
 # HERMES_HOME set (the rewrite must land, unrelated keys intact) and once with
 # neither LOCALAPPDATA nor HERMES_HOME set (it must stop with a reason).
+# The documented Windows data home is %LOCALAPPDATA%\hermes (what the source
+# installer uses). A Store/MSIX bundle documents only "platform default", so
+# probe the plausible ones and take the first that already exists: writing into
+# a folder Hermes never reads is the failure that looks like success.
 $HermesHome = $env:HERMES_HOME
-if (-not $HermesHome -and $env:LOCALAPPDATA) { $HermesHome = Join-Path $env:LOCALAPPDATA 'hermes' }
+if ([string]::IsNullOrWhiteSpace($HermesHome)) {
+    $tries = @()
+    if ($env:LOCALAPPDATA) { $tries += (Join-Path $env:LOCALAPPDATA 'hermes') }
+    if ($env:APPDATA)      { $tries += (Join-Path $env:APPDATA 'hermes') }
+    foreach ($c in $tries) { if (Test-Path $c) { $HermesHome = $c; break } }
+    if ([string]::IsNullOrWhiteSpace($HermesHome)) { $HermesHome = $tries[0] }
+}
 if ([string]::IsNullOrWhiteSpace($HermesHome)) {
     # LOCALAPPDATA can be missing (a locked-down session, or this script pasted
     # into pwsh on another OS). The worst outcome is printing 'config written'
     # while writing nothing, because that is what a support thread cannot see.
-    Write-Output 'Cannot find where Hermes keeps its data: LOCALAPPDATA is not set and HERMES_HOME is not either. Set HERMES_HOME to your Hermes folder and re-run.'
+    Write-Output 'Cannot find where Hermes keeps its data: LOCALAPPDATA/APPDATA are not set and HERMES_HOME is not either. Set HERMES_HOME to your Hermes folder and re-run.'
     exit 1
 }
 if (-not (Test-Path $HermesHome)) {
     Write-Output "No $HermesHome yet -- install Hermes, run it once, quit, then run this script again."
     exit 1
 }
+Write-Output "Hermes data folder: $HermesHome"
 
 # 3) Point model + long-term memory at the host. Only the top-level model: and
 #    memory: blocks are rewritten; the rest of config.yaml is left alone.
@@ -6798,14 +6858,14 @@ def model_access_friend_mint():
     f = {'id': 'fr-' + _secrets.token_hex(4), 'name': name, 'viking_user': slug,
          'secret': 'fk-' + _secrets.token_urlsafe(24), 'litellm_key': plain,
          'litellm_hash': hashed, 'models': models, 'rpm': rpm,
+         'dl': _friend_dl_token(),
          'created': datetime.now(timezone.utc).isoformat(timespec='seconds')}
     rows.append(f)
     _friends_save(rows)
-    ts = _ts_state()
-    host_label = ((next((x for x in ts.get('serve', []) if f':{_ma_port()}' in (x.get('target') or '')), {}) or {}).get('url', '') or '')
-    host_label = re.sub(r'^https?://', '', host_label).split('/')[0] or 'this machine'
+    host_label = _serve_host_label(_ma_port()) or 'this machine'
     return jsonify({'success': True,
                     'friend': {k: f[k] for k in ('id', 'name', 'viking_user', 'models', 'rpm', 'created')},
+                    'dl_urls': _friend_dl_urls(f),
                     'script': _friend_script_text(f, host_label)})
 
 
@@ -6826,14 +6886,47 @@ def model_access_friend_revoke():
 @app.route('/api/model-access/friend/script', methods=['GET'])
 def model_access_friend_script():
     fid = str(request.args.get('id') or '').strip()[:32]
-    f = next((x for x in _friends_load() if x.get('id') == fid), None)
+    rows = _friends_load()
+    f = next((x for x in rows if x.get('id') == fid), None)
     if not f:
         return jsonify({'success': False, 'message': 'friend not found'}), 404
+    f = _friend_with_dl(f, rows)
     # ?platform=windows hands the friend a PowerShell script; anything else keeps
     # the bash one (a WSL2 friend wants bash, and this script says so).
     return jsonify({'success': True,
-                    'script': _friend_script_text(f, 'the LLM-Manager host',
-                                                  request.args.get('platform', 'linux'))})
+                    'dl_urls': _friend_dl_urls(f),
+                    'script': _friend_script_text(
+                        f, _serve_host_label(DASHBOARD_PORT) or 'the LLM-Manager host',
+                        request.args.get('platform', 'linux'))})
+
+
+@app.route('/api/fs/<slug>/<spec>', methods=['GET'])
+def friend_script_fetch(slug, spec):
+    """The friend's setup script, fetched by one line they can type. No Manager
+    login by design: the path token is the credential, so it is the whole check --
+    constant-time, and revoked with the friend. Use `.ps1` on Windows, `.sh`
+    anywhere else (a WSL2 friend wants the bash one)."""
+    tok, _, ext = str(spec or '').partition('.')
+    platform = {'ps1': 'windows', 'sh': 'linux', 'bash': 'linux'}.get(ext.lower())
+    if platform is None:
+        # Same shape as a wrong token: do not confirm that the slug exists.
+        return jsonify({'success': False, 'message': 'not found'}), 404
+    rows = _friends_load()
+    want = str(slug or '')
+    f = next((x for x in rows if x.get('viking_user') == want
+              or _friend_slug(x.get('name')) == want), None)
+    if not f:
+        return jsonify({'success': False, 'message': 'not found'}), 404
+    f = _friend_with_dl(f, rows)
+    if not hmac.compare_digest(str(f.get('dl') or ''), tok):
+        return jsonify({'success': False, 'message': 'not found'}), 404
+    resp = Response(_friend_script_text(f, _serve_host_label(DASHBOARD_PORT)
+                                        or 'the LLM-Manager host', platform),
+                    mimetype='text/plain; charset=utf-8')
+    # A response carrying an API key must not sit in a proxy or browser cache.
+    resp.headers['Cache-Control'] = 'no-store'
+    resp.headers['X-Content-Type-Options'] = 'nosniff'
+    return resp
 
 
 # ---------------------------------------------------------------------------
