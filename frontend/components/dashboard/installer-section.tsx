@@ -23,7 +23,7 @@ import { openWebUI, isInApp } from '@/lib/open-webui';
 import { pollMs } from '@/hooks/use-dashboard-data';
 import { useLang } from '@/lib/i18n';
 import { copyText } from '@/lib/clipboard';
-import { Cpu, Bot, Download, RefreshCw, ExternalLink, CheckCircle2, AlertCircle, Trash2, XCircle, Image as ImageIcon, Sparkles, Brain, ChevronDown, Search, Zap, Gauge, Terminal, Boxes, FileText, Copy, Palette, Link2, SlidersHorizontal } from 'lucide-react';
+import { Cpu, Bot, Download, ExternalLink, Play, RefreshCw, CheckCircle2, AlertCircle, Trash2, XCircle, Image as ImageIcon, Sparkles, Brain, ChevronDown, Search, Zap, Gauge, Terminal, Boxes, FileText, Copy, Palette, Link2, SlidersHorizontal } from 'lucide-react';
 
 export type VendorState = {
   gpus?: Record<string, string> | null;
@@ -226,6 +226,84 @@ interface InstallerStatus {
 
 // Picker entries that configure rather than install, so they work everywhere.
 const CONFIG_KEYS = new Set(['hermesProfiles', 'modelmap']);
+
+// Hermes Desktop sub-row (0.5.532): unlike system daemons, Hermes Desktop is
+// per-user (no root), so the Manager drives it end to end — detect, build as a
+// normal installer job (`hermes desktop --build-only`), and launch detached.
+// Self-contained: it fetches its own status and hands the build job to the
+// section's shared log viewer via onJob.
+function HermesDesktopRow({ onJob, jobRunning }: { onJob: (job: string) => void; jobRunning: boolean }) {
+  const { t } = useLang();
+  const [ds, setDs] = useState<null | { supported: boolean; built: boolean; desktop_entry: boolean; running: boolean }>(null);
+  const [launching, setLaunching] = useState(false);
+  const reload = useCallback(() => {
+    fetch(getApiUrl('/api/hermes/desktop'))
+      .then(r => r.json())
+      .then(d => { if (d.success) setDs(d); })
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    reload();
+    const iv = setInterval(reload, 20000);
+    return () => clearInterval(iv);
+  }, [reload]);
+  const build = useCallback(async () => {
+    try {
+      const res = await fetch(getApiUrl('/api/installer/hermes-desktop'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+      });
+      const d = await res.json();
+      if (d.success && d.job) onJob(d.job);
+      else toast.error(d.message || t('inst.hermesDesktopBuildFail'));
+    } catch (e: any) {
+      toast.error(`${t('inst.hermesDesktopBuildFail')}: ${e?.message || String(e)}`);
+    }
+  }, [onJob, t]);
+  const launch = useCallback(async () => {
+    setLaunching(true);
+    try {
+      const res = await fetch(getApiUrl('/api/hermes/desktop/launch'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+      });
+      const d = await res.json();
+      if (d.success) toast.success(t('inst.hermesDesktopLaunched', { pid: d.pid }));
+      else toast.error(d.message || t('inst.hermesDesktopLaunchFail'));
+      reload();
+    } catch (e: any) {
+      toast.error(`${t('inst.hermesDesktopLaunchFail')}: ${e?.message || String(e)}`);
+    } finally {
+      setLaunching(false);
+    }
+  }, [t, reload]);
+  if (!ds || !ds.supported) return null;
+  return (
+    <div className="mt-2 flex items-center gap-2 flex-wrap border-t border-border/40 pt-2">
+      <span className="text-[11px] font-medium">{t('inst.hermesDesktopTitle')}</span>
+      {ds.running ? (
+        <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+          <CheckCircle2 className="mr-1 h-3 w-3" />{t('inst.hermesDesktopRunning')}
+        </Badge>
+      ) : ds.built ? (
+        <Badge variant="outline">{t('inst.hermesDesktopBuilt')}</Badge>
+      ) : (
+        <Badge variant="outline">{t('inst.hermesDesktopNotBuilt')}</Badge>
+      )}
+      {ds.desktop_entry && <Badge variant="outline">{t('inst.hermesDesktopEntry')}</Badge>}
+      <Button size="sm" variant="outline" className="h-6 gap-1 px-2 text-[11px]"
+              onClick={build} disabled={jobRunning || launching}>
+        <Download className="h-3 w-3" />
+        {jobRunning ? t('inst.hermesDesktopBuilding') : t('inst.hermesDesktopBuild')}
+      </Button>
+      {ds.built && (
+        <Button size="sm" variant="ghost" className="h-6 gap-1 px-2 text-[11px]"
+                onClick={launch} disabled={launching || jobRunning || ds.running}>
+          <Play className="h-3 w-3" />
+          {launching ? t('inst.hermesDesktopLaunching') : t('inst.hermesDesktopLaunch')}
+        </Button>
+      )}
+    </div>
+  );
+}
 
 // The Paiton release models available in the paiton-vllm-plugin repo. The slug
 // is passed to the backend's install_paiton.sh; the name is the dropdown label.
@@ -4414,6 +4492,12 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                 </Button>
               )}
             </div>
+            {hermes?.installed && (
+              <HermesDesktopRow
+                onJob={(job) => { setLogJobType('install'); setLogJob(job); setLogText(''); setLogStatus('running'); }}
+                jobRunning={!!status?.jobs?.some(j => j.kind === 'hermes-desktop' && j.status === 'running')}
+              />
+            )}
                       <CompactionControls compact defaultTargets={['hermes']} />
           </CollapsibleCard>
         )}

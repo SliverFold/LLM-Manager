@@ -13876,6 +13876,32 @@ def install_hermes():
         return jsonify({'success': False, 'message': err}), 400
     return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
 
+# Hermes Desktop (0.5.532): the desktop half of Hermes is per-user — no root
+# anywhere — so unlike Tailscale the Manager drives it end to end: detect ->
+# build job (`hermes desktop --build-only`) -> launch (detached; the backend
+# user unit carries the session env so the window appears on the desktop).
+@app.route('/api/hermes/desktop', methods=['GET'])
+def hermes_desktop_get():
+    return jsonify(dict({'success': True}, **installer.detect_hermes_desktop()))
+
+
+@app.route('/api/installer/hermes-desktop', methods=['POST'])
+def install_hermes_desktop():
+    """Start a Hermes Desktop (Electron) build job from the Hermes tree."""
+    job_id, err = installer.start_job('hermes-desktop', {})
+    if err:
+        return jsonify({'success': False, 'message': err}), 400
+    return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
+
+
+@app.route('/api/hermes/desktop/launch', methods=['POST'])
+def hermes_desktop_launch():
+    """Launch the built Hermes Desktop (prefers the desktop-entry command)."""
+    pid, err = installer.launch_hermes_desktop()
+    if pid is None:
+        return jsonify({'success': False, 'message': err}), 409
+    return jsonify({'success': True, 'pid': pid})
+
 @app.route('/api/installer/comfyui', methods=['POST'])
 def install_comfyui():
     """Start a ComfyUI install job. Body: {dir?}."""

@@ -1428,6 +1428,121 @@ def detect_intel_venv(venv='~/.eval-venv'):
     return out
 
 
+# ---------------------------------------------------------------------------
+# Hermes Desktop (the Electron app) — detect / build job / launch (0.5.532).
+# Unlike system daemons (Tailscale), everything desktop-related is per-user:
+# `hermes desktop` builds and runs it with no root, so the Manager drives it
+# fully. Detection is filesystem-only; the running probe is best-effort info.
+# ---------------------------------------------------------------------------
+
+_DESKTOP_ENTRY_NAME = 'com.nousresearch.hermes.desktop'
+# Cmdline shapes of a running desktop: the packaged binary (renamed Electron),
+# the `hermes desktop` wrapper, the --source Electron form, and the bundle
+# launcher. A bare 'Hermes' is too broad, so the binary is path-anchored.
+_DESKTOP_RUN_RE = re.compile(
+    r'linux-unpacked/Hermes|hermes\s+desktop|hermes-desktop|Hermes Agent'
+    r'|electron-main\.mjs', re.I)
+
+
+def _parse_entry_exec(text):
+    """Pure: first Exec= line of a .desktop file ('' when absent)."""
+    for line in (text or '').splitlines():
+        if line.startswith('Exec='):
+            return line[5:].strip()
+    return ''
+
+
+def _match_running(cmdlines):
+    """Pure: does any process cmdline look like a running Hermes Desktop?"""
+    for line in cmdlines or []:
+        if not line.strip() or 'ps -eo' in line:
+            continue
+        if _DESKTOP_RUN_RE.search(line):
+            return True
+    return False
+
+
+def _desktop_entry_exec():
+    """The installed launcher's command line (user dir shadows system dir)."""
+    for d in (Path.home() / '.local' / 'share' / 'applications',
+              Path('/usr/share/applications')):
+        p = d / _DESKTOP_ENTRY_NAME
+        try:
+            if p.is_file():
+                return _parse_entry_exec(p.read_text(errors='replace'))
+        except OSError:
+            continue
+    return ''
+
+
+def detect_hermes_desktop():
+    """Hermes Desktop state on this machine (no CLI spawns)."""
+    out = {'supported': not pc.IS_WINDOWS, 'hermes_bin': None, 'built': False,
+           'bundle_install': False, 'desktop_entry': False, 'entry_exec': '',
+           'running': False}
+    binp = _hermes_bin()
+    if not binp:
+        return out
+    out['hermes_bin'] = binp
+    # Packaged app: `hermes desktop` builds release/linux-unpacked/Hermes in
+    # the install tree (dist/ holds renderer assets, not the runnable app).
+    pkg = (Path.home() / '.hermes' / 'hermes-agent' / 'apps' / 'desktop'
+           / 'release' / 'linux-unpacked' / 'Hermes')
+    out['built'] = pkg.is_file() and os.access(pkg, os.X_OK)
+    data_home = Path(os.environ.get('XDG_DATA_HOME')
+                     or (Path.home() / '.local' / 'share'))
+    bundles = data_home / 'hermes' / 'bundles'
+    try:
+        out['bundle_install'] = bundles.is_dir() and any(bundles.iterdir())
+    except OSError:
+        pass
+    if out['bundle_install']:
+        out['built'] = True
+    entry = _desktop_entry_exec()
+    out['desktop_entry'] = bool(entry)
+    out['entry_exec'] = entry
+    if out['supported']:
+        try:
+            r = subprocess.run(['ps', '-eo', 'args'], capture_output=True,
+                               text=True, timeout=5)
+            out['running'] = _match_running((r.stdout or '').splitlines())
+        except Exception:  # noqa: BLE001 - informational only
+            pass
+    return out
+
+
+def launch_hermes_desktop():
+    """Launch Hermes Desktop detached from the Manager. The backend is a user
+    unit carrying the session env (DBUS/Wayland), so the window lands on the
+    desktop. Prefers the installed desktop entry (the user's own launcher
+    line). Returns (pid, error)."""
+    if pc.IS_WINDOWS:
+        return None, ('launching Desktop from the Manager is POSIX-only — '
+                      'use the Start menu entry')
+    d = detect_hermes_desktop()
+    if not d['hermes_bin']:
+        return None, 'Hermes CLI is not installed'
+    if not d['built']:
+        return None, 'Hermes Desktop is not built yet — use Build first'
+    import shlex
+    if d['entry_exec']:
+        # Drop desktop-entry field codes (%U, %f, ...) — we launch with no URI.
+        cmd = [c for c in shlex.split(d['entry_exec'])
+               if not re.fullmatch(r'%[a-zA-Z@fFuUdDnNickvm]', c)]
+    else:
+        cmd = [d['hermes_bin'], 'desktop', '--skip-build']
+    if not cmd:
+        return None, 'desktop entry Exec is empty'
+    try:
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                                start_new_session=True)
+        return proc.pid, ''
+    except OSError as e:
+        return None, f'launch failed: {e}'
+
+
 def _hermes_memory_provider(profile=''):
     """Value of `memory: provider:` in a profile's config.yaml (line-based, no YAML dep)."""
     home, _ = _hermes_profile_home(profile)
@@ -2223,6 +2338,13 @@ def _build_install_cmd(kind, params):
         return ['bash', str(SCRIPTS_DIR / 'install_vllm.sh'), venv, channel, paiton, qwentools]
     elif kind == 'hermes':
         return ['bash', str(SCRIPTS_DIR / 'install_hermes.sh')]
+    elif kind == 'hermes-desktop':
+        # Electron app from the Hermes install tree; --build-only so the job
+        # ENDS (plain `hermes desktop` stays attached while the app runs).
+        hb = _hermes_bin()
+        if not hb:
+            return None
+        return [hb, 'desktop', '--build-only']
     elif kind == 'comfyui':
         dir = os.path.expanduser(params.get('dir') or '~/ComfyUI-plain')
         return ['bash', str(SCRIPTS_DIR / 'install_comfyui.sh'), dir]
