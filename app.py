@@ -23,7 +23,7 @@ import re
 import urllib.request
 import urllib.error
 import urllib.parse
-from datetime import datetime, date
+from datetime import datetime, date, timezone
 from pathlib import Path
 
 from loaders import all_loaders, get_loader
@@ -5994,6 +5994,39 @@ def _ma_keys_public(raw: list) -> list:
     return out
 
 
+MA_PAIR_FILE = Path(os.path.expanduser('~/.local/share/llm-manager/model-access-pairing.json'))
+
+
+def _ma_pairs_load() -> dict:
+    """Server-side pairing records: token hash -> {key, alias, models, created}.
+    The plaintext key can only be captured at mint (the gateway keeps hashes
+    alone), so it is stored here, mode 0600, and NEVER auto-deleted — the QR
+    outlives restarts, browser changes and even revokes (audit trail)."""
+    try:
+        d = json.loads(MA_PAIR_FILE.read_text())
+        return d if isinstance(d, dict) else {}
+    except Exception:  # noqa: BLE001 - missing/corrupt store means no links yet
+        return {}
+
+
+def _ma_pair_uri(key_plain: str, serve_url: str, models: list) -> str:
+    """Pairing link Hermes mobile clients parse: tailnet URL + key + model."""
+    if not key_plain or not serve_url:
+        return ''
+    from urllib.parse import quote
+    base = serve_url.rstrip('/') + '/v1'
+    m = re.match(r'https?://([^.\/]+)', serve_url)
+    label = m.group(1) if m else 'llm-manager'
+    ms = [str(x) for x in (models or []) if x and x != '*']
+    model = ms[0] if len(ms) == 1 else ''
+    payload = json.dumps({'v': 1, 'kind': 'hermes-model', 'url': base,
+                          'token': key_plain, 'label': label, 'model': model})
+    return ('hermes://connect?url=' + quote(base, safe='') +
+            '&token=' + quote(key_plain, safe='') +
+            '&label=' + quote(label, safe='') +
+            '&json=' + quote(payload, safe=''))
+
+
 @app.route('/api/model-access/status', methods=['GET'])
 def model_access_status():
     port = _ma_port()
@@ -6029,13 +6062,22 @@ def model_access_status():
             raw = full
         if data:
             keys = _ma_keys_public(raw)
+    # attach stored pairing links (server-side records survive everything; a
+    # key minted before this store existed simply has no link to show)
+    serve_url = (serve or {}).get('url', '')
+    pairs = _ma_pairs_load()
+    for row in keys:
+        rec = pairs.get(row.get('token') or '')
+        if isinstance(rec, dict) and rec.get('key'):
+            row['pair_uri'] = _ma_pair_uri(str(rec['key']), serve_url,
+                                           rec.get('models') or row.get('models') or [])
     return jsonify({'success': True, 'port': port, 'gateway_running': running,
                     'keys': keys, 'keys_error': keys_error,
                     'db': {'registered': db_registered, 'running': db_running,
                            'port': MA_DB_PORT},
                     'tailscale_installed': bool(ts.get('installed')),
                     'serve_possible': bool(ts.get('serve_possible')),
-                    'serve_url': (serve or {}).get('url', '')})
+                    'serve_url': serve_url})
 
 
 @app.route('/api/model-access/key', methods=['POST'])
@@ -6064,10 +6106,28 @@ def model_access_key_mint():
     # key afterwards (pairing link storage, revoke)
     hashed = str(info.get('token') or '') or (
         hashlib.sha256(plain.encode()).hexdigest() if plain else '')
+    # keep the pairing record server-side forever (see _ma_pairs_load): this
+    # is what lets the QR be re-shown any time, from any browser
+    models0 = info.get('models') or payload.get('models')
+    models = [str(x) for x in models0] if isinstance(models0, list) and models0 else ['*']
+    if plain and hashed:
+        rec = _ma_pairs_load()
+        rec[hashed] = {'alias': alias, 'key': plain, 'models': models,
+                       'created': datetime.now(timezone.utc).isoformat(timespec='seconds')}
+        try:
+            MA_PAIR_FILE.parent.mkdir(parents=True, exist_ok=True)
+            MA_PAIR_FILE.write_text(json.dumps(rec, indent=1))
+            os.chmod(MA_PAIR_FILE, 0o600)
+        except OSError:  # nonfatal: key itself minted fine
+            pass
+    ts0 = _ts_state()
+    serve0 = next((r for r in ts0.get('serve', []) if f':{_ma_port()}' in (r.get('target') or '')),
+                  None) or next((r for r in ts0.get('serve', []) if r.get('port') == str(_ma_port())), None)
     return jsonify({'success': True, 'key': plain,
                     'token': hashed,
+                    'pair_uri': _ma_pair_uri(plain, (serve0 or {}).get('url', ''), models),
                     'alias': str(info.get('key_alias') or alias),
-                    'models': info.get('models') or payload.get('models') or ['*']})
+                    'models': models})
 
 
 @app.route('/api/model-access/key/delete', methods=['POST'])

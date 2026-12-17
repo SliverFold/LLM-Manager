@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.541] - 2026-12-16
+
+- **Pairing links now live in the Manager, not the browser.** At mint the Manager writes a private pairing record (name, key, models) into its own data dir — mode `0600`, never auto-deleted, even by a revoke. Each key row in the Network card's Model access section grows a small **QR** button: click it and a popup shows the scannable code, the full `hermes://connect` link and a copy button — the card itself stays compact. Clear browser data, switch machines, restart everything: the links are still there, still copy/paste-ready. (The gateway still only stores hashes; this copy is the Manager's own, and it is what makes the QR re-showable forever. A friend's device still has to be on the tailnet — logged into Tailscale and accepted.)
+
 # [0.5.540] - 2026-12-16
 
 - **Freshly minted keys keep their pairing link.** The mint API was returning an empty token hash (this LiteLLM build omits it in the generate response), so the just-minted key couldn't be addressed afterwards and its pairing block read "no link kept". The backend now derives the listed hash — `sha256(plaintext)` — and returns it, so every new key gets its QR + copyable link underneath it immediately. (Verified live: derived hash equals the gateway's listed hash.)

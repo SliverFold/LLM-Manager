@@ -23,7 +23,7 @@ def test_mint_requires_alias(monkeypatch):
     assert r.status_code == 400
 
 
-def test_mint_returns_listed_token_hash(monkeypatch):
+def test_mint_returns_listed_token_hash(monkeypatch, tmp_path):
     # this LiteLLM build omits the hash in /key/generate; the UI addresses the
     # key by the listed hash, which is sha256 of the plaintext key
     import hashlib
@@ -32,13 +32,16 @@ def test_mint_returns_listed_token_hash(monkeypatch):
         assert path == '/key/generate'
         return {'key': 'sk-abc123', 'key_info': {'key_alias': 'pal'}}, ''
     monkeypatch.setattr(appmod, '_litellm_admin_api', fake)
+    monkeypatch.setattr(appmod, 'MA_PAIR_FILE', tmp_path / 'pairing.json')
+    monkeypatch.setattr(appmod, '_ts_state',
+                        lambda force=False: {'installed': False, 'serve_possible': False, 'serve': []})
     j = appmod.app.test_client().post('/api/model-access/key',
                                       json={'alias': 'pal'}).get_json()
     assert j['key'] == 'sk-abc123'
     assert j['token'] == hashlib.sha256(b'sk-abc123').hexdigest()
 
 
-def test_mint_payload_contract(monkeypatch):
+def test_mint_payload_contract(monkeypatch, tmp_path):
     seen = {}
 
     def fake(path, payload):
@@ -46,6 +49,9 @@ def test_mint_payload_contract(monkeypatch):
         return {'key': 'sk-friend', 'key_info': {'token': 'tk9',
                 'key_alias': payload['key_alias'], 'models': ['svc-qwen']}}, ''
     monkeypatch.setattr(appmod, '_litellm_admin_api', fake)
+    monkeypatch.setattr(appmod, 'MA_PAIR_FILE', tmp_path / 'pairing.json')
+    monkeypatch.setattr(appmod, '_ts_state',
+                        lambda force=False: {'installed': False, 'serve_possible': False, 'serve': []})
     r = appmod.app.test_client().post('/api/model-access/key', json={
         'alias': ' ana ', 'models': ['svc-qwen'], 'rpm_limit': 20,
         'tpm_limit': -5, 'bogus': 'x'})
@@ -119,12 +125,57 @@ def test_status_hydrates_string_key_list(monkeypatch):
         return None, 'unexpected ' + path
     monkeypatch.setattr(appmod, '_port_listening', lambda *a, **k: True)
     monkeypatch.setattr(appmod, '_ma_db_state', lambda: (True, True))
+    monkeypatch.setattr(appmod, 'MA_PAIR_FILE',
+                        __import__('pathlib').Path('/nonexistent-pairing.json'))
     monkeypatch.setattr(appmod, '_ts_state',
                         lambda force=False: {'installed': False, 'serve_possible': False, 'serve': []})
     monkeypatch.setattr(appmod, '_litellm_admin_api', fake_api)
     j = appmod.app.test_client().get('/api/model-access/status').get_json()
     assert [(k['alias'], k['token'], k['models']) for k in j['keys']] == [
         ('alias-h1', 'h1', ['svc-m']), ('alias-h2', 'h2', ['svc-m'])]
+
+
+def test_mint_stores_pairing_forever(monkeypatch, tmp_path):
+    # the pairing record is written server-side at mint, survives revoke,
+    # and status re-serves it as a copy/paste link
+    import hashlib
+    import json as _json
+    import pathlib
+    pair = tmp_path / 'pairing.json'
+    monkeypatch.setattr(appmod, 'MA_PAIR_FILE', pair)
+
+    def fake(path, payload, method='POST'):
+        if path == '/key/generate':
+            return {'key': 'sk-keepme',
+                    'key_info': {'key_alias': 'ana', 'models': ['svc-m']}}, ''
+        if path.startswith('/key/list'):
+            return {'keys': [hashlib.sha256(b'sk-keepme').hexdigest()]}, ''
+        if path.startswith('/key/info'):
+            return {'info': {'key_alias': 'ana', 'models': ['svc-m']}}, ''
+        if path.startswith('/key/delete'):
+            return {'success': True}, ''
+        return None, 'unexpected ' + path
+    monkeypatch.setattr(appmod, '_litellm_admin_api', fake)
+    monkeypatch.setattr(appmod, '_port_listening', lambda *a, **k: True)
+    monkeypatch.setattr(appmod, '_ma_db_state', lambda: (True, True))
+    port = appmod._ma_port()
+    monkeypatch.setattr(appmod, '_ts_state', lambda force=False: {
+        'installed': True, 'serve_possible': True,
+        'serve': [{'port': str(port), 'target': f'http://127.0.0.1:{port}',
+                   'url': 'https://box.tailnet.ts.net'}]})
+    c = appmod.app.test_client()
+    j = c.post('/api/model-access/key', json={'alias': 'ana', 'models': ['svc-m']}).get_json()
+    assert j['pair_uri'].startswith('hermes://connect?url=https%3A%2F%2Fbox.tailnet.ts.net%2Fv1')
+    rec = _json.loads(pair.read_text())
+    assert rec[j['token']]['key'] == 'sk-keepme'
+    st = c.get('/api/model-access/status').get_json()
+    assert st['keys'][0]['pair_uri'] == j['pair_uri']
+    # revoking the key never deletes the stored record
+    d = c.post('/api/model-access/key/delete', json={'token': j['token']}).get_json()
+    assert d['success']
+    assert _json.loads(pair.read_text())[j['token']]['key'] == 'sk-keepme'
+    assert pair.stat().st_mode & 0o777 == 0o600
+    assert pathlib.Path(pair).exists()
 
 
 # --- key store container (LiteLLM >=1.80 needs Postgres for virtual keys) ---

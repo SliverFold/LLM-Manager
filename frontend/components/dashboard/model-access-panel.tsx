@@ -9,7 +9,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { Check, Copy, KeyRound, Trash2 } from 'lucide-react';
+import { Check, Copy, KeyRound, QrCode, Trash2, X } from 'lucide-react';
 import { useLang } from '@/lib/i18n';
 import { getApiUrl, readJson } from '@/lib/api-config';
 import { copyText } from '@/lib/clipboard';
@@ -21,6 +21,7 @@ import { toast } from 'sonner';
 interface MaKey {
   token: string; alias: string; models: string[];
   rpm_limit?: number | null; tpm_limit?: number | null; created_at: string;
+  pair_uri?: string;  // built server-side from the stored mint record
 }
 interface MaStatus {
   success: boolean; port: number; gateway_running: boolean;
@@ -37,39 +38,18 @@ export function ModelAccessPanel() {
   const [modelOptions, setModelOptions] = useState<ModelOption[]>([]);
   const [selModel, setSelModel] = useState('');  // '' = all models allowed
   const [showKey, setShowKey] = useState('');
+  const [revealPair, setRevealPair] = useState('');
   const [qr, setQr] = useState('');
-  // Pairing links survive the one-time reveal by living in this browser's
-  // localStorage (plaintext, on purpose — it is your own dashboard box, and
-  // the link is exactly what you'd hand a friend). Keyed by the hashed token
-  // the gateway lists; deleted the moment the key is revoked.
-  const [pairs, setPairs] = useState<Record<string, string>>({});
-  const [qrMap, setQrMap] = useState<Record<string, string>>({});
+  // Which key's pairing popup is open ('' = none, 'mint' = just-minted reveal).
+  // Pairing records live in the Manager itself (data dir, 0600, never
+  // auto-deleted), so every listed key carries its pair_uri — the popup is
+  // re-openable forever, from any browser, after any restart.
+  const [pairOpen, setPairOpen] = useState('');
   const [copied, setCopied] = useState('');
   const [busy, setBusy] = useState(false);
   const [armed, setArmed] = useState('');  // two-click revoke confirm (by token)
   const labelCls = 'text-[11px] font-medium';
   const hintCls = 'text-[11px] text-muted-foreground';
-  // QR + copyable pairing link, rendered under a key row or the mint reveal
-  const pairBlock = (dataUrl: string, uri: string, copyId: string) => (
-    <div className="flex items-center gap-2 pt-1.5">
-      {dataUrl ? (
-        <img src={dataUrl} alt={t('ma.pairUri')} className="h-[116px] w-[116px] shrink-0 rounded bg-white p-1" />
-      ) : (
-        <div className="h-[116px] w-[116px] shrink-0 animate-pulse rounded bg-muted/40" />
-      )}
-      <div className="min-w-0 flex-1 space-y-1">
-        <div className="text-[10px] text-muted-foreground">{t('ma.pairHint')}</div>
-        <div className="flex items-start gap-1">
-          <code className="max-h-20 min-w-0 overflow-y-auto break-all font-mono text-[9px] text-muted-foreground select-all">{uri}</code>
-          <button type="button" title={t('page.setNetCopy')}
-                  className="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground"
-                  onClick={() => copy(copyId, uri)}>
-            {copied === copyId ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
   const copy = async (id: string, text: string) => {
     if (await copyText(text)) {
       setCopied(id);
@@ -94,52 +74,18 @@ export function ModelAccessPanel() {
     const iv = setInterval(reload, 20000);
     return () => clearInterval(iv);
   }, [reload]);
-  // Pairing link for a fresh key: the standard hermes://connect query fields
-  // (url/token/label) that Hermes mobile clients already parse, plus a json=
-  // payload carrying our extra fields (model default) for clients that grow
-  // to read them.
-  const PAIR_PREFIX = 'lm.ma.pair.';
-  const buildPair = (key: string) => {
-    if (!key || !st?.serve_url) return '';
-    const base = st.serve_url.replace(/\/+$/, '') + '/v1';
-    const label = (st.serve_url.match(/https?:\/\/([^.\/]+)/) || [])[1] || 'llm-manager';
-    const payload = JSON.stringify({ v: 1, kind: 'hermes-model', url: base, token: key, label,
-                                     model: selModel });
-    return `hermes://connect?url=${encodeURIComponent(base)}` +
-           `&token=${encodeURIComponent(key)}&label=${encodeURIComponent(label)}` +
-           `&json=${encodeURIComponent(payload)}`;
-  };
+  // QR for the open popup only — nothing renders until a QR button is clicked
+  const pairUri = pairOpen === 'mint'
+    ? revealPair
+    : ((st?.keys.find(k => k.token === pairOpen) || {}).pair_uri || '');
   useEffect(() => {
-    const o: Record<string, string> = {};
-    try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k?.startsWith(PAIR_PREFIX)) o[k.slice(PAIR_PREFIX.length)] = localStorage.getItem(k) || '';
-      }
-    } catch { /* private mode: pairing just won't persist */ }
-    setPairs(o);
-  }, []);
-  // QR for the fresh reveal (pairing links under listed keys get their own
-  // in qrMap, generated once and cached while the key lives)
-  const shownPair = showKey ? buildPair(showKey) : '';
-  useEffect(() => {
-    if (!shownPair) { setQr(''); return; }
+    if (!pairUri) { setQr(''); return; }
     let live = true;
-    QRCode.toDataURL(shownPair, { margin: 1, width: 264 })
+    QRCode.toDataURL(pairUri, { margin: 1, width: 264 })
       .then(u => { if (live) setQr(u); })
       .catch(() => setQr(''));
     return () => { live = false; };
-  }, [shownPair]);
-  useEffect(() => {
-    let live = true;
-    for (const [h, uri] of Object.entries(pairs)) {
-      if (qrMap[h]) continue;
-      QRCode.toDataURL(uri, { margin: 1, width: 264 })
-        .then(u => { if (live) setQrMap(m => ({ ...m, [h]: u })); })
-        .catch(() => { /* row shows without its QR */ });
-    }
-    return () => { live = false; };
-  }, [pairs, qrMap]);
+  }, [pairUri]);
   const mint = async () => {
     if (!alias.trim()) return;
     setBusy(true);
@@ -154,15 +100,11 @@ export function ModelAccessPanel() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
-      const d = await readJson<{ success: boolean; message?: string; key?: string; token?: string }>(res);
+      const d = await readJson<{ success: boolean; message?: string; key?: string; token?: string;
+                                 pair_uri?: string }>(res);
       if (d.success && d.key) {
         setShowKey(d.key);
-        // keep the pairing link addressable after the one-time reveal
-        const uri = buildPair(d.key);
-        if (uri && d.token) {
-          try { localStorage.setItem(PAIR_PREFIX + d.token, uri); } catch { /* nonfatal */ }
-          setPairs(p => ({ ...p, [d.token as string]: uri }));
-        }
+        setRevealPair(d.pair_uri || '');
         setAlias(''); setRpm('');
         toast.success(t('ma.minted'));
         reload();
@@ -185,12 +127,7 @@ export function ModelAccessPanel() {
       });
       const d = await readJson<{ success: boolean; message?: string }>(res);
       if (d.success) {
-        toast.success(t('ma.revoked'));
-        // dead key, dead pairing link
-        if (pairs[k.token]) {
-          try { localStorage.removeItem(PAIR_PREFIX + k.token); } catch { /* nonfatal */ }
-          setPairs(p => { const n = { ...p }; delete n[k.token]; return n; });
-        }
+        toast.success(t('ma.revoked'));  // the stored pairing record stays — kept forever
         reload();
       }
       else toast.error(`${t('ma.revokeFail')}: ${(d.message || '').slice(0, 160)}`);
@@ -310,23 +247,25 @@ export function ModelAccessPanel() {
                           }}>{armed === 'rm-db' ? t('ma.dbConfirmRemove') : t('ma.dbRemove')}</Button>
                 )}
               </div>
-              <div className="max-h-[22rem] space-y-2 overflow-y-auto pr-1">
+              <div className="max-h-[22rem] space-y-1.5 overflow-y-auto pr-1">
               {st.keys.length === 0 && <div className={hintCls}>{t('ma.noKeys')}</div>}
               {st.keys.map(k => (
-                <div key={k.token || k.alias} className="rounded-md border border-border bg-muted/20 px-2 py-1.5">
-                  <div className="flex items-center gap-2 text-[11px]">
-                    <span className="min-w-0 flex-1 truncate font-medium">{k.alias || '—'}</span>
-                    <code className="font-mono text-[10px] text-muted-foreground">{(k.token || '').slice(0, 8)}…</code>
-                    {typeof k.rpm_limit === 'number' && <span className="text-[10px] text-muted-foreground">{k.rpm_limit}/min</span>}
-                    <Button size="sm" variant="ghost"
-                            className={`h-6 gap-1 px-2 text-[11px] ${armed === k.token ? 'text-rose-500' : 'text-muted-foreground'}`}
-                            onClick={() => revoke(k)}>
-                      <Trash2 className="h-3 w-3" />{armed === k.token ? t('ma.confirmRevoke') : t('ma.revoke')}
+                <div key={k.token || k.alias} className="flex items-center gap-2 rounded-md border border-border bg-muted/20 px-2 py-1 text-[11px]">
+                  <span className="min-w-0 flex-1 truncate font-medium">{k.alias || '—'}</span>
+                  <code className="font-mono text-[10px] text-muted-foreground">{(k.token || '').slice(0, 8)}…</code>
+                  {typeof k.rpm_limit === 'number' && <span className="text-[10px] text-muted-foreground">{k.rpm_limit}/min</span>}
+                  {!!k.pair_uri && (
+                    <Button size="sm" variant="ghost" title={t('ma.pairUri')}
+                            className="h-6 gap-1 px-2 text-[11px] text-muted-foreground"
+                            onClick={() => setPairOpen(k.token)}>
+                      <QrCode className="h-3 w-3" />{t('ma.qrBtn')}
                     </Button>
-                  </div>
-                  {pairs[k.token]
-                    ? pairBlock(qrMap[k.token] || '', pairs[k.token], 'mapair-' + k.token)
-                    : <div className="pt-1 text-[10px] text-muted-foreground">{t('ma.pairGone')}</div>}
+                  )}
+                  <Button size="sm" variant="ghost"
+                          className={`h-6 gap-1 px-2 text-[11px] ${armed === k.token ? 'text-rose-500' : 'text-muted-foreground'}`}
+                          onClick={() => revoke(k)}>
+                    <Trash2 className="h-3 w-3" />{armed === k.token ? t('ma.confirmRevoke') : t('ma.revoke')}
+                  </Button>
                 </div>
               ))}
               </div>
@@ -356,13 +295,55 @@ export function ModelAccessPanel() {
                     </button>
                   </div>
                   <div className="text-[10px] text-amber-600 dark:text-amber-400">{t('ma.keyOnce')}</div>
-                  {!!shownPair && pairBlock(qr, shownPair, 'makey-pair')}
+                  {!!revealPair && (
+                    <Button size="sm" variant="outline" className="h-6 gap-1 px-2 text-[11px]"
+                            onClick={() => setPairOpen('mint')}>
+                      <QrCode className="h-3 w-3" />{t('ma.qrBtn')}
+                    </Button>
+                  )}
                 </div>
               )}
                 </>
               )}
             </>
           )}
+        </div>
+      )}
+      {pairOpen && pairUri && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+             onClick={() => setPairOpen('')}>
+          <div className="w-[340px] space-y-2 rounded-lg border border-border bg-card p-3 shadow-xl"
+               onClick={e => e.stopPropagation()}>
+            <div className="flex items-center gap-2">
+              <QrCode className="h-4 w-4 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate text-[12px] font-medium">
+                {pairOpen === 'mint'
+                  ? t('ma.pairUri')
+                  : ((st?.keys.find(k => k.token === pairOpen) || {}).alias || t('ma.pairUri'))}
+              </span>
+              <button type="button" title={t('ma.pairClose')}
+                      className="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground"
+                      onClick={() => setPairOpen('')}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex justify-center">
+              {qr ? (
+                <img src={qr} alt={t('ma.pairUri')} className="h-[240px] w-[240px] rounded bg-white p-1.5" />
+              ) : (
+                <div className="h-[240px] w-[240px] animate-pulse rounded bg-muted/40" />
+              )}
+            </div>
+            <div className="text-[10px] text-muted-foreground">{t('ma.pairHint')}</div>
+            <div className="flex items-start gap-1">
+              <code className="max-h-20 min-w-0 flex-1 overflow-y-auto break-all font-mono text-[9px] text-muted-foreground select-all">{pairUri}</code>
+              <button type="button" title={t('page.setNetCopy')}
+                      className="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground"
+                      onClick={() => copy('pairmodal', pairUri)}>
+                {copied === 'pairmodal' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
