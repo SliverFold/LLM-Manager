@@ -15,6 +15,7 @@ import { copyText } from '@/lib/clipboard';
 import { openWebUI } from '@/lib/open-webui';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { CardSection, useSectionOpen } from './card-section';
 import { toast } from 'sonner';
 
 export interface TsRoute { url: string; port: string; target: string }
@@ -27,7 +28,9 @@ export interface TsStatus {
 export function TailscalePanel() {
   const { t } = useLang();
   const [ts, setTs] = useState<TsStatus | null>(null);
-  const [open, setOpen] = useState(false);
+  // 0.5.556: the Serve rail is one named section of the Network card and its
+  // open/closed choice is remembered (was a throwaway useState + outline Button).
+  const [open, setOpen] = useSectionOpen('netServe', false);
   const [port, setPort] = useState('9120');
   const [busy, setBusy] = useState(false);
   const [approval, setApproval] = useState('');
@@ -129,18 +132,18 @@ export function TailscalePanel() {
     }
   };
   return (
-    <div className="py-1.5 border-b border-border">
-      <Button size="sm" variant="outline" onClick={() => setOpen(o => !o)}
-              className="h-7 gap-1 px-2 text-[11px]">
-        <Globe className="h-3 w-3" />
-        {t('page.setNetTs')}
-        {ts && (
-          <Badge variant={ts.logged_in ? 'secondary' : 'outline'} className="ml-1 px-1.5 py-0 text-[10px]">
-            {ts.logged_in ? (ts.tailnet_host || t('page.setNetTsOn')) : t('page.setNetTsOff')}
-          </Badge>
-        )}
-      </Button>
-      {open && (ts ? (
+    <CardSection
+      icon={<Globe className="h-3.5 w-3.5" />}
+      title={t('page.setNetTs')}
+      badges={ts ? (
+        <Badge variant={ts.logged_in ? 'secondary' : 'outline'} className="px-1.5 py-0 text-[10px]">
+          {ts.logged_in ? (ts.tailnet_host || t('page.setNetTsOn')) : t('page.setNetTsOff')}
+        </Badge>
+      ) : null}
+      open={open}
+      onToggle={() => setOpen(v => !v)}
+    >
+      {ts ? (
         <div className="mt-2 space-y-2.5 rounded-lg border border-border/60 bg-muted/30 p-3">
           {!ts.installed ? (
             <>
@@ -341,7 +344,7 @@ export function TailscalePanel() {
         </div>
       ) : (
         <div className="mt-2 h-24 animate-pulse rounded-lg bg-muted/40" />
-      ))}
-    </div>
+      )}
+    </CardSection>
   );
 }

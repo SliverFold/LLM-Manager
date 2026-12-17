@@ -7,14 +7,24 @@
 // READ-ONLY by design (control is a later release) and come from the peer's
 // allow-listed /api/peer/services — no scripts, commands or keys can arrive.
 // Tokens live backend-side (config/peers.json); this card never sees one.
+//
+// 0.5.556 — the card is now SECTIONED. Between 0.5.533 and 0.5.546 it absorbed
+// the LiteLLM gateway installer, Tailscale Serve, Model access keys and the
+// network password, and the peer block that this card was originally built for
+// ended up as unlabelled rows at the very bottom, after ~150 lines of serve and
+// key rows. Each part now has a named, individually collapsible header
+// (CardSection), persisted per section, and the peer block moved to the TOP of
+// the body: the card header's badge reports the peer count, so the section that
+// owns that count belongs next to the header, not at the end.
 
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Network, RefreshCw, RotateCw, Trash2, Unlink } from 'lucide-react';
+import { Network, Radar, RefreshCw, RotateCw, Trash2, Unlink } from 'lucide-react';
 import { useLang } from '@/lib/i18n';
 import { getApiUrl } from '@/lib/api-config';
 import { Button } from '@/components/ui/button';
 import { CollapsibleCard } from './collapsible-card';
+import { CardSection, useSectionOpen } from './card-section';
 import { HoverNote } from './hover-note';
 import { TailscalePanel } from './tailscale-panel';
 import { ModelAccessPanel } from './model-access-panel';
@@ -67,6 +77,7 @@ export function NetworkCard({
   const [data, setData] = useState<PeersResp | null>(null);
   const [pairUrl, setPairUrl] = useState('');
   const [busy, setBusy] = useState(false);
+  const [peersOpen, setPeersOpen] = useSectionOpen('netPeers', true);
 
   useEffect(() => {
     let cancel: AbortController | null = null;
@@ -126,35 +137,78 @@ export function NetworkCard({
       onToggle={() => setExpanded(v => !v)}
     >
       {gateway}
-      {/* Remote-access hub (0.5.533): tailscale Serve rail + model access keys
-          moved here — this is the one card that answers 'how does someone
-          else reach this rig'. Peers stay below. */}
-      <TailscalePanel />
-      <ModelAccessPanel />
 
-      {!data?.lan_enabled && (
-        <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-600 dark:text-amber-400">
-          {t('network.needsLan')}
-        </div>
-      )}
+      {/* Peer discovery (0.5.556): first section of the body, under its own
+          name. The amber 'needs LAN' note stays inside it — it is this
+          section's blocker, not the card's — but a section that has peers
+          refuses to collapse into silence: the count is on the card header,
+          the rows are one tap away. */}
+      <CardSection
+        icon={<Radar className="h-3.5 w-3.5" />}
+        title={t('network.secPeers')}
+        open={peersOpen}
+        onToggle={() => setPeersOpen(v => !v)}
+      >
+        {!data?.lan_enabled && (
+          <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-600 dark:text-amber-400">
+            {t('network.needsLan')}
+          </div>
+        )}
 
-      {peers.length === 0 && data?.lan_enabled && (
-        <div className="text-[11px] text-muted-foreground">{t('network.searching')}</div>
-      )}
+        {peers.length === 0 && data?.lan_enabled && (
+          <div className="text-[11px] text-muted-foreground">{t('network.searching')}</div>
+        )}
 
-      {paired.map(p => (
-        <div key={p.id} className="rounded-md border border-border/60 bg-muted/20">
-          <div className="flex flex-wrap items-center gap-2 px-2 py-1.5">
-            <span className={`h-2 w-2 rounded-full ${fmtAge(p.last_seen) === 'ok' ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-            <span className="text-xs font-medium">{p.name || p.api_base}</span>
-            <span className="rounded border border-border/60 bg-muted/40 px-1 text-[9px] text-muted-foreground">
-              {t('network.remote')}
-            </span>
-            {p.hello?.ver && <span className="text-[10px] text-muted-foreground">v{p.hello.ver}</span>}
-            {(p.hello?.gpus || []).map((g, i) => (
-              <span key={i} className="text-[10px] text-muted-foreground">{g.name}</span>
+        {paired.map(p => (
+          <div key={p.id} className="rounded-md border border-border/60 bg-muted/20">
+            <div className="flex flex-wrap items-center gap-2 px-2 py-1.5">
+              <span className={`h-2 w-2 rounded-full ${fmtAge(p.last_seen) === 'ok' ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+              <span className="text-xs font-medium">{p.name || p.api_base}</span>
+              <span className="rounded border border-border/60 bg-muted/40 px-1 text-[9px] text-muted-foreground">
+                {t('network.remote')}
+              </span>
+              {p.hello?.ver && <span className="text-[10px] text-muted-foreground">v{p.hello.ver}</span>}
+              {(p.hello?.gpus || []).map((g, i) => (
+                <span key={i} className="text-[10px] text-muted-foreground">{g.name}</span>
+              ))}
+              <span className="text-[10px] text-muted-foreground">{fmtAge(p.last_seen)}</span>
+              <span className="ml-auto flex items-center gap-1">
+                <Button size="sm" variant="ghost" className="h-6 w-6 p-0" title={t('network.retry')}
+                  disabled={busy} onClick={() => post(`/api/peers/${p.id}/retry`)}>
+                  <RotateCw className="h-3.5 w-3.5" />
+                </Button>
+                <Button size="sm" variant="ghost" className="h-6 w-6 p-0 text-muted-foreground"
+                  title={t('network.forget')} disabled={busy}
+                  onClick={() => post(`/api/peers/${p.id}/forget`)}>
+                  <Unlink className="h-3.5 w-3.5" />
+                </Button>
+              </span>
+            </div>
+            {(p.services || []).map(s => (
+              <div key={s.key}
+                className="flex w-full items-center gap-2 border-t border-border/40 px-2 py-1 text-[11px]"
+                title={s.full_name || s.model || s.name || s.key}>
+                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${s.status === 'running' ? 'bg-emerald-500' : 'bg-muted-foreground/40'}`} />
+                <span className="truncate font-medium">{s.name || s.key}</span>
+                {s.loader && <span className="shrink-0 text-[9px] text-muted-foreground">{s.loader}</span>}
+                <span className="truncate text-muted-foreground">{s.model || ''}</span>
+                <button type="button" onClick={() => copy(`${p.api_base.split('//')[0]}//${p.api_base.split('//')[1].split(':')[0]}:${s.port}`)}
+                  className="ml-auto shrink-0 font-mono text-[10px] text-muted-foreground hover:text-foreground"
+                  title={t('network.copyUrl')}>
+                  {`${(p.api_base.split('//')[1] || '').split(':')[0]}:${s.port}`}
+                </button>
+              </div>
             ))}
-            <span className="text-[10px] text-muted-foreground">{fmtAge(p.last_seen)}</span>
+          </div>
+        ))}
+
+        {pending.map(p => (
+          <div key={p.id} className="flex flex-wrap items-center gap-2 rounded-md border border-dashed border-border/60 px-2 py-1.5 text-[11px]">
+            <span className="h-2 w-2 rounded-full bg-amber-500" />
+            <span className="font-medium">{p.name || p.api_base}</span>
+            <span className="text-[10px] text-muted-foreground">
+              {p.state === 'needs_pairing' ? t('network.needsPair') : t('network.found')}
+            </span>
             <span className="ml-auto flex items-center gap-1">
               <Button size="sm" variant="ghost" className="h-6 w-6 p-0" title={t('network.retry')}
                 disabled={busy} onClick={() => post(`/api/peers/${p.id}/retry`)}>
@@ -163,72 +217,43 @@ export function NetworkCard({
               <Button size="sm" variant="ghost" className="h-6 w-6 p-0 text-muted-foreground"
                 title={t('network.forget')} disabled={busy}
                 onClick={() => post(`/api/peers/${p.id}/forget`)}>
-                <Unlink className="h-3.5 w-3.5" />
+                <Trash2 className="h-3.5 w-3.5" />
               </Button>
             </span>
           </div>
-          {(p.services || []).map(s => (
-            <div key={s.key}
-              className="flex w-full items-center gap-2 border-t border-border/40 px-2 py-1 text-[11px]"
-              title={s.full_name || s.model || s.name || s.key}>
-              <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${s.status === 'running' ? 'bg-emerald-500' : 'bg-muted-foreground/40'}`} />
-              <span className="truncate font-medium">{s.name || s.key}</span>
-              {s.loader && <span className="shrink-0 text-[9px] text-muted-foreground">{s.loader}</span>}
-              <span className="truncate text-muted-foreground">{s.model || ''}</span>
-              <button type="button" onClick={() => copy(`${p.api_base.split('//')[0]}//${p.api_base.split('//')[1].split(':')[0]}:${s.port}`)}
-                className="ml-auto shrink-0 font-mono text-[10px] text-muted-foreground hover:text-foreground"
-                title={t('network.copyUrl')}>
-                {`${(p.api_base.split('//')[1] || '').split(':')[0]}:${s.port}`}
-              </button>
-            </div>
-          ))}
-        </div>
-      ))}
+        ))}
 
-      {pending.map(p => (
-        <div key={p.id} className="flex flex-wrap items-center gap-2 rounded-md border border-dashed border-border/60 px-2 py-1.5 text-[11px]">
-          <span className="h-2 w-2 rounded-full bg-amber-500" />
-          <span className="font-medium">{p.name || p.api_base}</span>
-          <span className="text-[10px] text-muted-foreground">
-            {p.state === 'needs_pairing' ? t('network.needsPair') : t('network.found')}
-          </span>
-          <span className="ml-auto flex items-center gap-1">
-            <Button size="sm" variant="ghost" className="h-6 w-6 p-0" title={t('network.retry')}
-              disabled={busy} onClick={() => post(`/api/peers/${p.id}/retry`)}>
-              <RotateCw className="h-3.5 w-3.5" />
+        {data?.lan_enabled && (
+          <div className="flex items-center gap-1.5">
+            <input value={pairUrl} onChange={e => setPairUrl(e.target.value)}
+              placeholder={t('network.pairPlaceholder')}
+              className="h-8 min-w-0 flex-1 rounded-md border border-border/60 bg-muted/40 px-2 text-xs outline-none focus:border-primary/50" />
+            <Button size="sm" variant="outline" className="h-8 shrink-0 text-xs" disabled={busy || !pairUrl.trim()}
+              onClick={async () => { if (await post('/api/peers/pair', { url: pairUrl.trim() })) setPairUrl(''); }}>
+              {t('network.pair')}
             </Button>
-            <Button size="sm" variant="ghost" className="h-6 w-6 p-0 text-muted-foreground"
-              title={t('network.forget')} disabled={busy}
-              onClick={() => post(`/api/peers/${p.id}/forget`)}>
-              <Trash2 className="h-3.5 w-3.5" />
+            <Button size="sm" variant="ghost" className="h-8 shrink-0 text-xs text-muted-foreground"
+              disabled={busy || !pairUrl.trim()}
+              title={t('network.addHint')}
+              onClick={async () => { if (await post('/api/peers/add', { url: pairUrl.trim() })) setPairUrl(''); }}>
+              {t('network.add')}
             </Button>
-          </span>
-        </div>
-      ))}
+            <HoverNote label={<RefreshCw className="h-3.5 w-3.5" />} className="text-muted-foreground"
+              text={t('network.pairNote')} />
+          </div>
+        )}
 
-      {data?.lan_enabled && (
-        <div className="flex items-center gap-1.5">
-          <input value={pairUrl} onChange={e => setPairUrl(e.target.value)}
-            placeholder={t('network.pairPlaceholder')}
-            className="h-8 min-w-0 flex-1 rounded-md border border-border/60 bg-muted/40 px-2 text-xs outline-none focus:border-primary/50" />
-          <Button size="sm" variant="outline" className="h-8 shrink-0 text-xs" disabled={busy || !pairUrl.trim()}
-            onClick={async () => { if (await post('/api/peers/pair', { url: pairUrl.trim() })) setPairUrl(''); }}>
-            {t('network.pair')}
-          </Button>
-          <Button size="sm" variant="ghost" className="h-8 shrink-0 text-xs text-muted-foreground"
-            disabled={busy || !pairUrl.trim()}
-            title={t('network.addHint')}
-            onClick={async () => { if (await post('/api/peers/add', { url: pairUrl.trim() })) setPairUrl(''); }}>
-            {t('network.add')}
-          </Button>
-          <HoverNote label={<RefreshCw className="h-3.5 w-3.5" />} className="text-muted-foreground"
-            text={t('network.pairNote')} />
-        </div>
-      )}
+        {nSvc > 0 && (
+          <div className="text-[10px] text-muted-foreground">{t('network.readonlyNote', { n: nSvc })}</div>
+        )}
+      </CardSection>
 
-      {nSvc > 0 && (
-        <div className="text-[10px] text-muted-foreground">{t('network.readonlyNote', { n: nSvc })}</div>
-      )}
+      {/* Remote-access hub (0.5.533): tailscale Serve rail + model access keys
+          live here — this is the one card that answers 'how does someone else
+          reach this rig'. Both are named sections (0.5.556): the Serve rail and
+          the key panel each carry their own header and collapse on their own. */}
+      <TailscalePanel />
+      <ModelAccessPanel />
     </CollapsibleCard>
   );
 }

@@ -16,6 +16,7 @@ import { copyText } from '@/lib/clipboard';
 import { ServedModelSelect, type ModelOption } from '@/components/dashboard/served-model-select';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { CardSection, useSectionOpen } from './card-section';
 import { toast } from 'sonner';
 
 interface MaKey {
@@ -41,6 +42,9 @@ interface FriendRow {
 export function ModelAccessPanel() {
   const { t } = useLang();
   const [st, setSt] = useState<MaStatus | null>(null);
+  // 0.5.556: named, collapsible section of the Network card (was always open
+  // with no header affordance); default open because keys are this card's work.
+  const [open, setOpen] = useSectionOpen('netKeys', true);
   const [alias, setAlias] = useState('');
   const [rpm, setRpm] = useState('');
   const [modelOptions, setModelOptions] = useState<ModelOption[]>([]);
@@ -273,18 +277,18 @@ export function ModelAccessPanel() {
     }
   };
   return (
-    <div className="py-1.5 border-b border-border">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="inline-flex items-center gap-1 text-[11px] font-medium">
-          <KeyRound className="h-3.5 w-3.5" />{t('ma.title')}
-        </span>
-        {st && (
-          <Badge variant={st.gateway_running ? 'secondary' : 'outline'}
-                 className={`px-1.5 py-0 text-[10px] ${st.gateway_running ? 'text-emerald-600 dark:text-emerald-400' : ''}`}>
-            {st.gateway_running ? t('ma.gwRunning') : t('ma.gwStopped')}
-          </Badge>
-        )}
-      </div>
+    <CardSection
+      icon={<KeyRound className="h-3.5 w-3.5" />}
+      title={t('ma.title')}
+      badges={st ? (
+        <Badge variant={st.gateway_running ? 'secondary' : 'outline'}
+               className={`px-1.5 py-0 text-[10px] ${st.gateway_running ? 'text-emerald-600 dark:text-emerald-400' : ''}`}>
+          {st.gateway_running ? t('ma.gwRunning') : t('ma.gwStopped')}
+        </Badge>
+      ) : null}
+      open={open}
+      onToggle={() => setOpen(v => !v)}
+    >
       {!st ? (
         <div className="mt-2 h-16 animate-pulse rounded-lg bg-muted/40" />
       ) : (
@@ -535,6 +539,6 @@ export function ModelAccessPanel() {
           </div>
         </div>
       )}
-    </div>
+    </CardSection>
   );
 }
