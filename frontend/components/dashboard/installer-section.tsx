@@ -23,7 +23,7 @@ import { openWebUI, isInApp } from '@/lib/open-webui';
 import { pollMs } from '@/hooks/use-dashboard-data';
 import { useLang } from '@/lib/i18n';
 import { copyText } from '@/lib/clipboard';
-import { Cpu, Bot, Download, ExternalLink, Play, RefreshCw, CheckCircle2, AlertCircle, Trash2, XCircle, Image as ImageIcon, Sparkles, Brain, ChevronDown, Search, Zap, Gauge, Terminal, Boxes, FileText, Copy, Palette, Link2, SlidersHorizontal } from 'lucide-react';
+import { Cpu, Bot, Download, ExternalLink, Play, PowerOff, RefreshCw, CheckCircle2, AlertCircle, Trash2, XCircle, Image as ImageIcon, Sparkles, Brain, ChevronDown, Search, Zap, Gauge, Terminal, Boxes, FileText, Copy, Palette, Link2, SlidersHorizontal } from 'lucide-react';
 
 export type VendorState = {
   gpus?: Record<string, string> | null;
@@ -941,6 +941,9 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   const [mediaDownloading, setMediaDownloading] = useState<string | null>(null);
   const [mediaAdopting, setMediaAdopting] = useState<string | null>(null);
   const [mediaDeleting, setMediaDeleting] = useState<string | null>(null);
+  // LiteLLM gateway runtime (0.5.553): Start/Stop moved off the Media
+  // Generation card onto the gateway's installer card on the Network card.
+  const [gwToggling, setGwToggling] = useState<null | 'start' | 'stop'>(null);
 
   const [removeVenv, setRemoveVenv] = useState(false);
   const [removeCheckout, setRemoveCheckout] = useState(false);
@@ -1909,6 +1912,28 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
       .then((d) => { if (d?.success && Array.isArray(d.backends)) setMediaBackends(d.backends); })
       .catch(() => {});
   }, []);
+  // Gateway Start/Stop (0.5.553) — the SAME endpoints the Media Generation
+  // card used before (start regenerates the router table from live Manager
+  // state first, see app.py). The gateway needs a few seconds to bind :4000,
+  // so the backend rows are re-fetched a couple of times after a start.
+  const gwToggle = useCallback(async (op: 'start' | 'stop') => {
+    setGwToggling(op);
+    try {
+      const d = await (await fetch(getApiUrl(`/api/media/backend/${op}`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ slug: 'litellm' }),
+      })).json();
+      if (d?.success) toast.success(d.message || (op === 'start' ? t('cu.starting') : t('cu.stopping')));
+      else toast.error(d?.message || t('inst.startFailed'));
+    } catch (e: any) {
+      toast.error(t('inst.startFailed', { msg: e?.message || String(e) }));
+    } finally {
+      setGwToggling(null);
+      refreshMedia();
+      if (op === 'start') { setTimeout(refreshMedia, 3000); setTimeout(refreshMedia, 7000); }
+    }
+  }, [refreshMedia, t]);
   const refreshMediaModels = useCallback((slug: string) => {
     fetch(getApiUrl(`/api/installer/media/models?slug=${encodeURIComponent(slug)}`))
       .then((r) => r.json())
@@ -3900,15 +3925,23 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
               icon={<Palette className="h-4 w-4 text-primary" />}
               title={b.name}
               headerRight={<div className="flex items-center gap-2">{siteLink(b.url)}</div>}
-              statusBadges={
-                b.installed ? (
+              statusBadges={<>
+                {b.installed ? (
                   <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
                     <CheckCircle2 className="mr-1 h-3 w-3" />
                     {t('inst.installed')} {b.version}
                   </Badge>
                 ) : (
                   <Badge variant="outline">{t('inst.notInstalled')}</Badge>
-                )
+                )}
+                {/* The gateway card doubles as the gateway's runtime card, so
+                    it wears a Running chip while the proxy holds :4000. */}
+                {s === 'litellm' && b.running && (
+                  <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                    {t('cu.running')} :{b.port}
+                  </Badge>
+                )}
+              </>
               }
               expanded
               bare
@@ -3919,6 +3952,42 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
               <VendorChips gpus={b.gpus} active={b.active} />
 
               <div className="flex items-center gap-2 flex-wrap">
+                {/* Gateway runtime (0.5.553): LiteLLM's Start/Stop/Open UI —
+                    it is not a media generator, so it left the Media
+                    Generation card and lives here, next to its installer. */}
+                {s === 'litellm' && b.installed && (b.running ? (
+                  <>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-6 w-[65px] gap-1 px-2 text-[11px] border-destructive/40 text-destructive hover:bg-destructive/10"
+                      onClick={() => gwToggle('stop')}
+                      disabled={gwToggling !== null}
+                    >
+                      <PowerOff className="h-3 w-3" />
+                      {gwToggling === 'stop' ? t('cu.stopping') : t('cu.stop')}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-6 gap-1 px-2 text-[11px]"
+                      onClick={() => openWebUI(`http://127.0.0.1:${b.port}/`, b.name)}
+                    >
+                      <ExternalLink className="h-3 w-3" />
+                      {t('cu.openUi')}
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    size="sm"
+                    className="h-6 w-[65px] gap-1 px-2 text-[11px]"
+                    onClick={() => gwToggle('start')}
+                    disabled={gwToggling !== null || mediaUninstalling !== null || uninstalling !== null || updating !== null || mediaUpdating !== null}
+                  >
+                    <Play className={`h-3 w-3 ${gwToggling === 'start' ? 'animate-pulse' : ''}`} />
+                    {gwToggling === 'start' ? t('cu.starting') : t('cu.start')}
+                  </Button>
+                ))}
                 {b.installed ? (
                   <Button
                     variant="destructive"

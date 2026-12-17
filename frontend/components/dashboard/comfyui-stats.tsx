@@ -352,8 +352,11 @@ export function ComfyUIStats({ onViewLogs, pollSeconds }: { onViewLogs: (engine:
 
   // A persisted engine choice can outlive the engine: Radiance/Paiton
   // uninstalls must drop the card back to ComfyUI instead of showing an
-  // option-less dropdown / phantom start buttons.
+  // option-less dropdown / phantom start buttons. 'litellm' is also healed:
+  // the gateway left this card (0.5.553) — its Start/Stop lives on the
+  // Network card now, and an old saved pick must not resurrect it here.
   useEffect(() => {
+    if (engine === 'litellm') { pickEngine('comfyui'); return; }
     if (!media) return;
     const radUp = !!media.radiance && (media.radiance.installed || media.radiance.running);
     if (engine === 'radiance' && !radUp) pickEngine('comfyui');
@@ -669,8 +672,10 @@ export function ComfyUIStats({ onViewLogs, pollSeconds }: { onViewLogs: (engine:
                   ? [{ value: 'paiton', title: t('cu.experimentalNote'), label: t('cu.engine_paiton') }]
                   : []),
                 // Only installed backends appear here — start them from the
-                // Backend Installers cards first.
-                ...(media?.backends?.filter((b) => b.installed).map((b) => ({
+                // Backend Installers cards first. The LiteLLM gateway is NOT
+                // a media generator (0.5.553): its installer card AND its
+                // Start/Stop live on the Network card.
+                ...(media?.backends?.filter((b) => b.installed && b.slug !== 'litellm').map((b) => ({
                   value: b.slug,
                   title: b.experimental ? t('cu.experimentalNoteBackend') : undefined,
                   label: b.name,

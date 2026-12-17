@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.553] - 2026-12-17
+
+- **The LiteLLM gateway fully moved onto the Network card — installer and runtime together.** The gateway had outgrown its slot in the Media Generation card's engine dropdown: it generates no media, it fronts everything. Its **Start/Stop** buttons (plus **Open UI** while running) now live on the gateway's installer card on the Network card, next to Install/Update/Uninstall, Serve and Model access; a **Running :4000** chip shows while the proxy holds the port. Start still regenerates the router table from live Manager state before launching, and the button flips itself as the port comes up. The Media Generation card no longer lists the gateway at all — and an old saved pick falls back to ComfyUI instead of resurrecting it there.
+
 # [0.5.552] - 2026-12-17
 
 - **The model search boxes never come up empty.** Every backend installer's model catalog used to be fetched exactly once when the page loaded — if the backend happened to be mid-restart at that moment (deploys restart it), every "Search models…" dropdown stayed blank for the rest of the window's life with no way back short of a reload. Now: the catalog loads retry themselves at +4 s and +9 s (and never stomp a model you picked in between), and **opening a picker that's empty re-hits the endpoint**, so the list fills in under your cursor. Verified with a sabotaged first load: the blocked catalogs healed themselves within 10 s, and a sabotaged-forever picker refills the moment you click it.
