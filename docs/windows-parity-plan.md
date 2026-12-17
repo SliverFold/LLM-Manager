@@ -186,7 +186,7 @@ today, which is correct *as long as* no other media backend is installable on
 Windows — Section 5 changes that per backend, and each one needs its tell
 branched in the same breath as its `.ps1`.
 
-## Section 5 — Media backends + Hermes/OpenViking/Training — IN PROGRESS
+## Section 5 — Media backends + Hermes/OpenViking/Training — DONE pending hardware checks
 
 **5a — KoboldCpp: PORTED (0.5.561).** The cheapest Windows backend and the
 pattern case for the rest: upstream ships one release binary per platform, and
@@ -330,9 +330,37 @@ source install is started with `hermes desktop`. Detection reports `msix` and a
 hides the Build button when it is not buildable instead of offering a job that
 would fail. Both shards pin this in `tests/test_hermes_desktop_windows.py`;
 whether `explorer.exe` really brings the package up on a desktop session still
-needs the hardware check. Still open: `install_openviking.sh` and the Training
-Center (Unsloth, LLaMA-Factory) assume POSIX + CUDA-only wheels — decide per
-item, port or hide with a one-line reason.
+needs the hardware check.
+
+**5c decision (0.5.563): OpenViking and the Training Center stay off Windows for
+the first Windows release, and say why instead of disappearing silently.** Both
+have blockers that are not port-shaped code:
+
+- **OpenViking.** The venv, `ov.conf` and the Hermes profile wiring are
+  portable. The two parts that are not: it runs as **two systemd *user*
+  services** with auto-restart, and Windows has no equivalent we have chosen yet
+  (a scheduled task at logon, or a Manager-owned child process — a real design
+  difference, because a Manager-owned service dies with the Manager); and the
+  package pulls `llama-cpp-python`, which on Windows means a compiler unless a
+  wheel is verified first. It is also not what the Windows box is for: the memory
+  service lives on the Linux machine, and a Windows Manager reaches it as a peer
+  over the tailnet (Section 3), which is already ported.
+- **Training Center** (Unsloth Studio + LLaMA-Factory). Both installers pre-seed
+  a full torch trio from vendor indexes — ROCm per-arch wheels from AMD's repo on
+  AMD boxes, CUDA otherwise — and `install_llamafactory.sh` says plainly why
+  ("pip must never see a partial set"). There is no Windows build of those index
+  sets we have verified, and a training run that silently gets CPU torch is worse
+  than one that refuses to start. The port is its own project: a Windows torch
+  matrix per vendor, verified indexes, then the `Scripts`-layout fixes this
+  session already made for InvokeAI.
+
+What landed instead is honest refusal: `_windows_unsupported()` now **derives**
+its "installable here" list from `WIN_INSTALLER_KINDS` and names a per-kind
+reason from `WINDOWS_UNPORTED_WHY`. The hand-written version of that sentence
+listed six backends for months after LocalAI, llamafile and InvokeAI landed — an
+error message that told users a port did not exist. `tests/test_windows_refusal.py`
+pins both directions on both shards: every portable kind must appear in the
+sentence, and a "why not" entry must not exist for a kind the gate accepts.
 
 ## Section 6 — Packaging ("the AppImage for Windows") — LAST
 

@@ -134,9 +134,50 @@ WIN_VERSION_STAMPS = {'koboldcpp': 'koboldcpp.version',
 
 
 def _windows_unsupported(kind):
-    return (f'{kind}: not available on Windows yet '
-            '(Windows installers: llama.cpp, Ollama, LM Studio, ComfyUI, Basalt, '
-            'LiteLLM gateway, KoboldCpp)')
+    """Why a job was refused on Windows. The list of what IS installable there is
+    derived from WIN_INSTALLER_KINDS -- the hand-written version of this string
+    named six backends for months after LocalAI and friends landed, so the error
+    told the user the port did not exist."""
+    can = ', '.join(sorted(_windows_kind_label(k) for k in WIN_INSTALLER_KINDS))
+    why = WINDOWS_UNPORTED_WHY.get(kind)
+    return (f'{kind}: not available on Windows yet'
+            + (f' -- {why}' if why else '')
+            + f'. Installable on Windows: {can}.')
+
+
+# Kinds a Windows user will look for, with the reason they are not there (parity
+# plan docs/windows-parity-plan.md section 5c). Not a gate: the gate is
+# _windows_job_cmd returning None. This is only the sentence shown when refused,
+# so it names the blocker instead of shrugging.
+WINDOWS_UNPORTED_WHY = {
+    'openviking': 'its server and embedder run as systemd user services here, and '
+                  'the package pulls llama-cpp-python, which needs a compiler on '
+                  'Windows; the service story (scheduled task vs manager-owned '
+                  'process) is undecided',
+    'llamafactory': 'the Training Center installs torch + its CUDA/ROCm extras from '
+                    'indexes with no Windows build we have verified, and unsloth '
+                    'trains are wired to this machine\'s Linux GPU stack',
+    'unsloth': 'same reason as LLaMA-Factory: the training stack is Linux GPU shaped',
+    'sglang': 'upstream ships no Windows wheels (manylinux only) and no Windows '
+              'release assets',
+    'tensorrt': 'NVIDIA\'s wheels are Linux x86_64/aarch64 only, and its release '
+                'notes deprecate Windows support as of v0.18.0',
+}
+
+# Kinds that are not MEDIA_BACKENDS entries and would otherwise print their slug.
+WINDOWS_KIND_LABELS = {'llamacpp': 'llama.cpp', 'comfyui': 'ComfyUI'}
+
+
+def _windows_kind_label(kind):
+    """Display name for the refusal message, pulled from the catalogs rather than
+    a third list nobody keeps in step."""
+    spec = MEDIA_BACKENDS.get(kind)
+    if spec and spec.get('name'):
+        return str(spec['name'])
+    app = WIN_WINGET_APPS.get(kind)
+    if app:
+        return app[1]
+    return WINDOWS_KIND_LABELS.get(kind, kind)
 
 JOBS = {}          # job_id -> {kind, status, log_file, exit_code, started_at, finished_at}
 JOBS_LOCK = threading.Lock()
