@@ -85,7 +85,7 @@ def _windows_job_cmd(kind, params, operation):
         return pc.script_argv(str(WIN_SCRIPTS_DIR / script)) + ['-Dir', d]
     if kind == 'koboldcpp':
         # A single GitHub release binary: koboldcpp.exe (CUDA) or
-        # koboldcpp_nocuda.exe (CPU/Vulkan). No venv, no checkout, so Update is
+        # koboldcpp-nocuda.exe (CPU/Vulkan). No venv, no checkout, so Update is
         # the same script re-run over the .exe.
         d = os.path.expanduser(str(params.get('dir') or MEDIA_BACKENDS['koboldcpp']['dir']))
         script = 'uninstall_koboldcpp.ps1' if operation == 'uninstall' else 'install_koboldcpp.ps1'
@@ -1507,7 +1507,7 @@ _MSIX_APPID_CACHE = {}
 
 
 def _hermes_msix_appid():
-    """AUMID of a registered Hermes desktop package, '' when there is none.
+    r"""AUMID of a registered Hermes desktop package, '' when there is none.
 
     Hermes on Windows ships two ways and they launch completely differently:
     the Microsoft Store / App Installer MSIX has no source tree and no desktop

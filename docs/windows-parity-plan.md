@@ -169,9 +169,15 @@ entries run through `allowedKey()`, the Media card's engine dropdown is
 `filter((b) => b.installed && …)`, and the system sidebar does
 `if (!b.installed || !b.ui) continue`. So on Windows those eleven POSIX-only
 slugs are unreachable rather than offering an Install button that 400s. (An
-`installable` flag on each row was tried and reverted — with no consumer it is
-dead weight; if a future surface lists backends regardless of platform, derive it
-from `_build_install_cmd(slug, {}) is not None`, never a hand-maintained list.)
+`installable` flag on each row was tried, reverted, and rebuilt in a later
+session — reverted again, with the reachability chain written down so a third
+pass does not spend effort on it: a media card only renders for a slug in
+`openCards`, `openCards` is only written by `pickInstaller`, and every backend
+picker entry goes through `allowedKey(e.key)`, which on Windows admits only
+`windows_kinds`. So an unportable slug's Install button cannot be reached. If a
+future surface lists backends regardless of platform, derive the flag from
+`_windows_job_cmd(slug, {}, 'install') is not None` — never a hand-maintained
+list.)
 
 Detection tells to keep honest when Section 5 adds Windows installers:
 `installer.detect_media_backend`'s tell dict is POSIX-layout (`.venv/bin/<cli>`,
