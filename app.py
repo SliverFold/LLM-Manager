@@ -5805,24 +5805,29 @@ def _ts_parse_status(out: str) -> dict:
 def _ts_parse_serve(out: str) -> list:
     """Pure parse of `tailscale serve status` -> [{url, port, target}].
 
-    Shape (Tailscale 1.7x+): an https:// URL line, indented 'proxies <target>'
-    lines beneath it. Unknown shapes degrade to routes without targets.
+    Shapes seen in the wild:
+      1.7x: https://host/proxy/4000:  ... 'proxies <target>' lines below.
+      1.9x: 'https://host (tailnet only)' then '-- proxy http://127.0.0.1:4000'
+            tree branches. Unknown shapes degrade to routes without targets.
     """
     routes, cur = [], None
     for line in out.splitlines():
         stripped = line.strip()
-        if re.match(r'https?://\S+$', stripped):
-            url = stripped
+        if not stripped:
+            continue
+        m = re.match(r'^(https?://\S+)', stripped)
+        if m and not re.match(r'^(\||--|->|├|└)', stripped):
+            url = m.group(1).rstrip(':')
             port = ''
-            m = re.search(r':(\d+)(/|$)', url)
-            if m:
-                port = m.group(1)
+            pm = re.search(r':(\d+)(/|$)', url)
+            if pm:
+                port = pm.group(1)
             cur = {'url': url, 'port': port, 'target': ''}
             routes.append(cur)
-        elif cur is not None and 'proxies' in stripped:
-            m = re.search(r'proxies\s+(?:tcp/)?(\S+)', stripped)
-            if m:
-                cur['target'] = m.group(1)
+        elif cur is not None:
+            tm = re.search(r'prox(?:y|ies)\s+(?:tcp/)?(\S+)', stripped)
+            if tm:
+                cur['target'] = tm.group(1).rstrip('/')
     return routes
 
 
@@ -5994,7 +5999,10 @@ def model_access_status():
     port = _ma_port()
     running = _port_listening(port)
     ts = _ts_state()
-    serve = next((r for r in ts.get('serve', []) if r.get('port') == str(port)), None)
+    # match by proxy target port first (1.9x serve prints the bare host URL with
+    # no :port), then by URL port (1.7x /proxy/<port> style).
+    serve = next((r for r in ts.get('serve', []) if f':{port}' in (r.get('target') or '')),
+                 None) or next((r for r in ts.get('serve', []) if r.get('port') == str(port)), None)
     keys, keys_error = [], ''
     db_running, db_registered = _ma_db_state()
     if running:

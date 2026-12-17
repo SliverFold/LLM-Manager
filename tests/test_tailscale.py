@@ -48,6 +48,22 @@ def test_parse_serve_empty():
     assert appmod._ts_parse_serve('no serve config here') == []
 
 
+SERVE_OUT_190 = """https://compute2.example.ts.net (tailnet only)
+|-- / proxy http://127.0.0.1:4000
+"""
+
+
+def test_parse_serve_190_tree_form():
+    # Tailscale 1.9x prints the bare host with a '(tailnet only)' annotation
+    # and tree-branch '-- proxy <target>' lines; the URL has no :port when
+    # serving 443, so callers must match on the proxy target instead.
+    routes = appmod._ts_parse_serve(SERVE_OUT_190)
+    assert len(routes) == 1
+    assert routes[0]['url'] == 'https://compute2.example.ts.net'
+    assert routes[0]['port'] == ''
+    assert routes[0]['target'] == 'http://127.0.0.1:4000'
+
+
 def test_status_endpoint_shape():
     client = appmod.app.test_client()
     r = client.get('/api/tailscale/status')

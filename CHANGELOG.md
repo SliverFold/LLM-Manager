@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.537] - 2026-12-16
+
+- **Minting a key now ends in a QR you can snap.** The fresh key in Model access is followed by a pairing QR encoding `hermes://connect?url=…&token=…&label=…` — the query convention Hermes mobile clients already parse for one-tap pairing — plus a `json=` payload carrying the default model for clients that grow to read it. It appears only when Serve publishes the gateway, so the code always contains a real tailnet HTTPS address; the link is shown as copyable text next to it for manual pasting. The model field beside *Mint key* became a **Model picker** (any served model, or one named by its human service name — nobody types `svc-…` ids by hand); the pick scopes the key to that model and names it in the pairing payload. Two Tailscale 1.9x regressions surfaced and died on the way: `serve status` now prints `https://host (tailnet only)` with `|-- proxy …` tree branches, which had silently blanked the card's serve URL — the parser and the port matching follow the new shape.
+
 # [0.5.536] - 2026-12-16
 
 - **The Network rail is one card again.** The gateway picker added an hour ago floated as its own short strip above the tall Network card — two frames, mismatched heights, visibly off next to the other rails. The LiteLLM picker now lives *inside* the Network card's header row (same slot the Model Map uses for its search field), and the open gateway installer card renders at the top of the Network body: pick Gateway in the header, the installer card unfolds above Serve, keys and peers. Picking the gateway while the card is collapsed opens it; collapsing afterwards stays collapsed.

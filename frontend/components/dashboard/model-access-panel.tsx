@@ -8,10 +8,12 @@
 // mint (the gateway stores hashes); revoke is instant.
 
 import { useCallback, useEffect, useState } from 'react';
+import QRCode from 'qrcode';
 import { Check, Copy, KeyRound, Trash2 } from 'lucide-react';
 import { useLang } from '@/lib/i18n';
 import { getApiUrl, readJson } from '@/lib/api-config';
 import { copyText } from '@/lib/clipboard';
+import { ServedModelSelect, type ModelOption } from '@/components/dashboard/served-model-select';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { toast } from 'sonner';
@@ -32,8 +34,10 @@ export function ModelAccessPanel() {
   const [st, setSt] = useState<MaStatus | null>(null);
   const [alias, setAlias] = useState('');
   const [rpm, setRpm] = useState('');
-  const [models, setModels] = useState('');
+  const [modelOptions, setModelOptions] = useState<ModelOption[]>([]);
+  const [selModel, setSelModel] = useState('');  // '' = all models allowed
   const [showKey, setShowKey] = useState('');
+  const [qr, setQr] = useState('');
   const [copied, setCopied] = useState('');
   const [busy, setBusy] = useState(false);
   const [armed, setArmed] = useState('');  // two-click revoke confirm (by token)
@@ -50,12 +54,41 @@ export function ModelAccessPanel() {
       .then(r => readJson<MaStatus>(r))
       .then(d => { if (d.success) setSt(d); })
       .catch(() => { /* backend down; panel keeps its last shape */ });
+    // gateway model ids are 'svc-<service key>' (app.py gateway config); the
+    // picker shows the human service names so nobody types an id by hand
+    fetch(getApiUrl('/api/services'))
+      .then(r => readJson<Record<string, { name?: string }>>(r))
+      .then(d => setModelOptions(Object.entries(d || {})
+        .map(([k, v]) => ({ id: `svc-${k}`, label: v?.name || k }))))
+      .catch(() => { /* picker keeps last options */ });
   }, []);
   useEffect(() => {
     reload();
     const iv = setInterval(reload, 20000);
     return () => clearInterval(iv);
   }, [reload]);
+  // Pairing link for the freshly minted key (shown once with the key): the
+  // standard hermes://connect query fields (url/token/label) that Hermes
+  // mobile clients already parse, plus a json= payload carrying our extra
+  // fields (model default) for clients that grow to read them.
+  const pairUri = (() => {
+    if (!showKey || !st?.serve_url) return '';
+    const base = st.serve_url.replace(/\/+$/, '') + '/v1';
+    const label = (st.serve_url.match(/https?:\/\/([^.\/]+)/) || [])[1] || 'llm-manager';
+    const payload = JSON.stringify({ v: 1, kind: 'hermes-model', url: base, token: showKey, label,
+                                     model: selModel });
+    return `hermes://connect?url=${encodeURIComponent(base)}` +
+           `&token=${encodeURIComponent(showKey)}&label=${encodeURIComponent(label)}` +
+           `&json=${encodeURIComponent(payload)}`;
+  })();
+  useEffect(() => {
+    if (!pairUri) { setQr(''); return; }
+    let live = true;
+    QRCode.toDataURL(pairUri, { margin: 1, width: 264 })
+      .then(u => { if (live) setQr(u); })
+      .catch(() => setQr(''));
+    return () => { live = false; };
+  }, [pairUri]);
   const mint = async () => {
     if (!alias.trim()) return;
     setBusy(true);
@@ -63,8 +96,9 @@ export function ModelAccessPanel() {
       const body: Record<string, unknown> = { alias: alias.trim() };
       const r = parseInt(rpm, 10);
       if (r > 0) body.rpm_limit = r;
-      const ms = models.split(',').map(s => s.trim()).filter(Boolean);
-      if (ms.length) body.models = ms;
+      // A picked model scopes the key to exactly that model (and the pairing
+      // link names it); '' leaves the key open to every served model.
+      if (selModel) body.models = [selModel];
       const res = await fetch(getApiUrl('/api/model-access/key'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -72,7 +106,7 @@ export function ModelAccessPanel() {
       const d = await readJson<{ success: boolean; message?: string; key?: string }>(res);
       if (d.success && d.key) {
         setShowKey(d.key);
-        setAlias(''); setRpm(''); setModels('');
+        setAlias(''); setRpm('');
         toast.success(t('ma.minted'));
         reload();
       } else {
@@ -233,9 +267,7 @@ export function ModelAccessPanel() {
                 <input type="text" inputMode="numeric" value={rpm} aria-label={t('ma.rpm')} placeholder={t('ma.rpm')}
                        onChange={e => setRpm(e.target.value.replace(/\D/g, '').slice(0, 6))}
                        className="h-7 w-24 rounded-md border border-border bg-background px-2 text-[11px] font-mono" />
-                <input type="text" value={models} aria-label={t('ma.models')} placeholder={t('ma.models')}
-                       onChange={e => setModels(e.target.value.slice(0, 300))}
-                       className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-[11px]" />
+                <ServedModelSelect options={modelOptions} selected={selModel} onSelect={setSelModel} />
                 <Button size="sm" variant="outline" className="h-7 gap-1 px-2 text-[11px]"
                         disabled={busy || !alias.trim()} onClick={mint}>
                   <KeyRound className="h-3 w-3" />{t('ma.mint')}
@@ -252,6 +284,26 @@ export function ModelAccessPanel() {
                     </button>
                   </div>
                   <div className="text-[10px] text-amber-600 dark:text-amber-400">{t('ma.keyOnce')}</div>
+                  {!!pairUri && (
+                    <div className="flex items-center gap-2 pt-1">
+                      {qr ? (
+                        <img src={qr} alt={t('ma.pairUri')} className="h-[132px] w-[132px] shrink-0 rounded bg-white p-1" />
+                      ) : (
+                        <div className="h-[132px] w-[132px] shrink-0 animate-pulse rounded bg-muted/40" />
+                      )}
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="text-[10px] text-muted-foreground">{t('ma.pairHint')}</div>
+                        <div className="flex items-start gap-1">
+                          <code className="max-h-24 min-w-0 flex-1 overflow-y-auto break-all font-mono text-[9px] text-muted-foreground select-all">{pairUri}</code>
+                          <button type="button" title={t('page.setNetCopy')}
+                                  className="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground"
+                                  onClick={() => copy('mapair', pairUri)}>
+                            {copied === 'mapair' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
                 </>
