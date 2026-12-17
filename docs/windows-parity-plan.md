@@ -131,19 +131,30 @@ discovers, and the Windows firewall rules for 3000/9000 in the LAN-access
 section (today the copy-paste commands are ufw-only). The network password gate
 already restarts the Manager through `pc.restart_manager_windows`.
 
-## Section 4 — Honest cards on Windows — NOT STARTED
+## Section 4 — Honest cards on Windows — PARTLY ALREADY DONE (claim corrected)
 
-`/api/installer/status` sends `windows_kinds` when `IS_WINDOWS`, but no frontend
-file references it, so on Windows the dashboard still renders cards for kinds
-that can only answer `_windows_unsupported()` (vLLM/Paiton/Strata, Hermes,
-OpenViking, most media backends). Fix in one place: prune the lists server-side
-to the kinds Windows can actually install (keep `litellm`), or make the
-frontend honour `windows_kinds`. Prefer server-side: one rule, all clients.
+Correction to the first draft of this plan: it claimed `windows_kinds` was sent
+but unused. It is used. `app.py` adds `windows_kinds` (=`WIN_INSTALLER_KINDS`) to
+`/api/installer/status` when `IS_WINDOWS`, and `installer-section.tsx` prunes to
+it: `allowedKey()` hides the Linux-only installer cards, the list is cached in
+`dashboard.windowsKinds` so they do not flash up before the first status lands,
+the llama.cpp card swaps to `inst.llamacppDescWin`, and the `frontend` build card
+is dropped from the card order. That part is fine.
 
-While pruning, audit the detection tells: `installer.detect_media_backend`'s tell
-dict is POSIX-layout (`.venv/bin/<cli>`, `d/local-ai`). Only litellm
+The real remaining gap is the **media backends**: `media_backends_status()` has
+no platform flag, so on Windows the Media Generation picker lists every slug
+(invokeai, koboldcpp, llamafile, localai, sglang, tensorrt, musicgpt, acestep,
+wangp, diffrhythm, fugue) and picking one opens a card whose Install job answers
+`_windows_unsupported()` with a 400. Fix in one place — put an `installable`
+boolean on each media row server-side (derived from `_windows_job_cmd`/
+`WIN_INSTALLER_KINDS`, not a second hand-maintained list) and let the picker
+filter or badge it; the card should stay visible when the backend IS installed
+(update/uninstall still make sense).
+
+While doing that, audit the detection tells: `installer.detect_media_backend`'s
+tell dict is POSIX-layout (`.venv/bin/<cli>`, `d/local-ai`). Only litellm
 (`litellm_binary`) and basalt (`basalt.exe`) branch today, which is correct *as
-long as* no other media backend is installable on Windows — Section 5/6 changes
+long as* no other media backend is installable on Windows — Section 5 changes
 that per backend, and each one needs its tell branched in the same breath as its
 `.ps1`.
 
