@@ -91,6 +91,10 @@ def test_serve_dashboard_requires_password(monkeypatch, tmp_path):
 
 def test_remove_resolves_route_by_url(monkeypatch, tmp_path):
     c = _client(monkeypatch, tmp_path)
+    # CI shards ship no tailscale binary — the route's honest 409 guard would
+    # short-circuit before the removal logic under test, so pretend it exists.
+    monkeypatch.setattr(appmod.shutil, 'which',
+                        lambda exe: '/usr/bin/tailscale' if exe == 'tailscale' else None)
     seen = []
 
     def fake_run(cmd, timeout=30):
@@ -116,6 +120,8 @@ def test_dashboard_serve_avoids_taken_bare_route(monkeypatch, tmp_path):
     pw = 'test-pass-123'
     c = _client(monkeypatch, tmp_path)
     assert c.post('/api/auth/set-token', json={'token': pw}).status_code == 200
+    monkeypatch.setattr(appmod.shutil, 'which',
+                        lambda exe: '/usr/bin/tailscale' if exe == 'tailscale' else None)
     seen = []
 
     def fake_run(cmd, timeout=30):

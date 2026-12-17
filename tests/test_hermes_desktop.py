@@ -57,7 +57,13 @@ def test_launch_refused_when_not_built(monkeypatch):
                  'entry_exec': '', 'running': False})
     r = appmod.app.test_client().post('/api/hermes/desktop/launch')
     assert r.status_code == 409
-    assert 'Build' in r.get_json()['message']
+    msg = r.get_json()['message']
+    if installer.pc.IS_WINDOWS:
+        # The launch route is POSIX-only by design on the Windows fork — it
+        # points at the Start menu entry instead of a Build hint.
+        assert 'POSIX-only' in msg
+    else:
+        assert 'Build' in msg
 
 
 @pytest.mark.skipif(installer.pc.IS_WINDOWS, reason='POSIX command builder')

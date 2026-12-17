@@ -1,6 +1,7 @@
 # Model-access tests (0.5.533): mint/revoke contracts + status wiring.
 # The gateway admin API is always stubbed — tests never touch a live :4000.
 import app as appmod
+import os
 import pytest
 
 
@@ -174,7 +175,8 @@ def test_mint_stores_pairing_forever(monkeypatch, tmp_path):
     d = c.post('/api/model-access/key/delete', json={'token': j['token']}).get_json()
     assert d['success']
     assert _json.loads(pair.read_text())[j['token']]['key'] == 'sk-keepme'
-    assert pair.stat().st_mode & 0o777 == 0o600
+    if os.name != 'nt':  # NTFS has no mode bits — st_mode reports 0o666 there
+        assert pair.stat().st_mode & 0o777 == 0o600
     assert pathlib.Path(pair).exists()
 
 
@@ -184,7 +186,8 @@ def test_db_password_file(tmp_path):
     p1 = appmod._ma_db_password(tmp_path)
     assert len(p1) >= 20 and (tmp_path / 'db.key').exists()
     import stat
-    assert stat.S_IMODE((tmp_path / 'db.key').stat().st_mode) == 0o600
+    if os.name != 'nt':  # NTFS has no mode bits — st_mode reports 0o666 there
+        assert stat.S_IMODE((tmp_path / 'db.key').stat().st_mode) == 0o600
     assert appmod._ma_db_password(tmp_path) == p1  # stable, not re-rolled
     assert appmod._ma_db_password(tmp_path / 'other') != p1
 
