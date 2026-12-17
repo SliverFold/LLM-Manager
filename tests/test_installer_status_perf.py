@@ -78,7 +78,10 @@ def test_snapshot_runs_probes_concurrently(monkeypatch):
     assert 'gpu' not in data['vllm']
 
 
-def test_stale_snapshot_serves_immediately_and_refreshes(monkeypatch, clean_cache):
+def test_stale_snapshot_serves_immediately_and_refreshes(monkeypatch, clean_cache, tmp_path):
+    # never let the route's persist branch write real config from a test
+    monkeypatch.setattr(appmod, '_installer_snapshot_file',
+                        lambda: tmp_path / 'installer_status_snapshot.json')
     counter = []
     monkeypatch.setattr(appmod, '_installer_detect_snapshot',
                         _fake_snapshot_factory(counter, delay=0.5))

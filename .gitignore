@@ -89,3 +89,5 @@ config/keys/
 
 # runtime caches (regenerated on demand)
 data/
+config/cli_versions.json
+config/installer_status_snapshot.json
