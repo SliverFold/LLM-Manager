@@ -269,9 +269,12 @@ Getting that URL to other machines is the **Tailscale** section on the same
 card: publishing the gateway port with *tailscale serve* yields
 `https://<machine>.<tailnet>.ts.net:4000` — reachable only from your tailnet.
 Tailnet membership is the per-device gate, which is exactly why the keys are
-scoped and why the dashboard refuses to be served at all until you set a
-**network password**. The Manager only ever guides tailnet-only routes — it
-never opens a port to the public internet.
+scoped and why the dashboard refuses to be served at all until you have a
+**network password** — and one account covers both doors: if you created an
+account under **Settings → Phone sign-in (Hermes Web UI)**, that very password
+*is* a Manager login (the Manager verifies it where Hermes stores it, nothing
+is copied). The Manager only ever guides tailnet-only routes — it never opens
+a port to the public internet.
 
 ### Add a new model
 
@@ -552,7 +555,11 @@ To reach it from other machines on your network:
    `HOSTNAME=0.0.0.0` — then `systemctl --user daemon-reload` and restart
    both Manager services. (Or set a **network password** from the Network
    card → Tailscale section; it is stored hashed and behaves identically.
-   Serving the dashboard to a tailnet requires one either way.)
+   Serving the dashboard to a tailnet requires one either way.) If you
+   already made an account in **Settings → Phone sign-in (Hermes Web UI)**,
+   that is already your Manager login: the gate checks your chat sign-in
+   password where Hermes keeps it, so there is no second password to create
+   (and changing it in Settings flows to the Manager automatically).
 3. On the other machine open `http://<this-machine>:3000/?token=<token>`
    **once** — the browser remembers the token and sends it on every request
    afterwards.
@@ -752,10 +759,10 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.555 (2026-12-17): **Your Settings account says out loud that it is also the Manager login** — the account panel now states that one password opens both the Hermes chat and the dashboard, the account row badges your username *also the Manager login*, the Network card's password row reads **Set by your chat sign-in** instead of **Not set**, the sign-in card a stranger device meets names both accepted passwords, and the Security + sharing docs spell the same out. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.554 (2026-12-17): **The sharing story is now written down** — a new user-facing README section, *Share your models with other devices*, walks the LiteLLM gateway, Model access keys, QR pairing, tailnet serving and friend accounts end to end. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.553 (2026-12-17): **The LiteLLM gateway fully moved onto the Network card** — its installer card now also hosts Start/Stop and Open UI (with a Running :4000 chip), and the Media Generation card's engine dropdown never lists the gateway again; Start still regenerates the router table from live Manager state. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.552 (2026-12-17): **The model search boxes never come up empty** — installer model catalogs now retry themselves after a cold/backend-restarting load, and opening an empty picker re-hits the endpoint so the list fills in under your cursor. Details in [CHANGELOG.md](CHANGELOG.md).
-- 0.5.548–0.5.551 (2026-12-16): **One password, a real sign-in screen, a phone-friendly layout, and a QR that opens the chat** — your Hermes chat sign-in password is now also the Manager's network password (verified where it lives; change it once, it flows to both); an unpaired Manager over LAN/tailnet shows a password card instead of a dead "couldn't load" wall; on phones the sidebar became an off-canvas drawer; and the pairing QR in the Model access popup now lands a phone camera straight on the Hermes chat sign-in over your tailnet (Base URL / key / Model rows still copy each). Details in [CHANGELOG.md](CHANGELOG.md).
-- 0.5.532–0.5.547 (2026-12-16): **Friend accounts, pairing in the Manager, tailnet Model access, and the Manager itself over Tailscale with a password** — mint friends a full account (scoped LiteLLM key + pinned OpenViking memory) with a scannable `hermes://connect` QR whose Base URL / key / Model rows copy individually; serve the dashboard itself on the tailnet behind a hashed network password (chat sign-in doubles as the Manager password; a Serve hop can no longer masquerade as local); Tailscale Serve moved to the Network card, Hermes Desktop gained Build/Launch, and served-model pickers default to running services. Details in [CHANGELOG.md](CHANGELOG.md).
+- 0.5.532–0.5.551 (2026-12-16): **Friend accounts, tailnet Model access, the Manager itself behind a password, one password for chat and Manager, a real sign-in screen, and a phone drawer** — mint friends a full account (scoped LiteLLM key + pinned OpenViking memory) with a scannable `hermes://connect` QR whose Base URL / key / Model rows copy individually; serve the dashboard itself on the tailnet behind a hashed network password (the Hermes chat sign-in doubles as it, and a Serve hop can no longer masquerade as local); an unpaired Manager over LAN/tailnet shows a password card instead of a dead "couldn't load" wall; on phones the sidebar became an off-canvas drawer; the Model access QR lands a phone camera straight on the chat sign-in; Tailscale Serve moved to the Network card, Hermes Desktop gained Build/Launch, and served-model pickers default to running services. Details in [CHANGELOG.md](CHANGELOG.md).
 - Older releases (0.5.531 and before) live on their own page:
   **[CHANGELOG-archive.md](CHANGELOG-archive.md)** — the full per-release history.

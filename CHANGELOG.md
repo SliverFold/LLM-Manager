@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.555] - 2026-12-17
+
+- **Your Settings account now says out loud that it is also the Manager login.** The one-password behaviour (0.5.548) was real but invisible: **Settings → Phone sign-in** read like it only wired up your phone's chat, and the Network card's **Network password** row still cheerfully said **Not set** next to an account that already opened everything. Now the account panel carries the fact up top — one account, two doors — the account row badges your username **also the Manager login**, and the Network card's password row reports **Set by your chat sign-in** (and, when a separate Manager password also exists, "your chat sign-in password works here too — change it in Settings and it follows"). `/api/auth/status` gained a `chat_pw_set` boolean to drive that — a boolean only, no hash ever crosses the route. The sign-in card an unpaired device meets now names both accepted credentials ("its network password, or the Hermes chat sign-in password you created in Settings") instead of implying they are always one and the same, and the README's **Security** and **Share your models with other devices** sections say the same thing in prose. New strings ship translated in all 10 locales with the rest of that panel. Tests: one more in tests/test_manager_auth.py.
+
 # [0.5.554] - 2026-12-17
 
 - **The sharing story is now written down.** The gateway, Model access keys, QR pairing, tailnet serving and friend accounts had grown into a whole capability that lived only in code and changelog bullets. The README gained a user-facing section — **Share your models with other devices** — that walks it end to end: what the one OpenAI-compatible URL fronts, where the gateway's Start/Stop/Open UI live now, how minting a scoped key works (shown once, never auto-expiring, durable key database), what the QR popup gives a phone, how friend accounts come and go, and why the tailnet + network password are the gate.

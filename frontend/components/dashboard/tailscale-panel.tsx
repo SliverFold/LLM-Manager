@@ -32,7 +32,7 @@ export function TailscalePanel() {
   const [busy, setBusy] = useState(false);
   const [approval, setApproval] = useState('');
   const [copied, setCopied] = useState('');
-  const [auth, setAuth] = useState<{ token_set: boolean; source: string; dashboard_port: number } | null>(null);
+  const [auth, setAuth] = useState<{ token_set: boolean; source: string; dashboard_port: number; chat_pw_set: boolean } | null>(null);
   const [pwOpen, setPwOpen] = useState(false);
   const [pw1, setPw1] = useState('');
   const [pw2, setPw2] = useState('');
@@ -53,8 +53,8 @@ export function TailscalePanel() {
       .then(d => { if (d.success) setTs(d); })
       .catch(() => { /* tailscale absent anyway; panel renders the not-installed path */ });
     fetch(getApiUrl('/api/auth/status'))
-      .then(r => readJson<{ success: boolean; token_set: boolean; source: string; dashboard_port: number }>(r))
-      .then(d => { if (d.success) setAuth({ token_set: d.token_set, source: d.source, dashboard_port: d.dashboard_port }); })
+      .then(r => readJson<{ success: boolean; token_set: boolean; source: string; dashboard_port: number; chat_pw_set?: boolean }>(r))
+      .then(d => { if (d.success) setAuth({ token_set: d.token_set, source: d.source, dashboard_port: d.dashboard_port, chat_pw_set: !!d.chat_pw_set }); })
       .catch(() => { /* password row just stays blank */ });
   }, []);
   useEffect(() => { reload(); }, [reload]);
@@ -209,8 +209,11 @@ export function TailscalePanel() {
               )}
               <div className="flex flex-wrap items-center gap-2">
                 <div className={labelCls}>{t('page.setNetPw')}</div>
-                <Badge variant={auth?.token_set ? 'secondary' : 'outline'} className="px-1.5 py-0 text-[10px]">
-                  {auth?.token_set ? t('page.setNetPwOn') : t('page.setNetPwOff')}
+                <Badge variant={auth?.token_set || auth?.chat_pw_set ? 'secondary' : 'outline'}
+                       className="px-1.5 py-0 text-[10px]">
+                  {auth?.token_set ? t('page.setNetPwOn')
+                                   : auth?.chat_pw_set ? t('page.setNetPwByChat')
+                                   : t('page.setNetPwOff')}
                 </Badge>
                 {auth?.source === 'env' ? (
                   <span className={hintCls}>{t('page.setNetPwEnv')}</span>
@@ -229,7 +232,14 @@ export function TailscalePanel() {
                   </>
                 )}
               </div>
-              {!auth?.token_set && <div className={hintCls}>{t('page.setNetPwHint')}</div>}
+              {auth?.chat_pw_set && (
+                <div className={`${hintCls} max-w-[60ch]`}>
+                  {auth?.token_set ? t('page.setNetPwChatAlso') : t('page.setNetPwChatNote')}
+                </div>
+              )}
+              {!auth?.token_set && !auth?.chat_pw_set && (
+                <div className={hintCls}>{t('page.setNetPwHint')}</div>
+              )}
               <div className={labelCls}>{t('page.setNetTsRoutes')}</div>
               {ts.serve.length === 0 && <div className={hintCls}>{t('page.setNetTsNoRoutes')}</div>}
               {ts.serve.map(r => (
@@ -320,6 +330,7 @@ export function TailscalePanel() {
                         </div>
                         {!!pwErr && <div className="text-[11px] text-rose-500">{pwErr}</div>}
                         <div className={hintCls}>{t('page.setNetPwNote')}</div>
+                        <div className={hintCls}>{t('page.setNetPwAlt')}</div>
                       </>
                     )}
                   </div>

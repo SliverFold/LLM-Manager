@@ -655,6 +655,11 @@ export function SettingsButton() {
               <div className="py-1.5 border-b border-border last:border-b-0">
                 <div className={labelCls}>{t('page.waTitle')}</div>
                 <div className={hintCls}>{t('page.waHint')}</div>
+                {/* The fact users trip over: this account is not only the chat
+                    login — the Manager's own network gate accepts it too. */}
+                <div className="mt-1.5 max-w-[52ch] rounded-md border border-border/60 bg-muted/30 p-2 text-[10px] text-muted-foreground">
+                  {t('page.waManagerNote')}
+                </div>
                 <CustomSelect
                   className="mt-1.5 w-full max-w-[280px]"
                   triggerClassName="h-7 w-full rounded-md border border-border bg-background px-2 text-[11px]"
@@ -685,6 +690,9 @@ export function SettingsButton() {
                     <Shield className="h-3 w-3 shrink-0 text-muted-foreground" />
                     <div className="min-w-0 flex-1 text-[11px]">
                       <span className="font-mono">{wa.username || '?'}</span>
+                      {wa.password_set && (
+                        <Badge variant="outline" className="ml-2 px-1 py-0 text-[9px]">{t('page.waManagerTag')}</Badge>
+                      )}
                       {wa.portal_registered && (
                         <Badge variant="outline" className="ml-2 px-1 py-0 text-[9px]">{t('page.waPortal')}</Badge>
                       )}

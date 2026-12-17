@@ -170,6 +170,20 @@ def test_chat_password_unlocks_network_gate(monkeypatch, tmp_path):
     assert env.status_code == 404           # env key still works too
 
 
+def test_auth_status_advertises_chat_pw_coverage(monkeypatch, tmp_path):
+    """0.5.555: /api/auth/status tells the UI that the Hermes chat sign-in
+    account already works as a Manager login — boolean only, never a secret."""
+    monkeypatch.setattr(appmod, '_chat_pw_hashes', lambda: [])
+    c = _client(monkeypatch, tmp_path)
+    st = c.get('/api/auth/status').get_json()
+    assert st['token_set'] is False and st['chat_pw_set'] is False
+    monkeypatch.setattr(appmod, '_chat_pw_hashes',
+                        lambda: [_scrypt_hash('chat-pw-987')])
+    st = c.get('/api/auth/status').get_json()
+    assert st['chat_pw_set'] is True and st['token_set'] is False
+    assert 'chat-pw-987' not in str(st)
+
+
 def test_chat_pw_cache_invalidates_on_file_change(tmp_path, monkeypatch):
     """hash list is re-read when a config file changes (mtime/size signature)"""
     home = tmp_path / '.hermes'

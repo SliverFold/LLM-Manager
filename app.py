@@ -305,8 +305,13 @@ def auth_status_get():
     local = (remote in ('127.0.0.1', '::1')
              and not (xff and xff not in ('127.0.0.1', '::1')))
     src = 'env' if MANAGER_TOKEN else ('stored' if _auth_hash() else 'none')
+    # chat_pw_set: a Hermes chat sign-in account exists somewhere on this
+    # machine, and _net_token_ok() accepts that password too — so the UI can
+    # tell the user the account they made in Settings IS a Manager login
+    # (booleans only; no hash, no secret ever crosses this route).
     return jsonify({'success': True, 'token_set': src != 'none', 'source': src,
-                    'local': local, 'dashboard_port': DASHBOARD_PORT})
+                    'local': local, 'dashboard_port': DASHBOARD_PORT,
+                    'chat_pw_set': bool(_chat_pw_hashes())})
 
 
 @app.route('/api/auth/set-token', methods=['POST'])
