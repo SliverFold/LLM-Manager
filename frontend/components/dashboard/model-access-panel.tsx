@@ -32,6 +32,11 @@ interface MaStatus {
   // encodes this so a phone camera opens chat directly ('' = not served).
   chat_url?: string;
   db?: { registered: boolean; running: boolean; port: number };
+  // 0.5.569: what the RUNNING proxy is actually routing, and whether the last
+  // automatic refresh failed. 'stale' = the gateway is serving a table the cast
+  // no longer matches (a dead local route falls through to the cloud chain).
+  route_sync?: { action: string; at: number; reason: string; pending: boolean;
+                 local: string[]; cloud: string[]; stale: boolean };
 }
 
 interface FriendRow {
@@ -354,6 +359,22 @@ export function ModelAccessPanel() {
                 </div>
               ) : (
                 <div className={hintCls}>{t('ma.noTailscale')}</div>
+              )}
+              {/* 0.5.569: the route table decides what a friend's key can
+                  actually reach, and it now follows Start/Stop on its own —
+                  the card shows the result, and says so out loud if a refresh
+                  ever fails (a route left on a stopped port does not just
+                  error, it falls through to the cloud chain). */}
+              {!!st.route_sync && (st.route_sync.local.length || st.route_sync.cloud.length) ? (
+                <div className={hintCls}>
+                  {t('ma.routesNow', { local: st.route_sync.local.length,
+                                       cloud: st.route_sync.cloud.length })}
+                </div>
+              ) : null}
+              {st.route_sync?.stale && (
+                <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-600 dark:text-amber-400">
+                  {t('ma.routesStale')}
+                </div>
               )}
               {/* Keys — personal keys live in the LiteLLM key store: one small
                   loopback Postgres container, provisioned only on request. */}

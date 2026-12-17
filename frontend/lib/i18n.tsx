@@ -187,6 +187,8 @@ const en: Record<string, string> = {
   "ma.gwRunning": "gateway running",
   "ma.gwStopped": "gateway stopped",
   "ma.gwDown": "Start the LiteLLM gateway (sidebar) to publish it and hand out keys.",
+  "ma.routesNow": "routes: {local} local · {cloud} cloud — kept in step with Start/Stop",
+  "ma.routesStale": "Gateway routes are stale: it would not restart to pick up the current cast. Restart the gateway, or Start/Stop a service to retry.",
   "ma.publish": "Publish gateway on tailnet",
   "ma.publishHint": "Reachable by your tailnet devices at:",
   "ma.unpublish": "Unpublish",

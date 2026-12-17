@@ -3910,6 +3910,10 @@ echo "Starting service, log: {log_file}"
                     # Studio mints its own OpenAI key at launch — pull it off
                     # the log onto the card (clients dial with it).
                     _capture_studio_launch(service_key)
+                # The gateway routes every RUNNING card as svc-<key>; a card that
+                # comes up after the proxy has no route at all, so a friend's key
+                # aimed at it fails until someone remembers to press refresh.
+                _litellm_routes_may_have_changed(f'service start: {service_key}')
                 return jsonify({'success': True, 'message': 'Service started', 'output': result.stdout,
                                 'warnings': vram_warnings})
             else:
@@ -4029,6 +4033,11 @@ def stop_service(service_key):
                         'message': ('Service stopped (SIGKILL after the graceful '
                                     'stop deadline — the engine was not shutting down)'),
                     })
+            # A stopped card must leave the gateway table too: a svc-<key> route
+            # whose api_base is dead does not just error, it trips the cloud
+            # fallback chain, so a chat that should have failed fast starts
+            # spending cloud quota instead.
+            _litellm_routes_may_have_changed(f'service stop: {service_key}')
             return jsonify({'success': True, 'message': 'Service stopped', 'output': result.stdout})
         else:
             return jsonify({'success': False, 'message': 'Failed to stop service', 'error': result.stderr})
@@ -4087,6 +4096,9 @@ def remove_service(service_key):
     # Remove from the in-memory registry + persist to services.json
     del SERVICES[service_key]
     save_services_config()
+    # A removed card must leave the gateway table as well (its route would keep
+    # pointing at a port that nothing will ever own again).
+    _litellm_routes_may_have_changed(f'service removed: {service_key}')
 
     # Drop the bound Hermes chat profile for a removed service (best-effort).
     profile = _hermes_profile_for_service(service_key, service)
@@ -6374,10 +6386,25 @@ def model_access_status():
         if isinstance(rec, dict) and rec.get('key'):
             row['pair_uri'] = _ma_pair_uri(str(rec['key']), serve_url,
                                            rec.get('models') or row.get('models') or [])
+    with _LITELLM_SYNC_LOCK:
+        route_sync = {
+            'action': _LITELLM_SYNC['action'],
+            'at': _LITELLM_SYNC['at'],
+            'reason': _LITELLM_SYNC['reason'],
+            'pending': _LITELLM_SYNC['pending'],
+            'local': list(_LITELLM_SYNC_TABLE['local']),
+            'cloud': list(_LITELLM_SYNC_TABLE['cloud']),
+            # The one state the card has to show: the cast changed but the
+            # running proxy could not be restarted, so what it serves is NOT
+            # what the cast says (a stale route to a stopped port silently
+            # falls through to the cloud chain).
+            'stale': _LITELLM_SYNC['action'] == 'stale' and running,
+        }
     return jsonify({'success': True, 'port': port, 'gateway_running': running,
                     'keys': keys, 'keys_error': keys_error,
                     'db': {'registered': db_registered, 'running': db_running,
                            'port': MA_DB_PORT},
+                    'route_sync': route_sync,
                     'tailscale_installed': bool(ts.get('installed')),
                     'serve_possible': bool(ts.get('serve_possible')),
                     'serve_url': serve_url, 'chat_url': chat_url})
@@ -7925,14 +7952,16 @@ def _litellm_router_config():
     return local, cloud
 
 
-def _litellm_write_router(d):
-    """Generate <dir>/config.yaml from live state. Returns (summary, error)."""
+def _litellm_router_yaml(d):
+    """(yaml_text, summary, error) — the exact table the proxy WOULD load,
+    without touching the disk. Split out of the writer so a caller can decide
+    whether the change is worth applying at all (see _litellm_sync_routes)."""
     import yaml
     local, cloud = _litellm_router_config()
     if not local and not cloud:
-        return None, ('Nothing to route: no service is running and no cloud endpoint '
-                      'is saved. Start a service (or add one in the Cloud card), '
-                      'then start the gateway.')
+        return None, None, ('Nothing to route: no service is running and no cloud endpoint '
+                            'is saved. Start a service (or add one in the Cloud card), '
+                            'then start the gateway.')
     cfg = {'model_list': local + cloud,
            'litellm_settings': {'drop_params': True},
            'general_settings': {'master_key': _litellm_master_key(d)}}
@@ -7941,17 +7970,26 @@ def _litellm_write_router(d):
         cfg['router_settings'] = {'num_retries': 1,
                                   'fallbacks': [{e['model_name']: cloud_names}
                                                 for e in local]}
+    text = yaml.safe_dump(cfg, sort_keys=False)
+    return text, {'local': [e['model_name'] for e in local],
+                  'cloud': [c['model_name'] for c in cloud],
+                  'fallbacks': bool(local and cloud)}, None
+
+
+def _litellm_write_router(d):
+    """Generate <dir>/config.yaml from live state. Returns (summary, error)."""
+    text, summary, err = _litellm_router_yaml(d)
+    if err:
+        return None, err
     try:
         d.mkdir(parents=True, exist_ok=True)
         out = d / 'config.yaml'
-        out.write_text(yaml.safe_dump(cfg, sort_keys=False))
+        out.write_text(text)
         out.chmod(0o600)
     except OSError as e:
         return None, f'Could not write {d / "config.yaml"}: {e}'
-    return {'local': [e['model_name'] for e in local],
-            'cloud': [c['model_name'] for c in cloud],
-            'fallbacks': bool(local and cloud),
-            'path': str(out)}, None
+    summary['path'] = str(out)
+    return summary, None
 
 
 def _litellm_ensure_running():
@@ -7998,6 +8036,178 @@ def _litellm_ensure_running():
             break
         time.sleep(0.5)
     return False, f'LiteLLM proxy did not come up on :{port} — check ~/logs/litellm.log'
+
+
+# --- route freshness: keep a RUNNING gateway in step with the cast ---------
+# The proxy reads its route table when it starts, and LiteLLM will not add or
+# drop models on a live proxy without a database (verified against the vendored
+# 1.113: POST /model/new answers "Set `STORE_MODEL_IN_DB='True'` in your env"),
+# so a changed cast can only be applied by a fast restart. Doing it
+# automatically matters more than it looks: a route left pointing at a STOPPED
+# port does not merely fail, it trips the cloud FALLBACK chain — a friend on
+# the tailnet quietly pays for a cloud model after a local Stop, and a card
+# started after the gateway has no route at all. So: hash the table, act only
+# on a real change, debounce bursts (Stop->Start, a watchdog restart storm),
+# never bounce when there is nothing to route, and ring the alert bell instead
+# of dying quietly in a background thread.
+
+_LITELLM_SYNC_LOCK = threading.Lock()
+_LITELLM_SYNC = {'hash': '', 'at': 0.0,
+                 'action': '', 'reason': '', 'pending': False}
+# The route names from the last sync, for the card (model names only — never
+# the keys that sit next to them in the generated config).
+_LITELLM_SYNC_TABLE = {'local': [], 'cloud': []}
+_LITELLM_SYNC_DEBOUNCE_S = 5.0
+
+
+def _litellm_bounce(reason=''):
+    """Restart the proxy so it loads the freshly written config.yaml. SIGTERM,
+    wait for the port to drop, escalate to SIGKILL if it ignores the term: a
+    proxy that never went down would keep serving the OLD table while every
+    caller believes the new one is live. Returns (ok, message)."""
+    spec = installer.MEDIA_BACKENDS['litellm']
+
+    def _kill(sig):
+        for pid in _find_media_backend_pids('litellm'):
+            try:
+                os.kill(pid, sig)
+            except ProcessLookupError:
+                pass
+
+    def _gone(seconds):
+        deadline = time.time() + seconds
+        while time.time() < deadline and installer._port_listening(spec['port'], ttl=0):
+            time.sleep(0.3)
+        return not installer._port_listening(spec['port'], ttl=0)
+
+    _kill(signal.SIGTERM)
+    if not _gone(6):
+        _kill(signal.SIGKILL)
+        if not _gone(6):
+            return False, ('the gateway ignored SIGTERM and SIGKILL — it is still '
+                           'routing the old table')
+    return _litellm_ensure_running()
+
+
+def _litellm_sync_routes(reason=''):
+    """Apply the live cast to the gateway: write config.yaml, and restart the
+    proxy ONLY when the table actually changed. Returns (action, info) with
+    action in 'unchanged' | 'written' | 'restarted' | 'skip'."""
+    spec = installer.MEDIA_BACKENDS['litellm']
+    if not installer.detect_media_backend('litellm')['installed']:
+        return 'skip', 'LiteLLM is not installed'
+    d = Path(os.path.expanduser(spec['dir']))
+    text, summary, err = _litellm_router_yaml(d)
+    if err:
+        # Nothing to route (every card stopped and no cloud saved): a proxy with
+        # no models cannot be started or reloaded, so leave it exactly as it is.
+        return 'skip', err
+    h = hashlib.sha256(text.encode('utf-8')).hexdigest()
+    with _LITELLM_SYNC_LOCK:
+        seen = _LITELLM_SYNC['hash']
+    if seen != h:
+        try:
+            # A Manager restart forgets what it last synced, but the file on
+            # disk IS what the running proxy loaded — adopting it here keeps a
+            # backend restart from bouncing a gateway that is already correct.
+            if (d / 'config.yaml').read_text(encoding='utf-8') == text:
+                seen = h
+        except OSError:
+            pass
+    if seen == h:
+        with _LITELLM_SYNC_LOCK:
+            _LITELLM_SYNC.update(hash=h, at=time.time(),
+                                 action='unchanged', reason=reason)
+            _LITELLM_SYNC_TABLE.update(local=summary['local'], cloud=summary['cloud'])
+        return 'unchanged', summary
+    running = installer._port_listening(spec['port'], ttl=0)
+    s, werr = _litellm_write_router(d)
+    if werr:
+        log_issue('litellm-routes', werr, title='Gateway routes could not be written')
+        return 'skip', werr
+    with _LITELLM_SYNC_LOCK:
+        _LITELLM_SYNC.update(hash=h, at=time.time(),
+                             action='written', reason=reason)
+        _LITELLM_SYNC_TABLE.update(local=s['local'], cloud=s['cloud'])
+    if not running:
+        return 'written', s  # nothing to bounce; the gateway's next Start loads it
+    ok, msg = _litellm_bounce(reason)
+    with _LITELLM_SYNC_LOCK:
+        _LITELLM_SYNC['action'] = 'restarted' if ok else 'stale'
+    if not ok:
+        log_issue('litellm-routes',
+                  f'routes changed ({reason}) but the gateway could not restart: {msg}',
+                  title='Gateway routes are stale')
+        return 'skip', msg
+    print(f'litellm: routes refreshed ({reason}) — {len(s["local"])} local + '
+          f'{len(s["cloud"])} cloud', flush=True)
+    return 'restarted', s
+
+
+def _litellm_routes_may_have_changed(reason=''):
+    """The hook for a service Start / Stop / remove: never runs on the request
+    path, and a burst of flips collapses into ONE sync (the debounce window is
+    also what lets a Stop->Start settle before the table is judged)."""
+    with _LITELLM_SYNC_LOCK:
+        if _LITELLM_SYNC['pending']:
+            return
+        _LITELLM_SYNC['pending'] = True
+
+    def _run():
+        time.sleep(_LITELLM_SYNC_DEBOUNCE_S)
+        with _LITELLM_SYNC_LOCK:
+            _LITELLM_SYNC['pending'] = False
+        try:
+            action, info = _litellm_sync_routes(reason)
+            if action == 'skip' and isinstance(info, str) and info:
+                print(f'litellm: routes not refreshed ({reason}): {info}', flush=True)
+        except Exception as e:
+            # Forget the remembered hash so the next flip retries rather than
+            # staying stuck on a half-applied table.
+            with _LITELLM_SYNC_LOCK:
+                _LITELLM_SYNC['hash'] = ''
+            log_issue('litellm-routes', f'auto-refresh failed ({reason}): {e}',
+                      title='Gateway routes could not refresh')
+
+    threading.Thread(target=_run, daemon=True, name='litellm-routes').start()
+
+
+def _hermes_profiles_boot_check(profiles_root=None):
+    """Re-point every EXISTING card-bound Hermes profile at its card's current
+    endpoint and key, instead of waiting for someone to click that card's Chat
+    button — the only other place that re-bind happens. Deliberately narrow:
+    port and key only. It does NOT touch model.default, because with the engine
+    asleep its served id is only a guess and overwriting a good value with a
+    guess would be a new bug rather than a fix. Profiles that do not exist yet
+    are left alone (creating them at boot would surprise a fresh install), the
+    '' profile (the user's own default) is never touched from here, and
+    gateway-bound profiles need nothing — the gateway port never moves.
+    Idempotent: _apply_profile_settings only shells out when a value actually
+    differs, and a key whose hash marker no longer matches is re-verified
+    against the live card (the silent 401 class)."""
+    root = Path(profiles_root) if profiles_root else (Path.home() / '.hermes' / 'profiles')
+    for key, service in list(SERVICES.items()):
+        try:
+            profile = _hermes_profile_for_service(key, service)
+            if not profile:
+                continue
+            pdir = root / profile
+            if not (pdir / 'config.yaml').exists():
+                continue
+            port = _service_api_port(key, service)
+            if not port:
+                continue
+            api_key = service.get('api_key', '')
+            if api_key:
+                _write_profile_env(pdir, 'HERMES_MODEL_API_KEY', api_key)
+            _apply_profile_settings(profile, pdir, [
+                ('model.base_url', f'http://127.0.0.1:{port}/v1'),
+                ('model.api_key', api_key),
+            ], _hermes_env())
+        except Exception as e:
+            log_issue('hermes-profiles',
+                      f'could not re-check {profile} against card {key}: {e}',
+                      title='A chat profile points at the wrong endpoint')
 
 
 def _point_hermes_profile_at_gateway(service_key, service):
@@ -8274,6 +8484,9 @@ def cloud_add():
         _cloud_save(eps)
     except OSError as e:
         return jsonify({'success': False, 'message': str(e)}), 500
+    # A new cloud endpoint is also a new route (and a new fallback target for
+    # every local one), so a running gateway needs it, not just the file.
+    _litellm_routes_may_have_changed(f'cloud endpoint added: {eid}')
     return jsonify({'success': True, 'id': eid, 'endpoint': _cloud_public(eid, eps[eid])})
 
 
@@ -8302,6 +8515,10 @@ def cloud_remove():
                            capture_output=True, text=True, timeout=30, env=_hermes_env())
         except Exception:
             pass
+    # The endpoint's route (and its slot in every local model's fallback list)
+    # is gone too — a running proxy still routing it would hand chats a dead
+    # upstream.
+    _litellm_routes_may_have_changed(f'cloud endpoint removed: {eid}')
     return jsonify({'success': True})
 
 
@@ -14337,36 +14554,36 @@ def media_stop():
 @app.route('/api/litellm/router', methods=['POST'])
 def litellm_router_regenerate():
     """Rebuild ~/litellm/config.yaml from live Manager state (running services
-    + saved cloud endpoints) and bounce the proxy so it picks the routes up.
-    Body (optional): {restart: bool, default true}. This is what a service
-    start/stop implicitly needs — call it after changing the cast."""
+    + saved cloud endpoints) and, when the table actually CHANGED, bounce the
+    proxy so it picks the routes up. Body (optional): {restart: bool, default
+    true}. This is the same path the service Start/Stop hooks use
+    (_litellm_sync_routes), so pressing refresh and the automatic refresh can
+    never disagree about what the routes should be — and refresh on an
+    unchanged cast no longer restarts a working gateway out from under chats
+    that are using it."""
     spec = installer.MEDIA_BACKENDS['litellm']
     if not installer.detect_media_backend('litellm')['installed']:
         return jsonify({'success': False,
                         'message': 'LiteLLM is not installed — use its Backend Installers card first'}), 400
-    summary, err = _litellm_write_router(Path(os.path.expanduser(spec['dir'])))
-    if err:
-        return jsonify({'success': False, 'message': err}), 400
     body = request.get_json(silent=True) or {}
-    restart = body.get('restart', True)
-    pids = _find_media_backend_pids('litellm')
-    if restart and pids:
-        for pid in pids:
-            try:
-                os.kill(pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-        deadline = time.time() + 6
-        while time.time() < deadline and installer._port_listening(spec['port'], ttl=0):
-            time.sleep(0.3)
-        ok, msg = _litellm_ensure_running()  # relaunch with the fresh config
-        if not ok:
-            return jsonify({'success': False, 'summary': summary, 'message': msg}), 500
-        return jsonify({'success': True, 'summary': summary, 'restarted': True})
-    running = installer._port_listening(spec['port'], ttl=0)
-    return jsonify({'success': True, 'summary': summary, 'restarted': False,
-                    'note': ('gateway is running — routes apply on its next start'
-                             if running else 'gateway is not running')})
+    if not body.get('restart', True):
+        summary, err = _litellm_write_router(Path(os.path.expanduser(spec['dir'])))
+        if err:
+            return jsonify({'success': False, 'message': err}), 400
+        running = installer._port_listening(spec['port'], ttl=0)
+        return jsonify({'success': True, 'summary': summary, 'restarted': False,
+                        'note': ('gateway is running — routes apply on its next start'
+                                 if running else 'gateway is not running')})
+    action, info = _litellm_sync_routes('manual refresh')
+    if action == 'skip':
+        message = info if isinstance(info, str) else 'could not refresh the routes'
+        return jsonify({'success': False, 'message': message}), (
+            400 if ('not installed' in message or 'Nothing to route' in message) else 500)
+    return jsonify({'success': True,
+                    'summary': info if isinstance(info, dict) else None,
+                    'restarted': action == 'restarted',
+                    'note': {'unchanged': 'routes already match the cast — no restart needed',
+                             'written': 'gateway is not running — routes apply on its next start'}.get(action, '')})
 
 
 @app.route('/api/media/logs')
@@ -16814,6 +17031,28 @@ if __name__ == '__main__':
     # and caps oversized service logs. Background thread; silent by default.
     threading.Thread(target=_watchdog_loop, daemon=True,
                      name='watchdog').start()
+
+    # Gateway routes and card-bound chat profiles go stale in the one window
+    # nobody watches: while the Manager itself is down. The proxy reads its
+    # route table when IT starts, and a chat profile's endpoint is only
+    # re-pointed when someone clicks that card's Chat button — so after a
+    # backend restart that re-probed ports, a friend's key or a local chat can
+    # still be dialing last week's endpoint. One pass, off the request path,
+    # after the cast has had a moment to settle.
+    def _routes_and_profiles_boot_check():
+        time.sleep(8)
+        try:
+            action, info = _litellm_sync_routes('boot')
+            if action == 'skip' and isinstance(info, str) and info:
+                print(f'litellm: boot route check: {info}', flush=True)
+        except Exception as e:
+            log_issue('litellm-routes', f'boot route check failed: {e}')
+        try:
+            _hermes_profiles_boot_check()
+        except Exception as e:
+            log_issue('hermes-profiles', f'boot profile sweep failed: {e}')
+    threading.Thread(target=_routes_and_profiles_boot_check, daemon=True,
+                     name='routes-boot').start()
 
     # Production WSGI server. Flask's built-in dev server is single-ish and
     # drops connections under the dashboard's concurrent polling — the known
