@@ -1,0 +1,290 @@
+"""Friend setup scripts: one generator, two platforms (Linux/macOS + Windows).
+
+The Windows half is the part that cannot be eyeballed. A friend on a stock
+Windows box has no bash, so handing them the bash script failed at line one with
+nothing readable to show for it; the fix is a second template. Three things can
+go wrong after that, and none of them show up by reading the text:
+
+  * the two scripts drift, so a Windows friend gets a different Hermes setup than
+    a Linux one (the two parity tests),
+  * the generated PowerShell does not parse, or reads as something other than the
+    config rewrite it looks like (the parse test, and the rewrite test that runs
+    the generated code against a throwaway Hermes folder), and
+  * the script fails quietly: no Hermes folder, no write, and still 'config
+    written' on the screen (the no-home test, which asserts the exit code).
+
+The rewrite test is the one that earns its keep. It runs the script's own YAML
+block-strip and file writes under a real PowerShell, against a Hermes folder that
+already has settings in it, and compares against the Python the bash script runs.
+Idempotency is part of it: the script tells users re-running is safe.
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import app as appmod  # noqa: E402
+
+
+FRIEND = {'id': 'fr-test', 'name': "Ada O'Brien", 'viking_user': 'ada',
+          'secret': 'fk-supersecret', 'litellm_key': 'sk-litellm-secret',
+          'models': ['qwen-max'], 'rpm': 30, 'created': '2026-01-01T00:00:00+00:00'}
+
+CFG_FIXTURE = """model:
+  default: some-local-model
+  provider: lmstudio
+  base_url: http://127.0.0.1:1234/v1
+appearance:
+  theme: dark
+memory:
+  provider: builtin
+delegation:
+  enabled: true
+"""
+
+# What the rewrite must produce on both platforms. Each script carries its values
+# in its own variables, so these are the structural tokens plus the env key names.
+SHARED_TOKENS = ('default: ', 'provider: custom', 'base_url: ', 'streaming: true',
+                 'api_key: ', 'memory:', 'provider: openviking', 'openviking:',
+                 'endpoint: ', 'agent: hermes',
+                 'OPENVIKING_API_KEY=', 'OPENVIKING_ACCOUNT=', 'OPENVIKING_USER=')
+
+PWSH = next((p for p in (os.environ.get('LLM_MANAGER_PWSH'), shutil.which('pwsh'),
+                         shutil.which('pwsh.exe')) if p), None)
+needs_pwsh = pytest.mark.skipif(not PWSH, reason='no PowerShell on this shard')
+
+
+def _scripts():
+    return (appmod._friend_script_text(FRIEND, 'manager.tailnet.ts', 'linux'),
+            appmod._friend_script_text(FRIEND, 'manager.tailnet.ts', 'windows'))
+
+
+def _run(code, env=None):
+    return subprocess.run([PWSH or 'pwsh', '-NoProfile', '-NonInteractive', '-Command', code],
+                          capture_output=True, text=True, timeout=180, env=env)
+
+
+def _ps_vars(script):
+    """The generated value assignments, picked out of the script so the harness
+    cannot quietly test different values than the friend would get."""
+    lines = [ln for ln in script.split('\n') if re.match(r"^\$(Model|Viking)\w+\s*=", ln)]
+    assert len(lines) == 6, lines
+    return '\n'.join(lines)
+
+
+def _extract(script, marker):
+    """The block between `# [marker]` and `# [/marker]` in the generated script."""
+    start = script.index(f'# [{marker}]')
+    end = script.index(f'# [/{marker}]', start)
+    return script[script.index('\n', start) + 1:end]
+
+
+def _extract_fn(script, name):
+    """A top-level PowerShell function, by name (its body has no column-0 brace)."""
+    body = script[script.index(f'function {name}'):]
+    return body[:body.index('\n}\n') + 3]
+
+
+# ---------------------------------------------------------------- generating --
+
+def test_windows_platform_gets_powershell_not_translated_bash():
+    unix, win = _scripts()
+    assert unix.startswith('#!/usr/bin/env bash')
+    assert not win.startswith('#!')
+    # A Windows box with no bash: the shebang WAS the whole failure, so the
+    # Windows template has to be PowerShell end to end, network step included.
+    assert '$ErrorActionPreference' in win
+    assert 'winget install --id Tailscale.Tailscale' in win
+    assert 'tailscale.com/install.sh' not in win
+
+
+def test_generated_windows_script_is_ascii_and_fully_substituted():
+    # Hand-pasted into a terminal; a non-ASCII character can be mangled by the
+    # console code page, exactly like the shipped .ps1 files, so keep it ASCII.
+    _, win = _scripts()
+    win.encode('ascii')
+    for ph in ('__NAME__', '__HOST__', '__MODEL_URL__', '__MODEL_KEY__',
+               '__MODEL_NAME__', '__VIKING_URL__', '__VIKING_KEY__', '__VIKING_USER__'):
+        assert ph not in win, f'{ph} never got replaced'
+    assert "Ada O''Brien" in win  # apostrophe doubled, the PowerShell way
+
+
+def test_both_platforms_resolve_the_same_values():
+    unix, win = _scripts()
+    for value in ('sk-litellm-secret', 'fk-supersecret', 'qwen-max',
+                  'ada', 'manager.tailnet.ts'):
+        assert value in unix, f'linux script lost {value!r}'
+        assert value in win, f'windows script lost {value!r}'
+
+
+def test_both_platforms_write_the_same_hermes_configuration():
+    unix, win = _scripts()
+    for token in SHARED_TOKENS:
+        assert token in unix, f'linux script lost {token!r}'
+        assert token in win, f'windows script lost {token!r}'
+
+
+def test_windows_script_targets_the_native_windows_hermes_home():
+    """%LOCALAPPDATA%\\hermes, not ~/.hermes -- that path belongs to a WSL2 install,
+    where the bash script is the right one. Saying so is part of the contract."""
+    _, win = _scripts()
+    assert "Join-Path $env:LOCALAPPDATA 'hermes'" in win
+    assert '$env:HERMES_HOME' in win             # an override must still win
+    assert 'WSL2' in win and '~/.hermes' in win  # tells the user which script to use
+    # 0600 has no chmod here; the script says why instead of pretending.
+    assert 'ACL' in win
+
+
+def test_ps_literal_refuses_values_that_would_end_the_statement():
+    assert appmod._ps_literal("Ada O'Brien") == "Ada O''Brien"
+    assert appmod._ps_literal('plain') == 'plain'
+    assert appmod._ps_literal('two\nlines') == 'ERROR'
+
+
+def test_script_route_serves_the_platform_that_was_asked_for(monkeypatch):
+    monkeypatch.setattr(appmod, '_friends_load', lambda: [dict(FRIEND)])
+    c = appmod.app.test_client()
+    j = c.get('/api/model-access/friend/script?id=fr-test').get_json()
+    assert j['success'] and j['script'].startswith('#!/usr/bin/env bash')
+    j = c.get('/api/model-access/friend/script?id=fr-test&platform=windows').get_json()
+    assert j['success'] and '$ErrorActionPreference' in j['script']
+    # An unknown platform must not land in the Windows branch by accident.
+    j = c.get('/api/model-access/friend/script?id=fr-test&platform=solaris').get_json()
+    assert j['script'].startswith('#!/usr/bin/env bash')
+    assert c.get('/api/model-access/friend/script?id=nope').status_code == 404
+
+
+def test_the_ui_offers_the_choice_and_the_copy_no_longer_apologises():
+    """Docs-vs-code guard: this feature used to tell the user a PowerShell script
+    was 'still on the parity plan'. If that sentence comes back while the template
+    exists, the UI is lying again."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    panel = open(os.path.join(root, 'frontend', 'components', 'dashboard',
+                              'model-access-panel.tsx'), encoding='utf-8').read()
+    hints = open(os.path.join(root, 'frontend', 'lib', 'i18n.tsx'), encoding='utf-8').read()
+    assert '&platform=' in panel and 'switchScriptPlatform' in panel
+    assert 'ma.frScriptWin' in panel and 'ma.frScriptUnix' in panel
+    for stale in ('parity plan', 'PowerShell version of this script is still'):
+        assert stale not in hints, f'stale copy: {stale!r}'
+
+
+# --------------------------------------------------------------- running it --
+
+@needs_pwsh
+def test_generated_windows_script_parses():
+    """ParseFile reports errors without running anything, which is what makes this
+    safe here: the generated text installs software on a real box."""
+    _, win = _scripts()
+    tmp = os.path.join(os.path.dirname(os.path.abspath(__file__)), '_friend_parse.tmp.ps1')
+    with open(tmp, 'w', encoding='ascii') as fh:
+        fh.write(win)
+    try:
+        r = _run("$errs = $null; [Management.Automation.Language.Parser]"
+                 f"::ParseFile('{tmp}', [ref]$null, [ref]$errs) | Out-Null; "
+                 "$errs | ForEach-Object { $_.ToString() }")
+    finally:
+        os.unlink(tmp)
+    assert not r.stdout.strip(), r.stdout + r.stderr
+
+
+@needs_pwsh
+def test_windows_rewrite_produces_what_the_bash_scripts_python_produces():
+    """Run the generated script's own YAML block-strip and compare it with the
+    strip_block inside the bash script's heredoc, on the same fixture."""
+    _, win = _scripts()
+    fn = _extract_fn(win, 'Remove-TopYamlBlock')
+    fixture = os.path.join(os.path.dirname(os.path.abspath(__file__)), '_friend_cfg.tmp.yaml')
+    with open(fixture, 'w', encoding='utf-8') as fh:
+        fh.write(CFG_FIXTURE)
+    try:
+        r = _run(f"{fn}\n$cfg = Get-Content -LiteralPath '{fixture}' -Raw\n"
+                 "$out = Remove-TopYamlBlock -Text (Remove-TopYamlBlock -Text $cfg -Key 'model') -Key 'memory'\n"
+                 "Write-Output $out")
+    finally:
+        os.unlink(fixture)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+    def strip_block(text, key):
+        """The Python the bash script's heredoc runs, copied for comparison."""
+        out, skip = [], False
+        for ln in text.splitlines():
+            if ln.startswith(key + ':'):
+                skip = True
+                continue
+            if skip and ln and not ln[0].isspace():
+                skip = False
+            if not skip:
+                out.append(ln)
+        return '\n'.join(out)
+
+    def norm(s):
+        return [ln.rstrip() for ln in s.replace('\r\n', '\n').split('\n') if ln.strip()]
+
+    expected = strip_block(strip_block(CFG_FIXTURE, 'model'), 'memory')
+    assert norm(r.stdout) == norm(expected), r.stdout
+    kept = '\n'.join(norm(r.stdout))
+    for keep in ('theme: dark', 'enabled: true', 'appearance:', 'delegation:'):
+        assert keep in kept, f'lost {keep!r}'
+    for gone in ('some-local-model', 'provider: lmstudio', 'provider: builtin'):
+        assert gone not in kept, f'{gone!r} should have been rewritten'
+
+
+@needs_pwsh
+def test_windows_rewrite_lands_on_disk_and_is_safe_to_run_twice(tmp_path):
+    """The whole config step, executed: a Hermes folder that already has settings,
+    the generated code pointed at it with HERMES_HOME, then the files read back."""
+    _, win = _scripts()
+    home = tmp_path / 'hermes'
+    home.mkdir()
+    (home / 'config.yaml').write_text(CFG_FIXTURE, encoding='utf-8')
+    (home / '.env').write_text('SOME_OTHER=keep\nOPENVIKING_USER=stale\n', encoding='utf-8')
+
+    code = (_ps_vars(win) + '\n'
+            + _extract_fn(win, 'Remove-TopYamlBlock') + '\n'
+            + _extract(win, 'config-step'))
+    env = dict(os.environ, HERMES_HOME=str(home), LOCALAPPDATA='')
+    for run_no in (1, 2):
+        r = _run(code, env=env)
+        assert r.returncode == 0, f'run {run_no}: {r.stdout}{r.stderr}'
+
+    cfg = (home / 'config.yaml').read_bytes()
+    assert not cfg.startswith(b'\xef\xbb\xbf'), 'BOM: Windows PowerShell would have written one'
+    cfg = cfg.decode('utf-8')
+    for want in ('provider: custom', 'api_key: sk-litellm-secret', 'provider: openviking',
+                 'agent: hermes', 'theme: dark', 'enabled: true', 'base_url: https://',
+                 'default: qwen-max'):
+        assert want in cfg, f'config.yaml missing {want!r}'
+    for gone in ('some-local-model', 'provider: lmstudio', 'provider: builtin'):
+        assert gone not in cfg, f'{gone!r} survived the rewrite'
+    # Safe to re-run, as the script promises: no duplicated blocks.
+    assert cfg.count('provider: custom') == 1, cfg
+    assert cfg.count('provider: openviking') == 1, cfg
+
+    env_txt = (home / '.env').read_text(encoding='utf-8')
+    assert 'SOME_OTHER=keep' in env_txt, 'unrelated env line was dropped'
+    assert 'stale' not in env_txt, 'old OPENVIKING_USER survived'
+    for key in ('OPENVIKING_API_KEY=***', 'OPENVIKING_ACCOUNT=ada', 'OPENVIKING_USER=ada'):
+        assert env_txt.count(key) == 1, env_txt
+
+
+@needs_pwsh
+def test_windows_rewrite_stops_with_a_reason_when_there_is_no_hermes_folder(tmp_path):
+    """Pasted into the wrong shell (or a session with no LOCALAPPDATA), the old
+    shape printed 'config written' while writing nothing. Now it stops."""
+    _, win = _scripts()
+    code = _ps_vars(win) + '\n' + _extract(win, 'config-step')
+    env = {k: v for k, v in os.environ.items() if k not in ('HERMES_HOME', 'LOCALAPPDATA')}
+    env['LOCALAPPDATA'] = str(tmp_path / 'does-not-exist')
+    r = _run(code, env=env)
+    assert r.returncode != 0, r.stdout
+    assert 'config written' not in r.stdout
+    assert 'install Hermes' in r.stdout
+    env['LOCALAPPDATA'] = ''
+    r = _run(code, env=env)
+    assert r.returncode != 0, r.stdout
+    assert 'config written' not in r.stdout
+    assert 'HERMES_HOME' in r.stdout

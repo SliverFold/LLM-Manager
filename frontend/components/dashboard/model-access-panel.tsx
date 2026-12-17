@@ -73,6 +73,10 @@ export function ModelAccessPanel() {
   const [fRpm, setFRpm] = useState('');
   const [scriptOpen, setScriptOpen] = useState('');
   const [scriptText, setScriptText] = useState('');
+  // Which machine the FRIEND runs, not the machine this page is open in: the
+  // Manager can sit on Linux while the friend is the Windows box. A bash script
+  // on that box cannot even start, so the choice is part of the UI, not a nicety.
+  const [scriptPlatform, setScriptPlatform] = useState<'unix' | 'windows'>('unix');
   const refreshFriends = useCallback(() => {
     fetch(getApiUrl('/api/model-access/friends'))
       .then(r => readJson<{ success: boolean; friends?: FriendRow[] }>(r))
@@ -96,7 +100,16 @@ export function ModelAccessPanel() {
         toast.success(t('ma.frMinted'));
         setFName(''); setFRpm('');
         refreshFriends();
-        if (d.script) { setScriptText(d.script); setScriptOpen(d.friend?.id || 'new'); }
+        if (d.script) {
+          setScriptText(d.script);
+          const fid = d.friend?.id || 'new';
+          setScriptOpen(fid);
+          if (scriptPlatform === 'windows' && fid !== 'new') {
+            // The mint hands back the bash script; swap it for the one this user
+            // last chose rather than showing a script their box cannot run.
+            await fetchScript(fid, 'windows');
+          }
+        }
       } else {
         toast.error(`${t('ma.frMintFail')}: ${(d.message || '').slice(0, 160)}`);
       }
@@ -126,9 +139,27 @@ export function ModelAccessPanel() {
     try {
       const res = await fetch(getApiUrl(`/api/model-access/friend/script?id=${encodeURIComponent(id)}`));
       const d = await readJson<{ success: boolean; script?: string }>(res);
-      if (d.success && d.script) { setScriptText(d.script); setScriptOpen(id); }
+      if (d.success && d.script) {
+        setScriptText(d.script); setScriptOpen(id);
+        // The last choice is remembered across openings, so honour it here too.
+        if (scriptPlatform === 'windows') await fetchScript(id, 'windows');
+      }
     } catch { /* modal simply does not open */ }
     setBusy(false);
+  };
+  const fetchScript = async (id: string, platform: string) => {
+    try {
+      const res = await fetch(getApiUrl(`/api/model-access/friend/script?id=${encodeURIComponent(id)}&platform=${platform}`));
+      const d = await readJson<{ success: boolean; script?: string }>(res);
+      if (d.success && d.script) setScriptText(d.script);
+    } catch { /* keep the script already on screen */ }
+  };
+  const switchScriptPlatform = (p: 'unix' | 'windows') => {
+    if (p === scriptPlatform) return;
+    setScriptPlatform(p);
+    // 'new' means a mint whose id never came back; there is nothing to re-fetch,
+    // and the bash text on screen matches the reset choice below.
+    if (scriptOpen && scriptOpen !== 'new') void fetchScript(scriptOpen, p);
   };
   const reload = useCallback(() => {
     refreshFriends();
@@ -464,6 +495,15 @@ export function ModelAccessPanel() {
                       onClick={() => setScriptOpen('')}>
                 <X className="h-4 w-4" />
               </button>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] uppercase tracking-wide text-muted-foreground">{t('ma.frScriptOs')}</span>
+              {(['unix', 'windows'] as const).map(p => (
+                <button key={p} type="button" onClick={() => switchScriptPlatform(p)}
+                        className={`h-6 rounded-md border px-2 text-[11px] ${scriptPlatform === p ? 'border-foreground bg-muted text-foreground' : 'border-border text-muted-foreground hover:text-foreground'}`}>
+                  {p === 'unix' ? t('ma.frScriptUnix') : t('ma.frScriptWin')}
+                </button>
+              ))}
             </div>
             <pre className="max-h-[46vh] select-all overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted/30 p-2 font-mono text-[10px] leading-snug">{scriptText}</pre>
             <div className="flex items-center gap-2">

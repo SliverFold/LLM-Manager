@@ -82,8 +82,8 @@ Still open inside this section:
 - `os.chmod(..., 0o600)` on `manager.key` / `db.key` / router config is a
   near-no-op on Windows (read-only bit). Files under a user profile are already
   ACL'd to that user + admins, so this is hardening, not exposure.
-- The friend-access download (`_friend_script_text`) is bash; a Windows friend
-  gets a script that cannot run. Belongs with Section 3.
+- The friend-access download (`_friend_script_text`) now has a PowerShell sibling
+  (`FRIEND_SCRIPT_PS`, `?platform=windows`); see Section 3, marked done there.
 
 ## Section 2 — Tailscale rail (remote access) — DONE pending CI + hardware check
 
@@ -139,17 +139,21 @@ Audited rather than assumed:
   rich rule inserted before `--reload`. Pinned in
   `tests/test_gate.py::test_firewall_commands_open_mdns_for_peer_discovery`
   across windows / ufw / firewalld / none.
-- **Friend access on Windows is buildable work, not an upstream wall.** The
-  earlier claim here — that Hermes desktop has no Windows build — was wrong
-  (corrected in 0.5.562; Hermes lists Windows 10/11 x64 and ARM64 as Tier 1:
-  Store / signed `.appinstaller` MSIX on Windows 11 22H2+, or `install.ps1`
-  with `iex (irm https://hermesagent.com/install.ps1)`). What is actually true:
-  `FRIEND_SCRIPT` is bash, so a Windows friend cannot paste it into PowerShell.
-  A `.ps1` sibling is straightforward — `winget install Tailscale.Tailscale`,
-  the `install.ps1` one-liner, then the same `config.yaml` model/Viking edit —
-  and that config-edit half is the only genuinely shared logic. Meanwhile the
-  script dialog points a Windows friend at `install.ps1` instead of implying
-  their platform has no Hermes.
+- **Friend access on Windows: DONE (0.5.565), and it was buildable work, not an
+  upstream wall.** The earlier claim here — that Hermes desktop has no Windows
+  build — was wrong (corrected in 0.5.562; Hermes lists Windows 10/11 x64 and
+  ARM64 as Tier 1: Store / signed `.appinstaller` MSIX on Windows 11 22H2+, or
+  `install.ps1` with `iex (irm https://hermesagent.com/install.ps1)`). What was
+  actually true is that `FRIEND_SCRIPT` is bash, so a Windows friend could not run
+  it at all. Landed: `FRIEND_SCRIPT_PS` selected with `?platform=windows` plus a
+  *Friend runs: Linux / macOS | Windows* switch (the friend's OS, not the
+  browser's), `winget install --id Tailscale.Tailscale -e`, `%LOCALAPPDATA%\hermes`
+  as the Hermes folder with the script saying a WSL2 install wants the bash one,
+  and a pure-PowerShell `config.yaml`/`.env` rewrite because the friend's `python3`
+  may not be on PATH. `tests/test_friend_scripts.py` runs that generated code under
+  a real PowerShell — parse, block-strip compared line-for-line against the Python
+  the bash script runs, then the config step against a throwaway Hermes folder,
+  twice, for no duplicated blocks and no BOM.
 - The network password gate already restarts the Manager through
   `pc.restart_manager_windows`.
 

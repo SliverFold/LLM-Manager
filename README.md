@@ -285,8 +285,10 @@ can hand out safely:
   rig.
 - **Friends** — after inviting a friend to your tailnet, one click mints them
   a full account: a key scoped to the models you choose, their own OpenViking
-  memory space, and a setup script for their machine. Revoking kills the key
-  and the memory account together.
+  memory space, and a setup script for their machine — pick **Linux / macOS** or
+  **Windows** there, because the script has to match the *friend's* OS, not the
+  one you are browsing from. Revoking kills the key and the memory account
+  together.
 
 Getting that URL to other machines is the **Tailscale** section on the same
 card: publishing the gateway port with *tailscale serve* yields
