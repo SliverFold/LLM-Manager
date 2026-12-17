@@ -360,7 +360,12 @@ def test_windows_rewrite_stops_with_a_reason_when_there_is_no_hermes_folder(tmp_
     shape printed 'config written' while writing nothing. Now it stops."""
     _, win = _scripts()
     code = _ps_vars(win) + '\n' + _extract(win, 'config-step')
-    env = {k: v for k, v in os.environ.items() if k not in ('HERMES_HOME', 'LOCALAPPDATA')}
+    # No candidate at all: HERMES_HOME unset and neither Windows folder present.
+    # APPDATA must be dropped explicitly -- on a real Windows runner it is always
+    # set, so leaving it in the environment silently gives the script a candidate
+    # and it correctly reports "install Hermes" instead of "I cannot tell where".
+    env = {k: v for k, v in os.environ.items()
+           if k not in ('HERMES_HOME', 'LOCALAPPDATA', 'APPDATA')}
     env['LOCALAPPDATA'] = str(tmp_path / 'does-not-exist')
     r = _run(code, env=env)
     assert r.returncode != 0, r.stdout
