@@ -5966,9 +5966,29 @@ def _ts_service_active(name: str) -> bool:
         return False
 
 
+def _ts_exe() -> str:
+    """Path to the tailscale CLI ('' when absent).
+
+    PATH first — on Windows shutil.which honours PATHEXT, so a plain
+    which('tailscale') finds tailscale.exe when the dir is on PATH. It is not
+    always: the Windows installer can leave %PROGRAMFILES%\\Tailscale off PATH
+    (the Store build certainly does), and a missed binary read as 'Tailscale is
+    not installed on this machine' on a machine that had it running."""
+    w = shutil.which('tailscale')
+    if w:
+        return w
+    if pc.IS_WINDOWS:
+        for base in (os.environ.get('PROGRAMFILES'), os.environ.get('PROGRAMFILES(X86)')):
+            if base:
+                cand = Path(base) / 'Tailscale' / 'tailscale.exe'
+                if cand.is_file():
+                    return str(cand)
+    return ''
+
+
 def _ts_run(args: list, timeout: float = 8.0) -> tuple:
     """Run one tailscale CLI probe: (returncode, merged output). 127 = no binary."""
-    exe = shutil.which('tailscale')
+    exe = _ts_exe()
     if not exe:
         return 127, 'tailscale binary not found'
     try:
@@ -6030,6 +6050,13 @@ def _ts_parse_serve(out: str) -> list:
 def _ts_setup_commands() -> list:
     """Install/start lines for THIS distro — copy-paste only; the daemon install
     needs root and the user unit backend must never pretend to sudo."""
+    if pc.IS_WINDOWS:
+        # /etc/os-release does not exist here, so the old code handed Windows
+        # users 'curl ... | sh'. winget is the documented route; the Microsoft
+        # Store build ships the same tailscale.exe CLI (found via _ts_exe even
+        # when it is not on PATH).
+        return ['winget install --id Tailscale.Tailscale -e',
+                'tailscale up']
     dist = ''
     try:
         with open('/etc/os-release') as f:
@@ -6051,12 +6078,22 @@ def _ts_state(force: bool = False) -> dict:
     with _TS_LOCK:
         if not force and _ts_cache.get('data') and now - _ts_cache['t'] < 60:
             return _ts_cache['data']
-    installed = bool(shutil.which('tailscale'))
-    daemon = ''
-    if installed:
-        daemon = 'active' if _ts_service_active('tailscaled') else 'inactive'
+    installed = bool(_ts_exe())
     rc, out = _ts_run(['status', '--json'])
     st = _ts_parse_status(out) if rc == 0 else {}
+    daemon = ''
+    if installed:
+        if pc.IS_WINDOWS:
+            # There is no systemd unit to ask on Windows, and _ts_service_active
+            # answers False for every non-POSIX box - which made the rail report
+            # "daemon inactive" (and skip serve status entirely) on a machine
+            # running Tailscale fine. The CLI reaching its service IS the
+            # daemon-state signal here: rc 0 means tailscaled answered, even
+            # when the tailnet itself is LoggedOut/NeedsLogin (logged_in is the
+            # separate field the panel already shows).
+            daemon = 'active' if rc == 0 else 'inactive'
+        else:
+            daemon = 'active' if _ts_service_active('tailscaled') else 'inactive'
     serve = []
     if st.get('backend') == 'Running':
         rc2, out2 = _ts_run(['serve', 'status'])
@@ -6113,7 +6150,7 @@ def tailscale_serve_post():
         if not (1 <= port <= 65535):
             return jsonify({'success': False, 'message': 'port out of range'}), 400
     enabled = bool(body.get('enabled'))
-    if not shutil.which('tailscale'):
+    if not _ts_exe():
         return jsonify({'success': False, 'message': 'tailscale is not installed on this machine'}), 409
     if enabled and port in (DASHBOARD_PORT, _backend_port()) and not _net_key_active():
         # Publishing the dashboard/API to the tailnet without a network

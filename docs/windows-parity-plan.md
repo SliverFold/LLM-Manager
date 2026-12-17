@@ -85,18 +85,43 @@ Still open inside this section:
 - The friend-access download (`_friend_script_text`) is bash; a Windows friend
   gets a script that cannot run. Belongs with Section 3.
 
-## Section 2 — Tailscale rail (remote access) — NOT STARTED
+## Section 2 — Tailscale rail (remote access) — DONE pending CI + hardware check
 
-- `_ts_state()` / the rail's daemon check call `systemctl` and
-  `shutil.which('tailscale')`; Windows needs `tailscale.exe` (PATH or
-  `%PROGRAMFILES%\Tailscale`) and backend state from `tailscale status --json`
-  (`BackendState`) instead of unit state.
-- The install guidance branches on `/etc/os-release` (pacman / `curl | sh`) —
-  Windows copy should be `winget install --id Tailscale.Tailscale` (or the
-  Microsoft Store package), and `tailscale serve` itself is identical.
-- `/api/network-info` renders firewall commands for `ufw`/`firewalld`; on Windows
-  the equivalent is `New-NetFirewallRule` scoped to the LAN subnet, and the
-  tailnet client manages its own rule for UDP 41641.
+Landed:
+- `_ts_state()` daemon state: Windows has no `tailscaled` unit, and
+  `_ts_service_active()` returns False for every non-POSIX box — the rail said
+  *daemon inactive* on a connected Windows client and skipped
+  `tailscale serve status` with it. Windows now takes "the CLI reached its
+  service" (`tailscale status --json` rc 0) as the unit-equivalent signal;
+  `logged_in` stays separate, so NeedsLogin reads active+logged-out.
+- `_ts_exe()` — PATH first (`shutil.which` honours `PATHEXT`, so
+  `which('tailscale')` does find `tailscale.exe` when the dir is on PATH), then
+  `%PROGRAMFILES%\Tailscale\tailscale.exe` for installs that are not. `_ts_run`
+  and the `serve` route's 409 gate both use it.
+- `_ts_setup_commands()` — Windows branch: `winget install --id
+  Tailscale.Tailscale -e` + `tailscale up` (was: parse `/etc/os-release`, fall
+  through to `curl … | sh`).
+
+Corrections to the original scoping note: `/api/network-info` **already** had a
+Windows firewall branch (`netsh advfirewall firewall add rule … localport=` per
+port), so the LAN side needed nothing; and `tailscale serve` opens no inbound
+port at all, so for tailnet access the Windows firewall is not in play.
+
+Tests: `tests/test_tailscale.py` — seven both-shards tests flipping
+`pc.IS_WINDOWS` (daemon active / logged-out / unreachable, POSIX branch pinned
+so it cannot drift, setup commands per platform, `_ts_exe` PATH-win,
+`PROGRAMFILES` fallback, and no Windows fallback on POSIX).
+
+Still open inside this section:
+- Human check on the Windows box: install Tailscale (winget or Store) → the
+  **Remote access (Tailscale)** header shows the tailnet host chip, *daemon
+  active*, and the Serve rows for 3000/9000/4000 appear after Serve; then open
+  `https://<box>.tailnet.ts.net:9443` from a phone.
+- If the Store build turns out to hide the CLI entirely (no `tailscale.exe`),
+  the rail will read *not installed* honestly — the fallback covers the documented
+  location, and the setup copy already points at winget.
+- Inbound mDNS (UDP 5353) for peer discovery is a different question and lives
+  with Section 3.
 
 ## Section 3 — Manager-to-Manager peers + LAN access — NOT STARTED
 
