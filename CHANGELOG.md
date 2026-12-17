@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.536] - 2026-12-16
+
+- **The Network rail is one card again.** The gateway picker added an hour ago floated as its own short strip above the tall Network card — two frames, mismatched heights, visibly off next to the other rails. The LiteLLM picker now lives *inside* the Network card's header row (same slot the Model Map uses for its search field), and the open gateway installer card renders at the top of the Network body: pick Gateway in the header, the installer card unfolds above Serve, keys and peers. Picking the gateway while the card is collapsed opens it; collapsing afterwards stays collapsed.
+
 # [0.5.535] - 2026-12-16
 
 - **LiteLLM moved off the installer rails and onto the Network card, where the gateway belongs.** LiteLLM rides the same generic backend plumbing as InvokeAI and ACE-Step, so historically it rendered as just another installer card — but it is not a generator: it is the door the whole tailnet rail opens (serve route, personal keys, friend devices). The Network card now leads with a **Gateway** picker row (install / update / uninstall / start / stop / logs for LiteLLM, same card body as always) and keeps Model access and Tailscale Serve beneath it — one rail answers 'is the gateway up, is it published, and who holds a key'. It no longer appears in the Backend picker's LLM list or anywhere on the media side.

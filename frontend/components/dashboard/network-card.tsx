@@ -9,6 +9,7 @@
 // Tokens live backend-side (config/peers.json); this card never sees one.
 
 import { useCallback, useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import { Network, RefreshCw, RotateCw, Trash2, Unlink } from 'lucide-react';
 import { useLang } from '@/lib/i18n';
 import { getApiUrl } from '@/lib/api-config';
@@ -44,10 +45,25 @@ const fmtAge = (s?: number) => {
   return `${Math.round(d / 60)}m`;
 };
 
-export function NetworkCard() {
+export function NetworkCard({
+  headerPicker,
+  gateway,
+}: {
+  // The LiteLLM gateway installer picker, hosted in this card's header row
+  // (0.5.535) — the Network rail answers gateway + serve + keys + peers as ONE
+  // card so its header height matches the other rails.
+  headerPicker?: ReactNode;
+  // Open gateway installer card body, rendered at the top of this body.
+  gateway?: ReactNode;
+} = {}) {
   const { t } = useLang();
   const [expanded, setExpanded] = useState(() => lsGet('dashboard.networkOpen', '1') === '1');
   useEffect(() => { lsSet('dashboard.networkOpen', expanded ? '1' : '0'); }, [expanded]);
+  // If the gateway card gets picked while this card is collapsed, open it so
+  // the body isn't hidden behind the header. Only the false→true edge fires,
+  // so collapsing with the gateway still picked stays collapsed.
+  const gatewayOpen = !!gateway;
+  useEffect(() => { if (gatewayOpen) setExpanded(true); }, [gatewayOpen]);
   const [data, setData] = useState<PeersResp | null>(null);
   const [pairUrl, setPairUrl] = useState('');
   const [busy, setBusy] = useState(false);
@@ -105,9 +121,11 @@ export function NetworkCard() {
         <HoverNote label={<RefreshCw className="h-3.5 w-3.5" />} className="text-muted-foreground"
           text={t('network.howItWorks')} />
       }
+      headerMiddle={headerPicker}
       expanded={expanded}
       onToggle={() => setExpanded(v => !v)}
     >
+      {gateway}
       {/* Remote-access hub (0.5.533): tailscale Serve rail + model access keys
           moved here — this is the one card that answers 'how does someone
           else reach this rig'. Peers stay below. */}

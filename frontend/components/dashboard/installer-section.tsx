@@ -23,7 +23,7 @@ import { openWebUI, isInApp } from '@/lib/open-webui';
 import { pollMs } from '@/hooks/use-dashboard-data';
 import { useLang } from '@/lib/i18n';
 import { copyText } from '@/lib/clipboard';
-import { Cpu, Bot, Download, ExternalLink, Play, RefreshCw, CheckCircle2, AlertCircle, Trash2, XCircle, Image as ImageIcon, Sparkles, Brain, ChevronDown, Search, Zap, Gauge, Terminal, Boxes, FileText, Copy, Palette, Link2, SlidersHorizontal, Network } from 'lucide-react';
+import { Cpu, Bot, Download, ExternalLink, Play, RefreshCw, CheckCircle2, AlertCircle, Trash2, XCircle, Image as ImageIcon, Sparkles, Brain, ChevronDown, Search, Zap, Gauge, Terminal, Boxes, FileText, Copy, Palette, Link2, SlidersHorizontal } from 'lucide-react';
 
 export type VendorState = {
   gpus?: Record<string, string> | null;
@@ -5182,43 +5182,25 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
           )}
         </div>
   );
+  const gwRow = mediaBackends.find((b) => b.slug === 'litellm');
   const networkPickerCard = (
-        <div className="space-y-3">
-          <div className="rounded-xl border bg-card shadow-sm">
-          <div className="flex min-h-[89px] items-center gap-3 pl-1 pr-4 py-3">
-          <button
-            type="button"
-            onClick={(e) => openKeyFor(GATEWAY_KEYS) ? collapseGroup(GATEWAY_KEYS) : expandGroup('network', GATEWAY_KEYS, e.currentTarget)}
-            className="flex shrink-0 cursor-pointer items-center gap-3 rounded-md transition-opacity hover:opacity-75"
-          >
-            <Network className="h-5 w-5 shrink-0 text-primary" />
-            <span className="min-w-[10.5em] whitespace-nowrap shrink-0 font-display font-bold text-foreground">{t('inst.gatewayTitle')}</span>
-          </button>
-          <div className="min-w-0 flex-1">
-            <ModelPicker
-              entries={(() => {
-                const gw = mediaBackends.find((b) => b.slug === 'litellm');
-                return gw ? [{ key: 'litellm', name: `${gw.name} (gateway)`, ...inst(gw.installed) }] : [];
-              })()}
-              value={openKeyFor(GATEWAY_KEYS) || lastKeyFor('network')}
-              onChange={pickInstaller}
-              width="w-full"
-              placeholder={t('inst.pickInstaller')}
-              showFamilyHeader={false}
-            />
-          </div>
-          <PickerChevron
-            open={!!openKeyFor(GATEWAY_KEYS)}
-            onCollapse={() => collapseGroup(GATEWAY_KEYS)}
-            onExpandFrom={e => expandGroup('network', GATEWAY_KEYS, e.currentTarget)}
+    <NetworkCard
+      headerPicker={gwRow ? (
+        // stopPropagation, same as the Media Curation search box: clicks on
+        // the picker must not toggle (collapse) the card underneath them.
+        <span className="flex min-w-[90px] flex-1 items-center" onClick={(e) => e.stopPropagation()}>
+          <ModelPicker
+            entries={[{ key: 'litellm', name: `${gwRow.name} (gateway)`, ...inst(gwRow.installed) }]}
+            value={openKeyFor(GATEWAY_KEYS) || lastKeyFor('network')}
+            onChange={pickInstaller}
+            width="w-full"
+            placeholder={t('inst.pickInstaller')}
+            showFamilyHeader={false}
           />
-          </div>
-          {openKeyFor(GATEWAY_KEYS) && (
-            <div className="pb-4">{loadedCard(GATEWAY_KEYS)}</div>
-          )}
-          </div>
-          <NetworkCard />
-        </div>
+        </span>
+      ) : undefined}
+      gateway={openKeyFor(GATEWAY_KEYS) ? loadedCard(GATEWAY_KEYS) : null}
+    />
   );
   const leftCard = (id: string) =>
     id === 'comfy' ? <ComfyUIStats onViewLogs={onViewComfyuiLogs} pollSeconds={pollSeconds} />

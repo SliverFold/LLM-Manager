@@ -1148,7 +1148,6 @@ const en: Record<string, string> = {
   'inst.frontendTitle': 'Frontend Installers',
   'inst.systemTitle': 'System Information',
   'inst.pickInstaller': 'Pick an installer…',
-  'inst.gatewayTitle': 'Gateway',
   'inst.llamacppTitle': 'llama.cpp',
   'inst.llamacppDesc': 'Install llama.cpp from source (git + CMake), built for your GPU vendor. With two cards, the default layer split pipelines the model across both GPUs (pipeline parallelism) — the multi-GPU option the other backends lack. Then Add service → backend llama.cpp and pick a GGUF model.',
   'inst.llamacppDescWin': 'Install the prebuilt llama.cpp release into %USERPROFILE%\\llama.cpp\\bin: the CUDA build with its CUDA runtime on NVIDIA, Vulkan otherwise. With two cards, the default layer split pipelines the model across both GPUs (pipeline parallelism). Then Add service → backend llama.cpp and pick a GGUF model.',
