@@ -1,0 +1,79 @@
+name: Windows package release
+
+# Publishes the Windows side of a release: a source archive the box installs
+# itself, plus the bootstrap script the one-liner downloads. Deliberately a
+# SIBLING of appimage.yml rather than a step inside it -- an AppImage build can
+# fail on squashfs tooling without taking the Windows package down with it, and
+# both attach to the same tag (softprops adds assets to the existing release).
+#
+# The archive is source only (git archive = tracked files), on purpose: the
+# frontend build and the Python venv are produced ON the target machine by
+# windows\setup.ps1. A Next.js standalone build carried across platforms would
+# ship Linux swc/sharp binaries, and a venv is not portable at all.
+#
+# Triggers mirror appimage.yml: push a version tag, or workflow_dispatch.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the package archive
+        run: |
+          mkdir -p dist
+          # Asset name is a contract with windows/install-manager.ps1 --
+          # tests/test_windows_package_contract.py fails if they drift.
+          git archive --format=zip -9 -o dist/LLM-Manager-windows.zip HEAD
+
+      - name: Check the package shape before publishing
+        run: |
+          unzip -l dist/LLM-Manager-windows.zip >listing.txt
+          # The bootstrap refuses a package without setup.ps1 at the root, so a
+          # silent rename would turn the release into a broken download.
+          grep -E ' windows/setup\.ps1$' listing.txt
+          grep -E ' windows/manager\.ps1$' listing.txt
+          grep -E ' windows/install-manager\.ps1$' listing.txt
+          grep -E ' ^(app|installer|platform_compat)\.py$' listing.txt
+          grep -E ' ^scripts/windows/' listing.txt
+          ! grep -E ' (node_modules|\.venv|\.next)/' listing.txt
+          size=$(stat -c%s dist/LLM-Manager-windows.zip)
+          echo "archive size: $size bytes"
+          # 0.5.563 measured ~6 MB from git archive; anything far under this is a
+          # truncated checkout, and the bootstrap would only notice at download.
+          test "$size" -gt 1000000
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LLM-Manager-windows-package
+          path: |
+            dist/LLM-Manager-windows.zip
+            windows/install-manager.ps1
+
+      - name: Resolve release tag
+        id: rel
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=v$(head -1 VERSION)" >>"$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >>"$GITHUB_OUTPUT"
+          fi
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.rel.outputs.tag }}
+          # The bootstrap is published as a release asset so the
+          # /releases/latest/download/install-manager.ps1 URL is stable.
+          files: |
+            dist/LLM-Manager-windows.zip
+            windows/install-manager.ps1
+          fail_on_unmatched_files: true

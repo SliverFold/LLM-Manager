@@ -362,19 +362,55 @@ error message that told users a port did not exist. `tests/test_windows_refusal.
 pins both directions on both shards: every portable kind must appear in the
 sentence, and a "why not" entry must not exist for a kind the gate accepts.
 
-## Section 6 — Packaging ("the AppImage for Windows") — LAST
+## Section 6 — Packaging ("the AppImage for Windows") — SHAPE CHOSEN + BUILT (0.5.563)
 
-AppImage has no Windows counterpart, so this is its own design step, not a
-port. Options to weigh when we get here:
-- zip of repo + built frontend + `windows\setup.ps1` (what exists now) — zero
-  new tooling, but "install" is a terminal command;
-- Inno Setup (or MSIX) wrapping the same layout + Scheduled Tasks + a Start Menu
-  shortcut — closest to a real installer, needs a build job on
-  `windows-latest` in `appimage.yml`'s sibling workflow;
-- PyInstaller/embedded venv — biggest lift, buys a single-file `.exe`.
-Also needed either way: a Windows release asset the in-app self-update can
-point at (today `appimage.yml` publishes only the AppImage), and code signing
-(or accept SmartScreen).
+**Decision: a source archive plus a bootstrap script, not a single-file `.exe`.**
+The user asked for "an AppImage for Windows"; there isn't one, and the two
+heavier shapes were rejected for concrete reasons rather than taste:
+
+- **PyInstaller / embedded venv** — the app is a Flask backend *and* a Next.js
+  standalone frontend. Standalone needs a Node runtime, and its build output
+  carries platform binaries (swc), so a single-file Linux-built artifact cannot
+  run it. This is the option that fights the app.
+- **Inno Setup / MSIX** — a real installer with an Add/Remove Programs entry and
+  a Start Menu shortcut. Genuinely nicer, but it wraps the same payload, and
+  `windows\setup.ps1` already registers the two logon scheduled tasks that are
+  the actual "starts at boot" behaviour. Deferred, not refused.
+- **Chosen: `LLM-Manager-windows.zip` (source) + `install-manager.ps1`.**
+
+Why source-only is the right payload: the venv is not portable, and the frontend
+build belongs on the machine that will run it. `git archive` gives tracked files
+only, so `.venv`, `node_modules`, `.next` and `dist` cannot leak into the
+archive; CI's shape check asserts both that `windows/setup.ps1` sits at the root
+(which the bootstrap demands before unpacking) and that none of those build trees
+are inside.
+
+The user-facing command:
+
+```powershell
+powershell -ExecutionPolicy Bypass -Command "iwr https://github.com/SliverFold/LLM-Manager/releases/latest/download/install-manager.ps1 | iex"
+```
+
+It downloads the asset, verifies it is not an error page by size, unblocks
+Mark-of-the-Web, copies files over an existing install **keeping its `.venv`**
+(the archive never contains one, so re-running is the update path), then runs
+`windows\setup.ps1`. Re-running the same command updates.
+
+Two honesty notes recorded here because they look like bugs:
+- **No in-app "update" button for a zip install.** `app.py` only offers
+  `self_update` for git checkouts (`'self_update': git_checkout and not appimage`),
+  and a zip install is neither. Updates are the bootstrap re-run.
+- **SmartScreen warns once.** There is no code signing yet; the bootstrap's own
+  header says so instead of hoping nobody notices.
+
+`.github/workflows/windows-package.yml` is a **sibling** of `appimage.yml` on
+purpose (an AppImage build can fail on squashfs tooling without taking the
+Windows package down), and `tests/test_windows_package_contract.py` pins the
+asset name across the bootstrap, the workflow and the documented URL — the three
+places a rename would turn into a 404 on the user's box.
+
+Owed on hardware: run the one-liner end to end (prerequisites via
+`-WithPrereqs`, venv + frontend build, logon tasks, dashboard on 3000).
 
 ## Section 7 — Benchmarks + GPU probes — VERIFY ONLY
 

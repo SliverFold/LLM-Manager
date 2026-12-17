@@ -1,0 +1,126 @@
+# LLM Manager on Windows: the one-line installer (release bootstrap).
+#
+#   powershell -ExecutionPolicy Bypass -Command "iwr https://github.com/SliverFold/LLM-Manager/releases/latest/download/install-manager.ps1 | iex"
+#
+# ...or downloaded and run with switches:
+#   install-manager.ps1 [-To <path>] [-Tag latest] [-Lan] [-NoAutostart]
+#                       [-WithPrereqs] [-DryRun]
+#
+# What it does: download the release's LLM-Manager-windows.zip, unpack it under
+# %LOCALAPPDATA%\Programs\llm-manager (default), then run the repo's own
+# windows\setup.ps1 there (Python venv, Next.js frontend build, two logon
+# scheduled tasks, start). Nothing needs administrator rights.
+#
+# Updating is the same command: files are copied over the existing tree, and the
+# .venv is left in place because the archive never contains one. Re-running is
+# also the update path IN GENERAL -- the in-app self-update button only exists
+# for git checkouts, so a zip install updates by re-running this.
+#
+# Why a zip and not an .exe: the app is a Flask backend plus a Next.js standalone
+# frontend, which wants a real Node runtime and a build on the target machine --
+# the Linux side's AppImage has no single-file Windows equivalent that would not
+# fight that. SmartScreen will warn once on the downloaded script (no code
+# signing yet); right-click > Properties > Unblock, or run it through the
+# -Command line above.
+param(
+    [string]$To = (Join-Path $env:LOCALAPPDATA 'Programs\llm-manager'),
+    [string]$Tag = 'latest',
+    [switch]$Lan,
+    [switch]$NoAutostart,
+    [switch]$WithPrereqs,
+    [switch]$DryRun
+)
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+# Keep in step with .github/workflows/windows-package.yml -- the asset name is a
+# contract between the bootstrap and CI (tests/test_windows_package_contract.py).
+$repoOwner = 'SliverFold'
+$repoName = 'LLM-Manager'
+$asset = 'LLM-Manager-windows.zip'
+$base = "https://github.com/$repoOwner/$repoName/releases"
+$zipUrl = if ($Tag -eq 'latest') { "$base/latest/download/$asset" } else { "$base/download/$Tag/$asset" }
+
+Write-Output "install dir: $To"
+Write-Output "package:     $zipUrl"
+
+# --- prerequisites (setup.ps1 needs python, node, npm on PATH) ---
+$missing = @('python', 'node', 'npm') | Where-Object { -not (Get-Command $_ -ErrorAction SilentlyContinue) }
+if ($missing) {
+    Write-Output "missing on PATH: $($missing -join ', ')"
+    $winget = Get-Command winget -ErrorAction SilentlyContinue
+    if ($WithPrereqs -and $winget) {
+        # winget installs per-user here (no admin). PATH is not refreshed for the
+        # current process, so after installing we stop and ask for a re-run --
+        # silently patching $env:PATH to point at a fresh install is how people
+        # end up with two Pythons and a broken venv.
+        if ('python' -in $missing) {
+            & winget install -e --id Python.Python.3.12 --accept-source-agreements --accept-package-agreements
+        }
+        if ('node' -in $missing) {
+            & winget install -e --id OpenJS.NodeJS.LTS --accept-source-agreements --accept-package-agreements
+        }
+        Write-Output 'Prerequisites installed. Close this PowerShell window and run the same command again (PATH is only refreshed for new processes).'
+        exit 0
+    }
+    if (-not $winget) {
+        throw "missing: $($missing -join ', ') - install them manually (python.org, nodejs.org), then re-run."
+    }
+    throw "missing: $($missing -join ', ') - re-run with -WithPrereqs to install them with winget."
+}
+
+if ($DryRun) { Write-Output 'dry run: nothing downloaded, nothing installed'; exit 0 }
+
+$tmp = Join-Path $env:TEMP ("llm-manager-" + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force $tmp | Out-Null
+try {
+    Write-Output 'downloading...'
+    $zip = Join-Path $tmp $asset
+    Invoke-WebRequest $zipUrl -OutFile $zip -UseBasicParsing
+    if ((Get-Item $zip).Length -lt 1MB) {
+        throw "downloaded $asset is only $((Get-Item $zip).Length) bytes -- that is an error page, not the package"
+    }
+    Unblock-File -Path $zip -ErrorAction SilentlyContinue   # Mark-of-the-Web
+
+    Write-Output 'unpacking...'
+    $src = Join-Path $tmp 'payload'
+    Expand-Archive -LiteralPath $zip -DestinationPath $src
+    # The archive holds the repo at its root, not a single wrapper folder. If a
+    # future build wraps it, dig into that folder instead of nesting a level.
+    $entries = @(Get-ChildItem -Force $src)
+    if ($entries.Count -eq 1 -and $entries[0].PSIsContainer -and
+        (Test-Path (Join-Path $entries[0].FullName 'windows\setup.ps1'))) {
+        $src = $entries[0].FullName
+    }
+    if (-not (Test-Path (Join-Path $src 'windows\setup.ps1'))) {
+        throw "package has no windows\setup.ps1 at its root -- refusing to unpack a package this installer does not understand"
+    }
+
+    if (Test-Path $To) {
+        Write-Output "existing install found at $To - stopping it before replacing files"
+        & (Join-Path $src 'windows\manager.ps1') stop 2>$null | Out-Null
+    }
+    New-Item -ItemType Directory -Force $To | Out-Null
+
+    Write-Output "installing into $To (existing .venv is kept; the archive never contains one)"
+    Copy-Item -Path (Join-Path $src '*') -Destination $To -Recurse -Force
+    Get-ChildItem -Path $To -Recurse -File -ErrorAction SilentlyContinue | Unblock-File
+
+    # setup.ps1 does the venv, the frontend build and the two logon tasks.
+    $setupArgs = @('-File', (Join-Path $To 'windows\setup.ps1'))
+    if ($Lan) { $setupArgs += '-Lan' }
+    if ($NoAutostart) { $setupArgs += '-NoAutostart' }
+    Write-Output 'running windows\setup.ps1 ...'
+    & powershell @setupArgs
+    if ($LASTEXITCODE -ne 0) { throw "setup.ps1 failed (exit $LASTEXITCODE) - see its output above" }
+
+    $ver = try { (Get-Content (Join-Path $To 'VERSION') -ErrorAction Stop | Select-Object -First 1) } catch { 'unknown' }
+    Write-Output ""
+    Write-Output "LLM Manager $ver installed at $To"
+    Write-Output "Dashboard: http://127.0.0.1:3000   (it starts at logon; stop it with windows\manager.ps1 stop)"
+    Write-Output "Update later: run this same command again."
+}
+finally {
+    Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+}

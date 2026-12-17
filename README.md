@@ -117,7 +117,27 @@ there; delete it to reset). On Ubuntu 24.04+ prefix with
 
 ### Windows (this fork, work in progress)
 
-Needs Python 3.10+, Node.js 18+ and git on PATH; no administrator rights.
+One command in a PowerShell window — no administrator rights:
+
+```powershell
+powershell -ExecutionPolicy Bypass -Command "iwr https://github.com/SliverFold/LLM-Manager/releases/latest/download/install-manager.ps1 | iex"
+```
+
+It unpacks the release into `%LOCALAPPDATA%\Programs\llm-manager`, builds the
+Python venv and the frontend there, and registers the two logon tasks. **Re-run
+the same command to update** (the venv is kept). SmartScreen warns once — the
+package is not code-signed yet.
+
+Needs Python 3.10+, Node.js 18+ and git on PATH (git is what the source-based
+media installers clone with). To have them installed for you, download that
+script and run it with the switch, then open a **new** PowerShell window and run
+it again (PATH only refreshes for new processes):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install-manager.ps1 -WithPrereqs
+```
+
+From a git checkout instead of the release package:
 
 ```powershell
 git clone https://github.com/SliverFold/LLM-Manager.git
@@ -131,9 +151,12 @@ interfaces). `windows\manager.ps1 status|start|stop|restart` controls it,
 `windows\uninstall.ps1` removes the tasks, logs are in
 `%USERPROFILE%\logs\llm-manager-*.log`. Works today: GPU/system monitor
 (NVIDIA), llama.cpp and Ollama services, vLLM through Docker Desktop
-(`docker pull vllm/vllm-openai:latest` first), ComfyUI start/stop, and the
-llama.cpp, Ollama, LM Studio (both through winget) and ComfyUI installers.
-Status and plan:
+(`docker pull vllm/vllm-openai:latest` first), ComfyUI start/stop, and
+installers for llama.cpp, Ollama, LM Studio, ComfyUI, Basalt, the LiteLLM
+gateway, KoboldCpp, LocalAI, llamafile and InvokeAI. Not on Windows yet: the
+Training Center and OpenViking — each refused with the reason named in the
+dashboard rather than hidden, and written up in section 5c of
+[docs/windows-parity-plan.md](docs/windows-parity-plan.md). Status and plan:
 [docs/windows-plan.md](docs/windows-plan.md).
 
 ---
@@ -759,7 +782,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
-- 0.5.563 (2026-12-17): **LocalAI installs on Windows machines** - the second media backend ported, and the one that changed how PowerShell gets checked. Upstream is `mudler/LocalAI` (not `LocalAI/LocalAI`, which 404s) and its Windows asset name is built from the tag, so the installer resolves the live release and asks for `local-ai-<tag>-windows-amd64.exe`; because that binary is ~214 MB, the download is verified against the release's checksums file and an unverifiable download aborts the install rather than skipping the check, and the version is stamped into `local-ai.version` so the dashboard never runs a 214 MB binary just to print a version. Every shipped `.ps1` is now AST-parsed whenever PowerShell is available, which caught a `$asset:` scope-variable reference that had made the new script unparseable before it could reach anyone. Llamafile arrived in the same release: it is a Cosmopolitan/APE polyglot, so Windows runs the *same* GitHub asset Linux downloads once it is named `llamafile.exe`, with no vendor branch because the fat build bundles the CUDA and Vulkan ggml libraries; and all three single-binary backends now write the tag they installed into a `.version` file, so the card shows a version without running a 200-400 MB binary. InvokeAI came too: it publishes no release assets at all, so Windows gets the same git-checkout-plus-venv install Linux uses, with the launcher found at `Scripts\invokeai-web.exe` and the torch-stack probe finally taught that Windows venvs keep packages under `Lib\site-packages`. Details in [CHANGELOG.md](CHANGELOG.md).
+- 0.5.563 (2026-12-17): **LocalAI installs on Windows machines** - the second media backend ported, and the one that changed how PowerShell gets checked. Upstream is `mudler/LocalAI` (not `LocalAI/LocalAI`, which 404s) and its Windows asset name is built from the tag, so the installer resolves the live release and asks for `local-ai-<tag>-windows-amd64.exe`; because that binary is ~214 MB, the download is verified against the release's checksums file and an unverifiable download aborts the install rather than skipping the check, and the version is stamped into `local-ai.version` so the dashboard never runs a 214 MB binary just to print a version. Every shipped `.ps1` is now AST-parsed whenever PowerShell is available, which caught a `$asset:` scope-variable reference that had made the new script unparseable before it could reach anyone. Llamafile arrived in the same release: it is a Cosmopolitan/APE polyglot, so Windows runs the *same* GitHub asset Linux downloads once it is named `llamafile.exe`, with no vendor branch because the fat build bundles the CUDA and Vulkan ggml libraries; and all three single-binary backends now write the tag they installed into a `.version` file, so the card shows a version without running a 200-400 MB binary. InvokeAI came too: it publishes no release assets at all, so Windows gets the same git-checkout-plus-venv install Linux uses, with the launcher found at `Scripts\invokeai-web.exe` and the torch-stack probe finally taught that Windows venvs keep packages under `Lib\site-packages`. And Windows now has a release package: one PowerShell line downloads, installs and — on a re-run — updates it. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.562 (2026-12-17): **Hermes Desktop launches from Windows machines** — and a correction, because the Manager had it backwards: Hermes Desktop ships for Windows (Microsoft Store / signed `.appinstaller` MSIX on Windows 11 22H2+, or `install.ps1`), so the old "POSIX-only — use the Start menu entry" refusal is gone. A registered Store package starts by AUMID through `shell:AppsFolder`, a source install starts with `hermes desktop`, and the Build button hides where there is no source tree to build. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.561 (2026-12-17): **KoboldCpp installs on Windows machines** — the first media backend ported in the Windows parity push. The installer picks `koboldcpp.exe` on NVIDIA boxes and `koboldcpp-nocuda.exe` (Vulkan, for AMD/Intel) everywhere else, Install / Update / Uninstall run PowerShell there, and detection, Start and the GGUF folder all agree on one file name — so the model you download is the model it boots. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.560 (2026-12-17): **LAN peer discovery finally gets its firewall rule** — the copy-paste commands in the Network card opened TCP 3000/9000/9120 but never mDNS, so on any machine with a default-deny inbound policy the ports worked while *Other Managers on the LAN* stayed empty. All three dialects now carry a link-local UDP 5353 rule (`netsh … remoteip=LocalSubnet`, `ufw allow proto udp from <subnet>`, the firewalld rich rule). And the friend setup script now names the platform it is written for — a Windows friend installs Hermes with `install.ps1` (0.5.562 corrected the claim that Hermes had no Windows build). Details in [CHANGELOG.md](CHANGELOG.md).
