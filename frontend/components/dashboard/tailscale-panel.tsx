@@ -115,7 +115,7 @@ export function TailscalePanel() {
                   <code className="break-all font-mono text-[10px] text-foreground select-all">{ts.tailnet_host}</code>
                   <button type="button" title={t('page.setNetCopy')}
                           className="rounded p-1 text-muted-foreground hover:text-foreground"
-                          onClick={() => copy('tshost', ts.tailnet_host)}>
+                          onClick={() => copy('tshost', 'https://' + ts.tailnet_host)}>
                     {copied === 'tshost' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                   </button>
                 </div>
