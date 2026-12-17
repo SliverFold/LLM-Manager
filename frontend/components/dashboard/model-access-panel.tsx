@@ -3,7 +3,7 @@
 // Model access panel (0.5.533): publish the LiteLLM gateway (:4000) as a
 // tailnet Serve route and mint/revoke personal LiteLLM keys, so a friend's
 // Hermes Desktop/Mobile reaches our models over
-// https://<box>.<tailnet>.ts.net:4000 with their own key — nothing agentic
+// https://<box>.<tailnet>.ts.net (serve maps 443 -> 4000) with their own key — nothing agentic
 // ever runs on this machine. Plaintext keys are returned EXACTLY once at
 // mint (the gateway stores hashes); revoke is instant.
 

@@ -5931,7 +5931,7 @@ def tailscale_serve_post():
 # Model access (0.5.533): the friend-facing half of the tailnet rail. The
 # LiteLLM gateway (:4000) gets published as a served route, and per-user
 # LiteLLM keys are minted/revoked through its own admin API — a friend's
-# Hermes Desktop points at https://<box>.<tailnet>.ts.net:4000 with a personal
+# Hermes Desktop points at https://<box>.<tailnet>.ts.net (serve maps 443 -> 4000) with a personal
 # key, so nothing agentic ever runs on this machine. Keys are LiteLLM-native
 # (instant revoke; the gateway stores hashes, so plaintext is only ever
 # returned once, at mint). The master key never leaves the backend.

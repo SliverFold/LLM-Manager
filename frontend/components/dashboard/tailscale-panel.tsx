@@ -3,7 +3,7 @@
 // Tailscale remote-access panel (rail built in 0.5.531, relocated from Settings
 // into the Network card in 0.5.533): the Manager probes tailscale state and
 // drives `tailscale serve` (daemon-socket call, no root) so any local port
-// gets a tailnet-only https://<machine>.<tailnet>.ts.net:<port> URL — the
+// gets a tailnet-only https://<machine>.<tailnet>.ts.net (443 -> local port) URL — the
 // access shape the official Hermes mobile/desktop apps connect to. Installing
 // the daemon needs root, so that part stays copy-paste commands.
 
