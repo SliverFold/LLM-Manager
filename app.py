@@ -5747,6 +5747,186 @@ def network_info_get():
     })
 
 
+# --- Remote access: Tailscale (0.5.531) ---
+# The Manager never INSTALLS Tailscale (the daemon needs root — the panel shows
+# copy-paste setup lines, same stance as the firewall rules). What it does do is
+# probe live state and drive `tailscale serve`, an unprivileged daemon-socket
+# call that fronts a loopback port with tailnet-only HTTPS at
+# https://<machine>.<tailnet>.ts.net[:port]. Official Hermes mobile guide says
+# serve, never funnel (funnel = public internet).
+_TS_LOCK = threading.Lock()
+_ts_cache: dict = {'t': 0.0}
+
+
+def _ts_service_active(name: str) -> bool:
+    """systemd says a system unit is active (False on non-POSIX / no systemd)."""
+    if os.name != 'posix' or not shutil.which('systemctl'):
+        return False
+    try:
+        p = subprocess.run(['systemctl', 'is-active', name],
+                           capture_output=True, text=True, timeout=6)
+        return (p.stdout or '').strip() == 'active'
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _ts_run(args: list, timeout: float = 8.0) -> tuple:
+    """Run one tailscale CLI probe: (returncode, merged output). 127 = no binary."""
+    exe = shutil.which('tailscale')
+    if not exe:
+        return 127, 'tailscale binary not found'
+    try:
+        p = subprocess.run([exe] + list(args), capture_output=True, text=True, timeout=timeout)
+        return p.returncode, ((p.stdout or '') + '\n' + (p.stderr or '')).strip()
+    except Exception as e:  # noqa: BLE001 - probe endpoint, never fatal
+        return 125, str(e)
+
+
+def _ts_parse_status(out: str) -> dict:
+    """Pure parse of `tailscale status --json` output -> {} on junk."""
+    try:
+        st = json.loads(out)
+    except Exception:
+        return {}
+    if not isinstance(st, dict):
+        return {}
+    me = st.get('Self') or {}
+    domains = [str(d) for d in (st.get('CertDomains') or []) if d]
+    dns = str((me.get('DNSName') or '')).rstrip('.').lower()
+    host = (domains[0].lower() if domains else dns)
+    return {
+        'backend': str(st.get('BackendState') or ''),
+        'tailnet_host': host,
+        'tailscale_ips': [str(a) for a in (st.get('TailscaleIPs') or [])],
+        'hostname': str(me.get('HostName') or ''),
+    }
+
+
+def _ts_parse_serve(out: str) -> list:
+    """Pure parse of `tailscale serve status` -> [{url, port, target}].
+
+    Shape (Tailscale 1.7x+): an https:// URL line, indented 'proxies <target>'
+    lines beneath it. Unknown shapes degrade to routes without targets.
+    """
+    routes, cur = [], None
+    for line in out.splitlines():
+        stripped = line.strip()
+        if re.match(r'https?://\S+$', stripped):
+            url = stripped
+            port = ''
+            m = re.search(r':(\d+)(/|$)', url)
+            if m:
+                port = m.group(1)
+            cur = {'url': url, 'port': port, 'target': ''}
+            routes.append(cur)
+        elif cur is not None and 'proxies' in stripped:
+            m = re.search(r'proxies\s+(?:tcp/)?(\S+)', stripped)
+            if m:
+                cur['target'] = m.group(1)
+    return routes
+
+
+def _ts_setup_commands() -> list:
+    """Install/start lines for THIS distro — copy-paste only; the daemon install
+    needs root and the user unit backend must never pretend to sudo."""
+    dist = ''
+    try:
+        with open('/etc/os-release') as f:
+            for line in f:
+                if line.startswith(('ID=', 'ID_LIKE=')):
+                    dist += line.split('=', 1)[1].strip().strip('"').lower() + ' '
+    except Exception:
+        pass
+    if 'arch' in dist or 'cachy' in dist:
+        return ['sudo pacman -S tailscale',
+                'sudo systemctl enable --now tailscaled',
+                'tailscale up']
+    return ['curl -fsSL https://tailscale.com/install.sh | sh',
+            'tailscale up']
+
+
+def _ts_state(force: bool = False) -> dict:
+    now = time.time()
+    with _TS_LOCK:
+        if not force and _ts_cache.get('data') and now - _ts_cache['t'] < 60:
+            return _ts_cache['data']
+    installed = bool(shutil.which('tailscale'))
+    daemon = ''
+    if installed:
+        daemon = 'active' if _ts_service_active('tailscaled') else 'inactive'
+    rc, out = _ts_run(['status', '--json'])
+    st = _ts_parse_status(out) if rc == 0 else {}
+    serve = []
+    if st.get('backend') == 'Running':
+        rc2, out2 = _ts_run(['serve', 'status'])
+        if rc2 == 0:
+            serve = _ts_parse_serve(out2)
+    fw_rules = []
+    if installed and daemon == 'active' and shutil.which('ufw') and _ts_service_active('ufw'):
+        # Default-deny INPUT drops the WireGuard handshake before tailscaled
+        # ever sees it (same trap that ate phone access on this host).
+        fw_rules = ['sudo ufw allow in on tailscale0',
+                    'sudo ufw allow in to any port 41641 proto udp']
+    data = {
+        'success': True,
+        'installed': installed,
+        'daemon': daemon,
+        'logged_in': st.get('backend') == 'Running',
+        'backend': st.get('backend', ''),
+        'tailnet_host': st.get('tailnet_host', ''),
+        'tailscale_ips': st.get('tailscale_ips', []),
+        'serve': serve,
+        'serve_possible': installed and st.get('backend') == 'Running',
+        'setup_commands': _ts_setup_commands() if not installed else [],
+        'fw_rules': fw_rules,
+    }
+    with _TS_LOCK:
+        _ts_cache['t'] = now
+        _ts_cache['data'] = data
+    return data
+
+
+@app.route('/api/tailscale/status', methods=['GET'])
+def tailscale_status_get():
+    return jsonify(_ts_state(force=bool(request.args.get('refresh'))))
+
+
+@app.route('/api/tailscale/serve', methods=['POST'])
+def tailscale_serve_post():
+    """Add/remove a tailnet-only HTTPS route for a local port.
+
+    `tailscale serve` is a daemon-socket call (no root). When TLS certs are not
+    yet enabled on the tailnet the CLI prints a one-click approval link — we
+    surface it instead of swallowing it."""
+    body = request.get_json(silent=True) or {}
+    raw_port = body.get('port')
+    if raw_port is None:
+        return jsonify({'success': False, 'message': 'port must be an integer'}), 400
+    try:
+        port = int(raw_port)
+    except (TypeError, ValueError):
+        return jsonify({'success': False, 'message': 'port must be an integer'}), 400
+    if not (1 <= port <= 65535):
+        return jsonify({'success': False, 'message': 'port out of range'}), 400
+    enabled = bool(body.get('enabled'))
+    if not shutil.which('tailscale'):
+        return jsonify({'success': False, 'message': 'tailscale is not installed on this machine'}), 409
+    if enabled:
+        rc, out = _ts_run(['serve', '--bg', str(port)], timeout=30)
+    else:
+        rc, out = _ts_run(['serve', 'remove', str(port)], timeout=30)
+    with _TS_LOCK:
+        _ts_cache['t'] = 0.0  # invalidate so the next GET re-probes
+    ok = rc == 0
+    approval = ''
+    if not ok:
+        m = re.search(r'https://\S+', out or '')
+        approval = m.group(0) if m else ''
+    return jsonify({'success': ok,
+                    'message': (out or '')[:600],
+                    'approval_url': approval}), (200 if ok else 502)
+
+
 import peers as _peers_mod  # noqa: E402
 
 

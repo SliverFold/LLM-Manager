@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.531] - 2026-12-16
+
+- **Remote access without opening the router: the Tailscale section.** Settings → Networking now knows Tailscale: whether it is installed (with the right install command for THIS distro — Arch/CachyOS gets `pacman`), whether the daemon runs, whether this machine has joined a tailnet (tailnet host shown), and it drives `tailscale serve` to publish **any local port as a tailnet-only HTTPS URL** (`https://<machine>.<tailnet>.ts.net:<port>`) — exactly the connection shape the official Hermes Mobile app (iOS/Android) and Hermes Desktop use for self-hosted servers. Serve is unprivileged (daemon socket), so it's a button; install and tailnet login stay copy-paste commands, because the user-unit backend must never pretend to sudo. When UFW would drop Tailscale's WireGuard path (the default-deny trap that ate phone access on hosts like this one) the panel shows the two rules it needs, and when the tailnet hasn't enabled HTTPS certificates the CLI's one-click approval link is surfaced instead of swallowed. This is the rail the upcoming Users panel and friend access ride on: per-user gateways and model access get published as Serve routes, never as open router ports. +7 tests.
+
 # [0.5.530] - 2026-12-16
 
 - **Performance: the installer cards' installed-icons no longer wait seconds on every launch.** Determining what is installed used to be a serial sweep of ~30 subprocess probes (~2.7 s; `litellm --version` alone is ~5-6 s of Python cold start), and because the AppImage restarts the backend on every desktop launch, every launch paid it again — the dashboard sat blank where the icons should be. Now: the probes run **concurrently** (wall time = slowest probe), the expensive CLI version/proxy checks are **memoized to disk** so they're paid once per machine, and the last snapshot is **persisted and served instantly** at boot (stale-while-revalidate: the cards render from the saved state and swap in the fresh sweep when it lands, seconds later, via the section's own polling). Measured cold-start: 2.7 s → **0.7 ms** for the first status call after the first launch.
