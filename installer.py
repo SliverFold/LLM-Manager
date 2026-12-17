@@ -76,6 +76,13 @@ def _windows_job_cmd(kind, params, operation):
             cmd = pc.script_argv(str(WIN_SCRIPTS_DIR / 'uninstall_basalt.ps1')) + ['-Dir', d]
             return cmd + (['-RemoveModels'] if params.get('remove_models') else [])
         return pc.script_argv(str(WIN_SCRIPTS_DIR / 'install_basalt.ps1')) + ['-Dir', d]
+    if kind == 'litellm':
+        # The gateway the Network card's Model access + LAN/remote routing run
+        # through. Pure Python, so the Windows job is a venv + pip install
+        # (scripts/windows/install_litellm.ps1) — same package set as POSIX.
+        d = os.path.expanduser(params.get('dir') or MEDIA_BACKENDS['litellm']['dir'])
+        script = 'uninstall_litellm.ps1' if operation == 'uninstall' else 'install_litellm.ps1'
+        return pc.script_argv(str(WIN_SCRIPTS_DIR / script)) + ['-Dir', d]
     if kind in WIN_WINGET_APPS:
         pkg, name, url = WIN_WINGET_APPS[kind]
         cmd = pc.script_argv(str(WIN_SCRIPTS_DIR / 'install_winget.ps1')) + [
@@ -85,12 +92,12 @@ def _windows_job_cmd(kind, params, operation):
 
 
 # Kinds _windows_job_cmd can install; the dashboard hides the other cards.
-WIN_INSTALLER_KINDS = ('comfyui', 'llamacpp', 'basalt', *WIN_WINGET_APPS)
+WIN_INSTALLER_KINDS = ('comfyui', 'llamacpp', 'basalt', 'litellm', *WIN_WINGET_APPS)
 
 
 def _windows_unsupported(kind):
     return (f'{kind}: not available on Windows yet '
-            '(Windows installers: llama.cpp, Ollama, LM Studio, ComfyUI, Basalt)')
+            '(Windows installers: llama.cpp, Ollama, LM Studio, ComfyUI, Basalt, LiteLLM gateway)')
 
 JOBS = {}          # job_id -> {kind, status, log_file, exit_code, started_at, finished_at}
 JOBS_LOCK = threading.Lock()
@@ -5481,15 +5488,25 @@ def _litellm_has_proxy(exe):
         return hit
     ok = False
     try:
-        shebang = Path(exe).read_text(errors='ignore').split('\n', 1)[0]
-        if shebang.startswith('#!'):
-            parts = shebang[2:].strip().split()
-            # absolute-shebang only: pip/venv launchers are, env-style ones we
-            # cannot resolve reliably here.
-            py = parts[0] if len(parts) == 1 else ''
-            if py and Path(py).is_file():
-                ok = subprocess.run([py, '-c', 'import litellm.proxy'],
+        if pc.IS_WINDOWS:
+            # Windows launchers are PE stubs, not shebang scripts, so the
+            # interpreter is the Scripts-dir sibling: pip puts python.exe next
+            # to litellm.exe in both a venv (venv\Scripts) and a user install
+            # (%LOCALAPPDATA%\Programs\Python\PythonXY\Scripts).
+            py = Path(exe).parent / 'python.exe'
+            if py.is_file():
+                ok = subprocess.run([str(py), '-c', 'import litellm.proxy'],
                                     capture_output=True, timeout=30).returncode == 0
+        else:
+            shebang = Path(exe).read_text(errors='ignore').split('\n', 1)[0]
+            if shebang.startswith('#!'):
+                parts = shebang[2:].strip().split()
+                # absolute-shebang only: pip/venv launchers are, env-style ones we
+                # cannot resolve reliably here.
+                py = parts[0] if len(parts) == 1 else ''
+                if py and Path(py).is_file():
+                    ok = subprocess.run([py, '-c', 'import litellm.proxy'],
+                                        capture_output=True, timeout=30).returncode == 0
     except Exception:
         ok = False
     _LITELLM_PROXY_MEMO[key] = ok
@@ -5500,17 +5517,27 @@ def _litellm_has_proxy(exe):
 def litellm_binary(d):
     """(launcher, vendored) for the LiteLLM gateway: vendored venv first, else
     a verified system proxy. (None, False) when neither exists."""
-    vendored = Path(d) / 'venv' / 'bin' / 'litellm'
+    if pc.IS_WINDOWS:
+        vendored = Path(d) / 'venv' / 'Scripts' / 'litellm.exe'
+    else:
+        vendored = Path(d) / 'venv' / 'bin' / 'litellm'
     if vendored.exists():
         return vendored, True
     cands = []
     w = shutil.which('litellm')
     if w:
         cands.append(Path(w))
-    for extra in ('~/.local/bin/litellm', '~/.pyenv/shims/litellm'):
-        p = Path(os.path.expanduser(extra))
-        if p.exists():
-            cands.append(p)
+    if pc.IS_WINDOWS:
+        # pip --user and python.org installs land in a versioned Scripts dir.
+        for base in ('~/AppData/Local/Programs/Python', '~/AppData/Roaming/Python'):
+            b = Path(os.path.expanduser(base))
+            if b.is_dir():
+                cands.extend(sorted(b.glob('Python*/Scripts/litellm.exe')))
+    else:
+        for extra in ('~/.local/bin/litellm', '~/.pyenv/shims/litellm'):
+            p = Path(os.path.expanduser(extra))
+            if p.exists():
+                cands.append(p)
     seen = set()
     for c in cands:
         rp = c.resolve()

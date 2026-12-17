@@ -1,6 +1,7 @@
 """Windows installer jobs: commands, unsupported kinds, cancel, script syntax,
 and dry runs (read-only: GitHub release lookup, winget list). Windows only."""
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -45,9 +46,64 @@ def test_comfyui_commands():
 
 @pytest.mark.parametrize('name', ['install_llamacpp.ps1', 'uninstall_llamacpp.ps1', 'install_winget.ps1',
                                   'install_comfyui.ps1', 'uninstall_comfyui.ps1',
-                                  'install_basalt.ps1', 'uninstall_basalt.ps1'])
+                                  'install_basalt.ps1', 'uninstall_basalt.ps1',
+                                  'install_litellm.ps1', 'uninstall_litellm.ps1'])
 def test_scripts_parse(name):
     assert _syntax_errors(os.path.join(WIN, name)) == 0
+
+
+def test_litellm_dry_run(tmp_path):
+    r = subprocess.run(pc.script_argv(os.path.join(WIN, 'install_litellm.ps1'))
+                       + ['-Dir', str(tmp_path / 'litellm'), '-DryRun'],
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stdout + r.stderr
+    # discovery only: the venv path it announces is the one the installer's tell
+    # looks for (venv\Scripts, not bin), and nothing was written yet.
+    assert os.path.join(str(tmp_path / 'litellm'), 'venv') in r.stdout
+    assert not (tmp_path / 'litellm').exists()
+
+
+def test_litellm_commands_and_card():
+    import installer
+    cmd = installer._build_install_cmd('litellm', dict(dir='C:/x/litellm'))
+    assert cmd[-3].endswith('install_litellm.ps1') and cmd[-1] == 'C:/x/litellm'
+    # default dir comes from MEDIA_BACKENDS when the card sends none
+    dflt = installer._build_install_cmd('litellm', {})
+    assert dflt[-1] == os.path.expanduser('~/litellm')
+    un = installer._windows_job_cmd('litellm', dict(dir='C:/x/litellm'), 'uninstall')
+    assert un[-3].endswith('uninstall_litellm.ps1') and un[-1] == 'C:/x/litellm'
+    assert 'litellm' in installer.WIN_INSTALLER_KINDS
+    assert installer.MEDIA_PROCESS_TELL['litellm'] == ('litellm',)
+
+
+def test_litellm_detected_from_venv_scripts(tmp_path, monkeypatch):
+    """The Windows gateway tell is venv\\Scripts\\litellm.exe (Windows venvs
+    have no bin/), and it is what litellm_binary() must return as vendored."""
+    import installer
+    monkeypatch.setitem(installer.MEDIA_BACKENDS['litellm'], 'dir', str(tmp_path))
+    assert not installer.detect_media_backend('litellm')['installed']
+    scripts = tmp_path / 'venv' / 'Scripts'
+    scripts.mkdir(parents=True)
+    (scripts / 'litellm.exe').write_bytes(b'')
+    det = installer.detect_media_backend('litellm')
+    assert det['installed'] and det['detail'].endswith(r'Scripts\litellm.exe')
+    got, vendored = installer.litellm_binary(tmp_path)
+    assert vendored and got == scripts / 'litellm.exe'
+
+
+def test_litellm_proxy_probe_uses_sibling_python(tmp_path):
+    """Windows launchers are PE stubs, so the [proxy] check goes through the
+    Scripts-dir sibling python.exe — no shebang to read."""
+    import installer
+    scripts = tmp_path / 'Scripts'
+    scripts.mkdir()
+    exe = scripts / 'litellm.exe'
+    exe.write_bytes(b'')
+    assert installer._litellm_has_proxy(exe) is False   # no interpreter to ask
+    shutil.copy(sys.executable, str(scripts / 'python.exe'))
+    expected = subprocess.run([sys.executable, '-c', 'import litellm.proxy'],
+                              capture_output=True).returncode == 0
+    assert installer._litellm_has_proxy(exe) is expected
 
 
 def test_install_commands():

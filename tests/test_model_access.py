@@ -268,3 +268,25 @@ def test_friend_script_bakes_values(monkeypatch):
     assert 'sk-x' in s and 'fk-x' in s
     assert 'https://h.ts.net:8443/v1' in s
     assert 'FM_VIKING_USER="al"' in s and 'FM_MODEL_NAME="svc-m"' in s
+
+
+def test_gateway_binary_prefers_windows_venv_layout(tmp_path, monkeypatch):
+    """Both shards: the gateway tell is venv/bin/litellm on POSIX and
+    venv/Scripts/litellm.exe on Windows — a Windows venv has no bin/, so a
+    hard-coded bin path silently meant 'not installed' and no Start button."""
+    import installer
+    (tmp_path / 'venv' / 'bin').mkdir(parents=True)
+    (tmp_path / 'venv' / 'bin' / 'litellm').write_bytes(b'')
+    scripts = tmp_path / 'venv' / 'Scripts'
+    scripts.mkdir()
+    (scripts / 'litellm.exe').write_bytes(b'')
+    monkeypatch.setattr(installer.pc, 'IS_WINDOWS', False)
+    got, vendored = installer.litellm_binary(tmp_path)
+    assert vendored and got.name == 'litellm'
+    monkeypatch.setattr(installer.pc, 'IS_WINDOWS', True)
+    got, vendored = installer.litellm_binary(tmp_path)
+    assert vendored and got.name == 'litellm.exe'
+    # and an empty Windows dir discovers nothing (no fallback proxy installed)
+    monkeypatch.setattr(installer.shutil, 'which', lambda n: None)
+    none, vend = installer.litellm_binary(tmp_path / 'nothing')
+    assert none is None and vend is False

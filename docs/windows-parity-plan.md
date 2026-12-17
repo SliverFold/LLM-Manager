@@ -1,0 +1,121 @@
+# Windows parity plan — porting the rest of the Manager to Windows
+
+Status: **in progress, section by section** (started 2026-12-17). Read
+`docs/windows-plan.md` for the scope rule (the `anddom03/LLM-Manager` fork, Linux
+code edited in place behind `IS_WINDOWS`) and `docs/windows-port-scope.md` for
+the 2026-11-27 upstream scoping note (target box, WSL2 idea) — that last file
+still says "not yet built" and is history, not the current state.
+
+## How a section gets called done
+
+This box is Linux. The only Windows we have is the CI shard
+(`.github/workflows/tests.yml` → `backend (windows-latest)`, plus
+`tests/test_windows_*.py`, which are `skipif not IS_WINDOWS`). So each section
+closes when:
+
+1. the Windows-only tests in `tests/test_windows_installers.py` /
+   `test_windows_scripts.py` are green on the windows-latest shard, and
+2. cross-platform invariants have a test that runs on **both** shards (usually
+   by monkeypatching `installer.pc.IS_WINDOWS`, see
+   `tests/test_model_access.py::test_gateway_binary_prefers_windows_venv_layout`), and
+3. a human runs the checklist below on a real desktop (anddom03's RTX 5070 box).
+   CI proves command construction and detection logic; it does not prove the
+   gateway answers on :4000 over a Windows NIC.
+
+Never claim a Windows feature works from the Linux box. The honest wording is
+"the job runs and the tests are green"; "works" needs step 3.
+
+## Section 1 — LiteLLM gateway (Model access, LAN/remote chat) — DONE pending CI
+
+Why first: the Network card now leads with the gateway (0.5.557), and every
+remote/phone path routes through it. Pure Python, no GPU wheels, so it is the
+cheapest real win.
+
+Landed:
+- `scripts/windows/install_litellm.ps1` — `<dir>\venv` (uv fast path, else
+  `python -m venv`), `litellm[proxy]` + `litellm[extra_proxy]`, verify by
+  importing `litellm.proxy` **and** asserting `venv\Scripts\litellm.exe`.
+- `scripts/windows/uninstall_litellm.ps1` — path-anchored process stop (only
+  processes whose cmdline contains this install's dir), then delete the managed
+  dir, same policy as `scripts/uninstall_media.sh`. The keys container is left
+  alone; the Model access panel owns it.
+- `installer._windows_job_cmd` litellm branch, `litellm` added to
+  `WIN_INSTALLER_KINDS` (that tuple is what makes a card installable at all).
+- `installer.litellm_binary()` — vendored tell is
+  `venv\Scripts\litellm.exe` on Windows (`bin/litellm` never exists there, which
+  is why the gateway looked permanently "not installed"), system fallback globs
+  `%LOCALAPPDATA%\Programs\Python\Python*\Scripts`.
+- `installer._litellm_has_proxy()` — Windows launchers are PE stubs, not shebang
+  scripts, so the `[proxy]` check runs the Scripts-dir sibling `python.exe`.
+
+Everything downstream (`_media_backend_cmd`, `_litellm_write_router`,
+`_litellm_master_key`, `/api/model-access/*`, the key store container with
+`-p 127.0.0.1:PORT:5432` + a bind mount of the Windows path) is platform-neutral
+and needed no change.
+
+Still open inside this section:
+- Human check: install → Start on the Network card's gateway section → mint a
+  personal key → chat from a phone through it.
+- `os.chmod(..., 0o600)` on `manager.key` / `db.key` / router config is a
+  near-no-op on Windows (read-only bit). Files under a user profile are already
+  ACL'd to that user + admins, so this is hardening, not exposure.
+- The friend-access download (`_friend_script_text`) is bash; a Windows friend
+  gets a script that cannot run. Belongs with Section 3.
+
+## Section 2 — Tailscale rail (remote access) — NOT STARTED
+
+- `_ts_state()` / the rail's daemon check call `systemctl` and
+  `shutil.which('tailscale')`; Windows needs `tailscale.exe` (PATH or
+  `%PROGRAMFILES%\Tailscale`) and backend state from `tailscale status --json`
+  (`BackendState`) instead of unit state.
+- The install guidance branches on `/etc/os-release` (pacman / `curl | sh`) —
+  Windows copy should be `winget install --id Tailscale.Tailscale` (or the
+  Microsoft Store package), and `tailscale serve` itself is identical.
+- `/api/network-info` renders firewall commands for `ufw`/`firewalld`; on Windows
+  the equivalent is `New-NetFirewallRule` scoped to the LAN subnet, and the
+  tailnet client manages its own rule for UDP 41641.
+
+## Section 3 — Manager-to-Manager peers + LAN access — NOT STARTED
+
+`peers.py` has no platform branch (zeroconf is pure Python), so announce/browse
+probably work; nothing proves it. Needs: a Windows test that announces and
+discovers, and the Windows firewall rules for 3000/9000 in the LAN-access
+section (today the copy-paste commands are ufw-only). The network password gate
+already restarts the Manager through `pc.restart_manager_windows`.
+
+## Section 4 — Honest cards on Windows — NOT STARTED
+
+`/api/installer/status` sends `windows_kinds` when `IS_WINDOWS`, but no frontend
+file references it, so on Windows the dashboard still renders cards for kinds
+that can only answer `_windows_unsupported()` (vLLM/Paiton/Strata, Hermes,
+OpenViking, most media backends). Fix in one place: prune the lists server-side
+to the kinds Windows can actually install (keep `litellm`), or make the
+frontend honour `windows_kinds`. Prefer server-side: one rule, all clients.
+
+## Section 5 — Hermes / OpenViking / Training Center — DECISION PENDING
+
+`launch_hermes_desktop` refuses outright ("POSIX-only — use the Start menu
+entry"), `install_openviking.sh` and the Training Center (Unsloth,
+LLaMA-Factory) assume POSIX + CUDA-only wheels. Decide per item: port, or hide
+the card with a one-line reason (Section 4 makes hiding cheap).
+
+## Section 6 — Packaging ("the AppImage for Windows") — LAST
+
+AppImage has no Windows counterpart, so this is its own design step, not a
+port. Options to weigh when we get here:
+- zip of repo + built frontend + `windows\setup.ps1` (what exists now) — zero
+  new tooling, but "install" is a terminal command;
+- Inno Setup (or MSIX) wrapping the same layout + Scheduled Tasks + a Start Menu
+  shortcut — closest to a real installer, needs a build job on
+  `windows-latest` in `appimage.yml`'s sibling workflow;
+- PyInstaller/embedded venv — biggest lift, buys a single-file `.exe`.
+Also needed either way: a Windows release asset the in-app self-update can
+point at (today `appimage.yml` publishes only the AppImage), and code signing
+(or accept SmartScreen).
+
+## Section 7 — Benchmarks + GPU probes — VERIFY ONLY
+
+`windows_disks`, cpu/RAM probes and the `nvidia-smi` field fallbacks
+(`clocks.gr`, no `power.limit`) are already in `platform_compat.py`; the Dec 7
+finding that `/api/gpu` came back empty on Windows was that field list. Confirm
+the Bench center runs a committed suite there before calling this closed.
