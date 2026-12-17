@@ -97,6 +97,13 @@ def _windows_job_cmd(kind, params, operation):
         d = os.path.expanduser(str(params.get('dir') or MEDIA_BACKENDS['localai']['dir']))
         script = 'uninstall_localai.ps1' if operation == 'uninstall' else 'install_localai.ps1'
         return pc.script_argv(str(WIN_SCRIPTS_DIR / script)) + ['-Dir', d]
+    if kind == 'llamafile':
+        # Same GitHub asset as POSIX (llamafile-<tag>), renamed llamafile.exe:
+        # an APE polyglot whose MZ header Windows runs natively, and it bundles
+        # ggml-cuda.dll + ggml-vulkan.dll, so there is no vendor branch.
+        d = os.path.expanduser(str(params.get('dir') or MEDIA_BACKENDS['llamafile']['dir']))
+        script = 'uninstall_llamafile.ps1' if operation == 'uninstall' else 'install_llamafile.ps1'
+        return pc.script_argv(str(WIN_SCRIPTS_DIR / script)) + ['-Dir', d]
     if kind in WIN_WINGET_APPS:
         pkg, name, url = WIN_WINGET_APPS[kind]
         cmd = pc.script_argv(str(WIN_SCRIPTS_DIR / 'install_winget.ps1')) + [
@@ -107,7 +114,16 @@ def _windows_job_cmd(kind, params, operation):
 
 # Kinds _windows_job_cmd can install; the dashboard hides the other cards.
 WIN_INSTALLER_KINDS = ('comfyui', 'llamacpp', 'basalt', 'litellm', 'koboldcpp',
-                       'localai', *WIN_WINGET_APPS)
+                       'localai', 'llamafile', *WIN_WINGET_APPS)
+
+# Tag files the Windows single-binary installers write next to their .exe. The
+# card shows the version from here; see detect_media_backend for why these three
+# are never asked for --version directly. Keep in step with the install_* scripts
+# (tests/test_windows_installers.py pins that each name here is written by its
+# script), unlike the installable flag this one has no dispatcher to derive from.
+WIN_VERSION_STAMPS = {'koboldcpp': 'koboldcpp.version',
+                      'localai': 'local-ai.version',
+                      'llamafile': 'llamafile.version'}
 
 
 def _windows_unsupported(kind):
@@ -5676,7 +5692,7 @@ def detect_media_backend(slug):
         'musicgpt': d / 'musicgpt',
         'sglang': d / '.venv' / 'bin' / 'sglang',
         'tensorrt': d / '.venv' / 'bin' / 'trtllm-serve',
-        'llamafile': d / 'llamafile',
+        'llamafile': d / ('llamafile.exe' if pc.IS_WINDOWS else 'llamafile'),
     }.get(slug)
     if slug == 'litellm':
         # vendored venv OR a discovered system proxy (see litellm_binary)
@@ -5707,12 +5723,15 @@ def detect_media_backend(slug):
             # version comes from the CLI itself (pip install, no git checkout);
             # memoized because litellm --version cold-starts ~6s
             out['version'] = _cli_version(tell)
-        if slug == 'localai' and pc.IS_WINDOWS:
-            # The installer records the tag it downloaded. Running a 200 MB Go
-            # binary to print --version on every status poll is not worth it,
-            # and a child that hangs would wedge the route.
+        if pc.IS_WINDOWS and slug in WIN_VERSION_STAMPS:
+            # Our installers record the release tag they downloaded, and the
+            # card reads that instead of running the binary. None of these three
+            # can be asked for a version cheaply or safely: koboldcpp.exe --help
+            # opens its GUI window instead of printing the banner the POSIX
+            # installer greps, and local-ai.exe / llamafile.exe are 214 MB and
+            # 367 MB processes to spawn on every status poll.
             try:
-                out['version'] = ((d / 'local-ai.version').read_text(encoding='utf-8').strip()
+                out['version'] = ((d / WIN_VERSION_STAMPS[slug]).read_text(encoding='utf-8').strip()
                                   or None)
             except OSError:
                 pass

@@ -55,5 +55,7 @@ Move-Item $part $dst -Force
 New-Item -ItemType Directory -Force (Join-Path $Dir 'models') | Out-Null
 # The version comes from the release tag, not from running the binary: KoboldCpp
 # is a GUI app, and --help on the Windows build opens its window instead of
-# printing the banner the POSIX installer greps for.
+# printing the banner the POSIX installer greps for. The Manager reads this stamp
+# for the card's version line (installer.WIN_VERSION_STAMPS).
+Set-Content -Path (Join-Path $Dir 'koboldcpp.version') -Value $rel.tag_name -Encoding ASCII -NoNewline
 Write-Output "KoboldCpp $($rel.tag_name) installed at $dst -- GGUF models go in $(Join-Path $Dir 'models')"

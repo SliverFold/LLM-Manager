@@ -215,7 +215,7 @@ rather than memory; the verbatim strings are in the rows that quote them):
 |---|---|---|
 | LocalAI | upstream is **`mudler/LocalAI`** (`LocalAI/LocalAI` 404s, and `install_localai.sh` already resolves mudler/). Latest tag `v5.2.0`, 27 assets, Windows among them: `local-ai-v5.2.0-windows-amd64.exe` (224,007,680 bytes) + `LocalAI-v5.2.0-checksums.txt`; there is also a desktop `LocalAI-Launcher-Setup-x64.exe` we do not use | **PORTED (0.5.563)** |
 | InvokeAI | releases carry **zero assets** on every platform (checked the five newest) — do not build an asset-download installer against InvokeAI releases. Windows is a supported platform through `uv` + PyPI (and the Invoke Launcher EXE on invoke.ai), with broader vendor support than our POSIX script wires: CUDA, AMD ROCm *on Windows*, Intel Arc XPU wheels | PORT (medium, next) |
-| llamafile | `0.10.7` ships 8 assets, none named `.exe` — but that is the wrong tell: `llamafile-0.10.7` and the `bin/llamafile` inside `llamafile-0.10.7.zip` are Cosmopolitan/APE polyglots, byte-identical in size (367,091,253), and upstream's own Windows instruction is "rename the file by adding '.exe' on the end". The fat binary bundles `ggml-cuda.dll` + `ggml-vulkan.dll` for x86_64 Windows (driver-only, compute >= 7.5, IQ quants stay on CPU; `llamafile-0.10.7-thin` omits the GPU libs; ROCm is a separate `ggml-rocm.dll` from HF `mozilla-ai/llamafile_0.10`) | PORT (cheap — save the asset as `llamafile.exe`) |
+| llamafile | `0.10.7` ships 8 assets, none named `.exe` — but that is the wrong tell: `llamafile-0.10.7` and the `bin/llamafile` inside `llamafile-0.10.7.zip` are Cosmopolitan/APE polyglots, byte-identical in size (367,091,253), and upstream's own Windows instruction is "rename the file by adding '.exe' on the end". The fat binary bundles `ggml-cuda.dll` + `ggml-vulkan.dll` for x86_64 Windows (driver-only, compute >= 7.5, IQ quants stay on CPU; `llamafile-0.10.7-thin` omits the GPU libs; ROCm is a separate `ggml-rocm.dll` from HF `mozilla-ai/llamafile_0.10`) | **PORTED (0.5.563)** |
 | sglang | `v1.0.0` release has **0 assets**; PyPI `sglang==1.0.0` ships only `cp311/312/313-manylinux_2_34_{x86_64,aarch64}.whl` — no Windows wheel anywhere | HIDE with reason |
 | TensorRT-LLM | `v1.3.0` release has **0 assets**; PyPI `tensorrt-llm` is sdist-only (binary wheels live on pypi.nvidia.com, Linux only); support matrix says "requires Linux x86_64 or aarch64" and the release notes carry **"[BREAKING CHANGE] Windows platform support is deprecated as of v0.18.0"** | HIDE with reason |
 | ACE-Step, MusicGen, WanGP, DiffRhythm, Fugue | POSIX/AppImage-shaped launchers (Fugue is literally an AppImage) | HIDE with reason |
@@ -250,6 +250,32 @@ AST-parses **every** shipped `.ps1` with `pwsh -NoProfile -Command
 `throw "... for $asset: expected ..."` is a PowerShell **scope-variable
 reference** (`$asset:`), the file did not parse, and the ASCII check alone never
 would have said so. All 21 scripts parse under pwsh 7.5.2.
+
+**5b-ii — llamafile: PORTED (0.5.563).** The asset is the *same file* POSIX
+downloads (`llamafile-<tag>`, verified live: `0.10.7`, `content-length:
+367091253`); llamafile is an APE polyglot, so Windows runs those bytes natively
+once they are named `llamafile.exe`. There is no CUDA-vs-CPU asset choice to get
+wrong (the fat build carries `ggml-cuda.dll` and `ggml-vulkan.dll`), which also
+means no vendor branch in the installer. Upstream publishes **no checksums
+asset**, so this installer is size-floor + `.part`-then-move only and says so in
+its header instead of implying a verification it cannot do. Note the inversion:
+the Manager marks llamafile `experimental` because of a **Linux** problem (no
+binfmt APE handler, so the kernel hands the MZ header to Wine and the user got a
+Wine/.NET prompt); on Windows the same binary is simply native.
+`tests/test_llamafile_parity.py` pins the name agreement and that the CLI keeps
+`--port` (llama.cpp's `-p` is the *prompt* — a real burn).
+
+**5b-iii — the version stamps (0.5.563).** KoboldCpp, LocalAI and llamafile now
+all record the release tag they downloaded in `<dir>\<slug>.version`, and
+`detect_media_backend` reads it on Windows via `installer.WIN_VERSION_STAMPS`.
+The KoboldCpp port claimed "the version comes from the release tag" while its
+installer never wrote it down — the card showed *installed* with no version and
+nothing errored, which is how an unwritten contract behaves. `tests/
+test_windows_version_stamps.py` (both shards, no PowerShell needed) pins that
+every stamp name in the table is written by the matching `install_*.ps1` with
+`-Value $rel.tag_name`, and that POSIX never reads the stamp. Unlike the
+`installable` flag in section 4, this table has no dispatcher to derive from —
+it is a filename contract between a `.ps1` and Python, so it gets a test instead.
 
 Check for whoever sits at the Windows box: Install → `local-ai.exe` +
 `local-ai.version` land in `%USERPROFILE%\localai` → Start → LocalAI's UI

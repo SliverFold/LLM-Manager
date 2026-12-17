@@ -14298,7 +14298,9 @@ def _media_backend_cmd(slug, d, port, model=None):
     if slug == 'llamafile':
         # llama.cpp spells -p as the PROMPT, not the port: '-p 8090' died with
         # "invalid argument: -p" (burned, user launch test). Port is --port.
-        return ([str(d / 'llamafile'), '-m', model or '', '--port', str(port),
+        # Same binary on Windows (the APE asset renamed llamafile.exe), same CLI.
+        exe = 'llamafile.exe' if pc.IS_WINDOWS else 'llamafile'
+        return ([str(d / exe), '-m', model or '', '--port', str(port),
                  '-ngl', '999', '--host', '127.0.0.1'], str(d), {})
     if slug == 'basalt':
         pack = model
