@@ -91,6 +91,27 @@ def test_status_with_gateway(monkeypatch):
     assert j['serve_url'] == ''
 
 
+def test_status_hydrates_string_key_list(monkeypatch):
+    # newer LiteLLM /key/list returns bare token hashes, not objects — each
+    # must be hydrated via /key/info so the UI shows alias/models
+    def fake_api(path, payload, method='POST'):
+        if path.startswith('/key/list'):
+            return {'keys': ['h1', 'h2']}, ''
+        if path.startswith('/key/info'):
+            key = path.split('key=')[1]
+            return {'info': {'key_alias': 'alias-' + key,
+                             'models': ['svc-m'], 'rpm_limit': 5}}, ''
+        return None, 'unexpected ' + path
+    monkeypatch.setattr(appmod, '_port_listening', lambda *a, **k: True)
+    monkeypatch.setattr(appmod, '_ma_db_state', lambda: (True, True))
+    monkeypatch.setattr(appmod, '_ts_state',
+                        lambda force=False: {'installed': False, 'serve_possible': False, 'serve': []})
+    monkeypatch.setattr(appmod, '_litellm_admin_api', fake_api)
+    j = appmod.app.test_client().get('/api/model-access/status').get_json()
+    assert [(k['alias'], k['token'], k['models']) for k in j['keys']] == [
+        ('alias-h1', 'h1', ['svc-m']), ('alias-h2', 'h2', ['svc-m'])]
+
+
 # --- key store container (LiteLLM >=1.80 needs Postgres for virtual keys) ---
 
 def test_db_password_file(tmp_path):

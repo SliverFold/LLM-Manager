@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.538] - 2026-12-16
+
+- **The key list stopped hiding keys.** Newer LiteLLM answers `/key/list` with bare token *hashes* instead of key objects; the status endpoint took them as junk and reported zero keys — mints vanished from the card the moment they were created, and with nothing listed, revoke had nothing to target. Each hash is now hydrated through `/key/info` (bounded to 50 per poll), so aliases, model scopes and rate limits show again and *Revoke* works by the listed hash (verified live against the gateway). Anyone whose minted key "disappeared" — it's still there, listed properly now.
+
 # [0.5.537] - 2026-12-16
 
 - **Minting a key now ends in a QR you can snap.** The fresh key in Model access is followed by a pairing QR encoding `hermes://connect?url=…&token=…&label=…` — the query convention Hermes mobile clients already parse for one-tap pairing — plus a `json=` payload carrying the default model for clients that grow to read it. It appears only when Serve publishes the gateway, so the code always contains a real tailnet HTTPS address; the link is shown as copyable text next to it for manual pasting. The model field beside *Mint key* became a **Model picker** (any served model, or one named by its human service name — nobody types `svc-…` ids by hand); the pick scopes the key to that model and names it in the pairing payload. Two Tailscale 1.9x regressions surfaced and died on the way: `serve status` now prints `https://host (tailnet only)` with `|-- proxy …` tree branches, which had silently blanked the card's serve URL — the parser and the port matching follow the new shape.

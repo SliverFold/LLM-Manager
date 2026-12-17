@@ -6012,9 +6012,23 @@ def model_access_status():
                                               {}, method='GET')
         if data is None:
             data, keys_error = _litellm_admin_api('/key/list',
-                                                  {'return_full_key': False})
+                                                  {'return_full_key': False}, method='POST')
+        raw = (data or {}).get('keys') or []
+        # Newer builds list bare token hashes, not objects — hydrate each via
+        # /key/info (bounded; the UI list is small by nature).
+        if any(isinstance(k, str) for k in raw):
+            full = []
+            for k in raw[:50]:
+                if isinstance(k, str):
+                    d2, _ = _litellm_admin_api(f'/key/info?key={k}', {}, method='GET')
+                    info = dict((d2 or {}).get('info') or {})
+                    info['token'] = k
+                    full.append(info)
+                else:
+                    full.append(k)
+            raw = full
         if data:
-            keys = _ma_keys_public(data.get('keys') or [])
+            keys = _ma_keys_public(raw)
     return jsonify({'success': True, 'port': port, 'gateway_running': running,
                     'keys': keys, 'keys_error': keys_error,
                     'db': {'registered': db_registered, 'running': db_running,
