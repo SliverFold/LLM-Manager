@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.552] - 2026-12-17
+
+- **The model search boxes never come up empty.** Every backend installer's model catalog used to be fetched exactly once when the page loaded — if the backend happened to be mid-restart at that moment (deploys restart it), every "Search models…" dropdown stayed blank for the rest of the window's life with no way back short of a reload. Now: the catalog loads retry themselves at +4 s and +9 s (and never stomp a model you picked in between), and **opening a picker that's empty re-hits the endpoint**, so the list fills in under your cursor. Verified with a sabotaged first load: the blocked catalogs healed themselves within 10 s, and a sabotaged-forever picker refills the moment you click it.
+
 # [0.5.551] - 2026-12-16
 
 - **The pairing QR now opens the chat.** Point your phone camera at the QR in the Model access popup and tap the link — it lands straight on the Hermes chat sign-in page over your tailnet (the webapp's Serve route, auto-detected), so getting someone's phone going is snap → tap → password. Everything else in the popup stays: Base URL / API key / Model rows each still copy, and the `hermes://` pairing link for Hermes-app pairing keeps its own copy row underneath (it's just no longer what the QR encodes). If chat isn't served on the tailnet the QR falls back to the pairing payload, and the popup labels which one it is.

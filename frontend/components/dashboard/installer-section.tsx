@@ -447,7 +447,7 @@ function PickerChevron({ open, onCollapse, onExpandFrom }: {
   );
 }
 
-export function ModelPicker({ entries, value, onChange, width = 'w-[420px] max-w-full', placeholder = 'Search models…', disabled, chips, showFamilyHeader = true }: {
+export function ModelPicker({ entries, value, onChange, width = 'w-[420px] max-w-full', placeholder = 'Search models…', disabled, chips, showFamilyHeader = true, onOpenEmpty }: {
   entries: ModelPickerEntry[];
   value: string;
   onChange: (v: string) => void;
@@ -456,6 +456,12 @@ export function ModelPicker({ entries, value, onChange, width = 'w-[420px] max-w
   disabled?: boolean;
   chips?: { key: string; label: string; match: (e: ModelPickerEntry) => boolean }[];
   showFamilyHeader?: boolean;
+  // Called when the picker opens with ZERO entries. The catalogs load once on
+  // mount; if the backend was mid-restart at that moment (deploy restarts it)
+  // every downloader's list would stay empty forever with no way to recover
+  // short of a page reload. Opening an empty picker re-hits the endpoint, and
+  // the panel fills in place when the fetch lands.
+  onOpenEmpty?: () => void;
 }) {
   const { t } = useLang();
   const [open, setOpen] = useState(false);
@@ -495,7 +501,7 @@ export function ModelPicker({ entries, value, onChange, width = 'w-[420px] max-w
       <input
         value={open ? query : (selected?.name ?? '')}
         onChange={(e) => setQuery(e.target.value)}
-        onFocus={() => { setQuery(''); setOpen(true); }}
+        onFocus={() => { setQuery(''); setOpen(true); if (!entries.length) onOpenEmpty?.(); }}
         placeholder={placeholder}
         className={`w-full rounded-md border border-border bg-background py-1 pl-8 text-xs focus:outline-none focus:ring-1 focus:ring-primary ${closedMark ? 'pr-12' : 'pr-8'}`}
       />
@@ -1162,29 +1168,35 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
         const odata = await ores.json();
         if (vdata.success) {
           setVllmModels(vdata.models);
-          if (vdata.models.length) setVllmModel(vdata.models[0].slug);
+          // Only default when the box is empty or holds a slug the catalog
+          // doesn't offer — a retry must never stomp a model the user picked.
+          if (vdata.models.length) setVllmModel((cur) => (vdata.models.some((m: any) => m.slug === cur) ? cur : vdata.models[0].slug));
         }
         if (ldata.success) {
           setLmstudioModels(ldata.models);
-          if (ldata.models.length) setLmstudioModel(ldata.models[0].slug);
+          if (ldata.models.length) setLmstudioModel((cur) => (ldata.models.some((m: any) => m.slug === cur) ? cur : ldata.models[0].slug));
         }
         if (pdata.success) {
           setPaitonModels(pdata.models);
         }
         if (cdata.success) {
           setLlamacppModels(cdata.models);
-          if (cdata.models.length) setLlamacppModel(cdata.models[0].slug);
+          if (cdata.models.length) setLlamacppModel((cur) => (cdata.models.some((m: any) => m.slug === cur) ? cur : cdata.models[0].slug));
         }
         if (odata.success) {
           setOllamaModels(odata.models);
-          if (odata.models.length) setOllamaModel(odata.models[0].slug);
+          if (odata.models.length) setOllamaModel((cur) => (odata.models.some((m: any) => m.slug === cur) ? cur : odata.models[0].slug));
         }
       } catch {
         // backend briefly down — ignore
       }
     };
     load();
-    return () => { active = false; };
+    // Retry once at +4 s and +9 s: the backend restarts during deploys, and a
+    // frontend that mounts into that window would otherwise keep empty model
+    // catalogs for its entire lifetime (every downloader's search box blank).
+    const retryTimers = [4000, 9000].map((ms) => setTimeout(() => { if (active) load(); }, ms));
+    return () => { active = false; retryTimers.forEach(clearTimeout); };
   }, []);
 
   // Unsloth GGUF catalog (top 30 HF repos, newest first): fetched on its own
@@ -1192,10 +1204,14 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   // never delay the other cards' lists. Fetched once; the card's refresh
   // button re-hits it with ?refresh=1.
   useEffect(() => {
-    fetch(getApiUrl('/api/installer/unsloth-models'))
-      .then((r) => r.json())
-      .then((d) => { if (d?.success && Array.isArray(d.models)) setUnslothModels(d.models); })
-      .catch(() => { /* offline — the endpoint serves its last-good cache anyway */ });
+    const fetchUnsloth = () =>
+      fetch(getApiUrl('/api/installer/unsloth-models'))
+        .then((r) => r.json())
+        .then((d) => { if (d?.success && Array.isArray(d.models)) setUnslothModels(d.models); })
+        .catch(() => { /* offline — the endpoint serves its last-good cache anyway */ });
+    fetchUnsloth();
+    const t = setTimeout(fetchUnsloth, 7000);  // cold backend at mount — try again
+    return () => clearTimeout(t);
   }, []);
 
   // Live log while an install job is running (or just finished).
@@ -2638,6 +2654,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                 <ModelPicker
                   entries={vllmModels.map((m) => ({ key: m.slug, name: m.name, family: m.family, tag: m.kind, meta: m.size, downloaded: m.downloaded, pct: m.download_pct }))}
                   value={vllmModel}
+                  onOpenEmpty={() => refreshModelCatalog('vllm')}
                   onChange={setVllmModel}
                   width="flex-1 min-w-[240px]"
                 chips={useChips(t, ['llm'])}
@@ -2808,6 +2825,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                     downloaded: m.downloaded,
                   }))}
                   value={paitonModel}
+                  onOpenEmpty={() => refreshModelCatalog('paiton')}
                   onChange={setPaitonModel}
                   width="flex-1 min-w-[240px]"
                   chips={useChips(t, ['llm', 'video', 'photo', 'audio', '3d'])}
@@ -2992,6 +3010,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                     downloaded: m.downloaded,
                   }))}
                   value={radianceModel}
+                  onOpenEmpty={() => refreshModelCatalog('radiance')}
                   onChange={setRadianceModel}
                   width="flex-1 min-w-[240px]"
                   disabled={radianceModels.length === 0}
@@ -3087,6 +3106,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                   <ModelPicker
                     entries={lmstudioModels.map((m) => ({ key: m.slug, name: m.name, family: m.family, tag: m.kind, meta: m.size, downloaded: m.downloaded, pct: m.download_pct }))}
                     value={lmstudioModel}
+                    onOpenEmpty={() => refreshModelCatalog('lmstudio')}
                     onChange={setLmstudioModel}
                     width="flex-1 min-w-[240px]"
                   chips={useChips(t, ['llm'])}
@@ -3176,6 +3196,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                   <ModelPicker
                     entries={llamacppModels.map((m) => ({ key: m.slug, name: m.name, family: m.family, tag: m.kind, meta: m.size, downloaded: m.downloaded, pct: m.download_pct }))}
                     value={llamacppModel}
+                    onOpenEmpty={() => refreshModelCatalog('llamacpp')}
                     onChange={setLlamacppModel}
                     width="flex-1 min-w-[240px]"
                     chips={useChips(t, ['llm'])}
@@ -3288,6 +3309,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                 <ModelPicker
                   entries={ollamaModels.map((m) => ({ key: m.slug, name: m.name, family: m.family, tag: m.kind, meta: m.size, downloaded: m.downloaded, pct: m.download_pct }))}
                   value={ollamaModel}
+                  onOpenEmpty={() => refreshModelCatalog('ollama')}
                   onChange={setOllamaModel}
                   width="flex-1 min-w-[240px]"
                   chips={useChips(t, ['llm'])}
@@ -3429,6 +3451,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                     downloaded: !!m.local?.on_disk,
                   }))}
                   value={strataModel}
+                  onOpenEmpty={() => refreshModelCatalog('strata')}
                   onChange={setStrataModel}
                   width="flex-1 min-w-[240px]"
                   placeholder={t('inst.strataModelSelect')}
@@ -3621,6 +3644,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                       return { key: m.repo, name: m.name, tag: m.tier, meta: `${fmtBytes(m.size)} · ${rec ? `${rec} rec` : ''}${nq ? `${rec ? ' · ' : ''}${nq} quants` : ''}`, downloaded: m.downloaded, pct: m.download_pct };
                     })}
                     value={unslothModel}
+                    onOpenEmpty={() => refreshModelCatalog('unsloth')}
                     onChange={(v) => {
                       setUnslothModel(v);
                       const mm = unslothModels.find((x) => x.repo === v);
@@ -3826,6 +3850,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                     downloaded: m.downloaded,
                   }))}
                   value={comfyuiModel}
+                  onOpenEmpty={() => refreshModelCatalog('comfyui')}
                   onChange={setComfyuiModel}
                   width="flex-1 min-w-[240px]"
                   disabled={comfyuiModels.length === 0}
