@@ -143,6 +143,12 @@ cp "$REPO/scripts/appimage/AppRun" "$APPDIR/AppRun"; chmod +x "$APPDIR/AppRun"
 cp "$REPO/scripts/appimage/gui.py" "$APPDIR/payload/app/gui.py"
 cp "$REPO/scripts/appimage/llm-manager.desktop" "$APPDIR/llm-manager.desktop"
 cp "$REPO/assets/favicon.svg" "$APPDIR/llm-manager.svg"
+# appimagetool wants a raster next to Icon=llm-manager or it warns about a
+# missing .DirIcon (file-manager icon); generate one from the same SVG.
+if command -v rsvg-convert >/dev/null; then
+  rsvg-convert -w 256 -h 256 "$REPO/assets/favicon.svg" -o "$APPDIR/llm-manager.png"
+  cp "$APPDIR/llm-manager.png" "$APPDIR/.DirIcon"
+fi
 
 # --- 4. pack ------------------------------------------------------------------
 say "packing AppImage"
