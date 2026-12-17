@@ -25,6 +25,20 @@ closes when:
 Never claim a Windows feature works from the Linux box. The honest wording is
 "the job runs and the tests are green"; "works" needs step 3.
 
+Two rules the first section paid for:
+
+- **`.ps1` files are ASCII-only.** Windows PowerShell 5.1 (the shard's parser)
+  reads BOM-less UTF-8 as the ANSI codepage, so an em dash becomes
+  `a`/`€`/`”` and that `”` is a *quote character* to the grammar — inside a
+  `"` string the file stops parsing, with a `Missing closing }` cascade. pwsh 7
+  parses the same bytes clean, so the break is invisible until CI. Enforced by
+  `tests/test_windows_script_hygiene.py`. Local check:
+  `pwsh -NoProfile -Command 'ParseFile …'` — a Linux `pwsh` is worth having
+  (`~/.hermes/tools/pwsh-*/pwsh` here), but it cannot see 5.1's encoding trap.
+- **Shared tests must build the fixture the platform branch looks for.** A test
+  that writes `venv/bin/litellm` proves nothing on Windows, where the launcher is
+  `venv\Scripts\litellm.exe`; branch the fixture on `installer.pc.IS_WINDOWS`.
+
 ## Section 1 — LiteLLM gateway (Model access, LAN/remote chat) — DONE pending CI
 
 Why first: the Network card now leads with the gateway (0.5.557), and every
@@ -100,6 +114,13 @@ that can only answer `_windows_unsupported()` (vLLM/Paiton/Strata, Hermes,
 OpenViking, most media backends). Fix in one place: prune the lists server-side
 to the kinds Windows can actually install (keep `litellm`), or make the
 frontend honour `windows_kinds`. Prefer server-side: one rule, all clients.
+
+While pruning, audit the detection tells: `installer.detect_media_backend`'s tell
+dict is POSIX-layout (`.venv/bin/<cli>`, `d/local-ai`). Only litellm
+(`litellm_binary`) and basalt (`basalt.exe`) branch today, which is correct *as
+long as* no other media backend is installable on Windows — Section 5/6 changes
+that per backend, and each one needs its tell branched in the same breath as its
+`.ps1`.
 
 ## Section 5 — Hermes / OpenViking / Training Center — DECISION PENDING
 
