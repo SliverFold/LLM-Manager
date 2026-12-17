@@ -54,8 +54,17 @@ Everything downstream (`_media_backend_cmd`, `_litellm_write_router`,
 and needed no change.
 
 Still open inside this section:
-- Human check: install → Start on the Network card's gateway section → mint a
-  personal key → chat from a phone through it.
+- Human check on a real Windows desktop (the CI shard cannot do this part):
+  1. `git clone` + `powershell -File windows\setup.ps1`, sign in, open Network.
+  2. The **LiteLLM Gateway** section reads *Not installed* with an Install
+     button (it used to read "not available on Windows yet"). Watch the job log:
+     venv line, pip line, then `Installed: LiteLLM ...`.
+  3. Reload: section header now says *Installed …*; Start → *Running :4000*.
+  4. `Get-Process | ? Path -like '*\litellm\venv\Scripts\*'` shows the proxy.
+  5. Model access: register the key store (needs Docker Desktop running), mint a
+     personal key, then chat through the gateway from a phone or `curl`.
+  6. Update and Uninstall from the same section; after Uninstall the Start
+     button is back and `~/litellm` is gone.
 - `os.chmod(..., 0o600)` on `manager.key` / `db.key` / router config is a
   near-no-op on Windows (read-only bit). Files under a user profile are already
   ACL'd to that user + admins, so this is hardening, not exposure.
