@@ -23,6 +23,21 @@ def test_mint_requires_alias(monkeypatch):
     assert r.status_code == 400
 
 
+def test_mint_returns_listed_token_hash(monkeypatch):
+    # this LiteLLM build omits the hash in /key/generate; the UI addresses the
+    # key by the listed hash, which is sha256 of the plaintext key
+    import hashlib
+
+    def fake(path, payload, method='POST'):
+        assert path == '/key/generate'
+        return {'key': 'sk-abc123', 'key_info': {'key_alias': 'pal'}}, ''
+    monkeypatch.setattr(appmod, '_litellm_admin_api', fake)
+    j = appmod.app.test_client().post('/api/model-access/key',
+                                      json={'alias': 'pal'}).get_json()
+    assert j['key'] == 'sk-abc123'
+    assert j['token'] == hashlib.sha256(b'sk-abc123').hexdigest()
+
+
 def test_mint_payload_contract(monkeypatch):
     seen = {}
 

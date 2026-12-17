@@ -6058,8 +6058,14 @@ def model_access_key_mint():
     if not data:
         return jsonify({'success': False, 'message': err}), 409
     info = data.get('key_info') or {}
-    return jsonify({'success': True, 'key': str(data.get('key') or ''),
-                    'token': str(info.get('token') or ''),
+    plain = str(data.get('key') or '')
+    # this LiteLLM build returns no token hash in the generate response, but
+    # the listed hash is sha256(plaintext) — the UI needs it to address the
+    # key afterwards (pairing link storage, revoke)
+    hashed = str(info.get('token') or '') or (
+        hashlib.sha256(plain.encode()).hexdigest() if plain else '')
+    return jsonify({'success': True, 'key': plain,
+                    'token': hashed,
                     'alias': str(info.get('key_alias') or alias),
                     'models': info.get('models') or payload.get('models') or ['*']})
 

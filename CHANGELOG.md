@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.540] - 2026-12-16
+
+- **Freshly minted keys keep their pairing link.** The mint API was returning an empty token hash (this LiteLLM build omits it in the generate response), so the just-minted key couldn't be addressed afterwards and its pairing block read "no link kept". The backend now derives the listed hash — `sha256(plaintext)` — and returns it, so every new key gets its QR + copyable link underneath it immediately. (Verified live: derived hash equals the gateway's listed hash.)
+
 # [0.5.539] - 2026-12-16
 
 - **Pairing links now live under their keys.** Every minted key keeps its `hermes://connect` pairing link (saved in the dashboard's local browser storage, cleared when the key is revoked), and the Model access card renders it *underneath the key row* — QR, full link, and a copy button — so handing one to a friend is a copy/paste, any time, not a one-shot scramble at mint. The key list is its own scrollable area, so five friends' keys never stretch the card. Keys minted before this update show a one-line note (their plaintext is unrecoverable by design — mint fresh to pair).
