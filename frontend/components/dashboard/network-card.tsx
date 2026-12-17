@@ -15,6 +15,8 @@ import { getApiUrl } from '@/lib/api-config';
 import { Button } from '@/components/ui/button';
 import { CollapsibleCard } from './collapsible-card';
 import { HoverNote } from './hover-note';
+import { TailscalePanel } from './tailscale-panel';
+import { ModelAccessPanel } from './model-access-panel';
 import { toast } from 'sonner';
 
 type PeerService = {
@@ -106,6 +108,12 @@ export function NetworkCard() {
       expanded={expanded}
       onToggle={() => setExpanded(v => !v)}
     >
+      {/* Remote-access hub (0.5.533): tailscale Serve rail + model access keys
+          moved here — this is the one card that answers 'how does someone
+          else reach this rig'. Peers stay below. */}
+      <TailscalePanel />
+      <ModelAccessPanel />
+
       {!data?.lan_enabled && (
         <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-600 dark:text-amber-400">
           {t('network.needsLan')}

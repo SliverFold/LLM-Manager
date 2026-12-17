@@ -1,0 +1,217 @@
+'use client';
+
+// Model access panel (0.5.533): publish the LiteLLM gateway (:4000) as a
+// tailnet Serve route and mint/revoke personal LiteLLM keys, so a friend's
+// Hermes Desktop/Mobile reaches our models over
+// https://<box>.<tailnet>.ts.net:4000 with their own key — nothing agentic
+// ever runs on this machine. Plaintext keys are returned EXACTLY once at
+// mint (the gateway stores hashes); revoke is instant.
+
+import { useCallback, useEffect, useState } from 'react';
+import { Check, Copy, KeyRound, Trash2 } from 'lucide-react';
+import { useLang } from '@/lib/i18n';
+import { getApiUrl, readJson } from '@/lib/api-config';
+import { copyText } from '@/lib/clipboard';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { toast } from 'sonner';
+
+interface MaKey {
+  token: string; alias: string; models: string[];
+  rpm_limit?: number | null; tpm_limit?: number | null; created_at: string;
+}
+interface MaStatus {
+  success: boolean; port: number; gateway_running: boolean;
+  keys: MaKey[]; keys_error: string; tailscale_installed: boolean;
+  serve_possible: boolean; serve_url: string;
+}
+
+export function ModelAccessPanel() {
+  const { t } = useLang();
+  const [st, setSt] = useState<MaStatus | null>(null);
+  const [alias, setAlias] = useState('');
+  const [rpm, setRpm] = useState('');
+  const [models, setModels] = useState('');
+  const [showKey, setShowKey] = useState('');
+  const [copied, setCopied] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [armed, setArmed] = useState('');  // two-click revoke confirm (by token)
+  const labelCls = 'text-[11px] font-medium';
+  const hintCls = 'text-[11px] text-muted-foreground';
+  const copy = async (id: string, text: string) => {
+    if (await copyText(text)) {
+      setCopied(id);
+      setTimeout(() => setCopied(''), 1500);
+    }
+  };
+  const reload = useCallback(() => {
+    fetch(getApiUrl('/api/model-access/status'))
+      .then(r => readJson<MaStatus>(r))
+      .then(d => { if (d.success) setSt(d); })
+      .catch(() => { /* backend down; panel keeps its last shape */ });
+  }, []);
+  useEffect(() => {
+    reload();
+    const iv = setInterval(reload, 20000);
+    return () => clearInterval(iv);
+  }, [reload]);
+  const mint = async () => {
+    if (!alias.trim()) return;
+    setBusy(true);
+    try {
+      const body: Record<string, unknown> = { alias: alias.trim() };
+      const r = parseInt(rpm, 10);
+      if (r > 0) body.rpm_limit = r;
+      const ms = models.split(',').map(s => s.trim()).filter(Boolean);
+      if (ms.length) body.models = ms;
+      const res = await fetch(getApiUrl('/api/model-access/key'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const d = await readJson<{ success: boolean; message?: string; key?: string }>(res);
+      if (d.success && d.key) {
+        setShowKey(d.key);
+        setAlias(''); setRpm(''); setModels('');
+        toast.success(t('ma.minted'));
+        reload();
+      } else {
+        toast.error(`${t('ma.mintFail')}: ${(d.message || '').slice(0, 160)}`);
+      }
+    } catch (e) {
+      toast.error(`${t('ma.mintFail')}: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const revoke = async (k: MaKey) => {
+    if (armed !== k.token) { setArmed(k.token); setTimeout(() => setArmed(''), 4000); return; }
+    setArmed('');
+    try {
+      const res = await fetch(getApiUrl('/api/model-access/key/delete'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: k.token }),
+      });
+      const d = await readJson<{ success: boolean; message?: string }>(res);
+      if (d.success) { toast.success(t('ma.revoked')); reload(); }
+      else toast.error(`${t('ma.revokeFail')}: ${(d.message || '').slice(0, 160)}`);
+    } catch (e) {
+      toast.error(`${t('ma.revokeFail')}: ${(e as Error).message}`);
+    }
+  };
+  const publish = async (enabled: boolean) => {
+    if (!st) return;
+    setBusy(true);
+    try {
+      const res = await fetch(getApiUrl('/api/tailscale/serve'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ port: st.port, enabled }),
+      });
+      const d = await readJson<{ success: boolean; message?: string }>(res);
+      if (d.success) { toast.success(enabled ? t('page.setNetTsServed') : t('page.setNetTsRemoveOk')); }
+      else toast.error(`${t('ma.pubFail')}: ${(d.message || '').slice(0, 160)}`);
+      reload();
+    } catch (e) {
+      toast.error(`${t('ma.pubFail')}: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="py-1.5 border-b border-border">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="inline-flex items-center gap-1 text-[11px] font-medium">
+          <KeyRound className="h-3.5 w-3.5" />{t('ma.title')}
+        </span>
+        {st && (
+          <Badge variant={st.gateway_running ? 'secondary' : 'outline'}
+                 className={`px-1.5 py-0 text-[10px] ${st.gateway_running ? 'text-emerald-600 dark:text-emerald-400' : ''}`}>
+            {st.gateway_running ? t('ma.gwRunning') : t('ma.gwStopped')}
+          </Badge>
+        )}
+      </div>
+      {!st ? (
+        <div className="mt-2 h-16 animate-pulse rounded-lg bg-muted/40" />
+      ) : (
+        <div className="mt-2 space-y-2">
+          {!st.gateway_running ? (
+            <div className={hintCls}>{t('ma.gwDown')}</div>
+          ) : (
+            <>
+              {/* Serve route: the URL a friend pastes into Hermes' self-hosted connect */}
+              {st.serve_url ? (
+                <div className="flex items-start gap-1">
+                  <code className="min-w-0 flex-1 break-all font-mono text-[10px] text-foreground select-all">{st.serve_url}</code>
+                  <button type="button" title={t('page.setNetCopy')}
+                          className="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground"
+                          onClick={() => copy('maserve', st.serve_url)}>
+                    {copied === 'maserve' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  </button>
+                  <Button size="sm" variant="ghost" className="h-6 px-2 text-[11px]"
+                          disabled={busy} onClick={() => publish(false)}>{t('ma.unpublish')}</Button>
+                </div>
+              ) : st.serve_possible ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className={hintCls}>{t('ma.publishHint')}</div>
+                  <Button size="sm" variant="outline" className="h-6 gap-1 px-2 text-[11px]"
+                          disabled={busy} onClick={() => publish(true)}>
+                    <KeyRound className="h-3 w-3" />{t('ma.publish')}
+                  </Button>
+                </div>
+              ) : (
+                <div className={hintCls}>{t('ma.noTailscale')}</div>
+              )}
+              {/* Keys */}
+              <div className="flex items-center gap-2">
+                <div className={labelCls}>{t('ma.keys')}</div>
+                {!!st.keys_error && <span className={hintCls}>{st.keys_error}</span>}
+              </div>
+              {st.keys.length === 0 && <div className={hintCls}>{t('ma.noKeys')}</div>}
+              {st.keys.map(k => (
+                <div key={k.token || k.alias} className="flex items-center gap-2 text-[11px]">
+                  <span className="min-w-0 flex-1 truncate font-medium">{k.alias || '—'}</span>
+                  <code className="font-mono text-[10px] text-muted-foreground">{(k.token || '').slice(0, 8)}…</code>
+                  {typeof k.rpm_limit === 'number' && <span className="text-[10px] text-muted-foreground">{k.rpm_limit}/min</span>}
+                  <Button size="sm" variant="ghost"
+                          className={`h-6 gap-1 px-2 text-[11px] ${armed === k.token ? 'text-rose-500' : 'text-muted-foreground'}`}
+                          onClick={() => revoke(k)}>
+                    <Trash2 className="h-3 w-3" />{armed === k.token ? t('ma.confirmRevoke') : t('ma.revoke')}
+                  </Button>
+                </div>
+              ))}
+              {st.keys.length > 0 && <div className={hintCls}>{t('ma.tokensNote')}</div>}
+              {/* One selection per line, inputs before what they feed */}
+              <input type="text" value={alias} aria-label={t('ma.alias')} placeholder={t('ma.alias')}
+                     onChange={e => setAlias(e.target.value.slice(0, 64))}
+                     className="h-7 w-full rounded-md border border-border bg-background px-2 text-[11px]" />
+              <div className="flex flex-wrap items-center gap-2">
+                <input type="text" inputMode="numeric" value={rpm} aria-label={t('ma.rpm')} placeholder={t('ma.rpm')}
+                       onChange={e => setRpm(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                       className="h-7 w-24 rounded-md border border-border bg-background px-2 text-[11px] font-mono" />
+                <input type="text" value={models} aria-label={t('ma.models')} placeholder={t('ma.models')}
+                       onChange={e => setModels(e.target.value.slice(0, 300))}
+                       className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-[11px]" />
+                <Button size="sm" variant="outline" className="h-7 gap-1 px-2 text-[11px]"
+                        disabled={busy || !alias.trim()} onClick={mint}>
+                  <KeyRound className="h-3 w-3" />{t('ma.mint')}
+                </Button>
+              </div>
+              {!!showKey && (
+                <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 p-2 space-y-1">
+                  <div className="flex items-start gap-1">
+                    <code className="min-w-0 flex-1 break-all font-mono text-[10px] text-foreground select-all">{showKey}</code>
+                    <button type="button" title={t('page.setNetCopy')}
+                            className="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground"
+                            onClick={() => copy('makey', showKey)}>
+                      {copied === 'makey' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    </button>
+                  </div>
+                  <div className="text-[10px] text-amber-600 dark:text-amber-400">{t('ma.keyOnce')}</div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

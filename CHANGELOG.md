@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.533] - 2026-12-16
+
+- **The Network card is now the remote-access hub — Tailscale moved in, and Model access was built next to it.** 'How does someone else reach this rig' used to answer itself across two places: the Tailscale rail buried in Settings, and hand-editing LiteLLM config for every friend. The dashboard Network card now carries both: the Tailscale Serve section (same rail, better home), and a new **Model access** section — one-click publish the LiteLLM gateway (:4000) as a tailnet-only `https://<box>.<tailnet>.ts.net:4000` route, then **mint a personal key per friend or device** (optional models, optional requests/min) straight through the gateway's own admin API. The plaintext key is shown exactly once — LiteLLM stores hashes, so there is nothing to leak later, and **revoke** (two-click) cuts access instantly. A friend's Hermes Desktop or Mobile app now needs just that URL + key: their own agent runs on *their* machine, and yours only serves models.
+
 # [0.5.532] - 2026-12-16
 
 - **Hermes Desktop: the Manager detects it, builds it, and launches it.** Unlike the system daemons (Tailscale, 0.5.531), everything about Hermes Desktop is per-user — no root anywhere — so the installer does the work itself instead of only handing out commands. The Hermes card grows a **Hermes Desktop** sub-row: state badges (built / menu entry / running), **Build** (`hermes desktop --build-only` as a normal installer job with the familiar log viewer), and **Launch**, which opens the app straight from your own desktop-entry command line, detached — closing the Manager never closes the window. Detection covers both install shapes: a build in the Hermes tree (`hermes desktop`) or an official AppImage bundle under `~/.local/share/hermes/bundles`. This is the launch half of the friend-onboarding rail: with per-user gateways plus tailnet Serve routes, "connect" becomes one click instead of a terminal tour. +6 tests.

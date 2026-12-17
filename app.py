@@ -5927,6 +5927,125 @@ def tailscale_serve_post():
                     'approval_url': approval}), (200 if ok else 502)
 
 
+# ---------------------------------------------------------------------------
+# Model access (0.5.533): the friend-facing half of the tailnet rail. The
+# LiteLLM gateway (:4000) gets published as a served route, and per-user
+# LiteLLM keys are minted/revoked through its own admin API — a friend's
+# Hermes Desktop points at https://<box>.<tailnet>.ts.net:4000 with a personal
+# key, so nothing agentic ever runs on this machine. Keys are LiteLLM-native
+# (instant revoke; the gateway stores hashes, so plaintext is only ever
+# returned once, at mint). The master key never leaves the backend.
+# ---------------------------------------------------------------------------
+
+def _ma_port() -> int:
+    try:
+        raw = (installer.MEDIA_BACKENDS.get('litellm') or {}).get('port')
+        return int(str(raw) if raw is not None else 4000)
+    except (TypeError, ValueError):
+        return 4000
+
+
+def _litellm_admin_api(path: str, payload: dict):
+    """POST to the gateway's admin endpoint with the master key.
+    Returns (json_dict, error). Loopback JSON only — no request data reaches
+    any argv, and the port is config-constant."""
+    port = _ma_port()
+    if not _port_listening(port):
+        return None, 'LiteLLM gateway is not running — start it from the sidebar'
+    key = _litellm_master_key(Path(os.path.expanduser('~/litellm')))
+    req = urllib.request.Request(
+        f'http://127.0.0.1:{port}{path}', data=json.dumps(payload or {}).encode(),
+        headers={'Content-Type': 'application/json',
+                 'Authorization': f'Bearer {key}'}, method='POST')
+    try:
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return json.loads(r.read() or b'{}'), ''
+    except urllib.error.HTTPError as e:
+        try:
+            msg = str(json.loads(e.read() or b'{}').get('detail') or e.reason)
+        except Exception:  # noqa: BLE001
+            msg = str(e.reason)
+        return None, f'gateway refused: {msg[:300]}'
+    except (urllib.error.URLError, OSError):
+        return None, f'LiteLLM gateway not reachable on port {port}'
+
+
+def _ma_keys_public(raw: list) -> list:
+    """Pure: LiteLLM /key/list entries -> UI-safe rows (never echoes secrets;
+    /key/list already returns hashed tokens)."""
+    out = []
+    for k in raw or []:
+        if not isinstance(k, dict):
+            continue
+        out.append({
+            'token': str(k.get('token') or ''),
+            'alias': str(k.get('key_alias') or ''),
+            'models': [str(m)[:128] for m in (k.get('models') or [])][:40],
+            'rpm_limit': k.get('rpm_limit'),
+            'tpm_limit': k.get('tpm_limit'),
+            'created_at': str(k.get('created_at') or '')[:32],
+        })
+    return out
+
+
+@app.route('/api/model-access/status', methods=['GET'])
+def model_access_status():
+    port = _ma_port()
+    running = _port_listening(port)
+    ts = _ts_state()
+    serve = next((r for r in ts.get('serve', []) if r.get('port') == str(port)), None)
+    keys, keys_error = [], ''
+    if running:
+        data, keys_error = _litellm_admin_api('/key/list', {'return_full_key': False})
+        if data:
+            keys = _ma_keys_public(data.get('keys') or [])
+    return jsonify({'success': True, 'port': port, 'gateway_running': running,
+                    'keys': keys, 'keys_error': keys_error,
+                    'tailscale_installed': bool(ts.get('installed')),
+                    'serve_possible': bool(ts.get('serve_possible')),
+                    'serve_url': (serve or {}).get('url', '')})
+
+
+@app.route('/api/model-access/key', methods=['POST'])
+def model_access_key_mint():
+    """Mint one personal LiteLLM key. The plaintext comes back EXACTLY once
+    (LiteLLM stores only hashes) — the UI must show/copy it immediately."""
+    body = request.get_json(silent=True) or {}
+    alias = str(body.get('alias') or '').strip()[:64]
+    if not alias:
+        return jsonify({'success': False, 'message': 'alias is required'}), 400
+    payload = {'key_alias': alias}
+    models = body.get('models')
+    if isinstance(models, list) and models:
+        payload['models'] = [str(m)[:128] for m in models[:40]]
+    for field in ('rpm_limit', 'tpm_limit'):
+        v = body.get(field)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
+            payload[field] = int(v)
+    data, err = _litellm_admin_api('/key/generate', payload)
+    if not data:
+        return jsonify({'success': False, 'message': err}), 409
+    info = data.get('key_info') or {}
+    return jsonify({'success': True, 'key': str(data.get('key') or ''),
+                    'token': str(info.get('token') or ''),
+                    'alias': str(info.get('key_alias') or alias),
+                    'models': info.get('models') or payload.get('models') or ['*']})
+
+
+@app.route('/api/model-access/key/delete', methods=['POST'])
+def model_access_key_delete():
+    """Revoke by the hashed token the status endpoint listed."""
+    body = request.get_json(silent=True) or {}
+    token = str(body.get('token') or '').strip()[:128]
+    if not token:
+        return jsonify({'success': False, 'message': 'token is required'}), 400
+    data, err = _litellm_admin_api('/key/delete', {'keys': [token]})
+    if not data:
+        return jsonify({'success': False, 'message': err}), 409
+    return jsonify({'success': True,
+                    'deleted': [str(x)[:128] for x in (data.get('deleted_keys') or [token])]})
+
+
 import peers as _peers_mod  # noqa: E402
 
 
