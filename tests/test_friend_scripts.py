@@ -58,6 +58,20 @@ PWSH = next((p for p in (os.environ.get('LLM_MANAGER_PWSH'), shutil.which('pwsh'
 needs_pwsh = pytest.mark.skipif(not PWSH, reason='no PowerShell on this shard')
 
 
+@pytest.fixture(autouse=True)
+def _private_friends_store(tmp_path, monkeypatch):
+    """Every test here gets its own friends file, always.
+
+    The fetch route mints a missing link token on first use, and minting SAVES the
+    whole row list. This module used to patch only `_friends_load`, so that save
+    wrote this file's fixture row straight into the live
+    ~/.local/share/llm-manager/friends.json -- which replaced a friend minted
+    minutes earlier on the real host, and its one-line fetch URL started answering
+    404. Patching the store path costs one line and makes the whole class of
+    'a test rewrote the user's data' impossible here."""
+    monkeypatch.setattr(appmod, 'FRIENDS_FILE', tmp_path / 'friends.json')
+
+
 def _scripts():
     return (appmod._friend_script_text(FRIEND, 'manager.tailnet.ts', 'linux'),
             appmod._friend_script_text(FRIEND, 'manager.tailnet.ts', 'windows'))
@@ -288,7 +302,15 @@ def test_windows_rewrite_lands_on_disk_and_survives_being_run_again(tmp_path):
         r = _run(code, env=env)
         assert r.returncode == 0, f'run {run_no}: {r.stdout}{r.stderr}'
         seen.append((home / 'config.yaml').read_bytes())
+        if run_no == 1:
+            bak_cfg = (home / 'config.yaml.bak-manager').read_bytes()
+            bak_env = (home / '.env.bak-manager').read_bytes()
     assert seen[0] == seen[1] == seen[2], 'running it again changed config.yaml'
+    # The first run must keep the file it replaced, before it replaced it.
+    assert bak_cfg.replace(b'\r\n', b'\n') == CFG_FIXTURE.encode(), \
+        'the Windows run overwrote config.yaml with no copy of the original'
+    assert bak_env == b'SOME_OTHER=keep\nOPENVIKING_USER=stale\n', \
+        'the .env backup is not the pre-run file'
 
     STAR = chr(42) * 3
     assert not any(STAR in x.decode() for x in seen), 'a literal *** landed in config.yaml'
@@ -376,3 +398,66 @@ def test_windows_rewrite_stops_with_a_reason_when_there_is_no_hermes_folder(tmp_
     assert r.returncode != 0, r.stdout
     assert 'config written' not in r.stdout
     assert 'HERMES_HOME' in r.stdout
+
+
+# ------------------------------------------------------- keeping what it edits --
+
+def _sh_vars(script):
+    """The FM_* exports the bash script feeds its python config step."""
+    lines = [ln for ln in script.split('\n') if ln.startswith('export FM_')]
+    assert len(lines) == 6, lines
+    out = {}
+    for ln in lines:
+        name, _, val = ln[len('export '):].partition('=')
+        out[name] = val.strip('"')
+    return out
+
+
+def _sh_python(script):
+    """The python block between the heredoc markers of the bash script."""
+    body = script[script.index("<<'PYEOF'") + len("<<'PYEOF'"):]
+    return body[:body.index('\nPYEOF')]
+
+
+def test_bash_rewrite_keeps_the_file_it_replaces(tmp_path):
+    """The bash half executed for real -- python3 is on every shard, so unlike the
+    PowerShell tests this one never skips locally. The script replaces two whole
+    blocks of a config the friend may have tuned by hand, so it has to keep what
+    it replaced first, under the same '.bak-manager' name the Manager's own config
+    writers use. Without it a bad rewrite is not a mistake you undo, it is a lost
+    afternoon."""
+    unix, _ = _scripts()
+    home = tmp_path / 'hermes'
+    home.mkdir()
+    (home / 'config.yaml').write_text(CFG_FIXTURE, encoding='utf-8')
+    (home / '.env').write_text('SOME_OTHER=keep\nOPENVIKING_USER=stale\n', encoding='utf-8')
+
+    src = tmp_path / 'cfgstep.py'
+    src.write_text(_sh_python(unix), encoding='utf-8')
+    r = subprocess.run([sys.executable, str(src), str(home)], capture_output=True,
+                       text=True, timeout=180, env=dict(os.environ, **_sh_vars(unix)))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert 'config written' in r.stdout, r.stdout
+
+    v = _sh_vars(unix)
+    cfg = (home / 'config.yaml').read_text(encoding='utf-8')
+    expected = _bash_expected_cfg(CFG_FIXTURE, v['FM_MODEL_URL'], v['FM_MODEL_KEY'],
+                                  v['FM_VIKING_URL'])
+    assert cfg == expected, cfg
+    assert (home / 'config.yaml.bak-manager').read_text(encoding='utf-8') == CFG_FIXTURE, \
+        'the rewrite left no copy of the config it replaced'
+    assert (home / '.env.bak-manager').read_text(encoding='utf-8') == \
+        'SOME_OTHER=keep\nOPENVIKING_USER=stale\n', 'the .env backup is not the pre-run file'
+    # Re-running is safe, and must not bury the original under the second run's copy.
+    r2 = subprocess.run([sys.executable, str(src), str(home)], capture_output=True,
+                        text=True, timeout=180, env=dict(os.environ, **_sh_vars(unix)))
+    assert r2.returncode == 0, r2.stdout + r2.stderr
+    assert (home / 'config.yaml').read_text(encoding='utf-8') == cfg, 'second run changed the result'
+
+
+def test_both_scripts_keep_what_they_replace():
+    """Drift guard: the undo has to exist on both platforms, not just the one whose
+    test happened to run."""
+    unix, win = _scripts()
+    for label, text in (('bash', unix), ('powershell', win)):
+        assert '.bak-manager' in text, f'the {label} script overwrites with no copy kept'

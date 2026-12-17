@@ -6602,6 +6602,11 @@ text += (
     "  openviking:\n"
     "    endpoint: " + os.environ['FM_VIKING_URL'] + "\n"
     "    agent: hermes\n")
+# Keep the file being replaced: this swaps two whole blocks of a config the
+# friend may have tuned by hand, and a rewrite with no undo is not a setup
+# step. Same '.bak-manager' name the Manager's own config writers use.
+if cfg.exists():
+    (cfg.parent / (cfg.name + '.bak-manager')).write_bytes(cfg.read_bytes())
 cfg.write_text(text.lstrip('\n') + '\n')
 
 env = home / '.env'
@@ -6610,9 +6615,11 @@ e = '\n'.join(l for l in (env.read_text() if env.exists() else '').splitlines()
 e += ("\nOPENVIKING_API_KEY=" + os.environ['FM_VIKING_KEY'] +
       "\nOPENVIKING_ACCOUNT=" + os.environ['FM_VIKING_USER'] +
       "\nOPENVIKING_USER=" + os.environ['FM_VIKING_USER'] + "\n")
+if env.exists():
+    (env.parent / (env.name + '.bak-manager')).write_bytes(env.read_bytes())
 env.write_text(e.lstrip('\n'))
 os.chmod(env, 0o600)
-print('config written: model + memory -> host')
+print('config written: model + memory -> host (previous copies kept as *.bak-manager)')
 PYEOF
 
 # 4) memory plugin (bundled catalog; harmless if auto-installed already)
@@ -6755,7 +6762,13 @@ $envText = ($keep -join "`n") + "`n"
 # PowerShell 5.1 writes a BOM, and a BOM on line one breaks YAML and .env alike.
 # One try for both writes: a folder this account cannot write to has to end the
 # script with the reason, not print 'config written' after writing nothing.
+# Keep the files being replaced. This rewrites two whole blocks of a config the
+# friend may have tuned by hand, and a rewrite with no undo is not a setup step.
+# Same '.bak-manager' name the Manager's own config writers use, and it rides in
+# the same try: a folder this account cannot write to still ends with a reason.
 try {
+    if (Test-Path $cfg) { Copy-Item -LiteralPath $cfg -Destination ($cfg + '.bak-manager') -Force }
+    if (Test-Path $envFile) { Copy-Item -LiteralPath $envFile -Destination ($envFile + '.bak-manager') -Force }
     [System.IO.File]::WriteAllText($cfg, $text)
     [System.IO.File]::WriteAllText($envFile, $envText)
 } catch {
@@ -6764,7 +6777,7 @@ try {
 }
 # No chmod equivalent here on purpose: the profile folder is ACL'd to your user
 # and admins, which is what 0600 means on the other platform.
-Write-Output 'config written: model + memory -> host'
+Write-Output 'config written: model + memory -> host (previous copies kept as *.bak-manager)'
 # [/config-step]
 
 # 4) Memory plugin (bundled catalog; harmless if it was auto-installed already).
@@ -6922,7 +6935,7 @@ def friend_script_fetch(slug, spec):
         return jsonify({'success': False, 'message': 'not found'}), 404
     resp = Response(_friend_script_text(f, _serve_host_label(DASHBOARD_PORT)
                                         or 'the LLM-Manager host', platform),
-                    mimetype='text/plain; charset=utf-8')
+                    content_type='text/plain; charset=utf-8')
     # A response carrying an API key must not sit in a proxy or browser cache.
     resp.headers['Cache-Control'] = 'no-store'
     resp.headers['X-Content-Type-Options'] = 'nosniff'
