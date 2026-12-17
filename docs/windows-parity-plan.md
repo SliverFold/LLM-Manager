@@ -175,12 +175,46 @@ today, which is correct *as long as* no other media backend is installable on
 Windows — Section 5 changes that per backend, and each one needs its tell
 branched in the same breath as its `.ps1`.
 
-## Section 5 — Hermes / OpenViking / Training Center — DECISION PENDING
+## Section 5 — Media backends + Hermes/OpenViking/Training — IN PROGRESS
 
-`launch_hermes_desktop` refuses outright ("POSIX-only — use the Start menu
-entry"), `install_openviking.sh` and the Training Center (Unsloth,
-LLaMA-Factory) assume POSIX + CUDA-only wheels. Decide per item: port, or hide
-the card with a one-line reason (Section 4 makes hiding cheap).
+**5a — KoboldCpp: PORTED (0.5.561).** The cheapest Windows backend and the
+pattern case for the rest: upstream ships one release binary per platform, and
+its CLI is identical (`--model`, `--port`, `--usevulkan`). Three names had to be
+made agree — the asset the installer downloads, the file detection checks, the
+binary Start execs — and they now come from one pair of constants per platform.
+Upstream spelling is `koboldcpp.exe` / `koboldcpp-nocuda.exe` (**hyphen**, not
+the underscore you would guess); NVIDIA picks the CUDA build, everything else
+gets the Vulkan build, matching `install_koboldcpp.sh`'s vendor rule.
+`scripts/windows/{install,uninstall}_koboldcpp.ps1`; `tests/test_koboldcpp_parity.py`
+runs on **both** shards and pins the name agreement, and the `.ps1` dry run was
+executed here under `pwsh` 7.5.2 — it resolved the live release (v1.126.2),
+chose `koboldcpp-nocuda.exe` on this non-NVIDIA box, and wrote nothing. Not
+yet run against a GPU on real Windows hardware (still the standing gap). The
+check for whoever is at that box: Install → `koboldcpp.exe` (NVIDIA) or
+`koboldcpp-nocuda.exe` lands in `%USERPROFILE%\koboldcpp` → download a GGUF →
+Start → KoboldCpp's own UI answers on `:5001` and the Chat page can use it →
+Update re-downloads in place → Uninstall removes the binaries and keeps
+`models\`.
+
+**5b — the rest, port or hide, grounded in upstream's actual release assets:**
+
+| backend | Windows story | call |
+|---|---|---|
+| LocalAI | `local-ai-v5.2.0-windows-amd64.exe` exists upstream — single binary, same shape as KoboldCpp | PORT (cheap, second) |
+| InvokeAI | venv + `uv`; InvokeAI supports Windows officially, but `bin/` → `Scripts/` touches install, tell and Start | PORT (medium) |
+| llamafile | the current `mozilla-ai/llamafile` 0.10.7 assets are POSIX (`bin/`, `share/man` in the zip) — no `.exe`; older Mozilla bundles ran on Windows via the single-file format, unverified for 0.10.x | INVESTIGATE before promising |
+| sglang | no Windows wheels story (CUDA-only pip + Linux) | HIDE with reason |
+| TensorRT-LLM | NVIDIA Linux wheels only | HIDE with reason |
+| ACE-Step, MusicGen, WanGP, DiffRhythm, Fugue | POSIX/AppImage-shaped launchers (Fugue is literally an AppImage) | HIDE with reason |
+| Paiton, Radiance | Docker containers on the host | separate decision — Docker Desktop is a different dependency, not a port |
+| vLLM / Strata | vLLM has no native Windows (WSL only); Strata/Paiton ride on it | OUT (WSL is its own plan) |
+
+**5c — Hermes desktop, OpenViking, Training Center — DECISION PENDING.**
+`launch_hermes_desktop` still refuses on Windows ("use the Start menu entry")
+because no Windows Hermes build exists upstream (same blocker as the friends /
+Model-only sharing section); `install_openviking.sh` and the Training Center
+(Unsloth, LLaMA-Factory) assume POSIX + CUDA-only wheels. Decide per item:
+port, or hide the card with a one-line reason.
 
 ## Section 6 — Packaging ("the AppImage for Windows") — LAST
 

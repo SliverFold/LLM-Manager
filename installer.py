@@ -83,6 +83,13 @@ def _windows_job_cmd(kind, params, operation):
         d = os.path.expanduser(params.get('dir') or MEDIA_BACKENDS['litellm']['dir'])
         script = 'uninstall_litellm.ps1' if operation == 'uninstall' else 'install_litellm.ps1'
         return pc.script_argv(str(WIN_SCRIPTS_DIR / script)) + ['-Dir', d]
+    if kind == 'koboldcpp':
+        # A single GitHub release binary: koboldcpp.exe (CUDA) or
+        # koboldcpp_nocuda.exe (CPU/Vulkan). No venv, no checkout, so Update is
+        # the same script re-run over the .exe.
+        d = os.path.expanduser(str(params.get('dir') or MEDIA_BACKENDS['koboldcpp']['dir']))
+        script = 'uninstall_koboldcpp.ps1' if operation == 'uninstall' else 'install_koboldcpp.ps1'
+        return pc.script_argv(str(WIN_SCRIPTS_DIR / script)) + ['-Dir', d]
     if kind in WIN_WINGET_APPS:
         pkg, name, url = WIN_WINGET_APPS[kind]
         cmd = pc.script_argv(str(WIN_SCRIPTS_DIR / 'install_winget.ps1')) + [
@@ -92,12 +99,14 @@ def _windows_job_cmd(kind, params, operation):
 
 
 # Kinds _windows_job_cmd can install; the dashboard hides the other cards.
-WIN_INSTALLER_KINDS = ('comfyui', 'llamacpp', 'basalt', 'litellm', *WIN_WINGET_APPS)
+WIN_INSTALLER_KINDS = ('comfyui', 'llamacpp', 'basalt', 'litellm', 'koboldcpp',
+                       *WIN_WINGET_APPS)
 
 
 def _windows_unsupported(kind):
     return (f'{kind}: not available on Windows yet '
-            '(Windows installers: llama.cpp, Ollama, LM Studio, ComfyUI, Basalt, LiteLLM gateway)')
+            '(Windows installers: llama.cpp, Ollama, LM Studio, ComfyUI, Basalt, '
+            'LiteLLM gateway, KoboldCpp)')
 
 JOBS = {}          # job_id -> {kind, status, log_file, exit_code, started_at, finished_at}
 JOBS_LOCK = threading.Lock()
@@ -5569,10 +5578,12 @@ def detect_media_backend(slug):
         # vendored venv OR a discovered system proxy (see litellm_binary)
         tell = litellm_binary(d)[0]
     if slug == 'koboldcpp':
-        cand = d / 'koboldcpp'
-        if not cand.exists():
-            cand = d / 'koboldcpp-nocuda'
-        tell = cand
+        # One .exe tells the whole story; only its name changes per platform
+        # (upstream: koboldcpp / koboldcpp-linux-x64-nocuda on POSIX,
+        # koboldcpp.exe / koboldcpp-nocuda.exe on Windows).
+        names = (('koboldcpp.exe', 'koboldcpp-nocuda.exe') if pc.IS_WINDOWS
+                 else ('koboldcpp', 'koboldcpp-nocuda'))
+        tell = next((d / n for n in names if (d / n).exists()), d / names[0])
     if slug == 'basalt':
         exe = 'basalt.exe' if pc.IS_WINDOWS else 'basalt'
         cand = d / 'bin' / exe

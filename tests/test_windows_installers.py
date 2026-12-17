@@ -47,7 +47,8 @@ def test_comfyui_commands():
 @pytest.mark.parametrize('name', ['install_llamacpp.ps1', 'uninstall_llamacpp.ps1', 'install_winget.ps1',
                                   'install_comfyui.ps1', 'uninstall_comfyui.ps1',
                                   'install_basalt.ps1', 'uninstall_basalt.ps1',
-                                  'install_litellm.ps1', 'uninstall_litellm.ps1'])
+                                  'install_litellm.ps1', 'uninstall_litellm.ps1',
+                                  'install_koboldcpp.ps1', 'uninstall_koboldcpp.ps1'])
 def test_scripts_parse(name):
     assert _syntax_errors(os.path.join(WIN, name)) == 0
 
@@ -74,6 +75,28 @@ def test_litellm_commands_and_card():
     assert un[-3].endswith('uninstall_litellm.ps1') and un[-1] == 'C:/x/litellm'
     assert 'litellm' in installer.WIN_INSTALLER_KINDS
     assert installer.MEDIA_PROCESS_TELL['litellm'] == ('litellm',)
+
+
+def test_koboldcpp_dry_run(tmp_path):
+    """Read-only against GitHub: resolves the release and picks the build for
+    this box's GPU without downloading or writing anything."""
+    r = subprocess.run(pc.script_argv(os.path.join(WIN, 'install_koboldcpp.ps1'))
+                       + ['-Dir', str(tmp_path / 'koboldcpp'), '-DryRun'],
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert 'latest release: v' in r.stdout, r.stdout
+    assert 'build: koboldcpp' in r.stdout, r.stdout
+    assert not (tmp_path / 'koboldcpp').exists()
+
+
+def test_koboldcpp_commands_and_default_dir():
+    import installer
+    cmd = installer._build_install_cmd('koboldcpp', dict(dir='C:/x/koboldcpp'))
+    assert cmd[-3].endswith('install_koboldcpp.ps1') and cmd[-1] == 'C:/x/koboldcpp'
+    # the card sends no dir: MEDIA_BACKENDS decides, same as POSIX
+    assert installer._build_install_cmd('koboldcpp', {})[-1] == os.path.expanduser('~/koboldcpp')
+    un = installer._windows_job_cmd('koboldcpp', dict(dir='C:/x/koboldcpp'), 'uninstall')
+    assert un[-3].endswith('uninstall_koboldcpp.ps1') and un[-1] == 'C:/x/koboldcpp'
 
 
 def test_litellm_detected_from_venv_scripts(tmp_path, monkeypatch):

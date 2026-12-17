@@ -14279,11 +14279,15 @@ def _media_backend_cmd(slug, d, port, model=None):
         return ([str(d / '.venv/bin/trtllm-serve'), model or '',
                  '--port', str(port)], str(d), {})
     if slug == 'koboldcpp':
-        exe = d / 'koboldcpp'
-        args = [str(exe)]
-        if not exe.exists() and (d / 'koboldcpp-nocuda').exists():
+        # Names differ per platform and so do the CUDA/CPU spellings (upstream:
+        # koboldcpp / koboldcpp-linux-x64-nocuda on POSIX, koboldcpp.exe /
+        # koboldcpp-nocuda.exe on Windows). The CLI is identical either way.
+        cuda, cpu = (('koboldcpp.exe', 'koboldcpp-nocuda.exe') if pc.IS_WINDOWS
+                     else ('koboldcpp', 'koboldcpp-nocuda'))
+        args = [str(d / cuda)]
+        if not (d / cuda).exists() and (d / cpu).exists():
             # vendor script installs the nocuda build on AMD/Intel boxes
-            args = [str(d / 'koboldcpp-nocuda'), '--usevulkan']
+            args = [str(d / cpu), '--usevulkan']
         return (args + ['--model', model or '', '--port', str(port)],
                 str(d), {})
     if slug == 'llamafile':
