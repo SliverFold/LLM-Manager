@@ -292,6 +292,13 @@ def test_windows_rewrite_lands_on_disk_and_survives_being_run_again(tmp_path):
     home.mkdir()
     (home / 'config.yaml').write_text(CFG_FIXTURE, encoding='utf-8')
     (home / '.env').write_text('SOME_OTHER=keep\nOPENVIKING_USER=stale\n', encoding='utf-8')
+    # Read the fixtures back off disk instead of re-encoding them: a text-mode
+    # write turns '\n' into '\r\n' on Windows, so an LF-only literal is not what
+    # the file actually holds there. Comparing a byte-for-byte copy of the file
+    # against that literal is exactly how the backup assertion below went red on
+    # the Windows shard while the script behaved correctly.
+    orig_cfg = (home / 'config.yaml').read_bytes()
+    orig_env = (home / '.env').read_bytes()
 
     code = (_ps_vars(win) + '\n'
             + _extract_fn(win, 'Remove-TopYamlBlock') + '\n'
@@ -306,11 +313,11 @@ def test_windows_rewrite_lands_on_disk_and_survives_being_run_again(tmp_path):
             bak_cfg = (home / 'config.yaml.bak-manager').read_bytes()
             bak_env = (home / '.env.bak-manager').read_bytes()
     assert seen[0] == seen[1] == seen[2], 'running it again changed config.yaml'
-    # The first run must keep the file it replaced, before it replaced it.
-    assert bak_cfg.replace(b'\r\n', b'\n') == CFG_FIXTURE.encode(), \
+    # The first run must keep the file it replaced, byte for byte, before it
+    # replaced it.
+    assert bak_cfg == orig_cfg, \
         'the Windows run overwrote config.yaml with no copy of the original'
-    assert bak_env == b'SOME_OTHER=keep\nOPENVIKING_USER=stale\n', \
-        'the .env backup is not the pre-run file'
+    assert bak_env == orig_env, 'the .env backup is not the pre-run file'
 
     STAR = chr(42) * 3
     assert not any(STAR in x.decode() for x in seen), 'a literal *** landed in config.yaml'
@@ -431,6 +438,10 @@ def test_bash_rewrite_keeps_the_file_it_replaces(tmp_path):
     home.mkdir()
     (home / 'config.yaml').write_text(CFG_FIXTURE, encoding='utf-8')
     (home / '.env').write_text('SOME_OTHER=keep\nOPENVIKING_USER=stale\n', encoding='utf-8')
+    # Byte-exact: the promise is "the backup is the file that was there", which is
+    # a statement about bytes, not about how this platform spells a newline.
+    orig_cfg = (home / 'config.yaml').read_bytes()
+    orig_env = (home / '.env').read_bytes()
 
     src = tmp_path / 'cfgstep.py'
     src.write_text(_sh_python(unix), encoding='utf-8')
@@ -444,10 +455,10 @@ def test_bash_rewrite_keeps_the_file_it_replaces(tmp_path):
     expected = _bash_expected_cfg(CFG_FIXTURE, v['FM_MODEL_URL'], v['FM_MODEL_KEY'],
                                   v['FM_VIKING_URL'])
     assert cfg == expected, cfg
-    assert (home / 'config.yaml.bak-manager').read_text(encoding='utf-8') == CFG_FIXTURE, \
+    assert (home / 'config.yaml.bak-manager').read_bytes() == orig_cfg, \
         'the rewrite left no copy of the config it replaced'
-    assert (home / '.env.bak-manager').read_text(encoding='utf-8') == \
-        'SOME_OTHER=keep\nOPENVIKING_USER=stale\n', 'the .env backup is not the pre-run file'
+    assert (home / '.env.bak-manager').read_bytes() == orig_env, \
+        'the .env backup is not the pre-run file'
     # Re-running is safe, and must not bury the original under the second run's copy.
     r2 = subprocess.run([sys.executable, str(src), str(home)], capture_output=True,
                         text=True, timeout=180, env=dict(os.environ, **_sh_vars(unix)))
