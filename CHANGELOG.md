@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.550] - 2026-12-16
+
+- **Phones get the whole screen: the sidebar is now an off-canvas drawer.** On narrow viewports (<1024px) the dashboard content takes the full width — no more rotating the phone just to see the right-hand cards past the fixed 288px sidebar. The sidebar rides off-canvas with a small **grab-tab** on the left edge: tap it, or **press-and-hold and drag** and the drawer follows your finger (pointer events, so mouse-drag on a narrow desktop window behaves identically); it snaps open past half or on a flick. Tap the dimmed area beside it (or Escape) to stash it away; open/closed state is remembered. Desktop layout is completely unchanged — no tab, no transform, sidebar static. Verified in a 390×844 emulation: tab visible at the edge, drag opens, scrim tap closes, state persists, and at 1440px the shell is byte-identical to before.
+
 # [0.5.549] - 2026-12-16
 
 - **An unpaired Manager now asks for its password instead of dying.** A dashboard opened from LAN/tailnet without a stored token used to storm the gate with 403s, crash the React tree, and leave the browser on Next's generic "This page couldn't load" wall with no login path (the phone bug). Now the fetch layer notices the 403 and raises an in-page sign-in card: the password field takes any accepted credential (MANAGER_TOKEN, the UI-set network password, or the Hermes chat sign-in password), probes it against a gated endpoint, stores it and reloads on success, and explains wrong/429 answers inline. A custom `global-error.tsx` boundary replaces the built-in crash wall and re-raises the card if the error boundary rebuilds the document.

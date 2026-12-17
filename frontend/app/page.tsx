@@ -50,6 +50,27 @@ export default function DashboardPage() {
   //   });
 
   const [pollSeconds, setPollSeconds] = useState(2);
+  // ---- mobile drawer state (0.5.550) --------------------------------------
+  // Narrow viewport -> the sidebar becomes an off-canvas drawer and main
+  // takes the full width. Drawer open/closed persists per house convention.
+  // Restored after mount (localStorage is absent on the server; reading it
+  // in the initializer would desync the SSR markup).
+  const [narrow, setNarrow] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 1023px)');
+    const upd = () => setNarrow(mq.matches);
+    upd();
+    mq.addEventListener('change', upd);
+    return () => mq.removeEventListener('change', upd);
+  }, []);
+  useEffect(() => {
+    try { setDrawerOpen(localStorage.getItem('dashboard.drawerOpen') === '1'); } catch {}
+  }, []);
+  const handleDrawerOpen = (v: boolean) => {
+    setDrawerOpen(v);
+    try { localStorage.setItem('dashboard.drawerOpen', v ? '1' : '0'); } catch {}
+  };
   useEffect(() => {
     try {
       const v = parseInt(localStorage.getItem('dashboard.pollSeconds') || '', 10);
@@ -335,6 +356,9 @@ export default function DashboardPage() {
       <SystemSidebar
         // collapsed={sidebarCollapsed}
         // onToggleCollapsed={toggleSidebar}
+        drawer={narrow}
+        drawerOpen={drawerOpen}
+        onDrawerOpenChange={handleDrawerOpen}
         systemInfo={systemInfo}
         loading={systemLoading}
         gpus={gpus}
@@ -344,7 +368,7 @@ export default function DashboardPage() {
         onPollSecondsChange={handlePollSecondsChange}
       />
 
-      <main className={`flex-1 pt-2 pb-6 overflow-y-auto transition-[margin] duration-300 ${/* sidebarCollapsed ? 'ml-0 pl-11 pr-6' : */ 'ml-72 px-6'}`}>
+      <main className={`flex-1 pt-2 pb-6 overflow-y-auto transition-[margin] duration-300 ${narrow ? 'ml-0 px-4' : /* sidebarCollapsed ? 'ml-0 pl-11 pr-6' : */ 'ml-72 px-6'}`}>
         {/* No max-w/mx-auto: content starts at the same left edge as the
             sidebar's text (both px-6), at every window width. */}
         {/* NO max-w cap when collapsed (user, 2026-12-05): capping the content

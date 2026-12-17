@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
+import type { PointerEvent as ReactPointerEvent } from 'react';
 import { toast } from 'sonner';
 import type { SystemInfo, GPUInfo } from '@/lib/types';
 import { getApiUrl } from '@/lib/api-config';
@@ -21,6 +22,12 @@ interface SystemSidebarProps {
   // arrow rides the sidebar's right border. State lives in page (main
   // shifts its left margin to absorb the freed width).
   collapsed?: boolean;
+  // 0.5.550 mobile drawer: on narrow viewports the sidebar rides off-canvas
+  // (main is full-width); a grab-tab on its right edge opens it by tap or
+  // press-and-drag, a scrim tap closes it. State + persistence live in page.
+  drawer?: boolean;
+  drawerOpen?: boolean;
+  onDrawerOpenChange?: (v: boolean) => void;
   onToggleCollapsed?: () => void;
   systemInfo: SystemInfo | undefined;
   loading: boolean;
@@ -34,8 +41,52 @@ interface SystemSidebarProps {
 // Loader key → display name lives in lib/engine-label.ts: the sidebar rows,
 // the service picker and the AppImage tab titles all spell engines the same.
 
-export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo, loading, gpus, gpusLoading, services, pollSeconds, onPollSecondsChange }: SystemSidebarProps) {
+export function SystemSidebar({ collapsed = false, onToggleCollapsed, drawer = false, drawerOpen = false, onDrawerOpenChange, systemInfo, loading, gpus, gpusLoading, services, pollSeconds, onPollSecondsChange }: SystemSidebarProps) {
   const { t } = useLang();
+
+  // ---- mobile drawer (0.5.550) -------------------------------------------
+  // The sidebar is 288px (w-72). Off-canvas when closed; the grab-tab is a
+  // child of the aside (rides along with the transform). Pointer events so
+  // touch and mouse-drag behave identically.
+  const DRAWER_W = 288;
+  const [dragTx, setDragTx] = useState<number | null>(null); // px opened, live
+  const dragRef = useRef<{ x0: number; t0: number; base: number; moved: boolean } | null>(null);
+  const setDrawer = (v: boolean) => onDrawerOpenChange?.(v);
+
+  const onTabPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    dragRef.current = { x0: e.clientX, t0: Date.now(), base: drawerOpen ? DRAWER_W : 0, moved: false };
+    setDragTx(drawerOpen ? DRAWER_W : 0);
+  };
+  const onTabPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current;
+    if (!d) return;
+    const dx = e.clientX - d.x0;
+    if (Math.abs(dx) > 4) d.moved = true;
+    setDragTx(Math.max(0, Math.min(DRAWER_W, d.base + dx)));
+  };
+  const onTabPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current;
+    dragRef.current = null;
+    if (!d) return;
+    const dx = e.clientX - d.x0;
+    const amt = Math.max(0, Math.min(DRAWER_W, d.base + dx));
+    const vel = dx / Math.max(1, Date.now() - d.t0); // px/ms
+    // short press = plain tap toggle; drag = snap by position or flick
+    const next = d.moved ? (amt > DRAWER_W * 0.5 || vel > 0.4) : !drawerOpen;
+    setDragTx(null);
+    setDrawer(next);
+  };
+  // Escape closes the open drawer (phones never send it; keyboards do)
+  useEffect(() => {
+    if (!drawer || !drawerOpen) return;
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') setDrawer(false); };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drawer, drawerOpen]);
+  const drawerShift = (dragTx ?? (drawerOpen ? DRAWER_W : 0)) - DRAWER_W;
+
   // Getting started: full-area pop-out (Dialog), not locked to the sidebar.
   const [gsOpen, setGsOpen] = useState(false);
 
@@ -236,9 +287,20 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
 
   return (
     <>
+    {/* Off-canvas scrim: dim + tap-to-close behind the open drawer (mobile). */}
+    {drawer && drawerOpen && (
+      <div
+        onClick={() => setDrawer(false)}
+        aria-hidden
+        className="fixed inset-0 z-20 bg-black/40 transition-opacity duration-300"
+      />
+    )}
     {/* Stay mounted while collapsed (just slid off-screen) so the chat list's
         scroll position is untouched when the sidebar comes back. */}
-    <aside className={`w-72 fixed left-0 top-0 bottom-0 bg-sidebar border-r border-sidebar-border px-6 pt-4 pb-6 flex flex-col z-30 transition-transform duration-300 ${collapsed ? '-translate-x-[288px]' : 'translate-x-0'}`}>
+    <aside
+      className={`w-72 fixed left-0 top-0 bottom-0 bg-sidebar border-r border-sidebar-border px-6 pt-4 pb-6 flex flex-col ${drawer ? 'z-30' : 'z-30'} ${dragTx === null ? 'transition-transform' : ''} duration-300 ${drawer ? '' : collapsed ? '-translate-x-[288px]' : 'translate-x-0'}`}
+      style={drawer ? { transform: `translateX(${drawerShift}px)` } : undefined}
+    >
       <div className="mb-4">
         {/* Logo + title and the Getting Started / Language button column are
             side by side, both vertically centered against each other
@@ -467,6 +529,25 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, systemInfo
           </span>
         </p>
       </div>
+
+      {/* Mobile drawer grab-tab (0.5.550): child of the aside so it rides the
+          transform; tap toggles, press-and-drag slides the drawer with the
+          finger (snap opens past half or on a rightward flick). */}
+      {drawer && (
+        <div
+          role="button"
+          tabIndex={0}
+          aria-label={t('ui.expandSidebar')}
+          title={t('ui.expandSidebar')}
+          onPointerDown={onTabPointerDown}
+          onPointerMove={onTabPointerMove}
+          onPointerUp={onTabPointerUp}
+          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setDrawer(!drawerOpen); }}
+          className="absolute -right-6 top-1/2 -translate-y-1/2 z-40 flex h-16 w-6 cursor-grab touch-none items-center justify-center rounded-r-xl border border-l-0 border-sidebar-border bg-card text-muted-foreground shadow-md hover:text-foreground active:cursor-grabbing"
+        >
+          <ChevronLeft className={`h-4 w-4 transition-transform duration-300 ${drawerOpen ? 'rotate-180' : ''}`} />
+        </div>
+      )}
 
     </aside>
 
