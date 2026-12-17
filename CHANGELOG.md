@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.535] - 2026-12-16
+
+- **LiteLLM moved off the installer rails and onto the Network card, where the gateway belongs.** LiteLLM rides the same generic backend plumbing as InvokeAI and ACE-Step, so historically it rendered as just another installer card — but it is not a generator: it is the door the whole tailnet rail opens (serve route, personal keys, friend devices). The Network card now leads with a **Gateway** picker row (install / update / uninstall / start / stop / logs for LiteLLM, same card body as always) and keeps Model access and Tailscale Serve beneath it — one rail answers 'is the gateway up, is it published, and who holds a key'. It no longer appears in the Backend picker's LLM list or anywhere on the media side.
+
 # [0.5.534] - 2026-12-16
 
 - **Model access got its key store — minting keys now actually works.** The 0.5.533 panel could talk to the gateway's key API, but LiteLLM refuses virtual keys without a real database ('Database not connected' was the honest status it showed). The Model access section now provisions one on demand: **Set up key store** runs a single `postgres:16-alpine` container — loopback-only (127.0.0.1:5434), its own named volume, a random password generated once into a 0600 file and handed over as a **mounted file**, never in argv — and the gateway bounces onto it by itself; **Start/Stop** ride the same rail, and **Remove key store** (two-click) uninstalls container, volume and password together. Nothing on the box changes until that button is clicked: without it the gateway runs keyless exactly as before. Verified end-to-end on the live box: container up → gateway migrates (269 tables) → mint → the key calls `/v1/models` and sees only its allowed models → revoke → 401. Two real install-side bugs found along the way: the vendored LiteLLM needs `litellm[extra_proxy]` (the Prisma engine the DB features run on — the installer card now installs both extras), and Prisma's generate step needs the venv's `bin` on PATH — the gateway launch sets it. +6 tests.

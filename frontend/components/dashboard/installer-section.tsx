@@ -23,7 +23,7 @@ import { openWebUI, isInApp } from '@/lib/open-webui';
 import { pollMs } from '@/hooks/use-dashboard-data';
 import { useLang } from '@/lib/i18n';
 import { copyText } from '@/lib/clipboard';
-import { Cpu, Bot, Download, ExternalLink, Play, RefreshCw, CheckCircle2, AlertCircle, Trash2, XCircle, Image as ImageIcon, Sparkles, Brain, ChevronDown, Search, Zap, Gauge, Terminal, Boxes, FileText, Copy, Palette, Link2, SlidersHorizontal } from 'lucide-react';
+import { Cpu, Bot, Download, ExternalLink, Play, RefreshCw, CheckCircle2, AlertCircle, Trash2, XCircle, Image as ImageIcon, Sparkles, Brain, ChevronDown, Search, Zap, Gauge, Terminal, Boxes, FileText, Copy, Palette, Link2, SlidersHorizontal, Network } from 'lucide-react';
 
 export type VendorState = {
   gpus?: Record<string, string> | null;
@@ -729,11 +729,16 @@ function InstallerLogsButton({ kind, label, t }: {
 const SHOW_MODEL_TOOLS = false;
 // Installer groups — a loaded card renders directly under its group's picker
 // row, pushing the other rows below it.
-const BACKEND_KEYS = new Set(['vllm', 'paiton', 'radiance', 'lmstudio', 'llamacpp', 'ollama', 'strata', 'comfyui', 'unsloth', 'llamafactory', 'invokeai', 'wangp', 'fugue', 'localai', 'litellm', 'acestep', 'diffrhythm', 'musicgpt', 'sglang', 'tensorrt', 'koboldcpp', 'llamafile', 'basalt']);
+const BACKEND_KEYS = new Set(['vllm', 'paiton', 'radiance', 'lmstudio', 'llamacpp', 'ollama', 'strata', 'comfyui', 'unsloth', 'llamafactory', 'invokeai', 'wangp', 'fugue', 'localai', 'acestep', 'diffrhythm', 'musicgpt', 'sglang', 'tensorrt', 'koboldcpp', 'llamafile', 'basalt']);
 // Media generation backends (backend installer cards + media service engines).
 // Their catalog lives in installer.MEDIA_BACKENDS; the FE renders ONE generic
 // card per open slug, formatted exactly like the ComfyUI card.
 const MEDIA_SLUGS = ['invokeai', 'wangp', 'fugue', 'localai', 'litellm', 'acestep', 'diffrhythm', 'musicgpt', 'sglang', 'tensorrt', 'koboldcpp', 'llamafile', 'basalt'];
+// LiteLLM is the access gateway, not a media generator: its install/start/
+// stop card lives on the Network rail next to Serve and Model access, even
+// though its card body reuses the generic media-backend renderer (it stays in
+// MEDIA_SLUGS for that renderer).
+const GATEWAY_KEYS = new Set(['litellm']);
 const FRONTEND_KEYS = new Set(['hermes', 'openviking', 'vcc', 'guidellm', 'intel', 'opencode', 'openclaw', 'openhands', 'searxng']);
 const SYSTEM_KEYS = new Set(['hermesProfiles', 'modelmap', 'qwen', 'codex', 'aider']);
 
@@ -1024,7 +1029,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
     rememberPick(key);
     setOpenCards((prev) => {
       const next = new Set(prev);
-      for (const g of [BACKEND_KEYS, FRONTEND_KEYS, SYSTEM_KEYS]) {
+      for (const g of [BACKEND_KEYS, FRONTEND_KEYS, SYSTEM_KEYS, GATEWAY_KEYS]) {
         if (g.has(key)) {
           g.forEach((k) => next.delete(k)); // one card per group
           next.add(key);
@@ -1063,17 +1068,17 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
     try { localStorage.setItem('dashboard.installerLastPick', JSON.stringify(lastPick)); } catch {}
   }, [lastPick]);
   const groupOfKey = (key: string) =>
-    BACKEND_KEYS.has(key) ? 'backend' : FRONTEND_KEYS.has(key) ? 'frontend' : SYSTEM_KEYS.has(key) ? 'system' : '';
+    GATEWAY_KEYS.has(key) ? 'network' : BACKEND_KEYS.has(key) ? 'backend' : FRONTEND_KEYS.has(key) ? 'frontend' : SYSTEM_KEYS.has(key) ? 'system' : '';
   const rememberPick = (key: string) => {
     const g = groupOfKey(key);
     if (!g) return;
     setLastPick((prev) => (prev[g] === key ? prev : { ...prev, [g]: key }));
   };
-  const lastKeyFor = (group: 'backend' | 'frontend' | 'system') => {
+  const lastKeyFor = (group: 'backend' | 'frontend' | 'system' | 'network') => {
     const k = lastPick[group] || '';
     return allowedKey(k) ? k : '';
   };
-  const expandGroup = (group: 'backend' | 'frontend' | 'system', groupKeys: Set<string>, from?: HTMLElement | null) => {
+  const expandGroup = (group: 'backend' | 'frontend' | 'system' | 'network', groupKeys: Set<string>, from?: HTMLElement | null) => {
     const last = lastKeyFor(group);
     if (last && groupKeys.has(last)) { pickInstaller(last); return; }
     // Nothing picked yet: opening the search dropdown is the best we can do.
@@ -5065,12 +5070,12 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                 { key: 'ollama', name: 'Ollama (llm)', ...inst(status?.ollama?.installed) },
                 { key: 'strata', name: 'Strata (llm)', ...inst(status?.strata?.installed) },
                 { key: 'unsloth', name: 'Unsloth Studio (llm/train)', ...inst(status?.unsloth?.installed) },
-                ...mediaBackends.filter((b) => b.kind === 'llm').map((b) => ({ key: b.slug, name: `${b.name} (${b.kind})`, ...inst(b.installed) })),
+                ...mediaBackends.filter((b) => b.slug !== 'litellm' && b.kind === 'llm').map((b) => ({ key: b.slug, name: `${b.name} (${b.kind})`, ...inst(b.installed) })),
                 { key: 'paiton', name: 'Paiton (llm/image/video/audio)', ...inst(status?.paiton_docker?.installed || status?.paiton?.installed) },
                 { key: 'radiance', name: 'Radiance (llm/image/video/audio)', ...inst(status?.radiance?.installed) },
-                ...mediaBackends.filter((b) => b.kind !== 'llm' && b.kind.includes('llm')).map((b) => ({ key: b.slug, name: `${b.name} (${b.kind})`, ...inst(b.installed) })),
+                ...mediaBackends.filter((b) => b.slug !== 'litellm' && b.kind !== 'llm' && b.kind.includes('llm')).map((b) => ({ key: b.slug, name: `${b.name} (${b.kind})`, ...inst(b.installed) })),
                 // video group (WanGP, and Fugue which also does image+audio)
-                ...mediaBackends.filter((b) => !b.kind.includes('llm') && b.kind.split('/')[0] === 'video').map((b) => ({ key: b.slug, name: `${b.name} (${b.kind})`, ...inst(b.installed) })),
+                ...mediaBackends.filter((b) => b.slug !== 'litellm' && !b.kind.includes('llm') && b.kind.split('/')[0] === 'video').map((b) => ({ key: b.slug, name: `${b.name} (${b.kind})`, ...inst(b.installed) })),
                 // image group (ComfyUI leads it, then InvokeAI)
                 { key: 'comfyui', name: 'ComfyUI (image/video/audio)', ...inst(status?.comfyui?.installed) },
                 ...mediaBackends.filter((b) => !b.kind.includes('llm') && ['image', 'photo'].includes(b.kind.split('/')[0])).map((b) => ({ key: b.slug, name: `${b.name} (${b.kind})`, ...inst(b.installed) })),
@@ -5177,6 +5182,44 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
           )}
         </div>
   );
+  const networkPickerCard = (
+        <div className="space-y-3">
+          <div className="rounded-xl border bg-card shadow-sm">
+          <div className="flex min-h-[89px] items-center gap-3 pl-1 pr-4 py-3">
+          <button
+            type="button"
+            onClick={(e) => openKeyFor(GATEWAY_KEYS) ? collapseGroup(GATEWAY_KEYS) : expandGroup('network', GATEWAY_KEYS, e.currentTarget)}
+            className="flex shrink-0 cursor-pointer items-center gap-3 rounded-md transition-opacity hover:opacity-75"
+          >
+            <Network className="h-5 w-5 shrink-0 text-primary" />
+            <span className="min-w-[10.5em] whitespace-nowrap shrink-0 font-display font-bold text-foreground">{t('inst.gatewayTitle')}</span>
+          </button>
+          <div className="min-w-0 flex-1">
+            <ModelPicker
+              entries={(() => {
+                const gw = mediaBackends.find((b) => b.slug === 'litellm');
+                return gw ? [{ key: 'litellm', name: `${gw.name} (gateway)`, ...inst(gw.installed) }] : [];
+              })()}
+              value={openKeyFor(GATEWAY_KEYS) || lastKeyFor('network')}
+              onChange={pickInstaller}
+              width="w-full"
+              placeholder={t('inst.pickInstaller')}
+              showFamilyHeader={false}
+            />
+          </div>
+          <PickerChevron
+            open={!!openKeyFor(GATEWAY_KEYS)}
+            onCollapse={() => collapseGroup(GATEWAY_KEYS)}
+            onExpandFrom={e => expandGroup('network', GATEWAY_KEYS, e.currentTarget)}
+          />
+          </div>
+          {openKeyFor(GATEWAY_KEYS) && (
+            <div className="pb-4">{loadedCard(GATEWAY_KEYS)}</div>
+          )}
+          </div>
+          <NetworkCard />
+        </div>
+  );
   const leftCard = (id: string) =>
     id === 'comfy' ? <ComfyUIStats onViewLogs={onViewComfyuiLogs} pollSeconds={pollSeconds} />
     : id === 'cloud' ? <CloudCard />
@@ -5185,7 +5228,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
     : id === 'system' ? systemPickerCard
     : id === 'media' ? <MediaCurationCard />
     : id === 'training' ? <TrainingCard />
-    : id === 'network' ? <NetworkCard />
+    : id === 'network' ? networkPickerCard
     : null;
   const leftSeq = (() => {
     // 'comfy' is pinned first (no reorder handle) — same rule as the service
