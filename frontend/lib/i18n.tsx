@@ -184,6 +184,7 @@ const en: Record<string, string> = {
   "ma.keyOnce": "Copy it now — this key is shown only once.",
   "ma.pairHint": "Or scan this with the Hermes app — pairing link carries the address and key.",
   "ma.pairUri": "Pairing link",
+  "ma.pairGone": "No pairing link kept for this key — mint a fresh one to pair.",
   "model.any": "Model: any served",
   "ma.dbNeed": "Personal keys need a key store — one small loopback Postgres container, created only when you click this.",
   "ma.dbSetup": "Set up key store",

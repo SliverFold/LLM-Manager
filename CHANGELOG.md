@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.539] - 2026-12-16
+
+- **Pairing links now live under their keys.** Every minted key keeps its `hermes://connect` pairing link (saved in the dashboard's local browser storage, cleared when the key is revoked), and the Model access card renders it *underneath the key row* — QR, full link, and a copy button — so handing one to a friend is a copy/paste, any time, not a one-shot scramble at mint. The key list is its own scrollable area, so five friends' keys never stretch the card. Keys minted before this update show a one-line note (their plaintext is unrecoverable by design — mint fresh to pair).
+
 # [0.5.538] - 2026-12-16
 
 - **The key list stopped hiding keys.** Newer LiteLLM answers `/key/list` with bare token *hashes* instead of key objects; the status endpoint took them as junk and reported zero keys — mints vanished from the card the moment they were created, and with nothing listed, revoke had nothing to target. Each hash is now hydrated through `/key/info` (bounded to 50 per poll), so aliases, model scopes and rate limits show again and *Revoke* works by the listed hash (verified live against the gateway). Anyone whose minted key "disappeared" — it's still there, listed properly now.
