@@ -6,7 +6,7 @@
 # Path-anchored matching, same rule as the POSIX uninstaller: only processes
 # whose command line contains THIS install's venv are stopped, so a LiteLLM the
 # user runs from somewhere else is left alone. The directory goes with its
-# generated config.yaml, manager.key, db.key and pairing records — that is the
+# generated config.yaml, manager.key, db.key and pairing records -- that is the
 # POSIX policy (models/keys inside a backend's dir are managed by it). The key
 # store container (docker volume llm-manager-keys) is NOT touched here; the
 # Model access panel removes it on purpose.
@@ -34,7 +34,7 @@ if ($KeepVenv) {
 } elseif (Test-Path $Dir) {
     Log "removing $Dir (config.yaml, manager.key and pairing records go with it)"
     Remove-Item -Recurse -Force $Dir -ErrorAction SilentlyContinue
-    if (Test-Path $Dir) { Log "WARNING: $Dir still exists (a file is locked — stop the gateway and retry)" }
+    if (Test-Path $Dir) { Log "WARNING: $Dir still exists (a file is locked -- stop the gateway and retry)" }
 } else {
     Log "nothing to remove at $Dir"
 }

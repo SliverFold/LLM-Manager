@@ -14,7 +14,7 @@ $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest is very slow with
 $releases = Invoke-RestMethod 'https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=20' `
     -Headers @{ 'User-Agent' = 'llm-manager' }
 
-# NVIDIA detection is per-machine, not per-release — do it once.
+# NVIDIA detection is per-machine, not per-release -- do it once.
 $nvidiaDriver = $null
 if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
     $nvidiaDriver = [double]((nvidia-smi --query-gpu=driver_version --format=csv,noheader | Select-Object -First 1).Split('.')[0])
@@ -57,7 +57,7 @@ foreach ($cand in ($releases | Where-Object {
     if ($chosen) { $rel = $cand; break }
     Write-Output "release $($cand.tag_name) has no matching x64 build yet (assets still uploading); trying previous"
 }
-if (-not $chosen) { throw 'no recent llama.cpp release has a usable Windows x64 build (assets may still be uploading — retry shortly)' }
+if (-not $chosen) { throw 'no recent llama.cpp release has a usable Windows x64 build (assets may still be uploading -- retry shortly)' }
 Write-Output "latest build release: $($rel.tag_name)"
 $assets = @($rel.assets)
 $cudart = $chosen.cudart

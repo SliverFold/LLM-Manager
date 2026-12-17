@@ -91,19 +91,28 @@ def test_litellm_detected_from_venv_scripts(tmp_path, monkeypatch):
     assert vendored and got == scripts / 'litellm.exe'
 
 
-def test_litellm_proxy_probe_uses_sibling_python(tmp_path):
-    """Windows launchers are PE stubs, so the [proxy] check goes through the
-    Scripts-dir sibling python.exe — no shebang to read."""
+def test_litellm_proxy_probe_uses_sibling_python(tmp_path, monkeypatch):
+    """Windows launchers are PE stubs with no shebang to read, so the [proxy]
+    check asks the Scripts-dir sibling python.exe. Built on a real venv so the
+    import outcome is deterministic instead of depending on what the runner has
+    installed."""
     import installer
-    scripts = tmp_path / 'Scripts'
-    scripts.mkdir()
+    monkeypatch.setattr(installer, '_ver_memo_file', lambda: tmp_path / 'memo.json')
+    scripts = tmp_path / 'venv' / 'Scripts'
+    scripts.mkdir(parents=True)
     exe = scripts / 'litellm.exe'
     exe.write_bytes(b'')
-    assert installer._litellm_has_proxy(exe) is False   # no interpreter to ask
-    shutil.copy(sys.executable, str(scripts / 'python.exe'))
-    expected = subprocess.run([sys.executable, '-c', 'import litellm.proxy'],
-                              capture_output=True).returncode == 0
-    assert installer._litellm_has_proxy(exe) is expected
+    assert installer._litellm_has_proxy(exe) is False       # no sibling interpreter
+    installer._LITELLM_PROXY_MEMO.pop(str(exe), None)
+
+    r = subprocess.run([sys.executable, '-m', 'venv', str(tmp_path / 'venv')],
+                       capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stdout + r.stderr
+    pkg = tmp_path / 'venv' / 'Lib' / 'site-packages' / 'litellm'
+    pkg.mkdir(parents=True)
+    (pkg / '__init__.py').write_text('')
+    (pkg / 'proxy.py').write_text('')
+    assert installer._litellm_has_proxy(exe) is True        # sibling python.exe answers
 
 
 def test_install_commands():

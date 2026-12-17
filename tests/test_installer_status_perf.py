@@ -166,8 +166,17 @@ def test_cli_version_memo_survives_process_restart(monkeypatch, tmp_path):
 
 def test_litellm_proxy_memo_survives_restart(monkeypatch, tmp_path):
     import sys
-    exe = tmp_path / 'litellm'
-    exe.write_text(f'#!{sys.executable}\nprint()')
+    import installer
+    if installer.pc.IS_WINDOWS:
+        # Windows launchers are PE stubs: the probe asks the Scripts-dir sibling
+        # python.exe, so the fixture is a .exe plus that sibling (subprocess.run
+        # is faked below, so an empty stand-in is enough).
+        exe = tmp_path / 'litellm.exe'
+        exe.write_bytes(b'')
+        (tmp_path / 'python.exe').write_bytes(b'')
+    else:
+        exe = tmp_path / 'litellm'
+        exe.write_text(f'#!{sys.executable}\nprint()')
     memo_file = tmp_path / 'cli_versions.json'
     monkeypatch.setattr(installer, '_ver_memo_file', lambda: memo_file)
 

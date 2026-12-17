@@ -1,14 +1,14 @@
 # Install or update the LiteLLM proxy gateway on Windows (install_litellm.sh
 # equivalent): a dedicated venv at <Dir>\venv plus litellm[proxy].
 #   install_litellm.ps1 -Dir <path> [-DryRun]
-# Pure Python — no torch, no GPU wheels — so this is fast and installs the same
+# Pure Python -- no torch, no GPU wheels -- so this is fast and installs the same
 # package set the POSIX installer uses (proxy + extra_proxy for the admin/key
 # API). The Manager generates <Dir>\config.yaml (routes to every running
 # service + saved cloud endpoint) right before each start, so there is nothing
 # to configure by hand here, and the master key lives in <Dir>\manager.key.
 #
 # Layout note: the launcher lands at <Dir>\venv\Scripts\litellm.exe (Windows
-# venvs use Scripts, not bin) — installer.litellm_binary() looks for exactly
+# venvs use Scripts, not bin) -- installer.litellm_binary() looks for exactly
 # that, so keep this script's venv path and the installer's tell in step.
 param(
     [Parameter(Mandatory)][string]$Dir,

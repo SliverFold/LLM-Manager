@@ -117,10 +117,15 @@ def test_litellm_router_config_is_0600(tmp_path, monkeypatch):
 
 
 def test_litellm_harness_kind_and_loopback_cmd(tmp_path):
+    import installer
     assert 'litellm' in app.CHAT_HARNESS_KINDS
     # The launcher is looked up on disk (installer.litellm_binary): give the
     # gateway dir a vendored venv so the test does not depend on the machine.
-    launcher = tmp_path / 'venv' / 'bin' / 'litellm'
+    # Windows venvs put launchers in Scripts\\ as .exe, not bin/ — the fixture
+    # has to wear the layout the platform branch looks for, or the lookup
+    # returns None and this unpacks a NoneType on the Windows shard.
+    exe = 'litellm.exe' if installer.pc.IS_WINDOWS else 'litellm'
+    launcher = tmp_path / 'venv' / ('Scripts' if installer.pc.IS_WINDOWS else 'bin') / exe
     launcher.parent.mkdir(parents=True)
     launcher.write_text('')
     cmd, cwd, env = app._media_backend_cmd('litellm', tmp_path, 4000)
