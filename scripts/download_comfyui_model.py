@@ -17,7 +17,11 @@ import shutil
 import subprocess
 import sys
 
-PY = '/usr/bin/python3.14'
+# The image interpreter is what carries huggingface_hub on Linux; on Windows
+# that path does not exist and the manager launches this script with its own
+# venv python, which has the CLI from requirements.txt. Same rule as
+# download_media_model.py — the two must not drift.
+PY = sys.executable if os.name == 'nt' else '/usr/bin/python3.14'
 
 
 def main():

@@ -2,6 +2,106 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.570] - 2026-12-17
+
+Two passes over the Windows port, asking the same question each time: what does
+this line do on a box where the paths, names and signals are different? Neither
+pass could be run here — this is a Linux host — so every finding is cited by
+file and line in `docs/windows-parity-plan.md` (§8 and §9), and each one now has
+a test or a source-scan guard that fires on **both** CI shards. The Windows
+hardware checks the repo has always owed are listed at the end of §8; they are
+the reason this is a release to test on a Windows box rather than a claim that
+the port is finished.
+
+### Fixed — the system-call class (§8)
+
+- **The LiteLLM gateway was never bounced on Windows.** `_litellm_bounce` used a
+  bare `signal.SIGKILL`, which does not exist on win32: AttributeError, the proxy
+  keeps routing the **old** table, and every caller believes the new one is live
+  — the exact failure 0.5.569 set out to end, reintroduced by a platform that
+  lacks the constant.
+- **A liveness probe that kills.** Two shim pidfile probes used
+  `os.kill(pid, 0)` as "is it alive". On Windows that path is
+  `TerminateProcess`, so asking the question ended the metrics shim.
+- **Cancel on a running install 500'd.** `installer.cancel_job` used
+  `os.getpgid`/`os.killpg`; neither name exists on win32. Same shape in
+  `traincenter/engines.py` (twice, plus a `killpg(p, 0)` probe) and
+  `runs.stop_job`.
+- **Rollback lied.** `rollback_apply` ran `build.sh` + `systemctl` unbranched,
+  both swallowed inside their own `except` arms, while the response said
+  "Rolled back — the UI is reloading". The running code never changed
+  (`updater_apply` was already branched; the rollback was written after it and
+  copied the pre-branch shape).
+- **`bash` where no shell was needed.** The Hermes gateway restart shelled out
+  `bash -c '<hermes> gateway restart'` (no bash on Windows) and Agent Canvas MCP
+  registration `Popen(['bash', 'register_ov_mcp.sh'])` — the second failed
+  *after* the canvas came up.
+- `platform_compat.py` is now the only place any of this is touched:
+  `SIG_TERM`/`SIG_KILL` (escalate to SIGTERM where SIGKILL is absent),
+  `pid_alive`, `group_alive`, `kill_group(grace, escalate)`, `kill_tree`
+  (POSIX: one group signal; Windows: walk the child tree with psutil, terminate
+  bottom-up, kill survivors after the grace). New guards in
+  `tests/test_windows_portability.py` scan every repo `.py` with `ast` —
+  comments cannot fake them — and fail on a bare `SIGKILL`, a `kill(pid, 0)`
+  probe or a raw `getpgid`/`killpg` outside the guard. That guard earned its
+  keep in its first minute: it caught `installer.py`'s escalation, which the
+  hand read had missed, then caught its own test file.
+
+### Fixed — the product-logic class (§9)
+
+- **Basalt could not be found by either side of the app.** The process tell was
+  a two-word string (`'basalt serve'`) while the matcher only looked inside
+  `argv[0]`, where no such string can ever appear; the Windows override
+  (`'basalt_config.json'`) was an *argument*, so it matched nothing either. The
+  manager's own Basalt was invisible to Stop, which fell through to "whoever
+  holds port 8085" — possibly a Basalt the user started by hand — and invisible
+  to the running badge. One `tell_matches()` now: the program name must be
+  `argv[0]`'s basename, tell words must be adjacent argv elements, and Basalt
+  additionally requires the config file only the manager writes
+  (`MEDIA_PROCESS_ARG_TELL`), so a hand-run server is never taken for ours.
+- **Media counters read `/proc`.** `_proc_started` matched the whole joined
+  cmdline (the loose rule the fugue incident killed) and then read
+  `/proc/<pid>/stat`, which does not exist on Windows — so every Windows call
+  returned None and, since `MEDIA_RUN_SINCE` only covers manager-launched
+  backends, a backend the user had started reported zero images/videos/audio
+  instead of the real counts. Start time now comes from psutil everywhere.
+- **Cards reading the wrong names on Windows.** The KoboldCpp card probed the
+  POSIX binaries and reported no GPU stack at all; LocalAI's "install these
+  models" required `local-ai` next to the `local-ai.exe` its own installer
+  writes, so it answered "not installed" on a box where it is; native llama.cpp
+  was handed `/usr/bin/python3.14` as its `--python` (FileNotFoundError before
+  it starts) and the ComfyUI model-download script pinned that interpreter too.
+- **Media Curation on Windows.** 'Show in folder' 500'd (XDG code with
+  `os.getuid()` in it, unbranched), and Delete moved files into a freedesktop
+  Trash folder the Recycle Bin ignores — a "deleted" file no UI could restore.
+  It opens Explorer now and sends things to the Recycle Bin through in-box .NET.
+- **17 call sites passed `start_new_session=True` directly.** CPython accepts
+  and **ignores** that keyword on Windows, so the console window the detached
+  helper was written to hide stayed visible for shell jobs, training runs,
+  metrics shims and folder openers — and the code believed each child had a
+  process group it could signal. All of them go through `pc.detached_kwargs()`
+  now, and a direct `start_new_session=`, an image-interpreter path outside a
+  platform branch, or an `os.getuid()` outside the guard fails the suite on both
+  shards.
+- **A permissions message turned into a 500.** `installer._searxng_fix_dir_perms`
+  called `os.getuid()` *inside* its `except OSError` arm: on Windows the
+  AttributeError sailed past the handler that was there to explain the failure.
+
+### Fixed — "where did my download go" had three answers (both platforms)
+
+Not a Windows bug, and the one most likely to have been noticed on this box:
+`hf download --local-dir` does **not** write the HF hub cache, yet that cache was
+the only place the card's 'downloaded' flag and Delete ever looked — and the LM
+Studio card globbed two levels deep where its own downloader writes one level.
+So a 39 GB `gpt-oss-20b` sitting in `~/vllm-models` since November was still
+shown as "not downloaded", and Delete answered "not found on disk" for the
+folder the card itself had created. `DOWNLOAD_ROOTS` / `model_download_dir()` is
+now the single resolver feeding the POSIX shell scripts, the Windows builder, the
+'downloaded' flag and Delete (whose containment fence lists both roots), pinned
+against the scripts that do the writing by `tests/test_model_download_paths.py`.
+Half-downloads stay honestly unfinished: a directory holding only
+`.cache/huggingface` partials does not count as downloaded.
+
 # [0.5.569] - 2026-12-17
 
 - **The gateway now follows your models instead of waiting to be asked.** The LiteLLM route table was rebuilt only when a key or invite was minted, when the gateway was (re)installed, when a service's **Chat** button was clicked, or when someone called `POST /api/litellm/router` by hand — and nothing in the UI calls that last one. So a service started after the gateway had **no route at all**, and a stopped one kept a route that did not error: a `svc-<key>` whose `api_base` is dead trips LiteLLM's fallback and walks on to the cloud chain, spending quota on a model the user believes they turned off. Start and Stop now go through `_litellm_sync_routes()` behind `_litellm_routes_may_have_changed()` — a 5 s debounce that collapses a Stop→Start or a watchdog restart storm into one sync, kept off the request path so it can never show up as `vllm: service start failed: …` on the card again. Saving or deleting a Cloud endpoint hooks the same path.

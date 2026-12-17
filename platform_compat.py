@@ -248,9 +248,13 @@ def detached_kwargs():
     """Popen kwargs for a child that must outlive the request/backend."""
     if IS_WINDOWS:
         # Not DETACHED_PROCESS: PowerShell started without a console exits
-        # at once without running its script. A hidden console works.
-        return {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP
-                | subprocess.CREATE_NO_WINDOW}
+        # at once without running its script. A hidden console works. The
+        # getattr is only for tests that fake IS_WINDOWS on a POSIX runner,
+        # where these two constants are absent from the subprocess module;
+        # on Windows both exist and the flags are what matter.
+        flags = (getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
+                 | getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        return {'creationflags': flags}
     return {'start_new_session': True}
 
 

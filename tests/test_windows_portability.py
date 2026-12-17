@@ -179,3 +179,71 @@ def test_gateway_bounce_uses_the_guarded_signals(tmp_path, monkeypatch):
     assert ok is False                                   # the port never dropped
     assert 'SIGTERM' in info
     assert asked == [pc.SIG_TERM, pc.SIG_TERM, pc.SIG_KILL, pc.SIG_KILL]
+
+
+# --------------------------------------------------------------- spawn shapes
+# Three more POSIX-isms the 0.5.569 Windows audit left behind, each one silent
+# until a Windows box runs it:
+#
+#   * start_new_session=True — CPython accepts and IGNORES the keyword on
+#     Windows, so the code believed the job was detached (and had a process
+#     group to signal) while a console window popped on the desktop.
+#     platform_compat.detached_kwargs() is the legal form.
+#   * '/usr/bin/python3.14' as the --python of a *native* backend: that path
+#     exists in the container image, never on a Windows install, so llama.cpp
+#     answered "interpreter not found: /usr/bin/python3.14".
+#   * os.getuid()/os.getgid() inside an except-OSError arm — AttributeError on
+#     Windows sails past the handler that was there to report the failure.
+#     platform_compat.uid_gid() returns None there.
+
+def test_no_direct_start_new_session_outside_the_guard():
+    """Code that spawns a long-lived child has to go through the guard.
+    scripts/ is exempt: the AppImage helper and the shell wrappers there only
+    ever run on Linux."""
+    offenders = []
+    for path in _py_files():
+        rel = _rel(path)
+        if rel.startswith(('tests', 'scripts')) or rel == 'platform_compat.py':
+            continue
+        for line_no, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+            if 'start_new_session' in line.split('#')[0]:
+                offenders.append(f"{rel}:{line_no}")
+    assert offenders == [], (f"{offenders} pass start_new_session directly; on Windows CPython "
+                             "accepts and ignores it, so the job is NOT detached — use "
+                             "pc.detached_kwargs()")
+
+
+def test_posix_interpreter_path_stays_inside_the_container_branch():
+    """The image interpreter is only ever right for a container --python. As
+    the native arm's value it is a 'not found' on any other OS."""
+    runtime_guards = ('IS_WINDOWS', 'os.name ==', 'sys.platform')
+    offenders = []
+    for path in _py_files():
+        if _rel(path).startswith('tests'):
+            continue
+        lines = path.read_text(encoding='utf-8').splitlines()
+        for i, line in enumerate(lines):
+            if '/usr/bin/python3.14' not in line:
+                continue
+            window = ' '.join(lines[max(0, i - 3):i + 2])
+            if not any(k in window for k in runtime_guards):
+                offenders.append(f"{_rel(path)}:{i + 1}")
+    assert offenders == [], (f"{offenders} use the Linux image interpreter outside a "
+                             "platform branch — a native backend execs that path")
+
+
+def test_host_uid_lookups_go_through_the_guard():
+    """Direct os.getuid()/os.getgid() calls: legal only where the surrounding
+    code is already POSIX-only, which is what a trailing `# posix:` says."""
+    offenders = []
+    for path in _py_files():
+        rel = _rel(path)
+        if rel.startswith('tests') or rel == 'platform_compat.py':
+            continue
+        for line_no, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+            if '# posix:' in line:
+                continue
+            if 'os.getuid(' in line.split('#')[0] or 'os.getgid(' in line.split('#')[0]:
+                offenders.append(f"{rel}:{line_no}")
+    assert offenders == [], (f"{offenders} read the host uid directly; os.getuid() raises "
+                             "AttributeError on Windows, which escapes an except-OSError arm")

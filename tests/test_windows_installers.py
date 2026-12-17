@@ -260,7 +260,13 @@ def test_basalt_commands_and_card():
     un = installer._windows_job_cmd('basalt', dict(dir='C:/x/basalt', remove_models=True), 'uninstall')
     assert un[-4].endswith('uninstall_basalt.ps1') and un[-1] == '-RemoveModels'
     assert 'basalt' in installer.WIN_INSTALLER_KINDS
-    assert installer.MEDIA_PROCESS_TELL['basalt'] == ('basalt_config.json',)
+    # The tell is an executable+argument PAIR (installer.tell_matches splits it
+    # and requires the first word to be argv[0]'s name); the config file the
+    # manager writes is the extra requirement that keeps a hand-run Basalt from
+    # being taken for ours. A bare 'basalt_config.json' as a tell used to be
+    # unmatchable: it is an argument, never an executable.
+    assert installer.MEDIA_PROCESS_TELL['basalt'] == ('basalt.exe serve',)
+    assert installer.MEDIA_PROCESS_ARG_TELL['basalt'] == ('basalt_config.json',)
 
 
 def test_basalt_detected_from_exe(tmp_path, monkeypatch):
@@ -276,10 +282,15 @@ def test_basalt_start_uses_saved_options(tmp_path):
     import json
     import app
     import basalt_tools
+    import installer
     pack = 'C:/m/Qwen4-35B-A3B-NVFP4.basalt'
     basalt_tools.save_options(tmp_path, 'Qwen4-35B-A3B-NVFP4.basalt', {'kv': 'q4_0', 'spec': '12'})
     cmd, cwd, _env = app._media_backend_cmd('basalt', tmp_path, 8085, pack)
     assert cmd[0].endswith('basalt.exe') and cmd[1:3] == ['serve', '--config']
+    # ...and that start line is the one the manager's own rules recognize as
+    # "ours" — the tell and the arg tell have to agree with what we actually
+    # exec, or the running badge and Stop drift apart again.
+    assert installer.tell_matches(cmd, 'basalt')
     assert '--python' not in cmd  # no venv in tmp_path
     conf = json.loads((tmp_path / 'basalt_config.json').read_text())
     assert conf['server'] == dict(port=8085)

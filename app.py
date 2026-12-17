@@ -4202,7 +4202,7 @@ def _purge_owned_rss_kb(pid):
     someone else or is gone. /proc on Linux, psutil elsewhere (Windows has no
     uid: the owner is compared by user name)."""
     if _HAS_PROC:
-        if os.stat(f'/proc/{pid}').st_uid != os.getuid():
+        if os.stat(f'/proc/{pid}').st_uid != os.getuid():  # posix: inside the _HAS_PROC arm
             return None
         for ln in open(f'/proc/{pid}/status'):
             if ln.startswith('VmRSS:'):
@@ -4759,7 +4759,7 @@ def _start_harness(kind, service_key, service):
         # collide with the vLLM :8000 service, so pin it to 8123.
         p = _harness_procs.get('__openhands__')
         if not (p and p.poll() is None) and not _port_listening(8123):
-            p = subprocess.Popen([binp, '-p', '8123'], start_new_session=True,
+            p = subprocess.Popen([binp, '-p', '8123'], **pc.detached_kwargs(),
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             _harness_procs['__openhands__'] = p
         for _ in range(30):
@@ -4770,7 +4770,7 @@ def _start_harness(kind, service_key, service):
                 # raises FileNotFoundError after the canvas already came up.
                 if os.path.exists(reg) and not pc.IS_WINDOWS:
                     subprocess.Popen(['bash', reg, 'openhands', '30'],
-                                     start_new_session=True)
+                                     **pc.detached_kwargs())
                 _openhands_point_at(service_key, service)
                 return 'http://127.0.0.1:8123'
             time.sleep(0.5)
@@ -4791,7 +4791,7 @@ def _start_harness(kind, service_key, service):
             reg = str(REPO_DIR / 'scripts' / 'register_ov_mcp.sh')
             if os.path.exists(reg) and not pc.IS_WINDOWS:  # bash helper, see above
                 subprocess.Popen(['bash', reg, 'openhands', '30'],
-                                 start_new_session=True)
+                                 **pc.detached_kwargs())
             return 'http://127.0.0.1:8123'
         raise RuntimeError('Agent Canvas did not come up on :8123 — it needs Node 24+ and uv (uvx).')
     if kind == 'opencode':
@@ -4836,7 +4836,7 @@ def _start_harness(kind, service_key, service):
             except OSError:
                 pass
             p = subprocess.Popen([binp, 'serve', '--port', str(port)], cwd=str(cfg),
-                                 start_new_session=True,
+                                 **pc.detached_kwargs(),
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             _harness_procs[service_key] = p
         for _ in range(30):
@@ -4910,7 +4910,7 @@ def _start_harness(kind, service_key, service):
             env = dict(os.environ)
             env['LOCALAI_MODULES'] = 'all'  # same shape as the media-card launch
             subprocess.Popen([str(d / 'local-ai'), '--address', f'127.0.0.1:{port}'],
-                             cwd=str(d), env=env, start_new_session=True,
+                             cwd=str(d), env=env, **pc.detached_kwargs(),
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(60):
             if _port_listening(port):
@@ -5567,7 +5567,7 @@ def restart_manager():
 
     The backend loads config/services.json only at import, so an on-disk edit is invisible
     until the backend restarts. This endpoint triggers that restart. The backend is a user
-    systemd service, so the systemctl call is detached (start_new_session) to survive the
+    systemd service, so the systemctl call is detached (pc.detached_kwargs) to survive the
     backend being killed by its own restart.
     """
     try:
@@ -5576,7 +5576,7 @@ def restart_manager():
         else:
             subprocess.Popen(
                 ['systemctl', '--user', 'restart', *_unit_names('backend')],
-                start_new_session=True,
+                **pc.detached_kwargs(),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
@@ -5808,7 +5808,7 @@ def phone_access_set():
             ['bash', '-c',
              'sleep 1.5; systemctl --user restart ' +
              ' '.join(_unit_names('backend', 'frontend'))],
-            start_new_session=True, stdout=subprocess.DEVNULL,
+            **pc.detached_kwargs(), stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL)
     return jsonify({'success': True, 'enabled': want, 'token': tok,
                     'pairing_url': _phone_pairing_url(tok), 'restarting': True,
@@ -7381,7 +7381,7 @@ def restore_stack_backup():
         def _restart_after_restore():
             time.sleep(1.0)
             subprocess.Popen(['systemctl', '--user', 'restart', *_unit_names('backend')],
-                             start_new_session=True,
+                             **pc.detached_kwargs(),
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         threading.Thread(target=_restart_after_restore, daemon=True,
                          name='restore-restart').start()
@@ -8027,7 +8027,7 @@ def _litellm_ensure_running():
     try:
         with open(log_dir / 'litellm.log', 'ab') as lf:
             proc = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT,
-                                    env=env, cwd=cwd, start_new_session=True)
+                                    env=env, cwd=cwd, **pc.detached_kwargs())
     except Exception as e:
         return False, f'Failed to launch LiteLLM: {e}'
     installer.LAUNCHED_MEDIA_PIDS['litellm'] = proc.pid
@@ -9099,7 +9099,7 @@ def updater_apply():
         else:
             subprocess.Popen(
                 ['systemctl', '--user', 'restart', *_unit_names('backend')],
-                start_new_session=True,
+                **pc.detached_kwargs(),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
@@ -9220,7 +9220,7 @@ def updater_rollback():
         else:
             subprocess.Popen(
                 ['systemctl', '--user', 'restart', *_unit_names('backend')],
-                start_new_session=True,
+                **pc.detached_kwargs(),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
@@ -10932,8 +10932,10 @@ def _ensure_shim():
                         pass
                 # The pidfile only ever names the LAST shim the manager
                 # started, so it cannot find a shim that outlived a backend
-                # restart — they are spawned with start_new_session=True, so a
-                # unit stop leaves them running (the journal says exactly that:
+                # restart — they are spawned detached (pc.detached_kwargs():
+                # its own session on POSIX, its own process group with a hidden
+                # console on Windows), so a unit stop leaves them running (the
+                # journal says exactly that:
                 # "Unit process 1127 (python) remains running after unit
                 # stopped"). Such a shim keeps the admin port and the public
                 # listeners, and every newer shim then dies with EADDRINUSE
@@ -10965,7 +10967,7 @@ def _ensure_shim():
                      '--config', str(cfg_path), '--admin', str(SHIM_ADMIN_PORT),
                      '--pidfile', str(REPO_DIR / 'shim.pid')],
                     stdout=open(log, 'a'), stderr=subprocess.STDOUT,
-                    start_new_session=True)
+                    **pc.detached_kwargs())
                 for _ in range(20):
                     if _shim_stats() is not None:
                         break
@@ -11026,7 +11028,8 @@ def _service_api_port(service_key, service):
 
     The previous test everywhere was "is something listening on engine_port +
     1000", which is not safe. The shim is spawned detached
-    (start_new_session=True) and was only ever killed by the pid written in
+    (pc.detached_kwargs() — its own session on POSIX, its own process group
+    with a hidden console on Windows) and was only ever killed by the pid written in
     shim.pid, so one can outlive a manager restart and keep holding 46987 +
     9010 while the engine behind it is gone — and a shim whose bind failed used
     to sit there doing nothing. Handing that port to a chat client produces a
@@ -14530,7 +14533,7 @@ def paiton_media_start():
     if spec['user']:
         gid = subprocess.run(['stat', '-c', '%g', '/dev/kfd'], capture_output=True, text=True, timeout=5)
         cmd += ['--group-add', (gid.stdout or '0').strip(), '--group-add', 'video',
-                '--user', f'{os.getuid()}:{os.getgid()}', '-e', 'HOME=/tmp']
+                '--user', f'{os.getuid()}:{os.getgid()}', '-e', 'HOME=/tmp']  # posix: ROCm container arm
     tok = _hf_token()
     if tok:
         cmd += ['-e', f'HF_TOKEN={tok}']
@@ -14653,7 +14656,7 @@ def _desktop_session_env():
             continue
         try:
             status = open(f'/proc/{pid}/status').read()
-            if int(status.split('Uid:', 1)[1].split()[0]) != os.getuid():
+            if int(status.split('Uid:', 1)[1].split()[0]) != os.getuid():  # posix: /proc scan
                 continue
             comm = status.split('Name:', 1)[1].split('\n', 1)[0].strip().lower()
             raw = open(f'/proc/{pid}/environ', 'rb').read()
@@ -14861,9 +14864,11 @@ def _find_media_backend_pids(slug):
                 argv = p.info['cmdline'] or []
             except Exception:
                 continue
-            # tell in the executable path only — whole-cmdline matching
-            # could aim Stop at innocent shells/greps naming the backend
-            if argv and p.pid != os.getpid() and any(t in argv[0] for t in tells):
+            # the same matcher the status card uses, so "running" and
+            # "stoppable" are the same set of processes - and a Basalt the
+            # user started by hand is in neither (its argv lacks the config
+            # file only the manager's Start passes)
+            if p.pid != os.getpid() and installer.tell_matches(argv, slug):
                 pids.add(p.pid)
         launched = installer.LAUNCHED_MEDIA_PIDS.get(slug)
         if launched and psutil.pid_exists(launched):
@@ -16920,7 +16925,7 @@ def restart_hermes_gateway():
         # wrapper would not exist on a Windows box (where `hermes` itself does).
         subprocess.Popen(
             [hermes, 'gateway', 'restart'],
-            start_new_session=True,
+            **pc.detached_kwargs(),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )

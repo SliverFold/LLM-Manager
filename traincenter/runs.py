@@ -35,7 +35,7 @@ def launch(kind, cmd, log_file, run_id=None, env=None):
     log_file.parent.mkdir(parents=True, exist_ok=True)
     with open(log_file, 'ab') as logf:
         p = subprocess.Popen(cmd, stdout=logf, stderr=subprocess.STDOUT,
-                             start_new_session=True, cwd=str(log_file.parent),
+                             **pc.detached_kwargs(), cwd=str(log_file.parent),
                              env=env)
     with JOBS_LOCK:
         JOBS[job_id] = {'id': job_id, 'kind': kind, 'status': 'running',
@@ -418,7 +418,7 @@ def _launch_with_env(kind, cmd, log_file, run_id, env, cwd=None):
     log_file.parent.mkdir(parents=True, exist_ok=True)
     with open(log_file, 'ab') as logf:
         p = subprocess.Popen(cmd, stdout=logf, stderr=subprocess.STDOUT,
-                             start_new_session=True, env=env, cwd=cwd)
+                             **pc.detached_kwargs(), env=env, cwd=cwd)
     with JOBS_LOCK:
         JOBS[job_id] = {'id': job_id, 'kind': kind, 'status': 'running',
                         'started_at': time.strftime('%Y-%m-%dT%H:%M:%S'),

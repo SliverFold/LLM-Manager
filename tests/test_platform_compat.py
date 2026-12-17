@@ -23,9 +23,19 @@ def test_script_argv_sh_uses_bash():
     assert pc.script_argv('/x/mgr_a_start.sh') == ['bash', '/x/mgr_a_start.sh']
 
 
-def test_detached_kwargs_match_platform():
+def test_detached_kwargs_match_platform(monkeypatch):
     kw = pc.detached_kwargs()
     assert ('creationflags' in kw) == pc.IS_WINDOWS
+    # The other platform's arm has to be evaluable here too — that is what the
+    # cross-platform tests drive by faking IS_WINDOWS. On a POSIX runner
+    # subprocess carries no CREATE_* constants, which used to make this arm
+    # raise AttributeError the moment a test asked for it.
+    flipped = not pc.IS_WINDOWS
+    monkeypatch.setattr(pc, 'IS_WINDOWS', flipped)
+    other = pc.detached_kwargs()
+    assert set(other) == ({'creationflags'} if flipped else {'start_new_session'})
+    if flipped:
+        assert isinstance(other['creationflags'], int)
 
 
 def test_windows_disks_shape():

@@ -485,3 +485,33 @@ checkout (the zip install has no `.git`, so this path is dev-only there). (4) Th
 Section 6 one-liner first run, and the Section 7 bench run. Everything else in
 this section is CI-verified as far as Linux can verify it: the source scans run
 on both shards.
+
+## Section 9 — The same class, second pass: product logic (0.5.570, later the same day)
+
+The first pass read the *system-call* surface. The second read the product logic
+with the same question — what does this line do on a box where the paths, names
+and signals are different? These are all findings a 12 GB small-model Windows
+desktop hits on ordinary cards, none of them syscall-shaped.
+
+| path | what was wrong | what it did |
+|---|---|---|
+| `MEDIA_PROCESS_TELL` + matching (`installer`) | The Windows Basalt override was `('basalt_config.json',)` — an **argument**, and the matcher only looked inside `argv[0]`, so no process could ever match it. The POSIX `'basalt serve'` was equally unmatchable for the same reason. | The manager's own Basalt was invisible to Stop (falling through to "whoever holds port 8085" — possibly a Basalt the user started by hand) and to the running badge. One shared `tell_matches()` now: program name = `argv[0]`'s basename, tell words adjacent in argv, plus `MEDIA_PROCESS_ARG_TELL` (the config file only the manager writes) so a hand-run server is not taken for ours |
+| `installer._proc_started` | Matched the whole joined cmdline (the loose rule the fugue incident killed) and then read `/proc/<pid>/stat`, which does not exist here | Every Windows call returned None, and since `MEDIA_RUN_SINCE` only covers manager-launched backends, a backend the user had started reported zero images/videos/audio instead of the real counts. Now `psutil.Process.create_time()` |
+| `media_backend_active('koboldcpp')` | Probed the POSIX binary names | A correctly installed Windows card missed both builds, fell to the venv probe and reported no GPU stack at all |
+| LocalAI gallery install | Hard-coded `local-ai` next to the `.exe` the Windows installer writes | Every "install these models" on Windows answered "LocalAI is not installed yet" on a box where it is installed |
+| native llama.cpp `--python`, `scripts/download_comfyui_model.py` | `/usr/bin/python3.14` handed to a *native* backend / a module-level interpreter constant | `FileNotFoundError` before llama.cpp started; every ComfyUI model download died in Popen and the blanket job handler just marked it failed |
+| `media_gallery._reveal_path` | XDG code with `os.getuid()` in it, unbranched | 'Show in folder' 500'd |
+| `media_gallery.to_trash` | The freedesktop Trash is an XDG construct; on Windows it just makes a folder the Recycle Bin ignores | Media 'Delete' looked like it worked and left the file unrecoverable from any UI. Now .NET `SendToRecycleBin` through in-box PowerShell, and `explorer.exe` for reveal |
+| `start_new_session=True` at 17 sites (`app.py`, `media_gallery.py`, `traincenter/*`) | CPython accepts and **ignores** that keyword on Windows | The console window `pc.detached_kwargs()` was written to hide stayed visible for shell jobs, training runs, shims and openers — and the code believed each child had a process group it could signal. All call sites now go through the helper |
+| `installer._searxng_fix_dir_perms` | `os.getuid()` inside an `except OSError` arm | AttributeError sailed past the handler that was there to explain the failure: a clear "could not write settings.yml (permissions)" became a 500 |
+| model downloads (`installer`) | Not a platform bug: three answers to "where does a download go". `hf download --local-dir` does **not** write the HF hub cache, but the card's 'downloaded' flag and Delete looked only there; LM Studio looked two levels deep where its own downloader writes one level | A 39 GB model on disk shown as "not downloaded", and Delete answering "not found on disk" for the folder the card created. One resolver — `DOWNLOAD_ROOTS` / `model_download_dir()` — now feeds the POSIX scripts, the Windows builder, the flag and Delete, and the delete fence gained both roots |
+
+**Guards for this class.** `test_windows_portability.py` now also fails the build
+on a direct `start_new_session=` outside the helper, an image-interpreter path
+outside a platform branch, and a direct `os.getuid()/getgid()` outside the guard
+(a trailing `# posix:` marks the handful that are genuinely POSIX-only). New
+behavioural tests: `tests/test_media_process_tells.py` (the matcher rules, the
+hand-run guarantee, `create_time` on a real child) and
+`tests/test_model_download_paths.py` (download dirs, partials stay unfinished,
+hub-cache models still count, delete reaches both roots, and the roots are pinned
+against the shell scripts that write them).

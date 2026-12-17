@@ -101,7 +101,7 @@ def start_studio(port=None):
     with open(_LOGFILE, 'ab') as logf:
         p = subprocess.Popen(cmd, cwd=str(UNSLOTH_DIR), env=env,
                              stdout=logf, stderr=subprocess.STDOUT,
-                             start_new_session=True)
+                             **pc.detached_kwargs())
     _PIDFILE.write_text(str(p.pid))
     # wait for the HTTP port to accept (Studio cold-start can take ~10s)
     deadline = time.time() + 45
@@ -239,7 +239,7 @@ def start_board(gpu=None, port=None):
     with open(_LF_LOGFILE, 'ab') as logf:
         p = subprocess.Popen(cmd, cwd=str(LLAMAFACTORY_DIR), env=env,
                              stdout=logf, stderr=subprocess.STDOUT,
-                             start_new_session=True)
+                             **pc.detached_kwargs())
     _LF_PIDFILE.write_text(str(p.pid))
     # gradio cold-start imports torch — allow more time than Studio
     deadline = time.time() + 90

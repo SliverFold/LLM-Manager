@@ -568,7 +568,9 @@ def _atomic_write(path, text):
         f.write(text)
     os.replace(tmp, path)
     # Every caller writes a tool connect config (aider embeds openai_api_key,
-    # qwen/codex provider entries) — keep those files owner-only.
+    # qwen/codex provider entries) — keep those files owner-only. Worth knowing
+    # on Windows: chmod there only toggles the read-only bit, so the actual
+    # protection is that these files live inside the user's own profile dir.
     try:
         os.chmod(path, 0o600)
     except OSError:
@@ -1720,7 +1722,7 @@ def launch_hermes_desktop():
         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL,
-                                start_new_session=True)
+                                **pc.detached_kwargs())
         return proc.pid, ''
     except OSError as e:
         return None, f'launch failed: {e}'
@@ -1869,7 +1871,14 @@ def _hermes_profile_home(profile=''):
 
 
 def _hermes_bin():
-    """Locate the hermes CLI (manager jobs run with a minimal PATH)."""
+    """Locate the hermes CLI (manager jobs run with a minimal PATH).
+
+    The fallback candidates are the POSIX install layouts. On Windows it is
+    `shutil.which('hermes')` or nothing, and that is not a dead end users hit:
+    the Windows Desktop launch goes through the Start-menu AUMID
+    (launch_hermes_desktop above) and never needs this. The list is left
+    unexpanded rather than guessed at — this box has never seen a Windows
+    Hermes install to confirm where it puts its launcher."""
     b = shutil.which('hermes')
     if b:
         return b
@@ -2023,7 +2032,14 @@ def _searxng_fix_dir_perms():
     docker = shutil.which('docker')
     if not docker:
         return False
-    uid, gid = os.getuid(), os.getgid()
+    uid, gid = pc.uid_gid()
+    if uid is None:
+        # No host uid to hand a container, and this whole path (a SearXNG
+        # container re-owning a host dir) is POSIX-only. It is reached from an
+        # except-OSError arm, where os.getuid() would have raised
+        # AttributeError straight past that handler and turned a clear "could
+        # not write settings.yml (permissions)" into a 500.
+        return False
     rc, out = _run([docker, 'ps', '--filter', f'name=^/{SEARXNG_CONTAINER}$',
                     '--format', '{{.Names}}'], timeout=15)
     if rc == 0 and out.strip():
@@ -2391,8 +2407,12 @@ def _job_worker(job_id, log_file, cmd, cwd=None):
                 lf.write(_windows_unsupported(Path(cmd[1]).stem if len(cmd) > 1 else 'this job') + '\n')
                 rc = 1
             else:
+                # pc.detached_kwargs(), not start_new_session: that keyword is
+                # accepted and IGNORED by CPython on Windows, so every install
+                # job popped a console window on a desktop. It gives the group
+                # separation on POSIX and a hidden console there.
                 proc = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT,
-                                        start_new_session=True, cwd=cwd)
+                                        cwd=cwd, **pc.detached_kwargs())
                 with JOBS_LOCK:
                     job = JOBS.get(job_id)
                     if job:
@@ -2420,10 +2440,11 @@ def _job_worker(job_id, log_file, cmd, cwd=None):
 
 
 def cancel_job(job_id):
-    """Cancel a running install/download job: SIGTERM then SIGKILL its whole
-    process group (jobs run with start_new_session=True, so pgid == pid and
-    the kill reaches the bash script AND its download children). Returns error
-    or None."""
+    """Cancel a running install/download job: SIGTERM, then SIGKILL anything
+    still alive. On POSIX that is one signal to the job's whole process group
+    (jobs start detached via pc.detached_kwargs, so pgid == pid and the kill
+    reaches the script AND its download children); on Windows there are no
+    process groups, so the child tree is walked instead."""
     with JOBS_LOCK:
         job = JOBS.get(job_id)
         if not job:
@@ -4096,6 +4117,31 @@ def _validate_gguf_dest(dest):
     return None
 
 
+# Where the manager's own downloader writes each kind of model. These mirror
+# the shell scripts (scripts/download_vllm_model.sh -> $HOME/vllm-models/$SLUG,
+# download_lmstudio_model.sh -> ~/.lmstudio/models/<slug>) and are meant to be
+# the ONLY answer to "where did my download go": the download builders on both
+# platforms, the card's 'downloaded' flag and Delete all read it from here.
+# They used to disagree — the flag and the delete looked only in
+# ~/.cache/huggingface/hub, where `hf download --local-dir` does not put
+# anything. On this box that is 39 GB of gpt-oss-20b (downloaded 2026-11-27)
+# still shown as "not downloaded", and Delete answers "not found on disk".
+DOWNLOAD_ROOTS = {'vllm': '~/vllm-models', 'lmstudio': '~/.lmstudio/models',
+                  'llamacpp': '~/models/gguf', 'unsloth': '~/models/gguf'}
+
+
+def model_download_dir(kind, slug, dest_root=None):
+    """Directory one curated catalog entry downloads into, or None if this
+    kind is not path-based. `dest_root` only applies to the GGUF kinds, whose
+    card can send a download to a scanned drive mount."""
+    root = DOWNLOAD_ROOTS.get(kind)
+    if not root or not slug:
+        return None
+    if kind in ('llamacpp', 'unsloth') and dest_root:
+        root = dest_root
+    return Path(os.path.expanduser(root)) / slug
+
+
 def _windows_model_download_cmd(kind, repo, file_arg, slug, dest_root=None):
     """Windows counterpart of the download_*_model.sh scripts. `bash` on a
     Windows PATH is usually WSL's launcher (no distro, or not this machine's
@@ -4105,13 +4151,7 @@ def _windows_model_download_cmd(kind, repo, file_arg, slug, dest_root=None):
     if kind == 'ollama':
         return pc.script_argv(SCRIPTS_DIR / 'windows' / 'download_ollama_model.ps1') + \
             ['-Repo', repo] + (['-Quant', file_arg] if file_arg else [])
-    home = Path.home()
-    if kind == 'vllm':
-        dest = home / 'vllm-models' / slug
-    elif kind in ('llamacpp', 'unsloth'):
-        dest = Path(dest_root or home / 'models' / 'gguf') / slug
-    else:
-        dest = home / '.lmstudio' / 'models' / slug
+    dest = model_download_dir(kind, slug, dest_root)
     cmd = [sys.executable, '-m', 'huggingface_hub.cli.hf', 'download', repo]
     if file_arg:
         cmd += ['--include', file_arg]
@@ -4287,7 +4327,19 @@ def check_model_download_status(models, kind='vllm'):
         slug = m.get('slug', '')
         
         if kind == 'vllm':
-            # HF cache structure: models--{org}--{repo}/snapshots/
+            # (1) where the manager's downloader wrote it. A finished
+            # --local-dir download has its weights at the top level of the
+            # dir; an interrupted one keeps partials under
+            # .cache/huggingface inside that dir, so a half-download is not
+            # called done.
+            dl = model_download_dir('vllm', slug)
+            if dl is not None and (any(dl.glob('*.safetensors'))
+                                   or (dl / 'config.json').is_file()):
+                m['downloaded'] = True
+                m['download_pct'] = 100
+                continue
+            # (2) HF cache structure, for models pulled outside the manager:
+            # models--{org}--{repo}/snapshots/
             # e.g. "Qwen/Qwen3.5-9B" -> "models--Qwen--Qwen3.5-9B"
             repo_dir = os.path.join(hf_hub, f'models--{repo.replace("/", "--")}')
             if os.path.exists(repo_dir):
@@ -4318,25 +4370,29 @@ def check_model_download_status(models, kind='vllm'):
             # search all subdirectories for the filename.
             file = m.get('file', '')
             if file:
-                # Search for the file in all subdirectories of ~/.lmstudio/models/
-                # (files are at org/repo/file, so use */* to match two levels)
+                # (1) where the manager's downloader wrote it — one level:
+                # ~/.lmstudio/models/<slug>/<file>. The two-level search below
+                # never matched that, so an LM Studio model the card itself
+                # downloaded stayed marked "not downloaded".
                 found = False
-                if os.path.exists(lms_models_dir):
-                    if '*' in file:
-                        pattern = os.path.join(lms_models_dir, '*', '*', file)
-                        matches = glob.glob(pattern)
-                        found = len(matches) > 0
-                    else:
-                        pattern = os.path.join(lms_models_dir, '*', '*', file)
-                        matches = glob.glob(pattern)
-                        found = len(matches) > 0
+                dl = model_download_dir('lmstudio', slug)
+                if dl is not None:
+                    found = (any(p.is_file() for p in dl.glob(file))
+                             if '*' in file else (dl / file).is_file())
+                # (2) a model LM Studio imported itself: org/repo/file, two
+                # levels deep under ~/.lmstudio/models/
+                if not found and os.path.exists(lms_models_dir):
+                    found = bool(glob.glob(os.path.join(lms_models_dir, '*', '*', file)))
                 m['downloaded'] = found
                 m['download_pct'] = 100 if found else 0
             else:
                 # No specific file — check if the repo directory exists anywhere
                 org, _, repo_name = repo.partition('/')
                 found = False
-                if os.path.exists(lms_models_dir):
+                dl = model_download_dir('lmstudio', slug)
+                if dl is not None and dl.is_dir():
+                    found = True
+                elif os.path.exists(lms_models_dir):
                     # Search for the repo directory in all subdirectories
                     pattern = os.path.join(lms_models_dir, '*', repo_name)
                     matches = glob.glob(pattern)
@@ -5714,6 +5770,16 @@ def litellm_binary(d):
     return None, False
 
 
+def localai_binary():
+    """The LocalAI CLI for this platform. One name rule, used by the installer
+    card's detection AND the gallery 'models install' path: the Windows
+    installer drops local-ai.exe, so the gallery's own hard-coded 'local-ai'
+    made every gallery install answer "LocalAI is not installed yet" on a box
+    where it is installed."""
+    d = Path(os.path.expanduser(str(MEDIA_BACKENDS['localai']['dir'])))
+    return d / ('local-ai.exe' if pc.IS_WINDOWS else 'local-ai')
+
+
 def detect_media_backend(slug):
     """Installed? per backend — each has its own tell."""
     d = Path(os.path.expanduser(MEDIA_BACKENDS[slug]['dir']))
@@ -5724,7 +5790,7 @@ def detect_media_backend(slug):
         'wangp': d / 'wgp.py',
         'acestep': d / '.venv' / 'bin' / 'acestep',
         'diffrhythm': d / 'infer' / 'infer.py',
-        'localai': d / ('local-ai.exe' if pc.IS_WINDOWS else 'local-ai'),
+        'localai': localai_binary(),
         'litellm': d / 'venv' / 'bin' / 'litellm',
         'musicgpt': d / 'musicgpt',
         'sglang': d / '.venv' / 'bin' / 'sglang',
@@ -5987,9 +6053,15 @@ def media_backend_active(slug, det_installed):
     host = host_gpu_vendor()
     d = Path(os.path.expanduser(spec.get('dir', '~'))).expanduser()
     if slug == 'koboldcpp':
-        if (d / 'koboldcpp').exists() and not (d / 'koboldcpp-nocuda').exists():
+        # Same name rule as the detector's tell: the Windows installer writes
+        # koboldcpp.exe / koboldcpp-nocuda.exe. Hard-coded POSIX names made a
+        # correctly installed Windows card miss both, fall through to the venv
+        # probe and report no GPU stack at all.
+        cuda, nocuda = (('koboldcpp.exe', 'koboldcpp-nocuda.exe') if pc.IS_WINDOWS
+                        else ('koboldcpp', 'koboldcpp-nocuda'))
+        if (d / cuda).exists() and not (d / nocuda).exists():
             return {'vendor': 'nvidia', 'stack': 'CUDA build'}
-        if (d / 'koboldcpp-nocuda').exists():
+        if (d / nocuda).exists():
             v = host if host in ('amd', 'intel') else 'cpu'
             return {'vendor': v, 'stack': 'Vulkan build'}
     if slug == 'basalt':
@@ -6060,10 +6132,63 @@ MEDIA_PROCESS_TELL = {
     'basalt': ('basalt serve',),
 }
 if pc.IS_WINDOWS:
-    # cmdline reads '...\basalt.exe serve', and a Basalt the user runs by
-    # hand must not count as (or be stopped as) the manager's: match the
-    # config file only the manager's start passes.
-    MEDIA_PROCESS_TELL['basalt'] = ('basalt_config.json',)
+    # Same rule spelled for this platform: the executable's name is
+    # basalt.exe. Together with MEDIA_PROCESS_ARG_TELL below (the config file
+    # the manager writes) this is what separates OUR Basalt from one the user
+    # started by hand, so Stop's tell pass never aims at theirs. The last
+    # resort in _find_media_backend_pids - "whoever holds the port" - is still
+    # there for a backend the manager lost track of; that part is honest
+    # behaviour, not a guarantee.
+    MEDIA_PROCESS_TELL['basalt'] = ('basalt.exe serve',)
+
+# A tell can be necessary but not sufficient. Basalt is the one backend the
+# user is expected to run by hand too, so the manager's own flag has to be in
+# the argv as well - matched as a path suffix, because the flag is a full path.
+MEDIA_PROCESS_ARG_TELL = {'basalt': ('basalt_config.json',)}
+
+
+def _argv_has_named_arg(argv, name):
+    """Is one of these arguments that file, however the path is spelled?"""
+    return any(a == name or a.replace('\\', '/').endswith('/' + name)
+               for a in argv[1:])
+
+
+def tell_matches(argv, slug):
+    """Does this argv belong to the backend we manage, or merely mention it?
+
+    A one-word tell must appear in argv[0] - the executable path. Matching the
+    whole cmdline was burned once: a terminal command containing the word
+    'fugue' made the card say 'running'.
+
+    A tell with a space is an executable + argument pair ('basalt serve'): the
+    first word has to be the executable's NAME (argv[0]'s last component, so a
+    full path counts) and the rest has to follow as adjacent argv elements. So
+    `bash -c "basalt serve"` - the whole phrase in one element, bash in argv[0] -
+    does not match. This rule matters because those tells used to be unable to
+    match anything at all: 'basalt serve' is not a substring of any argv[0],
+    which is why the manager's own Basalt was invisible to Stop and it fell
+    back to "whoever holds the port" - possibly a Basalt the user started.
+
+    MEDIA_PROCESS_ARG_TELL then adds the manager's own flag to the requirement.
+    """
+    if not argv:
+        return False
+    for tell in MEDIA_PROCESS_TELL.get(slug, ()):
+        if ' ' in tell:
+            head, *rest = tell.split()
+            exe = argv[0].replace('\\', '/').rsplit('/', 1)[-1]
+            if exe != head:
+                continue
+            tail = argv[1:]
+            if not any(tail[i:i + len(rest)] == rest
+                       for i in range(len(tail))):
+                continue
+        elif tell not in argv[0]:
+            continue
+        if all(_argv_has_named_arg(argv, need)
+               for need in MEDIA_PROCESS_ARG_TELL.get(slug, ())):
+            return True
+    return False
 
 
 # PIDs started by /api/media/backend/start — authoritative for no-port
@@ -6109,13 +6234,11 @@ def _proc_started(slug):
     if pid and not psutil.pid_exists(pid):
         pid = None
     if not pid:
-        tells = MEDIA_PROCESS_TELL.get(slug, ())
-        if not tells:
+        if not MEDIA_PROCESS_TELL.get(slug):
             return None
         for p in psutil.process_iter(['pid', 'cmdline']):
             try:
-                argv = ' '.join(p.info['cmdline'] or [])
-                if argv and any(tl in argv for tl in tells):
+                if tell_matches(p.info['cmdline'] or [], slug):
                     pid = p.info['pid']
                     break
             except Exception:
@@ -6123,11 +6246,12 @@ def _proc_started(slug):
     if not pid:
         return None
     try:
-        st = Path(f'/proc/{pid}/stat').read_text()
-        start_ticks = int(st.rsplit(')', 1)[1].split()[19])
-        btime = next(int(l.split()[1]) for l in open('/proc/stat')
-                     if l.startswith('btime'))
-        return btime + start_ticks / os.sysconf('SC_CLK_TCK')
+        # create_time() is an epoch float on both platforms. The /proc
+        # arithmetic this replaced only worked where /proc exists, so on
+        # Windows every read came back None - and since MEDIA_RUN_SINCE only
+        # covers backends the manager itself started, a backend the user had
+        # started showed zero images/videos/audio rather than the real counts.
+        return psutil.Process(pid).create_time()
     except Exception:
         return None
 
@@ -6204,15 +6328,10 @@ def _media_backend_running(slug):
         import psutil
         for p in psutil.process_iter(['pid', 'cmdline']):
             try:
-                argv = p.info['cmdline'] or []
+                if tell_matches(p.info['cmdline'] or [], slug):
+                    return True
             except Exception:
                 continue
-            # the tell must be IN THE EXECUTABLE PATH itself — matching the
-            # whole cmdline catches shells/greps/curls that merely mention
-            # the backend's name as an argument (burned: fugue showed
-            # 'running' because a terminal command contained the word)
-            if argv and any(t in argv[0] for t in tells):
-                return True
     except Exception:
         pass
     return False
@@ -6250,7 +6369,7 @@ def start_media_download_job(params):
     if cfg.get('managed') is False:
         return None, f'{cfg["name"]} is downloaded by the app itself on first run — nothing to fetch here.'
     if cfg.get('gallery'):
-        binary = Path(os.path.expanduser(MEDIA_BACKENDS[slug]['dir'])) / 'local-ai'
+        binary = localai_binary()
         if not binary.exists():
             return None, 'LocalAI is not installed yet — install it first.'
         # LocalAI's CLI resolves backends/ and models/ relative to cwd —
@@ -6438,7 +6557,11 @@ def start_comfy_download_job(params):
         }
         _ACTIVE['comfyui_download'] = job_id
     LOG_DIR.mkdir(exist_ok=True)
-    cmd = ['/usr/bin/python3.14', str(SCRIPTS_DIR / 'download_comfyui_model.py'),
+    # The sibling builder below already branches here; this one did not, so
+    # every ComfyUI model download on Windows died in Popen (no
+    # /usr/bin/python3.14) and the blanket job handler just marked it failed.
+    cmd = [sys.executable if pc.IS_WINDOWS else '/usr/bin/python3.14',
+           str(SCRIPTS_DIR / 'download_comfyui_model.py'),
            str(models_dir), json.dumps(cfg['files'])]
     t = threading.Thread(target=_job_worker, args=(job_id, log_file, cmd), daemon=True)
     t.start()
@@ -6597,20 +6720,31 @@ def delete_downloaded_model(kind, params):
     base = ''
     extra_roots = []
     if kind == 'vllm':
-        # HF cache structure, same as check_model_download_status: the whole
-        # models--{org}--{repo} dir (snapshots + refs).
+        # Both places a vLLM model can sit, mirroring check_model_download_status:
+        # the folder the manager's downloader wrote (~/vllm-models/<slug>) and
+        # the HF hub cache for models pulled outside the manager. base and
+        # extra_roots are the containment fence below, so both roots go in.
         hf_hub = os.path.expanduser('~/.cache/huggingface/hub')
-        base = hf_hub
+        dl = model_download_dir('vllm', entry.get('slug', ''))
+        base = str(dl.parent) if dl is not None else hf_hub
+        if dl is not None:
+            extra_roots = [hf_hub]
+        if dl is not None and dl.is_dir():
+            targets.append(str(dl))
         repo_dir = os.path.join(hf_hub, f"models--{entry['repo'].replace('/', '--')}")
         if os.path.isdir(repo_dir):
-            targets = [repo_dir]
+            targets.append(repo_dir)
     elif kind == 'lmstudio':
         import glob
         lms_models_dir = os.path.expanduser('~/.lmstudio/models')
         base = lms_models_dir
         file = entry.get('file', '')
+        dl = model_download_dir('lmstudio', entry.get('slug', ''))
         if file:
             targets = glob.glob(os.path.join(lms_models_dir, '*', '*', file))
+            if dl is not None:
+                # one level: the folder this card's own downloader created
+                targets += [str(p) for p in dl.glob(file) if p.is_file()]
         else:
             _org, _, repo_name = (entry.get('repo') or '').partition('/')
             if not repo_name:
@@ -6618,6 +6752,8 @@ def delete_downloaded_model(kind, params):
                 # catalog entry without a repo is refused, never deleted.
                 return {'success': False, 'message': f'Catalog entry "{model}" has no repo — nothing deleted.'}
             targets = glob.glob(os.path.join(lms_models_dir, '*', repo_name))
+            if dl is not None and dl.is_dir() and str(dl) not in targets:
+                targets.append(str(dl))
     elif kind == 'paiton':
         paiton_cache = os.path.expanduser('~/paiton-vllm-plugin/model-cache')
         base = paiton_cache

@@ -21,6 +21,8 @@ import shutil
 import subprocess
 import time
 
+import platform_compat as pc
+
 IMAGE_EXTS = {'.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.tiff'}
 VIDEO_EXTS = {'.mp4', '.webm', '.mkv', '.mov', '.avi', '.m4v'}
 AUDIO_EXTS = {'.mp3', '.wav', '.flac', '.ogg', '.m4a', '.opus', '.aac'}
@@ -296,7 +298,9 @@ def _trash_dir_for(path):
     base = os.path.dirname(path)
     while base != '/' and not os.path.isdir(base):
         base = os.path.dirname(base)
-    uid = os.getuid()
+    uid = pc.uid_gid()[0]
+    if uid is None:            # no host uid here; _TRASH_HOME is an XDG path anyway
+        return _TRASH_HOME
     tdir = os.path.join(base, f'.Trash-{uid}')
     try:
         os.makedirs(os.path.join(tdir, 'files'), exist_ok=True)
@@ -305,12 +309,36 @@ def _trash_dir_for(path):
         return _TRASH_HOME
 
 
+def _win_recycle(rp):
+    """The freedesktop Trash below is an XDG construct. On Windows it would
+    create ~/.local/share/Trash as a plain folder the Recycle Bin ignores, so
+    'Delete' would look like it worked and leave the file unrecoverable from
+    any UI. .NET's FileIO (in-box, no dependency) sends it to the real Recycle
+    Bin instead."""
+    ps = shutil.which('powershell') or shutil.which('pwsh')
+    if not ps:
+        return False, 'no PowerShell available to reach the Recycle Bin — nothing deleted'
+    fn = 'DeleteDirectory' if os.path.isdir(rp) else 'DeleteFile'
+    code = ("[Microsoft.VisualBasic.FileIO.FileSystem]::" + fn +
+            "($args[0],'OnlyErrorDialogs','SendToRecycleBin')")
+    try:
+        r = subprocess.run([ps, '-NoProfile', '-NonInteractive', '-Command', code, rp],
+                           capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, f'recycle failed ({exc})'
+    if r.returncode != 0:
+        return False, ((r.stderr or '').strip() or 'recycle failed')[:200]
+    return True, 'moved to the Recycle Bin'
+
+
 def to_trash(path):
     """Move a file or directory to the freedesktop Trash (with .trashinfo).
     Returns (ok, message)."""
     rp = under_root(path)
     if rp is None or not os.path.exists(rp):
         return False, 'not a gallery path (or already gone)'
+    if pc.IS_WINDOWS:
+        return _win_recycle(rp)
     name = os.path.basename(rp)
     tdir = _trash_dir_for(rp)
     files_dir = os.path.join(tdir, 'files')
@@ -360,17 +388,32 @@ def reveal_any(path):
 
 
 def _reveal_path(rp):
+    if pc.IS_WINDOWS:
+        # None of the XDG machinery below exists here, and os.getuid() in it
+        # raised AttributeError, so 'Show in folder' 500'd on a Windows box.
+        # explorer.exe cannot highlight a folder the way /select highlights a
+        # file, so open the folder that contains it.
+        folder = rp if os.path.isdir(rp) else os.path.dirname(rp)
+        try:
+            subprocess.Popen(['explorer.exe', folder],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             **pc.detached_kwargs())
+            return True, 'explorer'
+        except OSError as exc:
+            return False, f'explorer could not open the folder ({exc})'
     folder = rp if os.path.isdir(rp) else os.path.dirname(rp)
     env = dict(os.environ)
     if not env.get('DISPLAY') and not env.get('WAYLAND_DISPLAY'):
         env.setdefault('DISPLAY', ':0')
-        runtime = f"/run/user/{os.getuid()}"
-        if os.path.isdir(os.path.join(runtime, 'wayland-0')):
-            env['WAYLAND_DISPLAY'] = 'wayland-0'
-            env['XDG_RUNTIME_DIR'] = runtime
+        uid = pc.uid_gid()[0]
+        if uid is not None:
+            runtime = f"/run/user/{uid}"
+            if os.path.isdir(os.path.join(runtime, 'wayland-0')):
+                env['WAYLAND_DISPLAY'] = 'wayland-0'
+                env['XDG_RUNTIME_DIR'] = runtime
     for opener in (['xdg-open', folder], ['dolphin', folder], ['nautilus', folder]):
         try:
-            subprocess.Popen(opener, env=env, start_new_session=True,
+            subprocess.Popen(opener, env=env, **pc.detached_kwargs(),
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return True, opener[0]
         except OSError:
