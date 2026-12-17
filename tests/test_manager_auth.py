@@ -87,3 +87,46 @@ def test_serve_dashboard_requires_password(monkeypatch, tmp_path):
     r = c.post('/api/tailscale/serve', json={'port': appmod._backend_port(),
                                              'enabled': True})
     assert r.status_code == 409
+
+
+def test_remove_resolves_route_by_url(monkeypatch, tmp_path):
+    c = _client(monkeypatch, tmp_path)
+    seen = []
+
+    def fake_run(cmd, timeout=30):
+        seen.append(cmd)
+        return 0, 'ok'
+    monkeypatch.setattr(appmod, '_ts_run', fake_run)
+    monkeypatch.setattr(appmod, '_ts_state', lambda force=False: {'serve': [
+        {'url': 'https://h.ts.net', 'port': '', 'target': 'http://127.0.0.1:9120'},
+        {'url': 'https://h.ts.net:9443', 'port': '9443',
+         'target': 'http://127.0.0.1:3000'},
+    ]})
+    r = c.post('/api/tailscale/serve',
+               json={'url': 'https://h.ts.net', 'enabled': False})
+    assert r.status_code == 200
+    assert seen[-1] == ['serve', '--https=443', 'off']  # bare route = 443 front
+    r = c.post('/api/tailscale/serve',
+               json={'url': 'https://h.ts.net:9443', 'enabled': False})
+    assert r.status_code == 200
+    assert seen[-1] == ['serve', '--https=9443', 'off']
+
+
+def test_dashboard_serve_avoids_taken_bare_route(monkeypatch, tmp_path):
+    pw = 'test-pass-123'
+    c = _client(monkeypatch, tmp_path)
+    assert c.post('/api/auth/set-token', json={'token': pw}).status_code == 200
+    seen = []
+
+    def fake_run(cmd, timeout=30):
+        seen.append(cmd)
+        return 0, 'ok'
+    monkeypatch.setattr(appmod, '_ts_run', fake_run)
+    monkeypatch.setattr(appmod, '_ts_state', lambda force=False: {'serve': [
+        {'url': 'https://h.ts.net', 'port': '', 'target': 'http://127.0.0.1:9120'},
+    ]})
+    r = c.post('/api/tailscale/serve',
+               json={'port': appmod.DASHBOARD_PORT, 'enabled': True})
+    assert r.status_code == 200
+    assert '--https=9443' in seen[-1]
+    assert str(appmod.DASHBOARD_PORT) in seen[-1]

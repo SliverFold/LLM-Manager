@@ -100,12 +100,14 @@ export function TailscalePanel() {
     setPw1(btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''));
     setPw2(''); setPwErr('');
   };
-  const serve = async (p: number, enabled: boolean) => {
+  const serve = async (p: number | null, enabled: boolean, url?: string) => {
     setBusy(true);
     try {
       const res = await fetch(getApiUrl('/api/tailscale/serve'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ port: p, enabled }),
+        // removal addresses a route by its exact URL (bare 443 routes carry
+        // no port string); additions address it by backend port
+        body: JSON.stringify(url ? { url, enabled } : { port: p, enabled }),
       });
       const d = await readJson<{ success: boolean; message?: string; approval_url?: string; code?: string }>(res);
       if (d.code === 'password_required') {
@@ -240,9 +242,9 @@ export function TailscalePanel() {
                           onClick={() => copy(r.url, r.url)}>
                     {copied === r.url ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                   </button>
-                  <button type="button" title={t('page.setNetTsRemove')} disabled={busy || !r.port}
+                  <button type="button" title={t('page.setNetTsRemove')} disabled={busy}
                           className="shrink-0 rounded p-1 text-muted-foreground hover:text-rose-500 disabled:opacity-40"
-                          onClick={() => serve(parseInt(r.port || '0', 10), false)}>
+                          onClick={() => serve(null, false, r.url)}>
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>

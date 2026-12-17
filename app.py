@@ -6036,15 +6036,18 @@ def tailscale_serve_post():
     yet enabled on the tailnet the CLI prints a one-click approval link — we
     surface it instead of swallowing it."""
     body = request.get_json(silent=True) or {}
+    route_url = str(body.get('url') or '')  # remove: exact route URL from the panel
     raw_port = body.get('port')
-    if raw_port is None:
+    if raw_port is None and not route_url:
         return jsonify({'success': False, 'message': 'port must be an integer'}), 400
-    try:
-        port = int(raw_port)
-    except (TypeError, ValueError):
-        return jsonify({'success': False, 'message': 'port must be an integer'}), 400
-    if not (1 <= port <= 65535):
-        return jsonify({'success': False, 'message': 'port out of range'}), 400
+    port = 0
+    if raw_port is not None:
+        try:
+            port = int(raw_port)
+        except (TypeError, ValueError):
+            return jsonify({'success': False, 'message': 'port must be an integer'}), 400
+        if not (1 <= port <= 65535):
+            return jsonify({'success': False, 'message': 'port out of range'}), 400
     enabled = bool(body.get('enabled'))
     if not shutil.which('tailscale'):
         return jsonify({'success': False, 'message': 'tailscale is not installed on this machine'}), 409
@@ -6055,23 +6058,39 @@ def tailscale_serve_post():
         return jsonify({'success': False, 'code': 'password_required',
                         'message': 'set a Manager network password before '
                                    'sharing the dashboard over the tailnet'}), 409
-    # Custom HTTPS front port (443 is the default; the webui often owns it —
-    # the dashboard route then lands on 9443 automatically).
-    https_port = None
-    raw_hp = body.get('https_port')
-    if raw_hp:
-        try:
-            https_port = int(raw_hp)
-            assert 1 <= https_port <= 65535
-        except (TypeError, ValueError, AssertionError):
-            return jsonify({'success': False, 'message': 'https_port must be an integer'}), 400
-    elif enabled and port == DASHBOARD_PORT:
-        if any(r.get('port') == '443' for r in _ts_state().get('serve', [])):
-            https_port = 9443
-    if enabled:
-        cmd = ['serve'] + ([f'--https={https_port}'] if https_port else []) + ['--bg', str(port)]
+    if not enabled:
+        # Current tailscale CLIs remove a route by its HTTPS front, silently:
+        # `serve --https=<front> off` (443 covers the bare https://host route).
+        # `serve remove <port>` dies with 'invalid argument format'. Resolve
+        # the panel's {url} (or port) against the live route table so bare
+        # routes — whose parsed front port is empty — remove cleanly too.
+        front = None
+        for r in _ts_state().get('serve', []):
+            rp = r.get('port') or '443'
+            if (route_url and r.get('url') == route_url) or \
+                    (not route_url and (rp == str(port)
+                                        or str(r.get('target') or '').endswith(f':{port}'))):
+                front = rp
+                break
+        if front is None:
+            front = str(port or 443)  # route table was blank; best-effort direct
+        cmd = ['serve', f'--https={front}', 'off']
     else:
-        cmd = ['serve', 'remove', str(https_port or port)]
+        # Custom HTTPS front port (443 is the default; the webui chat usually
+        # owns the bare route — the dashboard route then lands on 9443).
+        https_port = None
+        raw_hp = body.get('https_port')
+        if raw_hp:
+            try:
+                https_port = int(raw_hp)
+                assert 1 <= https_port <= 65535
+            except (TypeError, ValueError, AssertionError):
+                return jsonify({'success': False, 'message': 'https_port must be an integer'}), 400
+        elif port == DASHBOARD_PORT:
+            if any((r.get('port') or '443') == '443'
+                   for r in _ts_state().get('serve', [])):
+                https_port = 9443
+        cmd = ['serve'] + ([f'--https={https_port}'] if https_port else []) + ['--bg', str(port)]
     rc, out = _ts_run(cmd, timeout=30)
     with _TS_LOCK:
         _ts_cache['t'] = 0.0  # invalidate so the next GET re-probes
