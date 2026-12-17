@@ -73,6 +73,55 @@ def test_cross_site_browser_origin_refused(tok):
     assert r.status_code == 403
 
 
+def test_firewall_commands_open_mdns_for_peer_discovery(monkeypatch):
+    """The 'other Managers on the LAN' list is mDNS: inbound UDP 5353, scoped to
+    the link. A TCP-only command list left the ports working and the peer list
+    empty, which reads as a broken feature rather than a firewall policy - and on
+    Windows it is the one thing turning Network Discovery off takes away. Each
+    backend gets its own dialect."""
+    class _NoFile:
+        def __init__(self, *a): pass
+        def read_text(self, *a, **k): raise OSError('probed away for the test')
+
+    class _R:
+        def __init__(self, out): self.stdout, self.stderr, self.returncode = out, '', 0
+
+    def _fw(monkeypatch, *, windows, which_map, run_out):
+        monkeypatch.setattr(appmod.pc, 'IS_WINDOWS', windows)
+        monkeypatch.setattr(appmod, 'Path', _NoFile)
+        monkeypatch.setattr(appmod.shutil, 'which', lambda n: which_map.get(n))
+        monkeypatch.setattr(appmod.subprocess, 'run',
+                            lambda cmd, **kw: _R(run_out.get(cmd[0], '')))
+        monkeypatch.setattr(appmod, '_lan_subnet', lambda: '192.168.1.0/24')
+        monkeypatch.setattr(appmod, '_FW_DATA', None)
+        monkeypatch.setattr(appmod, '_FW_TS', 0)
+        return appmod._firewall_info(9000)
+
+    d = _fw(monkeypatch, windows=True, which_map={}, run_out={})
+    assert d['kind'] == 'windows'
+    mdns = [c for c in d['commands'] if '5353' in c]
+    assert len(mdns) == 1, d['commands']
+    assert 'protocol=UDP localport=5353' in mdns[0] and 'remoteip=LocalSubnet' in mdns[0]
+    assert [p for p in (3000, 9000, 9120) if f'localport={p}' in ' '.join(d['commands'])] == [3000, 9000, 9120]
+
+    d = _fw(monkeypatch, windows=False,
+            which_map={'ufw': '/usr/sbin/ufw'}, run_out={'ufw': 'Status: active\n'})
+    assert d['kind'] == 'ufw' and d['status'] == 'on'
+    assert d['commands'][-1] == ('sudo ufw allow proto udp from 192.168.1.0/24 to any '
+                                 'port 5353 comment "LLM-Manager peers"')
+    assert all('192.168.1.0/24' in c for c in d['commands'])
+
+    d = _fw(monkeypatch, windows=False,
+            which_map={'firewall-cmd': '/usr/bin/firewall-cmd'}, run_out={'firewall-cmd': 'running\n'})
+    assert d['kind'] == 'firewalld'
+    udp = [c for c in d['commands'] if '5353' in c]
+    assert len(udp) == 1 and "protocol=udp" in udp[0] and '192.168.1.0/24' in udp[0]
+    assert d['commands'][-1] == 'sudo firewall-cmd --reload'  # the rule lands before the reload
+
+    d = _fw(monkeypatch, windows=False, which_map={}, run_out={})
+    assert d['kind'] == 'none' and d['commands'] == []   # nothing to advise, nothing invented
+
+
 def test_network_info_shape(tok, monkeypatch):
     # The access-info bundle: live key, pairing URL, ports, firewall block.
     monkeypatch.setattr(appmod, '_phone_state', lambda: ({}, [], TOK, True))

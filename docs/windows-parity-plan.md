@@ -123,15 +123,32 @@ Still open inside this section:
 - Inbound mDNS (UDP 5353) for peer discovery is a different question and lives
   with Section 3.
 
-## Section 3 — Manager-to-Manager peers + LAN access — NOT STARTED
+## Section 3 — Manager-to-Manager peers + LAN access — DONE except the hardware check
 
-`peers.py` has no platform branch (zeroconf is pure Python), so announce/browse
-probably work; nothing proves it. Needs: a Windows test that announces and
-discovers, and the Windows firewall rules for 3000/9000 in the LAN-access
-section (today the copy-paste commands are ufw-only). The network password gate
-already restarts the Manager through `pc.restart_manager_windows`.
+Audited rather than assumed:
+- `peers.py` is platform-neutral — zeroconf (`ServiceBrowser`/`ServiceInfo`) plus
+  `socket.gethostname()`; no `/proc`, no `os.getuid()`, no raw socket options.
+  Nothing to port. What is missing is proof a Windows box announces **and** is
+  discovered, which needs the box.
+- **Fixed (helps Linux too):** `_firewall_info()` listed TCP 3000/9000/9120 only.
+  The "other Managers on the LAN" list is mDNS, so on any host with default-deny
+  inbound the ports worked while the peer list stayed empty — indistinguishable
+  from a broken feature. All three dialects now carry the link-local UDP rule:
+  `netsh advfirewall … protocol=UDP localport=5353 remoteip=LocalSubnet`,
+  `sudo ufw allow proto udp from <subnet> to any port 5353`, and the firewalld
+  rich rule inserted before `--reload`. Pinned in
+  `tests/test_gate.py::test_firewall_commands_open_mdns_for_peer_discovery`
+  across windows / ufw / firewalld / none.
+- **Friend access is blocked upstream on Windows, not here:** `FRIEND_SCRIPT` is
+  bash and its step 2 is "install the Hermes desktop AppImage", which does not
+  exist for Windows — a `.ps1` sibling today would just move the failure from
+  line 1 to line 20. Shipped instead: the script dialog says their machine needs
+  Linux or macOS until Hermes has a Windows build. Revisit then; the only real
+  porting work is the `config.yaml` model/Viking edit half.
+- The network password gate already restarts the Manager through
+  `pc.restart_manager_windows`.
 
-## Section 4 — Honest cards on Windows — PARTLY ALREADY DONE (claim corrected)
+## Section 4 — Honest cards on Windows — AUDITED, already honest (two of my own claims corrected)
 
 Correction to the first draft of this plan: it claimed `windows_kinds` was sent
 but unused. It is used. `app.py` adds `windows_kinds` (=`WIN_INSTALLER_KINDS`) to
@@ -141,22 +158,22 @@ it: `allowedKey()` hides the Linux-only installer cards, the list is cached in
 the llama.cpp card swaps to `inst.llamacppDescWin`, and the `frontend` build card
 is dropped from the card order. That part is fine.
 
-The real remaining gap is the **media backends**: `media_backends_status()` has
-no platform flag, so on Windows the Media Generation picker lists every slug
-(invokeai, koboldcpp, llamafile, localai, sglang, tensorrt, musicgpt, acestep,
-wangp, diffrhythm, fugue) and picking one opens a card whose Install job answers
-`_windows_unsupported()` with a 400. Fix in one place — put an `installable`
-boolean on each media row server-side (derived from `_windows_job_cmd`/
-`WIN_INSTALLER_KINDS`, not a second hand-maintained list) and let the picker
-filter or badge it; the card should stay visible when the backend IS installed
-(update/uninstall still make sense).
+The media backends were the second candidate gap and they are **not** one. Every
+consumer of `media_backends_status()` gates on reality: the installer picker
+entries run through `allowedKey()`, the Media card's engine dropdown is
+`filter((b) => b.installed && …)`, and the system sidebar does
+`if (!b.installed || !b.ui) continue`. So on Windows those eleven POSIX-only
+slugs are unreachable rather than offering an Install button that 400s. (An
+`installable` flag on each row was tried and reverted — with no consumer it is
+dead weight; if a future surface lists backends regardless of platform, derive it
+from `_build_install_cmd(slug, {}) is not None`, never a hand-maintained list.)
 
-While doing that, audit the detection tells: `installer.detect_media_backend`'s
-tell dict is POSIX-layout (`.venv/bin/<cli>`, `d/local-ai`). Only litellm
-(`litellm_binary`) and basalt (`basalt.exe`) branch today, which is correct *as
-long as* no other media backend is installable on Windows — Section 5 changes
-that per backend, and each one needs its tell branched in the same breath as its
-`.ps1`.
+Detection tells to keep honest when Section 5 adds Windows installers:
+`installer.detect_media_backend`'s tell dict is POSIX-layout (`.venv/bin/<cli>`,
+`d/local-ai`). Only litellm (`litellm_binary`) and basalt (`basalt.exe`) branch
+today, which is correct *as long as* no other media backend is installable on
+Windows — Section 5 changes that per backend, and each one needs its tell
+branched in the same breath as its `.ps1`.
 
 ## Section 5 — Hermes / OpenViking / Training Center — DECISION PENDING
 

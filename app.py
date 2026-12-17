@@ -5876,11 +5876,19 @@ def _firewall_info(api_port):
     subnet = _lan_subnet()
     src = f' from {subnet}' if subnet else ''
     kind, status, commands = 'none', 'off', []
+    # Peer discovery — the "other Managers on the LAN" list — is mDNS: inbound
+    # UDP 5353, link-local only. The TCP list above is what makes a LAN device
+    # *reachable*; without 5353 the ports work and the peer list stays empty,
+    # which reads as a bug rather than a firewall policy. Kept scoped to the
+    # local subnet because that is all mDNS ever crosses.
     if pc.IS_WINDOWS:
         kind, status = 'windows', 'unknown'
         commands = [
             f'netsh advfirewall firewall add rule name="LLM-Manager {p}" '
             f'dir=in action=allow protocol=TCP localport={p}' for p in ports]
+        commands.append(
+            'netsh advfirewall firewall add rule name="LLM-Manager mDNS" '
+            'dir=in action=allow protocol=UDP localport=5353 remoteip=LocalSubnet')
     elif shutil.which('ufw'):
         enabled = None
         try:
@@ -5898,6 +5906,8 @@ def _firewall_info(api_port):
         if enabled is not False:
             commands = [f'sudo ufw allow proto tcp{src} to any port {p} '
                         f'comment "LLM-Manager"' for p in ports]
+            commands.append(f'sudo ufw allow proto udp{src} to any port 5353 '
+                            f'comment "LLM-Manager peers"')
     elif shutil.which('firewall-cmd'):
         running = None
         try:
@@ -5914,6 +5924,9 @@ def _firewall_info(api_port):
                 "sudo firewall-cmd --permanent --add-rich-rule='rule "
                 f"family=ipv4{src_opt} port port={p} protocol=tcp'"
                 for p in ports]
+            commands.append(
+                "sudo firewall-cmd --permanent --add-rich-rule='rule "
+                f"family=ipv4{src_opt} port port=5353 protocol=udp'")
             commands.append('sudo firewall-cmd --reload')
     _FW_TS = now
     _FW_DATA = {'kind': kind, 'status': status, 'subnet': subnet,
