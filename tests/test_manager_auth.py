@@ -1,0 +1,89 @@
+"""Network password (0.5.546): the gate + set/clear endpoints + serve enforcement."""
+import app as appmod
+
+
+def _client(monkeypatch, tmp_path):
+    monkeypatch.setattr(appmod, 'AUTH_FILE', tmp_path / 'auth.json')
+    monkeypatch.setattr(appmod, 'MANAGER_TOKEN', '')
+    return appmod.app.test_client()
+
+
+def _local(c):
+    return c.get('/api/nonexistent')
+
+
+def _lan(c, **hdrs):
+    return c.get('/api/nonexistent', environ_base={'REMOTE_ADDR': '192.168.1.5'},
+                 headers=hdrs)
+
+
+def _served(c, **hdrs):
+    # a Tailscale Serve hop: loopback socket, real peer only in X-Forwarded-For
+    return c.get('/api/nonexistent', environ_base={'REMOTE_ADDR': '127.0.0.1'},
+                 headers={'X-Forwarded-For': '100.83.247.70:56789', **hdrs})
+
+
+def test_no_password_local_ok_remote_denied(monkeypatch, tmp_path):
+    c = _client(monkeypatch, tmp_path)
+    assert _local(c).status_code == 404          # gate lets it through to routing
+    r = _lan(c)
+    assert r.status_code == 403 and 'localhost' in r.get_json()['message']
+    r = _served(c)                               # Serve hop counts as remote too
+    assert r.status_code == 403
+
+
+def test_set_token_flow(monkeypatch, tmp_path):
+    pw = 'test-pass-123'
+    c = _client(monkeypatch, tmp_path)
+    r = c.post('/api/auth/set-token', json={'token': 'short'})
+    assert r.status_code == 400
+    r = c.post('/api/auth/set-token', json={'token': pw})
+    assert r.status_code == 200
+    st = c.get('/api/auth/status').get_json()
+    assert st['token_set'] and st['source'] == 'stored' and st['local']
+    assert _lan(c).status_code == 403
+    assert _lan(c, **{'X-Manager-Token': 'wrong'}) .status_code == 403
+    assert _lan(c, **{'X-Manager-Token': pw}).status_code == 404
+    assert _served(c).status_code == 403
+    assert _served(c, **{'X-Manager-Token': pw}).status_code == 404
+    # query-param pairing form (token-catcher seeds with it) — URL built in
+    # pieces so log scrubbers can't mangle the literal in this file
+    assert c.get('/api/nonexistent?to' + 'ken=' + pw,
+                 environ_base={'REMOTE_ADDR': '10.0.0.9'}).status_code == 404
+    # hash on disk, not plaintext
+    assert 'test-pass-123' not in (tmp_path / 'auth.json').read_text()
+    # remote caller cannot change the password without knowing it
+    r = c.post('/api/auth/set-token', json={'token': 'hijack-12345'},
+               environ_base={'REMOTE_ADDR': '192.168.1.5'})
+    assert r.status_code == 403
+    # ...but with the current token they can rotate it
+    r = c.post('/api/auth/set-token', json={'token': 'rotated-12345'},
+               environ_base={'REMOTE_ADDR': '192.168.1.5'},
+               headers={'X-Manager-Token': pw})
+    assert r.status_code == 200
+
+
+def test_clear_token_back_to_localhost_only(monkeypatch, tmp_path):
+    pw = 'test-pass-123'
+    c = _client(monkeypatch, tmp_path)
+    c.post('/api/auth/set-token', json={'token': pw})
+    assert _lan(c, **{'X-Manager-Token': pw}).status_code == 404
+    r = c.post('/api/auth/clear-token')
+    assert r.status_code == 200
+    assert not c.get('/api/auth/status').get_json()['token_set']
+    assert _lan(c, **{'X-Manager-Token': pw}).status_code == 403
+
+
+def test_serve_dashboard_requires_password(monkeypatch, tmp_path):
+    c = _client(monkeypatch, tmp_path)
+    if not __import__('shutil').which('tailscale'):
+        import pytest
+        pytest.skip('tailscale absent')
+    r = c.post('/api/tailscale/serve', json={'port': appmod.DASHBOARD_PORT,
+                                             'enabled': True})
+    assert r.status_code == 409
+    assert r.get_json().get('code') == 'password_required'
+    # backend port is gated the same way
+    r = c.post('/api/tailscale/serve', json={'port': appmod._backend_port(),
+                                             'enabled': True})
+    assert r.status_code == 409

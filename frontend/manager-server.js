@@ -17,8 +17,15 @@ http.createServer = function (...args) {
   if (i >= 0) {
     const handler = args[i];
     args[i] = (req, res) => {
+      // Tailscale Serve connects on a loopback socket but stamps the real
+      // tailnet peer in X-Forwarded-For (the daemon overwrites any
+      // client-supplied XFF, so the first entry is trustworthy). Prefer it;
+      // otherwise use the socket peer. Either way the client cannot forge
+      // its own locality.
+      const xff = String(req.headers['x-forwarded-for'] || '')
+        .split(',')[0].trim();
       req.headers['x-manager-remote'] =
-        req.socket.remoteAddress || 'unknown';
+        xff || req.socket.remoteAddress || 'unknown';
       handler(req, res);
     };
   }

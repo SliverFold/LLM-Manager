@@ -508,7 +508,9 @@ To reach it from other machines on your network:
 1. `cp config/security.env.example config/security.env`
 2. Set `MANAGER_TOKEN=<long random string>` (`openssl rand -hex 24`) and
    `HOSTNAME=0.0.0.0` — then `systemctl --user daemon-reload` and restart
-   both Manager services.
+   both Manager services. (Or set a **network password** from the Network
+   card → Tailscale section; it is stored hashed and behaves identically.
+   Serving the dashboard to a tailnet requires one either way.)
 3. On the other machine open `http://<this-machine>:3000/?token=<token>`
    **once** — the browser remembers the token and sends it on every request
    afterwards.

@@ -56,6 +56,59 @@ MANAGER_TOKEN = os.environ.get('MANAGER_TOKEN', '').strip()
 # pair on 3100/9100. The origin/host walls below must accept whichever one
 # this instance actually serves, or the AppImage GUI locks itself out.
 DASHBOARD_PORT = int(os.environ.get('LLM_MANAGER_DASHBOARD_PORT') or 3000)
+
+def _backend_port() -> int:
+    try:
+        return int(os.environ.get('PORT') or 9000)
+    except (TypeError, ValueError):
+        return 9000
+
+# UI-managed network password (0.5.546): a token stored hashed next to the
+# other Manager state, set from the Networking card. It behaves exactly like
+# the MANAGER_TOKEN env var (pair a remote dashboard once with ?token=<pw>);
+# the env var still wins if both exist. Enforced by the gate below AND when a
+# serve route for the dashboard/backend port is requested.
+AUTH_FILE = Path(os.path.expanduser('~/.local/share/llm-manager/auth.json'))
+
+def _auth_hash() -> str:
+    try:
+        return str(json.loads(AUTH_FILE.read_text()).get('token_hash') or '')
+    except Exception:  # noqa: BLE001 - no store means no password yet
+        return ''
+
+def _auth_set(token: str) -> None:
+    AUTH_FILE.parent.mkdir(parents=True, exist_ok=True)
+    AUTH_FILE.write_text(json.dumps(
+        {'token_hash': hashlib.sha256(token.encode()).hexdigest(),
+         'updated': datetime.now(timezone.utc).isoformat(timespec='seconds')}))
+    os.chmod(AUTH_FILE, 0o600)
+
+def _auth_clear() -> None:
+    try:
+        AUTH_FILE.write_text(json.dumps({'token_hash': ''}))
+        os.chmod(AUTH_FILE, 0o600)
+    except OSError:
+        pass
+
+def _net_key_active() -> bool:
+    return bool(MANAGER_TOKEN or _auth_hash())
+
+def _net_token_ok(supplied: str) -> bool:
+    import hmac
+    if not supplied:
+        return False
+    if MANAGER_TOKEN and hmac.compare_digest(supplied, MANAGER_TOKEN):
+        return True
+    want = _auth_hash()
+    return bool(want) and hmac.compare_digest(
+        hashlib.sha256(supplied.encode()).hexdigest(), want)
+
+def _ts_host() -> str:
+    try:
+        return str(_ts_state().get('tailnet_host') or '')
+    except Exception:  # noqa: BLE001 - tailscale absent -> no ts host
+        return ''
+
 app.config['MAX_CONTENT_LENGTH'] = 32 * 1024 * 1024  # no giant-upload DoS
 
 def _origin_ok(origin):
@@ -75,6 +128,8 @@ def _origin_ok(origin):
         return False
     if o.hostname in ('localhost', '127.0.0.1', '::1'):
         return True
+    if _ts_host() and o.hostname == _ts_host():
+        return True  # tailnet-served dashboard (Tailscale Serve https route)
     return o.hostname in _local_addrs() and o.port == DASHBOARD_PORT
 
 CORS(app, origins=[re.compile(r'^http://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$')])
@@ -109,6 +164,8 @@ def _token_throttled(remote):
 def _security_gate():
     if not request.path.startswith('/api/'):
         return None
+    if request.path == '/api/auth/status' and request.method == 'GET':
+        return None  # reports only booleans; lets unpaired UIs find the wall
     # Browser-only headers: curl/urllib never send Origin or Sec-Fetch-*,
     # so these walls reject drive-by abuse without touching CLI/scripts.
     if request.headers.get('Sec-Fetch-Site', '') == 'cross-site':
@@ -122,15 +179,22 @@ def _security_gate():
             'blocked: browser Origin is not the Manager dashboard'}), 403
     proxied = request.headers.get('X-Manager-Proxy') == '1'
     remote = (request.remote_addr or '').removeprefix('::ffff:')
-    local = remote in ('127.0.0.1', '::1')
+    # Tailscale Serve hops in on a LOOPBACK socket but stamp the real tailnet
+    # peer in X-Forwarded-For (the daemon overwrites any client-supplied XFF,
+    # and manager-server.js prefers XFF for its X-Manager-Remote stamp too).
+    # Such a hop is remote, not local — otherwise Serve would smuggle tailnet
+    # traffic through the own-browser exemption.
+    xff = ((request.headers.get('X-Forwarded-For') or '').split(',')[0]
+           .strip().removeprefix('::ffff:'))
+    local = (remote in ('127.0.0.1', '::1')
+             and not (xff and xff not in ('127.0.0.1', '::1')))
     if local and not _host_ok_local():
         return jsonify({'success': False, 'message':
             'blocked: request Host is not a local address '
             '(DNS-rebinding protection)'}), 403
-    if MANAGER_TOKEN:
-        import hmac
+    if _net_key_active():
         supplied = request.headers.get('X-Manager-Token') or request.args.get('token') or ''
-        if hmac.compare_digest(supplied, MANAGER_TOKEN):
+        if _net_token_ok(supplied):
             _token_fails.pop(remote, None)
             return None
         # Own-browser exemption: the user's dashboard on the Manager
@@ -151,20 +215,64 @@ def _security_gate():
             return jsonify({'success': False,
                             'message': 'too many bad tokens — wait a minute'}), 429
         return jsonify({'success': False, 'message':
-            'Manager token required — open the dashboard once as '
-            'http://<host>:3000/?token=<MANAGER_TOKEN>'}), 403
-    # No token configured: serve localhost (proxy or direct). A non-local
-    # caller can only reach us if HOST was opened — refuse it explicitly.
+            'Manager password required — open the dashboard once as '
+            'http://<host>:<dashboard-port>/?token=<password> (set one under '
+            'Networking → Tailscale)'}), 403
+    # No password configured: serve localhost (proxy or direct). A non-local
+    # caller can only reach us if HOST was opened or Tailscale Serve points
+    # at us — refuse it explicitly.
     if local:
         return None
     return jsonify({'success': False, 'message':
-        'This Manager has no MANAGER_TOKEN set, so it only serves localhost. '
-        'Set MANAGER_TOKEN (see README) to allow LAN access.'}), 403
+        'This Manager has no network password set, so it only serves '
+        'localhost. Set one (Networking card) to allow LAN/tailnet access.'}), 403
 
 @app.errorhandler(413)
 def _upload_too_large(e):
     return jsonify({'success': False,
                     'message': 'upload too large (32 MB limit)'}), 413
+
+# --- Network password endpoints (0.5.546) ----------------------------------
+# set/clear are NOT gate-exempt: they pass the gate like everything else, so
+# they are reachable from loopback always, and from LAN/tailnet only when the
+# current password is already presented (or no password exists yet — before
+# that, non-local callers are refused by the gate anyway).
+
+@app.route('/api/auth/status', methods=['GET'])
+def auth_status_get():
+    remote = (request.remote_addr or '').removeprefix('::ffff:')
+    xff = ((request.headers.get('X-Forwarded-For') or '').split(',')[0]
+           .strip().removeprefix('::ffff:'))
+    local = (remote in ('127.0.0.1', '::1')
+             and not (xff and xff not in ('127.0.0.1', '::1')))
+    src = 'env' if MANAGER_TOKEN else ('stored' if _auth_hash() else 'none')
+    return jsonify({'success': True, 'token_set': src != 'none', 'source': src,
+                    'local': local, 'dashboard_port': DASHBOARD_PORT})
+
+
+@app.route('/api/auth/set-token', methods=['POST'])
+def auth_set_token_post():
+    if MANAGER_TOKEN:
+        return jsonify({'success': False, 'message':
+            'a MANAGER_TOKEN environment variable is set — manage the '
+            'password there instead'}), 409
+    body = request.get_json(silent=True) or {}
+    tok = str(body.get('token') or '').strip()
+    if len(tok) < 8 or len(tok) > 128 or any(ord(c) < 32 for c in tok):
+        return jsonify({'success': False, 'message':
+            'password must be 8–128 printable characters'}), 400
+    _auth_set(tok)
+    return jsonify({'success': True})
+
+
+@app.route('/api/auth/clear-token', methods=['POST'])
+def auth_clear_token_post():
+    if MANAGER_TOKEN:
+        return jsonify({'success': False, 'message':
+            'a MANAGER_TOKEN environment variable is set — manage the '
+            'password there instead'}), 409
+    _auth_clear()
+    return jsonify({'success': True})
 
 # Process start stamp — served on /api/system so the UI can tell when the
 # backend has ACTUALLY come back after a self-restart (restore/rollback),
@@ -5940,10 +6048,31 @@ def tailscale_serve_post():
     enabled = bool(body.get('enabled'))
     if not shutil.which('tailscale'):
         return jsonify({'success': False, 'message': 'tailscale is not installed on this machine'}), 409
+    if enabled and port in (DASHBOARD_PORT, _backend_port()) and not _net_key_active():
+        # Publishing the dashboard/API to the tailnet without a network
+        # password would expose an unauthenticated admin surface: refuse and
+        # let the UI collect a password first.
+        return jsonify({'success': False, 'code': 'password_required',
+                        'message': 'set a Manager network password before '
+                                   'sharing the dashboard over the tailnet'}), 409
+    # Custom HTTPS front port (443 is the default; the webui often owns it —
+    # the dashboard route then lands on 9443 automatically).
+    https_port = None
+    raw_hp = body.get('https_port')
+    if raw_hp:
+        try:
+            https_port = int(raw_hp)
+            assert 1 <= https_port <= 65535
+        except (TypeError, ValueError, AssertionError):
+            return jsonify({'success': False, 'message': 'https_port must be an integer'}), 400
+    elif enabled and port == DASHBOARD_PORT:
+        if any(r.get('port') == '443' for r in _ts_state().get('serve', [])):
+            https_port = 9443
     if enabled:
-        rc, out = _ts_run(['serve', '--bg', str(port)], timeout=30)
+        cmd = ['serve'] + ([f'--https={https_port}'] if https_port else []) + ['--bg', str(port)]
     else:
-        rc, out = _ts_run(['serve', 'remove', str(port)], timeout=30)
+        cmd = ['serve', 'remove', str(https_port or port)]
+    rc, out = _ts_run(cmd, timeout=30)
     with _TS_LOCK:
         _ts_cache['t'] = 0.0  # invalidate so the next GET re-probes
     ok = rc == 0

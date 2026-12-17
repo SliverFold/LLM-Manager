@@ -2,6 +2,20 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+## 0.5.546
+- Network password on the Network card (Tailscale section): set/change/remove
+  a Manager password from the UI (stored SHA-256-hashed in the state dir;
+  `MANAGER_TOKEN` env still wins). The gate now treats Tailscale Serve hops
+  as remote — a loopback socket with a foreign `X-Forwarded-For` no longer
+  counts as local — and requires the password from every LAN/tailnet caller;
+  the own-dashboard exemption stays loopback-only.
+- Serving the dashboard or backend port via Tailscale is refused (409
+  `password_required`) until a password exists; the UI collects one and
+  retries automatically. Dashboard routes auto-switch to `--https=9443` when
+  443 is taken, and the origin wall accepts the tailnet FQDN.
+- New `Serve dashboard` button (port pre-filled from the running instance);
+  pairing hint (URL + token) shown once after save. Tests: tests/test_manager_auth.py.
+
 # [0.5.545] - 2026-12-16
 
 - **Friend accounts (Model access panel).** One click mints a friend a complete account for running Hermes on THEIR machine: a scoped LiteLLM key (model picker + RPM cap), a long-term-memory account on a friends-only OpenViking instance reached through a new authenticated proxy (it pins the memory namespace per friend; the personal Viking server and its root key are structurally unreachable from there), and a one-shot setup script they run on their box (Tailscale + provider + memory config baked in). Revoke kills key + memory access together. Ships with `scripts/viking_proxy.py`, `openviking-friends.service` + `viking-proxy.service` units, and Tailscale Serve route :19443.

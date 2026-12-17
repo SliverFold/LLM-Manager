@@ -8,7 +8,7 @@
 // the daemon needs root, so that part stays copy-paste commands.
 
 import { useCallback, useEffect, useState } from 'react';
-import { Check, Copy, Globe, RefreshCw, Trash2 } from 'lucide-react';
+import { Check, Copy, Globe, Lock, RefreshCw, Trash2, X } from 'lucide-react';
 import { useLang } from '@/lib/i18n';
 import { getApiUrl, readJson } from '@/lib/api-config';
 import { copyText } from '@/lib/clipboard';
@@ -32,6 +32,13 @@ export function TailscalePanel() {
   const [busy, setBusy] = useState(false);
   const [approval, setApproval] = useState('');
   const [copied, setCopied] = useState('');
+  const [auth, setAuth] = useState<{ token_set: boolean; source: string; dashboard_port: number } | null>(null);
+  const [pwOpen, setPwOpen] = useState(false);
+  const [pw1, setPw1] = useState('');
+  const [pw2, setPw2] = useState('');
+  const [pwErr, setPwErr] = useState('');
+  const [pwPair, setPwPair] = useState('');
+  const [pwPending, setPwPending] = useState<number | null>(null);
   const labelCls = 'text-[11px] font-medium';
   const hintCls = 'text-[11px] text-muted-foreground';
   const copy = async (id: string, text: string) => {
@@ -45,8 +52,54 @@ export function TailscalePanel() {
       .then(r => readJson<TsStatus>(r))
       .then(d => { if (d.success) setTs(d); })
       .catch(() => { /* tailscale absent anyway; panel renders the not-installed path */ });
+    fetch(getApiUrl('/api/auth/status'))
+      .then(r => readJson<{ success: boolean; token_set: boolean; source: string; dashboard_port: number }>(r))
+      .then(d => { if (d.success) setAuth({ token_set: d.token_set, source: d.source, dashboard_port: d.dashboard_port }); })
+      .catch(() => { /* password row just stays blank */ });
   }, []);
   useEffect(() => { reload(); }, [reload]);
+  const savePw = async () => {
+    if (pw1.length < 8) { setPwErr(t('page.setNetPwShort')); return; }
+    if (pw1 !== pw2) { setPwErr(t('page.setNetPwMismatch')); return; }
+    setPwErr(''); setBusy(true);
+    try {
+      const res = await fetch(getApiUrl('/api/auth/set-token'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: pw1 }),
+      });
+      const d = await readJson<{ success: boolean; message?: string }>(res);
+      if (d.success) {
+        toast.success(t('page.setNetPwSaved'));
+        setPwPair(`${window.location.origin}/?token=${pw1}`);
+        reload();
+        if (pwPending != null) {
+          const p = pwPending; setPwPending(null);
+          setTimeout(() => { setBusy(false); serve(p, true); }, 300);
+          return;
+        }
+      } else {
+        setPwErr((d.message || '').slice(0, 160));
+      }
+    } catch (e) {
+      setPwErr((e as Error).message);
+    }
+    setBusy(false);
+  };
+  const clearPw = async () => {
+    setBusy(true);
+    try {
+      const res = await fetch(getApiUrl('/api/auth/clear-token'), { method: 'POST' });
+      const d = await readJson<{ success: boolean }>(res);
+      if (d.success) { toast.success(t('page.setNetPwCleared')); reload(); }
+    } catch { /* toast noise unnecessary */ }
+    setBusy(false);
+  };
+  const genPw = () => {
+    const b = new Uint8Array(15);
+    crypto.getRandomValues(b);
+    setPw1(btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''));
+    setPw2(''); setPwErr('');
+  };
   const serve = async (p: number, enabled: boolean) => {
     setBusy(true);
     try {
@@ -54,8 +107,12 @@ export function TailscalePanel() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ port: p, enabled }),
       });
-      const d = await readJson<{ success: boolean; message?: string; approval_url?: string }>(res);
-      if (!d.success) {
+      const d = await readJson<{ success: boolean; message?: string; approval_url?: string; code?: string }>(res);
+      if (d.code === 'password_required') {
+        // backend refuses to publish the dashboard without a network
+        // password: collect one here, then retry the serve automatically.
+        setPwPending(p); setPwErr(''); setPwPair(''); setPw1(''); setPw2(''); setPwOpen(true);
+      } else if (!d.success) {
         setApproval(d.approval_url || '');
         toast.error(`${t('page.setNetTsServeFail')}: ${(d.message || '').slice(0, 160)}`);
       } else {
@@ -148,6 +205,29 @@ export function TailscalePanel() {
                   ))}
                 </div>
               )}
+              <div className="flex flex-wrap items-center gap-2">
+                <div className={labelCls}>{t('page.setNetPw')}</div>
+                <Badge variant={auth?.token_set ? 'secondary' : 'outline'} className="px-1.5 py-0 text-[10px]">
+                  {auth?.token_set ? t('page.setNetPwOn') : t('page.setNetPwOff')}
+                </Badge>
+                {auth?.source === 'env' ? (
+                  <span className={hintCls}>{t('page.setNetPwEnv')}</span>
+                ) : (
+                  <>
+                    <Button size="sm" variant="ghost" className="h-6 gap-1 px-2 text-[11px] text-muted-foreground"
+                            onClick={() => { setPwErr(''); setPwPair(''); setPw1(''); setPw2(''); setPwPending(null); setPwOpen(true); }}>
+                      <Lock className="h-3 w-3" />
+                      {auth?.token_set ? t('page.setNetPwChange') : t('page.setNetPwSet')}
+                    </Button>
+                    {!!auth?.token_set && (
+                      <Button size="sm" variant="ghost"
+                              className="h-6 px-2 text-[11px] text-muted-foreground hover:text-rose-500"
+                              disabled={busy} onClick={clearPw}>{t('page.setNetPwClear')}</Button>
+                    )}
+                  </>
+                )}
+              </div>
+              {!auth?.token_set && <div className={hintCls}>{t('page.setNetPwHint')}</div>}
               <div className={labelCls}>{t('page.setNetTsRoutes')}</div>
               {ts.serve.length === 0 && <div className={hintCls}>{t('page.setNetTsNoRoutes')}</div>}
               {ts.serve.map(r => (
@@ -178,6 +258,12 @@ export function TailscalePanel() {
                     <RefreshCw className={`h-3 w-3 ${busy ? 'animate-spin' : ''}`} />
                     {t('page.setNetTsServe')}
                   </Button>
+                  {!!auth?.dashboard_port && (
+                    <Button size="sm" variant="outline" className="h-7 px-2 text-[11px]"
+                            disabled={busy} onClick={() => serve(auth.dashboard_port, true)}>
+                      {t('page.setNetPwDash')}
+                    </Button>
+                  )}
                 </div>
               )}
               {!!approval && (
@@ -187,6 +273,56 @@ export function TailscalePanel() {
                 </Button>
               )}
               <div className={hintCls}>{t('page.setNetTsWarn')}</div>
+              {pwOpen && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+                     onClick={() => setPwOpen(false)}>
+                  <div className="w-[440px] max-w-full space-y-2 rounded-lg border border-border bg-card p-3 shadow-xl"
+                       onClick={e => e.stopPropagation()}>
+                    <div className="flex items-center gap-2">
+                      <Lock className="h-4 w-4 shrink-0 text-muted-foreground" />
+                      <span className="min-w-0 flex-1 truncate text-[12px] font-medium">{t('page.setNetPwTitle')}</span>
+                      <button type="button" title={t('ma.pairClose')}
+                              className="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground"
+                              onClick={() => setPwOpen(false)}>
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                    {pwPair ? (
+                      <>
+                        <div className={hintCls}>{t('page.setNetPwPairHint')}</div>
+                        <div className="flex items-start gap-1">
+                          <code className="min-w-0 flex-1 break-all rounded-md bg-muted/30 p-2 font-mono text-[10px] select-all">{pwPair}</code>
+                          <button type="button" title={t('page.setNetCopy')}
+                                  className="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground"
+                                  onClick={() => copy('pair', pwPair)}>
+                            {copied === 'pair' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <input type="password" value={pw1} aria-label={t('page.setNetPwNew')} placeholder={t('page.setNetPwNew')}
+                               onChange={e => { setPw1(e.target.value); setPwErr(''); }}
+                               className="h-7 w-full rounded-md border border-border bg-background px-2 text-[11px]" />
+                        <input type="password" value={pw2} aria-label={t('page.setNetPwConfirm')} placeholder={t('page.setNetPwConfirm')}
+                               onChange={e => { setPw2(e.target.value); setPwErr(''); }}
+                               className="h-7 w-full rounded-md border border-border bg-background px-2 text-[11px]" />
+                        <div className="flex items-center gap-2">
+                          <Button size="sm" variant="outline" className="h-7 px-2 text-[11px]" onClick={genPw}>
+                            {t('page.setNetPwGen')}
+                          </Button>
+                          <Button size="sm" variant="default" className="h-7 px-2 text-[11px]"
+                                  disabled={busy || !pw1} onClick={savePw}>
+                            {t('page.setNetPwSave')}
+                          </Button>
+                        </div>
+                        {!!pwErr && <div className="text-[11px] text-rose-500">{pwErr}</div>}
+                        <div className={hintCls}>{t('page.setNetPwNote')}</div>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
             </>
           )}
         </div>
