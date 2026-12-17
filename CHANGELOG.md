@@ -2,6 +2,11 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.542] - 2026-12-16
+
+- **The QR popup now unpacks the connection.** Below the code: **Base URL**, **API key** and **Model** as separate rows, each with its own copy button — the exact three fields any "custom provider" screen asks for. No more digging values out of one long link.
+- **Model dropdown fixed under the desktop app.** The Model access picker was a native `<select>`, which QtWebEngine renders as a white popup with black controls (illegible). It's now a themed custom listbox, like the other pickers in the app.
+
 # [0.5.541] - 2026-12-16
 
 - **Pairing links now live in the Manager, not the browser.** At mint the Manager writes a private pairing record (name, key, models) into its own data dir — mode `0600`, never auto-deleted, even by a revoke. Each key row in the Network card's Model access section grows a small **QR** button: click it and a popup shows the scannable code, the full `hermes://connect` link and a copy button — the card itself stays compact. Clear browser data, switch machines, restart everything: the links are still there, still copy/paste-ready. (The gateway still only stores hashes; this copy is the Manager's own, and it is what makes the QR re-showable forever. A friend's device still has to be on the tailnet — logged into Tailscale and accepted.)

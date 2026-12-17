@@ -86,6 +86,22 @@ export function ModelAccessPanel() {
       .catch(() => setQr(''));
     return () => { live = false; };
   }, [pairUri]);
+  // The link is a bag of query fields; every client that matters (custom
+  // providers in chat apps, Hermes config) wants them separately: endpoint,
+  // key, model — so the popup unpacks them into individually copyable rows.
+  const pairFields = (() => {
+    if (!pairUri) return null;
+    const p = new URLSearchParams(pairUri.slice(pairUri.indexOf('?') + 1));
+    let model = '';
+    try { model = String(JSON.parse(p.get('json') || '{}').model || ''); } catch { /* any */ }
+    if (!model) {
+      const ms = (st?.keys.find(k => k.token === pairOpen) || {}).models;
+      model = (ms && ms.length && !ms.includes('*'))
+        ? ms.join(', ')
+        : (modelOptions[0]?.id || '');  // unrestricted key: offer a real id to paste
+    }
+    return { url: p.get('url') || '', key: p.get('token') || '', model };
+  })();
   const mint = async () => {
     if (!alias.trim()) return;
     setBusy(true);
@@ -335,14 +351,24 @@ export function ModelAccessPanel() {
               )}
             </div>
             <div className="text-[10px] text-muted-foreground">{t('ma.pairHint')}</div>
-            <div className="flex items-start gap-1">
-              <code className="max-h-20 min-w-0 flex-1 overflow-y-auto break-all font-mono text-[9px] text-muted-foreground select-all">{pairUri}</code>
-              <button type="button" title={t('page.setNetCopy')}
-                      className="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground"
-                      onClick={() => copy('pairmodal', pairUri)}>
-                {copied === 'pairmodal' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-              </button>
-            </div>
+            {pairFields && (
+              <div className="space-y-1">
+                {([[t('ma.fUrl'), pairFields.url, 'pp-url'],
+                   [t('ma.fKey'), pairFields.key, 'pp-key'],
+                   ...(pairFields.model ? [[t('ma.fModel'), pairFields.model, 'pp-model'] as const] : [])] as const
+                ).map(([label, value, id]) => (
+                  <div key={id} className="flex items-center gap-1">
+                    <span className="w-16 shrink-0 text-[10px] text-muted-foreground">{label}</span>
+                    <code className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted-foreground select-all" title={value}>{value}</code>
+                    <button type="button" title={t('page.setNetCopy')}
+                            className="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground"
+                            onClick={() => copy(id, value)}>
+                      {copied === id ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
