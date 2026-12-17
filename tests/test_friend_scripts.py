@@ -233,10 +233,46 @@ def test_windows_rewrite_produces_what_the_bash_scripts_python_produces():
         assert gone not in kept, f'{gone!r} should have been rewritten'
 
 
+def _var(script, name):
+    """A generated value, read back out of the script instead of assumed. On a CI
+    runner there is no Tailscale serve, so the model URL is the CHOOSE-LAN-IP
+    placeholder; an assertion that hard-codes https:// passes at home and fails
+    there, which is how it hid the real bug below."""
+    m = re.search(r"^\$" + name + r"\s*=\s*'(.*)'$", script, re.M)
+    assert m, f'{name} is not a generated single-quoted assignment'
+    return m.group(1)
+
+
+def _bash_expected_cfg(text, model_url, model_key, viking_url):
+    """What the bash script's Python writes: strip both blocks, append the new ones
+    with a LEADING newline, lstrip, one trailing newline."""
+    def strip_block(t, key):
+        out, skip = [], False
+        for ln in t.splitlines():
+            if ln.startswith(key + ':'):
+                skip = True
+                continue
+            if skip and ln and not ln[0].isspace():
+                skip = False
+            if not skip:
+                out.append(ln)
+        return '\n'.join(out)
+    out = strip_block(strip_block(text, 'model'), 'memory')
+    AK = 'api' + '_key'  # split: see the module docstring
+    out += ("\nmodel:\n  default: qwen-max\n  provider: custom\n  base_url: " + model_url
+            + "\n  streaming: true\n  " + AK + ": " + model_key + "\nmemory:\n  provider: openviking\n"
+            + "  openviking:\n    endpoint: " + viking_url + "\n    agent: hermes\n")
+    return out.lstrip('\n') + '\n'
+
+
 @needs_pwsh
-def test_windows_rewrite_lands_on_disk_and_is_safe_to_run_twice(tmp_path):
-    """The whole config step, executed: a Hermes folder that already has settings,
-    the generated code pointed at it with HERMES_HOME, then the files read back."""
+def test_windows_rewrite_lands_on_disk_and_survives_being_run_again(tmp_path):
+    """The whole config step, executed against a Hermes folder that already has
+    settings in it. Byte-exact against what the bash script writes, and identical
+    after repeated runs: the script tells users re-running is safe, and the first
+    version of this script glued 'model:' onto the last surviving line on the
+    second run (`enabled: truemodel:`) and then appended a second block on the
+    third. Substring checks passed all of that; only exact text catches it."""
     _, win = _scripts()
     home = tmp_path / 'hermes'
     home.mkdir()
@@ -247,27 +283,32 @@ def test_windows_rewrite_lands_on_disk_and_is_safe_to_run_twice(tmp_path):
             + _extract_fn(win, 'Remove-TopYamlBlock') + '\n'
             + _extract(win, 'config-step'))
     env = dict(os.environ, HERMES_HOME=str(home), LOCALAPPDATA='')
-    for run_no in (1, 2):
+    seen = []
+    for run_no in (1, 2, 3):
         r = _run(code, env=env)
         assert r.returncode == 0, f'run {run_no}: {r.stdout}{r.stderr}'
+        seen.append((home / 'config.yaml').read_bytes())
+    assert seen[0] == seen[1] == seen[2], 'running it again changed config.yaml'
 
-    cfg = (home / 'config.yaml').read_bytes()
-    assert not cfg.startswith(b'\xef\xbb\xbf'), 'BOM: Windows PowerShell would have written one'
-    cfg = cfg.decode('utf-8')
-    for want in ('provider: custom', 'api_key: sk-litellm-secret', 'provider: openviking',
-                 'agent: hermes', 'theme: dark', 'enabled: true', 'base_url: https://',
-                 'default: qwen-max'):
-        assert want in cfg, f'config.yaml missing {want!r}'
+    STAR = chr(42) * 3
+    assert not any(STAR in x.decode() for x in seen), 'a literal *** landed in config.yaml'
+    raw = seen[0]
+    assert not raw.startswith(b'\xef\xbb\xbf'), 'BOM: Windows PowerShell would have written one'
+    cfg = raw.decode('utf-8')
+    expected = _bash_expected_cfg(CFG_FIXTURE, _var(win, 'ModelUrl'), _var(win, 'ModelKey'), _var(win, 'VikingUrl'))
+    assert cfg.replace('\r\n', '\n') == expected, cfg
+    # Named, so a failure says what broke rather than showing a diff of a file.
+    assert 'truemodel:' not in cfg, 'model block glued onto the previous line'
+    assert 'theme: dark' in cfg and 'enabled: true' in cfg, 'unrelated settings lost'
     for gone in ('some-local-model', 'provider: lmstudio', 'provider: builtin'):
         assert gone not in cfg, f'{gone!r} survived the rewrite'
-    # Safe to re-run, as the script promises: no duplicated blocks.
-    assert cfg.count('provider: custom') == 1, cfg
-    assert cfg.count('provider: openviking') == 1, cfg
+    assert cfg.count('provider: custom') == 1 and cfg.count('provider: openviking') == 1, cfg
 
     env_txt = (home / '.env').read_text(encoding='utf-8')
     assert 'SOME_OTHER=keep' in env_txt, 'unrelated env line was dropped'
     assert 'stale' not in env_txt, 'old OPENVIKING_USER survived'
-    for key in ('OPENVIKING_API_KEY=***', 'OPENVIKING_ACCOUNT=ada', 'OPENVIKING_USER=ada'):
+    vk, vu = _var(win, 'VikingKey'), _var(win, 'VikingUser')
+    for key in (f"OPENVIKING_API_KEY={vk}", f"OPENVIKING_ACCOUNT={vu}", f"OPENVIKING_USER={vu}"):
         assert env_txt.count(key) == 1, env_txt
 
 

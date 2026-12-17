@@ -6667,12 +6667,19 @@ if (Test-Path $cfg) { $text = Get-Content -LiteralPath $cfg -Raw }
 $text = Remove-TopYamlBlock -Text (Remove-TopYamlBlock -Text $text -Key 'model') -Key 'memory'
 $text = $text.TrimStart("`r", "`n")
 # Built by concatenation, not interpolation: a value containing $ would otherwise
-# be read again as PowerShell.
-$text += ("model:`n" + "  default: " + $ModelName + "`n" +
-          "  provider: custom`n" + "  base_url: " + $ModelUrl + "`n" +
-          "  streaming: true`n" + "  api_key: " + $ModelKey + "`n" +
-          "memory:`n" + "  provider: openviking`n" + "  openviking:`n" +
-          "    endpoint: " + $VikingUrl + "`n" + "    agent: hermes`n")
+# be read again as PowerShell. The leading newline is load-bearing and the TrimEnd
+# feeds it: the block strip above leaves a different number of trailing newlines
+# depending on where the last block sat (PowerShell keeps the empty element after a
+# final newline, the bash script's splitlines drops it), so without TrimEnd the
+# second run glues `model:` onto the last surviving line and TrimEnd+one separator
+# makes the result byte-identical to what the Linux friend's script writes --
+# including the blank line Python leaves at EOF, mirrored below.
+$text = ($text.TrimEnd("`r", "`n") + "`nmodel:`n" + "  default: " + $ModelName + "`n" +
+         "  provider: custom`n" + "  base_url: " + $ModelUrl + "`n" +
+         "  streaming: true`n" + "  api_key: " + $ModelKey + "`n" +
+         "memory:`n" + "  provider: openviking`n" + "  openviking:`n" +
+         "    endpoint: " + $VikingUrl + "`n" + "    agent: hermes`n"
+        ).TrimStart("`r", "`n") + "`n"
 # The .env half is built in memory first so both files reach disk in one step.
 $envFile = Join-Path $HermesHome '.env'
 $keep = @()
@@ -6680,7 +6687,7 @@ if (Test-Path $envFile) {
     $keep = @(Get-Content -LiteralPath $envFile |
         Where-Object { $_ -notmatch '^OPENVIKING_(API_KEY|ACCOUNT|USER)=' })
 }
-$keep = $keep + @('OPENVIKING_API_KEY=***' + $VikingKey,
+$keep = $keep + @("OPENVIKING_API_KEY=" + $VikingKey,
                   'OPENVIKING_ACCOUNT=' + $VikingUser,
                   'OPENVIKING_USER=' + $VikingUser)
 $envText = ($keep -join "`n") + "`n"
