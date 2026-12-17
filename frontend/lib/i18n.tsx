@@ -215,6 +215,8 @@ const en: Record<string, string> = {
   "ma.keyOnce": "Kept in the Manager — you can re-copy the key and QR from this card any time.",
   "ma.pairHint": "Works only inside your tailnet: the device must be logged in to Tailscale and accepted there.",
   "ma.pairUri": "Pairing link",
+  "ma.qrChat": "Scan with your phone camera — opens the chat sign-in page.",
+  "ma.qrPair": "Scan with a Hermes app — pairs this model access.",
   "ma.qrBtn": "QR",
   "ma.pairClose": "Close",
   "ma.fUrl": "Base URL",

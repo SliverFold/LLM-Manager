@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.551] - 2026-12-16
+
+- **The pairing QR now opens the chat.** Point your phone camera at the QR in the Model access popup and tap the link — it lands straight on the Hermes chat sign-in page over your tailnet (the webapp's Serve route, auto-detected), so getting someone's phone going is snap → tap → password. Everything else in the popup stays: Base URL / API key / Model rows each still copy, and the `hermes://` pairing link for Hermes-app pairing keeps its own copy row underneath (it's just no longer what the QR encodes). If chat isn't served on the tailnet the QR falls back to the pairing payload, and the popup labels which one it is.
+
 # [0.5.550] - 2026-12-16
 
 - **Phones get the whole screen: the sidebar is now an off-canvas drawer.** On narrow viewports (<1024px) the dashboard content takes the full width — no more rotating the phone just to see the right-hand cards past the fixed 288px sidebar. The sidebar rides off-canvas with a small **grab-tab** on the left edge: tap it, or **press-and-hold and drag** and the drawer follows your finger (pointer events, so mouse-drag on a narrow desktop window behaves identically); it snaps open past half or on a flick. Tap the dimmed area beside it (or Escape) to stash it away; open/closed state is remembered. Desktop layout is completely unchanged — no tab, no transform, sidebar static. Verified in a 390×844 emulation: tab visible at the edge, drag opens, scrim tap closes, state persists, and at 1440px the shell is byte-identical to before.

@@ -27,6 +27,9 @@ interface MaStatus {
   success: boolean; port: number; gateway_running: boolean;
   keys: MaKey[]; keys_error: string; tailscale_installed: boolean;
   serve_possible: boolean; serve_url: string;
+  // tailnet URL of the Hermes webapp chat route (serve target :9120); the QR
+  // encodes this so a phone camera opens chat directly ('' = not served).
+  chat_url?: string;
   db?: { registered: boolean; running: boolean; port: number };
 }
 
@@ -150,18 +153,23 @@ export function ModelAccessPanel() {
     const iv = setInterval(reload, 20000);
     return () => clearInterval(iv);
   }, [reload]);
-  // QR for the open popup only — nothing renders until a QR button is clicked
+  // QR for the open popup only — nothing renders until a QR button is clicked.
+  // 0.5.551: the QR encodes the tailnet CHAT URL (camera snap -> tap -> chat
+  // sign-in), which is what phones actually want; the hermes:// pairing link
+  // stays available via the copy row under the fields, and if chat isn't
+  // served the QR falls back to the pairing payload so it never goes blank.
   const pairUri = pairOpen === 'mint'
     ? revealPair
     : ((st?.keys.find(k => k.token === pairOpen) || {}).pair_uri || '');
+  const qrPayload = (st?.chat_url || '') || pairUri;
   useEffect(() => {
-    if (!pairUri) { setQr(''); return; }
+    if (!qrPayload) { setQr(''); return; }
     let live = true;
-    QRCode.toDataURL(pairUri, { margin: 1, width: 264 })
+    QRCode.toDataURL(qrPayload, { margin: 1, width: 264 })
       .then(u => { if (live) setQr(u); })
       .catch(() => setQr(''));
-    return () => { live = false; };
-  }, [pairUri]);
+    return () => { live = false; }
+  }, [qrPayload]);
   // The link is a bag of query fields; every client that matters (custom
   // providers in chat apps, Hermes config) wants them separately: endpoint,
   // key, model — so the popup unpacks them into individually copyable rows.
@@ -482,9 +490,12 @@ export function ModelAccessPanel() {
                 <X className="h-4 w-4" />
               </button>
             </div>
+            <div className="text-[10px] font-medium text-foreground">
+              {st?.chat_url ? t('ma.qrChat') : t('ma.qrPair')}
+            </div>
             <div className="flex justify-center">
               {qr ? (
-                <img src={qr} alt={t('ma.pairUri')} className="h-[240px] w-[240px] rounded bg-white p-1.5" />
+                <img src={qr} alt={st?.chat_url || t('ma.pairUri')} className="h-[240px] w-[240px] rounded bg-white p-1.5" />
               ) : (
                 <div className="h-[240px] w-[240px] animate-pulse rounded bg-muted/40" />
               )}
@@ -506,6 +517,19 @@ export function ModelAccessPanel() {
                     </button>
                   </div>
                 ))}
+              </div>
+            )}
+            {/* The QR went chat-facing, so the hermes:// pairing link gets
+                its own quiet copy row — Hermes-app pairing stays reachable. */}
+            {!!pairUri && (
+              <div className="flex items-center gap-1">
+                <span className="w-16 shrink-0 text-[10px] text-muted-foreground">{t('ma.pairUri')}</span>
+                <code className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted-foreground select-all" title={pairUri}>{pairUri}</code>
+                <button type="button" title={t('page.setNetCopy')}
+                        className="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground"
+                        onClick={() => copy('pp-pair', pairUri)}>
+                  {copied === 'pp-pair' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                </button>
               </div>
             )}
           </div>

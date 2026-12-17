@@ -6296,6 +6296,13 @@ def model_access_status():
     # attach stored pairing links (server-side records survive everything; a
     # key minted before this store existed simply has no link to show)
     serve_url = (serve or {}).get('url', '')
+    # Chat (Hermes webapp) on the tailnet: the serve route whose proxy target
+    # is the webapp port (9120 — same constant the access gate uses). The
+    # QR in the pairing popup encodes THIS so a phone camera lands straight
+    # on the chat sign-in; empty when chat isn't served (popup falls back to
+    # the hermes:// pairing payload).
+    chat_url = next((str(r.get('url') or '') for r in ts.get('serve', [])
+                     if (r.get('target') or '').endswith(':9120')), '')
     pairs = _ma_pairs_load()
     for row in keys:
         rec = pairs.get(row.get('token') or '')
@@ -6308,7 +6315,7 @@ def model_access_status():
                            'port': MA_DB_PORT},
                     'tailscale_installed': bool(ts.get('installed')),
                     'serve_possible': bool(ts.get('serve_possible')),
-                    'serve_url': serve_url})
+                    'serve_url': serve_url, 'chat_url': chat_url})
 
 
 @app.route('/api/model-access/key', methods=['POST'])
