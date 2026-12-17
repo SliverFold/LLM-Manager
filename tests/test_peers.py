@@ -1,6 +1,18 @@
 # Peer Managers (peers.py + serving routes). House rule: isolate every
 # on-disk store BEFORE any function touches it — peers reads module-level
 # path constants at call time, so monkeypatching the attributes is enough.
+# The isolation is AUTOUSE rather than opt-in, and the module's record dict is
+# cleared around every test. Why that is worth the ceremony: peers holds its
+# peers in a module dict, so fixture rows ('tower-two', 'cafe0001', 'mk-abc')
+# stay in memory for the whole run, and the next *writer* to run without an
+# isolated path flushes them into the live config/peers.json. Every writer is a
+# route away — pair/add, forget, retry, and phone-access off, which calls
+# peers.stop() and saves. On 2026-12-17 the live store did gain exactly those
+# fixture rows at 15:45; the suite as it stands cannot do it (verified: with the
+# pre-fix opt-in version, running this file alone left the store byte-identical),
+# so the write came from an ad-hoc call made outside the suite while an audit was
+# reading this code. This file's tripwire catches it if it ever happens from
+# inside a test run, and the autouse fixture is what makes it structurally hard.
 import json
 import os
 import stat
@@ -9,15 +21,29 @@ import pytest
 
 import peers
 
+# captured before any fixture re-points the module: the tripwire at the end of
+# this file compares against this
+_REAL_PEERS_FILE = peers.PEERS_FILE
+_REAL_MTIME = _REAL_PEERS_FILE.stat().st_mtime_ns if _REAL_PEERS_FILE.exists() else None
 
-@pytest.fixture
-def store(monkeypatch, tmp_path):
+
+@pytest.fixture(autouse=True)
+def _isolate(monkeypatch, tmp_path):
     cfg = tmp_path / 'config'
     cfg.mkdir()
     monkeypatch.setattr(peers, 'CFG_DIR', cfg)
     monkeypatch.setattr(peers, 'PEERS_FILE', cfg / 'peers.json')
     monkeypatch.setattr(peers, 'INSTANCE_ID_FILE', cfg / 'instance.id')
+    with peers._lock:
+        peers._peers.clear()
     yield cfg
+    with peers._lock:
+        peers._peers.clear()
+
+
+@pytest.fixture
+def store(_isolate):
+    return _isolate
 
 
 # ---------------------------------------------------------------- identity
@@ -132,3 +158,19 @@ def test_peer_routes_serve_redacted_views():
     # local dashboard view exists and carries no token material
     p = client.get('/api/peers').get_json()
     assert p['success'] and 'token' not in json.dumps(p)
+
+
+# ---------------------------------------------------------------- tripwire
+
+def test_real_peer_store_never_touched():
+    """pytest keeps file order, so this runs after every store mutation above.
+    The file the live Manager actually uses must still be exactly what it was
+    when this file started: same mtime, no fixture records anywhere in it."""
+    if _REAL_MTIME is None:
+        assert not _REAL_PEERS_FILE.exists(), 'this suite created the real peers.json'
+        return
+    assert _REAL_PEERS_FILE.stat().st_mtime_ns == _REAL_MTIME, \
+        f'{_REAL_PEERS_FILE} was written by a test'
+    raw = _REAL_PEERS_FILE.read_text(encoding='utf-8')
+    for fixture_id in ('cafe0001', 'deadbeef01', 'tower-two'):
+        assert fixture_id not in raw
