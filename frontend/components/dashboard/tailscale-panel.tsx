@@ -120,7 +120,18 @@ export function TailscalePanel() {
                   </button>
                 </div>
               ) : (
-                <div className={hintCls}>{t('page.setNetTsLogin')}</div>
+                <div className="space-y-1">
+                  <div className={hintCls}>{t('page.setNetTsLogin')}</div>
+                  <div className="flex items-start gap-1">
+                    <code className="min-w-0 flex-1 break-all font-mono text-[10px] text-muted-foreground select-all">tailscale up</code>
+                    <button type="button" title={t('page.setNetCopy')}
+                            className="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground"
+                            onClick={() => copy('tsup', 'tailscale up')}>
+                      {copied === 'tsup' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    </button>
+                  </div>
+                  <div className={hintCls}>{t('page.setNetTsOperator')}</div>
+                </div>
               )}
               {ts.fw_rules.length > 0 && (
                 <div className="space-y-1">

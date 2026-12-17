@@ -5945,8 +5945,8 @@ def _ma_port() -> int:
         return 4000
 
 
-def _litellm_admin_api(path: str, payload: dict):
-    """POST to the gateway's admin endpoint with the master key.
+def _litellm_admin_api(path: str, payload: dict, method: str = 'POST'):
+    """Call the gateway's admin endpoint with the master key.
     Returns (json_dict, error). Loopback JSON only — no request data reaches
     any argv, and the port is config-constant."""
     port = _ma_port()
@@ -5954,9 +5954,10 @@ def _litellm_admin_api(path: str, payload: dict):
         return None, 'LiteLLM gateway is not running — start it from the sidebar'
     key = _litellm_master_key(Path(os.path.expanduser('~/litellm')))
     req = urllib.request.Request(
-        f'http://127.0.0.1:{port}{path}', data=json.dumps(payload or {}).encode(),
+        f'http://127.0.0.1:{port}{path}',
+        data=json.dumps(payload or {}).encode() if method != 'GET' else None,
         headers={'Content-Type': 'application/json',
-                 'Authorization': f'Bearer {key}'}, method='POST')
+                 'Authorization': f'Bearer {key}'}, method=method)
     try:
         with urllib.request.urlopen(req, timeout=8) as r:
             return json.loads(r.read() or b'{}'), ''
@@ -5995,12 +5996,21 @@ def model_access_status():
     ts = _ts_state()
     serve = next((r for r in ts.get('serve', []) if r.get('port') == str(port)), None)
     keys, keys_error = [], ''
+    db_running, db_registered = _ma_db_state()
     if running:
-        data, keys_error = _litellm_admin_api('/key/list', {'return_full_key': False})
+        # this LiteLLM build answers /key/list via GET (POST -> 405); the
+        # GET fallback keeps us correct across proxy versions.
+        data, keys_error = _litellm_admin_api('/key/list?return_full_key=false',
+                                              {}, method='GET')
+        if data is None:
+            data, keys_error = _litellm_admin_api('/key/list',
+                                                  {'return_full_key': False})
         if data:
             keys = _ma_keys_public(data.get('keys') or [])
     return jsonify({'success': True, 'port': port, 'gateway_running': running,
                     'keys': keys, 'keys_error': keys_error,
+                    'db': {'registered': db_registered, 'running': db_running,
+                           'port': MA_DB_PORT},
                     'tailscale_installed': bool(ts.get('installed')),
                     'serve_possible': bool(ts.get('serve_possible')),
                     'serve_url': (serve or {}).get('url', '')})
@@ -6044,6 +6054,156 @@ def model_access_key_delete():
         return jsonify({'success': False, 'message': err}), 409
     return jsonify({'success': True,
                     'deleted': [str(x)[:128] for x in (data.get('deleted_keys') or [token])]})
+
+
+# ---------------------------------------------------------------------------
+# Model access — key store container (0.5.533). LiteLLM >=1.80 refuses virtual
+# keys without PostgreSQL ('Database not connected' on every /key/* call), so
+# the Model access panel can provision one: a single postgres:16-alpine
+# container, loopback-only, Manager-owned volume, fully optional — nothing is
+# created until the user clicks 'Set up key store'. Mirrors the radiance/
+# searxng container pattern; every docker argv element is a constant (the
+# password reaches postgres through a mounted file, never the command line).
+
+MA_DB_CONTAINER = 'llm-manager-keys'
+MA_DB_VOLUME = 'llm-manager-keys-data'
+MA_DB_PORT = 5434
+MA_DB_IMAGE = 'postgres:16-alpine'
+
+
+def _ma_db_password(d):
+    """Stable random password for the keys DB, kept in a 600 file."""
+    kf = d / 'db.key'
+    try:
+        if kf.exists():
+            k = (kf.read_text() or '').strip()
+            if k:
+                return k
+    except OSError:
+        pass
+    import secrets
+    k = secrets.token_urlsafe(24)
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        kf.write_text(k)
+        os.chmod(kf, 0o600)
+    except OSError:
+        pass
+    return k
+
+
+def _ma_db_state():
+    """(running, registered) for the keys DB container."""
+    try:
+        return _docker_container_state(MA_DB_CONTAINER)
+    except Exception:  # noqa: BLE001 — no docker at all is a normal state
+        return False, False
+
+
+def _ma_db_url():
+    return ('postgresql://litellm:'
+            f'{_ma_db_password(Path(os.path.expanduser("~/litellm")))}'
+            f'@127.0.0.1:{MA_DB_PORT}/litellm')
+
+
+def _ma_db_ensure():
+    """Bring the keys DB up if it is registered. (running, message)."""
+    running, registered = _ma_db_state()
+    if running:
+        return True, ''
+    if not registered:
+        return False, 'key store not set up'
+    subprocess.run(['docker', 'start', MA_DB_CONTAINER], capture_output=True,
+                   timeout=60)
+    for _ in range(30):
+        if _port_listening(MA_DB_PORT):
+            return True, ''
+        time.sleep(1)
+    return False, f'key store did not come up on port {MA_DB_PORT}'
+
+
+def _ma_db_up_env():
+    """Extra env for a gateway launch: DATABASE_URL when a keys DB exists.
+    A registered-but-stopped DB is started first; if that fails the gateway
+    still boots (master-key mode) and the panel shows the DB error."""
+    _running, registered = _ma_db_state()
+    if not registered:
+        return {}
+    ok, _msg = _ma_db_ensure()
+    return {'DATABASE_URL': _ma_db_url()} if ok else {}
+
+
+def _ma_bounce_gateway(start_if_absent=False):
+    """Restart the proxy so it picks up (or drops) DATABASE_URL.
+    setup passes start_if_absent — there the whole point is a live
+    keys-capable gateway; stop/start of the DB never conjures one."""
+    pids = _find_media_backend_pids('litellm')
+    if not pids:
+        if start_if_absent:
+            _litellm_ensure_running()
+        return
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    time.sleep(2)
+    _litellm_ensure_running()
+
+
+@app.route('/api/model-access/db', methods=['POST'])
+def model_access_db():
+    action = str((request.get_json(silent=True) or {}).get('action') or '')
+    d = Path(os.path.expanduser('~/litellm'))
+    if action == 'setup':
+        if shutil.which('docker') is None:
+            return jsonify({'success': False,
+                            'message': 'Docker is not installed — needed for the key store'}), 400
+        _running, registered = _ma_db_state()
+        if registered:
+            return jsonify({'success': False, 'message': 'key store already set up'}), 400
+        _ma_db_password(d)  # creates the file before the container mounts it
+        subprocess.run(['docker', 'rm', '-f', MA_DB_CONTAINER],
+                       capture_output=True, timeout=30)
+        cmd = ['docker', 'run', '-d', '--name', MA_DB_CONTAINER,
+               '--restart', 'unless-stopped',
+               '-e', 'POSTGRES_USER=litellm',
+               '-e', 'POSTGRES_DB=litellm',
+               '-e', 'POSTGRES_PASSWORD_FILE=/run/secrets/db.key',
+               '-v', f'{d / "db.key"}:/run/secrets/db.key:ro',
+               '-v', f'{MA_DB_VOLUME}:/var/lib/postgresql/data',
+               '-p', f'127.0.0.1:{MA_DB_PORT}:5432', MA_DB_IMAGE]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        if r.returncode != 0:
+            return jsonify({'success': False,
+                            'message': (r.stderr or r.stdout or 'docker run failed')[-500:]}), 500
+        ok, msg = _ma_db_ensure()
+        if not ok:
+            return jsonify({'success': False, 'message': msg}), 500
+        _ma_bounce_gateway(start_if_absent=True)
+        return jsonify({'success': True,
+                        'message': 'key store ready — personal keys enabled'})
+    if action in ('start', 'stop'):
+        _running, registered = _ma_db_state()
+        if not registered:
+            return jsonify({'success': False, 'message': 'no key store to control'}), 400
+        verb = 'start' if action == 'start' else 'stop'
+        r = subprocess.run(['docker', verb, MA_DB_CONTAINER],
+                           capture_output=True, text=True, timeout=120)
+        if r.returncode != 0:
+            return jsonify({'success': False,
+                            'message': (r.stderr or r.stdout or f'docker {verb} failed')[-300:]}), 500
+        _ma_bounce_gateway()
+        return jsonify({'success': True})
+    if action == 'remove':
+        subprocess.run(['docker', 'rm', '-f', MA_DB_CONTAINER],
+                       capture_output=True, timeout=60)
+        subprocess.run(['docker', 'volume', 'rm', MA_DB_VOLUME],
+                       capture_output=True, timeout=60)
+        (d / 'db.key').unlink(missing_ok=True)
+        _ma_bounce_gateway()
+        return jsonify({'success': True})
+    return jsonify({'success': False, 'message': f'unknown action: {action}'}), 400
 
 
 import peers as _peers_mod  # noqa: E402
@@ -6929,6 +7089,9 @@ def _litellm_ensure_running():
                        '"litellm" launcher is discoverable.')
     cmd, cwd, extra_env = built
     env = dict(os.environ)
+    # venv/bin on PATH: prisma's generate step shells out to
+    # prisma-client-py, which only resolves from inside the venv.
+    env['PATH'] = str(Path(cmd[0]).parent) + ':' + env.get('PATH', '')
     for var in ('PYTHONPATH', 'VIRTUAL_ENV', 'PYTHONUNBUFFERED'):
         env.pop(var, None)
     env.update(extra_env)
@@ -6942,7 +7105,7 @@ def _litellm_ensure_running():
         return False, f'Failed to launch LiteLLM: {e}'
     installer.LAUNCHED_MEDIA_PIDS['litellm'] = proc.pid
     installer.MEDIA_RUN_SINCE['litellm'] = time.time()
-    for _ in range(40):
+    for _ in range(120):  # first boot with a keys DB runs prisma migrations
         if installer._port_listening(port, ttl=0):
             return True, 'started'
         if proc.poll() is not None:
@@ -13441,9 +13604,13 @@ def _media_backend_cmd(slug, d, port, model=None):
         binp, _vend = installer.litellm_binary(d)
         if binp is None:
             return None
+        env = {'HOST': '127.0.0.1', 'PORT': str(port)}
+        # Keys DB registered? Hand the proxy its DATABASE_URL (env, never
+        # argv) so virtual keys work. Unregistered: unchanged master-key mode.
+        env.update(_ma_db_up_env())
         return ([str(binp), '--config', str(d / 'config.yaml'),
                  '--host', '127.0.0.1', '--port', str(port)],
-                str(d), {'HOST': '127.0.0.1', 'PORT': str(port)})
+                str(d), env)
     if slug == 'musicgpt':
         # MusicGPT's inference engine only has a CUDA backend — --gpu is
         # NVIDIA-only; AMD/Intel runs stay on CPU (ORT-cuda would fail).

@@ -65,6 +65,7 @@ def test_delete_requires_token_and_uses_keys_list(monkeypatch):
 
 def test_status_shape_without_gateway(monkeypatch):
     monkeypatch.setattr(appmod, '_port_listening', lambda *a, **k: False)
+    monkeypatch.setattr(appmod, '_ma_db_state', lambda: (False, False))
     monkeypatch.setattr(appmod, '_ts_state',
                         lambda force=False: {'installed': True, 'serve_possible': True,
                                              'serve': [{'port': '4000',
@@ -72,16 +73,83 @@ def test_status_shape_without_gateway(monkeypatch):
     j = appmod.app.test_client().get('/api/model-access/status').get_json()
     assert j['success'] and j['gateway_running'] is False
     assert j['keys'] == []
+    assert j['db'] == {'registered': False, 'running': False, 'port': 5434}
     assert j['serve_url'] == 'https://box.ts.net:4000'
     assert j['serve_possible'] is True
 
 
 def test_status_with_gateway(monkeypatch):
     monkeypatch.setattr(appmod, '_port_listening', lambda *a, **k: True)
+    monkeypatch.setattr(appmod, '_ma_db_state', lambda: (True, True))
     monkeypatch.setattr(appmod, '_ts_state',
                         lambda force=False: {'installed': False, 'serve_possible': False, 'serve': []})
     monkeypatch.setattr(appmod, '_litellm_admin_api',
-                        lambda path, payload: ({'keys': [{'token': 'tk', 'key_alias': 'a'}]}, ''))
+                        lambda path, payload, method='POST': ({'keys': [{'token': 'tk', 'key_alias': 'a'}]}, ''))
     j = appmod.app.test_client().get('/api/model-access/status').get_json()
     assert j['gateway_running'] and j['keys'][0]['alias'] == 'a'
+    assert j['db']['running'] is True
     assert j['serve_url'] == ''
+
+
+# --- key store container (LiteLLM >=1.80 needs Postgres for virtual keys) ---
+
+def test_db_password_file(tmp_path):
+    p1 = appmod._ma_db_password(tmp_path)
+    assert len(p1) >= 20 and (tmp_path / 'db.key').exists()
+    import stat
+    assert stat.S_IMODE((tmp_path / 'db.key').stat().st_mode) == 0o600
+    assert appmod._ma_db_password(tmp_path) == p1  # stable, not re-rolled
+    assert appmod._ma_db_password(tmp_path / 'other') != p1
+
+
+def test_db_url_is_postgres_loopback(tmp_path, monkeypatch):
+    monkeypatch.setattr(appmod.os.path, 'expanduser', lambda p: str(tmp_path))
+    url = appmod._ma_db_url()
+    assert url.startswith('postgresql://litellm:')
+    assert url.endswith('@127.0.0.1:5434/litellm')
+
+
+def test_db_up_env_gating(monkeypatch):
+    monkeypatch.setattr(appmod, '_ma_db_state', lambda: (False, False))
+    assert appmod._ma_db_up_env() == {}
+    monkeypatch.setattr(appmod, '_ma_db_state', lambda: (True, True))
+    monkeypatch.setattr(appmod, '_ma_db_url', lambda: 'postgresql://x@127.0.0.1:5434/litellm')
+    assert appmod._ma_db_up_env() == {'DATABASE_URL': 'postgresql://x@127.0.0.1:5434/litellm'}
+    # registered but unstartable: gateway still boots without the URL
+    monkeypatch.setattr(appmod, '_ma_db_state', lambda: (False, True))
+    monkeypatch.setattr(appmod, '_ma_db_ensure', lambda: (False, 'dead'))
+    assert appmod._ma_db_up_env() == {}
+
+
+def test_db_route_rejects_bad_actions(monkeypatch):
+    client = appmod.app.test_client()
+    assert client.post('/api/model-access/db', json={'action': 'drop-all'}).status_code == 400
+    monkeypatch.setattr(appmod, '_ma_db_state', lambda: (False, False))
+    assert client.post('/api/model-access/db', json={'action': 'stop'}).status_code == 400
+
+
+def test_db_setup_refuses_without_docker(monkeypatch):
+    monkeypatch.setattr(appmod.shutil, 'which', lambda exe: None)
+    r = appmod.app.test_client().post('/api/model-access/db', json={'action': 'setup'})
+    assert r.status_code == 400 and 'Docker' in r.get_json()['message']
+
+
+def test_db_setup_argv_is_constant(monkeypatch, tmp_path):
+    # CodeQL contract: no request data may enter docker argv. The only
+    # request input is action=setup; every argv element must be a constant.
+    seen = []
+    monkeypatch.setattr(appmod.shutil, 'which', lambda exe: '/usr/bin/docker')
+    monkeypatch.setattr(appmod, '_ma_db_state', lambda: (False, False))
+    monkeypatch.setattr(appmod.os.path, 'expanduser', lambda p: str(tmp_path))
+    monkeypatch.setattr(appmod.subprocess, 'run',
+                        lambda cmd, **k: seen.append(cmd) or type('R', (), {
+                            'returncode': 0, 'stdout': '', 'stderr': ''})())
+    monkeypatch.setattr(appmod, '_ma_db_ensure', lambda: (True, ''))
+    monkeypatch.setattr(appmod, '_ma_bounce_gateway', lambda **k: None)
+    r = appmod.app.test_client().post('/api/model-access/db', json={'action': 'setup'})
+    assert r.status_code == 200
+    run = [c for c in seen if c and c[0:3] == ['docker', 'run', '-d']][0]
+    assert 'llm-manager-keys' in run and 'postgres:16-alpine' in run
+    assert any(a.startswith('127.0.0.1:5434:') for a in run)  # loopback bind
+    joined = ' '.join(run)
+    assert 'POSTGRES_PASSWORD_FILE' in joined and 'POSTGRES_PASSWORD=' not in joined

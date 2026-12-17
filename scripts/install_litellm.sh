@@ -25,7 +25,7 @@ if [ -n "$UV" ]; then
     fi
   fi
   log "Installing litellm[proxy]…"
-  "$UV" pip install -p "$VENV" 'litellm[proxy]'
+  "$UV" pip install -p "$VENV" 'litellm[proxy]' 'litellm[extra_proxy]'
 else
   if [ ! -x "$VENV/bin/python" ]; then
     log "Creating venv ($VENV) with python3 -m venv…"
@@ -33,7 +33,7 @@ else
   fi
   log "Installing litellm[proxy]…"
   "$VENV/bin/pip" install -U pip wheel >/dev/null
-  "$VENV/bin/pip" install 'litellm[proxy]'
+  "$VENV/bin/pip" install 'litellm[proxy]' 'litellm[extra_proxy]'
 fi
 
 log "Installed: $("$VENV/bin/litellm" --version 2>&1 | grep -m1 -oE '[0-9]+(\.[0-9]+)+')"

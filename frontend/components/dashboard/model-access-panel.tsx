@@ -24,6 +24,7 @@ interface MaStatus {
   success: boolean; port: number; gateway_running: boolean;
   keys: MaKey[]; keys_error: string; tailscale_installed: boolean;
   serve_possible: boolean; serve_url: string;
+  db?: { registered: boolean; running: boolean; port: number };
 }
 
 export function ModelAccessPanel() {
@@ -98,6 +99,25 @@ export function ModelAccessPanel() {
       toast.error(`${t('ma.revokeFail')}: ${(e as Error).message}`);
     }
   };
+  const dbAction = async (action: 'setup' | 'start' | 'stop' | 'remove') => {
+    setBusy(true);
+    try {
+      const res = await fetch(getApiUrl('/api/model-access/db'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+      const d = await readJson<{ success: boolean; message?: string }>(res);
+      if (d.success) toast.success(d.message || t('ma.dbOk'));
+      else toast.error(`${t('ma.dbFail')}: ${(d.message || '').slice(0, 200)}`);
+      reload();
+      // setup/stop/start can take the gateway a moment to bounce
+      setTimeout(reload, 4000);
+    } catch (e) {
+      toast.error(`${t('ma.dbFail')}: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
   const publish = async (enabled: boolean) => {
     if (!st) return;
     setBusy(true);
@@ -160,10 +180,36 @@ export function ModelAccessPanel() {
               ) : (
                 <div className={hintCls}>{t('ma.noTailscale')}</div>
               )}
-              {/* Keys */}
+              {/* Keys — personal keys live in the LiteLLM key store: one small
+                  loopback Postgres container, provisioned only on request. */}
+              {st.db && !st.db.registered && (
+                <div className="space-y-1.5">
+                  <div className={hintCls}>{t('ma.dbNeed')}</div>
+                  <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]"
+                          disabled={busy} onClick={() => dbAction('setup')}>{t('ma.dbSetup')}</Button>
+                </div>
+              )}
+              {st.db?.registered && !st.db.running && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className={hintCls}>{t('ma.dbStopped')}</div>
+                  <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]"
+                          disabled={busy} onClick={() => dbAction('start')}>{t('ma.dbStart')}</Button>
+                </div>
+              )}
+              {(!st.db || st.db.running) && (
+                <>
               <div className="flex items-center gap-2">
                 <div className={labelCls}>{t('ma.keys')}</div>
                 {!!st.keys_error && <span className={hintCls}>{st.keys_error}</span>}
+                {st.db?.registered && (
+                  <Button size="sm" variant="ghost"
+                          className={`ml-auto h-6 px-2 text-[10px] ${armed === 'rm-db' ? 'text-rose-500' : 'text-muted-foreground'}`}
+                          disabled={busy}
+                          onClick={() => {
+                            if (armed !== 'rm-db') { setArmed('rm-db'); setTimeout(() => setArmed(''), 4000); return; }
+                            setArmed(''); dbAction('remove');
+                          }}>{armed === 'rm-db' ? t('ma.dbConfirmRemove') : t('ma.dbRemove')}</Button>
+                )}
               </div>
               {st.keys.length === 0 && <div className={hintCls}>{t('ma.noKeys')}</div>}
               {st.keys.map(k => (
@@ -207,6 +253,8 @@ export function ModelAccessPanel() {
                   </div>
                   <div className="text-[10px] text-amber-600 dark:text-amber-400">{t('ma.keyOnce')}</div>
                 </div>
+              )}
+                </>
               )}
             </>
           )}
