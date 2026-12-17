@@ -207,7 +207,7 @@ const en: Record<string, string> = {
   "ma.frSetup": "Setup script",
   "ma.frScriptTitle": "Friend setup script — send this to them",
   "ma.frCopy": "Copy script",
-  "ma.frScriptHint": "They install Tailscale + Hermes and run this once — it is a bash script, so their machine needs Linux or macOS (Hermes desktop has no Windows build yet). Revoking removes their model key and memory access.",
+  "ma.frScriptHint": "They install Tailscale + Hermes and run this once. It is a bash script: a Linux or macOS friend runs it as-is, a Windows friend installs Hermes with iex (irm https://hermesagent.com/install.ps1) — a PowerShell version of this script is still on the parity plan. Revoking removes their model key and memory access.",
   "ma.frHint": "Scoped to the model picked above (or all). Mint = LiteLLM key + Viking account + setup script in one step.",
   "ma.minted": "Key minted",
   "ma.mintFail": "Could not mint the key",

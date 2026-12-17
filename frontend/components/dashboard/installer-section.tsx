@@ -235,7 +235,7 @@ const CONFIG_KEYS = new Set(['hermesProfiles', 'modelmap']);
 // section's shared log viewer via onJob.
 function HermesDesktopRow({ onJob, jobRunning }: { onJob: (job: string) => void; jobRunning: boolean }) {
   const { t } = useLang();
-  const [ds, setDs] = useState<null | { supported: boolean; built: boolean; desktop_entry: boolean; running: boolean }>(null);
+  const [ds, setDs] = useState<null | { supported: boolean; built: boolean; desktop_entry: boolean; running: boolean; buildable?: boolean; msix?: boolean }>(null);
   const [launching, setLaunching] = useState(false);
   const reload = useCallback(() => {
     fetch(getApiUrl('/api/hermes/desktop'))
@@ -290,11 +290,13 @@ function HermesDesktopRow({ onJob, jobRunning }: { onJob: (job: string) => void;
         <Badge variant="outline">{t('inst.hermesDesktopNotBuilt')}</Badge>
       )}
       {ds.desktop_entry && <Badge variant="outline">{t('inst.hermesDesktopEntry')}</Badge>}
-      <Button size="sm" variant="outline" className="h-6 gap-1 px-2 text-[11px]"
-              onClick={build} disabled={jobRunning || launching}>
-        <Download className="h-3 w-3" />
-        {jobRunning ? t('inst.hermesDesktopBuilding') : t('inst.hermesDesktopBuild')}
-      </Button>
+      {ds.buildable !== false && (
+        <Button size="sm" variant="outline" className="h-6 gap-1 px-2 text-[11px]"
+                onClick={build} disabled={jobRunning || launching}>
+          <Download className="h-3 w-3" />
+          {jobRunning ? t('inst.hermesDesktopBuilding') : t('inst.hermesDesktopBuild')}
+        </Button>
+      )}
       {ds.built && (
         <Button size="sm" variant="ghost" className="h-6 gap-1 px-2 text-[11px]"
                 onClick={launch} disabled={launching || jobRunning || ds.running}>

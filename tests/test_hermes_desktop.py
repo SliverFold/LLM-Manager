@@ -50,20 +50,26 @@ def test_launch_refused_without_cli(monkeypatch):
 
 
 def test_launch_refused_when_not_built(monkeypatch):
-    monkeypatch.setattr(
-        installer, 'detect_hermes_desktop',
-        lambda: {'supported': True, 'hermes_bin': '/usr/bin/hermes', 'built': False,
-                 'bundle_install': False, 'desktop_entry': False,
-                 'entry_exec': '', 'running': False})
+    if installer.pc.IS_WINDOWS:
+        # Windows launches Hermes Desktop for real (0.5.562): with no package
+        # registered and no CLI, the refusal points at the actual installers
+        # instead of the old "POSIX-only" shrug.
+        monkeypatch.setattr(installer, '_hermes_msix_appid', lambda: '')
+        monkeypatch.setattr(installer, '_hermes_bin', lambda: None)
+        must_say = ('Microsoft Store', 'install.ps1')
+    else:
+        monkeypatch.setattr(
+            installer, 'detect_hermes_desktop',
+            lambda: {'supported': True, 'hermes_bin': '/usr/bin/hermes', 'built': False,
+                     'bundle_install': False, 'desktop_entry': False,
+                     'entry_exec': '', 'running': False})
+        must_say = ('Build',)
     r = appmod.app.test_client().post('/api/hermes/desktop/launch')
     assert r.status_code == 409
     msg = r.get_json()['message']
-    if installer.pc.IS_WINDOWS:
-        # The launch route is POSIX-only by design on the Windows fork — it
-        # points at the Start menu entry instead of a Build hint.
-        assert 'POSIX-only' in msg
-    else:
-        assert 'Build' in msg
+    assert 'POSIX-only' not in msg
+    for needle in must_say:
+        assert needle in msg
 
 
 @pytest.mark.skipif(installer.pc.IS_WINDOWS, reason='POSIX command builder')

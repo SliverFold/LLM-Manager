@@ -139,12 +139,17 @@ Audited rather than assumed:
   rich rule inserted before `--reload`. Pinned in
   `tests/test_gate.py::test_firewall_commands_open_mdns_for_peer_discovery`
   across windows / ufw / firewalld / none.
-- **Friend access is blocked upstream on Windows, not here:** `FRIEND_SCRIPT` is
-  bash and its step 2 is "install the Hermes desktop AppImage", which does not
-  exist for Windows — a `.ps1` sibling today would just move the failure from
-  line 1 to line 20. Shipped instead: the script dialog says their machine needs
-  Linux or macOS until Hermes has a Windows build. Revisit then; the only real
-  porting work is the `config.yaml` model/Viking edit half.
+- **Friend access on Windows is buildable work, not an upstream wall.** The
+  earlier claim here — that Hermes desktop has no Windows build — was wrong
+  (corrected in 0.5.562; Hermes lists Windows 10/11 x64 and ARM64 as Tier 1:
+  Store / signed `.appinstaller` MSIX on Windows 11 22H2+, or `install.ps1`
+  with `iex (irm https://hermesagent.com/install.ps1)`). What is actually true:
+  `FRIEND_SCRIPT` is bash, so a Windows friend cannot paste it into PowerShell.
+  A `.ps1` sibling is straightforward — `winget install Tailscale.Tailscale`,
+  the `install.ps1` one-liner, then the same `config.yaml` model/Viking edit —
+  and that config-edit half is the only genuinely shared logic. Meanwhile the
+  script dialog points a Windows friend at `install.ps1` instead of implying
+  their platform has no Hermes.
 - The network password gate already restarts the Manager through
   `pc.restart_manager_windows`.
 
@@ -209,12 +214,21 @@ Update re-downloads in place → Uninstall removes the binaries and keeps
 | Paiton, Radiance | Docker containers on the host | separate decision — Docker Desktop is a different dependency, not a port |
 | vLLM / Strata | vLLM has no native Windows (WSL only); Strata/Paiton ride on it | OUT (WSL is its own plan) |
 
-**5c — Hermes desktop, OpenViking, Training Center — DECISION PENDING.**
-`launch_hermes_desktop` still refuses on Windows ("use the Start menu entry")
-because no Windows Hermes build exists upstream (same blocker as the friends /
-Model-only sharing section); `install_openviking.sh` and the Training Center
-(Unsloth, LLaMA-Factory) assume POSIX + CUDA-only wheels. Decide per item:
-port, or hide the card with a one-line reason.
+**5c — Hermes desktop: launched (0.5.562); OpenViking + Training Center pending.**
+Hermes Agent supports Windows as a Tier 1 platform, so the Manager's old
+`launch_hermes_desktop` refusal ("POSIX-only — use the Start menu entry") was
+based on a false premise and is gone. Windows now has two launch shapes, which
+do not share a mechanism: a registered Store/MSIX package is started by AUMID
+(`explorer.exe shell:AppsFolder\<PackageFamily>!App`, AUMIDs identified by their
+`!` because `Get-StartApps` also returns plain shortcuts), and an `install.ps1`
+source install is started with `hermes desktop`. Detection reports `msix` and a
+`buildable: false` (there is no source tree to build there), and the frontend
+hides the Build button when it is not buildable instead of offering a job that
+would fail. Both shards pin this in `tests/test_hermes_desktop_windows.py`;
+whether `explorer.exe` really brings the package up on a desktop session still
+needs the hardware check. Still open: `install_openviking.sh` and the Training
+Center (Unsloth, LLaMA-Factory) assume POSIX + CUDA-only wheels — decide per
+item, port or hide with a one-line reason.
 
 ## Section 6 — Packaging ("the AppImage for Windows") — LAST
 
