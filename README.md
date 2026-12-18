@@ -103,10 +103,11 @@ graphics are supported on selected backends (limited; see the Intel note under
 [Supported backends](#supported-backends)). Nothing else — vLLM,
 Hermes, and ComfyUI can all be installed from the UI itself (see below).
 
-### AppImage (portable — no Python or Node needed)
+### AppImage — Linux (portable, no Python or Node needed)
 
 Prefer not to install anything? The [Releases](https://github.com/SliverFold/LLM-Manager/releases)
-page carries a prebuilt `LLM-Manager-x86_64.AppImage` — or build it yourself with
+page carries the prebuilt builds, labelled by platform — the Linux one is
+`LLM-Manager-x86_64.AppImage` — or build it yourself with
 `scripts/build_appimage.sh`. Either way it's a single self-contained file with its
 own Python and Node. It works the same on any machine — it detects your GPU and
 drives whatever is installed, exactly like the service version. The
@@ -150,6 +151,11 @@ One command in a PowerShell window — no administrator rights:
 ```powershell
 powershell -ExecutionPolicy Bypass -Command "iwr https://github.com/SliverFold/LLM-Manager/releases/latest/download/install-manager.ps1 | iex"
 ```
+
+On the [Releases](https://github.com/SliverFold/LLM-Manager/releases) page the files
+are marked by platform: **Linux** is `LLM-Manager-x86_64.AppImage`, **Windows** is
+`install-manager.ps1` (run that one) and `LLM-Manager-windows.zip` (the package it
+fetches). The `Source code` entries are GitHub's own archives, not builds.
 
 It downloads the release package (`LLM-Manager-windows.zip`), unpacks it into
 `%LOCALAPPDATA%\Programs\llm-manager`, builds the Python venv and the frontend there,

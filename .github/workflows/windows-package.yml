@@ -81,3 +81,24 @@ jobs:
             dist/LLM-Manager-windows.zip
             windows/install-manager.ps1
           fail_on_unmatched_files: true
+
+      # Same reason as the AppImage workflow: the asset list shows file names, and
+      # two of the three files here are Windows-only. Name the platform on each.
+      - name: Label the assets with their platform
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ steps.rel.outputs.tag }}"
+          label_asset() {
+            local name="$1" text="$2" id
+            id=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" \
+                  --jq ".assets[] | select(.name==\"$name\") | .id")
+            if [ -n "$id" ]; then
+              gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/assets/$id" \
+                -f label="$text" --jq '.name + " -> " + .label'
+            else
+              echo "::warning::no $name asset on $tag to label"
+            fi
+          }
+          label_asset 'install-manager.ps1' 'Windows - one-line installer (run this)'
+          label_asset 'LLM-Manager-windows.zip' 'Windows - package the installer fetches'

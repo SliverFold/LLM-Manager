@@ -68,3 +68,20 @@ jobs:
           files: dist/LLM-Manager-x86_64.AppImage
           fail_on_unmatched_files: true
           generate_release_notes: true
+
+      # The release page lists assets by file name only, so the AppImage sat next
+      # to the Windows package with nothing saying which is which (and both next to
+      # GitHub's own source archives). The asset label says it.
+      - name: Label the asset with its platform
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ steps.rel.outputs.tag }}"
+          id=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" \
+                --jq '.assets[] | select(.name=="LLM-Manager-x86_64.AppImage") | .id')
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/assets/$id" \
+              -f label='Linux - portable AppImage, no install' --jq '.label'
+          else
+            echo "::warning::no AppImage asset on $tag to label"
+          fi
