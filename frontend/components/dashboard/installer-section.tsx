@@ -962,6 +962,12 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   const [removeWorkspace, setRemoveWorkspace] = useState(false);
   const [vccProfile, setVccProfile] = useState('');
   const [ovProfile, setOvProfile] = useState('');
+  // Windows only, and only because there is nothing to fall back to there:
+  // llama-cpp-python publishes no Windows wheel, so an install that guesses
+  // "local embedder" writes a config pointing at a port nothing listens on. The
+  // card asks instead. POSIX always builds its own embedder and hides this.
+  const [ovEmbed, setOvEmbed] = useState('');
+  const [ovLocalEmbed, setOvLocalEmbed] = useState(false);
   const [vccToggling, setVccToggling] = useState<null | 'vcc' | 'compressor'>(null);
   const [hpData, setHpData] = useState<HpStatus | null>(null);
   const [hpChecking, setHpChecking] = useState(false);
@@ -1549,7 +1555,16 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
           kind,
           ...(kind === 'vllm' ? { venv, remove_venv: removeVenv } : {}),
           ...(kind === 'comfyui' ? { dir: comfyDir, remove_checkout: removeCheckout } : {}),
-          ...(kind === 'openviking' ? { remove_workspace: removeWorkspace, profile: ovProfile } : {}),
+          ...(kind === 'openviking' ? {
+            remove_workspace: removeWorkspace,
+            profile: ovProfile,
+            // Only set on Windows (the controls are hidden elsewhere): an empty
+            // endpoint and no local checkbox leaves the choice to the installer,
+            // which probes the default port and stops with the reason if nothing
+            // is there.
+            ...(ovEmbed.trim() ? { embed_api_base: ovEmbed.trim() } : {}),
+            ...(ovLocalEmbed ? { local_embed: true } : {}),
+          } : {}),
           ...(kind === 'qwen' ? { venv: qwenVenv } : {}),
           ...(kind === 'unsloth' ? { dir: '~/unsloth' } : {}),
           ...(kind === 'llamafactory' ? { dir: '~/llama-factory' } : {}),
@@ -1575,7 +1590,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
         setUninstalling(null);
       }
     },
-    [venv, removeVenv, qwenVenv, comfyDir, removeCheckout, removeWorkspace, ovProfile, t]
+    [venv, removeVenv, qwenVenv, comfyDir, removeCheckout, removeWorkspace, ovProfile, ovEmbed, ovLocalEmbed, t]
   );
 
   // Update = re-run the idempotent install script in place. For vLLM this
@@ -4919,6 +4934,30 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                 <Badge variant="outline" className="text-emerald-600 dark:text-emerald-400">profile: {ov.profile} ✓</Badge>
               )}
             </div>
+
+            {winKinds && (
+              <div className="mt-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="text-xs text-muted-foreground">{t('inst.ovEmbedLabel')}</label>
+                  <input
+                    value={ovEmbed}
+                    onChange={(e) => setOvEmbed(e.target.value)}
+                    placeholder={t('inst.ovEmbedPh')}
+                    className="h-7 w-72 rounded-md border border-input bg-background px-2 text-xs"
+                  />
+                  <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={ovLocalEmbed}
+                      onChange={(e) => setOvLocalEmbed(e.target.checked)}
+                      className="h-3 w-3 rounded border-input"
+                    />
+                    {t('inst.ovEmbedLocal')}
+                  </label>
+                </div>
+                <div className="text-[11px] text-muted-foreground mt-1">{t('inst.ovEmbedNote')}</div>
+              </div>
+            )}
 
             <div className="flex items-center gap-2 flex-wrap">
               {ov?.installed && (

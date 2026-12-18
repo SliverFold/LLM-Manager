@@ -131,6 +131,10 @@ def _windows_job_cmd(kind, params, operation):
             cmd += ['-VlmApiBase', str(params['vlm_api_base'])]
             if params.get('vlm_model'):
                 cmd += ['-VlmModel', str(params['vlm_model'])]
+        if params.get('embed_api_base'):
+            cmd += ['-EmbedApiBase', str(params['embed_api_base'])]
+        if params.get('local_embed'):
+            cmd += ['-LocalEmbed']
         return cmd
     if kind in WIN_WINGET_APPS:
         pkg, name, url = WIN_WINGET_APPS[kind]
@@ -6340,10 +6344,15 @@ def list_media_models(slug):
     for ms, cfg in MEDIA_MODELS.get(slug, {}).items():
         if cfg.get('gallery'):
             # LocalAI gallery entries: its installer writes a <name>*.yaml
-            # model config next to its models dir (cwd-based) and under
-            # ~/.local/share/local-ai/models when run by the daemon.
+            # model config next to its models dir (cwd-based) and under its
+            # data home, which is XDG's ~/.local/share on POSIX and
+            # %LOCALAPPDATA% on Windows -- asking only the POSIX one is how a
+            # gallery model reads "not downloaded" next to the file.
             gdirs = [Path(media_models_dir(slug)) / 'models',
                      Path(os.path.expanduser('~/.local/share/local-ai/models'))]
+            if pc.IS_WINDOWS:
+                gdirs.append(Path(os.environ.get('LOCALAPPDATA')
+                                  or os.path.expanduser('~')) / 'local-ai' / 'models')
             downloaded = any(gdir.is_dir() and any(
                 p.name.lower().startswith(cfg['gallery'].lower()) for p in gdir.glob('*.yaml'))
                 for gdir in gdirs)

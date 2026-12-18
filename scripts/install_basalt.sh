@@ -31,9 +31,24 @@ log "Latest: $TAG"
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+ASSET="basalt-$TAG-linux-x64.tar.gz"
+# Upstream publishes release.json with a sha256 per asset; nothing read it until
+# now. The size floor catches an error page, but a truncated or swapped archive
+# would install cleanly and only fail at launch. Same rule as the LocalAI card:
+# no digest for the exact file we are about to run means we do not run it.
+curl -fsSL --retry 3 \
+  "https://github.com/jesdga95/basalt/releases/download/$TAG/release.json" \
+  -o "$TMP/release.json" || true
+WANT="$(awk -v a="\"$ASSET\"" 'index($0,a){f=1;next}
+       f && /sha256/ { n=split($0,p,/:/); gsub(/[^0-9a-f]/,"",p[n]); print substr(p[n],1,64); exit }' \
+      "$TMP/release.json" 2>/dev/null)"
+[ -n "$WANT" ] || { log "ERROR: no sha256 for $ASSET in release.json -- refusing to install an unverified archive."; exit 1; }
 curl -fL --retry 3 --progress-bar \
-  "https://github.com/jesdga95/basalt/releases/download/$TAG/basalt-$TAG-linux-x64.tar.gz" \
+  "https://github.com/jesdga95/basalt/releases/download/$TAG/$ASSET" \
   -o "$TMP/basalt.tar.gz"
+GOT="$(sha256sum "$TMP/basalt.tar.gz" | cut -d' ' -f1)"
+[ "$WANT" = "$GOT" ] || { log "ERROR: checksum mismatch for $ASSET: expected $WANT got $GOT"; exit 1; }
+log "checksum verified ($GOT)"
 mkdir -p "$DIR"
 tar -xzf "$TMP/basalt.tar.gz" -C "$TMP"
 # The archive may root at basalt-<ver>/ — lift whatever holds bin/basalt.

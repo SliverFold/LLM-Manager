@@ -52,6 +52,17 @@ if ((Invoke-Native '.venv\Scripts\python.exe' @('-m', 'pip', 'install', '-q', '-
 }
 
 Write-Output '[2/4] Frontend build (Next.js standalone)'
+# frontend\node_modules regularly passes 260 characters. Windows can lift the
+# limit, but only where the machine opted in, and the failure it produces (a
+# CreateFile error partway through npm install) never mentions the limit. Warn
+# before the build rather than after a failed one; enabling it needs elevation,
+# so this script does not try to change the machine.
+$lp = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' `
+       -Name LongPathsEnabled -ErrorAction SilentlyContinue).LongPathsEnabled
+if ($lp -ne 1) {
+    Write-Output 'note: LongPathsEnabled is off here. If the frontend build fails on a long'
+    Write-Output "      path, run this from an elevated shell and re-run setup: Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -Value 1"
+}
 & $manager stop -Component frontend
 Push-Location frontend
 if ((Invoke-Native 'npm' @('install')) -ne 0) { Pop-Location; throw 'npm install failed' }
@@ -61,8 +72,15 @@ Pop-Location
 Write-Output '[3/4] Scheduled tasks (start at logon)'
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) `
     -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
-$principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+# The task must be registered under the account Windows actually logged us into.
+# $env:USERNAME is the shortcut, and it breaks on Microsoft-account and Azure-AD
+# desktops, where it can carry a truncated or mapped form of the name: the task
+# registers, shows as ready, and never fires at logon -- which is the silent
+# version of "start at logon" failing, the one nobody can reproduce for you.
+$me = try { [Security.Principal.WindowsIdentity]::GetCurrent().Name } catch { $env:USERNAME }
+if (-not $me) { $me = $env:USERNAME }
+$principal = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User $me
 foreach ($c in 'backend', 'frontend') {
     $name = if ($c -eq 'backend') { 'LLM-Manager Backend' } else { 'LLM-Manager Frontend' }
     $arg = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$launcher`" -Component $c -BindHost $bind"

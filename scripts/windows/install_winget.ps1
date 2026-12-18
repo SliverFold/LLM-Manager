@@ -16,9 +16,11 @@ if (-not $winget) {
 }
 $common = @('--id', $Id, '--exact', '--source', 'winget', '--disable-interactivity')
 
-# winget list exits 0 when the package is installed
-& winget list @common | Out-Null
-$installed = $LASTEXITCODE -eq 0
+# winget list's exit code is not the answer: a missing package can exit 0 and say
+# so in the table instead, and this line decides whether the next step installs,
+# upgrades or does nothing. The id appearing in the output is the evidence.
+$out = & winget list @common 2>&1 | Out-String
+$installed = ($LASTEXITCODE -eq 0) -and ($out -match [regex]::Escape($Id))
 Write-Output "$Name ($Id): $(if ($installed) { 'installed' } else { 'not installed' })"
 if ($DryRun) { exit 0 }
 

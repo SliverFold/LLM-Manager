@@ -2,6 +2,60 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.576] - 2026-12-17
+
+**Four Windows decisions stopped being guesses, and memory asks where its
+embeddings come from.** All four came off the parity plan's own fragile list
+(docs/windows-parity-plan.md section 10): places where a script read a signal
+that lies, and the failure only shows up on a desktop.
+
+*Start at logon registers under the account Windows actually logged us into.* The
+task's principal came from `$env:USERNAME`, which on a Microsoft-account or
+Azure-AD desktop is a truncated or mapped form of the name. `Register-ScheduledTask`
+accepts it, the task reads as ready, and it never fires: the silent version of
+start-at-login failing, on exactly the locked-down machine where the rest of the
+install already struggles. It now reads
+`[Security.Principal.WindowsIdentity]::GetCurrent().Name`.
+
+*Long paths are called out before they fail.* `frontend\node_modules` passes 260
+characters, and the CreateFile error that results never mentions the limit. The
+setting is an administrator's, so the setup script does not touch the machine --
+it prints the setting, the command, and where to run it before the build starts.
+
+*winget's answer is read instead of inferred from its exit code.*
+`winget list --id X --exact` can exit 0 while printing "No installed package
+found", and that one boolean chose install, upgrade or "already there".
+
+*Basalt downloads are verified on both platforms.* Upstream publishes
+`release.json` with a sha256 per asset, plus `.minisig`; nothing consumed them.
+A size floor catches an error page but not a truncated or swapped archive, which
+unpacks cleanly and fails at launch. Both installers now pin the digest for the
+exact asset and refuse when it is missing or mismatched, the rule the LocalAI
+card already followed; the extractor was run against the real v0.8.0 manifest.
+
+*Memory on Windows no longer bakes in a dead embedding address.* The installer
+defaulted the embedding endpoint to `http://127.0.0.1:8091/v1`, a port nothing
+listens on there, because llama-cpp-python publishes **no Windows wheel** --
+source only, wanting CMake and a C++ toolchain. The install finished and the
+first memory write failed somewhere the log never looked. The endpoint is now
+stated: the card gained an "Embeddings endpoint" field and a "build one on this
+PC" checkbox, on Windows only, since POSIX always builds its own embedder and has
+no reason to ask. With neither given, the script uses the local port only if
+something is already answering there, and otherwise stops and names both options.
+Opting into the local build without an address still lands on the port it is
+about to start on.
+
+*LocalAI gallery models stop reading "not downloaded" next to their own file.*
+The tell is a `<name>.yaml` in LocalAI's data home, which is `%LOCALAPPDATA%` on
+Windows and `~/.local/share` on POSIX; only the POSIX one was ever checked.
+
+Pinned in `tests/test_windows_hardening.py` without needing a Windows machine:
+the task principal, the long-path warning, the winget check, both checksum
+verifications, the embedding rule and its flag plumbing, and the gallery scan
+with the platform forced. What only hardware can still answer is unchanged: the
+one-liner's first run end to end, a real memory install, cancelling a job
+mid-step, and a bench run.
+
 # [0.5.575] - 2026-12-17
 
 **Memory installs on Windows, and the card answers "will it come back after a

@@ -51,6 +51,26 @@ try {
     if ((Get-Item $zip).Length -lt 2MB) {
         throw "downloaded $($asset.name) is only $((Get-Item $zip).Length) bytes -- that is an error page, not the archive"
     }
+    # Upstream publishes release.json with a sha256 per asset; nothing consumed it
+    # until now. The size floor above catches an error page, but a truncated or
+    # swapped archive unpacks fine and fails at launch. Same rule as the LocalAI
+    # card: no digest for the exact file we are about to run, we do not run it.
+    $manifest = $rel.assets | Where-Object { $_.name -eq 'release.json' } | Select-Object -First 1
+    if (-not $manifest) {
+        throw "release $($rel.tag_name) carries no release.json -- refusing to install an unverified archive"
+    }
+    $want = $null
+    try {
+        $man = Invoke-RestMethod $manifest.browser_download_url -Headers $hdr
+        $entry = $man.assets | Where-Object { $_.name -eq $asset.name } | Select-Object -First 1
+        if ($entry) { $want = "$($entry.sha256)".ToLower() }
+    } catch { Write-Output "release.json unavailable: $($_.Exception.Message)" }
+    if (-not $want) {
+        throw "no sha256 for $($asset.name) in release.json -- refusing to install an unverified archive"
+    }
+    $got = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+    if ($want -ne $got) { throw "checksum mismatch for $($asset.name): expected $want got $got" }
+    Write-Output "checksum verified ($got)"
     Unblock-File -Path $zip -ErrorAction SilentlyContinue   # Mark-of-the-Web
     Expand-Archive $zip -DestinationPath (Join-Path $tmp 'x') -Force
     # The archive may root at basalt-<ver>/: take whatever folder holds bin\basalt.exe.

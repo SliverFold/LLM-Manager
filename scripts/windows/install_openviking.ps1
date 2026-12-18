@@ -11,12 +11,15 @@
 #     Manager's own children -- supervised, restarted if they die, stopped when the
 #     Manager closes. The Manager itself already starts at logon through its
 #     scheduled task, so memory comes back with it.
-#   * Embedding points at an EXISTING OpenAI-compatible endpoint by default
-#     (-EmbedApiBase, e.g. the embedding service on your Linux box). Local
-#     embedding needs llama-cpp-python, which publishes no Windows wheel -- it
-#     compiles from source and wants CMake plus a C++ toolchain. -LocalEmbed opts
-#     into that when you have one; the download and embed_server.py steps only run
-#     then, so a normal install never dies on a compiler it does not need.
+#   * Embedding is STATED, not defaulted: -EmbedApiBase points at any
+#     OpenAI-compatible embeddings endpoint (this machine or another one), and
+#     -LocalEmbed builds one here. Local embedding needs llama-cpp-python, which
+#     publishes no Windows wheel -- it compiles from source and wants CMake plus
+#     a C++ toolchain -- so the local download and embed_server.py steps only run
+#     when -LocalEmbed asks for them. With neither flag the script probes the
+#     local default (http://127.0.0.1:8091/v1) and uses it only if something is
+#     answering; otherwise it stops and says so, rather than writing an ov.conf
+#     whose embedding is a dead address.
 #
 # Hermes profile wiring (openviking plugin, memory.provider, OPENVIKING_* in the
 # profile .env) is done here, step for step with install_openviking.sh step 7,
@@ -25,7 +28,7 @@
 param(
     [string]$OvHome = (Join-Path $HOME '.openviking'),
     [string]$ProfileId = '',
-    [string]$EmbedApiBase = 'http://127.0.0.1:8091/v1',
+    [string]$EmbedApiBase = '',
     [string]$VlmApiBase = 'http://127.0.0.1:8000/v1',
     [string]$VlmModel = 'Qwen3.8',
     [switch]$LocalEmbed,
@@ -77,6 +80,32 @@ Log '=== OpenViking install (Windows) ==='
 Log "home: $OvHome"
 Log "venv: $venv"
 Log "python: $(if ($uv) { 'uv' } else { $py -join ' ' })"
+# Embedding has to be STATED, not guessed. OpenViking cannot write a memory
+# without an embedding endpoint; llama-cpp-python publishes no Windows wheel (so
+# -LocalEmbed wants CMake and a C++ toolchain); and the embedder that already
+# exists is usually on another machine. The old default pointed ov.conf at
+# 127.0.0.1:8091 on a host where nothing listens -- the install finished happily
+# and the first memory write failed somewhere the log never looked.
+$embedDefault = 'http://127.0.0.1:8091/v1'
+if (-not $EmbedApiBase) {
+    if ($LocalEmbed) {
+        # We are about to start one here, so the address is the one it will sit on.
+        $EmbedApiBase = $embedDefault
+    } else {
+        $answered = $false
+        try {
+            $answered = (Invoke-WebRequest "$embedDefault/models" -TimeoutSec 4 -UseBasicParsing).StatusCode -eq 200
+        } catch { }
+        if ($answered) {
+            $EmbedApiBase = $embedDefault
+            Log "embedding: using the endpoint already answering at $embedDefault"
+        } elseif ($DryRun) {
+            $EmbedApiBase = "(not stated -- $embedDefault is silent, so a real run would stop here)"
+        } else {
+            throw "no embedding endpoint: pass -EmbedApiBase <url> for any OpenAI-compatible embeddings endpoint (this machine or another one, e.g. over the tailnet), or -LocalEmbed to build one here (llama-cpp-python has no Windows wheel, so that needs CMake and a C++ toolchain)"
+        }
+    }
+}
 Log "embedding: $EmbedApiBase$(if ($LocalEmbed) { ' (LOCAL embed requested)' })"
 Log "vlm: $VlmApiBase ($VlmModel)"
 if ($DryRun) { Log 'Dry run -- nothing written'; exit 0 }
