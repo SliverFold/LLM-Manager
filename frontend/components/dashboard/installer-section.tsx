@@ -4904,6 +4904,12 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                   {ov.autostart ? t('inst.ovAutostartOn') : t('inst.ovAutostartOff')}
                 </Button>
               )}
+              {ov?.installed && ov.autostart === null && (
+                <span title={t('inst.ovAutostartUnknownHint')}
+                  className="text-[11px] text-muted-foreground">
+                  {t('inst.ovAutostartUnknown')}
+                </span>
+              )}
               {ov?.installed ? (
                 <Button variant="destructive" size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startUninstall('openviking')} disabled={uninstalling !== null || installing !== null || updating !== null}>
                   <Trash2 className="h-3 w-3 mr-1" />

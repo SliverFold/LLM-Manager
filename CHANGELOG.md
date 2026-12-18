@@ -2,6 +2,17 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.573] - 2026-12-17
+
+**The startup control now says when it cannot know.** The control added in
+0.5.572 rendered only when the answer was true or false, so on a machine with no
+service manager — a Windows box, or any host where nothing answers `is-enabled` —
+the card said nothing at all about startup. That is exactly the case where
+silence is worst: a person cannot tell "won't start after a reboot" from "nothing
+was there to ask". Unknown now shows as a plain label with the reason in its
+tooltip, and the toggle appears only where it can act. Both strings in all ten
+dictionaries.
+
 # [0.5.572] - 2026-12-17
 
 Two things that had gone invisible — one by apology, one by accuracy.
