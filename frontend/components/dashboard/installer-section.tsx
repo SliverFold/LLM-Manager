@@ -200,6 +200,9 @@ interface InstallerStatus {
     mode?: 'service' | 'manager' | null;
     owner?: 'service' | 'manager' | 'both' | 'none' | null;
     service_available?: boolean;
+    // 'Will it come back after a reboot?' -- a promise about the chosen mode, not
+    // about what is answering right now, so it needs its own word on the card.
+    reboot?: 'service' | 'manager' | 'mixed' | 'off' | 'unknown' | null;
     profile?: string;
     profiles?: {
       id: string;
@@ -4934,7 +4937,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                   {ov.autostart ? t('inst.ovAutostartOn') : t('inst.ovAutostartOff')}
                 </Button>
               )}
-              {ov?.installed && ov.autostart === null && (
+              {ov?.installed && ov.autostart === null && ov.mode === 'service' && (
                 <span title={t('inst.ovAutostartUnknownHint')}
                   className="text-[11px] text-muted-foreground">
                   {t('inst.ovAutostartUnknown')}
@@ -4952,6 +4955,18 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                 <span title={ov.mode === 'manager' ? t('inst.ovModeHintManager') : t('inst.ovModeHintService')}
                   className="text-[11px] text-muted-foreground">
                   {ov.owner === 'manager' ? t('inst.ovOwnerManager') : t('inst.ovOwnerSystemd')}
+                </span>
+              )}
+              {/* 'run by the Manager' above says who answers now; this says what
+                  happens to the next boot. In manager mode the answer belongs to the
+                  Manager's own start-at-login, which is why the Viking autostart
+                  switch below is not shown there. */}
+              {ov?.installed && ov.reboot && ov.reboot !== 'unknown' && (
+                <span className="text-[11px] text-muted-foreground">
+                  {ov.reboot === 'service' ? t('inst.ovRebootService')
+                    : ov.reboot === 'manager' ? t('inst.ovRebootManager')
+                    : ov.reboot === 'mixed' ? t('inst.ovRebootMixed')
+                    : t('inst.ovRebootOff')}
                 </span>
               )}
               {ov?.installed && (ov.mode === 'manager' ? ov.service_available : true) && (

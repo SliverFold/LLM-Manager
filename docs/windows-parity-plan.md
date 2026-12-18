@@ -368,6 +368,35 @@ error message that told users a port did not exist. `tests/test_windows_refusal.
 pins both directions on both shards: every portable kind must appear in the
 sentence, and a "why not" entry must not exist for a kind the gate accepts.
 
+**5c revised (0.5.575): OpenViking is installable on Windows; the Training Center
+still is not.** Two of the three blockers above turned out not to be blockers, and
+the third was solved by a design choice rather than by finding a Windows service
+manager:
+
+- *"the package pulls llama-cpp-python, which needs a compiler"* — it does not.
+  The PyPI page lists `openviking-*.whl` for **win_amd64**, and the embedder's
+  GGUF model loads through llama.cpp the same way it does here. The Windows
+  install script keeps the embedder optional anyway (`-EmbedApiBase` /
+  `-LocalEmbed`), because pointing `ov.conf` at an embedding endpoint on any other
+  machine is usually the better answer on a box without a spare GPU.
+- *"it runs as two systemd user services"* — 0.5.574 made the *owner* a user
+  choice (mode: service | manager), and manager mode needs no service manager at
+  all: the server and embedder are the Manager's own children, supervised by the
+  watchdog, stopped on Manager exit. The Manager already runs at logon as a
+  scheduled task, so "memory comes back after a reboot" is true on Windows too —
+  and it is now *checked* (the card reads the Manager's own task state instead of
+  claiming it) rather than assumed.
+- *what stays*: `pip install openviking` pulls a Rust core plus a CUDA-flavoured
+  torch, so the install is a multi-hundred-MB download. That is a fact about the
+  package, not a port gap, and the card's install button is the place to discover
+  it — which is why the kind is now gated on the script existing rather than on a
+  judgement about what the Windows box is for.
+
+`install_openviking.ps1` (8 steps, the sh's shape) and `uninstall_openviking.ps1`
+are the port; `tests/test_openviking_windows.py` pins the gate, the flag names the
+dispatcher passes, and that the scripts create **no** service or second logon task.
+Hardware check still owed: a first real install on the Windows box.
+
 ## Section 6 — Packaging ("the AppImage for Windows") — SHAPE CHOSEN + BUILT (0.5.563)
 
 **Decision: a source archive plus a bootstrap script, not a single-file `.exe`.**

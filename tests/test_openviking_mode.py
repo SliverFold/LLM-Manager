@@ -77,6 +77,10 @@ def test_no_units_falls_back_to_the_install_layout(monkeypatch, tmp_path):
     (ov / 'venv' / 'bin').mkdir(parents=True)
     (ov / 'embed_server.py').write_text('#')
     (ov / 'ov.conf').write_text('{}')
+    # A real venv carries both names; pc.venv_python is the one the fallback asks
+    # for, and asking for a name that only exists on some hosts is how the mode
+    # ends up reporting 'nothing to run'.
+    (ov / 'venv' / 'bin' / 'python').write_text('#')
     (ov / 'venv' / 'bin' / 'python3').write_text('#')
     (ov / 'venv' / 'bin' / 'openviking-server').write_text('#')
     real_home = Path.home
@@ -253,3 +257,137 @@ def test_detect_reports_mode_owner_and_reboot_together(monkeypatch, tmp_path):
     assert d['reboot'] == 'manager'
     assert d['service_available'] is False
     assert d['autostart'] is None
+
+
+# ------------------------------------------------------- the other platform ----
+# Everything above was written on a Linux box with systemd. The mode was designed
+# for a Windows box that has neither, and each test here is a place where the
+# Linux-shaped assumption was still in the code: where the venv's executables
+# live, what a path with a space does, and which buttons do anything at all when
+# there is no service manager to call.
+
+def test_windows_fallback_looks_in_scripts_not_bin(monkeypatch, tmp_path):
+    """A Windows venv has no venv/bin directory at all. A fallback that hard-codes
+    bin reports 'nothing to run' for a Viking that installed perfectly, which is
+    exactly the state a Windows user hits first (no units, so the fallback IS the
+    answer)."""
+    _unit_dir(monkeypatch, tmp_path)          # no unit files, like a Windows host
+    monkeypatch.setattr(installer.pc, 'IS_WINDOWS', True)
+    ov = tmp_path / '.openviking'
+    scripts = ov / 'venv' / 'Scripts'
+    scripts.mkdir(parents=True)
+    (ov / 'embed_server.py').write_text('#')
+    (ov / 'ov.conf').write_text('{}')
+    (scripts / 'python.exe').write_text('#')
+    (scripts / 'openviking-server.exe').write_text('#')
+    monkeypatch.setattr(installer.Path, 'home', staticmethod(lambda: tmp_path))
+    cmds = installer.openviking_cmds()
+    assert 'Scripts' in cmds['embed'] and cmds['embed'].endswith('embed_server.py')
+    assert 'openviking-server.exe' in cmds['server']
+
+
+def test_paths_with_a_space_survive_the_build_and_split_round_trip(monkeypatch):
+    """openviking_cmds() builds command STRINGS that children are later started
+    from, and a Windows home is routinely C:\\Users\\Some One. Quoting has to be put
+    on when building and taken off when splitting, in that order, or the Manager
+    execs a program called 'C:\\Users\\Some'."""
+    spaced = r'C:\Users\Some One'
+    assert installer._ov_path_arg(spaced + r'\ov.conf') == '"C:\\Users\\Some One\\ov.conf"'
+    assert installer._ov_path_arg('/home/j/ov.conf') == '/home/j/ov.conf'
+    quoted = installer._ov_path_arg(spaced + r'\venv\Scripts\python.exe') + ' ' + \
+        installer._ov_path_arg(spaced + r'\embed_server.py')
+    monkeypatch.setattr(installer.pc, 'IS_WINDOWS', True)
+    argv = installer._ov_split(quoted)
+    assert len(argv) == 2
+    assert argv[0].endswith('python.exe') and ' ' in argv[0]
+    assert argv[1].endswith('embed_server.py')
+    # POSIX: same quoting rule, and the POSIX lexer takes the quotes back off.
+    monkeypatch.setattr(installer.pc, 'IS_WINDOWS', False)
+    posix = installer._ov_split('"/home/Some One/venv/bin/python" "/home/Some One/embed_server.py"')
+    assert posix == ['/home/Some One/venv/bin/python', '/home/Some One/embed_server.py']
+
+
+def test_stop_reaches_a_child_adopted_from_the_pid_file(monkeypatch, tmp_path):
+    """After a Manager restart the children are still running and the pid file is
+    the only proof of them. A stop that looked only at its own handles would say
+    'stopped' while a server went on holding :1934."""
+    _isolate_state(monkeypatch, tmp_path)
+    installer.OPENVIKING_CHILDREN.clear()
+    installer.OPENVIKING_PID_FILE.write_text(json.dumps({'server': 424242}))
+    killed, alive = [], {'pid': True}
+
+    def kill_tree(pid):
+        killed.append(pid)
+        alive['pid'] = False
+
+    monkeypatch.setattr(installer.pc, 'kill_tree', kill_tree)
+    monkeypatch.setattr(installer.pc, 'pid_alive', lambda pid: alive['pid'])
+    ok, err, stopped = installer.openviking_children_stop()
+    assert ok and err is None
+    assert killed == [424242]
+    assert stopped == ['server (adopted)']
+    installer.OPENVIKING_CHILDREN.clear()
+
+
+def test_power_toggle_follows_the_owner(monkeypatch, tmp_path):
+    """The power button was systemctl-only, so in manager mode -- the default on a
+    host with no service manager -- it answered an error and did nothing. It has to
+    start/stop the Manager's own children there, without changing the mode."""
+    _isolate_state(monkeypatch, tmp_path)
+    calls = []
+    monkeypatch.setattr(installer, 'openviking_mode', lambda: 'manager')
+    monkeypatch.setattr(installer, 'openviking_children_start',
+                        lambda reason='': (calls.append(('start', reason)), (True, None))[1])
+    monkeypatch.setattr(installer, 'openviking_children_stop',
+                        lambda: (calls.append(('stop', None)), (True, None, ['server']))[1])
+    assert installer.openviking_toggle('start') == (True, None)
+    assert installer.openviking_toggle('stop') == (True, None)
+    assert calls == [('start', 'toggle'), ('stop', None)]
+    # service mode with no systemctl: name the way out instead of a bare error
+    monkeypatch.setattr(installer, 'openviking_mode', lambda: 'service')
+    monkeypatch.setattr(installer.shutil, 'which', lambda n: None)
+    ok, err = installer.openviking_toggle('start')
+    assert ok is None and 'Run OpenViking with the Manager' in err.replace(
+        'run OpenViking with the Manager', 'Run OpenViking with the Manager')
+
+
+def test_autostart_in_manager_mode_points_at_the_manager(monkeypatch, tmp_path):
+    """'Start at login' in manager mode is a question about the Manager, not about
+    Viking. Enabling a unit that will never run, or flipping the Manager's own
+    logon setting behind the user's back, are both worse than saying where the real
+    switch is."""
+    _isolate_state(monkeypatch, tmp_path)
+    monkeypatch.setattr(installer, 'openviking_mode', lambda: 'manager')
+    monkeypatch.setattr(installer.shutil, 'which', lambda n: '/usr/bin/systemctl')
+    calls = []
+    monkeypatch.setattr(installer, '_run',
+                        lambda *a, **k: calls.append(a) or (0, ''))
+    ok, err = installer.openviking_autostart(True)
+    assert ok is None and 'start-at-login' in err
+    assert calls == []          # nothing was enabled behind the user
+
+
+def test_detect_reads_the_windows_venv_layout(monkeypatch, tmp_path):
+    """Windows puts site-packages in venv/Lib, with no pythonX.Y directory between.
+    Reading only lib/python*/ would call an installed Viking 'missing: server'."""
+    _isolate_state(monkeypatch, tmp_path)
+    monkeypatch.setattr(installer.pc, 'IS_WINDOWS', True)
+    # the Manager's own logon task, asked rather than assumed
+    tasks = {'state': 'Ready'}
+    monkeypatch.setattr(installer.pc, 'win_task_states',
+                        lambda: {'vllm-manager-backend': tasks['state']})
+    site = tmp_path / '.openviking' / 'venv' / 'Lib' / 'site-packages'
+    site.mkdir(parents=True)
+    (site / 'openviking-0.5.9.dist-info').mkdir()
+    monkeypatch.setattr(installer.Path, 'home', staticmethod(lambda: tmp_path))
+    monkeypatch.setattr(installer, 'openviking_mode', lambda: 'manager')
+    monkeypatch.setattr(installer, 'openviking_owner', lambda: 'none')
+    monkeypatch.setattr(installer, 'openviking_units_installed', lambda: False)
+    monkeypatch.setattr(installer, 'detect_openviking_profiles', lambda: [])
+    monkeypatch.setattr(installer.shutil, 'which', lambda n: None)
+    d = installer.detect_openviking()
+    assert d['installed_at'] is not None
+    assert d['reboot'] == 'manager'
+    # turn the Manager's logon task off and the claim goes with it
+    tasks['state'] = 'Disabled'
+    assert installer.detect_openviking()['reboot'] == 'off'

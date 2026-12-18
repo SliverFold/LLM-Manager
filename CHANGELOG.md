@@ -2,6 +2,60 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.575] - 2026-12-17
+
+**Memory installs on Windows, and the card answers "will it come back after a
+reboot?".** The first Windows release decided OpenViking would stay on Linux.
+Two of its three stated blockers were wrong: the package publishes **win_amd64**
+wheels on PyPI (no compiler needed), and the "it runs as two systemd services"
+objection had already been answered by the owner choice in 0.5.574 — manager mode
+needs no service manager at all. What was actually missing was the install script,
+so it was written: `scripts/windows/install_openviking.ps1` and
+`uninstall_openviking.ps1`, the shell script's eight steps in PowerShell (venv,
+packages, embedding, `ov.conf`, CLI config, import check, Hermes profile wiring),
+with the same rules the others follow — every step verified, a step that reports
+failure stops the job, existing configs never overwritten, `-DryRun` shows the
+plan. Memory on Windows therefore starts as the Manager's own child, comes back
+when the Manager's logon task starts it, and points at an embedding endpoint
+wherever that is (`-EmbedApiBase`, or `-LocalEmbed` to build one locally); no
+service or second logon task is created, because that would be a second owner
+starting behind the card.
+
+Fixing the port also flushed out Linux-shaped assumptions in the shared code, all
+of them real:
+
+- **`venv/bin` was assumed.** A Windows venv keeps its executables in
+  `venv\Scripts\*.exe`, so the fallback commands (used when there are no unit
+  files, which is every Windows host) found nothing and manager mode reported
+  "nothing to run" after a successful install.
+- **A path with a space broke the start.** `C:\Users\Some One` was quoted when the
+  command string was built and then split again without unquoting, so the Manager
+  would have exec'd a program called `C:\Users\Some`. Build-and-split is now one
+  pair of helpers with that round trip pinned by a test.
+- **Stop could not reach a child it had adopted.** After a Manager restart the
+  children are still running and the pid file is the only proof of them; the stop
+  path called a function that does not exist, so it raised and left a server
+  holding port 1934 while the card said stopped.
+- **The power button was systemctl-only**, so in manager mode — the default where
+  there is no service manager — it answered an error and did nothing. It now
+  follows whoever the card names as owner; changing the owner stays a separate
+  button, because only that one has to stop one side and start the other.
+- **The installed-version check missed the Windows layout** (`venv/Lib/
+  site-packages`, no `pythonX.Y` directory between), which made an installed
+  Viking read as missing.
+- **"Comes back after a reboot" was a guess.** It now follows the owner the user
+  chose, and on Windows it is checked: the Manager's own logon task is what brings
+  memory back, so if that task is disabled the card says *will not start by
+  itself* instead of promising. The card has a line for that answer in all ten
+  languages, and hides the Viking startup switch in manager mode, where the real
+  setting is the Manager's own.
+
+Tests: `tests/test_openviking_windows.py` (gate, flag names the dispatcher
+actually passes, no service created), plus six in `tests/test_openviking_mode.py`
+covering the Scripts layout, the spaced path, adopted-child stop, the power
+button's two owners, autostart in manager mode, and the Windows version check. The
+first real install on the Windows box is still owed.
+
 # [0.5.574] - 2026-12-17
 
 **OpenViking now has a chosen owner: a service, or the Manager's own processes.**

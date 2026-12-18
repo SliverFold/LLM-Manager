@@ -44,7 +44,12 @@ def test_unported_kinds_explain_themselves():
 
 
 def test_gate_and_reason_agree_on_the_training_and_memory_kinds():
-    for kind in ('llamafactory', 'unsloth', 'openviking'):
+    for kind in ('llamafactory', 'unsloth'):
         assert installer._windows_job_cmd(kind, {}, 'install') is None, kind
         assert '--' in installer._windows_unsupported(kind), \
             f'{kind} is refused with a shrug instead of a reason'
+    # OpenViking crossed the gate (0.5.575): the package has a Windows wheel and
+    # the Manager runs it as its own child where there is no service manager. If it
+    # ever regresses behind the gate, the reason table has to say why again.
+    assert installer._windows_job_cmd('openviking', {}, 'install') is not None
+    assert 'openviking' not in installer.WINDOWS_UNPORTED_WHY
