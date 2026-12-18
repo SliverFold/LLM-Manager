@@ -605,6 +605,60 @@ equivalent — `systemctl`, `journalctl`, `pgrep`, `pkill`, `nmcli`, `ufw`,
 on a real tree, and a hub-cache symlink counted once — and
 `tests/test_windows_platform_compat.py` for the naming rule on both fakes.
 
+### Fifth pass — `get_gpu_info`, venv layouts, and the Hermes CLI (same release)
+
+The Windows GPU path did not exist: `_gpu_amd_sysfs` needs `/sys`, `_gpu_metrics_rocm`
+skips Windows, and there is no `rocm-smi` there, so `get_gpu_info()` returned `[]` on
+an AMD desktop. That blanked the GPU widget, gave the ComfyUI picker no cards to
+select (so its Start button no-oped behind a `selectedGpu === null` guard), and left
+`_gpu_free_gb()` empty — the pre-start VRAM checks then quietly did nothing, and
+`_get_gpu_vram_gb` fell through to its 16 GB default on a 12 GB card.
+
+`_gpu_windows()` now answers from WMI (`Get-CimInstance Win32_VideoController` through
+`pc.powershell`, TTL-cached because `/api/gpu`, the service poller and the fit
+estimates all ask). Names and vendors are trustworthy. **Sizes usually are not**:
+`AdapterRAM` is a field drivers populate with only 32 bits, so it reads exactly
+`0xFFFFFFFF` on every card bigger than 4 GiB — which is every card this manager runs
+models on. A reading of exactly that value is treated as *no reading*: the card
+reports zero memory and carries `memory_unknown`, and `_gpu_free_gb` leaves it out of
+the budget map entirely rather than entering it with 0 bytes free (in the map it would
+mean "no room for anything" and refuse to start; out of it the caller knows the number
+is not knowable here). A genuine 64-bit reading — newer drivers do report one — is
+believed. The remaining honesty problem is `_get_gpu_vram_gb`'s 16 GB default, which a
+Windows AMD card still lands on; the alternatives (`dxdiag`, DXGI through a compiled
+helper, the engine's own log lines) all need a real desktop to choose between.
+
+Also fixed in this pass, all the same "right call, POSIX-shaped part" family:
+
+- **Nine more venv layouts.** `<venv>/bin/python` was written out in the ComfyUI
+  Start argv (and in the matcher that reads that same command line back — so Stop
+  missed it too), in four media launchers (wangp, acestep, sglang, TensorRT-LLM), in
+  six "is it installed" probes (`detect_vllm`, `detect_paiton`, `detect_qwen`,
+  unsloth, LLaMA-Factory, guidellm) and in three Training Center paths. All go
+  through `pc.venv_bin` / `pc.venv_python` now, and
+  `test_venv_executables_are_never_spelled_with_a_posix_bin_directory` rejects the
+  literal.
+- **The Hermes CLI was "not found" on a Windows box that has Hermes.** Three copies
+  of the candidate list existed (the app, the gateway-restart route, the installer's
+  detection) and none of them knew the native install under
+  `%LOCALAPPDATA%\hermes\bin`, which is where the friend setup script looks. One
+  helper, `pc.hermes_bin_candidates()`, with the Windows home first there and `~/.hermes`
+  only as the POSIX (or WSL2) location.
+- **`rocm-smi --showpids` ran on every status poll on Windows**, guarded but always
+  failing, putting an error in the log on each TTL while the sibling AMD probes
+  already skipped the platform.
+
+**Still open in this family, and what each needs.** The unsloth / LLaMA-Factory
+detectors read pip metadata at `lib/python*/site-packages/`, which is the POSIX venv
+layout — a Windows venv keeps `Lib/site-packages` with no version directory; those
+kinds have no Windows installer, so the card should be hidden there rather than
+probed wrongly, and that is frontend work. `shutil.which` plus `~/.npm-global/bin`
+and `~/.lmstudio/bin` resolve the npm CLIs (codex, qwen, aider) and `lms`, none of
+which is where npm or LM Studio put them on Windows (`%APPDATA%\npm\<name>.cmd` — and
+a `.cmd` needs `cmd /c`, which `Popen` will not do for a bare path). Whether the
+Windows Hermes CLI ships `hermes.exe` or a `.cmd` shim is still unverified, and the
+same question applies to `lms`.
+
 **Known and left alone, on purpose.** `os.chmod(0o600)` on `auth.json`, key files
 and `friends.json` is decorative on Windows (it toggles one read-only bit); the
 protection is the per-user `%USERPROFILE%` ACL, which is why the intent still

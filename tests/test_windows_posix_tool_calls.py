@@ -131,3 +131,28 @@ def test_path_environment_uses_the_platform_separator():
     assert not offenders, (
         'PATH assembled with a literal separator — use os.pathsep (":" here, ";" '
         'on Windows): ' + ', '.join(offenders))
+
+
+def test_venv_executables_are_never_spelled_with_a_posix_bin_directory():
+    """A venv puts its executables in <venv>/bin here and <venv>\\Scripts\\ there.
+
+    Seven sites had `<venv>/bin/x` written out — the ComfyUI Start button, three
+    media launchers, and four "is it installed" probes — and each one was a
+    FileNotFoundError or a silent "not installed" on a Windows box. pc.venv_bin /
+    pc.venv_python know both spellings; this keeps the third way of saying it out
+    of the code base.
+    """
+    offenders = []
+    scan = ('app.py', 'installer.py', 'media_gallery.py',
+            'traincenter/api.py', 'traincenter/runs.py', 'traincenter/datasets.py')
+    posix_bin = re.compile(r"""\.venv/bin/|venv[^)]*\)\s*/\s*['\"]bin['\"]\s*/|/ 'bin' / '(python|[\w-]+\.cli)'""")
+    for name in scan:
+        path = ROOT / name
+        if not path.exists():
+            continue
+        for i, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+            if posix_bin.search(line) and not line.lstrip().startswith('#'):
+                offenders.append(f'{name}:{i}: {line.strip()}')
+    assert not offenders, (
+        'POSIX venv layout spelled out — use pc.venv_bin(dir, name) or '
+        'pc.venv_python(dir): ' + ', '.join(offenders))

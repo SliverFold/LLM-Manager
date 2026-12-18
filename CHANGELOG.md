@@ -119,6 +119,33 @@ literal separator. `tests/test_model_sizes.py` measures the size fallback on a r
 tree, and `tests/test_windows_platform_compat.py` pins the naming rule for both
 platforms.
 
+### Fixed — the GPU it could not see, and fifteen more venv paths
+
+A fifth pass over the loaders, harnesses and detection code found the platform
+branch that was missing entirely: **`get_gpu_info()` had no Windows path**, so on an
+AMD desktop it returned an empty list. The GPU widget went blank, the ComfyUI picker
+had no card to select (its Start button quietly did nothing), the VRAM budget map came
+back empty so the pre-start fit checks skipped themselves, and every fit estimate fell
+through to a 16 GB default — on a 12 GB card. `get_gpu_info()` now falls back to WMI
+there. The card *names* are trustworthy; the *sizes* generally are not, because
+`Win32_VideoController.AdapterRAM` saturates at exactly `0xFFFFFFFF` on every card
+over 4 GiB. A reading of exactly that value is reported as unknown, and an unknown
+card is left out of the VRAM budget map rather than entered as "0 bytes free", which
+would have refused to start anything. A real 64-bit reading is believed.
+
+- **Fifteen venv paths were spelled the POSIX way.** `<venv>/bin/python` appeared in
+  the ComfyUI Start argv *and* in the matcher that reads that same command line back
+  (so Stop missed the server it had started), in four media launchers, in six
+  "is it installed" probes — where it reads as *not installed* — and in three
+  Training Center paths. All use `pc.venv_bin` / `pc.venv_python` now, with a test
+  that rejects the literal.
+- **Hermes was "not found" on a Windows box that has Hermes.** Three copies of the
+  candidate list existed and none knew the native install under
+  `%LOCALAPPDATA%\hermes\bin` — the location the Manager's own friend setup script
+  resolves. One helper now, `pc.hermes_bin_candidates()`.
+- **`rocm-smi --showpids` was asked on every status poll** on a platform where it
+  does not exist, adding a log error per TTL.
+
 # [0.5.570] - 2026-12-17
 
 Two passes over the Windows port, asking the same question each time: what does

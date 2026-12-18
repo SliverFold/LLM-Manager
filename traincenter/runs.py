@@ -238,7 +238,7 @@ def _lf_command(run_dir, model, preset, seq, batch, epochs, max_steps,
         return None, (f"Unknown chat template '{template}' — pick one of: "
                       + ', '.join(sorted(_LF_TEMPLATES)))
     venv = backend.get('venv') or ''
-    cli = Path(venv) / 'bin' / 'llamafactory-cli'
+    cli = Path(pc.venv_bin(venv, 'llamafactory-cli'))
     if not cli.exists():
         return None, 'LLaMA-Factory CLI not found — install it from the card first.'
     try:
@@ -373,7 +373,7 @@ def create_run(params, backend, free_mb=None, engine='unsloth'):
         script = run_dir / 'script.py'
         script.write_text(_run_script(cfg), encoding='utf-8')
         write_json(run_dir / 'config.json', cfg)
-        env_python = str(backend.get('venv') and Path(backend['venv']) / 'bin' / 'python')
+        env_python = str(backend.get('venv') and pc.venv_bin(backend['venv'], 'python'))
         if multi:
             # Unsloth multi-GPU is their own 'coming soon' — experimental.
             # torchrun ranks make the HF Trainer inside the script DDP-aware.

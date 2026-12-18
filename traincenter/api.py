@@ -9,6 +9,8 @@ import shutil
 import time
 from pathlib import Path
 
+import platform_compat as pc
+
 from flask import Blueprint, jsonify, request
 
 from . import adapters, datasets, engines, hardware, presets, runs, security
@@ -368,7 +370,7 @@ def datasets_download():
     except (TypeError, ValueError):
         max_records = 2000
     cmd, slug, log = datasets.download_cmd(
-        Path(backend['venv']) / 'bin' / 'python', hf_id,
+        Path(pc.venv_bin(backend['venv'], 'python')), hf_id,
         split, subset, max_records)
     # Data args travel via HF_* env vars — the request body never reaches
     # argv (CodeQL #218 closed structurally; validators stay as defense in

@@ -271,7 +271,7 @@ def detect_vllm(venv=None):
     # binary this probe executes.
     venv_path = Path(_bounded_path(venv, os.path.expanduser('~/vllm-venv'), 'venv'))
     out = {'installed': False, 'venv': str(venv_path), 'version': None, 'rocm_version': None, 'cuda_version': None, 'installed_at': None, 'detail': ''}
-    if (venv_path / 'bin' / 'python').exists():
+    if Path(pc.venv_python(venv_path)).exists():
         # vLLM version + torch version (carries the +rocmX.Y.Z tag).
         # Read the pip metadata, do NOT import: `import vllm, torch` costs
         # ~5 CPU-seconds of torch/vllm init just to print two strings (and
@@ -283,7 +283,7 @@ def detect_vllm(venv=None):
         sysdirs = [str(d) for d in venv_path.glob('lib/python*/site-packages/_rocm_sdk_*/lib/rocm_sysdeps/lib')]
         if sysdirs:
             env['LD_LIBRARY_PATH'] = ':'.join(sysdirs + [env.get('LD_LIBRARY_PATH') or '']).rstrip(':')
-        rc, txt = _run([str(venv_path / 'bin' / 'python'), '-c', probe], timeout=20, env=env)
+        rc, txt = _run([pc.venv_python(venv_path), '-c', probe], timeout=20, env=env)
         lines = [l for l in txt.strip().splitlines() if l.strip()]
         if rc == 0 and lines:
             out['installed'] = True
@@ -321,8 +321,8 @@ def detect_paiton(venv=None):
     # Bounded like detect_vllm: the venv arg picks the python binary to run.
     venv_path = Path(_bounded_path(venv, os.path.expanduser('~/vllm-venv'), 'venv'))
     out = {'installed': False, 'version': None, 'detail': ''}
-    if (venv_path / 'bin' / 'python').exists():
-        py = str(venv_path / 'bin' / 'python')
+    if Path(pc.venv_python(venv_path)).exists():
+        py = pc.venv_python(venv_path)
         rc, txt = _run([py, '-m', 'pip', 'show', 'paiton-vllm-plugin'], timeout=10)
         if rc == 0 and 'paiton-vllm-plugin' in txt:
             out['installed'] = True
@@ -342,8 +342,8 @@ def detect_qwen(venv=None):
     venv_path = Path(_bounded_path(venv, os.path.expanduser('~/vllm-venv'), 'venv'))
     out = {'installed': False, 'agent': False, 'code': False, 'version': None, 'installed_at': None, 'detail': '',
            'connected_to': tool_connected_to('qwen')}
-    if (venv_path / 'bin' / 'python').exists():
-        py = str(venv_path / 'bin' / 'python')
+    if Path(pc.venv_python(venv_path)).exists():
+        py = pc.venv_python(venv_path)
         rc, txt = _run([py, '-m', 'pip', 'show', 'qwen-agent'], timeout=10)
         if rc == 0 and 'qwen-agent' in txt:
             out['agent'] = True
@@ -1169,13 +1169,9 @@ def detect_hermes():
     out = {'installed': False, 'version': None, 'webapp_enabled': None, 'webapp_reachable': False, 'installed_at': None, 'detail': ''}
     hermes = shutil.which('hermes')
     if not hermes:
-        for cand in (
-            Path.home() / '.hermes' / 'hermes-agent' / '.hermes' / 'bin' / 'hermes',
-            Path.home() / '.local' / 'bin' / 'hermes',
-            Path.home() / '.hermes' / 'bin' / 'hermes',
-        ):
-            if cand.exists():
-                hermes = str(cand)
+        for cand in pc.hermes_bin_candidates():
+            if os.path.exists(cand):
+                hermes = cand
                 break
     if not hermes:
         return out
@@ -1305,9 +1301,9 @@ def detect_unsloth():
             installed_at = _iso_mtime(infos[0])
     except OSError:
         pass
-    installed = (venv / 'bin' / 'python').exists() and cli is not None
+    installed = Path(pc.venv_python(venv)).exists() and cli is not None
     return {'installed': installed, 'version': version, 'installed_at': installed_at,
-            'dir': str(unsloth_dir), 'venv': str(venv) if (venv / 'bin' / 'python').exists() else None,
+            'dir': str(unsloth_dir), 'venv': str(venv) if Path(pc.venv_python(venv)).exists() else None,
             'detail': str(cli) if cli else ('no venv at ' + str(venv))}
 
 
@@ -1325,9 +1321,9 @@ def detect_llamafactory():
             installed_at = _iso_mtime(infos[0])
     except OSError:
         pass
-    installed = (venv / 'bin' / 'python').exists() and cli.exists()
+    installed = Path(pc.venv_python(venv)).exists() and cli.exists()
     return {'installed': installed, 'version': version, 'installed_at': installed_at,
-            'dir': str(lf_dir), 'venv': str(venv) if (venv / 'bin' / 'python').exists() else None,
+            'dir': str(lf_dir), 'venv': str(venv) if Path(pc.venv_python(venv)).exists() else None,
             'detail': str(cli) if cli.exists() else ('no venv at ' + str(venv))}
 
 
@@ -1481,7 +1477,7 @@ def detect_guidellm(venv='~/guidellm-venv'):
         'version': None,
         'detail': '',
     }
-    py = home / 'bin' / 'python'
+    py = Path(pc.venv_python(home))
     if not py.exists():
         out['detail'] = f'no venv at {home}'
         return out
@@ -1506,7 +1502,7 @@ def detect_intel_venv(venv='~/.eval-venv'):
     venv. Filesystem-only, same reasoning as detect_guidellm."""
     home = Path(os.path.expanduser(venv))
     out = {'installed': False, 'venv': str(home), 'version': None, 'detail': ''}
-    py = home / 'bin' / 'python'
+    py = Path(pc.venv_python(home))
     if not py.exists():
         out['detail'] = f'no venv at {home}'
         return out

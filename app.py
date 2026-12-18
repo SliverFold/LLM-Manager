@@ -658,6 +658,88 @@ def _nvidia_csv(fields):
     return [ln for ln in result.stdout.strip().split('\n') if ln.strip()]
 
 
+_GPU_WIN_TTL = 10.0
+_GPU_WIN_CACHE = {'ts': 0.0, 'gpus': None}
+
+
+def _gpu_windows_uncached():
+    """The Windows GPU list from WMI: names are trustworthy, sizes mostly are not.
+
+    Win32_VideoController.AdapterRAM is a 32-bit field that saturates at
+    0xFFFFFFFF (4 GiB) -- below every card this manager puts a model on -- so a
+    reading of exactly that value is treated as "no reading" rather than as a 4 GB
+    card. Those cards report zero memory and carry `memory_unknown`, which keeps
+    them OUT of the VRAM budget map (the same way a box with no GPU monitor at all
+    is handled) instead of in it with 0 bytes free, which would refuse to start
+    anything. NVIDIA on Windows never gets here: nvidia-smi answers with real
+    numbers first.
+    """
+    try:
+        r = pc.powershell(
+            'Get-CimInstance Win32_VideoController | '
+            'Select-Object -Property Name, AdapterRAM | ConvertTo-Json -Compress',
+            timeout=20)
+        raw = (r.stdout or '').strip()
+        if r.returncode != 0 or not raw:
+            return []
+        rows = json.loads(raw)
+    except Exception:
+        return []
+    if isinstance(rows, dict):
+        rows = [rows]
+    out, seen = [], set()
+    for row in rows:
+        name = str(row.get('Name') or '').strip()
+        # A desktop often exposes the same physical card twice (the render
+        # driver alongside the real one); one entry per distinct name.
+        if not name or name.lower() in seen:
+            continue
+        seen.add(name.lower())
+        low = name.lower()
+        if any(k in low for k in ('nvidia', 'geforce', 'rtx', 'gtx', 'quadro')):
+            vendor = 'nvidia'
+        elif any(k in low for k in ('radeon', 'amd', 'firepro', 'instinct')):
+            vendor = 'amd'
+        else:
+            vendor = 'other'
+        try:
+            ram = int(row.get('AdapterRAM') or 0)
+        except (TypeError, ValueError):
+            ram = 0
+        # The lie is the exact saturated value: drivers that cannot report more
+        # than 32 bits stop at 0xFFFFFFFF. Anything above that is a driver that
+        # does report 64 bits correctly, and is believed.
+        known = ram > 0 and ram != 0xFFFFFFFF
+        out.append({
+            'index': len(out),
+            'name': name,
+            'vendor': vendor,
+            'utilization': 0.0,
+            'memory_used': 0.0,
+            'memory_total': (ram / 1024 ** 2) if known else 0.0,
+            'memory_unknown': not known,
+            'temperature': 0.0,
+            'memory_temperature': 0.0,
+            'power_draw': 0.0,
+            'power_limit': 0,
+            'clock_mhz': 0.0,
+            'mem_clock_mhz': 0.0,
+        })
+    return out
+
+
+def _gpu_windows():
+    """TTL-cached, because /api/gpu, the service poller and the fit estimates all
+    ask, and each uncached ask is a PowerShell process."""
+    now = time.time()
+    if _GPU_WIN_CACHE['gpus'] is not None and now - _GPU_WIN_CACHE['ts'] < _GPU_WIN_TTL:
+        return _GPU_WIN_CACHE['gpus']
+    gpus = _gpu_windows_uncached()
+    _GPU_WIN_CACHE['ts'] = now
+    _GPU_WIN_CACHE['gpus'] = gpus
+    return gpus
+
+
 def get_gpu_info():
     """Get GPU info — AMD via amdgpu sysfs first (µs, no subprocess), rocm-smi
     CLI for kernels without the sysfs files, nvidia-smi as the NVIDIA path."""
@@ -743,6 +825,11 @@ def get_gpu_info():
             })
         if gpus:
             return gpus
+    if pc.IS_WINDOWS:
+        # Neither AMD source exists there (no sysfs, no rocm-smi), and NVIDIA was
+        # just tried by name. WMI at least names the cards, which is what the GPU
+        # widget, the ComfyUI picker and the card list need.
+        return _gpu_windows()
     return []
 
 _GPU_PIDS_TTL = 10.0
@@ -757,6 +844,13 @@ def _rocm_pid_vram(ttl=_GPU_PIDS_TTL):
     if now - _GPU_PIDS_CACHE['ts'] < ttl:
         return _GPU_PIDS_CACHE['map']
     m = None
+    if pc.IS_WINDOWS:
+        # No rocm-smi there (ROCm on Windows is a SDK, not this CLI), and the
+        # sibling AMD probes already skip Windows — asking anyway put an error in
+        # the log on every status poll.
+        _GPU_PIDS_CACHE['ts'] = now
+        _GPU_PIDS_CACHE['map'] = None
+        return None
     try:
         result = subprocess.run(
             [_rocm_smi(), '--showpids'],
@@ -3084,10 +3178,15 @@ def _gpu_free_gb():
     frees on its own, and is credited separately via own_cards.
     """
     try:
-        # get_gpu_info() reports memory in MB on both vendor paths.
+        # get_gpu_info() reports memory in MB on both vendor paths. A card whose
+        # size could not be read (a Windows AMD card, where WMI's AdapterRAM
+        # saturates at 4 GiB) is left out entirely rather than entered as 0 free:
+        # in the map it would mean "no room for anything", out of it the caller
+        # knows the budget simply cannot be measured here.
         return {
             int(g['index']): max(0.0, (g.get('memory_total') or 0) - (g.get('memory_used') or 0)) / 1024
             for g in (get_gpu_info() or [])
+            if not g.get('memory_unknown')
         }
     except Exception:
         return {}
@@ -8943,14 +9042,9 @@ def _hermes_bin():
     b = shutil.which('hermes')
     if b:
         return b
-    hb = pc.exe_name('hermes')
-    for cand in (
-        Path.home() / '.hermes' / 'hermes-agent' / '.hermes' / 'bin' / hb,
-        Path.home() / '.local' / 'bin' / hb,
-        Path.home() / '.hermes' / 'bin' / hb,
-    ):
-        if cand.exists():
-            return str(cand)
+    for cand in pc.hermes_bin_candidates():
+        if os.path.exists(cand):
+            return cand
     return None
 
 
@@ -14173,6 +14267,14 @@ def get_comfyui_status():
     return jsonify(result)
 
 # --- ComfyUI stop (kill button) ---
+# The headless launcher's Python, as a constant RELATIVE path (cwd is the
+# checkout, so no user-supplied path ever enters the command line -- CodeQL
+# #157). A venv puts its interpreter in bin/ here and Scripts/python.exe there,
+# and both the launch and the matcher that reads our own command line back have
+# to use the same spelling, which is why it is computed once here.
+_COMFY_PY = str(pc.venv_bin(Path('.venv'), 'python'))
+
+
 def _comfyui_cmdline_match(cmd):
     """True if a process cmdline looks like a ComfyUI server — headless
     (python main.py from a ComfyUI checkout) or the GUI desktop app
@@ -14183,7 +14285,7 @@ def _comfyui_cmdline_match(cmd):
         return True
     # Headless launches from this manager use a CONSTANT relative argv
     # ('.venv/bin/python … main.py', cwd=<checkout>) — see start_comfyui / CodeQL #157.
-    if cmd.split()[:1] == ['.venv/bin/python'] and 'main.py' in cmd:
+    if cmd.split()[:1] == [_COMFY_PY] and 'main.py' in cmd:
         return True
     if 'comfyui-desktop' in cmd or 'comfyui-standalone' in cmd:
         return True
@@ -14338,7 +14440,7 @@ def start_comfyui():
         return jsonify({'success': False, 'message': f'No venv at {comfy_dir} — install ComfyUI first'})
 
     cmd = [
-        '.venv/bin/python', '-s', '-u', 'main.py',
+        _COMFY_PY, '-s', '-u', 'main.py',
         '--disable-assets', '--reserve-vram', '3',
     ]
     # Comfy Desktop instance model paths (same as the launch scripts)
@@ -14794,11 +14896,11 @@ def _media_backend_cmd(slug, d, port, model=None):
         return ([str(web), '--root', str(d),
                  '--host', '127.0.0.1', '--port', str(port)], str(d), {})
     if slug == 'wangp':
-        return ([str(d / '.venv/bin/python'), str(d / 'wgp.py'),
+        return ([pc.venv_bin(d / '.venv', 'python'), str(d / 'wgp.py'),
                  '--server_port', str(port)], str(d),
                 {'GRADIO_SERVER_NAME': '127.0.0.1'})
     if slug == 'acestep':
-        return ([str(d / '.venv/bin/acestep'), '--server_port', str(port)],
+        return ([pc.venv_bin(d / '.venv', 'acestep'), '--server_port', str(port)],
                 str(d), {'GRADIO_SERVER_NAME': '127.0.0.1'})
     if slug == 'localai':
         # Same single binary, one name per platform (mudler/LocalAI ships
@@ -14881,11 +14983,11 @@ def _media_backend_cmd(slug, d, port, model=None):
             # AITER attention kernels aren't Radeon-ready yet (AMD docs call
             # out the R9700/9070 explicitly) — fall back to Triton.
             env['SGLANG_USE_AITER'] = '0'
-        return ([str(d / '.venv/bin/sglang'), 'serve', '--model-path',
+        return ([pc.venv_bin(d / '.venv', 'sglang'), 'serve', '--model-path',
                  model or '', '--host', '127.0.0.1', '--port', str(port)],
                 str(d), env)
     if slug == 'tensorrt':
-        return ([str(d / '.venv/bin/trtllm-serve'), model or '',
+        return ([pc.venv_bin(d / '.venv', 'trtllm-serve'), model or '',
                  '--port', str(port)], str(d), {})
     if slug == 'koboldcpp':
         # Names differ per platform and so do the CUDA/CPU spellings (upstream:
@@ -16999,15 +17101,7 @@ def restart_hermes_gateway():
     gateway session). The desktop app / webapp UI will reconnect in a few
     seconds.
     """
-    hermes = shutil.which('hermes')
-    if not hermes:
-        for cand in (
-            Path.home() / '.hermes' / 'hermes-agent' / '.hermes' / 'bin' / 'hermes',
-            Path.home() / '.local' / 'bin' / 'hermes',
-        ):
-            if cand.exists():
-                hermes = str(cand)
-                break
+    hermes = _hermes_bin()
     if not hermes:
         return jsonify({'success': False, 'message': 'hermes not found — install Hermes first'}), 400
     try:

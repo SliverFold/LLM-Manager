@@ -259,6 +259,31 @@ def uid_gid():
     return os.getuid(), os.getgid()
 
 
+def hermes_bin_candidates():
+    """Where the Hermes CLI can be on this box, in the order worth trying.
+
+    Three copies of this list existed (the app, the gateway-restart route, the
+    installer's detection), and none of them knew the native Windows install:
+    Hermes keeps its data and its bin under %LOCALAPPDATA%\\hermes there -- the
+    same location the friend setup script resolves, and the reason a Windows box
+    with Hermes installed still got "hermes not found" from the skins and profile
+    cards. ~/.hermes is the POSIX home; it can also exist on Windows as a WSL2
+    install, which the native manager must not run.
+    """
+    hb = exe_name('hermes')
+    out = []
+    if IS_WINDOWS:
+        for var in ('LOCALAPPDATA', 'APPDATA'):
+            base = os.environ.get(var)
+            if base:
+                out.append(os.path.join(base, 'hermes', 'bin', hb))
+    home = os.path.expanduser('~')
+    out.append(os.path.join(home, '.hermes', 'hermes-agent', '.hermes', 'bin', hb))
+    out.append(os.path.join(home, '.local', 'bin', hb))
+    out.append(os.path.join(home, '.hermes', 'bin', hb))
+    return out
+
+
 def detached_kwargs():
     """Popen kwargs for a child that must outlive the request/backend."""
     if IS_WINDOWS:
@@ -293,6 +318,12 @@ def restart_manager_windows(component='backend', delay=1):
         '-BindHost', os.environ.get('HOST') or '127.0.0.1']
     subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, **detached_kwargs())
+
+
+def powershell(command, timeout=30):
+    """Run a PowerShell one-liner (read-only queries: WMI, task state, CIM).
+    Public because the app needs those too, not only this module."""
+    return _powershell(command, timeout=timeout)
 
 
 def _powershell(command, timeout=30):
