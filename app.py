@@ -6992,6 +6992,44 @@ def _ps_literal(value):
     return s.replace("'", "''")
 
 
+def _model_name_siblings(names):
+    """Every name the chosen cards answer to, readable one FIRST.
+
+    A key's allowlist and the name a client types have to agree, and a card now
+    has two published names: the readable one a person should type, and the
+    internal svc- name that every script written before this already spells. A
+    key that allows both survives the rename, the old script, and the new
+    readable name — instead of failing as a puzzling 'model not allowed' next to
+    a key that looks perfectly fine."""
+    want = [str(n) for n in (names or [])]
+    if '*' in want:
+        return want
+    try:
+        _local, _cloud, meta = _litellm_router_config()
+    except Exception:
+        return want
+    alias_of = {n: m['alias_of'] for n, m in meta.items() if m.get('alias_of')}
+    svc_to_alias = {}
+    for alias, svc in alias_of.items():
+        svc_to_alias.setdefault(svc, alias)
+    out = []
+    for n in want:
+        if n in alias_of:
+            # Asked by the readable name: keep it first, since the setup script
+            # bakes the first entry as the name to type.
+            cand = [n, alias_of[n]]
+        elif n in svc_to_alias:
+            # Asked by the internal name (every key minted before readable names
+            # existed): the readable one goes in front, same reason.
+            cand = [svc_to_alias[n], n]
+        else:
+            cand = [n]
+        for c in cand:
+            if c and c not in out:
+                out.append(c)
+    return out
+
+
 def _model_legend_for(names):
     """One line per model name, saying what it actually is: the card's label, the
     model string (which carries the quant), the id the engine answers with (a
@@ -7084,6 +7122,10 @@ def model_access_friend_mint():
         return jsonify({'success': False, 'message': f'a friend named {slug} already exists'}), 409
     models = body.get('models')
     models = [str(m)[:128] for m in models if m][:20] if isinstance(models, list) and models else ['*']
+    # Both names of a card go on the key: the setup script bakes the readable
+    # one, and the internal name keeps working for anything configured before
+    # the readable name existed.
+    models = _model_name_siblings(models)
     rpm = body.get('rpm')
     rpm = int(rpm) if isinstance(rpm, (int, float)) and not isinstance(rpm, bool) and rpm > 0 else 30
     payload = {'key_alias': f'friend-{slug}', 'models': models, 'rpm_limit': rpm}

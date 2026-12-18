@@ -206,3 +206,15 @@ def test_chat_models_never_leaks_a_key(monkeypatch):
     row = [m for m in j['models'] if m['id'] == 'cloud-e1'][0]
     assert row['kind'] == 'cloud' and row['model'] == 'claude-x'
     assert 'sk-ant-secret' not in str(j)  # card keys and cloud keys stay backend-side
+
+
+def test_a_key_allows_both_names_of_a_card_however_it_was_asked(monkeypatch):
+    """The allowlist and the typed name have to agree. Keys minted before readable
+    names existed spell svc-<key> and the setup script now bakes the readable one,
+    so a key must carry both or a working key starts answering 'model not
+    allowed'."""
+    _stack(monkeypatch)
+    assert appmod._model_name_siblings(['svc-k1']) == ['qwen3.8-flash-next-iq3_s', 'svc-k1']
+    assert appmod._model_name_siblings(['qwen3.8-flash-next-iq3_s']) == ['qwen3.8-flash-next-iq3_s', 'svc-k1']
+    assert appmod._model_name_siblings(['*']) == ['*']
+    assert appmod._model_name_siblings(['svc-nope']) == ['svc-nope']  # never invent one
