@@ -9,6 +9,7 @@ in background threads. Each job writes to its own log file; the UI polls
 
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -110,6 +111,31 @@ def _windows_job_cmd(kind, params, operation):
         d = os.path.expanduser(str(params.get('dir') or MEDIA_BACKENDS['invokeai']['dir']))
         script = 'uninstall_invokeai.ps1' if operation == 'uninstall' else 'install_invokeai.ps1'
         return pc.script_argv(str(WIN_SCRIPTS_DIR / script)) + ['-Dir', d]
+    if kind == 'openviking':
+        # Hermes long-term memory. The package ships a win_amd64 wheel, so the
+        # install is a venv + pip like LiteLLM (scripts/windows/install_openviking.ps1).
+        # What is NOT here is a service: who RUNS Viking is the card's mode choice,
+        # and 'manager' is this platform's default because there are no systemd units
+        # to install. -EmbedApiBase / -LocalEmbed stay hand-run flags rather than job
+        # params: POSIX always builds its local embedder, so a job param there would
+        # mean two different things depending on the machine running the job.
+        home = os.path.expanduser(str(params.get('dir') or '~/.openviking'))
+        script = 'uninstall_openviking.ps1' if operation == 'uninstall' else 'install_openviking.ps1'
+        cmd = pc.script_argv(str(WIN_SCRIPTS_DIR / script)) + ['-OvHome', home]
+        profile = (params.get('profile') or '').strip()
+        if profile:
+            cmd += ['-ProfileId', profile]
+        if operation == 'uninstall':
+            return cmd + (['-RemoveWorkspace'] if params.get('remove_workspace') else [])
+        if params.get('vlm_api_base'):
+            cmd += ['-VlmApiBase', str(params['vlm_api_base'])]
+            if params.get('vlm_model'):
+                cmd += ['-VlmModel', str(params['vlm_model'])]
+        if params.get('embed_api_base'):
+            cmd += ['-EmbedApiBase', str(params['embed_api_base'])]
+        if params.get('local_embed'):
+            cmd += ['-LocalEmbed']
+        return cmd
     if kind in WIN_WINGET_APPS:
         pkg, name, url = WIN_WINGET_APPS[kind]
         cmd = pc.script_argv(str(WIN_SCRIPTS_DIR / 'install_winget.ps1')) + [
@@ -120,7 +146,7 @@ def _windows_job_cmd(kind, params, operation):
 
 # Kinds _windows_job_cmd can install; the dashboard hides the other cards.
 WIN_INSTALLER_KINDS = ('comfyui', 'llamacpp', 'basalt', 'litellm', 'koboldcpp',
-                       'localai', 'llamafile', 'invokeai', *WIN_WINGET_APPS)
+                       'localai', 'llamafile', 'invokeai', 'openviking', *WIN_WINGET_APPS)
 
 # Tag files the Windows single-binary installers write next to their .exe. The
 # card shows the version from here; see detect_media_backend for why these three
@@ -149,12 +175,6 @@ def _windows_unsupported(kind):
 # _windows_job_cmd returning None. This is only the sentence shown when refused,
 # so it names the blocker instead of shrugging.
 WINDOWS_UNPORTED_WHY = {
-    'openviking': 'the package has Windows wheels and msvcrt lock paths, so this is '
-                  'our service story rather than a build problem: here the server and '
-                  'embedder are systemd user services, and on Windows they need a '
-                  'logon scheduled task (or a child of the Manager, which stops when '
-                  'the Manager closes). Embedding and the VLM are plain '
-                  'OpenAI-compatible endpoints, so they can stay on another machine',
     'llamafactory': 'the Training Center installs torch + its CUDA/ROCm extras from '
                     'indexes with no Windows build we have verified, and unsloth '
                     'trains are wired to this machine\'s Linux GPU stack',
@@ -1777,6 +1797,10 @@ def detect_openviking(profile=''):
         'plugin': False,
         'hermes_configured': False,
         'autostart': None,
+        'mode': None,
+        'owner': None,
+        'reboot': None,
+        'service_available': False,
         'profile': name,
         'installed_at': None,
         'detail': '',
@@ -1805,16 +1829,43 @@ def detect_openviking(profile=''):
     _units = openviking_autostart_state()
     if _units:
         out['autostart'] = all(_units.values())
+    # Who runs it, and who will run it next time. mode/owner are the answer to
+    # 'attached to the Manager or a service?', and they must never both be true:
+    # owner 'both' means something started behind our back and the card says so.
+    out['mode'] = openviking_mode()
+    out['owner'] = openviking_owner()
+    out['service_available'] = openviking_units_installed()
+    # 'Up right now' (owner) and 'up after a reboot' (reboot) are different
+    # questions: reboot is a promise about the owner the user CHOSE, so in manager
+    # mode it stays 'manager' even while nothing is running -- and on Windows it is
+    # checkable, because the Manager's own logon task is what brings Viking back.
+    if out['mode'] == 'manager':
+        out['reboot'] = 'manager' if out['owner'] in ('manager', 'none') else 'mixed'
+        if out['reboot'] == 'manager' and pc.IS_WINDOWS:
+            if (pc.win_task_states() or {}).get('vllm-manager-backend') == 'Disabled':
+                out['reboot'] = 'off'
+    elif out['owner'] == 'manager':
+        out['reboot'] = 'mixed'      # a child is running while service mode is asked for
+    elif out['autostart'] is True:
+        out['reboot'] = 'service'
+    elif out['autostart'] is False:
+        out['reboot'] = 'off'
+    else:
+        out['reboot'] = 'unknown'
     # Hermes plugin (per-profile: each profile installs its own copy)
     out['plugin'] = (home / 'plugins' / 'openviking' / '__init__.py').exists()
     # Hermes memory provider (per-profile config)
     provider = _hermes_memory_provider(profile)
     out['hermes_configured'] = (provider == 'openviking')
-    # When the server package was last installed/updated (its own venv)
+    # When the server package was last installed/updated (its own venv). The
+    # layout is platform-shaped: Windows puts site-packages under Lib, with no
+    # pythonX.Y directory in between.
     venv_present = False
     try:
-        infos = sorted((Path.home() / '.openviking' / 'venv').glob('lib/python*/site-packages/openviking-*.dist-info'),
-                       key=lambda p: p.stat().st_mtime)
+        venv = Path.home() / '.openviking' / 'venv'
+        glob = ('Lib/site-packages/openviking-*.dist-info' if pc.IS_WINDOWS
+                else 'lib/python*/site-packages/openviking-*.dist-info')
+        infos = sorted(venv.glob(glob), key=lambda p: p.stat().st_mtime)
         if infos:
             out['installed_at'] = _iso_mtime(infos[-1])
             venv_present = True
@@ -1850,14 +1901,25 @@ OPENVIKING_UNITS = ('openviking-server.service', 'openviking-embed.service')
 
 
 def openviking_toggle(action):
-    """Card power toggle: systemctl --user start/stop the OpenViking units.
-    The services are systemd-managed (NOT Manager children), so closing the
-    dashboard/AppImage never touches them — this toggle is the on/off switch.
+    """Card power toggle: start/stop Viking under whoever owns it.
+
+    This used to call systemctl unconditionally, which made the button a dead
+    thing in manager mode and on a host with no service manager at all. It follows
+    the mode the card shows instead. Pressing power is 'run it / stop it', not
+    'move it to the other owner' -- changing the owner is the mode button, because
+    that one has to stop one side and start the other.
     Returns (ok, error)."""
     if action not in ('start', 'stop'):
         return None, 'action must be start or stop'
+    if openviking_mode() == 'manager':
+        if action == 'start':
+            ok, err = openviking_children_start(reason='toggle')
+            return (True, None) if ok else (None, err)
+        ok, err, _stopped = openviking_children_stop()
+        return (True, None) if ok else (None, err)
     if not shutil.which('systemctl'):
-        return None, 'systemctl is not available'
+        return None, ('no systemd units to start or stop here -- run OpenViking with '
+                      'the Manager instead (the card has that button)')
     # Unit order: start embedder first (server wants it up), stop server first
     # (so nothing calls the embedder mid-teardown).
     units = list(reversed(OPENVIKING_UNITS)) if action == 'start' else list(OPENVIKING_UNITS)
@@ -1875,6 +1937,15 @@ def openviking_autostart(enabled):
     that answers today and is gone after a reboot is the worse failure, because
     it only shows up when the machine has already moved.
     Returns (ok, error)."""
+    if openviking_mode() == 'manager':
+        # There is nothing to enable here: the Manager is what starts Viking, so
+        # Viking comes back exactly when the Manager does. Pointing the user at the
+        # Manager's own start-at-login is the honest answer; writing a unit that
+        # never runs (or silently flipping the Manager's task) would be either a
+        # lie or someone else's setting changed behind their back.
+        return None, ('the Manager runs OpenViking, so it starts whenever the '
+                      'Manager does -- to have it answer even when the Manager is '
+                      'closed, switch OpenViking to Run as a service first')
     if not shutil.which('systemctl'):
         return None, 'systemctl is not available'
     verb = 'enable' if enabled else 'disable'
@@ -1897,6 +1968,359 @@ def openviking_autostart_state():
         rc, txt = _run(['systemctl', '--user', 'is-enabled', unit], timeout=10)
         states[unit] = (txt or '').strip() == 'enabled'
     return states
+
+
+# ---------------------------------------------------------------------------
+# Who runs Viking: systemd, or the Manager itself.
+#
+# Both are legitimate and they answer different needs. A systemd unit answers
+# after a reboot with the dashboard closed, which is what a memory service
+# wants. A Manager child works on a host with no service manager at all -- a
+# Windows box has none that we install -- and follows the dashboard around
+# instead of outliving it. What must never happen is both: two servers on :1934
+# and two embedders on :8091, with whichever one grabbed the file lock first
+# quietly winning over one nobody can see. So the mode is ONE choice with ONE
+# owner, and setting it hands ownership over: the side losing it is stopped --
+# and un-enabled, so a login cannot bring it back underneath the new owner.
+# ---------------------------------------------------------------------------
+
+def _ov_warn(msg, tag='openviking'):
+    """Journal line in app.py's WARNING[tag] form. installer.py cannot
+    call the app's log_issue (that would be a circular import), and a
+    silent failure here is exactly the kind a user finds days later."""
+    print(f'WARNING[{tag}]: {msg}', flush=True)
+
+
+OPENVIKING_STATE_FILE = Path.home() / '.openviking' / 'manager_mode.json'
+OPENVIKING_CHILDREN = {}                 # 'embed' | 'server' -> Popen
+OPENVIKING_PID_FILE = Path.home() / '.openviking' / 'manager_children.json'
+OPENVIKING_RESTARTS = []                 # ts of supervised restarts (capped)
+OPENVIKING_ORDER = ('embed', 'server')   # embedder first: the server calls it
+KID_RESTART_WINDOW_S = 1800
+KID_RESTART_MAX = 5
+
+
+def openviking_unit_path(unit):
+    return Path.home() / '.config' / 'systemd' / 'user' / unit
+
+
+def openviking_units_installed():
+    """True when the installer wrote its systemd units -- where service mode lives."""
+    return any(openviking_unit_path(u).exists() for u in OPENVIKING_UNITS)
+
+
+def _ov_path_arg(p):
+    r"""Quote a path for the command strings openviking_cmds() builds.
+
+    Those strings are display AND exec material (children are started from them),
+    and a Windows home is routinely C:\Users\Some One, where an unquoted path
+    starts a process called 'C:\Users\Some'."""
+    s = str(p)
+    return f'"{s}"' if ' ' in s else s
+
+
+def _ov_split(cmd):
+    """argv for an openviking_cmds() string, per platform.
+
+    Plain .split() is POSIX thinking, and so is posix-mode shlex: on Windows the
+    backslashes and any quoted space both need the non-POSIX lexer, then the
+    quotes the lexer kept are dropped the way a shell would."""
+    if pc.IS_WINDOWS:
+        return [a.strip('"') for a in shlex.split(cmd, posix=False)]
+    return shlex.split(cmd)
+
+
+def openviking_cmds():
+    """What to exec to run Viking ourselves, read from the unit files.
+
+    Parsing ExecStart beats keeping a second copy of the command: the Manager
+    then runs exactly what systemd would run, including a ExecStart someone
+    edited by hand or a newer installer wrote. With no units at all, fall back to
+    the same paths the installer would have used -- which on Windows are under
+    venv\\Scripts, not venv/bin."""
+    cmds = {}
+    for name, unit in (('embed', 'openviking-embed.service'),
+                       ('server', 'openviking-server.service')):
+        try:
+            txt = openviking_unit_path(unit).read_text()
+        except OSError:
+            txt = ''
+        m = re.search(r'(?m)^ExecStart=(.+)$', txt)
+        if m:
+            cmds[name] = m.group(1).strip()
+    ov = Path.home() / '.openviking'
+    py = Path(pc.venv_python(ov / 'venv'))
+    if not cmds.get('embed') and (ov / 'embed_server.py').exists() and py.exists():
+        cmds['embed'] = f'{_ov_path_arg(py)} {_ov_path_arg(ov / "embed_server.py")}'
+    srv = Path(pc.venv_bin(ov / 'venv', 'openviking-server'))
+    if not cmds.get('server') and (ov / 'ov.conf').exists() and srv.exists():
+        cmds['server'] = f'{_ov_path_arg(srv)} --config {_ov_path_arg(ov / "ov.conf")}'
+    return cmds or None
+
+
+def openviking_mode():
+    """'service' | 'manager' -- the owner the user asked for (default below).
+
+    With nothing recorded, the default follows the host: units on disk (the
+    installer's own choice) means service; no units but the package present
+    means manager, which is the mode for a machine with no service manager."""
+    try:
+        mode = json.loads(OPENVIKING_STATE_FILE.read_text()).get('mode')
+    except Exception:
+        mode = None
+    if mode in ('service', 'manager'):
+        return mode
+    return 'service' if openviking_units_installed() else 'manager'
+
+
+def _openviking_write_mode(mode):
+    try:
+        OPENVIKING_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        OPENVIKING_STATE_FILE.write_text(json.dumps(
+            {'mode': mode, 'set_at': datetime.now().isoformat(timespec='seconds')}))
+        return True, None
+    except OSError as e:
+        return False, f'could not save the OpenViking mode: {e}'
+
+
+def openviking_units_active():
+    """True if systemd is running any of the units right now (never remembered)."""
+    if not shutil.which('systemctl'):
+        return False
+    rc, txt = _run(['systemctl', '--user', 'is-active'] + list(OPENVIKING_UNITS), timeout=10)
+    return 'active' in (txt or '').split()
+
+
+def _openviking_pidfile_write():
+    """Record the children's pids. Without this a Manager restart forgets it ever
+    owned them: the processes keep answering on :1934 while the card, reading only
+    its own memory, says nobody is running Viking."""
+    pids = {name: p.pid for name, p in OPENVIKING_CHILDREN.items() if p.poll() is None}
+    try:
+        OPENVIKING_PID_FILE.parent.mkdir(parents=True, exist_ok=True)
+        OPENVIKING_PID_FILE.write_text(json.dumps(pids))
+    except OSError:
+        pass
+
+
+def _openviking_pidfile_read():
+    try:
+        data = json.loads(OPENVIKING_PID_FILE.read_text())
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def openviking_tracked_children():
+    """Names we own in manager mode: the ones in memory, plus the pid file's."""
+    return sorted(set(OPENVIKING_CHILDREN) | set(_openviking_pidfile_read()))
+
+
+def openviking_children_alive():
+    """Alive check across both: a handle we hold, and a pid adopted after a
+    Manager restart (the child survived even though the handle did not)."""
+    alive = {name: (p.poll() is None) for name, p in OPENVIKING_CHILDREN.items()}
+    for name, pid in _openviking_pidfile_read().items():
+        if name not in alive:
+            alive[name] = pc.pid_alive(pid)
+    return alive
+
+
+def openviking_owner():
+    """Who is actually running it: 'service' | 'manager' | 'both' | 'none'.
+
+    Detected from the live side every time. A unit started by hand, or a child
+    left over from a Manager that was killed rather than stopped, both show up
+    here -- and 'both' is the answer the card has to say out loud, because that
+    is the overlap the mode rule exists to prevent."""
+    svc = openviking_units_active()
+    kids = any(openviking_children_alive().values())
+    if svc and kids:
+        return 'both'
+    if svc:
+        return 'service'
+    if kids:
+        return 'manager'
+    return 'none'
+
+
+def openviking_children_start(reason='', only=None):
+    """Start embedder + server as children of the Manager (manager mode).
+
+    Detached in the platform's sense (CREATE_NEW_PROCESS_GROUP on Windows) so a
+    request finishing cannot take them down, but still OURS: they die when the
+    Manager exits unless service mode takes over, and that trade is what the
+    card states rather than hides. Logs go beside every other service log.
+    `only` names one process, for a supervised restart."""
+    cmds = openviking_cmds()
+    if not cmds:
+        return False, ('nothing to run: no OpenViking unit files and no '
+                       '~/.openviking venv to start from')
+    LOG_DIR.mkdir(exist_ok=True)
+    notes, failed = [], []
+    order = [n for n in OPENVIKING_ORDER if n in cmds and (only is None or n == only)]
+    for name in order:
+        if OPENVIKING_CHILDREN.get(name) and OPENVIKING_CHILDREN[name].poll() is None:
+            notes.append(f'{name} already running')
+            continue
+        logf = LOG_DIR / f'openviking-{name}-child.log'
+        try:
+            with open(logf, 'ab') as lf:
+                proc = subprocess.Popen(_ov_split(cmds[name]), stdout=lf,
+                                        stderr=subprocess.STDOUT,
+                                        env=dict(os.environ, PYTHONUNBUFFERED='1'),
+                                        cwd=str(Path.home() / '.openviking'),
+                                        **pc.detached_kwargs())
+            OPENVIKING_CHILDREN[name] = proc
+            notes.append(f'{name} started (pid {proc.pid})')
+        except Exception as e:
+            failed.append(f'{name}: {e}')
+    if failed and not any(n.endswith(')') for n in notes):
+        return False, '; '.join(failed)[:300]
+    if failed:
+        _ov_warn('partial manager-mode start: ' + '; '.join(failed))
+    _openviking_pidfile_write()
+    # The embedder needs a moment before the server's first call to it.
+    if 'server' in order and reason != 'restart':
+        for _ in range(30):
+            try:
+                with urllib.request.urlopen('http://127.0.0.1:8091/health', timeout=2) as r:
+                    if json.loads(r.read()).get('ready'):
+                        break
+            except Exception:
+                pass
+            time.sleep(1)
+    return True, None
+
+
+def openviking_children_stop():
+    """Stop the Manager's children (and forget them, so owner detection is honest).
+
+    The pid file is stopped too: a Manager that restarted owns the children its
+    previous self started, whether or not it still holds their handles."""
+    stopped, failed = [], []
+    adopted = _openviking_pidfile_read()
+    for name in reversed(OPENVIKING_ORDER):
+        pid = adopted.get(name)
+        if not pid or name in OPENVIKING_CHILDREN or not pc.pid_alive(pid):
+            continue
+        try:
+            pc.kill_tree(pid)
+            if pc.pid_alive(pid):
+                failed.append(name + ': pid ' + str(pid) + ' survived the stop')
+            else:
+                stopped.append(name + ' (adopted)')
+        except Exception as e:
+            failed.append(name + ': could not stop pid ' + str(pid) + ': ' + str(e))
+    for name in reversed(OPENVIKING_ORDER):
+        proc = OPENVIKING_CHILDREN.pop(name, None)
+        if not proc or proc.poll() is not None:
+            continue
+        try:
+            proc.terminate()
+            for _ in range(20):
+                if proc.poll() is not None:
+                    break
+                time.sleep(0.5)
+            if proc.poll() is None:
+                proc.kill()
+            stopped.append(name)
+        except Exception as e:
+            failed.append(f'{name}: {e}')
+    _openviking_pidfile_write()
+    if not any(p.poll() is None for p in OPENVIKING_CHILDREN.values()):
+        try:
+            OPENVIKING_PID_FILE.unlink(missing_ok=True)
+        except OSError:
+            pass
+    return (not failed), ('; '.join(failed)[:300] if failed else None), stopped
+
+
+def openviking_set_mode(mode):
+    """Hand ownership to systemd or to the Manager. Never both, in either direction.
+
+    Losing side first: stop AND un-enable the units when the Manager takes over
+    (otherwise the next login starts a second server under systemd), stop the
+    children when systemd takes over (otherwise a leftover child holds :1934
+    while systemd believes it owns it)."""
+    if mode not in ('service', 'manager'):
+        return False, 'mode must be "service" or "manager"', []
+    notes = []
+    if mode == 'manager':
+        if shutil.which('systemctl') and openviking_units_installed():
+            rc, txt = _run(['systemctl', '--user', 'disable', '--now'] + list(OPENVIKING_UNITS),
+                           timeout=60)
+            if rc != 0:
+                return False, ('could not hand the units over: ' +
+                               (txt or 'systemctl failed').strip()[:260]), []
+            notes.append('systemd units stopped and un-enabled')
+        ok, err, stopped = openviking_children_stop()
+        if stopped:
+            notes.append('stopped leftover Manager children: ' + ', '.join(stopped))
+        ok, err = openviking_children_start(reason='set-mode')
+        if not ok:
+            return False, err, notes
+        notes.append('running as children of the Manager')
+    else:
+        if not openviking_units_installed():
+            return False, ('no OpenViking systemd units on this host -- install '
+                           'OpenViking first'), []
+        ok, err, stopped = openviking_children_stop()
+        if stopped:
+            notes.append('stopped Manager children: ' + ', '.join(stopped))
+        rc, txt = _run(['systemctl', '--user', 'enable', '--now'] + list(OPENVIKING_UNITS),
+                       timeout=120)
+        if rc != 0:
+            return False, ('systemctl --user enable --now failed: ' +
+                           (txt or '').strip()[:260]), notes
+        notes.append('systemd units enabled and started')
+    ok, err = _openviking_write_mode(mode)
+    if not ok:
+        return False, err, notes
+    return True, None, notes
+
+
+def openviking_supervise():
+    """Keep the Manager's children up while manager mode is asked for.
+
+    systemd's units carry Restart=always, so in service mode supervision is
+    already handled and this does nothing. Here the Manager is the supervisor, so
+    it owes the same behaviour -- with the same cap the crash watchdog uses, so a
+    server that cannot bind its port gets five tries and then a bell instead of a
+    spin loop."""
+    notes = []
+    if openviking_mode() != 'manager':
+        return notes
+    if openviking_units_active():
+        # Someone gave the units to systemd underneath us. Two owners is the
+        # failure this whole module exists to prevent, so stand down rather
+        # than fight it: systemd wins, and the card says who owns it now.
+        if OPENVIKING_CHILDREN:
+            openviking_children_stop()
+            msg = ('the systemd units are active, so the Manager released its own '
+                   'OpenViking children (one owner rule)')
+            _ov_warn(msg)
+            return [msg]
+        return []
+    alive = openviking_children_alive()
+    now = time.time()
+    # Cap against a window, not a total: five tries per half hour, then the
+    # Manager stops trying and the card carries the answer. Clearing the list
+    # every tick would make 'capped' a lie.
+    OPENVIKING_RESTARTS[:] = [ts for ts in OPENVIKING_RESTARTS
+                            if now - ts < KID_RESTART_WINDOW_S]
+    tracked = set(openviking_tracked_children())
+    for name in OPENVIKING_ORDER:
+        if name in tracked and not alive.get(name):
+            if len(OPENVIKING_RESTARTS) >= KID_RESTART_MAX:
+                continue
+            OPENVIKING_RESTARTS.append(now)
+            openviking_children_start(reason='restart', only=name)
+            msg = (f'OpenViking {name} died; restarted by the Manager '
+                   f'({len(OPENVIKING_RESTARTS)}/{KID_RESTART_MAX} in this window)')
+            _ov_warn(msg)
+            notes.append(msg)
+    return notes
 
 
 def _hermes_profile_home(profile=''):
@@ -2639,7 +3063,15 @@ def _build_install_cmd(kind, params):
         ]
     elif kind == 'openviking':
         profile = (params.get('profile') or '').strip()
-        return ['bash', str(SCRIPTS_DIR / 'install_openviking.sh'), profile]
+        cmd = ['bash', str(SCRIPTS_DIR / 'install_openviking.sh'), profile]
+        # $2/$3 are the VLM endpoint and model the server will use. Passing them
+        # here keeps the job params meaning the same thing on both platforms --
+        # the Windows script takes the same two as -VlmApiBase/-VlmModel.
+        if params.get('vlm_api_base'):
+            cmd.append(str(params['vlm_api_base']))
+            if params.get('vlm_model'):
+                cmd.append(str(params['vlm_model']))
+        return cmd
     elif kind == 'strata':
         return ['bash', str(SCRIPTS_DIR / 'install_strata.sh')]
     elif kind == 'qwen':
@@ -5912,10 +6344,15 @@ def list_media_models(slug):
     for ms, cfg in MEDIA_MODELS.get(slug, {}).items():
         if cfg.get('gallery'):
             # LocalAI gallery entries: its installer writes a <name>*.yaml
-            # model config next to its models dir (cwd-based) and under
-            # ~/.local/share/local-ai/models when run by the daemon.
+            # model config next to its models dir (cwd-based) and under its
+            # data home, which is XDG's ~/.local/share on POSIX and
+            # %LOCALAPPDATA% on Windows -- asking only the POSIX one is how a
+            # gallery model reads "not downloaded" next to the file.
             gdirs = [Path(media_models_dir(slug)) / 'models',
                      Path(os.path.expanduser('~/.local/share/local-ai/models'))]
+            if pc.IS_WINDOWS:
+                gdirs.append(Path(os.environ.get('LOCALAPPDATA')
+                                  or os.path.expanduser('~')) / 'local-ai' / 'models')
             downloaded = any(gdir.is_dir() and any(
                 p.name.lower().startswith(cfg['gallery'].lower()) for p in gdir.glob('*.yaml'))
                 for gdir in gdirs)

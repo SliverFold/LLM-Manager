@@ -16,4 +16,4 @@ gguf==0.19.0
 zeroconf==0.154.1
 # Windows: model downloads run `python -m huggingface_hub.cli.hf` with the
 # manager's own Python (`bash` there is WSL's launcher; Linux uses the scripts).
-huggingface_hub==2.6.0; sys_platform == "win32"
+huggingface_hub==2.7.0; sys_platform == "win32"

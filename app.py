@@ -7957,6 +7957,11 @@ def _watchdog_loop():
         try:
             # Janitor rides along every 60 ticks (~15 min), no second thread.
             _watchdog_tick(janitor_due=(tick % 60 == 0))
+            # Viking in manager mode has no systemd Restart=always behind it, so
+            # this loop is its supervisor; the notes it returns are what the
+            # alert bell and the card need to show, not a silent print.
+            for _note in installer.openviking_supervise():
+                log_issue('openviking', _note, title='OpenViking supervised')
         except Exception as e:
             log_issue('watchdog-tick', f'tick failed: {e}', title='Watchdog tick failed')
         tick += 1
@@ -12216,6 +12221,30 @@ def _child_care_shutdown():
 
 
 atexit.register(_child_care_shutdown)  # gate lives inside the handler (toggle is live)
+
+
+def _openviking_child_care_shutdown():
+    """In manager mode the Manager IS the service, so it owes the same exit
+    behaviour systemd would give: children stop with it. In service mode nothing
+    here touches them -- a memory server that answers after the dashboard closes
+    is the point of that mode, and stopping it on exit would break the promise.
+    Deliberately NOT behind the child-care toggle: that setting is about GPU model
+    containers; this is about which owner a chosen mode implies."""
+    try:
+        if installer.openviking_mode() != 'manager':
+            return
+        ok, err, stopped = installer.openviking_children_stop()
+        if stopped:
+            names = ', '.join(stopped)
+            print(f'openviking: stopped Manager-owned children on shutdown: {names}',
+                  flush=True)
+        if err:
+            log_issue('openviking', f'child shutdown incomplete: {err}')
+    except Exception as e:
+        print(f'openviking: child shutdown failed: {e}', flush=True)
+
+
+atexit.register(_openviking_child_care_shutdown)
 
 
 def _totals_signal_handler(signum, frame):
@@ -16527,6 +16556,28 @@ def installer_openviking_toggle():
     if err:
         return jsonify({'success': False, 'message': err}), 400
     return jsonify({'success': True, **installer.detect_openviking()})
+
+@app.route('/api/installer/openviking/mode', methods=['GET', 'POST'])
+def installer_openviking_mode():
+    """Who runs Viking: 'manager' (children of this dashboard, supervised by
+    the watchdog, gone when the dashboard closes) or 'service' (systemd units that
+    answer after a reboot). One owner at a time: setting the mode stops the side
+    that loses, and un-enables it so a login cannot start it back underneath."""
+    if request.method == 'GET':
+        return jsonify({'mode': installer.openviking_mode(),
+                        'owner': installer.openviking_owner(),
+                        'service_available': installer.openviking_units_installed(),
+                        'cmds': bool(installer.openviking_cmds())})
+    body = request.get_json(silent=True) or {}
+    mode = (body.get('mode') or '').strip()
+    ok, err, notes = installer.openviking_set_mode(mode)
+    if not ok:
+        log_issue('openviking', f'set mode {mode!r} failed: {err}',
+                  title='Could not change how OpenViking runs')
+        return jsonify({'ok': False, 'error': err, 'notes': notes}), 400
+    return jsonify({'ok': True, 'mode': mode, 'notes': notes,
+                    'owner': installer.openviking_owner()})
+
 
 @app.route('/api/installer/openviking/autostart', methods=['POST'])
 def installer_openviking_autostart():

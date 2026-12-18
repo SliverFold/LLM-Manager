@@ -2,6 +2,159 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.576] - 2026-12-17
+
+**Four Windows decisions stopped being guesses, and memory asks where its
+embeddings come from.** All four came off the parity plan's own fragile list
+(docs/windows-parity-plan.md section 10): places where a script read a signal
+that lies, and the failure only shows up on a desktop.
+
+*Start at logon registers under the account Windows actually logged us into.* The
+task's principal came from `$env:USERNAME`, which on a Microsoft-account or
+Azure-AD desktop is a truncated or mapped form of the name. `Register-ScheduledTask`
+accepts it, the task reads as ready, and it never fires: the silent version of
+start-at-login failing, on exactly the locked-down machine where the rest of the
+install already struggles. It now reads
+`[Security.Principal.WindowsIdentity]::GetCurrent().Name`.
+
+*Long paths are called out before they fail.* `frontend\node_modules` passes 260
+characters, and the CreateFile error that results never mentions the limit. The
+setting is an administrator's, so the setup script does not touch the machine --
+it prints the setting, the command, and where to run it before the build starts.
+
+*winget's answer is read instead of inferred from its exit code.*
+`winget list --id X --exact` can exit 0 while printing "No installed package
+found", and that one boolean chose install, upgrade or "already there".
+
+*Basalt downloads are verified on both platforms.* Upstream publishes
+`release.json` with a sha256 per asset, plus `.minisig`; nothing consumed them.
+A size floor catches an error page but not a truncated or swapped archive, which
+unpacks cleanly and fails at launch. Both installers now pin the digest for the
+exact asset and refuse when it is missing or mismatched, the rule the LocalAI
+card already followed; the extractor was run against the real v0.8.0 manifest.
+
+*Memory on Windows no longer bakes in a dead embedding address.* The installer
+defaulted the embedding endpoint to `http://127.0.0.1:8091/v1`, a port nothing
+listens on there, because llama-cpp-python publishes **no Windows wheel** --
+source only, wanting CMake and a C++ toolchain. The install finished and the
+first memory write failed somewhere the log never looked. The endpoint is now
+stated: the card gained an "Embeddings endpoint" field and a "build one on this
+PC" checkbox, on Windows only, since POSIX always builds its own embedder and has
+no reason to ask. With neither given, the script uses the local port only if
+something is already answering there, and otherwise stops and names both options.
+Opting into the local build without an address still lands on the port it is
+about to start on.
+
+*LocalAI gallery models stop reading "not downloaded" next to their own file.*
+The tell is a `<name>.yaml` in LocalAI's data home, which is `%LOCALAPPDATA%` on
+Windows and `~/.local/share` on POSIX; only the POSIX one was ever checked.
+
+Pinned in `tests/test_windows_hardening.py` without needing a Windows machine:
+the task principal, the long-path warning, the winget check, both checksum
+verifications, the embedding rule and its flag plumbing, and the gallery scan
+with the platform forced. What only hardware can still answer is unchanged: the
+one-liner's first run end to end, a real memory install, cancelling a job
+mid-step, and a bench run.
+
+# [0.5.575] - 2026-12-17
+
+**Memory installs on Windows, and the card answers "will it come back after a
+reboot?".** The first Windows release decided OpenViking would stay on Linux.
+Two of its three stated blockers were wrong: the package publishes **win_amd64**
+wheels on PyPI (no compiler needed), and the "it runs as two systemd services"
+objection had already been answered by the owner choice in 0.5.574 — manager mode
+needs no service manager at all. What was actually missing was the install script,
+so it was written: `scripts/windows/install_openviking.ps1` and
+`uninstall_openviking.ps1`, the shell script's eight steps in PowerShell (venv,
+packages, embedding, `ov.conf`, CLI config, import check, Hermes profile wiring),
+with the same rules the others follow — every step verified, a step that reports
+failure stops the job, existing configs never overwritten, `-DryRun` shows the
+plan. Memory on Windows therefore starts as the Manager's own child, comes back
+when the Manager's logon task starts it, and points at an embedding endpoint
+wherever that is (`-EmbedApiBase`, or `-LocalEmbed` to build one locally); no
+service or second logon task is created, because that would be a second owner
+starting behind the card.
+
+Fixing the port also flushed out Linux-shaped assumptions in the shared code, all
+of them real:
+
+- **`venv/bin` was assumed.** A Windows venv keeps its executables in
+  `venv\Scripts\*.exe`, so the fallback commands (used when there are no unit
+  files, which is every Windows host) found nothing and manager mode reported
+  "nothing to run" after a successful install.
+- **A path with a space broke the start.** `C:\Users\Some One` was quoted when the
+  command string was built and then split again without unquoting, so the Manager
+  would have exec'd a program called `C:\Users\Some`. Build-and-split is now one
+  pair of helpers with that round trip pinned by a test.
+- **Stop could not reach a child it had adopted.** After a Manager restart the
+  children are still running and the pid file is the only proof of them; the stop
+  path called a function that does not exist, so it raised and left a server
+  holding port 1934 while the card said stopped.
+- **The power button was systemctl-only**, so in manager mode — the default where
+  there is no service manager — it answered an error and did nothing. It now
+  follows whoever the card names as owner; changing the owner stays a separate
+  button, because only that one has to stop one side and start the other.
+- **The installed-version check missed the Windows layout** (`venv/Lib/
+  site-packages`, no `pythonX.Y` directory between), which made an installed
+  Viking read as missing.
+- **"Comes back after a reboot" was a guess.** It now follows the owner the user
+  chose, and on Windows it is checked: the Manager's own logon task is what brings
+  memory back, so if that task is disabled the card says *will not start by
+  itself* instead of promising. The card has a line for that answer in all ten
+  languages, and hides the Viking startup switch in manager mode, where the real
+  setting is the Manager's own.
+
+Tests: `tests/test_openviking_windows.py` (gate, the parameter names the
+dispatcher actually passes, no service created) plus six in
+`tests/test_openviking_mode.py` covering the Scripts layout, the spaced path,
+adopted-child stop, the power button's two owners, autostart in manager mode, and
+the Windows version check. Two older suites were also lying to us: the autostart
+tests asked the real machine who ran Viking before answering, so they passed on a
+box that had the units and failed on a runner that had never heard of OpenViking,
+and the fallback-command fixture hand-built a `venv/bin` tree that the Windows
+runner happily accepted while a real Windows install found nothing there. Both
+now pin their own premise. The first real install on the Windows box is still
+owed.
+
+# [0.5.574] - 2026-12-17
+
+**OpenViking now has a chosen owner: a service, or the Manager's own processes.**
+Memory that only works while the dashboard is open is a half feature, and a
+service the Manager cannot see is a half answer — the two used to be decided by
+which script ran, not by the user. The OpenViking card now asks the question
+directly: **Run as a service** (systemd user units: auto-restart, still answering
+after a reboot with the dashboard closed) or **Run with Manager** (the server and
+embedder started as the Manager's children, restarted by the watchdog if they
+die, stopped when the Manager closes — and because that mode needs no service
+manager, it is how a Windows box can run memory at all).
+
+One owner at a time, enforced rather than advised: switching hands stops **and
+un-enables** the side that loses first, so a login cannot start a second server
+underneath the one you chose; if two owners appear anyway (a manual
+`systemctl start`, for instance) the Manager releases its own children and says
+so, and the card names the owner in red. Owner and reboot behaviour are detected
+from the service manager and the running processes on every read, never
+remembered, so the card cannot drift into a story about a process that died. The
+Manager's children are tracked by pid file as well as by handle, so a Manager
+restart does not silently orphan a server that still holds port 1934 while the
+card claims nothing is running. Supervised restarts are capped — a server that
+cannot bind its port is restarted a handful of times and then reported, not
+looped forever. New `GET/POST /api/installer/openviking/mode`, and `detect` now
+answers `mode`, `owner` and `reboot` alongside `running` and `autostart`. Twelve
+tests pin the handover, the overlap, the cap and the adoption; strings in all ten
+dictionaries.
+
+# [0.5.573] - 2026-12-17
+
+**The startup control now says when it cannot know.** The control added in
+0.5.572 rendered only when the answer was true or false, so on a machine with no
+service manager — a Windows box, or any host where nothing answers `is-enabled` —
+the card said nothing at all about startup. That is exactly the case where
+silence is worst: a person cannot tell "won't start after a reboot" from "nothing
+was there to ask". Unknown now shows as a plain label with the reason in its
+tooltip, and the toggle appears only where it can act. Both strings in all ten
+dictionaries.
+
 # [0.5.572] - 2026-12-17
 
 Two things that had gone invisible — one by apology, one by accuracy.

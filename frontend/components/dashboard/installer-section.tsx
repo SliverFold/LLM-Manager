@@ -197,6 +197,12 @@ interface InstallerStatus {
     // Will the services come back at next login? null = no service manager to ask.
     // Optional because an older backend simply does not answer the question.
     autostart?: boolean | null;
+    mode?: 'service' | 'manager' | null;
+    owner?: 'service' | 'manager' | 'both' | 'none' | null;
+    service_available?: boolean;
+    // 'Will it come back after a reboot?' -- a promise about the chosen mode, not
+    // about what is answering right now, so it needs its own word on the card.
+    reboot?: 'service' | 'manager' | 'mixed' | 'off' | 'unknown' | null;
     profile?: string;
     profiles?: {
       id: string;
@@ -956,6 +962,12 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   const [removeWorkspace, setRemoveWorkspace] = useState(false);
   const [vccProfile, setVccProfile] = useState('');
   const [ovProfile, setOvProfile] = useState('');
+  // Windows only, and only because there is nothing to fall back to there:
+  // llama-cpp-python publishes no Windows wheel, so an install that guesses
+  // "local embedder" writes a config pointing at a port nothing listens on. The
+  // card asks instead. POSIX always builds its own embedder and hides this.
+  const [ovEmbed, setOvEmbed] = useState('');
+  const [ovLocalEmbed, setOvLocalEmbed] = useState(false);
   const [vccToggling, setVccToggling] = useState<null | 'vcc' | 'compressor'>(null);
   const [hpData, setHpData] = useState<HpStatus | null>(null);
   const [hpChecking, setHpChecking] = useState(false);
@@ -1543,7 +1555,16 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
           kind,
           ...(kind === 'vllm' ? { venv, remove_venv: removeVenv } : {}),
           ...(kind === 'comfyui' ? { dir: comfyDir, remove_checkout: removeCheckout } : {}),
-          ...(kind === 'openviking' ? { remove_workspace: removeWorkspace, profile: ovProfile } : {}),
+          ...(kind === 'openviking' ? {
+            remove_workspace: removeWorkspace,
+            profile: ovProfile,
+            // Only set on Windows (the controls are hidden elsewhere): an empty
+            // endpoint and no local checkbox leaves the choice to the installer,
+            // which probes the default port and stops with the reason if nothing
+            // is there.
+            ...(ovEmbed.trim() ? { embed_api_base: ovEmbed.trim() } : {}),
+            ...(ovLocalEmbed ? { local_embed: true } : {}),
+          } : {}),
           ...(kind === 'qwen' ? { venv: qwenVenv } : {}),
           ...(kind === 'unsloth' ? { dir: '~/unsloth' } : {}),
           ...(kind === 'llamafactory' ? { dir: '~/llama-factory' } : {}),
@@ -1569,7 +1590,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
         setUninstalling(null);
       }
     },
-    [venv, removeVenv, qwenVenv, comfyDir, removeCheckout, removeWorkspace, ovProfile, t]
+    [venv, removeVenv, qwenVenv, comfyDir, removeCheckout, removeWorkspace, ovProfile, ovEmbed, ovLocalEmbed, t]
   );
 
   // Update = re-run the idempotent install script in place. For vLLM this
@@ -2460,6 +2481,33 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
       toast.error(t('inst.ovAutostartFailed', { msg: e?.message || String(e) }));
     } finally {
       setOvAutostartBusy(false);
+    }
+  };
+
+  // Who OWNS Viking: the Manager's own processes, or the systemd units. One
+  // owner at a time — two servers on :1934 means whichever grabbed the lock
+  // first wins and nothing says which. Setting a mode hands ownership over;
+  // the side that loses is stopped (and un-enabled) first, server-side.
+  const [ovModeBusy, setOvModeBusy] = useState(false);
+  const setOvMode = async (mode: 'service' | 'manager') => {
+    setOvModeBusy(true);
+    try {
+      const res = await fetch(getApiUrl('/api/installer/openviking/mode'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode }),
+      });
+      const data: { ok: boolean; error?: string; notes?: string[] } = await res.json();
+      if (!data.ok) {
+        toast.error(data.error || t('inst.ovModeFailed', { msg: res.status }));
+      } else if (data.notes?.length) {
+        toast.success(data.notes.join(' · '));
+      }
+      // Re-read rather than assume: owner is detected, never remembered.
+      setTimeout(() => setStatusTick((x) => x + 1), 900);
+    } catch (e: any) {
+      toast.error(t('inst.ovModeFailed', { msg: e?.message || String(e) }));
+    } finally {
+      setOvModeBusy(false);
     }
   };
 
@@ -4887,6 +4935,30 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
               )}
             </div>
 
+            {winKinds && (
+              <div className="mt-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="text-xs text-muted-foreground">{t('inst.ovEmbedLabel')}</label>
+                  <input
+                    value={ovEmbed}
+                    onChange={(e) => setOvEmbed(e.target.value)}
+                    placeholder={t('inst.ovEmbedPh')}
+                    className="h-7 w-72 rounded-md border border-input bg-background px-2 text-xs"
+                  />
+                  <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={ovLocalEmbed}
+                      onChange={(e) => setOvLocalEmbed(e.target.checked)}
+                      className="h-3 w-3 rounded border-input"
+                    />
+                    {t('inst.ovEmbedLocal')}
+                  </label>
+                </div>
+                <div className="text-[11px] text-muted-foreground mt-1">{t('inst.ovEmbedNote')}</div>
+              </div>
+            )}
+
             <div className="flex items-center gap-2 flex-wrap">
               {ov?.installed && (
                 <Button size="sm" variant="outline" className="h-6 gap-1 px-2 text-[11px]"
@@ -4902,6 +4974,47 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                   disabled={ovAutostartBusy || ovToggling || installing !== null || uninstalling !== null || updating !== null}>
                   <RefreshCw className={`h-3 w-3 ${ovAutostartBusy ? 'animate-spin' : ''}`} />
                   {ov.autostart ? t('inst.ovAutostartOn') : t('inst.ovAutostartOff')}
+                </Button>
+              )}
+              {ov?.installed && ov.autostart === null && ov.mode === 'service' && (
+                <span title={t('inst.ovAutostartUnknownHint')}
+                  className="text-[11px] text-muted-foreground">
+                  {t('inst.ovAutostartUnknown')}
+                </span>
+              )}
+              {/* One owner, named. 'both' is the case that must not be quiet: a
+                  systemd server and a leftover Manager child on the same port,
+                  where whichever took the lock first is the one answering. */}
+              {ov?.installed && ov.owner === 'both' && (
+                <span className="text-[11px] text-destructive">
+                  {t('inst.ovOwnerBoth')}
+                </span>
+              )}
+              {ov?.installed && (ov.owner === 'manager' || ov.owner === 'service') && (
+                <span title={ov.mode === 'manager' ? t('inst.ovModeHintManager') : t('inst.ovModeHintService')}
+                  className="text-[11px] text-muted-foreground">
+                  {ov.owner === 'manager' ? t('inst.ovOwnerManager') : t('inst.ovOwnerSystemd')}
+                </span>
+              )}
+              {/* 'run by the Manager' above says who answers now; this says what
+                  happens to the next boot. In manager mode the answer belongs to the
+                  Manager's own start-at-login, which is why the Viking autostart
+                  switch below is not shown there. */}
+              {ov?.installed && ov.reboot && ov.reboot !== 'unknown' && (
+                <span className="text-[11px] text-muted-foreground">
+                  {ov.reboot === 'service' ? t('inst.ovRebootService')
+                    : ov.reboot === 'manager' ? t('inst.ovRebootManager')
+                    : ov.reboot === 'mixed' ? t('inst.ovRebootMixed')
+                    : t('inst.ovRebootOff')}
+                </span>
+              )}
+              {ov?.installed && (ov.mode === 'manager' ? ov.service_available : true) && (
+                <Button size="sm" variant="outline" className="h-6 gap-1 px-2 text-[11px]"
+                  onClick={() => setOvMode(ov.mode === 'manager' ? 'service' : 'manager')}
+                  disabled={ovModeBusy || ovToggling || ovAutostartBusy || installing !== null ||
+                    uninstalling !== null || updating !== null}>
+                  <RefreshCw className={`h-3 w-3 ${ovModeBusy ? 'animate-spin' : ''}`} />
+                  {ov.mode === 'manager' ? t('inst.ovModeService') : t('inst.ovModeManager')}
                 </Button>
               )}
               {ov?.installed ? (
