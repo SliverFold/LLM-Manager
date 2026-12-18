@@ -1,0 +1,44 @@
+version: 2
+updates:
+  # Backend: app.py + the loader/installer stack.
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+      day: sunday
+      time: "06:00"
+    open-pull-requests-limit: 6
+    groups:
+      python-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+
+  # Dashboard (Next.js). Built by the CI shards and packaged into the AppImage,
+  # so a bump here changes a shipped artifact — keep the noise low.
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+      day: sunday
+      time: "06:00"
+    open-pull-requests-limit: 6
+    groups:
+      frontend-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+
+  # The AppImage / Windows-package / test workflows. All actions are pinned to
+  # major tags today, so this is what keeps them current.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: sunday
+      time: "06:00"
+    open-pull-requests-limit: 6
