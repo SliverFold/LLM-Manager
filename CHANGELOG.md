@@ -54,6 +54,16 @@ Windows wheels and has msvcrt lock paths; what is missing here is a logon task,
 and its embedding/VLM are plain OpenAI-compatible endpoints that can stay on
 another machine.
 
+**Removed the Chat tab's backend relay (`/api/chat`).** The tab itself went away
+in `b20a4ea` as a poor fit, but the endpoint stayed: 175 lines that hold each
+card's API key server-side and forward messages to its chat port, plus the
+Hermes-agent turn runner and a model-name guesser — with its only remaining
+caller its own test file, and no mention in `docs/API.md`. A route that lets a
+caller talk to internal model ports using keys it cannot see is surface area
+without a purpose; anyone who needs to chat gets a scoped friend key and the
+gateway, which is the documented path. `/api/chat/models` (the picker list) and
+`/api/chat-order` (the sidebar) are separate and stay.
+
 # [0.5.571] - 2026-12-17
 
 Third and fourth passes at the Windows port. One took the 25 shipped `.ps1` files
