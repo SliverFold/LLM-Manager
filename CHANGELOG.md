@@ -2,6 +2,34 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.574] - 2026-12-17
+
+**OpenViking now has a chosen owner: a service, or the Manager's own processes.**
+Memory that only works while the dashboard is open is a half feature, and a
+service the Manager cannot see is a half answer — the two used to be decided by
+which script ran, not by the user. The OpenViking card now asks the question
+directly: **Run as a service** (systemd user units: auto-restart, still answering
+after a reboot with the dashboard closed) or **Run with Manager** (the server and
+embedder started as the Manager's children, restarted by the watchdog if they
+die, stopped when the Manager closes — and because that mode needs no service
+manager, it is how a Windows box can run memory at all).
+
+One owner at a time, enforced rather than advised: switching hands stops **and
+un-enables** the side that loses first, so a login cannot start a second server
+underneath the one you chose; if two owners appear anyway (a manual
+`systemctl start`, for instance) the Manager releases its own children and says
+so, and the card names the owner in red. Owner and reboot behaviour are detected
+from the service manager and the running processes on every read, never
+remembered, so the card cannot drift into a story about a process that died. The
+Manager's children are tracked by pid file as well as by handle, so a Manager
+restart does not silently orphan a server that still holds port 1934 while the
+card claims nothing is running. Supervised restarts are capped — a server that
+cannot bind its port is restarted a handful of times and then reported, not
+looped forever. New `GET/POST /api/installer/openviking/mode`, and `detect` now
+answers `mode`, `owner` and `reboot` alongside `running` and `autostart`. Twelve
+tests pin the handover, the overlap, the cap and the adoption; strings in all ten
+dictionaries.
+
 # [0.5.573] - 2026-12-17
 
 **The startup control now says when it cannot know.** The control added in

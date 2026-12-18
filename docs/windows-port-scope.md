@@ -16,7 +16,7 @@ The Linux-specific surface is exactly:
 | GPU metrics | `app.py:75–110` (`rocm-smi` JSON + `/opt/rocm/bin` candidates), `157` + `212` (`nvidia-smi` fallback) | → `nvidia-smi` works as-is; AMD-on-Windows has **no rocm-smi** (see §3) |
 | 5 loaders generate bash start/stop | `loaders/{vllm,ollama,lmstudio,llama_cpp,paiton}.py` — `nohup … &`, `pkill -f`, `HIP_VISIBLE_DEVICES`, `--device /dev/kfd --device /dev/dri`, `/home/{os.getlogin()}/logs/` | → emit `.ps1` with `Start-Process`/`Stop-Process`; drop `/dev/kfd` device flags |
 | 42 project bash scripts | `setup.sh`, `uninstall_manager.sh`, 6 `install_*.sh`, 5 `uninstall_*.sh`, 10 `mgr_*_start/stop.sh`, ComfyUI/qwen3/paddleocr starters | → PowerShell equivalents (or run under Git Bash) |
-| OpenViking installer registers **2 more** systemd units | `scripts/install_openviking.sh:124–180` (`openviking-embed.service`, `openviking-server.service`) | → 2 more Windows services |
+| OpenViking installer registers **2 more** systemd units | `scripts/install_openviking.sh:124–180` (`openviking-embed.service`, `openviking-server.service`) | → **no Windows service needed**: 'run with the Manager' (2026-12-18) starts both as the Manager's children, and Windows already starts the Manager at logon; only `install_openviking.ps1` is missing |
 | ~~Hardcoded `/home/j` paths in the backend itself~~ | (fixed 2026-11-30 — `metrics_lmstudio.csv` + `comfyui.log` now derive from `Path.home()`) | Windows port still needs `%USERPROFILE%\logs\…` |
 | `start_new_session=True` (detached spawn) | `app.py:786,899,1698,1917`, `installer.py:368` | → `subprocess.CREATE_NEW_PROCESS_GROUP` / `DETACHED_PROCESS` |
 | Conda activation via `source` | `app.py:498–499` | → `conda activate` in a `.cmd`/PowerShell or drop |
@@ -73,7 +73,7 @@ The dashboard's loaders dispatch on platform:
   - frontend: `WorkingDirectory=@REPO@\frontend\.next\standalone`, `NODE_ENV=production`, `PORT=3000`, `HOSTNAME=0.0.0.0`, `ExecStart=node server.js`, requires the backend.
 - `app.py` `systemctl --user` calls (696, 785, 898, 1447–1462) → a `service.py` shim that calls NSSM/`Restart-Service` on Windows and `systemctl` on Linux.
 - The detached-spawn trick (`start_new_session=True`) → `subprocess.CREATE_NEW_PROCESS_GROUP` / `DETACHED_PROCESS` creationflags.
-- OpenViking installer's 2 units (`openviking-embed`, `openviking-server`) → 2 more Windows services in `install_openviking.ps1`.
+- OpenViking's 2 units (`openviking-embed`, `openviking-server`) → **solved without a service**: manager mode runs them as the Manager's children (supervised, stopped with it). `install_openviking.ps1` still has to install the package itself.
 
 ### 4.3 GPU metrics (`app.py` `get_gpu_info` / `get_gpu_process_usage`)
 - NVIDIA: `nvidia-smi --query-gpu=… --format=csv` — **works as-is** (add a Windows branch that calls `nvidia-smi` directly).
@@ -94,7 +94,7 @@ The dashboard's loaders dispatch on platform:
 - `install_vllm.ps1`: venv + pip (Windows wheel is **CUDA** — works); the Paiton step (5.5) is **skipped on Windows** (AMD-only); Qwen tools (5.6, npm) work cross-platform.
 - `install_lmstudio.ps1`: LM Studio has a **native Windows installer**; Beledarian Suite `lms clone` works if `lms` is on PATH.
 - `install_hermes.ps1`: Hermes is Python — `pip install` / `hermes update` cross-platform; webapp works.
-- `install_openviking.ps1`: Python (cross-platform) + the 2 systemd units → 2 Windows services.
+- `install_openviking.ps1`: Python (cross-platform); **no service units needed** — manager mode runs the server and embedder as the Manager's children (2026-12-18). Remaining work is the package install and `~/.openviking` layout only.
 - `install_comfyui.ps1`: git clone + venv (cross-platform); ComfyUI also has a native Windows desktop.
 - `install_paiton.ps1`: **out of scope on native Windows** (ROCm/Docker).
 - `uninstall_*.ps1`: PowerShell equivalents of the 5 uninstallers.

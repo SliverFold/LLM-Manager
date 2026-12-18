@@ -197,6 +197,9 @@ interface InstallerStatus {
     // Will the services come back at next login? null = no service manager to ask.
     // Optional because an older backend simply does not answer the question.
     autostart?: boolean | null;
+    mode?: 'service' | 'manager' | null;
+    owner?: 'service' | 'manager' | 'both' | 'none' | null;
+    service_available?: boolean;
     profile?: string;
     profiles?: {
       id: string;
@@ -2460,6 +2463,33 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
       toast.error(t('inst.ovAutostartFailed', { msg: e?.message || String(e) }));
     } finally {
       setOvAutostartBusy(false);
+    }
+  };
+
+  // Who OWNS Viking: the Manager's own processes, or the systemd units. One
+  // owner at a time — two servers on :1934 means whichever grabbed the lock
+  // first wins and nothing says which. Setting a mode hands ownership over;
+  // the side that loses is stopped (and un-enabled) first, server-side.
+  const [ovModeBusy, setOvModeBusy] = useState(false);
+  const setOvMode = async (mode: 'service' | 'manager') => {
+    setOvModeBusy(true);
+    try {
+      const res = await fetch(getApiUrl('/api/installer/openviking/mode'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode }),
+      });
+      const data: { ok: boolean; error?: string; notes?: string[] } = await res.json();
+      if (!data.ok) {
+        toast.error(data.error || t('inst.ovModeFailed', { msg: res.status }));
+      } else if (data.notes?.length) {
+        toast.success(data.notes.join(' · '));
+      }
+      // Re-read rather than assume: owner is detected, never remembered.
+      setTimeout(() => setStatusTick((x) => x + 1), 900);
+    } catch (e: any) {
+      toast.error(t('inst.ovModeFailed', { msg: e?.message || String(e) }));
+    } finally {
+      setOvModeBusy(false);
     }
   };
 
@@ -4909,6 +4939,29 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                   className="text-[11px] text-muted-foreground">
                   {t('inst.ovAutostartUnknown')}
                 </span>
+              )}
+              {/* One owner, named. 'both' is the case that must not be quiet: a
+                  systemd server and a leftover Manager child on the same port,
+                  where whichever took the lock first is the one answering. */}
+              {ov?.installed && ov.owner === 'both' && (
+                <span className="text-[11px] text-destructive">
+                  {t('inst.ovOwnerBoth')}
+                </span>
+              )}
+              {ov?.installed && (ov.owner === 'manager' || ov.owner === 'service') && (
+                <span title={ov.mode === 'manager' ? t('inst.ovModeHintManager') : t('inst.ovModeHintService')}
+                  className="text-[11px] text-muted-foreground">
+                  {ov.owner === 'manager' ? t('inst.ovOwnerManager') : t('inst.ovOwnerSystemd')}
+                </span>
+              )}
+              {ov?.installed && (ov.mode === 'manager' ? ov.service_available : true) && (
+                <Button size="sm" variant="outline" className="h-6 gap-1 px-2 text-[11px]"
+                  onClick={() => setOvMode(ov.mode === 'manager' ? 'service' : 'manager')}
+                  disabled={ovModeBusy || ovToggling || ovAutostartBusy || installing !== null ||
+                    uninstalling !== null || updating !== null}>
+                  <RefreshCw className={`h-3 w-3 ${ovModeBusy ? 'animate-spin' : ''}`} />
+                  {ov.mode === 'manager' ? t('inst.ovModeService') : t('inst.ovModeManager')}
+                </Button>
               )}
               {ov?.installed ? (
                 <Button variant="destructive" size="sm" className="h-6 gap-1 px-2 text-[11px]" onClick={() => startUninstall('openviking')} disabled={uninstalling !== null || installing !== null || updating !== null}>
