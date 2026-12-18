@@ -50,11 +50,17 @@ of them real:
   languages, and hides the Viking startup switch in manager mode, where the real
   setting is the Manager's own.
 
-Tests: `tests/test_openviking_windows.py` (gate, flag names the dispatcher
-actually passes, no service created), plus six in `tests/test_openviking_mode.py`
-covering the Scripts layout, the spaced path, adopted-child stop, the power
-button's two owners, autostart in manager mode, and the Windows version check. The
-first real install on the Windows box is still owed.
+Tests: `tests/test_openviking_windows.py` (gate, the parameter names the
+dispatcher actually passes, no service created) plus six in
+`tests/test_openviking_mode.py` covering the Scripts layout, the spaced path,
+adopted-child stop, the power button's two owners, autostart in manager mode, and
+the Windows version check. Two older suites were also lying to us: the autostart
+tests asked the real machine who ran Viking before answering, so they passed on a
+box that had the units and failed on a runner that had never heard of OpenViking,
+and the fallback-command fixture hand-built a `venv/bin` tree that the Windows
+runner happily accepted while a real Windows install found nothing there. Both
+now pin their own premise. The first real install on the Windows box is still
+owed.
 
 # [0.5.574] - 2026-12-17
 

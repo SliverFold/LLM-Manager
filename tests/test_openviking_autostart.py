@@ -12,6 +12,11 @@ import installer
 
 
 def _fake_system(monkeypatch, reply='enabled', rc=0):
+    """A host that runs Viking as a service, which is the only host these
+    questions mean anything on. Pinning the mode is not decoration: the mode is
+    read from the real machine, so without it these tests passed on a box that
+    had the units installed and failed on a CI runner that had never heard of
+    OpenViking -- same code, same assertion, opposite answer."""
     calls = []
 
     def fake_run(argv, timeout=30, **kw):
@@ -20,6 +25,7 @@ def _fake_system(monkeypatch, reply='enabled', rc=0):
 
     monkeypatch.setattr(installer, '_run', fake_run)
     monkeypatch.setattr(installer.shutil, 'which', lambda name: '/usr/bin/systemctl')
+    monkeypatch.setattr(installer, 'openviking_mode', lambda: 'service')
     return calls
 
 
@@ -62,7 +68,10 @@ def test_no_service_manager_leaves_the_question_unanswered(monkeypatch):
     """None, not False: a host without systemd cannot say the service will stay
     off — it can only say nobody was there to ask."""
     monkeypatch.setattr(installer.shutil, 'which', lambda name: None)
+    monkeypatch.setattr(installer, 'openviking_mode', lambda: 'service')
     assert installer.openviking_autostart_state() is None
     assert installer.detect_openviking()['autostart'] is None
     ok, err = installer.openviking_autostart(True)
     assert ok is None and 'systemctl' in err
+    # (manager mode answers this question differently -- pinned in
+    # tests/test_openviking_mode.py, where the owner choice lives)

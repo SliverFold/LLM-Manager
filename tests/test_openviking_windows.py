@@ -10,6 +10,7 @@ params have to mean the same thing on both machines.
 import os
 
 import installer
+import platform_compat as pc
 
 
 def test_kind_is_windows_installable():
@@ -44,14 +45,34 @@ def test_job_params_arrive_as_script_flags():
     assert '-RemoveWorkspace' not in installer._windows_job_cmd('openviking', {}, 'uninstall')
 
 
-def test_the_same_params_mean_the_same_thing_on_linux():
-    """One request body, two dispatchers. vlm_api_base/vlm_model go to the POSIX
-    script as its $2/$3 as well, or the same click quietly means something
-    different depending on which machine the job runs on."""
-    cmd = installer._build_install_cmd('openviking', {
-        'profile': 'work',
-        'vlm_api_base': 'http://10.0.0.2:8000/v1',
-        'vlm_model': 'Qwen3.8'})
+def _params():
+    return {'profile': 'work',
+            'vlm_api_base': 'http://10.0.0.2:8000/v1',
+            'vlm_model': 'Qwen3.8'}
+
+
+def test_the_windows_dispatcher_carries_the_same_params(monkeypatch):
+    """The Windows branch is driven here rather than skipped on Linux: the click,
+    the request body and this function are shared, and a flag renamed on one side
+    only installs nothing while the job log smiles."""
+    monkeypatch.setattr(pc, 'IS_WINDOWS', True)
+    cmd = installer._build_install_cmd('openviking', _params())
+    want = pc.script_argv(str(installer.WIN_SCRIPTS_DIR / 'install_openviking.ps1'))
+    assert cmd[:len(want)] == want, cmd
+    joined = ' '.join(cmd)
+    for flag, value in (('-ProfileId', 'work'),
+                        ('-VlmApiBase', 'http://10.0.0.2:8000/v1'),
+                        ('-VlmModel', 'Qwen3.8')):
+        assert f'{flag} {value}' in joined, cmd
+    # an empty profile means "no wiring", not "wire an empty id"
+    assert '-ProfileId' not in ' '.join(installer._build_install_cmd('openviking', {}))
+
+
+def test_the_posix_dispatcher_carries_the_same_params(monkeypatch):
+    """The other half of the contract: vlm_api_base/vlm_model are the script's
+    $2/$3, so one request body means the same thing on both machines."""
+    monkeypatch.setattr(pc, 'IS_WINDOWS', False)
+    cmd = installer._build_install_cmd('openviking', _params())
     assert cmd[0] == 'bash' and cmd[1].endswith('install_openviking.sh'), cmd
     assert cmd[2] == 'work'
     assert cmd[3:] == ['http://10.0.0.2:8000/v1', 'Qwen3.8'], cmd

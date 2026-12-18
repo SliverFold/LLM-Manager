@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 
 import installer
+import platform_compat as pc
 
 
 class FakeProc:
@@ -74,15 +75,17 @@ def test_no_units_falls_back_to_the_install_layout(monkeypatch, tmp_path):
     Manager — that is the whole point of the mode on Windows."""
     _unit_dir(monkeypatch, tmp_path)          # no unit files at all
     ov = tmp_path / '.openviking'
-    (ov / 'venv' / 'bin').mkdir(parents=True)
+    ov.mkdir(parents=True, exist_ok=True)
     (ov / 'embed_server.py').write_text('#')
     (ov / 'ov.conf').write_text('{}')
-    # A real venv carries both names; pc.venv_python is the one the fallback asks
-    # for, and asking for a name that only exists on some hosts is how the mode
-    # ends up reporting 'nothing to run'.
-    (ov / 'venv' / 'bin' / 'python').write_text('#')
-    (ov / 'venv' / 'bin' / 'python3').write_text('#')
-    (ov / 'venv' / 'bin' / 'openviking-server').write_text('#')
+    # Build the venv the way THIS host would build one. A hand-written Linux tree
+    # (venv/bin/python3) passed this test on the Windows runner for weeks while a
+    # real Windows install — venv\Scripts\python.exe, openviking-server.exe —
+    # found nothing there and the mode reported 'nothing to run'.
+    venv = ov / 'venv'
+    Path(pc.venv_python(venv)).parent.mkdir(parents=True, exist_ok=True)
+    Path(pc.venv_python(venv)).write_text('#')
+    Path(pc.venv_bin(venv, 'openviking-server')).write_text('#')
     real_home = Path.home
 
     def home():
@@ -363,7 +366,7 @@ def test_autostart_in_manager_mode_points_at_the_manager(monkeypatch, tmp_path):
     monkeypatch.setattr(installer, '_run',
                         lambda *a, **k: calls.append(a) or (0, ''))
     ok, err = installer.openviking_autostart(True)
-    assert ok is None and 'start-at-login' in err
+    assert ok is None and 'Manager' in err and 'service' in err.lower()
     assert calls == []          # nothing was enabled behind the user
 
 

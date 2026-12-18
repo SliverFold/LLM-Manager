@@ -1940,8 +1940,8 @@ def openviking_autostart(enabled):
         # never runs (or silently flipping the Manager's task) would be either a
         # lie or someone else's setting changed behind their back.
         return None, ('the Manager runs OpenViking, so it starts whenever the '
-                      'Manager does -- use the Manager\'s own start-at-login '
-                      'setting instead')
+                      'Manager does -- to have it answer even when the Manager is '
+                      'closed, switch OpenViking to Run as a service first')
     if not shutil.which('systemctl'):
         return None, 'systemctl is not available'
     verb = 'enable' if enabled else 'disable'
