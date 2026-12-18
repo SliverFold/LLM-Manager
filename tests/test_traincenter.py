@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import tempfile
+from pathlib import Path
 
 import pytest
 
@@ -21,6 +22,20 @@ sys.path.insert(0, ROOT)
 from flask import Flask  # noqa: E402
 
 from traincenter import api, datasets, engines, paths, presets, runs  # noqa: E402
+import platform_compat as pc  # noqa: E402
+
+
+def _lf_cli(root):
+    """A fake LLaMA-Factory CLI where the resolver will actually look for it.
+
+    `runs._lf_command` resolves through pc.venv_bin, which is <venv>/bin on Linux
+    and <venv>\\Scripts\\<name>.exe on Windows -- a fixture that hardcoded bin/
+    passed here and failed the run-creation tests on the Windows shard.
+    """
+    cli = Path(pc.venv_bin(root, 'llamafactory-cli'))
+    cli.parent.mkdir(parents=True, exist_ok=True)
+    cli.touch()
+    return cli
 
 
 @pytest.fixture()
@@ -224,8 +239,7 @@ def test_full_finetune_preset_and_scripts(tmp_path):
     src = runs._run_script(cfg)
     assert 'FULL = True' in src and 'full_finetuning=FULL' in src
     compile(src, '<run>', 'exec')
-    (tmp_path / 'bin').mkdir(exist_ok=True)
-    (tmp_path / 'bin' / 'llamafactory-cli').touch()
+    _lf_cli(tmp_path)
     data = tmp_path / 'data.jsonl'
     data.write_text('{"messages":[{"role":"user","content":"a"},'
                     '{"role":"assistant","content":"b"}]}\n', encoding='utf-8')
@@ -257,8 +271,7 @@ def test_multi_gpu_ddp_launch(tmp_path, monkeypatch):
     monkeypatch.setattr(runs, '_launch_with_env', fake_launch)
     model = tmp_path / 'model'
     model.mkdir()
-    (tmp_path / 'bin').mkdir(exist_ok=True)
-    (tmp_path / 'bin' / 'llamafactory-cli').touch()
+    _lf_cli(tmp_path)
     data = tmp_path / 'data.jsonl'
     data.write_text('{"messages":[]}\n', encoding='utf-8')
     backend = {'installed': True, 'venv': str(tmp_path), 'checkout': str(tmp_path)}
@@ -286,7 +299,9 @@ def test_multi_gpu_ddp_launch(tmp_path, monkeypatch):
     rec, err = runs.create_run(params({'gpus': [2, 3]}), backend,
                                engine='llamafactory')
     assert err is None and rec
-    assert captured['cmd'][0].endswith('llamafactory-cli') and 'train' in captured['cmd']
+    # .stem, not endswith: on nt the resolved CLI is llamafactory-cli.exe
+    assert Path(captured['cmd'][0]).stem == 'llamafactory-cli'
+    assert 'train' in captured['cmd']
     assert captured['env']['FORCE_TORCHRUN'] == '1'
     assert captured['env']['NPROC_PER_NODE'] == '2'
     assert captured['env']['HIP_VISIBLE_DEVICES'] == '2,3'

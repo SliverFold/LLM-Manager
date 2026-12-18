@@ -51,7 +51,10 @@ def _py_files():
 
 
 def _rel(path):
-    return str(path.relative_to(ROOT))
+    # as_posix(), not str(): on nt a relative path renders with backslashes, and
+    # then the skip list below never matches the file it is meant to skip -- the
+    # guard started flagging its own test file for naming signal.SIGKILL.
+    return path.relative_to(ROOT).as_posix()
 
 
 def test_constants_exist_and_are_cross_platform():
