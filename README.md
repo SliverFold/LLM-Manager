@@ -24,9 +24,39 @@ whole stack — local-first, with cloud APIs as fallback.
 **Community:** [r/LLmManager](https://www.reddit.com/r/LLmManager/) — ask questions,
 get help, and share what you're building.
 
-**[Quick start](#quick-start)** • [What you can do](#what-you-can-do) •
-[Supported backends](#supported-backends) • [Troubleshooting](#troubleshooting) •
-[For developers](#for-developers)
+**[Quick start](#quick-start)** • [What's new](#whats-new) • [Windows](#windows) •
+[What you can do](#what-you-can-do) • [Supported backends](#supported-backends) •
+[Troubleshooting](#troubleshooting) • [For developers](#for-developers)
+
+---
+
+## What's new
+
+- **Windows runs the Manager natively.** One PowerShell command, no administrator
+  rights: the dashboard, the LiteLLM gateway, the GPU monitor (NVIDIA and AMD), the
+  model installers, Hermes profiles, the Model Map, Media Curation and remote access
+  all work on Windows itself — not through a VM. The two areas that are not there yet
+  (fine-tuning, OpenViking) say so on the card and name the reason instead of failing
+  quietly.
+- **One URL in front of everything.** The **LiteLLM gateway** card publishes every
+  running model — local or cloud — as a single OpenAI-compatible endpoint, with
+  separate keys per device, per friend and per app, each revocable on its own.
+- **Reach your machine from outside it.** Pair a phone, a laptop or a second Manager
+  over **Tailscale** or the LAN; a paired device gets its own token and its own view,
+  and unpairing it takes one click.
+- **Model Map.** Every model file, adapter, dataset and data store on your drives in
+  one browsable map, with sizes, what is using what, and a **Show in folder** button
+  that lands on the right file. Downloads, the map and the file manager now agree on
+  one folder instead of three.
+- **Media Curation.** The images and videos your media backends generate, collected in
+  one place, deleted to the freedesktop Trash on Linux or the **Recycle Bin** on
+  Windows — never past it.
+- **Fine-tuning, experimentally.** The **Training Center** runs LoRA and QLoRA jobs on
+  Unsloth or LLaMA-Factory with a preset, an estimate before you start, and progress
+  read off the run log; finished adapters go straight back into the model library.
+  (Linux; AMD support varies by architecture.)
+- **Numbers, not vibes.** Benchmark any running model for tokens/s and time to first
+  token, and watch live throughput per card next to the VRAM actually in use.
 
 ---
 
@@ -42,11 +72,9 @@ generation throughput, and the one-click installers:
 
 <img src="docs/screenshots/hermes-slideshow.gif" alt="Hermes web UI — auto-advancing slideshow">
 
-**Browse every shot with the arrows** — the interactive gallery on the
-[GitHub Pages front page](https://sliverfold.github.io/LLM-Manager/):
-
-- LLM Manager Screenshots
-- Hermes Screenshots
+**Browse every shot with the arrows** — the captioned gallery on the
+[GitHub Pages front page](https://sliverfold.github.io/LLM-Manager/), for both the
+manager dashboard and the Hermes UI.
 
 ---
 
@@ -115,7 +143,7 @@ First run unpacks into `~/.local/share/llm-manager` (your config and logs live
 there; delete it to reset). On Ubuntu 24.04+ prefix with
 `APPIMAGE_EXTRACT_AND_RUN=1` (the system lacks libfuse2).
 
-### Windows (this fork, work in progress)
+### Windows
 
 One command in a PowerShell window — no administrator rights:
 
@@ -123,10 +151,10 @@ One command in a PowerShell window — no administrator rights:
 powershell -ExecutionPolicy Bypass -Command "iwr https://github.com/SliverFold/LLM-Manager/releases/latest/download/install-manager.ps1 | iex"
 ```
 
-It unpacks the release into `%LOCALAPPDATA%\Programs\llm-manager`, builds the
-Python venv and the frontend there, and registers the two logon tasks. **Re-run
-the same command to update** (the venv is kept). SmartScreen warns once — the
-package is not code-signed yet.
+It downloads the release package (`LLM-Manager-windows.zip`), unpacks it into
+`%LOCALAPPDATA%\Programs\llm-manager`, builds the Python venv and the frontend there,
+and registers the two logon tasks. **Re-run the same command to update** (the venv is
+kept). SmartScreen warns once — the package is not code-signed yet.
 
 Needs Python 3.10+, Node.js 18+ and git on PATH (git is what the source-based
 media installers clone with). To have them installed for you, download that
@@ -145,19 +173,27 @@ cd LLM-Manager
 powershell -ExecutionPolicy Bypass -File windows\setup.ps1
 ```
 
-Then open **http://127.0.0.1:3000**. The manager starts at logon (two
-scheduled tasks; `-NoAutostart` skips that, `-Lan` listens on all
-interfaces). `windows\manager.ps1 status|start|stop|restart` controls it,
-`windows\uninstall.ps1` removes the tasks, logs are in
-`%USERPROFILE%\logs\llm-manager-*.log`. Works today: GPU/system monitor
-(NVIDIA), llama.cpp and Ollama services, vLLM through Docker Desktop
-(`docker pull vllm/vllm-openai:latest` first), ComfyUI start/stop, and
-installers for llama.cpp, Ollama, LM Studio, ComfyUI, Basalt, the LiteLLM
-gateway, KoboldCpp, LocalAI, llamafile and InvokeAI. Not on Windows yet: the
-Training Center and OpenViking — each refused with the reason named in the
-dashboard rather than hidden, and written up in section 5c of
-[docs/windows-parity-plan.md](docs/windows-parity-plan.md). Status and plan:
-[docs/windows-plan.md](docs/windows-plan.md).
+Then open **http://127.0.0.1:3000**. The manager starts at logon (two scheduled
+tasks; `-NoAutostart` skips that, `-Lan` listens on all interfaces), and
+`windows\manager.ps1 status|start|stop|restart` controls it. Logs live in
+`%USERPROFILE%\logs\llm-manager-*.log`, and `windows\uninstall.ps1` removes the tasks.
+
+**What runs natively on Windows** — no VM, no WSL: the dashboard and its live
+GPU/system monitor (NVIDIA and AMD adapters), llama.cpp and Ollama as Windows
+services, the **LiteLLM gateway** (Model access, LAN and remote chat), the **Hermes**
+cards including endpoint switching and profile discovery under `%LOCALAPPDATA%`,
+ComfyUI and the other media backends' start/stop, **Media Curation** with
+Recycle-Bin delete, the **Model Map** with real folder sizes, benchmarks, Tailscale
+and Manager-to-Manager peers, and one-click installers for llama.cpp, Ollama,
+LM Studio, ComfyUI, Basalt, the LiteLLM gateway, KoboldCpp, LocalAI, llamafile and
+InvokeAI.
+
+**Through Docker Desktop:** vLLM and the other container-only engines
+(`docker pull vllm/vllm-openai:latest` first) — same card, same buttons.
+
+**Not on Windows yet:** the **Training Center** and **OpenViking**. Both are refused on
+the card with the reason named rather than hidden. What is being ported, and how far
+it has got: [docs/windows-parity-plan.md](docs/windows-parity-plan.md).
 
 ---
 
@@ -525,6 +561,11 @@ Anything with a start/stop script and a port works — the backends above get
 extra integration (model scanning, chat, etc.). For fine-tuning, the
 Training Center (Experimental) offers two selectable engines with their own
 installers: **Unsloth Studio** and **LLaMA-Factory** (LLaMA Board).
+
+**On Windows**, llama.cpp, Ollama and LM Studio run as native Windows processes and
+the LiteLLM gateway installs and serves there too; the container-based engines
+(vLLM, Strata, Paiton) go through Docker Desktop with the same cards and buttons.
+The Training Center and OpenViking are the two areas not on Windows yet.
 
 Beyond those service backends (and ComfyUI, above), the Installers section
 installs **media and extra engines** — image, video, audio and additional
