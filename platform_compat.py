@@ -237,6 +237,21 @@ def venv_python(venv_dir):
     return os.path.join(str(venv_dir), 'bin', 'python')
 
 
+def exe_name(base):
+    """An executable's file name here: 'local-ai' on POSIX, 'local-ai.exe' on
+    Windows. One rule, because the tell for a Windows backend is the same file
+    under a different suffix and a backend that spells the suffix inline is a
+    backend that forgets it."""
+    return base + '.exe' if IS_WINDOWS else base
+
+
+def venv_bin(venv_dir, base):
+    """An executable installed INTO a venv: <venv>\\Scripts\\base.exe on Windows,
+    <venv>/bin/base here. The directory differs as well as the name, which is why
+    the two are not the same helper."""
+    return os.path.join(str(venv_dir), 'Scripts' if IS_WINDOWS else 'bin', exe_name(base))
+
+
 def uid_gid():
     """(uid, gid) of this process; (None, None) on Windows."""
     if IS_WINDOWS:

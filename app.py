@@ -4334,14 +4334,33 @@ def switch_hermes_port():
 
     # 2. Restart the Hermes gateway (from the manager's backend, not the gateway itself)
     try:
-        result = subprocess.run(
-            ['systemctl', '--user', 'restart', 'hermes-gateway'],
-            capture_output=True, text=True, timeout=15
-        )
+        if pc.IS_WINDOWS:
+            # No systemd user service there: the CLI restarts its own gateway.
+            # Going through systemctl instead would report failure AFTER the
+            # config above was already written, which is the worst possible
+            # order -- Hermes is pointed at the new port either way.
+            hb = _hermes_bin()
+            if not hb:
+                return jsonify({
+                    'success': False,
+                    'message': f'Config set to {base_url}, but the hermes CLI was '
+                               'not found to restart its gateway',
+                })
+            result = subprocess.run(
+                [hb, 'gateway', 'restart'],
+                capture_output=True, text=True, timeout=30
+            )
+            err = (result.stderr or result.stdout or '').strip()
+        else:
+            result = subprocess.run(
+                ['systemctl', '--user', 'restart', 'hermes-gateway'],
+                capture_output=True, text=True, timeout=15
+            )
+            err = result.stderr
         if result.returncode != 0:
             return jsonify({
                 'success': False,
-                'message': f'Config set to {base_url}, but gateway restart failed: {result.stderr}'
+                'message': f'Config set to {base_url}, but gateway restart failed: {err}',
             })
     except Exception as e:
         return jsonify({'success': False, 'message': str(e)})
@@ -4457,7 +4476,7 @@ def _harness_bin(kind):
         # there whenever its card shows installed. Windows name comes from the
         # installer (local-ai.exe), matching installer.detect_media_backend.
         d = os.path.expanduser(str(installer.MEDIA_BACKENDS['localai']['dir']))
-        p = os.path.join(d, 'local-ai.exe' if pc.IS_WINDOWS else 'local-ai')
+        p = os.path.join(d, pc.exe_name('local-ai'))
         return p if os.access(p, os.X_OK) else None
     bins = {'opencode': 'opencode', 'openclaw': 'openclaw', 'openhands': 'agent-canvas'}
     name = bins.get(kind)
@@ -4535,7 +4554,10 @@ def _stop_harness(service_key):
         _harness_procs.pop('__openhands__', None)
         for pat in ('agent-canvas', 'openhands-agent-server', 'openhands-automation'):
             try:
-                subprocess.run(['pkill', '-f', pat], capture_output=True, timeout=5)
+                # pkill does not exist on Windows, and SIGTERM is what these
+                # stacks want (they flush their session store on the way out).
+                for _pid in pc.pids_matching(pat):
+                    pc.kill_tree(_pid, grace=3)
             except Exception:
                 pass
     if p and p.poll() is None:
@@ -4592,6 +4614,11 @@ def _openclaw_point_at(service_key, service):
     provs[OPENCLAW_PROVIDER_ID] = want_provider
     agents['model'] = {'primary': want_primary}
     cfg_path.write_text(json.dumps(cfg, indent=2))
+    if pc.IS_WINDOWS:
+        # Nothing restarts openclaw here (no systemd); the harness entry point
+        # refuses the kind on Windows, so this is belt-and-braces for a config
+        # edit made by some other path.
+        return
     subprocess.run(['systemctl', '--user', 'restart', 'openclaw-gateway'],
                    capture_output=True, timeout=30)
     for _ in range(20):
@@ -4740,6 +4767,12 @@ def _start_harness(kind, service_key, service):
     if not binp:
         raise RuntimeError(f'{kind} is not installed — install it from the Frontend Installers first.')
     if kind == 'openclaw':
+        if pc.IS_WINDOWS:
+            # OpenClaw installs its own systemd user service and its installer is
+            # a bash script; there is no Windows installer kind for it yet. Say so
+            # instead of letting systemctl raise WinError 2 two frames up.
+            raise RuntimeError('OpenClaw runs as a systemd user service here and has '
+                               'no Windows installer yet (docs/windows-parity-plan.md).')
         # openclaw installs its own systemd user service; the Control UI is
         # served by the Gateway itself on :18789.
         _openclaw_point_at(service_key, service)
@@ -4781,10 +4814,12 @@ def _start_harness(kind, service_key, service):
         # there — the tab can just reload once boot finishes.
         alive = _port_listening(18000)
         if not alive:
+            # pgrep does not exist on Windows, and the answer is the same on
+            # every platform: is there a canvas process that has not reached its
+            # port yet? _proc_snapshot is the cross-platform process list already
+            # used by the card liveness sweep, cached once per second.
             try:
-                r = subprocess.run(['pgrep', '-f', 'agent-canvas'],
-                                   capture_output=True, timeout=5)
-                alive = r.returncode == 0
+                alive = any('agent-canvas' in cmd for _pid, cmd in _proc_snapshot())
             except Exception:
                 pass
         if alive:
@@ -4909,7 +4944,8 @@ def _start_harness(kind, service_key, service):
         if not _port_listening(port):
             env = dict(os.environ)
             env['LOCALAI_MODULES'] = 'all'  # same shape as the media-card launch
-            subprocess.Popen([str(d / 'local-ai'), '--address', f'127.0.0.1:{port}'],
+            subprocess.Popen([str(d / pc.exe_name('local-ai')),
+                              '--address', f'127.0.0.1:{port}'],
                              cwd=str(d), env=env, **pc.detached_kwargs(),
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(60):
@@ -7393,6 +7429,12 @@ def restore_stack_backup():
                         out.write(src.read())
         def _restart_after_restore():
             time.sleep(1.0)
+            if pc.IS_WINDOWS:
+                # Same branch the self-update path uses: windows\manager.ps1
+                # restarts the scheduled task, and this thread dies with the
+                # backend it is restarting.
+                pc.restart_manager_windows('backend')
+                return
             subprocess.Popen(['systemctl', '--user', 'restart', *_unit_names('backend')],
                              **pc.detached_kwargs(),
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -8031,7 +8073,7 @@ def _litellm_ensure_running():
     env = dict(os.environ)
     # venv/bin on PATH: prisma's generate step shells out to
     # prisma-client-py, which only resolves from inside the venv.
-    env['PATH'] = str(Path(cmd[0]).parent) + ':' + env.get('PATH', '')
+    env['PATH'] = str(Path(cmd[0]).parent) + os.pathsep + env.get('PATH', '')
     for var in ('PYTHONPATH', 'VIRTUAL_ENV', 'PYTHONUNBUFFERED'):
         env.pop(var, None)
     env.update(extra_env)
@@ -8901,10 +8943,11 @@ def _hermes_bin():
     b = shutil.which('hermes')
     if b:
         return b
+    hb = pc.exe_name('hermes')
     for cand in (
-        Path.home() / '.hermes' / 'hermes-agent' / '.hermes' / 'bin' / 'hermes',
-        Path.home() / '.local' / 'bin' / 'hermes',
-        Path.home() / '.hermes' / 'bin' / 'hermes',
+        Path.home() / '.hermes' / 'hermes-agent' / '.hermes' / 'bin' / hb,
+        Path.home() / '.local' / 'bin' / hb,
+        Path.home() / '.hermes' / 'bin' / hb,
     ):
         if cand.exists():
             return str(cand)
@@ -10975,12 +11018,20 @@ def _ensure_shim():
                 _SHIM_LAST_SPAWN = time.time()
                 log = os.path.expanduser('~/logs/metrics_shim.log')
                 os.makedirs(os.path.dirname(log), exist_ok=True)
-                subprocess.Popen(
-                    [sys.executable, str(REPO_DIR / 'shim.py'),
-                     '--config', str(cfg_path), '--admin', str(SHIM_ADMIN_PORT),
-                     '--pidfile', str(REPO_DIR / 'shim.pid')],
-                    stdout=open(log, 'a'), stderr=subprocess.STDOUT,
-                    **pc.detached_kwargs())
+                try:
+                    subprocess.Popen(
+                        [sys.executable, str(REPO_DIR / 'shim.py'),
+                         '--config', str(cfg_path), '--admin', str(SHIM_ADMIN_PORT),
+                         '--pidfile', str(REPO_DIR / 'shim.pid')],
+                        stdout=open(log, 'a'), stderr=subprocess.STDOUT,
+                        **pc.detached_kwargs())
+                except Exception as e:
+                    # The metrics routes call this inline (ollama and lmstudio
+                    # cards), and the boot thread calls it unsupervised. Neither
+                    # should turn a spawn problem into a 500 or a traceback: the
+                    # card just falls back to the engine's own numbers.
+                    print(f'[shim] could not start the metrics shim: {e}', flush=True)
+                    return
                 for _ in range(20):
                     if _shim_stats() is not None:
                         break
@@ -13015,7 +13066,34 @@ def _du_gb(p, timeout=30):
             return round(int(out.stdout.split()[0]) / 1024 ** 3, 3)
     except (subprocess.SubprocessError, OSError, ValueError):
         pass
-    return 0.0
+    # No `du` here (Windows, minimal containers). Walk it instead, with the same
+    # budget: a model map that says 0.0 GB for a 40 GB checkpoint sends someone
+    # off to download it again, so a real number measured slowly beats a fast
+    # zero. If the walk runs out of time the size stays 0.0 as before.
+    root = Path(p)
+    if not root.exists():
+        return 0.0
+    deadline = time.monotonic() + timeout
+    total = 0
+    stack = [root]
+    try:
+        while stack:
+            if time.monotonic() > deadline:
+                return 0.0
+            with os.scandir(stack.pop()) as it:
+                for entry in it:
+                    try:
+                        if entry.is_symlink():
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(Path(entry.path))
+                        else:
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        continue
+    except OSError:
+        pass
+    return round(total / 1024 ** 3, 3)
 
 
 MAP_SYSTEM_RESULTS_FILE = CONFIG_DIR / 'model-map-system.json'
@@ -14712,7 +14790,7 @@ def _media_backend_cmd(slug, d, port, model=None):
         # Windows venvs put launchers in Scripts, not bin, and pip/uv generate an
         # .exe shim for the same entry point. --root keeps the model store inside
         # the managed dir, which is what uninstall_invokeai.ps1 removes.
-        web = d / '.venv' / ('Scripts/invokeai-web.exe' if pc.IS_WINDOWS else 'bin/invokeai-web')
+        web = Path(pc.venv_bin(d / '.venv', 'invokeai-web'))
         return ([str(web), '--root', str(d),
                  '--host', '127.0.0.1', '--port', str(port)], str(d), {})
     if slug == 'wangp':
@@ -14726,7 +14804,7 @@ def _media_backend_cmd(slug, d, port, model=None):
         # Same single binary, one name per platform (mudler/LocalAI ships
         # local-ai-<tag>-windows-amd64.exe; the installer saves it as
         # local-ai.exe). The CLI is identical either way.
-        exe = 'local-ai.exe' if pc.IS_WINDOWS else 'local-ai'
+        exe = pc.exe_name('local-ai')
         return ([str(d / exe), '--address', f'127.0.0.1:{port}'],
                 str(d), {'LOCALAI_MODULES': 'all'})
     if slug == 'litellm':
@@ -14813,8 +14891,7 @@ def _media_backend_cmd(slug, d, port, model=None):
         # Names differ per platform and so do the CUDA/CPU spellings (upstream:
         # koboldcpp / koboldcpp-linux-x64-nocuda on POSIX, koboldcpp.exe /
         # koboldcpp-nocuda.exe on Windows). The CLI is identical either way.
-        cuda, cpu = (('koboldcpp.exe', 'koboldcpp-nocuda.exe') if pc.IS_WINDOWS
-                     else ('koboldcpp', 'koboldcpp-nocuda'))
+        cuda, cpu = pc.exe_name('koboldcpp'), pc.exe_name('koboldcpp-nocuda')
         args = [str(d / cuda)]
         if not (d / cuda).exists() and (d / cpu).exists():
             # vendor script installs the nocuda build on AMD/Intel boxes
@@ -14825,7 +14902,7 @@ def _media_backend_cmd(slug, d, port, model=None):
         # llama.cpp spells -p as the PROMPT, not the port: '-p 8090' died with
         # "invalid argument: -p" (burned, user launch test). Port is --port.
         # Same binary on Windows (the APE asset renamed llamafile.exe), same CLI.
-        exe = 'llamafile.exe' if pc.IS_WINDOWS else 'llamafile'
+        exe = pc.exe_name('llamafile')
         return ([str(d / exe), '-m', model or '', '--port', str(port),
                  '-ngl', '999', '--host', '127.0.0.1'], str(d), {})
     if slug == 'basalt':
@@ -14833,10 +14910,10 @@ def _media_backend_cmd(slug, d, port, model=None):
         if not pack:
             packs = sorted(Path(installer.media_models_dir(slug)).glob('*.basalt'))
             pack = str(packs[0]) if packs else ''
-        exe_name = 'basalt.exe' if pc.IS_WINDOWS else 'basalt'
-        exe = d / 'bin' / exe_name
+        base = pc.exe_name('basalt')
+        exe = d / 'bin' / base
         if not exe.exists():
-            exe = d / exe_name
+            exe = d / base
         cfg = d / 'basalt_config.json'
         # Per-model options from the card (basalt_models.json). None saved:
         # the entry is just the model, as before.

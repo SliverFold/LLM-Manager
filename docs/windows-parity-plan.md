@@ -565,3 +565,58 @@ hit MAX_PATH unless `LongPathsEnabled` is set. `install_winget.ps1` assumes
 LocalAI's gallery dir at `%LOCALAPPDATA%\local-ai\models`. Basalt publishes
 `release.json` + `.minisig` upstream that nothing consumes; only LocalAI verifies
 SHA256 today.
+
+## Section 11 — `app.py` itself (same release) — FIXED, needs the box
+
+A third read-only pass, over the 17,000 lines that decide what a card does, rather
+than the scripts it calls. It confirmed the ported surface is clean — no
+`SIGKILL`, no `os.kill(pid, 0)`, no `os.getpgid`/`killpg` outside the guard, no
+`shell=True`, no `os.symlink`, `/proc` reads behind `_HAS_PROC`, Tailscale through
+`_ts_exe`, mDNS peers cross-platform — and found the places where a **correct
+call was still assembled the POSIX way**.
+
+| site | what was wrong | what it would have done |
+|---|---|---|
+| `_litellm_ensure_running` | `env['PATH'] = bin_dir + ':' + PATH` — the separator is `;` there | The venv never reached PATH, prisma's generate step failed, and the gateway "did not come up on :4000" after a 120 s wait — for the service the friends, pairing and LAN routing all depend on |
+| `_du_gb` | `du -sb`, caught, `return 0.0` | Every model, venv and OpenViking folder in the model map read **0.0 GB**, which reads as "not downloaded yet" and sends people off to fetch a 40 GB checkpoint again |
+| `_openclaw_point_at`, openclaw harness | Bare `systemctl --user start/restart openclaw-gateway` | A 500 whose text was `WinError 2`, after the provider config had already been rewritten |
+| Hermes endpoint switch | `systemctl --user restart hermes-gateway` on a box with no systemd | Reported failure **after** `hermes config set` had succeeded: the config was pointed at the new port and the UI said it wasn't |
+| Stack restore | `_restart_after_restore` ran `systemctl --user restart` in a thread with no Windows arm | The response promised "Stack restored. Manager backend restarting to apply it." The thread died silently and the restored `services.json` was never loaded |
+| LocalAI chat harness | `d / 'local-ai'`, unlike the media card's path | `FileNotFoundError` when clicking Chat on a LocalAI card installed on Windows |
+| OpenHands harness liveness | `pgrep -f agent-canvas` (missing → `alive` stayed False) | "Agent Canvas did not come up on :8123" for a canvas that was booting fine |
+| OpenHands stop | `pkill -f` | A no-op: the canvas stack kept running after Stop |
+| `.exe` / `Scripts` spellings | Nine sites inline (`'x.exe' if pc.IS_WINDOWS else 'x'`, `'.venv/Scripts/...'`) | The rule a previous release had already been burned by, spelled out inline wherever a backend grew |
+| metrics shim | The spawn was not in a `try`, and the ollama/lmstudio metric routes call it inline | Any spawn problem became an HTTP 500 on the card's metrics poll instead of the card falling back to the engine's own numbers |
+
+**One rule instead of nine.** `pc.exe_name('basalt')` and
+`pc.venv_bin(venv_dir, 'invokeai-web')` are now the only places that know a
+Windows executable gets a suffix and lives in `Scripts` instead of `bin`. A test
+fails on any inline `'x.exe' if pc.IS_WINDOWS` left in `app.py` or `installer.py`.
+
+**Guards** — `tests/test_windows_posix_tool_calls.py`:
+`test_posix_only_tool_calls_are_guarded_or_branched` (AST scan of every
+`subprocess` call in `app.py`/`installer.py` whose argv[0] has no Windows
+equivalent — `systemctl`, `journalctl`, `pgrep`, `pkill`, `nmcli`, `ufw`,
+`build.sh`, … — each must sit near an `IS_WINDOWS` arm or a `shutil.which` probe),
+`test_pgrep_and_pkill_do_not_appear_outside_the_platform_guard` (use
+`pc.pids_matching` / `pc.kill_matching`), and
+`test_path_environment_uses_the_platform_separator` (no literal `':'`/`';'` in a
+`PATH` assignment). Plus `tests/test_model_sizes.py` — the `du` fallback measured
+on a real tree, and a hub-cache symlink counted once — and
+`tests/test_windows_platform_compat.py` for the naming rule on both fakes.
+
+**Known and left alone, on purpose.** `os.chmod(0o600)` on `auth.json`, key files
+and `friends.json` is decorative on Windows (it toggles one read-only bit); the
+protection is the per-user `%USERPROFILE%` ACL, which is why the intent still
+holds. `_lan_ip` loses its VPN/bridge interface heuristics there (the UDP
+default-route fallback answers) and `_lan_cidr` returns no CIDR, so the firewall
+panel prints rules without a subnet. `watchdog` and `network_info_get` read
+`os.environ['PORT']` while `main()` resolves the port from
+`config/windows-ports.json` — consistent under `launcher.ps1`, which sets the
+variable, and only wrong for an ad-hoc `python app.py` on a custom port. The
+legacy native vLLM start is still a bash one-liner (vLLM has no Windows
+installer, but a Linux stack backup restored onto Windows recreates the card).
+OpenClaw is now refused by name on Windows rather than raising. Whether the
+Windows Hermes CLI ships `hermes.exe` or a `.cmd` shim is unverified — the
+fallback paths use `pc.exe_name` now, but a `.cmd` would need `shell`-style
+resolution that `Popen` does not do for us.

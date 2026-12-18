@@ -5787,7 +5787,7 @@ def localai_binary():
     made every gallery install answer "LocalAI is not installed yet" on a box
     where it is installed."""
     d = Path(os.path.expanduser(str(MEDIA_BACKENDS['localai']['dir'])))
-    return d / ('local-ai.exe' if pc.IS_WINDOWS else 'local-ai')
+    return d / pc.exe_name('local-ai')
 
 
 def detect_media_backend(slug):
@@ -5795,8 +5795,7 @@ def detect_media_backend(slug):
     d = Path(os.path.expanduser(MEDIA_BACKENDS[slug]['dir']))
     out = {'installed': False, 'dir': str(d), 'version': None, 'detail': ''}
     tell = {
-        'invokeai': (d / '.venv' / 'Scripts' / 'invokeai-web.exe') if pc.IS_WINDOWS \
-            else (d / '.venv' / 'bin' / 'invokeai-web'),
+        'invokeai': Path(pc.venv_bin(d / '.venv', 'invokeai-web')),
         'wangp': d / 'wgp.py',
         'acestep': d / '.venv' / 'bin' / 'acestep',
         'diffrhythm': d / 'infer' / 'infer.py',
@@ -5805,7 +5804,7 @@ def detect_media_backend(slug):
         'musicgpt': d / 'musicgpt',
         'sglang': d / '.venv' / 'bin' / 'sglang',
         'tensorrt': d / '.venv' / 'bin' / 'trtllm-serve',
-        'llamafile': d / ('llamafile.exe' if pc.IS_WINDOWS else 'llamafile'),
+        'llamafile': d / pc.exe_name('llamafile'),
     }.get(slug)
     if slug == 'litellm':
         # vendored venv OR a discovered system proxy (see litellm_binary)
@@ -5814,11 +5813,10 @@ def detect_media_backend(slug):
         # One .exe tells the whole story; only its name changes per platform
         # (upstream: koboldcpp / koboldcpp-linux-x64-nocuda on POSIX,
         # koboldcpp.exe / koboldcpp-nocuda.exe on Windows).
-        names = (('koboldcpp.exe', 'koboldcpp-nocuda.exe') if pc.IS_WINDOWS
-                 else ('koboldcpp', 'koboldcpp-nocuda'))
+        names = (pc.exe_name('koboldcpp'), pc.exe_name('koboldcpp-nocuda'))
         tell = next((d / n for n in names if (d / n).exists()), d / names[0])
     if slug == 'basalt':
-        exe = 'basalt.exe' if pc.IS_WINDOWS else 'basalt'
+        exe = pc.exe_name('basalt')
         cand = d / 'bin' / exe
         if not cand.exists():
             cand = d / exe

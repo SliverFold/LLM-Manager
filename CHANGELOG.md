@@ -4,12 +4,14 @@ Notable changes to LLM-Manager. Newest first.
 
 # [0.5.571] - 2026-12-17
 
-Third pass at the Windows port, aimed at the layer the previous two took as
-given: the 25 shipped `.ps1` files themselves. On a real desktop the installer *is*
-PowerShell, and what was wrong there was almost entirely what happens at the
-moment a step fails — grammar that parses clean, semantics that only bite on
-someone's machine. Findings, fixes and the remaining hardware questions are
-§10 of `docs/windows-parity-plan.md`.
+Third and fourth passes at the Windows port. One took the 25 shipped `.ps1` files
+themselves — the layer the previous two took as given, because on a real desktop
+the installer *is* PowerShell. The other went through `app.py` line by line, and
+found calls that used the right cross-platform API with POSIX-shaped parts inside
+them. What was wrong was mostly **what happens at the moment a step fails** — the
+kind of thing that parses clean and only bites on a user's machine. Findings, fixes
+and the remaining hardware questions are §10 and §11 of
+`docs/windows-parity-plan.md`.
 
 ### Fixed — PowerShell semantics
 
@@ -65,6 +67,57 @@ are parsed by the parser users actually have. The case-sensitive stop filter is
 asserted at the source level on Linux and against real processes on the Windows
 shard; a friend name full of curly quotes, an em dash and a `$` has to come out
 pure ASCII.
+
+### Fixed — `app.py`, where a correct call was still built the POSIX way
+
+A third pass over the backend itself confirmed the ported surface is clean (no
+`SIGKILL`, no `os.kill(pid, 0)`, no raw `killpg`, no `shell=True`, `/proc` behind
+`_HAS_PROC`, Tailscale through `_ts_exe`) and found the calls that used the right
+API with POSIX-shaped parts:
+
+- **The LiteLLM gateway could not come up on Windows.** `_litellm_ensure_running`
+  put the venv on `PATH` with a hardcoded `':'`; the separator there is `;`, so the
+  venv never appeared, prisma's generate step failed, and the gateway "did not come
+  up on :4000" after a two-minute wait. That is the service the friends, pairing
+  and LAN routing all run through.
+- **The model map showed every folder as 0.0 GB.** `_du_gb` shelled out to
+  `du -sb`, swallowed the error and returned zero — so a 40 GB checkpoint looked
+  undownloaded. It walks the tree with the same time budget where `du` is missing,
+  and a hub-cache blob reached by a symlink is counted once.
+- **A stack restore restored nothing.** The restart thread ran `systemctl --user
+  restart` with no Windows arm, one line under a response that had already promised
+  the backend was restarting to apply the restore.
+- **The Hermes endpoint switch lied about failing.** It restarted the gateway
+  through systemd, so on Windows it reported failure *after* `hermes config set`
+  had already pointed Hermes at the new port. The CLI restarts its own gateway
+  there.
+- **OpenClaw was a raw `WinError 2`.** Two bare `systemctl --user` calls, one of
+  them after the provider config had been rewritten; the harness now refuses the
+  kind by name on Windows.
+- **Chat on a Windows LocalAI card could not start**: the harness built
+  `d/'local-ai'` while the media card correctly used `local-ai.exe`.
+- **The OpenHands harness lied in both directions**: `pgrep -f agent-canvas` for
+  liveness (missing tool → "Agent Canvas did not come up", for one that was
+  booting) and `pkill -f` for stop (a no-op that left the canvas stack running).
+  Both use the cross-platform process helpers now.
+- **The metrics shim could turn a spawn problem into a 500** on the ollama and
+  lmstudio cards' metrics poll; it now logs and lets the card fall back to the
+  engine's own numbers.
+- **One rule for Windows executable names.** Nine places spelled `.exe` and
+  `Scripts`-vs-`bin` inline — the mistake an earlier release had already been
+  burned by. `pc.exe_name()` and `pc.venv_bin()` are the only spellings now, and a
+  test rejects the inline form.
+
+### More guards
+
+`tests/test_windows_posix_tool_calls.py` AST-scans every subprocess call in
+`app.py`/`installer.py` whose argv[0] has no Windows equivalent (`systemctl`,
+`journalctl`, `pgrep`, `pkill`, `nmcli`, `ufw`, `build.sh`, …) and requires an
+`IS_WINDOWS` arm or a `shutil.which` probe near it; separate tests keep `pgrep` /
+`pkill` inside `platform_compat.py` and reject a `PATH` assignment built with a
+literal separator. `tests/test_model_sizes.py` measures the size fallback on a real
+tree, and `tests/test_windows_platform_compat.py` pins the naming rule for both
+platforms.
 
 # [0.5.570] - 2026-12-17
 
