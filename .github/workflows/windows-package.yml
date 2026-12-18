@@ -72,7 +72,7 @@ jobs:
             echo "tag=${GITHUB_REF_NAME}" >>"$GITHUB_OUTPUT"
           fi
 
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.rel.outputs.tag }}
           # The bootstrap is published as a release asset so the
