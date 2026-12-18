@@ -66,3 +66,27 @@ def test_release_workflows_stay_independent_but_same_tag():
     for wf in (appimage, windows):
         assert "tags:\n      - 'v*'" in wf, 'release workflows must trigger on the same tag'
         assert 'softprops/action-gh-release' in wf
+
+
+def test_smoke_job_installs_what_the_bootstrap_ships():
+    """The one Windows job that USES the release rather than inspecting it.
+
+    Every other Windows check parses PowerShell or greps the archive; the asset
+    itself was never installed, booted and queried anywhere. This pins the three
+    things that make the smoke meaningful: it installs from the PUBLISHED
+    bootstrap URL (the user path, not a repo copy), it runs the smoke script that
+    exists in this repo, and it publishes nothing.
+    """
+    wf = _read('.github', 'workflows', 'windows-smoke.yml')
+    assert 'releases/latest/download/install-manager.ps1' in wf, (
+        'smoke must install through the same one-liner the README gives a stranger')
+    assert 'scripts\\windows\\smoke_installed_manager.ps1' in wf, 'smoke script is not run'
+    assert 'softprops/action-gh-release' not in wf, 'the smoke job must never publish a release'
+
+    smoke = _read('scripts', 'windows', 'smoke_installed_manager.ps1')
+    # Reading ports from the installed tree's own ports.ps1 is what keeps this
+    # from asserting against a port nothing listens on after an override.
+    assert 'windows\\ports.ps1' in smoke, 'smoke must read the installed port config'
+    for endpoint in '/api/manager/version', '/api/diagnostics/bundle':
+        assert endpoint in smoke, f'smoke no longer asks about {endpoint}'
+    assert 'Get-ScheduledTask' in smoke, 'smoke must verify start-at-logon registered'

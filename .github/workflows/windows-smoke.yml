@@ -1,0 +1,57 @@
+name: Windows install smoke
+
+# Every other Windows check asks a question about the repo: does the PowerShell
+# parse, does the contract hold, does the platform guard cover the syscall. None
+# of them ever used the thing we ship. This one downloads the published release
+# the way the README tells a stranger to, installs it, then asks the installed
+# manager questions: do both halves answer, are the logon tasks actually
+# registered, does the diagnostics bundle a bug report depends on build, and
+# does stop actually stop.
+#
+# It deliberately tests the PUBLISHED bootstrap (not the repo's copy) because
+# that is what a user runs; the smoke script comes from this checkout, so a
+# released app can be probed by a script that knows what to ask.
+on:
+  schedule:
+    # 14:00 UTC = 07:00 MST, before the day's work starts.
+    - cron: '0 14 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-install-smoke
+  cancel-in-progress: false
+
+jobs:
+  installed-and-working:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Exactly the documented line, in Windows PowerShell, with no extra
+      # switches - so the defaults a real user gets are the defaults tested.
+      - name: Install from the published release
+        shell: cmd
+        run: >-
+          powershell -NoProfile -ExecutionPolicy Bypass -Command
+          "iwr https://github.com/SliverFold/LLM-Manager/releases/latest/download/install-manager.ps1 | iex"
+
+      - name: Ask the installed manager the questions a user would
+        shell: cmd
+        run: >-
+          powershell -NoProfile -ExecutionPolicy Bypass -File
+          "${{ github.workspace }}\scripts\windows\smoke_installed_manager.ps1"
+
+      # The script prints the tails on failure, but the whole logs are what makes
+      # a 3 a.m. Windows report diagnosable without re-running anything.
+      - name: Keep the installed manager's logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-smoke-logs
+          path: |
+            C:\Users\runneradmin\logs\llm-manager-*.log
+            C:\Users\runneradmin\AppData\Local\Programs\llm-manager\config\services.json
+          if-no-files-found: warn
