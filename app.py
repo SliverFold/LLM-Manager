@@ -8121,7 +8121,16 @@ def _litellm_router_yaml(d):
                             'then start the gateway.')
     cfg = {'model_list': local + cloud,
            'litellm_settings': {'drop_params': True},
-           'general_settings': {'master_key': _litellm_master_key(d)}}
+           'general_settings': {'master_key': _litellm_master_key(d),
+                                # Spend logs stay metadata-only. Both default to
+                                # False in the vendored proxy, but this table is
+                                # generated on every change: pinning it means a
+                                # LiteLLM upgrade cannot quietly start writing
+                                # other people's prompts into the key store, and a
+                                # provider error that echoes its own request body
+                                # lands in the row redacted.
+                                'store_prompts_in_spend_logs': False,
+                                'redact_tokens_in_spend_logs': True}}
     if local and cloud:
         cloud_names = [c['model_name'] for c in cloud]
         cfg['router_settings'] = {'num_retries': 1,

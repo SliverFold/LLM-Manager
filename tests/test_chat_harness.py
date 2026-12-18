@@ -80,6 +80,11 @@ def test_litellm_router_local_only_no_fallbacks(tmp_path, monkeypatch):
     assert cfg['model_list'][0]['litellm_params']['api_base'] == 'http://127.0.0.1:8000/v1'
     assert 'router_settings' not in cfg  # no cloud saved -> no fallback chain
     assert cfg['general_settings']['master_key'].startswith('sk-mgr-')
+    # Privacy contract for anyone else riding this gateway: the key store keeps
+    # usage, never prompt bodies. Pinned in the GENERATED table on purpose, so a
+    # LiteLLM upgrade flipping the default cannot start storing people's chats.
+    assert cfg['general_settings']['store_prompts_in_spend_logs'] is False
+    assert cfg['general_settings']['redact_tokens_in_spend_logs'] is True
     assert summary['local'] == ['svc-k1'] and not summary['cloud']
 
 
