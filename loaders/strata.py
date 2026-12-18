@@ -732,7 +732,11 @@ class StrataLoader(Loader):
         if str(context) != 'auto':
             env_lines.append(f'      -e CONTEXT="{context}" \\')
         vision = params.get('vision') or 'on'
-        if vision != 'on':
+        # The image's unset default is NOT "on" — it is its own auto rule, and its
+        # GPU reader wants a >=24 GB card (docs/strata-plan.md), so on a split-card
+        # host auto resolves to off. "on" therefore has to travel to the container
+        # like every other value; only an explicit 'auto' defers to the image.
+        if vision != 'auto':
             env_lines.append(f'      -e VISION="{vision}" \\')
         kv = params.get('kv') or 'int8'
         if kv != 'int8':
