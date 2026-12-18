@@ -10682,6 +10682,68 @@ def _service_model_id(service_key, service):
     return service.get('model', '')
 
 
+def _write_private(path, text):
+    """Write a file that other accounts must not read, with the mode set BEFORE
+    the secret is in it.
+
+    `write_text()` then `chmod()` leaves a window where the file already exists at
+    the umask's mode, and `_write_profile_env` had neither, so a Hermes profile's
+    endpoint key sat at 0644 -- readable by every account on the box -- from the
+    moment it was saved (CodeQL alert 278). Opening with O_CREAT mode 0600 and
+    fchmod-ing the descriptor means there is never a readable version, and an
+    existing file written by an older build is pulled in at the same time.
+    Windows: the mode bit maps to the read-only flag and is decorative here --
+    the protection is the per-user %USERPROFILE% ACL -- so this is best-effort
+    and must not fail the write.
+    """
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(p), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        try:
+            os.fchmod(fd, 0o600)
+        except OSError:
+            pass
+        f = os.fdopen(fd, 'w', encoding='utf-8')
+        fd = -1  # the file object owns the descriptor from here on
+        with f:
+            f.write(text)
+    finally:
+        if fd != -1:
+            os.close(fd)
+
+
+def _tighten_secret_files():
+    """Put the mode back on secret files an older build left readable.
+
+    New writes are private from the first byte; this repairs what is already on
+    disk, which is what actually helps a machine that has been running the Manager
+    for months. Quiet when there is nothing to fix, and it reports through the
+    alert path rather than staying silent, because a file that WAS world-readable
+    is worth knowing about.
+    """
+    fixed = []
+    try:
+        homes = _hermes_profile_homes()
+    except Exception:
+        return []
+    for home in homes:
+        for name in ('.env', 'config.yaml'):
+            f = home / name
+            try:
+                if f.is_file() and (f.stat().st_mode & 0o077):
+                    os.chmod(f, 0o600)
+                    fixed.append(str(f))
+            except OSError:
+                continue
+    if fixed:
+        log_issue('security',
+                  'tightened to 0600: ' + ', '.join(fixed[:8])
+                  + ('' if len(fixed) <= 8 else f' (+{len(fixed) - 8} more)'),
+                  title='Some secret files were readable by other accounts')
+    return fixed
+
+
 def _write_profile_env(pdir, var, value):
     """Set/replace a key in a profile's .env file (idempotent)."""
     env_file = pdir / '.env'
@@ -10692,7 +10754,7 @@ def _write_profile_env(pdir, var, value):
             text = re.sub(rf'^{var}=.*$', line, text, flags=re.M)
         else:
             text = (text + ('\n' if text and not text.endswith('\n') else '')) + line + '\n'
-        env_file.write_text(text)
+        _write_private(env_file, text)
     except Exception as e:
         raise RuntimeError(f'could not write profile .env: {e}')
 
@@ -17162,6 +17224,14 @@ if __name__ == '__main__':
     # dashboard is closed). Daemon thread: ends with the process.
     threading.Thread(target=_totals_background_poller, daemon=True,
                      name='totals-poller').start()
+
+    # A profile's .env used to be created at the umask's mode, which on a
+    # multi-user box means every account could read the endpoint key. New writes
+    # are private from the first byte; this repairs the files already on disk.
+    try:
+        _tighten_secret_files()
+    except Exception as e:
+        log_issue('security', f'permission sweep failed: {e}')
 
     # Peer Managers: when Phone/LAN access is on we're reachable anyway —
     # announce on mDNS, browse for peers and poll paired peers' redacted

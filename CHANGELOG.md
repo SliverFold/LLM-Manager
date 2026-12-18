@@ -146,6 +146,25 @@ would have refused to start anything. A real 64-bit reading is believed.
 - **`rocm-smi --showpids` was asked on every status poll** on a platform where it
   does not exist, adding a log error per TTL.
 
+### Fixed — a profile's API key was written world-readable
+
+CodeQL alert 278 was the one real finding in the current scan. Every secret this
+app writes is chmod `0600` — `auth.json`, `friends.json`, the minted endpoint keys,
+`security.env`, the alerts and cloud config — **except** a Hermes profile's `.env`,
+which was written with `write_text()` and never chmod-ed. On a box with the common
+`022` umask that leaves the endpoint key readable by every other account from the
+moment it is saved, which is exactly when the Manager writes it: during a profile
+install. `_write_profile_env` now goes through `_write_private()`, which opens the
+file `0600` and `fchmod`s the descriptor, so there is never a readable version
+(`write_text` + `chmod` would still leave a window between the two).
+`_tighten_secret_files()` runs on boot and pulls in `.env` / `config.yaml` files an
+older build left open, reporting through the alert path rather than quietly. This
+machine's files were already `600` — Hermes and the installer create them that way —
+so nothing here had leaked; the fix is for the install path that does. On Windows
+the mode bit is decorative (read-only flag); the protection there is the per-user
+`%USERPROFILE%` ACL. Five tests in `tests/test_secret_file_modes.py`, including that
+a clean box raises no alert.
+
 # [0.5.570] - 2026-12-17
 
 Two passes over the Windows port, asking the same question each time: what does
