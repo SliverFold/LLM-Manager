@@ -102,7 +102,7 @@ def test_gateway_down_writes_without_bouncing(tmp_path, monkeypatch):
     action, info = appmod._litellm_sync_routes('service start: k1')
     assert action == 'written' and not bounces
     assert (tmp_path / 'gw' / 'config.yaml').exists()
-    assert info['local'] == ['svc-k1']
+    assert info['local'] == ['svc-k1', 'm-a']  # internal name + readable alias
 
 
 def test_stopped_cast_leaves_the_route_table(tmp_path, monkeypatch):
@@ -174,7 +174,8 @@ def test_status_exposes_the_route_state_without_keys(tmp_path, monkeypatch):
     appmod._litellm_sync_routes('service start: k1')
     j = appmod.app.test_client().get('/api/model-access/status').get_json()
     sync = j['route_sync']
-    assert sync['local'] == ['svc-k1'] and sync['stale'] is False
+    # names only — the legend (and the generated keys) stay out of this
+    assert sync['local'] == ['svc-k1', 'm-a'] and sync['stale'] is False
     assert sync['action'] in ('restarted', 'written')
     assert 'card-key' not in json.dumps(j)
 
@@ -232,3 +233,52 @@ def test_boot_profile_sweep_survives_one_bad_card(tmp_path, monkeypatch):
     monkeypatch.setattr(appmod, '_apply_profile_settings', _apply)
     appmod._hermes_profiles_boot_check(profiles_root=tmp_path)
     assert any('vllm-bad' in str(i) for i in issues)
+
+
+def test_gateway_profile_refresh_repoints_only_the_unambiguous_case(tmp_path, monkeypatch):
+    """A gw_<card> chat profile names its model literally, so when the gateway
+    stops publishing that name the chat cannot start at all — not a stale label.
+    The refresh repairs the case that has exactly one answer (the profile is named
+    after a card that has a route) and reports the case that has none, instead of
+    picking a model for someone."""
+    _fake_stack(tmp_path, monkeypatch)  # card k1 is running -> svc-k1 is published
+    root = tmp_path / 'profiles'
+    (root / 'gw_k1').mkdir(parents=True)
+    (root / 'gw_k1' / 'config.yaml').write_text('model:\n  default: svc-old-name\n')
+    (root / 'gw_gone').mkdir(parents=True)
+    (root / 'gw_gone' / 'config.yaml').write_text('model:\n  default: svc-gone\n')
+    (root / 'vllm-m-a').mkdir()
+    (root / 'vllm-m-a' / 'config.yaml').write_text('model:\n  default: m-A\n')
+    applied = []
+    monkeypatch.setattr(appmod, '_apply_profile_settings',
+                        lambda profile, pdir, settings, env, force=False:
+                        applied.append((profile, dict(settings))))
+    monkeypatch.setattr(appmod, '_hermes_env', lambda: {})
+    monkeypatch.setattr(appmod, '_GATEWAY_PROFILE_WARNED', set())
+    issues = []
+    monkeypatch.setattr(appmod, 'log_issue', lambda *a, **k: issues.append(a))
+
+    fixed = appmod._gateway_profile_routes_refresh(profiles_root=root, reason='test')
+    assert fixed == ['gw_k1']
+    assert applied == [('gw_k1', {'model.default': 'svc-k1'})]
+    assert len(issues) == 1 and 'svc-gone' in issues[0][1]
+    assert not (root / 'vllm-m-a' / 'config.yaml').read_text().startswith('gw')  # untouched
+
+    # A permanently orphaned profile alerts once, not on every route bounce.
+    appmod._gateway_profile_routes_refresh(profiles_root=root, reason='test again')
+    assert len(issues) == 1
+
+
+def test_gateway_profile_refresh_is_quiet_while_nothing_routes(tmp_path, monkeypatch):
+    """An empty route table proves nothing: an engine restart mid-boot must not
+    rewrite every gateway profile or spam the alert bell."""
+    _fake_stack(tmp_path, monkeypatch, ports_up=(), cloud={})
+    root = tmp_path / 'profiles'
+    (root / 'gw_k1').mkdir(parents=True)
+    (root / 'gw_k1' / 'config.yaml').write_text('model:\n  default: svc-k1\n')
+    applied, issues = [], []
+    monkeypatch.setattr(appmod, '_apply_profile_settings',
+                        lambda *a, **k: applied.append(a))
+    monkeypatch.setattr(appmod, 'log_issue', lambda *a, **k: issues.append(a))
+    assert appmod._gateway_profile_routes_refresh(profiles_root=root, reason='boot') == []
+    assert not applied and not issues

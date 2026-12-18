@@ -6709,6 +6709,8 @@ set -euo pipefail
 
 export FM_MODEL_URL="__MODEL_URL__"
 export FM_MODEL_KEY="__MODEL_KEY__"
+# What that model actually is, so the quant and the file never go missing:
+# __MODEL_NOTE__
 export FM_MODEL_NAME="__MODEL_NAME__"
 export FM_VIKING_URL="__VIKING_URL__"
 export FM_VIKING_KEY="__VIKING_KEY__"
@@ -6816,6 +6818,8 @@ $ErrorActionPreference = 'Continue'   # NOT 'Stop': native tools write progress 
 
 $ModelUrl   = '__MODEL_URL__'
 $ModelKey   = '__MODEL_KEY__'
+# What that model actually is, so the quant and the file never go missing:
+# __MODEL_NOTE__
 $ModelName  = '__MODEL_NAME__'
 $VikingUrl  = '__VIKING_URL__'
 $VikingKey  = '__VIKING_KEY__'
@@ -6988,6 +6992,47 @@ def _ps_literal(value):
     return s.replace("'", "''")
 
 
+def _model_legend_for(names):
+    """One line per model name, saying what it actually is: the card's label, the
+    model string (which carries the quant), the id the engine answers with (a
+    GGUF card answers with the FILE NAME), and the port.
+
+    The friend's setup script is the only one of these documents that leaves the
+    machine, and a name like 'main' tells a stranger nothing about what they are
+    calling — the readable name has to arrive WITH the metadata, not instead of
+    it. Joined onto one line because it lands inside a script comment."""
+    try:
+        _, _, meta = _litellm_router_config()
+    except Exception:
+        return 'route list was not readable here - ask the Manager owner'
+    want = list(names or [])
+    if '*' in want:
+        want = [n for n, m in meta.items() if not m.get('internal')]
+    lines = []
+    for n in want:
+        m = meta.get(n)
+        if not m:
+            continue
+        bits, seen = [], set()
+        for v in (m.get('label'), m.get('model')):
+            v = str(v or '').strip()
+            # A card's name is usually its model string plus a suffix, and the
+            # comment line has to stay readable at a glance.
+            if v and v not in seen and not any(v in b for b in bits):
+                seen.add(v)
+                bits.append(v)
+        if m.get('served'):
+            bits.append(f'served as {m["served"]}')
+        for fp in (m.get('files') or []):
+            bits.append(f'file {fp}')
+        if m.get('port'):
+            bits.append(f'port {m["port"]}')
+        elif m.get('kind') == 'cloud':
+            bits.append('cloud endpoint')
+        lines.append(f'{n} = ' + '; '.join(bits))
+    return ' | '.join(lines) or 'no route matched those names - ask the Manager owner'
+
+
 def _friend_script_text(f, host_label, platform='linux'):
     ts = _ts_state()
     model_url = _serve_url(ts, _ma_port(), str((next((x for x in ts.get('serve', []) if f':{_ma_port()}' in (x.get('target') or '')), {}) or {}).get('port') or '')) or f'http://CHOOSE-LAN-IP:{_ma_port()}/v1'
@@ -7000,6 +7045,9 @@ def _friend_script_text(f, host_label, platform='linux'):
               '__MODEL_URL__': model_url,
               '__MODEL_KEY__': f.get('litellm_key') or 'ERROR',
               '__MODEL_NAME__': models[0] if models[0] != '*' else 'MODEL-NAME',
+              # Readable name is only useful if the quant and the file come with
+              # it; this lands in a script comment, so it is forced to one line.
+              '__MODEL_NOTE__': _model_legend_for(models).replace('\n', ' '),
               '__VIKING_URL__': viking_url or 'https://HOST:19443',
               '__VIKING_KEY__': f.get('secret') or 'ERROR',
               '__VIKING_USER__': f.get('viking_user') or ''}
@@ -8075,11 +8123,48 @@ def _litellm_served_models(port, api_key=''):
         return []
 
 
+def _gateway_slug(v):
+    """A public model name a person can read off a chat client: lowercase,
+    path-safe, and it KEEPS the quant token — 'Qwen3.8-Flash-Next IQ3_S' becomes
+    qwen3.8-flash-next-iq3_s. The readable name is not allowed to lose what is
+    actually running; that is the whole point of the metadata in `route_meta`."""
+    s = re.sub(r'[^\w.+-]+', '-', str(v or '').strip().lower()).strip('-.')
+    return s[:48]
+
+
 def _litellm_router_config():
-    """(local_entries, cloud_entries) — the gateway's model_list from live
-    Manager state. Two cards serving the same model get distinct svc- names
-    (per-card routing beats implicit load-balancing surprises)."""
-    local, cloud = [], []
+    """(local_entries, cloud_entries, route_meta) — the gateway's model_list from
+    live Manager state, plus what each route actually is.
+
+    Every running card gets TWO names. `svc-<key>` is the internal one: existing
+    keys, friend configs, Hermes `gw` profiles and the /api/litellm/router
+    summary already reference it, and dropping it mid-session would break a
+    friend's chat for a rename. Alongside it sits a readable name — the card's
+    own `gateway_name` if it set one, otherwise its model string slugged — which
+    is what a person types. Both point at the same deployment, so the route-sync
+    bounce that applies a changed cast applies both.
+
+    `route_meta` is the Manager-side answer to 'which model, which quant, which
+    file, which port'. LiteLLM's /v1/models only ever lists ids, so the
+    explanation has to live with the thing that generated the table."""
+    local, cloud, meta = [], [], {}
+    used = set()
+    for eid, ep in _cloud_load().items():
+        model = (ep.get('model') or '').strip()
+        if not model:
+            continue
+        base = _cloud_norm_base(ep.get('base_url') or '')
+        prefix = _LITELLM_MODEL_PREFIX.get(_cloud_provider_for(base), 'openai')
+        if prefix == 'anthropic' and base.endswith('/v1'):
+            base = base[:-len('/v1')]  # the Anthropic SDK wants the bare host
+        name = f'cloud-{eid}'
+        cloud.append({'model_name': name,
+                      'litellm_params': {'model': f'{prefix}/{model}',
+                                         'api_base': base,
+                                         'api_key': ep.get('api_key') or 'EMPTY'}})
+        used.add(name)
+        meta[name] = {'kind': 'cloud', 'endpoint': eid,
+                      'label': str(ep.get('name') or model), 'model': model}
     for key, s in SERVICES.items():
         try:
             port = int((s.get('default_params') or {}).get('port') or s.get('port') or 0)
@@ -8090,23 +8175,32 @@ def _litellm_router_config():
         api_key = s.get('api_key') or ''
         ids = _litellm_served_models(port, api_key)
         mid = ids[0] if ids else (s.get('model') or key)
-        local.append({'model_name': f'svc-{key}',
-                      'litellm_params': {'model': f'openai/{mid}',
-                                         'api_base': f'http://127.0.0.1:{port}/v1',
-                                         'api_key': api_key or 'EMPTY'}})
-    for eid, ep in _cloud_load().items():
-        model = (ep.get('model') or '').strip()
-        if not model:
-            continue
-        base = _cloud_norm_base(ep.get('base_url') or '')
-        prefix = _LITELLM_MODEL_PREFIX.get(_cloud_provider_for(base), 'openai')
-        if prefix == 'anthropic' and base.endswith('/v1'):
-            base = base[:-len('/v1')]  # the Anthropic SDK wants the bare host
-        cloud.append({'model_name': f'cloud-{eid}',
-                      'litellm_params': {'model': f'{prefix}/{model}',
-                                         'api_base': base,
-                                         'api_key': ep.get('api_key') or 'EMPTY'}})
-    return local, cloud
+        params = {'model': f'openai/{mid}',
+                  'api_base': f'http://127.0.0.1:{port}/v1',
+                  'api_key': api_key or 'EMPTY'}
+        svc = f'svc-{key}'  # two cards serving the same model stay distinct
+        local.append({'model_name': svc, 'litellm_params': dict(params)})
+        used.add(svc)
+        info = {'kind': 'service', 'card': key,
+                'label': str(s.get('name') or s.get('model') or key),
+                'model': str(s.get('model') or ''),
+                # The id the engine itself answers with. For llama.cpp-style cards
+                # that IS the file name, which is why it is worth carrying:
+                # 'qwen3.8-27b-iq3_xxs.gguf' says more than any alias can.
+                'served': str(mid), 'port': port,
+                'loader': str(s.get('loader') or ''),
+                'files': [f for f in (str((s.get('default_params') or {}).get('model_path') or ''),
+                                      str(s.get('model_file') or '')) if f]}
+        meta[svc] = dict(info, internal=True)
+        alias = _gateway_slug(s.get('gateway_name') or s.get('model') or key)
+        # An alias never shadows anything: the internal name, a cloud route, or
+        # another card's alias. A silent collision would send someone's chat to
+        # the wrong machine, which is exactly the confusion the naming is for.
+        if alias and alias not in used:
+            local.append({'model_name': alias, 'litellm_params': dict(params)})
+            used.add(alias)
+            meta[alias] = dict(info, alias_of=svc)
+    return local, cloud, meta
 
 
 def _litellm_router_yaml(d):
@@ -8114,7 +8208,7 @@ def _litellm_router_yaml(d):
     without touching the disk. Split out of the writer so a caller can decide
     whether the change is worth applying at all (see _litellm_sync_routes)."""
     import yaml
-    local, cloud = _litellm_router_config()
+    local, cloud, meta = _litellm_router_config()
     if not local and not cloud:
         return None, None, ('Nothing to route: no service is running and no cloud endpoint '
                             'is saved. Start a service (or add one in the Cloud card), '
@@ -8139,7 +8233,13 @@ def _litellm_router_yaml(d):
     text = yaml.safe_dump(cfg, sort_keys=False)
     return text, {'local': [e['model_name'] for e in local],
                   'cloud': [c['model_name'] for c in cloud],
-                  'fallbacks': bool(local and cloud)}, None
+                  'fallbacks': bool(local and cloud),
+                  # A legend for the names above: the card behind each route, its
+                  # quant-bearing model string, the id the engine answers with
+                  # (for a GGUF card that IS the file name), and the port. Names
+                  # without this is how a quant quietly stops meaning anything.
+                  'routes': [dict(meta.get(e['model_name']) or {}, name=e['model_name'])
+                             for e in local + cloud]}, None
 
 
 def _litellm_write_router(d):
@@ -8202,6 +8302,139 @@ def _litellm_ensure_running():
             break
         time.sleep(0.5)
     return False, f'LiteLLM proxy did not come up on :{port} — check ~/logs/litellm.log'
+
+
+def _litellm_taken_names(exclude_card=''):
+    """Names already spoken for — the live routes AND the names saved cards would
+    take the moment they start.
+
+    Checking only live routes would let two cards claim the same readable name
+    while one of them is stopped, and one alias would then vanish on collision
+    the instant it ran — which reads as a naming bug rather than a clash the
+    person could have fixed at the form. LiteLLM's rule makes this worth being
+    strict about: two model_list entries with one name are a load-balancing pair,
+    so a collision would split a friend's chat across two machines."""
+    names = set()
+    try:
+        local, cloud, _meta = _litellm_router_config()
+        names |= {e['model_name'] for e in local + cloud}
+    except Exception:
+        pass
+    for key, s in SERVICES.items():
+        if key == exclude_card:
+            continue
+        names.add(f'svc-{key}')
+        want = _gateway_slug(s.get('gateway_name') or s.get('model') or key)
+        if want:
+            names.add(want)
+    try:
+        names |= {f'cloud-{eid}' for eid in _cloud_load()}
+    except Exception:
+        pass
+    return names
+
+
+@app.route('/api/gateway/name', methods=['POST'])
+def gateway_name_set():
+    """Set the readable name a card is published under, alongside its internal
+    `svc-<key>`.
+
+    Additive on purpose: keys, Hermes `gw` profiles and setup scripts already out
+    there spell the internal name, and a rename that removes it breaks them
+    mid-session. Left unset, the name is derived from the card's own model string,
+    which already carries the quant (Qwen3.8-Flash-Next IQ3_S ->
+    qwen3.8-flash-next-iq3_s); a hand-picked name like `main` is allowed, and the
+    quant/file metadata stays visible either way — in the Model access card's
+    legend and in the friend script's comment. The proxy re-reads its table on
+    the route-sync bounce, same as any other cast change."""
+    body = request.json or {}
+    key = str(body.get('card') or '').strip()
+    s = SERVICES.get(key)
+    if s is None:
+        return jsonify({'success': False, 'message': f'No such service: {key}'}), 404
+    raw = str(body.get('name') or '').strip()
+    if not raw:
+        s.pop('gateway_name', None)  # back to the derived name
+        slug = ''
+    else:
+        slug = _gateway_slug(raw)
+        if slug.startswith('svc-') or slug.startswith('cloud-'):
+            return jsonify({'success': False,
+                            'message': 'svc- and cloud- are reserved for the internal '
+                                       'routes; use a plain name like main.'}), 400
+        if not slug:
+            return jsonify({'success': False, 'message': 'That name has no usable characters.'}), 400
+        if slug in _litellm_taken_names(exclude_card=key):
+            return jsonify({'success': False,
+                            'message': f'"{slug}" is already a route here. Two models with '
+                                       'one name would split traffic between them.'}), 409
+        s['gateway_name'] = slug
+    save_services_config()
+    changed, reason = _litellm_routes_may_have_changed(f'gateway name for {key}')
+    return jsonify({'success': True, 'card': key, 'name': slug,
+                    'derived': _gateway_slug(s.get('model') or key),
+                    'internal': f'svc-{key}', 'bounce': changed, 'bounce_reason': reason})
+
+
+@app.route('/api/chat/models')
+def chat_models():
+    """What the chat drawer may call, with the metadata that makes a name mean
+    something.
+
+    The picker used to be built client-side from /api/services, which knows card
+    names but not what the gateway is actually publishing this second — and a
+    chat against a name the gateway is not serving is a dead input box. So the
+    list comes from the live route table, and every row carries the quant-bearing
+    model string, the id the engine answers with (the file name on a GGUF card),
+    the port and the internal svc- name. A short name is only an improvement if
+    the detail is one glance away instead of buried."""
+    spec = installer.MEDIA_BACKENDS['litellm']
+    raw_port = spec.get('port')
+    gport = int(raw_port) if isinstance(raw_port, (int, str)) else 4000
+    try:
+        local, cloud, meta = _litellm_router_config()
+    except Exception as e:
+        return jsonify({'success': False, 'message': f'Route table unreadable: {e}'}), 500
+    models = []
+    # A card usually appears once, under its readable name. Its internal svc-
+    # row is skipped only when an alias actually exists — a card whose alias
+    # collided has nothing else to be called, and dropping it from the picker
+    # would hide a model that is running fine.
+    aliased = {m.get('alias_of') for m in meta.values() if m.get('alias_of')}
+    for e in local + cloud:
+        m = meta.get(e['model_name']) or {}
+        if m.get('internal') and e['model_name'] in aliased:
+            continue  # the alias row carries the same card; do not list it twice
+        row = {'id': e['model_name'], 'kind': m.get('kind') or 'service',
+               'label': m.get('label') or e['model_name'],
+               'model': m.get('model') or '', 'served': m.get('served') or '',
+               'files': m.get('files') or [], 'loader': m.get('loader') or '',
+               'internal': m.get('alias_of') or e['model_name'],
+               'running': True}
+        if m.get('kind') == 'cloud':
+            row.pop('files', None)
+            row['endpoint'] = m.get('endpoint')
+        else:
+            row['port'] = m.get('port')
+            row['card'] = m.get('card')
+        models.append(row)
+    # Saved but not currently running: worth showing (greyed) so the picker
+    # explains why a model is missing rather than silently dropping it.
+    published = {m['internal'] for m in models}
+    stopped = []
+    for key, s in SERVICES.items():
+        svc = f'svc-{key}'
+        if svc in published:
+            continue
+        stopped.append({'id': _gateway_slug(s.get('gateway_name') or s.get('model') or key) or svc,
+                        'internal': svc, 'card': key,
+                        'label': str(s.get('name') or s.get('model') or key),
+                        'model': str(s.get('model') or ''),
+                        'loader': str(s.get('loader') or ''), 'running': False})
+    return jsonify({'success': True,
+                    'gateway': {'base_url': f'http://127.0.0.1:{gport}/v1',
+                                'online': installer._port_listening(gport, ttl=0)},
+                    'models': models, 'stopped': stopped})
 
 
 # --- route freshness: keep a RUNNING gateway in step with the cast ---------
@@ -8308,6 +8541,8 @@ def _litellm_sync_routes(reason=''):
         return 'skip', msg
     print(f'litellm: routes refreshed ({reason}) — {len(s["local"])} local + '
           f'{len(s["cloud"])} cloud', flush=True)
+    # The table just changed under the chat profiles that name it literally.
+    _gateway_profile_routes_refresh(reason=reason)
     return 'restarted', s
 
 
@@ -8411,6 +8646,69 @@ def _point_hermes_profile_at_gateway(service_key, service):
         _apply_vcc_auto(profile)
         _apply_ov_auto(profile)
     return profile
+
+
+# Profiles the refresh has already complained about, so a permanently orphaned
+# gw_ profile rings the alert once per process instead of on every route sync.
+_GATEWAY_PROFILE_WARNED = set()
+
+
+def _gateway_profile_routes_refresh(profiles_root=None, reason=''):
+    """Re-point gateway-bound chat profiles at routes that exist right now.
+
+    A `gw_<card>` profile names its model literally (`svc-<card>`) because Hermes
+    matches model.default against the /v1/models list the gateway answers — a name
+    that is not in that table is not a stale label, it is a chat that cannot start
+    at all. Route names move when a card is removed or the cast is rebuilt, so the
+    profiles get checked against the table after a route bounce and at boot.
+
+    Deliberately narrow: it repairs only the case with one possible answer (the
+    profile is named after a card that currently HAS a route). A card that is
+    merely stopped still owns its name, and an orphaned profile's owner may want
+    any route at all — guessing there would silently move someone's chat to a
+    different model, so it gets reported instead."""
+    root = Path(profiles_root) if profiles_root else (Path.home() / '.hermes' / 'profiles')
+    if not root.is_dir():
+        return []
+    try:
+        local, cloud, _meta = _litellm_router_config()
+    except Exception:
+        return []
+    names = {e['model_name'] for e in local + cloud}
+    if not names:
+        return []  # nothing to route right now; a table this empty proves nothing
+    fixed = []
+    for pdir in sorted(root.iterdir()):
+        profile = pdir.name
+        if not profile.startswith('gw_') or not (pdir / 'config.yaml').exists():
+            continue
+        want = f'svc-{profile[3:]}'
+        if want not in names:
+            if profile not in _GATEWAY_PROFILE_WARNED:
+                _GATEWAY_PROFILE_WARNED.add(profile)
+                log_issue('litellm-routes',
+                          f'the chat profile "{profile}" asks for {want}, which the gateway '
+                          f'is not routing ({reason or "check"}). Start its card, or point '
+                          f'the profile at a model the gateway does route.',
+                          title='A chat profile asks for a route that is not published')
+            continue
+        try:
+            import yaml
+            cfg = yaml.safe_load((pdir / 'config.yaml').read_text(encoding='utf-8')) or {}
+        except Exception:
+            continue
+        model_cfg = cfg.get('model') if isinstance(cfg.get('model'), dict) else {}
+        current = (model_cfg or {}).get('default')
+        if str(current or '') == want:
+            continue
+        # Idempotent by construction: _apply_profile_settings shells out only when
+        # a value actually differs.
+        _apply_profile_settings(profile, pdir, [('model.default', want)], _hermes_env())
+        fixed.append(profile)
+    if fixed:
+        print(f'litellm: re-pointed {len(fixed)} gateway chat profile(s) '
+              f'({", ".join(fixed)})', flush=True)
+    return fixed
 
 
 def _cloud_public(eid, ep):
@@ -9166,6 +9464,87 @@ def theme_hermes_set():
     return jsonify({'success': all(r['ok'] for r in results), 'results': results})
 
 
+# --- "is there a newer build?" for installs that have no git to ask ----------
+# The updater above only works on a git checkout. The AppImage payload is a
+# read-only squashfs and the Windows package is unpacked files, so on those
+# installs the only honest answer comes from this project's own releases.
+# (The Strata check in installer.py is a different product's release feed — do
+# not point this at it.)
+RELEASE_REPO = 'SliverFold/LLM-Manager'
+RELEASE_TTL = 6 * 3600
+_release_cache: dict = {'at': 0.0, 'data': None}
+
+
+def _release_repo():
+    """Which repo holds our releases: this checkout's origin when there is one,
+    so a fork never compares itself against someone else's tags. The AppImage has
+    no .git, so it falls back to the baked slug."""
+    ok, url = _git(['config', '--get', 'remote.origin.url'])
+    if ok and url:
+        m = re.search(r'[:/]([^/]+)/([^/]+?)(?:\.git)?/?$', str(url).strip())
+        if m and m.group(1) and m.group(2):
+            return f'{m.group(1)}/{m.group(2)}'
+    return RELEASE_REPO
+
+
+def _version_tuple(v):
+    """0.5.571 / v0.5.571 / 0.5 -> a comparable tuple ('' when unparseable)."""
+    nums = re.findall(r'\d+', str(v or ''))
+    return tuple(int(n) for n in nums[:3]) if nums else ()
+
+
+def _release_latest(force=False):
+    """(payload, error) — the newest published release of THIS project.
+
+    Same two-step shape the Strata check learned the hard way: api.github.com
+    403s from some residential IPs, and the auth-free /releases/latest redirect
+    still yields the tag by following its 302 to /releases/tag/<TAG>. Cached in
+    memory because this feeds a header chip, not a control; the UI can force."""
+    now = time.time()
+    if not force and _release_cache['data'] and now - _release_cache['at'] < RELEASE_TTL:
+        return _release_cache['data'], None
+    slug = _release_repo()
+    rel = None
+    try:
+        req = urllib.request.Request(
+            f'https://api.github.com/repos/{slug}/releases/latest',
+            headers={'User-Agent': 'vllm-model-manager'})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            rel = json.load(r)
+    except Exception as e:
+        try:
+            req = urllib.request.Request(
+                f'https://github.com/{slug}/releases/latest',
+                headers={'User-Agent': 'vllm-model-manager'})
+            with urllib.request.urlopen(req, timeout=15) as r:
+                tag = r.geturl().rstrip('/').rsplit('/', 1)[-1]
+            if tag:
+                rel = {'tag_name': tag, 'name': tag,
+                       'html_url': f'https://github.com/{slug}/releases/tag/{tag}'}
+        except Exception as e2:
+            return None, f'GitHub is not reachable ({str(e)[:120]} / {str(e2)[:120]})'
+        if rel is None:
+            return None, f'GitHub answered but named no release ({str(e)[:120]})'
+    tag = str(rel.get('tag_name') or '')
+    # The release workflows stamp a `label` on each asset ("Linux - portable
+    # AppImage…", "Windows - one-line installer (run this)"), so the platform
+    # names travel with the asset instead of living in a third list here.
+    assets = [{'name': str(a.get('name') or ''),
+               'label': str(a.get('label') or ''),
+               'size': int(a.get('size') or 0),
+               'url': str(a.get('browser_download_url') or '')}
+              for a in (rel.get('assets') or []) if a.get('name')]
+    data = {'tag': tag,
+            'version': tag[1:] if tag.startswith('v') else tag,
+            'name': str(rel.get('name') or tag),
+            'date': str(rel.get('published_at') or '')[:10],
+            'url': str(rel.get('html_url') or f'https://github.com/{slug}/releases/latest'),
+            'assets': assets,
+            'notes': str(rel.get('body') or '')[:4000]}
+    _release_cache.update({'at': now, 'data': data})
+    return data, None
+
+
 @app.route('/api/updater/mode')
 def updater_mode():
     """Self-update availability. The AppImage payload is a read-only squashfs
@@ -9181,7 +9560,34 @@ def updater_check():
     """Compare the local checkout against origin/main on GitHub.
 
     Returns the local commit, whether updates are available, the list of
-    new upstream commits (newest first), and a diffstat summary."""
+    new upstream commits (newest first), and a diffstat summary.
+
+    Two shapes. With a git checkout it is the commit comparison above. For an
+    AppImage or the unpacked Windows package — no git to ask — it answers from
+    the project's published releases instead, so the button can tell someone
+    'a newer build exists, here is which file' instead of vanishing. The shell
+    that knows the truth passes ?shape=release (the AppImage window attaches to
+    a repo backend whose own .git would otherwise lie about it); ?force=1 skips
+    the 6 h cache."""
+    args = request.args
+    forced = str(args.get('force') or '').lower() in ('1', 'true', 'yes')
+    appimage = bool(os.environ.get('APPIMAGE')) or '/.mount_' in str(Path(REPO_DIR).resolve())
+    if (str(args.get('shape') or '').lower() == 'release' or appimage
+            or not (Path(REPO_DIR) / '.git').exists()):
+        data, err = _release_latest(force=forced)
+        if err:
+            return jsonify({'success': False, 'shape': 'release', 'message': err}), 502
+        cur = _manager_version()
+        latest = _version_tuple(data['version'])
+        return jsonify({
+            'success': True,
+            'shape': 'release',
+            'version': cur,
+            'latest': data,
+            # Only a real version bump counts as 'newer': comparing an
+            # unparseable tag against a parsed version would nag forever.
+            'up_to_date': bool(latest) and latest <= _version_tuple(cur),
+        })
     ok, out = _git(['fetch', '--quiet', 'origin', 'main'], timeout=60)
     if not ok:
         return jsonify({'success': False, 'message': f'git fetch failed: {out[:300]}'}), 500
@@ -17326,6 +17732,7 @@ if __name__ == '__main__':
             log_issue('litellm-routes', f'boot route check failed: {e}')
         try:
             _hermes_profiles_boot_check()
+            _gateway_profile_routes_refresh(reason='boot')
         except Exception as e:
             log_issue('hermes-profiles', f'boot profile sweep failed: {e}')
     threading.Thread(target=_routes_and_profiles_boot_check, daemon=True,

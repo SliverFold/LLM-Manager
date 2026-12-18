@@ -75,7 +75,12 @@ def test_litellm_router_local_only_no_fallbacks(tmp_path, monkeypatch):
     summary, err = app._litellm_write_router(tmp_path / 'gw')
     assert err is None
     cfg = yaml.safe_load((tmp_path / 'gw' / 'config.yaml').read_text())
-    assert [m['model_name'] for m in cfg['model_list']] == ['svc-k1']
+    assert [m['model_name'] for m in cfg['model_list']] == ['svc-k1', 'm-a']
+    # The card is published twice on purpose: the internal svc- name that keys
+    # and Hermes profiles already spell, and a readable one derived from the
+    # model string. Same engine, or the rename would be a repoint in disguise.
+    by_name = {m['model_name']: m['litellm_params'] for m in cfg['model_list']}
+    assert by_name['m-a'] == by_name['svc-k1']
     assert cfg['model_list'][0]['litellm_params']['model'] == 'openai/model-A'
     assert cfg['model_list'][0]['litellm_params']['api_base'] == 'http://127.0.0.1:8000/v1'
     assert 'router_settings' not in cfg  # no cloud saved -> no fallback chain
@@ -85,7 +90,14 @@ def test_litellm_router_local_only_no_fallbacks(tmp_path, monkeypatch):
     # LiteLLM upgrade flipping the default cannot start storing people's chats.
     assert cfg['general_settings']['store_prompts_in_spend_logs'] is False
     assert cfg['general_settings']['redact_tokens_in_spend_logs'] is True
-    assert summary['local'] == ['svc-k1'] and not summary['cloud']
+    assert summary['local'] == ['svc-k1', 'm-a'] and not summary['cloud']
+    # The summary carries its own legend: which quant, which served id (the
+    # file name on a GGUF card), which port. Names alone are how a quant stops
+    # meaning anything once it is a string in someone's chat client.
+    legend = {r['name']: r for r in summary['routes']}
+    assert legend['m-a']['model'] == 'm-A' and legend['m-a']['served'] == 'model-A'
+    assert legend['m-a']['port'] == 8000 and legend['m-a']['alias_of'] == 'svc-k1'
+    assert legend['svc-k1']['internal'] is True
 
 
 def test_litellm_router_cloud_fallback_and_anthropic_prefix(tmp_path, monkeypatch):
@@ -100,7 +112,10 @@ def test_litellm_router_cloud_fallback_and_anthropic_prefix(tmp_path, monkeypatc
     fb = [m for m in cfg['model_list'] if m['model_name'] == 'cloud-e1'][0]['litellm_params']
     assert fb['model'] == 'anthropic/claude-sonnet-4-5'
     assert not fb['api_base'].endswith('/v1')  # Anthropic SDK wants the bare host
-    assert cfg['router_settings']['fallbacks'] == [{'svc-k1': ['cloud-e1']}]
+    # Both names of the card fall back, or the readable one would be the route
+    # that silently has no cloud behind it.
+    assert cfg['router_settings']['fallbacks'] == [{'svc-k1': ['cloud-e1']},
+                                                   {'m-a': ['cloud-e1']}]
     assert summary['fallbacks'] is True
 
 

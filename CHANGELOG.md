@@ -2,6 +2,46 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.572] - 2026-12-17
+
+Two things that had gone invisible — one by apology, one by accuracy.
+
+**The Update button disappeared exactly where it was needed.** An AppImage
+payload is a read-only squashfs and the Windows package is unpacked files: no
+checkout, so nothing to `git fetch`, so the button rendered `null`. A silent
+non-answer to a question that has a real one. It is now always present and, in
+that shape, asks GitHub for this project's newest release — `api.github.com`
+first, and the auth-free `/releases/latest` redirect when a residential IP gets
+its 403 — then names the file to get: the AppImage, the PowerShell one-liner, the
+Windows package, each with the platform label the release workflows already stamp
+on the asset, and its size. Cached six hours, `?force=1` from the UI, and a
+version it cannot parse never nags. The repo comes from `origin` when there is
+one, so a fork never compares itself against someone else's tags.
+
+**Readable model names, with the quant and the file still in the room.** The
+gateway published only `svc-<card key>` — accurate, unreadable, and precisely the
+string a friend types into a chat client while the quant, the GGUF file and the
+port stay behind on my machine. A running card is now published a second time
+under a name derived from its own model string, so the quant token survives
+(`Qwen3.8-Flash-Next IQ3_S` → `qwen3.8-flash-next-iq3_s`), and `svc-<key>` stays
+because keys, `gw_*` Hermes profiles and setup scripts already spell it. The
+metadata travels WITH the name: the route summary carries a legend per route (the
+card's label, its model string, the id the engine answers with — on a GGUF card
+that IS the file name — and the port), and the friend's setup script prints that
+legend above the model name it bakes, in bash and PowerShell alike.
+`/api/gateway/name` renames a card's public name and refuses `svc-`/`cloud-`
+prefixes and any name another card already owns — a stopped card's would-be name
+included, because LiteLLM treats two entries with one name as a load-balancing
+pair, and a quiet collision would split someone's chat across two machines.
+
+Also: `gw_<card>` chat profiles get `model.default` re-pointed at a route that is
+actually published, after a route bounce and at boot — Hermes matches that name
+literally against the gateway's `/v1/models`, so an unpublished name is not a
+stale label, it is a chat that cannot start; an orphaned profile gets reported
+once instead of guessed at. `/api/chat/models` gives the chat picker the live
+route names plus that same metadata, with saved-but-stopped cards listed as
+stopped rather than silently missing.
+
 # [0.5.571] - 2026-12-17
 
 Third and fourth passes at the Windows port. One took the 25 shipped `.ps1` files
