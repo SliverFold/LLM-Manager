@@ -48,7 +48,7 @@ jobs:
           cat smoke.log
           grep -qi 'llm-manager' smoke.log
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: LLM-Manager-x86_64-AppImage
           path: dist/LLM-Manager-x86_64.AppImage
