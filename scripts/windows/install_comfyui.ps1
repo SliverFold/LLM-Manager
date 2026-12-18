@@ -15,6 +15,12 @@ $ErrorActionPreference = 'Continue'
 function Log($m) { Write-Output "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] $m" }
 function Fail($m) { Log "ERROR: $m"; exit 1 }
 function Invoke-Checked([string]$what, [scriptblock]$cmd) {
+    # Sentinel first. A command that is not on PATH at all never sets
+    # LASTEXITCODE, and with ErrorActionPreference=Continue execution goes on -
+    # so a stale 0 from the previous step reported PASS for a command that never
+    # ran (verified under PowerShell: "The term ... is not recognized" then the
+    # old exit code). Verified in all three installers that share this helper.
+    $global:LASTEXITCODE = -1
     & $cmd
     if ($LASTEXITCODE -ne 0) { Fail "$what failed (exit $LASTEXITCODE)" }
 }
@@ -61,6 +67,13 @@ $venvPy = Join-Path $Dir '.venv\Scripts\python.exe'
 if (-not (Test-Path $venvPy)) {
     Log "Creating venv at $Dir\.venv"
     Invoke-Checked 'venv' { & $pyExe @pyArgs -m venv (Join-Path $Dir '.venv') }
+}
+# The venv step can report success and still leave no interpreter behind (a
+# python that is a Windows Store stub, a partial venv from an earlier run).
+# install_litellm.ps1 and install_invokeai.ps1 both check this; without it this
+# script reaches its "Done" line with nothing to run ComfyUI with.
+if (-not (Test-Path $venvPy)) {
+    Fail "venv was created but $venvPy is missing - the python above ('$($pyExe)') cannot build a usable venv"
 }
 Invoke-Checked 'pip upgrade' { & $venvPy -m pip install -q -U pip setuptools wheel }
 

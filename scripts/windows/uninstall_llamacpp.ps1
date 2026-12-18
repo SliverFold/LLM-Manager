@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 $bin = Join-Path $Dir 'bin'
 Get-CimInstance Win32_Process -Filter "Name='llama-server.exe'" |
     Where-Object { "$($_.ExecutablePath)".StartsWith($bin, [StringComparison]::OrdinalIgnoreCase) } |
-    ForEach-Object { Write-Output "stopping llama-server pid $($_.ProcessId)"; Stop-Process -Id $_.ProcessId -Force }
+    ForEach-Object { Write-Output "stopping llama-server pid $($_.ProcessId)"; Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 if (Test-Path $bin) { Remove-Item -Recurse -Force $bin; Write-Output "removed $bin" }
 Remove-Item -Force (Join-Path $Dir '.llama_cpp_version') -ErrorAction SilentlyContinue
 $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')

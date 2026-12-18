@@ -44,6 +44,14 @@ try {
     $zip = Join-Path $tmp $asset.name
     Write-Output 'downloading...'
     Invoke-WebRequest $asset.browser_download_url -OutFile $zip -UseBasicParsing
+    # Size floor, like every sibling installer: a GitHub rate-limit or error
+    # page comes back as a 200 with a few hundred bytes of HTML, and
+    # Expand-Archive would then fail with a message about a corrupt zip instead
+    # of naming the real problem.
+    if ((Get-Item $zip).Length -lt 2MB) {
+        throw "downloaded $($asset.name) is only $((Get-Item $zip).Length) bytes -- that is an error page, not the archive"
+    }
+    Unblock-File -Path $zip -ErrorAction SilentlyContinue   # Mark-of-the-Web
     Expand-Archive $zip -DestinationPath (Join-Path $tmp 'x') -Force
     # The archive may root at basalt-<ver>/: take whatever folder holds bin\basalt.exe.
     $exe = Get-ChildItem (Join-Path $tmp 'x') -Recurse -Filter basalt.exe |

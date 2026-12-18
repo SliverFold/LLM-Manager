@@ -20,7 +20,14 @@ try {
     if (-not $env:API_URL -and -not $env:NEXT_PUBLIC_API_URL) {
         $env:API_URL = "http://127.0.0.1:$($ports.backend)"
     }
-    & npx next build
+    # npx/next write progress and warnings to stderr, which Windows PowerShell
+    # 5.1 turns into a TERMINATING error under 'Stop': a good build aborts on a
+    # notice before the exit-code check below can report the real result.
+    & {
+        $ErrorActionPreference = 'Continue'
+        $global:LASTEXITCODE = -1
+        & npx next build
+    }
     if ($LASTEXITCODE -ne 0) { throw "next build failed (exit $LASTEXITCODE)" }
 } finally {
     $env:API_URL = $previousApiUrl

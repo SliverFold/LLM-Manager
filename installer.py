@@ -1359,11 +1359,21 @@ def detect_llamacpp():
         out['installed'] = True
         out['detail'] = binary
         out['installed_at'] = _iso_mtime(binary)
-        for marker in (home / 'llama.cpp' / '.llama_cpp_version',):
+        # The stamp sits in the install dir, and that dir is a parameter, not a
+        # constant: install_llamacpp.ps1 writes .llama_cpp_version into -Dir and
+        # the binary into Dir\bin, so an install pointed anywhere other than the
+        # default had a version file the status path never looked at, and the
+        # card showed an install with no version. Derive the candidates from the
+        # binary we actually found, keeping the default location first.
+        markers = [home / 'llama.cpp' / '.llama_cpp_version']
+        _b = Path(binary)
+        markers += [_b.parent / '.llama_cpp_version', _b.parent.parent / '.llama_cpp_version']
+        for marker in markers:
             if marker.exists():
                 try:
                     first = marker.read_text().strip().splitlines()[0]
                     out['version'] = first[:60]
+                    break
                 except (OSError, IndexError):
                     pass
         if pc.IS_WINDOWS:

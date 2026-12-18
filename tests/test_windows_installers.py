@@ -74,14 +74,18 @@ def test_comfyui_commands():
     assert un[-3] == '-Dir' and un[-1] == '-RemoveCheckout'
 
 
-@pytest.mark.parametrize('name', ['install_llamacpp.ps1', 'uninstall_llamacpp.ps1', 'install_winget.ps1',
-                                  'install_comfyui.ps1', 'uninstall_comfyui.ps1',
-                                  'install_basalt.ps1', 'uninstall_basalt.ps1',
-                                  'install_litellm.ps1', 'uninstall_litellm.ps1',
-                                  'install_koboldcpp.ps1', 'uninstall_koboldcpp.ps1',
-                                  'install_localai.ps1', 'uninstall_localai.ps1',
-                                  'install_llamafile.ps1', 'uninstall_llamafile.ps1',
-                                  'install_invokeai.ps1', 'uninstall_invokeai.ps1'])
+def _shipped_ps1():
+    """Every .ps1 in scripts/windows, discovered rather than listed. This shard
+    parses with Windows PowerShell 5.1, the parser a real desktop uses; the
+    hygiene gate parses the same files with pwsh 7. A hand-maintained list drifts
+    the day someone adds a script, and the file that quietly stops being checked
+    is the new one - the one most likely to use syntax 5.1 has never seen."""
+    names = sorted(n for n in os.listdir(WIN) if n.endswith('.ps1'))
+    assert len(names) >= 17, names   # a wrong WIN path here would test nothing
+    return names
+
+
+@pytest.mark.parametrize('name', _shipped_ps1())
 def test_scripts_parse(name):
     assert _syntax_errors(os.path.join(WIN, name)) == 0
 

@@ -515,3 +515,53 @@ hand-run guarantee, `create_time` on a real child) and
 `tests/test_model_download_paths.py` (download dirs, partials stay unfinished,
 hub-cache models still count, delete reaches both roots, and the roots are pinned
 against the shell scripts that write them).
+
+## Section 10 — The PowerShell surface itself (0.5.571) — FIXED, needs the box
+
+Everything above asked what a Python line does on Windows. This pass asked the
+same question of the 25 shipped `.ps1` files, because on a real desktop the
+installer *is* PowerShell: `scripts/windows/*.ps1` (18), `windows/*.ps1` (6) and
+`frontend/build.ps1`, plus the two generated surfaces (`FRIEND_SCRIPT_PS` in
+`app.py`, `pc.ps1_start`/`ps1_stop`). The scripts parse, the action-to-script
+contract in `installer.py` has no missing or orphaned file, the vendor asset
+names match upstream releases, and the scheduled-task registration is sound for a
+no-admin install. What was wrong was mostly **what happens at the moment a step
+fails** — the kind of thing that parses clean and only bites on a user's machine.
+
+| site | what was wrong | what it would have done |
+|---|---|---|
+| `windows/setup.ps1`, `frontend/build.ps1`, `windows/install-manager.ps1` | `pip`, `npm`, `npx next build` and `winget` ran under `$ErrorActionPreference = 'Stop'`. Windows PowerShell 5.1 turns a **native command's stderr** into a terminating error | First-run setup aborts on an npm warning, mid-install, before the `$LASTEXITCODE` check that would have judged it correctly. Four sibling installers already worked around this; these three had not |
+| `Invoke-Checked` in `install_comfyui`/`install_litellm`/`install_invokeai` | Compared `$LASTEXITCODE` without clearing it. A command that is not on PATH never sets it, and execution continues | A missing interpreter reported **PASS** on the previous step's 0. `install_comfyui.ps1` was also the one venv installer with no follow-up existence check, so it could print `Done` with no `python.exe` in the venv |
+| 10 `Stop-Process -Id … -Force` sites | Unguarded, under `Stop`. Verified: killing a pid that vanished between enumeration and kill raises a *terminating* error | An uninstall dies half-done — binaries and the PATH entry already removed, the rest left behind — and the job reports it as finished |
+| `pc.ps1_stop` | `$_.CommandLine.Contains('<path>')`: .NET `String.Contains` is **ordinal**, so a stored dir of `C:\Users\j` never matches the `C:\Users\J` the volume reports. `windows/manager.ps1` lowercases both sides, so the two stop paths disagreed | Stop silently found nothing from one entry point and reported success; the next start died on a port the old server still held |
+| `uninstall_litellm.ps1 -KeepVenv` | `if ($KeepVenv) { Remove-Item -Recurse -Force $venv }` — the flag deleted the thing it promises to keep, and left `config.yaml`, `manager.key` and pairing records behind | Whoever reinstalled the proxy over a working environment lost the environment and kept the config |
+| `windows/setup.ps1 -Lan` | Header promised "Windows asks about the firewall". A scheduled task starting at logon never raises that prompt, and no `.ps1` creates a rule | LAN installs bind `0.0.0.0`, look healthy, and refuse every inbound connection with no hint where the rule lives |
+| `windows/install-manager.ps1` | Printed `http://127.0.0.1:3000` while `windows/ports.ps1` and `config/windows-ports.json` (gitignored, so absent from the release archive) decide the real port | A stale URL after any port override |
+| `install_basalt.ps1` | No size floor on the download, unlike every sibling | A rate-limit error page (a 200 with a few hundred bytes) failed as "corrupt zip" |
+| `install_llamacpp.ps1` | Temp dir keyed on the release tag, wiped at start and end | Two runs of the same tag delete each other's extraction mid-run |
+| `installer.detect_llamacpp` | Read `.llama_cpp_version` only under `~/llama.cpp`, while the script writes it into `-Dir` | A custom install dir showed an installed card with no version |
+| `app.py _ps_literal` / `FRIEND_SCRIPT_PS` | Friend display names and account labels went in with their Unicode intact, and one value sat inside a **double-quoted** PS string. 5.1 reads BOM-less UTF-8 as ANSI, where a curly quote becomes a quote character | A friend named with an em dash produced a script that does not parse on the user's box; a `$` in a label expanded as a variable |
+
+**Guards.** `tests/test_windows_script_hygiene.py` now fails the build on a
+`Stop-Process` without `-ErrorAction` and on an `Invoke-Checked` that does not
+clear its `$LASTEXITCODE` sentinel — both textual, both shards, no PowerShell
+needed. The 5.1-grammar parse lists in `tests/test_windows_installers.py` and
+`tests/test_windows_scripts.py` were hand-maintained literals covering 23 of the
+25 scripts; they now discover the directory, so a newly added script is parsed by
+5.1 the day it lands. `tests/test_platform_compat.py` asserts the stop filter is
+case-insensitive at the source level (fails on a Linux box), and
+`tests/test_windows_scripts.py` runs the same trap against real processes on the
+Windows shard with the pid file deleted, so only the command-line filter can find
+the process. `tests/test_friend_scripts.py` generates a script from a name full of
+curly quotes, an em dash and a `$`, and requires it to stay pure ASCII.
+
+**What still needs the box.** The task principal in `setup.ps1` is
+`$env:USERNAME`, which may not be the account name on a Microsoft-account or
+Azure-AD desktop (`[Security.Principal.WindowsIdentity]::GetCurrent().Name` is the
+robust form). `Copy-Item`/`Remove-Item -Recurse` over `frontend\node_modules` can
+hit MAX_PATH unless `LongPathsEnabled` is set. `install_winget.ps1` assumes
+`winget list --id X --exact` exits non-zero when the package is absent. The
+`basalt-<ver>-windows-x64.zip` archive is assumed to root at `bin\basalt.exe`, and
+LocalAI's gallery dir at `%LOCALAPPDATA%\local-ai\models`. Basalt publishes
+`release.json` + `.minisig` upstream that nothing consumes; only LocalAI verifies
+SHA256 today.

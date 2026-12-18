@@ -2,7 +2,9 @@
 # Installs the Python venv, builds the frontend, registers two scheduled
 # tasks that start the manager at logon, and starts it.
 #   powershell -ExecutionPolicy Bypass -File windows\setup.ps1
-#   ... -Lan            listen on all interfaces (LAN access; Windows asks about the firewall)
+#   ... -Lan            listen on all interfaces (LAN access; inbound needs a
+#                       firewall rule - Windows does not prompt for a task that
+#                       starts at logon, see the hint at the end)
 #   ... -NoAutostart    install and start, but don't start at logon
 # No administrator rights needed: the tasks run as you, in your session.
 param([switch]$Lan, [switch]$NoAutostart)
@@ -15,20 +17,44 @@ $bind = if ($Lan) { '0.0.0.0' } else { '127.0.0.1' }
 $launcher = Join-Path $PSScriptRoot 'launcher.ps1'
 $manager = Join-Path $PSScriptRoot 'manager.ps1'
 
+function Invoke-Native {
+    # Run a native command (pip, npm, ...) and return its exit code.
+    # Windows PowerShell 5.1 turns a native command's stderr into a TERMINATING
+    # error while 'Stop' is in effect, and pip/npm write notices and progress
+    # there every day: the setup would abort in the middle of a good install,
+    # before the exit-code check below could say what really happened. So drop
+    # to Continue for the call itself and judge the result by exit code - the
+    # same shape install_llamacpp.ps1 uses for 'llama-server --version'.
+    param([string]$Exe, [string[]]$Arguments)
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        # Sentinel first: a command that is not on PATH at all does not set
+        # LASTEXITCODE, and a stale 0 from the previous step reads as success.
+        $global:LASTEXITCODE = -1
+        & $Exe @Arguments
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+    return $LASTEXITCODE
+}
+
 foreach ($tool in 'python', 'node', 'npm') {
     if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "$tool is not on PATH - install it first" }
 }
 
 Write-Output '[1/4] Python venv + dependencies'
-if (-not (Test-Path '.venv\Scripts\python.exe')) { & python -m venv .venv }
-& .venv\Scripts\python.exe -m pip install -q -r requirements.txt
-if ($LASTEXITCODE -ne 0) { throw 'pip install failed' }
+if (-not (Test-Path '.venv\Scripts\python.exe')) {
+    if ((Invoke-Native 'python' @('-m', 'venv', '.venv')) -ne 0) { throw 'python -m venv failed' }
+}
+if ((Invoke-Native '.venv\Scripts\python.exe' @('-m', 'pip', 'install', '-q', '-r', 'requirements.txt')) -ne 0) {
+    throw 'pip install failed'
+}
 
 Write-Output '[2/4] Frontend build (Next.js standalone)'
 & $manager stop -Component frontend
 Push-Location frontend
-& npm install
-if ($LASTEXITCODE -ne 0) { Pop-Location; throw 'npm install failed' }
+if ((Invoke-Native 'npm' @('install')) -ne 0) { Pop-Location; throw 'npm install failed' }
 & .\build.ps1 -NoRestart
 Pop-Location
 
@@ -48,6 +74,16 @@ foreach ($c in 'backend', 'frontend') {
 
 Write-Output '[4/4] Start'
 & $manager restart -BindHost $bind
+if ($Lan) {
+    # The banner in the header used to promise that Windows asks about the
+    # firewall. It does not: a scheduled task starting at logon is not an
+    # interactive launch, so nothing prompts and inbound connections are simply
+    # refused. Point at the one place that states the rule the box needs.
+    Write-Output ''
+    Write-Output 'Listening on all interfaces. Windows raised no firewall prompt for a task that'
+    Write-Output 'starts at logon, so other machines will be refused until a rule exists: open the'
+    Write-Output "dashboard at $frontendUrl, Networking card, and copy the command it shows."
+}
 $ok = $false
 for ($i = 0; $i -lt 60 -and -not $ok; $i++) {
     Start-Sleep -Seconds 1

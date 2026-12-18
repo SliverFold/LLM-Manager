@@ -2,6 +2,70 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.571] - 2026-12-17
+
+Third pass at the Windows port, aimed at the layer the previous two took as
+given: the 25 shipped `.ps1` files themselves. On a real desktop the installer *is*
+PowerShell, and what was wrong there was almost entirely what happens at the
+moment a step fails — grammar that parses clean, semantics that only bite on
+someone's machine. Findings, fixes and the remaining hardware questions are
+§10 of `docs/windows-parity-plan.md`.
+
+### Fixed — PowerShell semantics
+
+- **Setup could abort on a warning.** `pip`, `npm`, `npx next build` and `winget`
+  ran under `$ErrorActionPreference = 'Stop'` in `windows/setup.ps1`,
+  `frontend/build.ps1` and `windows/install-manager.ps1`. Windows PowerShell 5.1
+  makes a native command's stderr a terminating error, and those tools write
+  notices there every day: the first-run install dies mid-step, before the exit
+  code that would have judged it correctly is read. Natives now run with the
+  preference dropped and are judged by `$LASTEXITCODE`, which four sibling
+  installers already did.
+- **`Invoke-Checked` reported PASS for commands that never ran.** A name that is
+  not on PATH never sets `$LASTEXITCODE` and execution continues, so the helper
+  compared against the *previous* step's 0. All three installers that share it
+  now clear a sentinel first; `install_comfyui.ps1` also gained the
+  venv-interpreter existence check its siblings have, so it can no longer print
+  `Done` with nothing installed.
+- **Uninstallers could die half-done.** Ten `Stop-Process -Id … -Force` sites were
+  unguarded: a process that exits between enumeration and kill raises a
+  terminating error under `Stop`, leaving binaries and PATH half-removed and the
+  job reporting success.
+- **Stop missed servers over case.** `pc.ps1_stop` filtered on
+  `$_.CommandLine.Contains(path)`, and .NET's `Contains` is ordinal — `C:\Users\j`
+  never matches the `C:\Users\J` the volume reports. `windows/manager.ps1` already
+  lowercased both sides, so stop worked from one entry point and silently failed
+  from the other, and the next start died on a bound port.
+- **`-KeepVenv` deleted the venv.** The LiteLLM uninstaller's flag was inverted: it
+  removed the environment and kept `config.yaml`, `manager.key` and the pairing
+  records.
+- **LAN setup lied about the firewall.** A scheduled task starting at logon never
+  raises the Windows firewall prompt, so `-Lan` bound `0.0.0.0`, looked healthy and
+  refused every inbound connection. The banner now says so and points at the
+  Networking card, which prints the rule the box needs.
+- **The bootstrap printed a port it did not read.** `install-manager.ps1` hardcoded
+  `http://127.0.0.1:3000` instead of asking `windows/ports.ps1`, the same source
+  `manager.ps1` and the launcher use.
+- **llama.cpp installs at a custom path showed no version**: `detect_llamacpp` read
+  the version stamp only under `~/llama.cpp`, where the installer does not always
+  write it.
+- **Friend setup scripts could be unparseable**: display names went in with their
+  Unicode intact (5.1 reads the file as ANSI, where a curly quote *is* a quote
+  character) and an account label sat in a double-quoted string where `$` expands.
+- Smaller: `install_basalt.ps1` had no download size floor, `install_llamacpp.ps1`
+  keyed its temp dir on the release tag (two runs of the same tag deleted each
+  other's extraction), and its zip no longer keeps the Mark-of-the-Web.
+
+### Guards
+
+Two new both-shard scans in `tests/test_windows_script_hygiene.py` (`Stop-Process`
+without `-ErrorAction`, an `Invoke-Checked` without its sentinel). The 5.1-grammar
+parse lists that covered 23 of 25 scripts are now directory-driven, so new scripts
+are parsed by the parser users actually have. The case-sensitive stop filter is
+asserted at the source level on Linux and against real processes on the Windows
+shard; a friend name full of curly quotes, an em dash and a `$` has to come out
+pure ASCII.
+
 # [0.5.570] - 2026-12-17
 
 Two passes over the Windows port, asking the same question each time: what does

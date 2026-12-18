@@ -6826,17 +6826,30 @@ if ($hermes) {
 
 Write-Output ''
 Write-Output 'Done. Start Hermes: the agent runs on this machine; the model and'
-Write-Output "long-term memory run on __HOST__ under your account '__VIKING_USER__'."
+# The host label and the account name are substituted text, so they go in
+# single-quoted pieces: inside a double-quoted PowerShell string a $ in one of
+# them would expand as a variable and the sentence would come out wrong (or
+# empty) on the user's screen.
+Write-Output ('long-term memory run on ' + '__HOST__' + ' under your account ' + '__VIKING_USER__' + '.')
 """
 
 
 def _ps_literal(value):
     """Make a generated value safe inside a PowerShell single-quoted string
     ('' doubling). A newline in one of these would end the statement, so it is
-    refused rather than smuggled in."""
+    refused rather than smuggled in.
+
+    The value is also reduced to printable ASCII. Windows PowerShell 5.1 reads a
+    BOM-less UTF-8 .ps1 as the ANSI codepage, so a friend named with an em dash
+    or a curly apostrophe arrives at the parser as the right-double-quote
+    character, which IS a quote in the PowerShell grammar and unbalances the
+    generated script on the user's machine - the exact failure
+    tests/test_windows_script_hygiene.py exists for on-disk. A display name is
+    cosmetic here, so it loses the decoration rather than the script."""
     s = str(value if value is not None else '')
     if '\n' in s or '\r' in s:
         return 'ERROR'
+    s = ''.join(ch if 32 <= ord(ch) < 127 else ' ' for ch in s)
     return s.replace("'", "''")
 
 

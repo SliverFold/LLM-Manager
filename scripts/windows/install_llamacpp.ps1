@@ -72,7 +72,11 @@ if ($cudart) { Write-Output "CUDA runtime: $($cudart.name)" }
 if ($DryRun) { exit 0 }
 
 $bin = Join-Path $Dir 'bin'
-$tmp = Join-Path $env:TEMP "llamacpp-$($rel.tag_name)"
+# GUID, not the tag: two runs of the same tag (a retry after a failed download,
+# or the Manager and a hand-run install at once) would share one directory and
+# the last one's cleanup would delete the other's extraction mid-run. Same shape
+# as install_basalt.ps1 and windows/install-manager.ps1.
+$tmp = Join-Path $env:TEMP ("llamacpp-" + [Guid]::NewGuid().ToString('N'))
 Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 foreach ($a in @($asset, $cudart) | Where-Object { $_ }) {
@@ -87,7 +91,7 @@ if (-not $server) { throw 'llama-server.exe not found in the release archive' }
 # A running llama-server keeps its DLLs locked: stop only servers from this install.
 Get-CimInstance Win32_Process -Filter "Name='llama-server.exe'" |
     Where-Object { "$($_.ExecutablePath)".StartsWith($bin, [StringComparison]::OrdinalIgnoreCase) } |
-    ForEach-Object { Write-Output "stopping llama-server pid $($_.ProcessId)"; Stop-Process -Id $_.ProcessId -Force }
+    ForEach-Object { Write-Output "stopping llama-server pid $($_.ProcessId)"; Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Remove-Item -Recurse -Force $bin -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path $bin | Out-Null
 Copy-Item -Recurse -Force (Join-Path $server.DirectoryName '*') $bin

@@ -12,7 +12,7 @@ $running = Get-Process koboldcpp* -ErrorAction SilentlyContinue |
     Where-Object { $_.Path -and $_.Path.StartsWith($Dir, [StringComparison]::OrdinalIgnoreCase) }
 foreach ($p in $running) {
     Write-Output "stopping $($p.ProcessName) (pid $($p.Id))"
-    Stop-Process -Id $p.Id -Force
+    Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
 }
 if ($running) { Start-Sleep -Seconds 1 }
 

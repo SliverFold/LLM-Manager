@@ -127,6 +127,25 @@ def test_generated_windows_script_is_ascii_and_fully_substituted():
     assert "Ada O''Brien" in win  # apostrophe doubled, the PowerShell way
 
 
+def test_a_decorated_friend_name_cannot_break_the_generated_script():
+    """The display name and account name are whatever the admin typed. Two ways
+    that text damages the file the user pastes: Windows PowerShell 5.1 reads it
+    as the ANSI codepage, where a curly quote or em dash arrives as the
+    right-double-quote character - a QUOTE in the grammar, so the script stops
+    parsing - and a $ in a value that lands inside a double-quoted string
+    expands as a variable instead of printing. The generator has to neutralise
+    both, not rely on the admin typing plainly."""
+    hostile = dict(FRIEND, name='Ada \u201cThe Ops\u201d \u2014 O\'Brien',
+                   viking_user='ada$x')
+    win = appmod._friend_script_text(hostile, 'manager.tailnet.ts', 'windows')
+    win.encode('ascii')                                   # raises if any byte survived
+    for decoy in ('\u201c', '\u201d', '\u2014', '\u2019'):
+        assert decoy not in win
+    assert 'Ada' in win and "O''Brien" in win             # still identifies the friend
+    assert "'ada$x'" in win                               # account stays single-quoted
+    assert '"ada$x"' not in win                           # never interpolated
+
+
 def test_both_platforms_resolve_the_same_values():
     unix, win = _scripts()
     for value in ('sk-litellm-secret', 'fk-supersecret', 'qwen-max',

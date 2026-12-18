@@ -56,10 +56,22 @@ if ($missing) {
         # silently patching $env:PATH to point at a fresh install is how people
         # end up with two Pythons and a broken venv.
         if ('python' -in $missing) {
-            & winget install -e --id Python.Python.3.12 --accept-source-agreements --accept-package-agreements
+            # winget writes its progress and notices to stderr, which Windows
+            # PowerShell 5.1 makes a TERMINATING error under 'Stop': the
+            # prereq install would die on a notice, and the user would never see
+            # the "run this again" instruction below.
+            & {
+                $ErrorActionPreference = 'Continue'
+                $global:LASTEXITCODE = -1
+                & winget install -e --id Python.Python.3.12 --accept-source-agreements --accept-package-agreements
+            }
         }
         if ('node' -in $missing) {
-            & winget install -e --id OpenJS.NodeJS.LTS --accept-source-agreements --accept-package-agreements
+            & {
+                $ErrorActionPreference = 'Continue'
+                $global:LASTEXITCODE = -1
+                & winget install -e --id OpenJS.NodeJS.LTS --accept-source-agreements --accept-package-agreements
+            }
         }
         Write-Output 'Prerequisites installed. Close this PowerShell window and run the same command again (PATH is only refreshed for new processes).'
         exit 0
@@ -112,13 +124,28 @@ try {
     if ($Lan) { $setupArgs += '-Lan' }
     if ($NoAutostart) { $setupArgs += '-NoAutostart' }
     Write-Output 'running windows\setup.ps1 ...'
-    & powershell @setupArgs
+    & {
+        # powershell.exe is a native command here: setup.ps1's own pip/npm
+        # output arrives on stderr, which 'Stop' would treat as fatal to the
+        # bootstrap while the setup is still running fine.
+        $ErrorActionPreference = 'Continue'
+        $global:LASTEXITCODE = -1
+        & powershell @setupArgs
+    }
     if ($LASTEXITCODE -ne 0) { throw "setup.ps1 failed (exit $LASTEXITCODE) - see its output above" }
 
     $ver = try { (Get-Content (Join-Path $To 'VERSION') -ErrorAction Stop | Select-Object -First 1) } catch { 'unknown' }
+    # Ask the installed tree which ports it actually runs on: config\windows-ports.json
+    # is user-editable (and gitignored), so a printed 3000 can be a lie after an
+    # override - ports.ps1 reads exactly what manager.ps1 and the launcher read.
+    $fe = 3000
+    try {
+        . (Join-Path $To 'windows\ports.ps1')
+        if ($ports -and $ports.frontend) { $fe = $ports.frontend }
+    } catch { }
     Write-Output ""
     Write-Output "LLM Manager $ver installed at $To"
-    Write-Output "Dashboard: http://127.0.0.1:3000   (it starts at logon; stop it with windows\manager.ps1 stop)"
+    Write-Output "Dashboard: http://127.0.0.1:$fe   (it starts at logon; stop it with windows\manager.ps1 stop)"
     Write-Output "Update later: run this same command again."
 }
 finally {

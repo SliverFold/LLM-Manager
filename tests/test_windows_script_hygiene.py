@@ -59,3 +59,43 @@ def test_ps1_parses(path):
                           capture_output=True, text=True, timeout=120)
     problems = proc.stdout.strip()
     assert not problems, f'{path.name} does not parse:\n{problems}'
+
+
+# --------------------------------------------------------------- failure shape
+# Two traps that PARSE CLEAN and only bite at the moment a step fails. Both came
+# out of the 0.5.570 PowerShell audit, where each was verified by running the
+# shape under pwsh rather than by reading alone:
+#
+#   * `Stop-Process -Id <gone>` raises a TERMINATING "Cannot find a process with
+#     the process identifier" error. A server that exits between enumeration and
+#     kill therefore aborts the uninstaller half-way: some binaries and the PATH
+#     entry are already gone, the rest is left behind, and the job reports the
+#     script's exit status as if it had finished.
+#   * a native command that is not on PATH never sets $LASTEXITCODE, and with
+#     ErrorActionPreference=Continue execution just goes on. The helper then
+#     compares against the PREVIOUS command's code - 0 - and reports PASS for a
+#     command that never ran. install_comfyui.ps1 was the one venv installer
+#     without a follow-up existence check, so it could print "Done" with no
+#     interpreter in the venv.
+
+def test_no_bare_stop_process():
+    offenders = []
+    for path in PS1:
+        for n, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+            if 'Stop-Process' in line and '-ErrorAction' not in line:
+                offenders.append(f'{path.name}:{n}')
+    assert offenders == [], (f'{offenders} Stop-Process without -ErrorAction: a pid that exits '
+                             'between enumeration and kill aborts the script half-done')
+
+
+def test_exit_code_helpers_clear_their_sentinel():
+    offenders = []
+    for path in PS1:
+        lines = path.read_text(encoding='utf-8').splitlines()
+        for n, line in enumerate(lines, 1):
+            if 'function Invoke-Checked' in line:
+                body = '\n'.join(lines[n:n + 14])
+                if '$global:LASTEXITCODE = -1' not in body:
+                    offenders.append(f'{path.name}:{n}')
+    assert offenders == [], (f'{offenders} Invoke-Checked without a $LASTEXITCODE sentinel: a '
+                             'command that never ran reports PASS on the previous exit code')

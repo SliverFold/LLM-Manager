@@ -14,7 +14,7 @@ foreach ($p in Get-Process 'python*','invokeai*' -ErrorAction SilentlyContinue) 
     try { $path = $p.Path } catch { $path = $null }   # exited mid-enumeration
     if ($path -and $path.StartsWith((Join-Path $root '.venv'), [StringComparison]::OrdinalIgnoreCase)) {
         Write-Output "stopping $($p.ProcessName) (pid $($p.Id)) from $path"
-        Stop-Process -Id $p.Id -Force
+        Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
     }
 }
 Start-Sleep -Seconds 1

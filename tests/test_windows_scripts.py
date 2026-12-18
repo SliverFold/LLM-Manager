@@ -25,9 +25,17 @@ def _ps_syntax_errors(path):
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-@pytest.mark.parametrize('script', ['windows/setup.ps1', 'windows/uninstall.ps1',
-                                    'windows/manager.ps1', 'windows/launcher.ps1', 'windows/ports.ps1',
-                                    'frontend/build.ps1'])
+def _shipped_manager_ps1():
+    """Discovered, not listed: 5.1 grammar coverage has to follow the directory,
+    or the newest script is the one nobody parses on the Windows shard."""
+    paths = [os.path.join('windows', n)
+             for n in sorted(os.listdir(os.path.join(REPO, 'windows'))) if n.endswith('.ps1')]
+    paths.append(os.path.join('frontend', 'build.ps1'))
+    assert len(paths) >= 7, paths
+    return paths
+
+
+@pytest.mark.parametrize('script', _shipped_manager_ps1())
 def test_install_scripts_parse(script):
     assert _ps_syntax_errors(os.path.join(REPO, script)) == 0
 
@@ -72,6 +80,33 @@ def test_start_stop_cycle(tmp_path):
     time.sleep(1)
     assert not pc.pids_matching(r'PING(?:\.EXE)? -n 120 127\.0\.0\.42')
     assert not os.path.exists(pidf)
+
+
+def test_stop_matches_the_command_line_whatever_case_it_arrives_in(tmp_path):
+    """Same trap as test_ps1_stop_matches_the_command_line_case_insensitively in
+    tests/test_platform_compat.py, run against real processes: the manager holds
+    the needle in one case and Windows reports the command line in whatever case
+    the volume stored. The pid file is deleted before the stop so the pid path
+    through the script is a no-op and ONLY the command-line filter can find the
+    process - if the compare is case-sensitive, stop reports success and the
+    process is still there."""
+    cmd = os.path.join(os.environ['SystemRoot'], 'System32', 'cmd.exe')
+    pidf = str(tmp_path / 'case.pid')
+    log = str(tmp_path / 'case.log')
+    start, stop = tmp_path / 'start.ps1', tmp_path / 'stop.ps1'
+    # cmd.exe hosts the long-running ping so the command line carries letters;
+    # the needle is what a lowercase-normalizing caller would hand us.
+    start.write_text(pc.ps1_start(cmd, '/c ping -n 120 127.0.0.42', {}, log, pidf, 'started'))
+    stop.write_text(pc.ps1_stop(pidf, 'CMD.EXE', '/c ping -n 120', 'stopped'))
+    r = pc.run_script(str(start), timeout=60)
+    assert r.returncode == 0, r.stderr
+    pid = int(open(pidf).read().strip())
+    assert pc.pid_alive(pid)
+    os.remove(pidf)
+    r = pc.run_script(str(stop), timeout=60)
+    assert r.returncode == 0, r.stderr
+    time.sleep(1)
+    assert not pc.pid_alive(pid), 'stop found nothing: the command-line compare is case-sensitive'
 
 
 def test_ollama_scripts(tmp_path, monkeypatch):

@@ -19,6 +19,23 @@ def test_script_argv_ps1_uses_powershell():
     assert argv[0] == 'powershell' and argv[-1].endswith('.ps1')
 
 
+def test_ps1_stop_matches_the_command_line_case_insensitively():
+    """.NET's String.Contains is ordinal, but Windows reports a process command
+    line in whatever case the volume stored, so a path we were handed as
+    C:\\Users\\j does not match C:\\Users\\J and the stop filter silently finds
+    nothing: Stop reports success, the old server keeps holding the port, and
+    the next start dies on a bound address. windows/manager.ps1 lowercases both
+    sides, so these two stop paths have to agree.
+
+    Checked here at the source level so it fails on a Linux dev box too;
+    tests/test_windows_scripts.py runs the same shape against real processes on
+    the Windows shard."""
+    stop = pc.ps1_stop('C:\\svc\\svc.pid', 'ping.exe', 'C:\\Users\\J\\svc', 'stopped')
+    assert '.ToLower().Contains(' in stop, 'stop filter is case-sensitive'
+    assert 'c:\\users\\j\\svc' in stop, 'stop needle is not lowered with the haystack'
+    assert "Contains('C:\\\\Users\\\\J\\\\svc')" not in stop
+
+
 def test_script_argv_sh_uses_bash():
     assert pc.script_argv('/x/mgr_a_start.sh') == ['bash', '/x/mgr_a_start.sh']
 

@@ -28,6 +28,10 @@ $ErrorActionPreference = 'Continue'
 function Log($m) { Write-Output "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] $m" }
 function Fail($m) { Log "ERROR: $m"; exit 1 }
 function Invoke-Checked([string]$what, [scriptblock]$cmd) {
+    # Sentinel first: a command that is not on PATH never sets LASTEXITCODE, and
+    # with ErrorActionPreference=Continue execution goes on, so a stale 0 read
+    # as PASS for a command that never ran.
+    $global:LASTEXITCODE = -1
     & $cmd
     if ($LASTEXITCODE -ne 0) { Fail "$what failed (exit $LASTEXITCODE)" }
 }

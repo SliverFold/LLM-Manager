@@ -411,7 +411,15 @@ def ps1_stop(pid_file, image_name, cmd_contains, message):
         '    Remove-Item $pidFile -ErrorAction SilentlyContinue',
         '}',
         f"Get-CimInstance Win32_Process -Filter \"Name='{image_name}'\" |",
-        f'    Where-Object {{ $_.CommandLine -and $_.CommandLine.Contains({ps_quote(cmd_contains)}) }} |',
+        # The compare has to be case-insensitive. .NET's String.Contains is
+        # ORDINAL, and a stored dir vs a reported command line differ in case
+        # routinely (C:\Users\j vs c:\users\j after a task or a re-created
+        # path), so a case-sensitive match silently misses the server we mean
+        # and the next start dies on a port that is already bound.
+        # windows/manager.ps1 lowercases both sides; these two stop paths have
+        # to agree, or Stop works from one entry point and not the other.
+        f'    Where-Object {{ $_.CommandLine -and $_.CommandLine.ToLower().Contains('
+        f'{ps_quote(cmd_contains.lower())}) }} |',
         '    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }',
         f'Write-Output {ps_quote(message)}',
     ]

@@ -29,8 +29,22 @@ foreach ($p in $targets) {
 if ($targets) { Start-Sleep -Seconds 1 }
 
 if ($KeepVenv) {
-    $venv = Join-Path $Dir 'venv'
-    if (Test-Path $venv) { Remove-Item -Recurse -Force $venv; Log "removed $venv" }
+    # The flag means KEEP the venv (reinstall the proxy over a working
+    # environment instead of resolving torch again) and still clear the
+    # gateway's own files. It used to be inverted: -KeepVenv deleted the venv
+    # and left config.yaml, manager.key and pairing records behind.
+    $kept = Join-Path $Dir 'venv'
+    if (Test-Path $Dir) {
+        Get-ChildItem -LiteralPath $Dir -Force | Where-Object {
+            (Join-Path $Dir $_.Name) -ne $kept
+        } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+        Log "kept $kept, cleared the rest of $Dir"
+        if (Test-Path (Join-Path $Dir 'config.yaml')) {
+            Log 'WARNING: config.yaml is still there (a file is locked - stop the gateway and retry)'
+        }
+    } else {
+        Log "nothing to remove at $Dir"
+    }
 } elseif (Test-Path $Dir) {
     Log "removing $Dir (config.yaml, manager.key and pairing records go with it)"
     Remove-Item -Recurse -Force $Dir -ErrorAction SilentlyContinue
