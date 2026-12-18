@@ -149,10 +149,12 @@ def _windows_unsupported(kind):
 # _windows_job_cmd returning None. This is only the sentence shown when refused,
 # so it names the blocker instead of shrugging.
 WINDOWS_UNPORTED_WHY = {
-    'openviking': 'its server and embedder run as systemd user services here, and '
-                  'the package pulls llama-cpp-python, which needs a compiler on '
-                  'Windows; the service story (scheduled task vs manager-owned '
-                  'process) is undecided',
+    'openviking': 'the package has Windows wheels and msvcrt lock paths, so this is '
+                  'our service story rather than a build problem: here the server and '
+                  'embedder are systemd user services, and on Windows they need a '
+                  'logon scheduled task (or a child of the Manager, which stops when '
+                  'the Manager closes). Embedding and the VLM are plain '
+                  'OpenAI-compatible endpoints, so they can stay on another machine',
     'llamafactory': 'the Training Center installs torch + its CUDA/ROCm extras from '
                     'indexes with no Windows build we have verified, and unsloth '
                     'trains are wired to this machine\'s Linux GPU stack',
@@ -1774,6 +1776,7 @@ def detect_openviking(profile=''):
         'embed': False,
         'plugin': False,
         'hermes_configured': False,
+        'autostart': None,
         'profile': name,
         'installed_at': None,
         'detail': '',
@@ -1795,6 +1798,13 @@ def detect_openviking(profile=''):
                 out['embed'] = bool(data.get('ready'))
     except Exception:
         pass
+    # 'Up right now' (the health checks above) and 'up after a reboot' are not
+    # the same question, and the second one is the failure people notice late —
+    # a memory service that answers today and is silent after the machine moves.
+    # Only answerable where there is a service manager to ask.
+    _units = openviking_autostart_state()
+    if _units:
+        out['autostart'] = all(_units.values())
     # Hermes plugin (per-profile: each profile installs its own copy)
     out['plugin'] = (home / 'plugins' / 'openviking' / '__init__.py').exists()
     # Hermes memory provider (per-profile config)
@@ -1855,6 +1865,38 @@ def openviking_toggle(action):
     if rc != 0:
         return None, (txt or f'systemctl --user {action} failed').strip()[:300]
     return True, None
+
+
+def openviking_autostart(enabled):
+    """Let the user decide whether Viking comes back at next login.
+
+    Deliberately separate from the power toggle: 'running now' and 'will run at
+    login' are different questions, and both are worth seeing — a memory service
+    that answers today and is gone after a reboot is the worse failure, because
+    it only shows up when the machine has already moved.
+    Returns (ok, error)."""
+    if not shutil.which('systemctl'):
+        return None, 'systemctl is not available'
+    verb = 'enable' if enabled else 'disable'
+    rc, txt = _run(['systemctl', '--user', verb] + list(OPENVIKING_UNITS), timeout=30)
+    if rc != 0:
+        return None, (txt or f'systemctl --user {verb} failed').strip()[:300]
+    return True, None
+
+
+def openviking_autostart_state():
+    """True/False per unit, or None if the question cannot be asked (no systemd).
+
+    'enabled' is what systemd reports, not what we last set: someone may have
+    enabled the service by hand, or a package update may have flipped it, and the
+    card should say what is true rather than what we remember doing."""
+    if not shutil.which('systemctl'):
+        return None
+    states = {}
+    for unit in OPENVIKING_UNITS:
+        rc, txt = _run(['systemctl', '--user', 'is-enabled', unit], timeout=10)
+        states[unit] = (txt or '').strip() == 'enabled'
+    return states
 
 
 def _hermes_profile_home(profile=''):

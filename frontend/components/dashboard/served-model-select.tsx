@@ -8,14 +8,52 @@
 //
 // 0.5.542: custom listbox — a native <select> popup ignores theming under
 // QtWebEngine (white box with a black inner control, unreadable).
+//
+// 0.5.572: options carry an optional `sub` — one short metadata line
+// (quant-bearing model string · served id/file · :port) rendered under the
+// label in the open list. A readable name is only an improvement if the
+// quant and the file stay one glance away; the closed button keeps showing
+// just the label. Options come from GET /api/chat/models (ServedModelRow),
+// whose row shape and sub-builder are exported here so every picker fed from
+// that endpoint spells the detail the same way.
 
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
 import { useLang } from '@/lib/i18n';
 
 export interface ModelOption {
-  id: string;     // gateway model id the client will type ('svc-...')
-  label: string;  // human name from the services registry
+  id: string;     // what this picker sends (a readable route name, or the
+                  // internal 'svc-...' when scoping a key — see the panel)
+  label: string;  // human name (card label / endpoint name)
+  sub?: string;   // one short metadata line under the label
+}
+
+// One row of GET /api/chat/models (0.5.572): a live gateway route, or a
+// saved-but-stopped card, with the metadata that makes a name mean something.
+export interface ServedModelRow {
+  id: string;         // the readable name a client types (cloud rows: 'cloud-<ep>')
+  internal?: string;  // stable 'svc-<card key>' (cloud rows: same as id)
+  kind?: string;      // 'service' | 'cloud'
+  label?: string;     // card / endpoint name
+  model?: string;     // model string — carries the quant token
+  served?: string;    // id the engine answers with (the file name on a GGUF card)
+  files?: string[];
+  loader?: string;
+  port?: number | string | null;
+  card?: string;      // services-registry key this row came from
+  endpoint?: string;  // cloud endpoint id
+  running?: boolean;
+}
+
+// The one-glance metadata line: quant-bearing model string, the id/file the
+// engine answers with, and the port. A cloud row has no port or file — just
+// the model string.
+export function chatModelSub(m: ServedModelRow): string {
+  return [
+    m.model || '',
+    m.served || (m.files || []).join(' · '),
+    m.port ? `:${m.port}` : '',
+  ].filter(Boolean).join(' · ');
 }
 
 export function ServedModelSelect({ options, selected, onSelect, anyLabel }: {
@@ -56,7 +94,12 @@ export function ServedModelSelect({ options, selected, onSelect, anyLabel }: {
           {options.map(o => (
             <button key={o.id} type="button" className={itemCls}
                     onClick={() => { onSelect(o.id); setOpen(false); }}>
-              <span className="min-w-0 flex-1 truncate">{o.label || o.id}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate">{o.label || o.id}</span>
+                {o.sub && (
+                  <span className="block truncate text-[10px] text-muted-foreground">{o.sub}</span>
+                )}
+              </span>
               {selected === o.id && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" />}
             </button>
           ))}

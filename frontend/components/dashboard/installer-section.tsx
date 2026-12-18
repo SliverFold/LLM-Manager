@@ -194,6 +194,9 @@ interface InstallerStatus {
     embed: boolean;
     plugin: boolean;
     hermes_configured: boolean;
+    // Will the services come back at next login? null = no service manager to ask.
+    // Optional because an older backend simply does not answer the question.
+    autostart?: boolean | null;
     profile?: string;
     profiles?: {
       id: string;
@@ -2434,6 +2437,29 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
       toast.error(t('inst.ovToggleFailed', { msg: e?.message || String(e) }));
     } finally {
       setOvToggling(false);
+    }
+  };
+
+  // Startup choice for the OpenViking services — separate from the power toggle
+  // above on purpose. Running now and running after a reboot are different
+  // answers, and the second is the one people discover late (memory that worked
+  // until the machine moved).
+  const [ovAutostartBusy, setOvAutostartBusy] = useState(false);
+  const setAutostartOpenviking = async (enabled: boolean) => {
+    setOvAutostartBusy(true);
+    try {
+      const res = await fetch(getApiUrl('/api/installer/openviking/autostart'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled }),
+      });
+      const data: { success: boolean; message?: string } = await res.json();
+      if (!data.success) toast.error(data.message || t('inst.ovAutostartFailed', { msg: res.status }));
+      // Show the state the service manager now reports, not what we sent.
+      setTimeout(() => setStatusTick((x) => x + 1), 700);
+    } catch (e: any) {
+      toast.error(t('inst.ovAutostartFailed', { msg: e?.message || String(e) }));
+    } finally {
+      setOvAutostartBusy(false);
     }
   };
 
@@ -4868,6 +4894,14 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                   disabled={ovToggling || installing !== null || uninstalling !== null || updating !== null}>
                   <RefreshCw className={`h-3 w-3 ${ovToggling ? 'animate-spin' : ''}`} />
                   {ov.server ? t('inst.ovStop') : t('inst.ovStart')}
+                </Button>
+              )}
+              {ov?.installed && typeof ov.autostart === 'boolean' && (
+                <Button size="sm" variant="outline" className="h-6 gap-1 px-2 text-[11px]"
+                  onClick={() => setAutostartOpenviking(!ov.autostart)}
+                  disabled={ovAutostartBusy || ovToggling || installing !== null || uninstalling !== null || updating !== null}>
+                  <RefreshCw className={`h-3 w-3 ${ovAutostartBusy ? 'animate-spin' : ''}`} />
+                  {ov.autostart ? t('inst.ovAutostartOn') : t('inst.ovAutostartOff')}
                 </Button>
               )}
               {ov?.installed ? (

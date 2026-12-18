@@ -16703,6 +16703,18 @@ def installer_openviking_toggle():
         return jsonify({'success': False, 'message': err}), 400
     return jsonify({'success': True, **installer.detect_openviking()})
 
+@app.route('/api/installer/openviking/autostart', methods=['POST'])
+def installer_openviking_autostart():
+    """Should OpenViking come back at next login? Separate from the power
+    toggle on purpose: whether the services run now and whether they start
+    themselves are two different answers, and the second one is what a person
+    finds out the hard way after a reboot. Body: {enabled: true|false}."""
+    body = request.get_json(silent=True) or {}
+    ok, err = installer.openviking_autostart(bool(body.get('enabled')))
+    if err:
+        return jsonify({'success': False, 'message': err}), 400
+    return jsonify({'success': True, **installer.detect_openviking()})
+
 @app.route('/api/installer/qwen', methods=['POST'])
 def install_qwen_tools():
     """Start a Qwen tools install job. Body: {venv?} — works with any venv;

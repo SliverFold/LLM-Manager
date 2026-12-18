@@ -4,9 +4,10 @@ import { useState, useEffect, useRef } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { toast } from 'sonner';
 import type { SystemInfo, GPUInfo } from '@/lib/types';
-import { getApiUrl } from '@/lib/api-config';
+import { getApiUrl, readJson } from '@/lib/api-config';
 import { openExternal, openWebUI, isInApp } from '@/lib/open-webui';
 import { engineLabel } from '@/lib/engine-label';
+import { chatModelSub, type ServedModelRow } from '@/components/dashboard/served-model-select';
 import { LanguageToggle } from './language-toggle';
 import { SystemStats } from './system-stats';
 import { GPUSidebar } from './gpu-sidebar';
@@ -124,6 +125,35 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, drawer = f
     };
     poll();
     const id = setInterval(poll, pollMs(pollSeconds, 2.5));
+    return () => { cancelled = true; clearInterval(id); };
+  }, [pollSeconds]);
+
+  // 0.5.572: what the gateway is publishing right now — readable model names
+  // with the quant, the served id/file and the port one glance away, plus
+  // saved-but-stopped cards. This feeds the DISPLAY of the MODEL CHATS rows
+  // only; targeting is untouched — a row still opens that card's Hermes chat
+  // by SERVICE KEY (openModelChat below), and the row set still comes from
+  // the services registry + the saved chat order, so media launchers and
+  // user ordering keep working. If the endpoint fails the map stays empty
+  // and rows fall back to the old engine-label + model-string display —
+  // never an empty chat list.
+  const [chatModels, setChatModels] = useState<Record<string, ServedModelRow>>({});
+  useEffect(() => {
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const res = await fetch(getApiUrl('/api/chat/models'));
+        const d = await readJson<{ success?: boolean; models?: ServedModelRow[]; stopped?: ServedModelRow[] }>(res);
+        if (cancelled || !d.success) return;
+        const byCard: Record<string, ServedModelRow> = {};
+        for (const m of [...(d.models || []), ...(d.stopped || [])]) {
+          if (m.card) byCard[m.card] = m;
+        }
+        setChatModels(byCard);
+      } catch { /* rows keep the display they already show */ }
+    };
+    poll();
+    const id = setInterval(poll, pollMs(pollSeconds, 5));
     return () => { cancelled = true; clearInterval(id); };
   }, [pollSeconds]);
   const mediaRows: { key: string; label: string; url: string; port: number | null; running: boolean; ui: boolean; llm?: boolean; gateway?: boolean; experimental?: boolean }[] = (() => {
@@ -381,14 +411,28 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, drawer = f
             {chatItems.map((item, idx) => item.kind === 'svc' ? (() => {
               const key = item.key;
               const svc = services[key];
+              // 0.5.572: the gateway row for this card (when /api/chat/models
+              // knows it) supplies the readable name and the quant · served
+              // id/file · port line. A saved-but-stopped card keeps its row —
+              // a missing model would read as a bug — but its chat action is
+              // disabled and says why. Without the endpoint, rows show the
+              // engine label + model string exactly as before.
+              const cm = chatModels[key];
+              const stopped = svc.status !== 'running';
+              const subLine = [
+                cm ? chatModelSub(cm) : (svc.model || ''),
+                stopped ? t('model.stopped') : '',
+              ].filter(Boolean).join(' · ');
               return (
               <button
                 key={key}
-                onClick={() => openModelChat(key)}
+                onClick={() => { if (!stopped) openModelChat(key); }}
                 className={`w-full flex items-center justify-between gap-2 rounded-lg border bg-sidebar-accent/50 px-2 py-1.5 text-xs font-medium text-sidebar-foreground hover:bg-sidebar-accent transition-colors ${
-                  svc.status === 'running' ? 'border-emerald-500/60 ring-1 ring-emerald-500/25' : 'border-sidebar-border'
+                  svc.status === 'running' ? 'border-emerald-500/60 ring-1 ring-emerald-500/25' : 'border-sidebar-border cursor-not-allowed'
                 }`}
-                title={svc.model ? `${svc.model} — open a chat in a new tab` : `Open a chat with ${svc.name} in a new tab`}
+                title={stopped
+                  ? t('sidebar.chatStoppedHint', { card: cm?.label || svc.name })
+                  : (svc.model ? `${svc.model} — open a chat in a new tab` : `Open a chat with ${svc.name} in a new tab`)}
               >
                 {idx > 0 ? (
                   <span
@@ -404,10 +448,10 @@ export function SystemSidebar({ collapsed = false, onToggleCollapsed, drawer = f
                   <span className="shrink-0 w-[18px]" aria-hidden />
                 )}
                 <span className="flex-1 min-w-0">
-                  <span className="block truncate">{engineLabel(svc) || svc.name}</span>
-                  {svc.model && (
+                  <span className="block truncate">{cm?.label || engineLabel(svc) || svc.name}</span>
+                  {subLine && (
                     <span className="block truncate text-[10px] text-muted-foreground font-mono">
-                      {svc.model}
+                      {subLine}
                     </span>
                   )}
                 </span>

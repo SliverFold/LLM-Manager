@@ -13,7 +13,7 @@ import { Check, Copy, KeyRound, QrCode, Trash2, X } from 'lucide-react';
 import { useLang } from '@/lib/i18n';
 import { getApiUrl, readJson } from '@/lib/api-config';
 import { copyText } from '@/lib/clipboard';
-import { ServedModelSelect, type ModelOption } from '@/components/dashboard/served-model-select';
+import { ServedModelSelect, chatModelSub, type ModelOption, type ServedModelRow } from '@/components/dashboard/served-model-select';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { CardSection, useSectionOpen } from './card-section';
@@ -176,22 +176,52 @@ export function ModelAccessPanel() {
       .then(r => readJson<MaStatus>(r))
       .then(d => { if (d.success) setSt(d); })
       .catch(() => { /* backend down; panel keeps its last shape */ });
-    // gateway model ids are 'svc-<service key>' (app.py gateway config); the
-    // picker shows the human service names so nobody types an id by hand.
-    // A model only answers if its service is loaded — sort running first so
-    // the picker and the QR popup default (modelOptions[0]) is a live model.
-    fetch(getApiUrl('/api/services'))
-      .then(r => readJson<Record<string, { name?: string; status?: string }>>(r))
-      .then(d => setModelOptions(
-        Object.entries(d || {})
-          .sort(([, a], [, b]) =>
-            (a?.status === 'running' ? 0 : 1) - (b?.status === 'running' ? 0 : 1))
-          .map(([k, v]) => ({
-            id: `svc-${k}`,
-            label: (v?.name || k) + (v?.status === 'running' ? ' · running' : ''),
-          }))))
-      .catch(() => { /* picker keeps last options */ });
-  }, [refreshFriends]);
+    // 0.5.572: the picker lists what the gateway is actually publishing right
+    // now, readable names with the quant/served-file/port one glance away
+    // (/api/chat/models). What a scoped key SENDS stays the internal 'svc-<key>'
+    // name — keys and setup scripts already out there spell it, and the backend
+    // expands a key's allowlist to both names anyway. Running routes come first
+    // and saved-but-stopped cards follow (marked stopped, not silently missing),
+    // so the picker and the QR popup default (modelOptions[0]) stay on a live
+    // model.
+    const legacyOptions = () => {
+      // Pre-0.5.572 source, kept as a fallback so the picker never goes empty
+      // when /api/chat/models is missing (a backend predating the endpoint) or
+      // fails — an empty picker reads as a bug.
+      fetch(getApiUrl('/api/services'))
+        .then(r => readJson<Record<string, { name?: string; status?: string }>>(r))
+        .then(d => setModelOptions(
+          Object.entries(d || {})
+            .sort(([, a], [, b]) =>
+              (a?.status === 'running' ? 0 : 1) - (b?.status === 'running' ? 0 : 1))
+            .map(([k, v]) => ({
+              id: `svc-${k}`,
+              label: (v?.name || k) + (v?.status === 'running' ? ' · running' : ''),
+            }))))
+        .catch(() => { /* picker keeps last options */ });
+    };
+    fetch(getApiUrl('/api/chat/models'))
+      .then(r => readJson<{ success: boolean; models?: ServedModelRow[]; stopped?: ServedModelRow[] }>(r))
+      .then(d => {
+        if (!d.success || (!(d.models || []).length && !(d.stopped || []).length)) {
+          legacyOptions();
+          return;
+        }
+        setModelOptions([
+          ...(d.models || []).map(m => ({
+            id: m.internal || m.id,
+            label: m.label || m.id,
+            sub: chatModelSub(m),
+          })),
+          ...(d.stopped || []).map(m => ({
+            id: m.internal || m.id,
+            label: m.label || m.card || m.id,
+            sub: [chatModelSub(m), t('model.stopped')].filter(Boolean).join(' · '),
+          })),
+        ]);
+      })
+      .catch(legacyOptions);
+  }, [refreshFriends, t]);
   useEffect(() => {
     reload();
     const iv = setInterval(reload, 20000);

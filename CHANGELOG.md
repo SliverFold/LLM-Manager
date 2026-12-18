@@ -40,7 +40,19 @@ literally against the gateway's `/v1/models`, so an unpublished name is not a
 stale label, it is a chat that cannot start; an orphaned profile gets reported
 once instead of guessed at. `/api/chat/models` gives the chat picker the live
 route names plus that same metadata, with saved-but-stopped cards listed as
-stopped rather than silently missing.
+stopped rather than silently missing, and the model pickers now read from it —
+value still the internal `svc-` name, because already-minted keys and setup
+scripts spell it.
+
+**OpenViking's startup is now a choice, and the card says which it is.** A power
+button says whether memory answers right now; nothing said whether it would
+answer after a reboot, which is the failure that only shows up once the machine
+has moved. The card carries both: `is-enabled` is read from systemd, not replayed
+from what we last clicked, and `enable|disable` is its own control. Corrected the
+Windows refusal while there — it blamed llama-cpp-python, but OpenViking ships
+Windows wheels and has msvcrt lock paths; what is missing here is a logon task,
+and its embedding/VLM are plain OpenAI-compatible endpoints that can stay on
+another machine.
 
 # [0.5.571] - 2026-12-17
 
