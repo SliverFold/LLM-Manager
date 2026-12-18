@@ -423,7 +423,7 @@ are inside.
 The user-facing command:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -Command "iwr https://github.com/SliverFold/LLM-Manager/releases/latest/download/install-manager.ps1 | iex"
+powershell -ExecutionPolicy Bypass -Command "iex (irm https://github.com/SliverFold/LLM-Manager/releases/latest/download/install-manager.ps1)"
 ```
 
 It downloads the asset, verifies it is not an error page by size, unblocks

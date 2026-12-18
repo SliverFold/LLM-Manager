@@ -78,7 +78,7 @@ jobs:
             **Windows** — one line in PowerShell:
 
             ```powershell
-            iwr https://github.com/SliverFold/LLM-Manager/releases/latest/download/install-manager.ps1 | iex
+            iex (irm https://github.com/SliverFold/LLM-Manager/releases/latest/download/install-manager.ps1)
             ```
 
             (or take `LLM-Manager-windows.zip` and unpack it yourself)

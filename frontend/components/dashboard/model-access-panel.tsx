@@ -566,7 +566,7 @@ export function ModelAccessPanel() {
               // key, so the warning is part of the feature, not fine print.
               const u = scriptPlatform === 'windows' ? dlUrls.windows : dlUrls.linux;
               if (!u) return null;
-              const line = scriptPlatform === 'windows' ? `iwr ${u} | iex` : `curl -fsSL ${u} | bash`;
+              const line = scriptPlatform === 'windows' ? `iex (irm ${u})` : `curl -fsSL ${u} | bash`;
               return (
                 <div className="min-w-0 space-y-1">
                   <div className="min-w-0 text-[10px] uppercase tracking-wide text-muted-foreground">{t('ma.frTypeLine')}</div>

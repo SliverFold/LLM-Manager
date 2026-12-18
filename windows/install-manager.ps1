@@ -1,6 +1,12 @@
 # LLM Manager on Windows: the one-line installer (release bootstrap).
 #
-#   powershell -ExecutionPolicy Bypass -Command "iwr https://github.com/SliverFold/LLM-Manager/releases/latest/download/install-manager.ps1 | iex"
+#   powershell -ExecutionPolicy Bypass -Command "iex (irm https://github.com/SliverFold/LLM-Manager/releases/latest/download/install-manager.ps1)"
+#
+#   irm, not iwr: Windows PowerShell's Invoke-WebRequest renders through the
+#   Internet Explorer COM engine, and IE is gone from current Windows. The old
+#   'iwr ... | iex' line died with 'Object reference not set to an instance of an
+#   object' on a up-to-date Windows 11 image before downloading anything, which
+#   the nightly windows-smoke.yml run hit and now proves fixed on a real runner.
 #
 # ...or downloaded and run with switches:
 #   install-manager.ps1 [-To <path>] [-Tag latest] [-Lan] [-NoAutostart]

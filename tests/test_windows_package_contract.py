@@ -90,3 +90,25 @@ def test_smoke_job_installs_what_the_bootstrap_ships():
     for endpoint in '/api/manager/version', '/api/diagnostics/bundle':
         assert endpoint in smoke, f'smoke no longer asks about {endpoint}'
     assert 'Get-ScheduledTask' in smoke, 'smoke must verify start-at-logon registered'
+
+
+def test_windows_command_lines_do_not_use_the_ie_engine():
+    """`iwr https://... | iex` dies on current Windows before anything downloads.
+
+    Windows PowerShell's Invoke-WebRequest renders through the Internet Explorer
+    COM engine, and IE has been removed from current images: the documented
+    install line failed with 'Object reference not set to an instance of an
+    object' on the first windows-smoke run, on a machine that never got to fetch
+    a byte. Command lines in live instructions must fetch with irm; prose about
+    the old form (the ellipsis in the workflow comment, CHANGELOG history) is not
+    a command and is not matched.
+    """
+    files = [('README.md',), ('windows', 'install-manager.ps1'),
+             ('docs', 'windows-parity-plan.md'),
+             ('.github', 'workflows', 'windows-smoke.yml'),
+             ('.github', 'workflows', 'appimage.yml'),
+             ('frontend', 'components', 'dashboard', 'model-access-panel.tsx')]
+    for parts in files:
+        src = _read(*parts)
+        assert 'iwr https' not in src, f'{parts[0]}: still tells Windows users to use iwr'
+        assert 'iex (irm' in src, f'{parts[0]}: no irm-based Windows line'

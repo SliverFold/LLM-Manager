@@ -32,11 +32,16 @@ jobs:
 
       # Exactly the documented line, in Windows PowerShell, with no extra
       # switches - so the defaults a real user gets are the defaults tested.
+      # `iex (irm …)`, not `iwr … | iex`: the first run of this job failed inside
+      # `iwr` with "Object reference not set to an instance of an object", because
+      # Windows PowerShell's Invoke-WebRequest parses pages through the Internet
+      # Explorer COM engine and IE is gone from modern Windows images. Every user
+      # following the old README line hits that on a current Windows 11 box.
       - name: Install from the published release
         shell: cmd
         run: >-
           powershell -NoProfile -ExecutionPolicy Bypass -Command
-          "iwr https://github.com/SliverFold/LLM-Manager/releases/latest/download/install-manager.ps1 | iex"
+          "iex (irm https://github.com/SliverFold/LLM-Manager/releases/latest/download/install-manager.ps1)"
 
       - name: Ask the installed manager the questions a user would
         shell: cmd
