@@ -68,6 +68,25 @@ jobs:
           files: dist/LLM-Manager-x86_64.AppImage
           fail_on_unmatched_files: true
           generate_release_notes: true
+          # The release page used to carry nothing but a changelog link, so a
+          # Windows visitor got three file names and no idea which to take, and
+          # nobody was pointed at the bug form. Asset labels say the platform;
+          # this says what to do when something goes wrong.
+          body: |
+            **Linux** — download `LLM-Manager-x86_64.AppImage`, `chmod +x` it, run it.
+
+            **Windows** — one line in PowerShell:
+
+            ```powershell
+            iwr https://github.com/SliverFold/LLM-Manager/releases/latest/download/install-manager.ps1 | iex
+            ```
+
+            (or take `LLM-Manager-windows.zip` and unpack it yourself)
+
+            **Something broke?** Open a bug report and attach the **Diagnostics Bundle** —
+            Settings menu → **Diagnostics Bundle** downloads a zip of manager logs, config
+            and system info with keys redacted.
+            <https://github.com/SliverFold/LLM-Manager/issues/new?template=bug_report.yml>
 
       # The release page lists assets by file name only, so the AppImage sat next
       # to the Windows package with nothing saying which is which (and both next to
