@@ -584,16 +584,22 @@ Windows shard with the pid file deleted, so only the command-line filter can fin
 the process. `tests/test_friend_scripts.py` generates a script from a name full of
 curly quotes, an em dash and a `$`, and requires it to stay pure ASCII.
 
-**What still needs the box.** The task principal in `setup.ps1` is
-`$env:USERNAME`, which may not be the account name on a Microsoft-account or
-Azure-AD desktop (`[Security.Principal.WindowsIdentity]::GetCurrent().Name` is the
-robust form). `Copy-Item`/`Remove-Item -Recurse` over `frontend\node_modules` can
-hit MAX_PATH unless `LongPathsEnabled` is set. `install_winget.ps1` assumes
-`winget list --id X --exact` exits non-zero when the package is absent. The
-`basalt-<ver>-windows-x64.zip` archive is assumed to root at `bin\basalt.exe`, and
-LocalAI's gallery dir at `%LOCALAPPDATA%\local-ai\models`. Basalt publishes
-`release.json` + `.minisig` upstream that nothing consumes; only LocalAI verifies
-SHA256 today.
+**What still needs the box.** 0.5.576 hardened four of these without confirming
+any of them on hardware. The task principal in `setup.ps1` now comes from
+`[Security.Principal.WindowsIdentity]::GetCurrent().Name` rather than
+`$env:USERNAME` -- that is the robust form on a Microsoft-account or Azure-AD
+desktop, but only a desktop can show the task actually firing at logon.
+`install_winget.ps1` now reads the package id out of the `winget list` output
+instead of trusting its exit code. Basalt's download is now checked against the
+sha256 upstream publishes in `release.json`, on both platforms (the `.minisig`
+beside it is still unread: verifying it wants a signature tool neither platform
+carries); the archive's `bin\basalt.exe` layout remains an assumption, found by
+search rather than by contract. Long paths are called out before the frontend
+build instead of after it fails, because `LongPathsEnabled` is an administrator's
+setting -- `Copy-Item` over `frontend\node_modules` still has to survive the
+limit itself. LocalAI's gallery scan now also asks
+`%LOCALAPPDATA%\local-ai\models`, which is where its Windows binary is expected
+to keep gallery models, and "expected" is exactly the word that needs the box.
 
 ## Section 11 — `app.py` itself (same release) — FIXED, needs the box
 
