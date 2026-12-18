@@ -31,3 +31,28 @@ jobs:
       - if: runner.os == 'Linux'
         run: python tests/test_gpu_and_logs.py
       - run: python scripts/smoke_test.py
+
+  # The frontend has no runtime on these shards, but its build failures ARE the
+  # release's failures: appimage.yml compiles it on a tag push and nothing else
+  # ever has. Node 20 on purpose -- it mirrors appimage.yml, because npm's
+  # peer-dependency resolver differs across majors and a lockfile one generation
+  # accepts another can reject. 0.5.577 is the case: typescript 7 sits outside
+  # eslint-config-next's peer ceiling (<6.1.0), the Tests shards stayed green
+  # (they never touch npm), and the release runner died in `npm ci`.
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npx tsc --noEmit
+      # The real release path, restart step included: build.sh only restarts if a
+      # user systemd unit exists, which a runner never has.
+      - run: npm run build

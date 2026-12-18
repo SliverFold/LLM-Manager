@@ -2,6 +2,32 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.578] - 2026-12-18
+
+**0.5.577 shipped half a release; this one ships whole.** The AppImage job died
+in `npm ci`: `eslint-config-next@16.5.1` states a peer of
+`typescript >=4.8.4 <6.1.0`, and 0.5.577 had merged typescript 7.0.2 -- the
+native compiler -- a few minutes earlier. `npm ci` on the release runner refused
+to resolve the tree, so the job failed before the frontend ever compiled and the
+release came out with the Windows zip and `install-manager.ps1` and **no
+AppImage**. The Windows package job never touches npm, which is exactly why that
+half got through.
+
+*The pin.* typescript goes to `^6.0.3`: still an upgrade from the 5.9 line, and
+inside the ceiling `eslint-config-next` publishes. Upstream has to lift that
+ceiling before TypeScript 7 can load -- the same lag already holds ESLint 10
+back, and for the same reason.
+
+*The actual fix.* `Tests` now has a **frontend job**: `npm ci`, then
+`npx tsc --noEmit`, then `npm run build`. It runs on **Node 20 to match
+`appimage.yml`** rather than whatever a given laptop happens to run, because
+npm's peer-dependency resolver differs across majors and that is how a lockfile
+one generation accepts another rejects -- this machine is on Node 26 / npm 12,
+which quietly nested a second TypeScript for the config, so `npm ci` succeeded
+here and failed there. Until now the frontend had never been compiled on a push
+or a pull request at all; the eleven dependabot upgrades merged earlier today
+were green without ever building the thing they changed.
+
 # [0.5.577] - 2026-12-18
 
 **The toolchain underneath got dragged current, one dependency at a time.**
