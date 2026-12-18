@@ -2,6 +2,47 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.577] - 2026-12-18
+
+**The toolchain underneath got dragged current, one dependency at a time.**
+Twelve dependabot pull requests, each merged only after it was built, and not
+one of them changes what the Manager does.
+
+*Frontend, which the AppImage then inherits.* `next` 16.4.5 → 16.5.1,
+`react`/`react-dom` 19.2.3 → 19.3.1, `lucide-react` 0.562 → 1.91,
+`framer-motion` 12.43 → 15.0.2, `@types/node` 20 → 26.6.12, `typescript`
+5.9 → 7.0.2 (the native compiler), plus the seven other members of the frontend
+minor group. Nothing in CI compiles the frontend -- `Tests` runs only
+`backend (ubuntu-latest)` and `backend (windows-latest)`, and the frontend is
+built only in `appimage.yml` on a version tag -- so dependabot's green checks on
+those PRs meant the Python still imported, nothing more. Each branch was
+therefore checked on its own in a throwaway worktree off current `main`:
+`npm ci`, `tsc --noEmit`, `next build`. All green separately, and green again as
+the merged union, because separately-green says nothing about the combination.
+`lucide-react` crossing 1.0 was the one with real risk: icons are static named
+imports, so a removed export fails the build rather than the lockfile, and the
+build said nothing.
+
+*Held back on purpose.* ESLint 9.39.5 → 10.17.0 breaks its own tooling:
+`eslint .` dies inside `eslint-plugin-react`'s `getReactVersionFromContext`,
+which `eslint-config-next@16.1.4` bundles, because v10 removed the internal the
+plugin reads the React version through. On 9 the same command runs and reports
+206 problems (169 errors, 37 warnings) that nothing enforces. The PR stays open
+until the config supports v10 -- the upgrade buys nothing and costs the linter.
+
+*CI and Python.* `actions/checkout` 4 → 7, `setup-node` 4 → 7,
+`upload-artifact` 4 → 7, `setup-python` 5 → 7, `softprops/action-gh-release`
+2 → 3, `pytest` to `>=9.2.0,<10`, and the Windows-only `huggingface_hub` pin
+2.6 → 2.7. `checkout@v7` landed conflicting with the bumps stacked beside it in
+the same workflow lines; the fix was a merge on dependabot's own branch, not a
+force-push, with the lockfile re-resolved per package instead of hand-merged.
+The six frontend PRs also conflicted with *each other* in
+`package.json`/`package-lock.json`, so each one was re-based on the `main` the
+previous one had just moved. `setup-python@v7` and `checkout@v7` were exercised
+by the very run that followed them. Three of these (`setup-node`,
+`upload-artifact`, `action-gh-release`) appear only in the release workflows, so
+this release is their first real run.
+
 # [0.5.576] - 2026-12-17
 
 **Four Windows decisions stopped being guesses, and memory asks where its
