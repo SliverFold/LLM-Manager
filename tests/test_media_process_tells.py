@@ -112,7 +112,15 @@ def test_proc_started_reports_a_real_start_time(monkeypatch):
         monkeypatch.setitem(installer.LAUNCHED_MEDIA_PIDS, slug, proc.pid)
         started = installer._proc_started(slug)
         assert started is not None
-        assert time.time() - 60 <= started <= time.time()
+        # The upper bound needs slack on Windows. psutil turns a FILETIME
+        # (100-ns ticks since 1601) into an epoch float there, and the
+        # conversion can land a fraction of a millisecond AHEAD of a
+        # time.time() read taken afterwards; the shard failed on
+        # 1797556531.9274893 vs 1797556531.9272094. Nothing is wrong with the
+        # reading - a bad epoch would be off by hours, not 0.3 ms - so give it
+        # a tolerance rather than pretending the clock is exact.
+        upper = time.time() + (2.0 if installer.pc.IS_WINDOWS else 0.0)
+        assert time.time() - 60 <= started <= upper
     finally:
         proc.kill()
         proc.wait()
