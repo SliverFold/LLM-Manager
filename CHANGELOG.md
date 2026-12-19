@@ -2,6 +2,51 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.585] - 2026-12-19
+
+**A Block rule for `python.exe` was outranking the Allow rule we create.** The
+0.5.584 fix was real but not the whole story: with the corrected rule in place,
+the Windows guest still answered nothing on `:9000` from the LAN while `:3000`
+(node) answered fine. `Get-NetFirewallRule` showed why — enabled inbound **Block**
+rules with no port scope, two of them naming
+`C:\Users\mgrtest\AppData\Local\Programs\Python\Python312\python.exe` on the
+*Public* profile. That is the shape Windows writes when a firewall prompt is
+dismissed: "Allow access on private networks only" leaves a Public-profile block
+covering every port for that program (the same box had two more for
+`koboldcpp-nocuda.exe`). A Block outranks an Allow regardless of which is more
+specific. Flipping only those two rules took the host's request to
+`10.66.0.45:9000` from a timeout to `403` — the Manager's own pairing gate
+answering. That also settles the second-machine test 0.5.584 said it owed: those
+SYNs were being dropped, on the guest, by a rule that looked nothing like the
+Manager.
+
+The toggle now looks for that conflict and says so inside its own success
+message — program, profile, the rule name and the `Set-NetFirewallRule` command
+that clears it — rather than promising LAN access the firewall is refusing. It
+does not clear the rule itself: that block records a decision a user made.
+
+Two Windows details, either one of which alone would have hidden the fault:
+
+* the program lives on a rule's *application filter*, not on the rule object.
+  `$_.Program` is null for anything not program-scoped, and calling `ToLower()`
+  on it aborts the `Where-Object` pipeline mid-run — the first version of the
+  query reported a clean firewall on the machine that had the bug.
+* a Windows venv `python.exe` is a stub that re-execs its **base** interpreter.
+  The process image is the base `python.exe` — what Windows matches program rules
+  against — while `sys.executable` reports the `.venv` path. Watching only
+  `sys.executable` found nothing here, so `watched_interpreters()` covers
+  `sys.executable`, `sys._base_executable` and the real path.
+
+Networking diagnostics also stopped printing the loose `netsh` lines, which
+opened each port to every remote address instead of `LocalSubnet`; it now prints
+the same subnet-scoped rule the toggle creates (3000, 9000, 9120), the conflict
+command when one exists, and the subnet-scoped mDNS rule. Verified end to end on
+the guest: with a synthetic Block for the base interpreter in place the toggle
+answers *"…But Windows is also BLOCKING …\Python312\python.exe on Public
+networks… Run: powershell -Command "Set-NetFirewallRule -Name 'TEST-PYBLOCK'
+-Action Allow""* while the host still times out; delete that rule and the same
+request stays quiet while the host gets `403` on `:9000` and `200` on `:3000`.
+
 # [0.5.584] - 2026-12-19
 
 **Networking on Windows never opened the firewall, and blamed the wrong thing.**
