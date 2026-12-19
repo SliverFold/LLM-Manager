@@ -14917,15 +14917,31 @@ PAITON_MEDIA = {
 
 
 def _docker_container_state(name):
-    """(running, present) for a container name."""
-    r = subprocess.run(['docker', 'ps', '-q', '--filter', f'name=^{name}$'],
-                       capture_output=True, text=True, timeout=10)
-    running = bool((r.stdout or '').strip())
-    if running:
+    """(running, present) for a container name.
+
+    No docker on the machine is the ordinary case, not an error: a Windows
+    install ships no docker, and this runs on the media card's 3-4s poll, so on a
+    clean Windows box every poll raised FileNotFoundError out of Popen
+    (WinError 2), /api/media/status answered 500, and the whole dashboard
+    unmounted into its error boundary -- which then painted a sign-in card for a
+    password that does not exist. Popen failing (CLI absent) and a non-zero exit
+    (daemon down, bad filter) both mean the same thing here: no containers.
+    """
+    def _ps(*flags):
+        try:
+            r = subprocess.run(['docker', 'ps', *flags, '--filter', f'name=^{name}$'],
+                               capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return r if r.returncode == 0 else None
+
+    r = _ps('-q')
+    if r is None:
+        return False, False
+    if (r.stdout or '').strip():
         return True, True
-    r = subprocess.run(['docker', 'ps', '-a', '-q', '--filter', f'name=^{name}$'],
-                       capture_output=True, text=True, timeout=10)
-    return False, bool((r.stdout or '').strip())
+    r = _ps('-a', '-q')
+    return False, bool((r.stdout or '').strip()) if r is not None else False
 
 
 def _radiance_media_yaml(model_name, gpus, port):
@@ -14987,11 +15003,14 @@ def media_status():
     running, present = _docker_container_state(MEDIA_RADIANCE_CONTAINER)
     model = None
     if running:
-        r = subprocess.run(['docker', 'inspect', '-f',
-                            '{{ index .Config.Labels "manager.model" }}',
-                            MEDIA_RADIANCE_CONTAINER],
-                           capture_output=True, text=True, timeout=10)
-        model = (r.stdout or '').strip() or None
+        try:
+            r = subprocess.run(['docker', 'inspect', '-f',
+                                '{{ index .Config.Labels "manager.model" }}',
+                                MEDIA_RADIANCE_CONTAINER],
+                               capture_output=True, text=True, timeout=10)
+            model = (r.stdout or '').strip() or None
+        except (OSError, subprocess.SubprocessError):
+            model = None
     paiton = []
     for slug, spec in PAITON_MEDIA.items():
         prun, _ = _docker_container_state(spec['container'])

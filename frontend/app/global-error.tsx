@@ -17,8 +17,15 @@ export default function GlobalError({
   reset: () => void;
 }) {
   useEffect(() => {
-    // if a gate 403 started this crash, show the password card on top
-    ensureSignInOverlay(true);
+    // Only an actual auth wall earns the password card. This used to run for
+    // every crash, so on the Windows install a 500 from /api/media/status (it
+    // asked for a docker that a Windows box does not have) rendered a sign-in
+    // card demanding a network password the install never created — a dead
+    // route dressed up as a login problem. token-catcher sets the witness flag
+    // when a /api call really did answer 403.
+    if ((window as unknown as { __mgrSaw403?: boolean }).__mgrSaw403) {
+      ensureSignInOverlay(true);
+    }
   }, [error]);
 
   return (

@@ -101,6 +101,12 @@ if (typeof window !== 'undefined') {
 
   if (!(window as unknown as { __mgrFetchPatched?: boolean }).__mgrFetchPatched) {
     (window as unknown as { __mgrFetchPatched?: boolean }).__mgrFetchPatched = true;
+    // Witness an actual auth wall so global-error.tsx can tell a gated Manager
+    // from an unrelated crash (see note there).
+    const note403 = () => {
+      (window as unknown as { __mgrSaw403?: boolean }).__mgrSaw403 = true;
+      showSignIn();
+    };
     window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
       let url = '';
       try {
@@ -119,12 +125,12 @@ if (typeof window !== 'undefined') {
             h.set('X-Manager-Token', tok);
             (req as RequestInit).headers = h;
             return orig(input as RequestInfo, req as RequestInit)
-              .then((r) => { if (r.status === 403) showSignIn(); return r; });
+              .then((r) => { if (r.status === 403) note403(); return r; });
           }
         } catch { /* never break the caller over the token */ }
         // unpaired (or header stamping failed): still watch for the gate
         return orig(input as RequestInfo, init as RequestInit)
-          .then((r) => { if (r.status === 403) showSignIn(); return r; });
+          .then((r) => { if (r.status === 403) note403(); return r; });
       }
       return orig(input as RequestInfo, init as RequestInit);
     };

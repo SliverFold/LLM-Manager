@@ -11,6 +11,33 @@ import subprocess
 import app as A
 
 
+def test_container_state_when_docker_is_not_installed_at_all(monkeypatch):
+    """No docker is the ordinary Windows install, not a crash. The real
+    _docker_container_state used to let Popen's FileNotFoundError (WinError 2)
+    escape: the media card polls every few seconds, /api/media/status answered
+    500, the dashboard's error boundary unmounted the whole page, and that
+    boundary then showed a sign-in card demanding a network password the install
+    never created -- which is how a Windows box with a perfectly healthy backend
+    looked like an auth problem. A missing CLI and a daemon that refuses both
+    answer 'no containers here'."""
+    def missing(*a, **kw):
+        raise FileNotFoundError(2, 'The system cannot find the file specified')
+    monkeypatch.setattr(A.subprocess, 'run', missing)
+    assert A._docker_container_state('llm-manager-radiance') == (False, False)
+
+    def daemon_down(cmd, *a, **kw):
+        return subprocess.CompletedProcess(list(cmd), 1, stdout='', stderr='cannot connect')
+    monkeypatch.setattr(A.subprocess, 'run', daemon_down)
+    assert A._docker_container_state('llm-manager-radiance') == (False, False)
+
+    # A present, idle container still reads as present-but-not-running.
+    def idle(cmd, *a, **kw):
+        out = 'abc123\n' if '-a' in cmd else ''
+        return subprocess.CompletedProcess(list(cmd), 0, stdout=out, stderr='')
+    monkeypatch.setattr(A.subprocess, 'run', idle)
+    assert A._docker_container_state('llm-manager-radiance') == (False, True)
+
+
 def _reset_cache():
     A._MEDIA_STATUS_CACHE['ts'] = 0.0
     A._MEDIA_STATUS_CACHE['data'] = None
