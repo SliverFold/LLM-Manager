@@ -2,6 +2,40 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.584] - 2026-12-19
+
+**Networking on Windows never opened the firewall, and blamed the wrong thing.**
+`set_lan_firewall_rules` built its rule as
+`New-NetFirewallRule ... -DisplayGroup 'LLM Manager'`. That parameter does not
+exist: `New-NetFirewallRule` takes `-Group`, and `-DisplayGroup` is only a filter
+on Get/Set/Remove. `_powershell()` runs `powershell.exe` — Windows PowerShell
+5.1, the one every install has — where the call fails at parameter binding,
+before the firewall is touched. So on every Windows machine and every toggle:
+Networking reports success, the launcher binds `0.0.0.0:9000` and `:3000`, the
+pairing URL looks correct, and the phone or second machine times out forever.
+The message that came back read "Could not open the Windows Firewall (needs
+administrator once)" whatever had failed, which pointed at elevation — the one
+thing that was never the problem.
+
+The rule now has an id (`-Name 'LLM-Manager-LAN'`) so the off switch removes
+exactly what the on switch created, and `-Group 'LLM Manager'` so the group sweep
+still clears rules older builds may have left. *Needs administrator* is said only
+when Windows said access was denied; any other failure prints its real text next
+to the elevated command to paste. `tests/test_windows_firewall_rules.py` checks
+the emitted command against the parameter names that exist on 5.1 — read off
+`Get-Command` on the Windows 11 guest rather than from memory — and pins the
+access-denied / anything-else split, plus that turning Networking off removes the
+rule by name.
+
+Verified on the Windows 11 guest: the corrected string creates the rule
+(`LLM Manager dashboard (LAN)`, `group=LLM Manager`, ports `9000,3000`,
+`remote=LocalSubnet`, Inbound Allow) and the remove string takes it away again;
+the guest's own request to its LAN address comes back 403 from the pairing gate
+instead of timing out, which is what a paired browser should see. A true
+second-machine test is still owed: from the Linux host only ports 22 and 3000
+reach `10.66.0.45`, and with Windows firewall logging on not one of those SYNs
+appears in its log — a host-side filter on this VM's network, not the Manager's.
+
 # [0.5.583] - 2026-12-19
 
 **Windows kept answering Linux questions in Linux terms.** Two findings from
@@ -18,8 +52,10 @@ the UI would have rendered as a seven-character hash. `is_git_checkout()` now
 probes `git rev-parse --git-dir` instead of assuming the install shape (5s
 budget, plus a PATH fallback because the installed venv's `pythonw.exe` is not
 guaranteed to find `git.exe` the way the dev venv does); a release-shaped check
-explains itself ("installed as a release... the Update button re-downloads it"),
-and rollback refuses in those same words. The updater's repo fetches are gated by
+answers from GitHub's published releases instead — `shape: "release"`, the newest
+tag and its assets with sizes — so the button names the file to re-run instead of
+offering a `git pull` in a directory that has no git, and rollback refuses in
+those same words. The updater's repo fetches are gated by
 the same probe, so an unreachable or half-installed repo reports itself instead
 of claiming the install sits at whatever commit git's error message looked like.
 `_manager_version()`/`/api/manager/version` return line 1 of `VERSION` alone —
