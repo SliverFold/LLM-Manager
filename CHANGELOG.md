@@ -2,6 +2,24 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.588] - 2026-12-19
+
+**Windows: turning the Manager's autostart off now reports as off.** The state
+probe read only each scheduled task's `State`, and a *disabled* task whose
+process is still running keeps `State='Running'` indefinitely — measured on the
+test machine: `Disable-ScheduledTask` succeeded, Task Scheduler's own
+"Scheduled Task State" column flipped to `Disabled`, and `State` never moved.
+`.Enabled` and `.Definition.Settings.Enabled` on the task object both read empty,
+so there was no second reading to catch it. Consequence: `/api/autostart` answered
+`enabled: true` for a Manager the user had just switched off, and the OpenViking
+card — which asks precisely that question to decide whether to promise "the
+Manager brings Viking back after a reboot" — kept making that promise about a box
+that would not come back. The flag now comes from Task Scheduler's export XML
+(`<enabled>false</enabled>`, machine-format and never localized) and the folding
+happens in Python where a test can see it. Verified on the real box through a
+Running → Disabled → Running cycle with the service untouched: same pid, port
+still listening.
+
 # [0.5.587] - 2026-12-19
 
 **0.5.586's Windows setup script would not parse; install 0.5.587.** The

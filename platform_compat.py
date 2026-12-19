@@ -514,16 +514,46 @@ def _powershell(command, timeout=30):
 
 
 def win_task_states():
-    """{unit: 'Ready'|'Running'|'Disabled'|...} for the installed manager tasks."""
+    """{unit: 'Ready'|'Running'|'Disabled'|...} for the installed manager tasks.
+
+    'Disabled' cannot come from $_.State. Measured on the Windows test machine:
+    Disable-ScheduledTask while the task's process is still running leaves
+    State='Running' (the store's own 'Scheduled Task State' column says
+    Disabled, and the CIM wrapper's .Enabled/.Definition.Settings.Enabled both
+    read empty), so a state-only read reports an autostart-off Manager as
+    autostart-on. That is not cosmetic: installer.openviking_status() asks
+    exactly this question and would keep promising 'the Manager brings Viking
+    back after a reboot' to someone who just turned that off. Task Scheduler's
+    export XML is machine-format (never localized) and carries
+    <enabled>false</enabled> only when the task is disabled, so that is the flag.
+    """
     names = ','.join(ps_quote(n) for n in WIN_TASKS.values())
-    r = _powershell(f'Get-ScheduledTask -TaskName {names} -ErrorAction SilentlyContinue | '
-                    'ForEach-Object { $_.TaskName + [char]124 + $_.State }')
-    by_task = dict(line.split('|', 1) for line in r.stdout.splitlines() if '|' in line)
-    return dict((unit, by_task[t].strip()) for unit, t in WIN_TASKS.items() if t in by_task)
+    r = _powershell(
+        'foreach ($n in @(' + names + ')) { '
+        '$t = Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue; '
+        'if (-not $t) { continue }; '
+        '$x = (schtasks /Query /TN $n /XML 2>$null) -join ""; '
+        "$t.TaskName + [char]124 + $t.State + [char]124 + "
+        "($x -match '(?i)<enabled>false</enabled>') }")
+    by_task = {}
+    for line in r.stdout.splitlines():
+        parts = [p.strip() for p in line.split('|', 2)]
+        if len(parts) < 2 or not parts[0]:
+            continue
+        off = len(parts) > 2 and parts[2].lower() == 'true'
+        by_task[parts[0]] = 'Disabled' if off else parts[1]
+    return dict((unit, by_task[t]) for unit, t in WIN_TASKS.items() if t in by_task)
 
 
 def set_win_tasks_enabled(enabled):
-    """Turn logon start of the manager tasks on/off; returns (ok, output)."""
+    """Turn the Manager's autostart tasks on/off; returns (ok, output).
+
+    Disable-ScheduledTask does not stop a running task, and that matches the
+    systemd twin (`systemctl --user disable` leaves a running unit running):
+    this answers "does it come back on its own". Since 0.5.587 the tasks carry a
+    machine-start trigger as well as the logon one, so this single switch covers
+    both, and win_task_states() reads back the same flag.
+    """
     verb = 'Enable-ScheduledTask' if enabled else 'Disable-ScheduledTask'
     names = ','.join(ps_quote(n) for n in WIN_TASKS.values())
     r = _powershell(f'foreach ($n in @({names})) {{ {verb} -TaskName $n -ErrorAction Stop | Out-Null }}')
