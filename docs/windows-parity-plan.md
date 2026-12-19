@@ -963,3 +963,37 @@ param-free runs now inherit embedding+VLM endpoints/model/keys from the conf
 x2, plugin 'already up to date', card installed+running after. Known noise:
 hermes plugins refresh prints 'Skipped Node deps' warning — Hermes CLI's own
 line, plugin works.
+
+## Pass 10 — Stack backup/restore E2E on the VM: tars speak '/', and -Wait lies
+
+Backup ran green on the guest; restore rejected its OWN snapshot:
+`Archive contains unexpected path: config\bench_reference.json`.
+`_backup_arc` built member names with `str(p.relative_to(root))` — on Windows
+that is backslashes, and the restore allowlist matches `config/...`, so every
+Windows-made archive failed its own guard. Backups that cannot restore are
+the worst kind of theatre: the UI said "snapshot saved" for weeks.
+Fix: `as_posix()` in the writer; the reader normalizes `\` to `/` for the
+allowlist and rewrites member names before `extractall`, so archives written
+by the old code still restore on either OS and `..` traversal is rejected
+through either separator (`tests/test_stack_backup_posix.py`).
+
+Then the restart arm proved the hard way. The first restore attempts returned
+"NO NEW PID" repeatedly — but the real story was two harness lies plus one
+product bug: (1) PowerShell 5.1 mangles embedded double quotes when passing
+JSON to curl.exe, so the server received an unparseable body and `name` came
+back empty — POST JSON bodies must go through `--data-binary @file`; (2)
+`schtasks /End` does not reliably kill the launcher powershell tree, and the
+task's instance policy then ignores the follow-up `/Run`, so an End+Run
+"restart" can silently no-op; (3) with a healthy backend and a real snapshot,
+restore went 200, wrote `stack-...-pre-restore.tar.gz`, and
+`restart_manager_windows` brought the backend back with a new pid in ~8 s —
+the app-side arm was fine all along.
+
+One real supervisor bug surfaced on the way: after an external kill of the
+backend python, the launcher loop stayed alive with NO children and never
+respawned the service for ~25 minutes — PS 5.1's `Start-Process -Wait` waits
+on the whole tree and had hung on the dead cmd. The loop now uses
+`-PassThru` + a `HasExited` poll (`windows/launcher.ps1`, pinned static by
+`test_windows_launcher_supervisor_does_not_tree_wait`). Reproduced once,
+could not re-trigger at will — a race, which is exactly why the loop must
+not depend on it.
