@@ -2,6 +2,48 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.583] - 2026-12-19
+
+**Windows kept answering Linux questions in Linux terms.** Two findings from
+driving the live Windows install, both of them shapes a code path invented
+rather than observed.
+
+*The update UI offered a command that cannot work there.* A Manager installed
+with `install-manager.ps1` is a `git archive` zip: no `.git`, and git is not a
+dependency of the install. But `/api/updater/check` reported every new release as
+`type: "git"`, so the Update button promised `git pull && python app.py`, and
+`/api/updater/rollback-info` reported the current commit as git's *error text* —
+`commit: "[WinError 2] The system cannot find the file specified: 'git'"`, which
+the UI would have rendered as a seven-character hash. `is_git_checkout()` now
+probes `git rev-parse --git-dir` instead of assuming the install shape (5s
+budget, plus a PATH fallback because the installed venv's `pythonw.exe` is not
+guaranteed to find `git.exe` the way the dev venv does); a release-shaped check
+explains itself ("installed as a release... the Update button re-downloads it"),
+and rollback refuses in those same words. The updater's repo fetches are gated by
+the same probe, so an unreachable or half-installed repo reports itself instead
+of claiming the install sits at whatever commit git's error message looked like.
+`_manager_version()`/`/api/manager/version` return line 1 of `VERSION` alone —
+line 2 is the release date, so a Windows Manager was announcing `0.5.581\r` to
+Linux peers whose protocol reads line 1, which makes one build look like two.
+
+*Every "not installable on Windows" refusal now says why and what to do.*
+Clicking a Linux-only card answered `vllm: not available on Windows yet.` and
+stopped there. vLLM and Strata now cite upstream's own position — vLLM's install
+docs state it "does not support Windows natively" and point Windows users at
+WSL2 or a community fork — and tell you to run it under WSL2 and add a service
+card for its port; the benchmark runners (Speed/GuideLLM, intelligence bench)
+say their runners drive a Linux venv through bash. A kind with no researched
+reason gets a true one instead of nothing: the name of the Linux script the job
+would have run. `tests/test_windows_refusals.py` forbids bare refusals, pins the
+WSL2 guidance for the engines that need it, and fails on a reason entry that no
+longer matches a dispatched kind — it found two orphans (`sglang`, `tensorrt`)
+the moment it was written.
+
+Verified on the Windows 11 guest (Manager 0.5.581 + HEAD files overlaid):
+`rollback-info` returns `commit: null, git_checkout: false`, the rollback POST
+answers 400 with `install-manager.ps1` in the sentence, and no traceback appears
+in the manager log for any of them.
+
 # [0.5.582] - 2026-12-18
 
 **Phone access on Windows gave you a dashboard you could only look at.** Every

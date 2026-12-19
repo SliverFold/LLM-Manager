@@ -505,6 +505,25 @@ is running, the card tracks it in place: **Logs** opens a live log dialog
 (close and reopen it freely — the job keeps running in the background), and
 **Stop** cancels the running job mid-flight, downloads included.
 
+**What the installers do not do.** The Manager installs and updates the *tools
+and their Python dependencies*. It does not install or repair GPU drivers or the
+CUDA/ROCm toolkits — it reads them (driver version, ROCm archs, VRAM) and
+installs wheels built for what it finds, but getting the driver onto the machine
+is your job. It is not a model zoo: it downloads models you pick into the
+serving stack's directory (or an external folder you set), and it will not
+deduplicate a weight file that two engines already share. And it does not
+install an inference engine onto a platform that engine does not run on.
+
+**Platform support.** vLLM is a CUDA/ROCm engine and llama.cpp's Windows build
+depends on a CUDA toolchain, so the Manager's vLLM/llama.cpp installer jobs are
+Linux-only by dependency, not by choice — Ollama, LM Studio, KoboldCpp and
+OpenViking remain the Windows paths to a running model. For training and other
+Linux-only jobs the fix is WSL2, not new code. A Windows user who clicks a
+Linux-only card gets the reason and the way out rather than a dead end: vLLM and
+Strata say upstream ships no Windows build, so run them under WSL2 and add a
+service card for the port; the benchmark runners say the same about their Linux
+venv; any other kind names the Linux script the job would have driven.
+
 ### Uninstall tools
 
 Every card has an **Uninstall** button (with a confirmation dialog) that
