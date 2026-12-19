@@ -165,8 +165,16 @@ def _windows_unsupported(kind):
     told the user the port did not exist."""
     can = ', '.join(sorted(_windows_kind_label(k) for k in WIN_INSTALLER_KINDS))
     why = WINDOWS_UNPORTED_WHY.get(kind)
-    return (f'{kind}: not available on Windows yet'
-            + (f' -- {why}' if why else '')
+    if not why:
+        # Kinds we have no researched reason for still get one, and it is a fact
+        # about our own dispatcher rather than a claim about upstream's platform
+        # support: the POSIX job drives a shell script, and that script is the
+        # part with no Windows equivalent.
+        sh = SCRIPTS_DIR / f'install_{kind}.sh'
+        why = (f'this job drives {sh.name}, a Linux shell script, and no PowerShell '
+               f'equivalent exists yet' if sh.exists()
+               else 'this job has no PowerShell equivalent yet')
+    return (f'{kind}: not available on Windows yet -- {why}'
             + f'. Installable on Windows: {can}.')
 
 
@@ -183,10 +191,35 @@ WINDOWS_UNPORTED_WHY = {
               'release assets',
     'tensorrt': 'NVIDIA\'s wheels are Linux x86_64/aarch64 only, and its release '
                 'notes deprecate Windows support as of v0.18.0',
+    # vLLM is the card Windows users reach for first, and the bare refusal told
+    # them nothing about what to do instead. Grounded in upstream's own install
+    # docs: "vLLM does not support Windows natively. To run vLLM on Windows, you
+    # can use the Windows Subsystem for Linux (WSL) ... or community-maintained
+    # forks". The Manager reaches such a server the same way it reaches any
+    # remote one: a service card pointed at its port.
+    'vllm': 'upstream supports Linux only - its install docs say vLLM does not '
+            'support Windows natively and point Windows users at WSL2 or a '
+            'community fork; run it under WSL2 and add a service card for its port',
+    'strata': 'Strata is a vLLM fork, so it inherits vLLM\'s Linux-only wheels; '
+              'run it under WSL2 and add a service card for its port',
+    'guidellm': 'the GuideLLM benchmark stack installs into a Linux venv through a '
+                'bash script; run the benchmark under WSL2 against this machine\'s '
+                'serving port',
+    'benchmark': 'the throughput benchmark runs a bash script against a Linux '
+                 'GuideLLM venv; run it under WSL2 against this machine\'s serving '
+                 'port',
+    'intel_bench': 'the intelligence benchmark runs a bash script against a Linux '
+                   'lm-eval-harness venv; run it under WSL2 against this machine\'s '
+                   'serving port',
+    'intel': 'the intelligence-benchmark venv (lm-eval-harness + CPU torch) is '
+             'created by a Linux script',
 }
 
 # Kinds that are not MEDIA_BACKENDS entries and would otherwise print their slug.
-WINDOWS_KIND_LABELS = {'llamacpp': 'llama.cpp', 'comfyui': 'ComfyUI'}
+WINDOWS_KIND_LABELS = {'llamacpp': 'llama.cpp', 'comfyui': 'ComfyUI',
+                       # openviking reaches no catalog with a display name, so a
+                       # refusal listed it lowercase next to ComfyUI and Ollama.
+                       'openviking': 'OpenViking'}
 
 
 def _windows_kind_label(kind):
