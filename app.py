@@ -674,7 +674,11 @@ def _nvidia_csv(fields):
     return [ln for ln in result.stdout.strip().split('\n') if ln.strip()]
 
 
-_GPU_WIN_TTL = 10.0
+# 300 s, not 10: this is the only GPU source on a Windows box with no nvidia-smi,
+# and each cold ask spawns a PowerShell (1.36 s measured on the test VM) inside
+# /api/services and /api/gpu. What it reports -- card names, AdapterRAM --
+# changes only at a driver install or a reboot, both of which restart the Manager.
+_GPU_WIN_TTL = 300.0
 _GPU_WIN_CACHE = {'ts': 0.0, 'gpus': None}
 
 
@@ -1318,27 +1322,33 @@ def live_context(key, port, default_params):
     if ent and now - ent[1] < 10:
         return ent[0]
     ctx = None
-    try:
-        import requests as _rq
+    # Ask the listener table before the HTTP probes. On Windows a connect to a
+    # CLOSED loopback port is not refused, it waits out its timeout (1.2 s each
+    # probe here, 2.4 s per stopped service -- see _port_listening), and a
+    # stopped service is the common case: /api/services calls this for every
+    # card on every poll. The table is one read for the whole set of ports.
+    if _port_listening(port):
         try:
-            r = _rq.get(f'http://127.0.0.1:{port}/props', timeout=1.2)
-            if r.ok:
-                ctx = int(r.json().get('n_ctx') or 0) or None
-        except Exception:
-            pass
-        if ctx is None:
+            import requests as _rq
             try:
-                r = _rq.get(f'http://127.0.0.1:{port}/v1/models', timeout=1.2)
+                r = _rq.get(f'http://127.0.0.1:{port}/props', timeout=1.2)
                 if r.ok:
-                    for mdl in (r.json().get('data') or []):
-                        v = mdl.get('max_model_len') or mdl.get('max_context_length')
-                        if v:
-                            ctx = int(v)
-                            break
+                    ctx = int(r.json().get('n_ctx') or 0) or None
             except Exception:
                 pass
-    except Exception:
-        pass
+            if ctx is None:
+                try:
+                    r = _rq.get(f'http://127.0.0.1:{port}/v1/models', timeout=1.2)
+                    if r.ok:
+                        for mdl in (r.json().get('data') or []):
+                            v = mdl.get('max_model_len') or mdl.get('max_context_length')
+                            if v:
+                                ctx = int(v)
+                                break
+                except Exception:
+                    pass
+        except Exception:
+            pass
     if ctx is None:
         for pk in ('max_model_len', 'context_length', 'max_context_length'):
             v = default_params.get(pk)
@@ -15466,8 +15476,25 @@ def media_logs():
     else:
         return jsonify({'success': False, 'message': 'engine required'}), 400
     lines = request.args.get('lines', 300, type=int)
-    r = subprocess.run(['docker', 'logs', '--tail', str(lines), name],
-                       capture_output=True, text=True, timeout=15)
+    # radiance/paiton live in containers. On a machine with no docker at all
+    # (every Windows install, any Linux box that never pulled the images) this
+    # used to die inside Popen with FileNotFoundError: a 500 plus a traceback for
+    # what is really "not installed here" -- the same guard the other docker
+    # probes use (app.py:7469, _media_backend_state).
+    if shutil.which('docker') is None:
+        return jsonify({'success': False,
+                        'message': 'docker is not installed on this machine',
+                        'logs': ''})
+    try:
+        r = subprocess.run(['docker', 'logs', '--tail', str(lines), name],
+                           capture_output=True, text=True, timeout=15)
+    except (FileNotFoundError, PermissionError, subprocess.TimeoutExpired) as e:
+        return jsonify({'success': False, 'message': f'docker logs failed: {e}', 'logs': ''})
+    if r.returncode != 0:
+        # Usually "No such container" right after the manager was installed.
+        return jsonify({'success': False,
+                        'message': (r.stderr or '').strip()[:300] or f'docker exited {r.returncode}',
+                        'logs': (r.stdout or '')})
     return jsonify({'success': True, 'logs': (r.stdout or '') + (r.stderr or '')})
 
 

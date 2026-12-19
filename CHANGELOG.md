@@ -2,6 +2,30 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.595] - 2026-12-19
+
+**Two more Windows waits removed, and one endpoint stopped answering with a
+stack trace.** `live_context` asks a running engine what context window it
+actually loaded (`/props`, then `/v1/models`). For a STOPPED service it paid both
+connect timeouts anyway — **2.475 s** measured on the Windows test VM per stopped
+service, re-paid on every expiry of its 10 s cache, inside the `/api/services`
+poll the dashboard runs every 5 s. That is why one `/api/services` call in four
+measured 2.6 s while the others took 20 ms. It now asks the listener table first
+(0.5.594's cheap transport) and only sends HTTP when something is actually
+listening; a stopped service reports its configured context window, which is the
+answer the probes would have fallen back to anyway. Second: on a Windows machine
+with no `nvidia-smi`, the card list comes from WMI, which costs a whole PowerShell
+spawn — **1.358 s** measured — and it was cached for 10 s, so `/api/gpu` and the
+perf presets re-paid it constantly (perf-presets: 1.453 s). Card names and
+`AdapterRAM` change only at a driver install or a reboot, and both restart the
+Manager, so that cache window is 300 s now. Third: `GET /api/media/logs?engine=radiance`
+answered **500** on any machine without docker — `Popen` raised `FileNotFoundError`
+(WinError 2), a traceback in the log for what is really "not installed here". Same
+class already fixed for container state, just missed at this route: it now answers
+200 with `success: false` and "docker is not installed on this machine", and a
+docker that exists but has no such container, or one that hangs, answers with a
+message instead of a 500 or a 15 s wait.
+
 # [0.5.594] - 2026-12-19
 
 **Two dashboard endpoints stopped waiting on ports that were never going to
