@@ -1,13 +1,16 @@
 # LLM Manager on Windows: first-run installer (the setup.sh equivalent).
 # Installs the Python venv, builds the frontend, registers two scheduled
-# tasks that start the manager at logon, and starts it.
+# tasks that start the manager at boot AND at logon, and starts it.
 #   powershell -ExecutionPolicy Bypass -File windows\setup.ps1
 #   ... -Lan            listen on all interfaces (LAN access; inbound needs a
 #                       firewall rule - Windows does not prompt for a task that
-#                       starts at logon, see the hint at the end)
-#   ... -NoAutostart    install and start, but don't start at logon
-# No administrator rights needed: the tasks run as you, in your session.
-param([switch]$Lan, [switch]$NoAutostart)
+#                       starts unattended, see the hint at the end)
+#   ... -NoAutostart    install and start, but never autostart
+#   ... -NoBootStart    autostart at logon only (the pre-0.5.586 shape)
+# No administrator rights needed: the tasks run as you. Starting them with
+# nobody signed in is attempted, and skipped with a plain-language reason when
+# the account cannot do it - see the S4U note in step 3.
+param([switch]$Lan, [switch]$NoAutostart, [switch]$NoBootStart)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ports.ps1')
 . (Join-Path $PSScriptRoot 'prereqs.ps1')
@@ -110,7 +113,7 @@ if ($script:NATIVE_RC -ne 0) {
 & .\build.ps1 -NoRestart
 Pop-Location
 
-Write-Output '[3/4] Scheduled tasks (start at logon)'
+Write-Output '[3/4] Scheduled tasks (start at boot and at logon)'
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) `
     -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
 # The task must be registered under the account Windows actually logged us into.
@@ -120,14 +123,40 @@ $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) 
 # version of "start at logon" failing, the one nobody can reproduce for you.
 $me = try { [Security.Principal.WindowsIdentity]::GetCurrent().Name } catch { $env:USERNAME }
 if (-not $me) { $me = $env:USERNAME }
-$principal = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User $me
+# Two triggers: this user's logon, plus machine start. LogonType is the half
+# that decides whether a trigger can actually fire: 'Interactive' means the
+# task runs only inside a signed-in session, so after a cold reboot the
+# Manager stayed DOWN until someone walked up and logged in - which is the
+# wrong shape for a box parked in a corner serving models to the LAN.
+# 'S4U' is Task Scheduler's "run whether the user is logged on or not" that
+# stores no password; it needs the "Log on as a batch job" right, which every
+# member of Administrators holds and a standard account may not. This
+# installer promises to need no administrator rights, so S4U is attempted and
+# the old interactive shape is the fallback - an install that worked before
+# must not start failing here, it just keeps the older autostart.
+$triggers = @(New-ScheduledTaskTrigger -AtLogOn -User $me)
+if (-not $NoBootStart) { $triggers += New-ScheduledTaskTrigger -AtStartup }
+$logonTypes = if ($NoBootStart) { @('Interactive') } else { @('S4U', 'Interactive') }
 foreach ($c in 'backend', 'frontend') {
     $name = if ($c -eq 'backend') { 'LLM-Manager Backend' } else { 'LLM-Manager Frontend' }
     $arg = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$launcher`" -Component $c -BindHost $bind"
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg -WorkingDirectory $repo
-    Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger -Settings $settings `
-        -Principal $principal -Description "LLM Manager $c ($repo)" -Force | Out-Null
+    foreach ($lt in $logonTypes) {
+        $principal = New-ScheduledTaskPrincipal -UserId $me -LogonType $lt -RunLevel Limited
+        try {
+            Register-ScheduledTask -TaskName $name -Action $action -Trigger $triggers -Settings $settings `
+                -Principal $principal -Description "LLM Manager $c ($repo)" -Force | Out-Null
+            if ($lt -ne 'S4U' -and -not $NoBootStart) {
+                Write-Output "  $name: starting it with nobody signed in needs the 'Log on as a batch job'"
+                Write-Output "  right, which this account does not have - it will start at logon instead."
+            }
+            break
+        } catch {
+            if ($lt -ne 'S4U') { throw }
+            # Only the S4U attempt may be swallowed; the fallback's own errors
+            # are real and must still reach the caller.
+        }
+    }
     if ($NoAutostart) { Disable-ScheduledTask -TaskName $name | Out-Null }
 }
 
@@ -135,12 +164,12 @@ Write-Output '[4/4] Start'
 & $manager restart -BindHost $bind
 if ($Lan) {
     # The banner in the header used to promise that Windows asks about the
-    # firewall. It does not: a scheduled task starting at logon is not an
+    # firewall. It does not: a scheduled task starting unattended is not an
     # interactive launch, so nothing prompts and inbound connections are simply
     # refused. Point at the one place that states the rule the box needs.
     Write-Output ''
     Write-Output 'Listening on all interfaces. Windows raised no firewall prompt for a task that'
-    Write-Output 'starts at logon, so other machines will be refused until a rule exists: open the'
+    Write-Output 'starts unattended, so other machines will be refused until a rule exists: open the'
     Write-Output "dashboard at $frontendUrl, Networking card, and copy the command it shows."
 }
 $ok = $false

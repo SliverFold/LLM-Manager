@@ -31,6 +31,25 @@ def test_logon_task_registers_under_the_account_windows_knows():
     assert '-Settings $settings' in text
 
 
+def test_autostart_survives_a_reboot_nobody_logged_in():
+    """Interactive + AtLogOn is the desktop shape, and it is wrong for the box
+    in the corner: after a cold reboot the Manager stayed down until someone
+    walked up and signed in, while its whole purpose is answering the LAN. The
+    tasks now ask for a boot trigger and a logon type that needs no session,
+    with the old shape kept as a fallback - S4U needs the batch-logon right,
+    and this installer promises to need no administrator rights, so a standard
+    account must still get a working install rather than an exception."""
+    text = _read('windows/setup.ps1')
+    assert 'New-ScheduledTaskTrigger -AtStartup' in text
+    assert "'S4U'" in text
+    assert '-Trigger $triggers' in text, 'triggers must be passed as a set'
+    assert '-NoBootStart' in text, 'no way back to the logon-only shape'
+    # The fallback is chosen deliberately, not by an unhandled exception: only
+    # the S4U attempt may be swallowed.
+    assert "if ($lt -ne 'S4U') { throw }" in text
+    assert 'Log on as a batch job' in text, 'the fallback needs a reason a user can act on'
+
+
 def test_long_paths_are_called_out_before_the_build_fails_on_them():
     """node_modules passes 260 characters; the CreateFile error that results
     never mentions the limit, so the script says it up front."""

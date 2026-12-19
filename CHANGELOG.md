@@ -2,6 +2,33 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.586] - 2026-12-19
+
+**A Windows box that nobody logs into now runs the Manager.** Both scheduled
+tasks were registered `-AtLogOn` with an `Interactive` principal — the desktop
+shape. On a machine reboot that means the services stay down until someone
+walks up and signs in, which is the wrong shape for a second box parked to
+serve models to the LAN. Registration now passes two triggers (machine start
+plus this user's logon) and asks for the `S4U` logon type: Task Scheduler's
+"run whether the user is logged on or not", with no password stored. `S4U`
+needs the "Log on as a batch job" right — every member of `Administrators` has
+it, a standard account may not, and this installer promises to need no
+administrator rights. So `S4U` is attempted first and the previous interactive
+shape stays as the fallback, printing why in one sentence a user can act on
+rather than failing an install that used to work. `-NoBootStart` returns to
+logon-only on purpose; the redundant logon trigger is harmless because both
+tasks are `MultipleInstances IgnoreNew`.
+
+**Access panel: the Windows firewall line stopped saying 'unknown'.** It was
+hardcoded `status='unknown'` for every Windows install — the one platform where
+the firewall is what actually breaks LAN access, and the panel a user reads when
+a phone cannot connect (`37c6395`, found while chasing the 0.5.584/0.5.585 rule
+fixes on the test VM). `Get-NetFirewallProfile`'s Enabled flags need no
+elevation, so it now reports 'on' when any profile filters inbound traffic (one
+enabled profile is enough to drop a LAN SYN), 'off' when none do, and reserves
+'unknown' for a probe that genuinely failed instead of guessing a posture from a
+read it never made.
+
 # [0.5.585] - 2026-12-19
 
 **A Block rule for `python.exe` was outranking the Allow rule we create.** The

@@ -14,8 +14,9 @@
 #
 # What it does: download the release's LLM-Manager-windows.zip, unpack it under
 # %LOCALAPPDATA%\Programs\llm-manager (default), then run the repo's own
-# windows\setup.ps1 there (Python venv, Next.js frontend build, two logon
-# scheduled tasks, start). Nothing needs administrator rights.
+# windows\setup.ps1 there (Python venv, Next.js frontend build, two autostart
+# scheduled tasks - boot and logon - and start). Nothing needs administrator
+# rights.
 #
 # Updating is the same command: files are copied over the existing tree, and the
 # .venv is left in place because the archive never contains one. Re-running is
@@ -33,6 +34,7 @@ param(
     [string]$Tag = 'latest',
     [switch]$Lan,
     [switch]$NoAutostart,
+    [switch]$NoBootStart,
     [switch]$WithPrereqs,
     [switch]$DryRun
 )
@@ -187,10 +189,11 @@ try {
     if ($unblockSkipped) { Write-Output "  ($unblockSkipped file(s) could not be unblocked; continuing)" }
     Copy-Item -Path (Join-Path $src '*') -Destination $To -Recurse -Force
 
-    # setup.ps1 does the venv, the frontend build and the two logon tasks.
+    # setup.ps1 does the venv, the frontend build and the two autostart tasks.
     $setupArgs = @('-File', (Join-Path $To 'windows\setup.ps1'))
     if ($Lan) { $setupArgs += '-Lan' }
     if ($NoAutostart) { $setupArgs += '-NoAutostart' }
+    if ($NoBootStart) { $setupArgs += '-NoBootStart' }
     Write-Output 'running windows\setup.ps1 ...'
     & {
         # powershell.exe is a native command here: setup.ps1's own pip/npm
@@ -220,7 +223,7 @@ try {
     } catch { }
     Write-Output ""
     Write-Output "LLM Manager $ver installed at $To"
-    Write-Output "Dashboard: http://127.0.0.1:$fe   (it starts at logon; stop it with windows\manager.ps1 stop)"
+    Write-Output "Dashboard: http://127.0.0.1:$fe   (it starts at boot and at logon; stop it with windows\manager.ps1 stop)"
     Write-Output "Update later: run this same command again."
 }
 finally {

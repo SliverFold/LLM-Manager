@@ -159,7 +159,8 @@ fetches). The `Source code` entries are GitHub's own archives, not builds.
 
 It downloads the release package (`LLM-Manager-windows.zip`), unpacks it into
 `%LOCALAPPDATA%\Programs\llm-manager`, builds the Python venv and the frontend there,
-and registers the two logon tasks. **Re-run the same command to update** (the venv is
+and registers the two autostart tasks (machine boot and logon). **Re-run the same
+command to update** (the venv is
 kept). SmartScreen warns once — the package is not code-signed yet.
 
 Needs Python 3.10+, Node.js 18+ and git on PATH (git is what the source-based
@@ -179,8 +180,9 @@ cd LLM-Manager
 powershell -ExecutionPolicy Bypass -File windows\setup.ps1
 ```
 
-Then open **http://127.0.0.1:3000**. The manager starts at logon (two scheduled
-tasks; `-NoAutostart` skips that, `-Lan` listens on all interfaces), and
+Then open **http://127.0.0.1:3000**. The manager starts at machine boot and at
+logon (two scheduled tasks; `-NoAutostart` skips that, `-NoBootStart` goes back to
+logon only, `-Lan` listens on all interfaces), and
 `windows\manager.ps1 status|start|stop|restart` controls it. Logs live in
 `%USERPROFILE%\logs\llm-manager-*.log`, and `windows\uninstall.ps1` removes the tasks.
 

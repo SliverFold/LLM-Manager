@@ -8,4 +8,4 @@ foreach ($name in 'LLM-Manager Backend', 'LLM-Manager Frontend') {
         Write-Output "removed task: $name"
     }
 }
-Write-Output 'LLM Manager stopped and removed from logon start.'
+Write-Output 'LLM Manager stopped and removed from startup.'
