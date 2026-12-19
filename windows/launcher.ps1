@@ -73,7 +73,13 @@ while ($true) {
     }
     # cmd.exe does the redirect so stdout and stderr land in one file, in order.
     $cmdLine = "/d /s /c `"`"$exe`" `"$target`" >> `"$log`" 2>&1`""
-    Start-Process -FilePath 'cmd.exe' -ArgumentList $cmdLine -WorkingDirectory $workDir `
-        -WindowStyle Hidden -Wait
+    # NOT -Wait: PS 5.1's -Wait waits on the whole tree and has been observed
+    # to never return when a grandchild (python/node) is force-killed — the
+    # supervisor then sits alive with no children and the service stays down
+    # forever (seen on a live guest after a manual Stop-Process). Polling
+    # HasExited on cmd itself always resolves.
+    $p = Start-Process -FilePath 'cmd.exe' -ArgumentList $cmdLine -WorkingDirectory $workDir `
+        -WindowStyle Hidden -PassThru
+    while ($p -and -not $p.HasExited) { Start-Sleep -Seconds 3 }
     Start-Sleep -Seconds 5
 }

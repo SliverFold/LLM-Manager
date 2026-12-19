@@ -91,3 +91,14 @@ def test_subprocess_text_survives_any_code_page(monkeypatch):
 def test_windows_launcher_uses_utf8_mode():
     with open(os.path.join(pc.REPO_DIR, 'windows', 'launcher.ps1'), encoding='utf-8') as f:
         assert "$env:PYTHONUTF8 = '1'" in f.read()
+
+
+def test_windows_launcher_supervisor_does_not_tree_wait():
+    # PS 5.1 Start-Process -Wait waits on the whole process tree and was seen
+    # to never return after the supervised python was force-killed: the
+    # supervisor stayed alive with no children and the backend stayed down.
+    with open(os.path.join(pc.REPO_DIR, 'windows', 'launcher.ps1'), encoding='utf-8') as f:
+        src = f.read()
+    code = '\n'.join(l for l in src.splitlines() if not l.strip().startswith('#'))
+    assert '-Wait' not in code
+    assert 'HasExited' in code
