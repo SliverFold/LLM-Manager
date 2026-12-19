@@ -24,6 +24,7 @@ MODEL_FILE="bge-small-en-v1.5-f16.gguf"
 MODEL_URL="https://huggingface.co/CompendiumLabs/bge-small-en-v1.5-gguf/resolve/main/bge-small-en-v1.5-f16.gguf"
 VLM_API_BASE="${2:-http://127.0.0.1:8000/v1}"
 VLM_MODEL="${3:-Qwen3.8}"
+VLM_API_KEY="${4:-local}"
 
 log "=== OpenViking install ==="
 
@@ -94,7 +95,7 @@ if [ ! -f "$OV_HOME/ov.conf" ]; then
   "vlm": {
     "provider": "openai",
     "model": "$VLM_MODEL",
-    "api_key": "***",
+    "api_key": "$VLM_API_KEY",
     "api_base": "$VLM_API_BASE",
     "temperature": 0.0,
     "max_retries": 2
@@ -104,6 +105,27 @@ EOF
 else
   log "Server config present (keeping existing)"
 fi
+
+# ---------------------------------------------------------------------------
+# 4b. Probe the VLM endpoint. A dead VLM is silent here: the server starts,
+#      summaries queue without errors, and every find answers with nothing
+#      (100% zero-result rate in ov status). Key rejection is fatal; an
+#      endpoint merely down at install time is only a warning -- the engine
+#      may well start later. curl -w, not -f: we want the HTTP code either way.
+# ---------------------------------------------------------------------------
+VLM_PROBE=$(curl -s -o /dev/null -w '%{http_code}' -m 12 \
+            -H "Authorization: Bearer $VLM_API_KEY" \
+            "${VLM_API_BASE%/}/models" 2>/dev/null || echo 000)
+case "$VLM_PROBE" in
+  401|403)
+    log "ERROR: VLM endpoint at $VLM_API_BASE REJECTED the configured key (HTTP $VLM_PROBE)."
+    log "Re-run with the key as \$4 (job param vlm_api_key; card fields pending) or fix"
+    log "api_key in ov.conf -- otherwise Viking queues summaries that never finish."
+    exit 1 ;;
+  2*) log "VLM endpoint answers at $VLM_API_BASE (HTTP $VLM_PROBE)" ;;
+  *)  log "WARNING: VLM endpoint at $VLM_API_BASE not answering now (HTTP $VLM_PROBE);"
+      log "check 'ov status' zero-result rate after starting the engine." ;;
+esac
 
 # ---------------------------------------------------------------------------
 # 5. CLI config (only if absent)

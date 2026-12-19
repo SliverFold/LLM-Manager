@@ -880,3 +880,27 @@ retries, so one toggle can leave three child pids in the log.
 `/api/installer/status`'s running job entries are keyed by `kind`+
 `proc_pid` (no `job` id until finished) — a poller matching `$s.jobs.$jid`
 silently watches nothing.
+
+# Pass 10 — gateway live on the VM; OV key gap found and fixed
+
+- LiteLLM gateway ran E2E on Windows for the first time: installer job ->
+  venv + litellm[proxy] 1.114.2, card start wrote config.yaml from the RUNNING
+  llama.cpp service (`svc-<key>` + slug in /v1/models), master key auth, and a
+  chat.completions round-trip answered. Stop took the whole tree (3 pids),
+  :4000 closed, zero procs left. One bug: the ps1 verify read
+  `litellm.__version__`, which litellm's lazy module attrs make AttributeError
+  (the install itself was healthy); fixed to importlib.metadata, hygiene test
+  added.
+- OV uninstall -> reinstall round-trip: uninstall stopped the running tree by
+  OvHome command-line scope (not by image name), unwired Hermes as printed
+  commands on a hermes-less box (divergence by design), removed the venv, kept
+  ov.conf/ovcli.conf/workspace; server port closed.
+- Silent-dead-memory gap found while reinstalling: BOTH installers wrote
+  `api_key='***'` for VLM/embed with no way to pass a real key, and a keyed
+  endpoint then degrades to exactly the trap we already document — server up,
+  queue errors zero, every find empty. `vlm_api_key`/`embed_api_key` are now job
+  params on both platforms (Windows flags, POSIX $4), and both installers
+  PROBE the endpoints after writing ov.conf: 401/403 fails the job loudly,
+  endpoint merely down warns. Keys go through request headers, never argv
+  (argv is world-readable to process queries — this harness proves it daily).
+  Card UI fields for the keys remain pending.

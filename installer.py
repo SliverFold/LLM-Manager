@@ -133,6 +133,10 @@ def _windows_job_cmd(kind, params, operation):
             cmd += ['-VlmApiBase', str(params['vlm_api_base'])]
             if params.get('vlm_model'):
                 cmd += ['-VlmModel', str(params['vlm_model'])]
+        if params.get('vlm_api_key'):
+            cmd += ['-VlmApiKey', str(params['vlm_api_key'])]
+        if params.get('embed_api_key'):
+            cmd += ['-EmbedApiKey', str(params['embed_api_key'])]
         if params.get('embed_api_base'):
             cmd += ['-EmbedApiBase', str(params['embed_api_base'])]
         if params.get('local_embed'):
@@ -3106,6 +3110,8 @@ def _build_install_cmd(kind, params):
             cmd.append(str(params['vlm_api_base']))
             if params.get('vlm_model'):
                 cmd.append(str(params['vlm_model']))
+            if params.get('vlm_api_key'):
+                cmd.append(str(params['vlm_api_key']))
         return cmd
     elif kind == 'strata':
         return ['bash', str(SCRIPTS_DIR / 'install_strata.sh')]

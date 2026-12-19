@@ -8,9 +8,12 @@ the cross-platform contract: one request body, two dispatchers, and the same
 params have to mean the same thing on both machines.
 """
 import os
+from pathlib import Path
 
 import installer
 import platform_compat as pc
+
+REPO = Path(__file__).resolve().parents[1]
 
 
 def test_kind_is_windows_installable():
@@ -130,3 +133,29 @@ def test_embed_endpoint_is_a_job_param_not_only_a_hand_flag():
                                      'install')
     assert '-EmbedApiBase' in cmd
     assert cmd[cmd.index('-EmbedApiBase') + 1] == 'http://10.66.0.1:8091/v1'
+
+
+def test_vlm_and_embed_keys_are_job_params():
+    """First Windows E2E proved a keyed VLM endpoint makes a silent-dead memory
+    stack: conf ships api_key='***', every summary queues with no error and
+    every find answers zero results. The key must be passable end to end."""
+    cmd = installer._windows_job_cmd(
+        'openviking',
+        {'vlm_api_base': 'http://10.66.0.1:8080/v1', 'vlm_model': 'm',
+         'vlm_api_key': 'K1', 'embed_api_key': 'K2'},
+        'install')
+    assert cmd[cmd.index('-VlmApiKey') + 1] == 'K1'
+    assert cmd[cmd.index('-EmbedApiKey') + 1] == 'K2'
+
+
+def test_installers_probe_the_vlm_endpoint_loudly():
+    """A dead VLM is the documented silent failure (100% zero-result rate, no
+    queue errors): install must FAIL on key rejection (401/403) and only WARN
+    when the endpoint is merely down. Same rule on both platforms."""
+    ps = (REPO / 'scripts' / 'windows' / 'install_openviking.ps1').read_text(encoding='utf-8')
+    sh = (REPO / 'scripts' / 'install_openviking.sh').read_text(encoding='utf-8')
+    for text in (ps, sh):
+        assert 'REJECTED the configured key' in text
+        assert '/models' in text
+    assert 'Probe-Endpoint' in ps
+    assert 'VLM_PROBE' in sh

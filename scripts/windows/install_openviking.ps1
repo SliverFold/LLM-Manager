@@ -31,6 +31,8 @@ param(
     [string]$EmbedApiBase = '',
     [string]$VlmApiBase = 'http://127.0.0.1:8000/v1',
     [string]$VlmModel = 'Qwen3.8',
+    [string]$VlmApiKey = 'local',
+    [string]$EmbedApiKey = 'local',
     [switch]$LocalEmbed,
     [switch]$DryRun
 )
@@ -187,7 +189,7 @@ if (-not (Test-Path $conf)) {
             dense = [ordered]@{
                 provider = 'openai'
                 model = 'bge-small-en-v1.5'
-                api_key = 'local'
+                api_key = $EmbedApiKey
                 api_base = $EmbedApiBase
                 dimension = 384
             }
@@ -195,7 +197,7 @@ if (-not (Test-Path $conf)) {
         vlm = [ordered]@{
             provider = 'openai'
             model = $VlmModel
-            api_key = 'local'
+            api_key = $VlmApiKey
             api_base = $VlmApiBase
             temperature = 0.0
             max_retries = 2
@@ -254,6 +256,32 @@ foreach ($f in @($conf, $cliConf)) {
 Invoke-Checked 'openviking import' { & $venvPy -c "import openviking, importlib.metadata as m; print('openviking', m.version('openviking'))" }
 if (-not (Test-Path $serverExe)) { Fail "launcher not found after install: $serverExe" }
 Log "Config: $conf"
+
+# --- 6b. Probe the configured endpoints. A VLM/embedder that will never answer
+#          is the worst silent failure this stack has: the server runs, the queue
+#          reports zero errors, and every 'find' returns 0 results (100% zero
+#          rate in ov status). An auth rejection is loud and fatal; an endpoint
+#          that is merely DOWN at install time (a common first-run state) is a
+#          warning, because the engine may start later.
+#          Invoke-WebRequest, not curl.exe: a Bearer key in argv is visible to
+#          any process query on the box; headers stay in memory.
+function Probe-Endpoint([string]$label, [string]$base, [string]$key) {
+    if (-not $base) { return }
+    $u = $base.TrimEnd('/') + '/models'
+    try {
+        $r = Invoke-WebRequest -UseBasicParsing -Uri $u -Headers @{ Authorization = "Bearer $key" } -TimeoutSec 12
+        Log "$label endpoint answers at $base (HTTP $($r.StatusCode))"
+    } catch {
+        $sc = $null
+        if ($_.Exception.Response) { $sc = [int]$_.Exception.Response.StatusCode }
+        if ($sc -eq 401 -or $sc -eq 403) {
+            Fail "$label endpoint at $base REJECTED the configured key (HTTP $sc). Pass vlm_api_key/embed_api_key (card fields pending) or fix the api_key in ov.conf by hand -- Viking would otherwise queue summaries that never finish and answer nothing."
+        }
+        Log "WARNING: $label endpoint at $base not answering now (HTTP $sc / unreachable); Viking will queue nothing until it does -- check 'ov status' zero-result rate after starting the engine."
+    }
+}
+Probe-Endpoint 'VLM' $VlmApiBase $VlmApiKey
+Probe-Endpoint 'embedding' $EmbedApiBase $EmbedApiKey
 
 # --- 7. Hermes profile wiring (install_openviking.sh step 7) ---
 # Same end state as the POSIX installer: openviking plugin enabled,
