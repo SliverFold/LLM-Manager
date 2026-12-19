@@ -9339,6 +9339,22 @@ def _manager_version_date():
     except Exception:
         return ''
 
+BUILD_STAMP_FILE = REPO_DIR / 'BUILD_STAMP'
+
+def _manager_build():
+    """Which commit and clock hour this build was cut from ('' if unstamped).
+
+    VERSION says what release was intended; it cannot say what was actually
+    shipped. Both packages are cut from a commit — the AppImage writes
+    BUILD_STAMP next to app.py, and the Windows package (a `git archive` of HEAD,
+    so no .git inside) stamps it into the zip — which is what makes 'is this box
+    on the build I think it is?' answerable from a dashboard we are not standing
+    in front of. A source checkout has no stamp and answers ''."""
+    try:
+        return BUILD_STAMP_FILE.read_text().strip()[:64]
+    except Exception:
+        return ''
+
 def _bump_version():
     """Bump the patch version in the VERSION file (0.5.0 -> 0.5.1) and
     stamp it with today's date (when this version first lands)."""
@@ -9357,7 +9373,8 @@ def _bump_version():
 @app.route('/api/manager/version')
 def manager_version():
     """The manager version + date shown in the sidebar footer."""
-    return jsonify({'version': _manager_version(), 'date': _manager_version_date()})
+    return jsonify({'version': _manager_version(), 'date': _manager_version_date(),
+                    'build': _manager_build()})
 
 
 # ---------------------------------------------------------------- Hermes style
@@ -10037,6 +10054,9 @@ def diagnostics_bundle():
         'version': _manager_version(),
         'version_date': _manager_version_date(),
         'git': git_sha if git_ok else '(git unavailable)',
+        # A packaged install has no .git, so 'git unavailable' is the normal
+        # answer there; the stamp the packages carry is what pins the commit.
+        'build': _manager_build() or '(unstamped build)',
         'captured_at': time.strftime('%Y-%m-%dT%H:%M:%S%z'),
         'python': sys.version,
         'platform': ' '.join(p for p in _uname.uname() if p),

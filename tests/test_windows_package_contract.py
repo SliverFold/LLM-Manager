@@ -141,3 +141,35 @@ def test_windows_command_lines_do_not_use_the_ie_engine():
         src = _read(*parts)
         assert 'iwr https' not in src, f'{parts[0]}: still tells Windows users to use iwr'
         assert 'iex (irm' in src, f'{parts[0]}: no irm-based Windows line'
+
+
+def test_windows_package_carries_the_commit_it_was_cut_from():
+    """'Which build is this box running?' is the first question in every report,
+    and a `git archive` install cannot answer it on its own: there is no .git in
+    the package, so VERSION is all the install used to know. The workflow stamps
+    BUILD_STAMP into the zip and the shape check refuses a package without it."""
+    wf = _read('.github', 'workflows', 'windows-package.yml')
+    assert 'zip -q dist/LLM-Manager-windows.zip BUILD_STAMP' in wf, 'zip is not stamped'
+    assert "grep -E '^BUILD_STAMP$' names.txt" in wf, 'an unstamped package can still ship'
+    # It must stay generated: a committed BUILD_STAMP would freeze one commit's
+    # answer into every later release.
+    ignore = _read('.gitignore').split('\n')
+    assert 'BUILD_STAMP' in [l.strip() for l in ignore if not l.startswith('#')]
+
+
+def test_the_dashboard_answers_which_build_it_is(monkeypatch, tmp_path):
+    import json
+
+    import app as backend
+
+    stamp = tmp_path / 'BUILD_STAMP'
+    stamp.write_text('abc1234-202612191605\n')
+    monkeypatch.setattr(backend, 'BUILD_STAMP_FILE', stamp)
+    assert backend._manager_build() == 'abc1234-202612191605'
+    with backend.app.app_context():
+        data = json.loads(backend.manager_version().get_data())
+    assert data['build'] == 'abc1234-202612191605'
+
+    # A source checkout has no stamp; that is a state, not a crash or a guess.
+    monkeypatch.setattr(backend, 'BUILD_STAMP_FILE', tmp_path / 'absent')
+    assert backend._manager_build() == ''

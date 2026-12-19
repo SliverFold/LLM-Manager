@@ -2,6 +2,26 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.593] - 2026-12-19
+
+**Windows Networking diagnostics stopped spending ten seconds answering one
+question.** On the test VM, `GET /api/phone-access` took 10.4 s: 9.1 s in
+`Get-NetFirewallProfile … Get-NetFirewallRule` and another 5.2 s in the
+program-Block scan, so Settings → Networking sat on 'checking' every time it
+opened and the endpoint sweep that first caught it logged a 46 s worst case on a
+cold service. `netsh advfirewall` answers the same questions in 0.05–0.34 s, so
+the Windows path asks netsh first and only falls back to the cmdlets when the
+output is not in a vocabulary it can read — a localized install, or a foreign
+rule that happens to share our display name. Guessing instead of falling back was
+the worse bug waiting to happen: a German `Aktiviert: Ja` read as 'Enabled: Yes'
+would call a broken firewall healthy. While measuring it, the verdicts got
+sharper: a rule that exists but is switched off, or opens every port, or is
+missing a port we added since it was written, used to all report 'ok'; a conflict
+dialog said 'the firewall has a Block rule' with no way to tell which program.
+The Windows package also starts carrying BUILD_STAMP — it is a `git archive` with
+no .git inside, so until now 'which build is this box on?' was unanswerable from
+anywhere but the machine itself.
+
 # [0.5.592] - 2026-12-19
 
 **The installer catalogs gained December's releases, and the class of model

@@ -34,6 +34,13 @@ jobs:
           # Asset name is a contract with windows/install-manager.ps1 --
           # tests/test_windows_package_contract.py fails if they drift.
           git archive --format=zip -9 -o dist/LLM-Manager-windows.zip HEAD
+          # The archive is a git snapshot, so the install it becomes has no .git
+          # and no way to say which commit it came from -- the question every
+          # remote bug report starts with. /api/manager/version and the
+          # diagnostics bundle read BUILD_STAMP, so stamp it in here (the
+          # AppImage has done the equivalent since it existed).
+          echo "$(git rev-parse --short HEAD)-$(date -u +%Y%m%d%H%M)" > BUILD_STAMP
+          zip -q dist/LLM-Manager-windows.zip BUILD_STAMP
 
       - name: Check the package shape before publishing
         run: |
@@ -48,6 +55,9 @@ jobs:
           grep -E '^windows/manager\.ps1$' names.txt
           grep -E '^windows/install-manager\.ps1$' names.txt
           grep -E '^(app|installer|platform_compat)\.py$' names.txt
+          # Without this the installed Manager answers 'build: unstamped' and the
+          # first question in any report ('which build is this?') is unanswerable.
+          grep -E '^BUILD_STAMP$' names.txt
           grep -E '^scripts/windows/' names.txt
           ! grep -E '(^|/)(node_modules|\.venv|\.next)/' names.txt
           size=$(stat -c%s dist/LLM-Manager-windows.zip)

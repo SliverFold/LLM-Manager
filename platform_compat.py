@@ -6,6 +6,7 @@ Linux, so the Linux behaviour stays the same and Windows gets its own branch.
 """
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -364,6 +365,122 @@ def _fw_needs_admin(err):
                                   'denied access', 'administrat'))
 
 
+# --- netsh fast path for the read-only firewall probes (0.5.593) -------------
+# Measured on the Windows test VM at 0.5.592 (Windows PowerShell 5.1, cold):
+#   Get-NetFirewallRule -Name …                    4.0 s
+#   … | Get-NetFirewallPortFilter + AddressFilter  9.1 s
+#   the Block-rule scan (rule -> application filter) 5.2 s
+#   Get-NetFirewallProfile                         4.9 s
+# Settings -> Networking calls the first three inside one GET /api/phone-access,
+# so the panel sat reading 'checking' for ~10 s every time it was opened
+# (measured: 10.4 s on the guest vs 0.004 s on Linux). `netsh advfirewall`
+# answers the same three questions in 0.05-0.34 s, with no elevation and no
+# PowerShell startup at all.
+#
+# The catch is that netsh's output is localized — the labels ('Rule Name:',
+# 'Action:', 'Enabled:') and their values ('Yes'/'No', 'ON'/'OFF') are English
+# only on English Windows. Every fast path below is therefore gated on actually
+# seeing the labels it is about to parse; anything else falls back to the cmdlet
+# query, which is slow but locale-proof. A parser that guessed at 'Ja' instead of
+# 'Yes' would report a healthy firewall for a broken one, and that is the one
+# mistake this panel is not allowed to make.
+def _netsh(args, timeout=30):
+    return subprocess.run(['netsh', 'advfirewall'] + list(args),
+                          capture_output=True, text=True, timeout=timeout)
+
+
+def _netsh_rule_blocks(text):
+    """A netsh rule dump -> [{'label': value}, ...].
+
+    netsh separates rules with a blank line and puts a dashed separator right
+    under each 'Rule Name:'. Values are split on the FIRST colon so a program
+    path ('Program:  C:\\users\\x\\python.exe') survives intact.
+    """
+    blocks = []
+    for raw in (text or '').replace('\r', '').split('\n\n'):
+        fields = {}
+        for line in raw.splitlines():
+            line = line.rstrip()
+            if not line or line.lstrip().startswith('-'):
+                continue
+            if ':' in line:
+                key, val = line.split(':', 1)
+                fields[key.strip()] = val.strip()
+        if fields:
+            blocks.append(fields)
+    return blocks
+
+
+def _netsh_labels_present(text, needed):
+    """True when the dump really carries the English labels we are about to read.
+
+    This is the locale gate: no 'Action:' label means this netsh is speaking
+    another language, and the cmdlet path has to answer instead.
+    """
+    return all(re.search(rf'(?m)^{re.escape(lbl)}\s*:', text or '') for lbl in needed)
+
+
+def _lan_rule_missing_note():
+    return ('The Windows Firewall has no LAN allow rule for this Manager, so a '
+            'phone on the same network cannot reach it even though Networking is '
+            'on. Switch Networking off and on again to recreate it; if that '
+            'fails it needs administrator once.')
+
+
+def _lan_state_judged(enabled, ports_here, remote, wanted, joined):
+    """The decision table both probes share.
+
+    One copy on purpose: the netsh fast path and the cmdlet fallback must never
+    disagree about what 'ok' means, or the same machine reads healthy in one
+    panel and broken in the other.
+    """
+    en = (enabled or '').strip()
+    if en not in ('True', 'Yes'):
+        return 'disabled', ('The LAN firewall rule exists but is switched off, so a phone '
+                            'cannot reach the dashboard. Switch Networking off and on again.')
+    got = {p.strip() for p in (ports_here or '').split(',') if p.strip()}
+    if 'Any' in got:
+        return 'wide', ('The LAN firewall rule allows every TCP port from the local '
+                        "subnet, not just this Manager's. Switch Networking off and on "
+                        'again to narrow it.')
+    if not all(str(p) in got for p in wanted):
+        return 'stale', (f'The LAN firewall rule covers {ports_here or "no ports"}, not the '
+                         f'ports this Manager listens on ({joined}). Switch Networking off and '
+                         'on again to rewrite it.')
+    if (remote or '').strip() != 'LocalSubnet':
+        return 'wide', (f'The LAN firewall rule accepts {remote} rather than LocalSubnet, so it '
+                        'is broader than this Manager ever asks for. Switch Networking off and '
+                        'on again to narrow it.')
+    return 'ok', ''
+
+
+def _lan_rule_fast(wanted, joined):
+    """(state, note) from netsh, or None when netsh cannot be trusted here."""
+    try:
+        r = _netsh(['firewall', 'show', 'rule', f'name={WIN_FW_DISPLAY_NAME}'], timeout=20)
+    except Exception:
+        return None
+    if r.returncode != 0:
+        return None
+    text = (r.stdout or '').replace('\r', '')
+    if 'No rules match' in text:
+        return 'missing', _lan_rule_missing_note()
+    blocks = [b for b in _netsh_rule_blocks(text)
+              if b.get('Rule Name', '').strip() == WIN_FW_DISPLAY_NAME]
+    # localized labels, an unexpected shape, or a rule netsh printed without the
+    # fields this judgement needs: the cmdlet path answers instead
+    if not blocks or not _netsh_labels_present(text, ('Enabled', 'LocalPort', 'RemoteIP')):
+        return None
+    # -Group is what the toggle sets; a same-named rule that isn't ours (a hand
+    # copy, or something else that borrowed the name) must not be judged as ours.
+    ours = [b for b in blocks if b.get('Grouping', '').strip() in (WIN_FW_GROUP, '')]
+    if len(ours) != 1:
+        return None
+    b = ours[0]
+    return _lan_state_judged(b.get('Enabled'), b.get('LocalPort'),
+                             b.get('RemoteIP'), wanted, joined)
+
+
 def win_firewall_status():
     """'on' / 'off' / 'unknown' — is Windows actually filtering inbound?
 
@@ -375,6 +492,13 @@ def win_firewall_status():
     one enabled profile is enough to do that."""
     if not IS_WINDOWS:
         return 'unknown'
+    try:
+        r = _netsh(['show', 'allprofiles', 'state'], timeout=15)
+        states = re.findall(r'(?m)^State\s+(ON|OFF)\s*$', (r.stdout or '').replace('\r', ''))
+        if r.returncode == 0 and states:
+            return 'on' if 'ON' in states else 'off'
+    except Exception:
+        pass
     try:
         r = _powershell("(Get-NetFirewallProfile | "
                         "ForEach-Object { [int][bool]$_.Enabled }) -join ','",
@@ -424,6 +548,25 @@ def find_program_block_rules(exes):
     wanted = [str(e).lower() for e in (exes or ()) if e]
     if not wanted:
         return []
+    # netsh first: the whole inbound dump (274 rules on the test VM) comes back
+    # and parses in 0.34 s against the cmdlet query's 5.2 s. `verbose` is what
+    # adds the Program field — without it a program-scoped rule is invisible.
+    try:
+        r = _netsh(['firewall', 'show', 'rule', 'dir=in', 'name=all', 'verbose'], timeout=60)
+        text = (r.stdout or '').replace('\r', '')
+        if r.returncode == 0 and _netsh_labels_present(text, ('Rule Name', 'Action', 'Enabled')):
+            hits = []
+            for block in _netsh_rule_blocks(text):
+                prog = block.get('Program', '').strip()
+                if (prog and prog.lower() in wanted
+                        and block.get('Action', '').strip().lower() == 'block'
+                        and block.get('Enabled', '').strip().lower() == 'yes'):
+                    hits.append({'program': prog,
+                                 'name': block.get('Rule Name', '').strip() or prog,
+                                 'profile': block.get('Profiles', '').strip() or 'Any'})
+            return hits
+    except Exception:
+        pass
     lst = ','.join(ps_quote(e) for e in wanted)
     # The program lives on the rule's *application filter*, not on the rule
     # object: $_.Program is null for anything not program-scoped, and calling
@@ -518,6 +661,28 @@ def lan_firewall_state(ports=(9000, 3000), watch=()):
         return 'ok', ''
     wanted = [int(p) for p in ports]
     joined = ','.join(str(p) for p in wanted)
+    verdict = _lan_rule_fast(wanted, joined)
+    if verdict is None:
+        verdict = _lan_state_from_cmdlets(wanted, joined)
+    state, note = verdict
+    if state != 'ok':
+        return state, note
+    clash = find_program_block_rules(watch)
+    if clash:
+        names = ', '.join(sorted({str(c['program']) for c in clash}))
+        return 'blocked', (f'A Windows Firewall block rule for {names} outranks the allow rule. '
+                           + block_rule_note(clash))
+    return 'ok', ''
+
+
+def _lan_state_from_cmdlets(wanted, joined):
+    """The PowerShell answer to the same question: locale-proof, ~9 s.
+
+    netsh's labels are English-only, so the fast path returns None on a
+    non-English Windows and this takes over — a German or French install still
+    gets a real state instead of 'unknown'. The judgement itself lives in
+    _lan_state_judged so both probes read the rule the same way.
+    """
     q = (f"$r = Get-NetFirewallRule -Name {ps_quote(WIN_FW_RULE_NAME)} "
          "-ErrorAction SilentlyContinue; "
          "if (-not $r) { 'absent' } else { "
@@ -529,39 +694,13 @@ def lan_firewall_state(ports=(9000, 3000), watch=()):
     out = (_powershell(q, timeout=30).stdout or '').strip().splitlines()
     line = out[-1].strip() if out else ''
     if line == 'absent':
-        return 'missing', (
-            'The Windows Firewall has no LAN allow rule for this Manager, so a '
-            'phone on the same network cannot reach it even though Networking is '
-            'on. Switch Networking off and on again to recreate it; if that '
-            'fails it needs administrator once.')
+        return 'missing', _lan_rule_missing_note()
     if not line.startswith('present|'):
         # The query itself failed (Firewall service off, cmdlets missing). Do not
         # upgrade "cannot tell" into "ok".
         return 'unknown', 'Could not read the Windows Firewall state, so LAN access is unverified.'
     _, en, ports_here, remote = line.split('|', 3)
-    en, ports_here, remote = en.strip(), ports_here.strip(), remote.strip()
-    if en != 'True':
-        return 'disabled', ('The LAN firewall rule exists but is switched off, so a phone '
-                            'cannot reach the dashboard. Switch Networking off and on again.')
-    got = {p.strip() for p in ports_here.split(',') if p.strip()}
-    if 'Any' in got:
-        return 'wide', ('The LAN firewall rule allows every TCP port from the local '
-                        'subnet, not just this Manager\'s. Switch Networking off and on '
-                        'again to narrow it.')
-    if not all(str(p) in got for p in wanted):
-        return 'stale', (f'The LAN firewall rule covers {ports_here or "no ports"}, not the '
-                         f'ports this Manager listens on ({joined}). Switch Networking off and '
-                         'on again to rewrite it.')
-    if remote != 'LocalSubnet':
-        return 'wide', (f'The LAN firewall rule accepts {remote} rather than LocalSubnet, so it '
-                        'is broader than this Manager ever asks for. Switch Networking off and '
-                        'on again to narrow it.')
-    clash = find_program_block_rules(watch)
-    if clash:
-        names = ', '.join(sorted({str(c['program']) for c in clash}))
-        return 'blocked', (f'A Windows Firewall block rule for {names} outranks the allow rule. '
-                           + block_rule_note(clash))
-    return 'ok', ''
+    return _lan_state_judged(en, ports_here, remote, wanted, joined)
 
 
 def powershell(command, timeout=30):

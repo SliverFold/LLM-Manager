@@ -13,6 +13,7 @@ names that actually exist on 5.1 (verified with Get-Command on a Windows 11
 guest), and they check that the failure message tells the truth about why.
 """
 import re
+from types import SimpleNamespace
 
 import platform_compat as pc
 
@@ -122,3 +123,50 @@ def test_turning_it_off_removes_the_rule_it_created(monkeypatch):
     remove_cmd = calls[0]
     assert 'Remove-NetFirewallRule' in remove_cmd
     assert pc.WIN_FW_RULE_NAME in remove_cmd
+
+
+# --- is the Windows firewall on at all? --------------------------------------
+# Networking diagnostics used to answer 'unknown' on Windows, which is the one
+# platform where the firewall is what breaks LAN access. Get-NetFirewallProfile
+# costs 4.9 s on the test VM; `netsh advfirewall show allprofiles state` answers
+# in 0.05 s (captured below), and the cmdlet path stays as the fallback for a
+# localized install where 'State ON/OFF' is not the vocabulary.
+
+# Captured: netsh advfirewall show allprofiles state
+NETSH_PROFILES = (
+    '\r\nDomain Profile Settings:\r\n-------\r\nState                                 ON\r\n'
+    '\r\nPrivate Profile Settings:\r\n-------\r\nState                                 ON\r\n'
+    '\r\nPublic Profile Settings:\r\n-------\r\nState                                 ON\r\n'
+    'Ok.\r\n')
+
+
+def test_firewall_status_reads_netsh_profiles_without_powershell(monkeypatch):
+    monkeypatch.setattr(pc, 'IS_WINDOWS', True)
+    monkeypatch.setattr(pc, '_netsh', lambda args, timeout=30:
+                        SimpleNamespace(returncode=0, stdout=NETSH_PROFILES, stderr=''))
+    monkeypatch.setattr(pc, '_powershell', lambda cmd, timeout=30:
+                        (_ for _ in ()).throw(AssertionError('spent 4.9 s on PowerShell')))
+    assert pc.win_firewall_status() == 'on'
+
+
+def test_firewall_status_reports_an_all_off_firewall(monkeypatch):
+    monkeypatch.setattr(pc, 'IS_WINDOWS', True)
+    monkeypatch.setattr(pc, '_netsh', lambda args, timeout=30:
+                        SimpleNamespace(returncode=0,
+                                        stdout=NETSH_PROFILES.replace('ON', 'OFF'),
+                                        stderr=''))
+    monkeypatch.setattr(pc, '_powershell', lambda cmd, timeout=30:
+                        SimpleNamespace(returncode=0, stdout='0,0,0', stderr=''))
+    assert pc.win_firewall_status() == 'off'
+
+
+def test_firewall_status_falls_back_when_netsh_says_nothing(monkeypatch):
+    """A localized or blocked netsh must not read as 'the firewall is off'."""
+    monkeypatch.setattr(pc, 'IS_WINDOWS', True)
+    monkeypatch.setattr(pc, '_netsh', lambda args, timeout=30:
+                        SimpleNamespace(returncode=0,
+                                        stdout='Status                                  EIN\r\n',
+                                        stderr=''))
+    monkeypatch.setattr(pc, '_powershell', lambda cmd, timeout=30:
+                        SimpleNamespace(returncode=0, stdout='1,1,1', stderr=''))
+    assert pc.win_firewall_status() == 'on'
