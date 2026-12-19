@@ -2,7 +2,21 @@
 
 Notable changes to LLM-Manager. Newest first.
 
-# [0.5.586] - 2026-12-19
+# [0.5.587] - 2026-12-19
+
+**0.5.586's Windows setup script would not parse; install 0.5.587.** The
+autostart fix added one status line, `"  $name: starting it with nobody signed
+in…"`. PowerShell does not read that as text — `$name:` is a drive/scope-qualified
+variable reference, so the file failed *at parse time*: `install-manager.ps1`
+downloaded the package, stopped the running install, replaced the files, ran
+`windows\setup.ps1`, got a `ParserError`, and registered no scheduled tasks at
+all. A fresh Windows install of 0.5.586 therefore starts once and never comes
+back. This was caught by running the documented installer on a real Windows
+machine minutes after the tag, and the repo's own `test_ps1_parses` — whose
+docstring documents this exact trap from an earlier release — failed both CI
+shards. 0.5.586 is pulled out of `releases/latest` so nobody installs it.
+
+# [0.5.586] - 2026-12-19 — superseded, do not install
 
 **A Windows box that nobody logs into now runs the Manager.** Both scheduled
 tasks were registered `-AtLogOn` with an `Interactive` principal — the desktop

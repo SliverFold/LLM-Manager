@@ -147,7 +147,12 @@ foreach ($c in 'backend', 'frontend') {
             Register-ScheduledTask -TaskName $name -Action $action -Trigger $triggers -Settings $settings `
                 -Principal $principal -Description "LLM Manager $c ($repo)" -Force | Out-Null
             if ($lt -ne 'S4U' -and -not $NoBootStart) {
-                Write-Output "  $name: starting it with nobody signed in needs the 'Log on as a batch job'"
+                # ${name} and not $name: PowerShell reads "$name:" as a
+                # drive/scope-qualified variable and refuses to parse the file.
+                # tests/test_windows_script_hygiene.py::test_ps1_parses catches
+                # this on both CI shards, but it should never reach CI - the
+                # guest can ParseFile it for free (scp the file, run the parser).
+                Write-Output "  ${name}: starting it with nobody signed in needs the 'Log on as a batch job'"
                 Write-Output "  right, which this account does not have - it will start at logon instead."
             }
             break
