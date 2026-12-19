@@ -149,3 +149,51 @@ def test_check_endpoint_release_failure_is_a_502_not_a_crash(monkeypatch):
     assert d.status_code == 502
     body = d.get_json()
     assert body['success'] is False and body['shape'] == 'release' and 'not reachable' in body['message']
+
+
+# ------------------------------------------- release-shape installs (Windows)
+# install-manager.ps1 unpacks a `git archive` zip: no .git anywhere, and git
+# itself is not a dependency of the install. Every git-backed answer must
+# degrade to a refusal, never to git's error text wearing the shape of data.
+
+_NO_GIT = "[WinError 2] The system cannot find the file specified: 'git'"
+
+
+def _no_git(monkeypatch):
+    def fake(args, timeout=30):
+        return False, _NO_GIT
+    monkeypatch.setattr(app, '_git', fake)
+
+
+def test_is_git_checkout_tracks_git_availability(monkeypatch):
+    _no_git(monkeypatch)
+    assert app._is_git_checkout() is False
+    monkeypatch.setattr(app, '_git', lambda args, timeout=30: (True, '.git'))
+    assert app._is_git_checkout() is True
+
+
+def test_rollback_info_never_reports_an_error_as_a_commit(monkeypatch):
+    import json
+    _no_git(monkeypatch)
+    d = app.app.test_client().get('/api/updater/rollback-info').get_json()
+    assert d['success'] and d['available'] is False and d['target'] is None
+    assert d['commit'] is None, d
+    assert d['git_checkout'] is False
+    assert 'WinError' not in json.dumps(d)
+
+
+def test_rollback_refuses_a_non_git_install_in_words(monkeypatch):
+    _no_git(monkeypatch)
+    r = app.app.test_client().post('/api/updater/rollback')
+    assert r.status_code == 400
+    msg = r.get_json()['message']
+    assert 'not a git checkout' in msg and 'install-manager.ps1' in msg
+    assert 'WinError' not in msg
+
+
+def test_manager_version_is_one_line_even_though_version_file_is_two():
+    """VERSION line 2 is the release date. The peer wire (hello/services) and
+    the updater both read line 1; announcing two lines made two Managers of the
+    same build look like different builds."""
+    v = app._manager_version()
+    assert v and '\n' not in v and v == v.strip()

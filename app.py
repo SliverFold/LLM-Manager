@@ -9625,15 +9625,31 @@ def _rollback_target():
             return h
     return None
 
+def _is_git_checkout():
+    """True when this install is a real git checkout AND git is runnable.
+
+    git is not a dependency of the Manager, and the release-shape installs
+    (Windows via install-manager.ps1, the AppImage, the zip) ship no .git at
+    all. _git() reports such a failure as its stdout, so callers that ignore
+    its ok flag hand an OS error string to the UI - which is how
+    /api/updater/rollback-info once answered {"commit": "[WinErro"}.
+    """
+    ok, out = _git(['rev-parse', '--git-dir'])
+    return bool(ok) and out.strip() != ''
+
+
 @app.route('/api/updater/rollback-info')
 def updater_rollback_info():
     ok, head = _git(['rev-parse', 'HEAD'])
-    target = _rollback_target()
+    target = _rollback_target() if ok else None
     return jsonify({
         'success': True,
         'available': bool(target),
         'target': target,
-        'commit': (head or '')[:8],
+        # None, never an error string: the UI and any script reading this
+        # expect a commit hash or nothing.
+        'commit': ((head or '').strip())[:8] if ok else None,
+        'git_checkout': bool(ok),
         'version': _manager_version(),
     })
 
@@ -9646,6 +9662,11 @@ def updater_rollback():
     from it afterwards) — the usual reason to roll back is bad code, not bad
     settings. If an update's config migrations break the older code, a
     stack-*-pre-update snapshot restores those too."""
+    if not _is_git_checkout():
+        return jsonify({'success': False,
+                        'message': 'This install is not a git checkout, so there is nothing to '
+                                   'roll back. Update it by re-running install-manager.ps1 '
+                                   '(Windows) or install.sh (Linux) instead.'}), 400
     target = _rollback_target()
     if not target:
         return jsonify({'success': False,
@@ -17705,8 +17726,11 @@ if __name__ == '__main__':
         _pkv, _porder, _ptok, _penabled = _phone_state()
         _peers_mod.configure(api_port=port, token=_ptok,
                              lan_ip=(_lan_ip() or ''),
-                             version=VERSION_FILE.read_text(
-                                 encoding='utf-8').strip(),
+                             # line 1 of VERSION only: the file's second line is
+                             # the release date, and a peer that put it on the
+                             # wire announced ver="0.5.581\n2026-12-18", so two
+                             # Managers of the same build never matched.
+                             version=_manager_version(),
                              machine=socket.gethostname(),
                              gpu_fn=get_gpu_info)
         if _penabled:
