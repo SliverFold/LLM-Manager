@@ -107,8 +107,42 @@ if (-not (($userPath -split ';') -contains $bin)) {
 }
 # llama-server prints its version on stderr; under 'Stop' Windows PowerShell
 # turns that into a terminating error and the finished install reported failure.
-& {
+# Printing the version is NOT a health check: on a clean Windows install the
+# prebuilt binaries link the MSVC runtime dynamically, VCRUNTIME140.dll is not
+# there, and every exe in the release dies with 0xC0000135 (STATUS_DLL_NOT_FOUND)
+# WITHOUT PRINTING A SINGLE BYTE. The old step saw no output, reported nothing,
+# and the Manager called the install a success -- then every service built on it
+# exited in under a second with an empty log. Check the exit code instead, and
+# fix the one cause we can fix ourselves.
+$script:versionLines = @()
+function script:Test-Binary {
     $ErrorActionPreference = 'Continue'
-    & (Join-Path $bin 'llama-server.exe') --version 2>&1 | Select-Object -First 3 | ForEach-Object { "$_" }
+    $script:versionLines = @(& (Join-Path $bin 'llama-server.exe') --version 2>&1 | ForEach-Object { "$_" })
+    $LASTEXITCODE
 }
-Write-Output "llama.cpp $($rel.tag_name) installed in $bin"
+$rc = Test-Binary
+$script:versionLines | Select-Object -First 3
+if ($rc -ne 0) {
+    $vcrun = Join-Path $env:SystemRoot 'System32\VCRUNTIME140.dll'
+    if (-not (Test-Path $vcrun)) {
+        Write-Output "llama-server.exe cannot start (exit $rc = STATUS_DLL_NOT_FOUND) and $vcrun is missing: the prebuilt binaries need the Visual C++ 2015-2022 redistributable. Installing it (~25 MB)."
+        $redist = Join-Path $env:TEMP 'vc_redist.x64.exe'
+        Remove-Item -Force $redist -ErrorAction SilentlyContinue
+        Invoke-WebRequest 'https://aka.ms/vs/17/release/vc_redist.x64.exe' -OutFile $redist -UseBasicParsing
+        # /quiet needs an elevated token; a standard user gets 5 and falls through
+        # to the message below, which tells them to run the same file themselves.
+        $inst = Start-Process -FilePath $redist -ArgumentList '/install', '/quiet', '/norestart' -Wait -PassThru
+        Write-Output "vc_redist.x64.exe exit $($inst.ExitCode)"
+        Remove-Item -Force $redist -ErrorAction SilentlyContinue
+        $rc = Test-Binary
+    }
+    if ($rc -ne 0) {
+        throw ("llama-server.exe from $($asset.name) cannot start (exit $rc = 0x{0:X8}). " -f $rc) +
+            'The release binaries need the Visual C++ 2015-2022 redistributable ' +
+            '(https://aka.ms/vs/17/release/vc_redist.x64.exe) - install it and retry this installer. ' +
+            'If it is already installed, this build cannot run on this machine (GPU backend): ' +
+            'remove the GPU driver issue or pick the CPU build.'
+    }
+    Write-Output "llama-server.exe runs after installing the redistributable"
+}
+Write-Output "llama.cpp $($rel.tag_name) installed in $bin (verified: llama-server.exe --version exited 0)"

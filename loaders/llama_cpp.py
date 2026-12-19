@@ -246,7 +246,10 @@ class LlamaCppLoader(Loader):
             except Exception:
                 _has_metrics = False
         metrics_flag = ' --metrics' if _has_metrics else ''
-        process_pattern = f'llama-server -m {model_path_re}'
+        # Port-qualified: two llama.cpp services sharing one model file are the
+        # SAME process to a bare `-m <path>` pattern, so both cards resolve to one
+        # pid (and Stop on one reads as a crash to the other's watchdog).
+        process_pattern = f'llama-server -m {model_path_re}.*--port {port}\\b'
 
         if IS_WINDOWS:
             if not _bin:
@@ -263,7 +266,7 @@ class LlamaCppLoader(Loader):
                               f'llama-server {model_base} starting on port {port} (log: {log_file})')
             stop = ps1_stop(pidf, 'llama-server.exe', model_path, f'llama-server {key} stopped')
             # psutil gives the exe's full path and unquoted args.
-            process_pattern = r'llama-server(?:\.exe)? -m ' + re.escape(model_path)
+            process_pattern = r'llama-server(?:\.exe)? -m ' + re.escape(model_path) + rf'.*--port {port}\b'
         elif which('llama-server'):
             start = f"""#!/usr/bin/env bash
 set -euo pipefail

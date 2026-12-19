@@ -876,9 +876,19 @@ def _rocm_pid_vram(ttl=_GPU_PIDS_TTL):
     return m
 
 
+# A machine with neither rocm-smi nor nvidia-smi (any Windows box, any CPU-only
+# Linux) failed this probe once per service per poll — thousands of identical
+# 'Failed to get process GPU usage: [WinError 2]' lines a day in the manager
+# log, burying the lines that matter. Fail once, then stay quiet about it.
+_NVIDIA_SMI_ABSENT = False
+
+
 def get_process_gpu_usage(pid):
     """Get GPU usage for a specific process (AMD: cached rocm-smi --showpids
     map, NVIDIA: nvidia-smi query)."""
+    global _NVIDIA_SMI_ABSENT
+    if _NVIDIA_SMI_ABSENT:
+        return None
     m = _rocm_pid_vram()
     if m is not None:
         return m.get(pid, 0) / 1024 ** 2  # VRAM USED, bytes -> MB
@@ -898,6 +908,11 @@ def get_process_gpu_usage(pid):
                 parts = [p.strip() for p in line.split(',')]
                 if len(parts) >= 2 and parts[0] == str(pid):
                     return float(parts[1])
+        return None
+    except FileNotFoundError:
+        # No nvidia-smi here at all (Windows, CPU-only Linux): say it once.
+        _NVIDIA_SMI_ABSENT = True
+        print('nvidia-smi not found — skipping per-process NVIDIA VRAM probes')
         return None
     except Exception as e:
         print(f"Failed to get process GPU usage: {e}")
@@ -5818,6 +5833,53 @@ _local_addr_ts = 0.0
 _local_addr_ips = set()
 
 
+def _iface_v4():
+    """[(iface, ip, prefix_or_None, has_broadcast)] for this box's IPv4s.
+
+    psutil first: `ip` is a Linux-only command, and on Windows the subprocess
+    raised, the bare except swallowed it, and _local_addrs() went EMPTY. That
+    made _origin_ok reject every non-loopback browser Origin, so a paired
+    phone/LAN dashboard could read but each POST/PUT came back 403 'browser
+    Origin is not the Manager dashboard' (measured on a real Windows install).
+    """
+    rows = []
+    try:
+        import socket as _sock
+        stats = psutil.net_if_stats()
+        for iface, addrs in psutil.net_if_addrs().items():
+            up = bool(getattr(stats.get(iface), 'isup', True))
+            for a in addrs:
+                if a.family != _sock.AF_INET or not a.address:
+                    continue
+                prefix = None
+                if getattr(a, 'netmask', None):
+                    try:
+                        prefix = sum(bin(int(x)).count('1')
+                                     for x in a.netmask.split('.'))
+                    except ValueError:
+                        prefix = None
+                rows.append((iface, a.address, prefix,
+                             bool(getattr(a, 'broadcast', None)), up))
+    except Exception:
+        pass
+    if rows:
+        return rows
+    out = []
+    try:
+        txt = subprocess.run(['ip', '-4', '-o', 'addr'],
+                             capture_output=True, text=True,
+                             timeout=5).stdout
+        for line in txt.splitlines():
+            parts = line.replace('\\', ' ').split()
+            if len(parts) >= 4:
+                ip, pfx = parts[3].split('/')[0], parts[3].partition('/')[2]
+                out.append((parts[1], ip, int(pfx) if pfx.isdigit() else None,
+                            'brd' in parts, True))
+    except Exception:
+        pass
+    return out
+
+
 def _local_addrs():
     """Every global IPv4 on this box (incl. VPN/containers — a browser
     origin naming any of them is this machine's own dashboard). Re-reads
@@ -5825,17 +5887,7 @@ def _local_addrs():
     global _local_addr_ts, _local_addr_ips
     now = time.time()
     if now - _local_addr_ts > 300:
-        ips = set()
-        try:
-            out = subprocess.run(['ip', '-4', '-o', 'addr'],
-                                 capture_output=True, text=True,
-                                 timeout=5).stdout
-            for line in out.splitlines():
-                parts = line.replace('\\', ' ').split()
-                if len(parts) >= 4:
-                    ips.add(parts[3].split('/')[0])
-        except Exception:
-            pass
+        ips = {ip for _iface, ip, _pfx, _brd, _up in _iface_v4()}
         if ips:
             _local_addr_ts = now
             _local_addr_ips = ips
@@ -5849,26 +5901,17 @@ def _lan_ip():
     # loopback; prefer an up, broadcast-capable RFC1918 address.
     rfc = re.fullmatch
     best = None
-    try:
-        out = subprocess.run(['ip', '-4', '-o', 'addr'],
-                             capture_output=True, text=True, timeout=5).stdout
-        for line in out.splitlines():
-            parts = line.replace('\\', ' ').split()
-            if len(parts) < 4 or 'global' not in parts:
-                continue
-            iface, ip = parts[1], parts[3].split('/')[0]
-            if _VPNISH_IFACES.match(iface):
-                continue
-            if rfc(r'(10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+'
-                   r'|192\.168\.\d+\.\d+)', ip):
-                if 'brd' in parts:
-                    return ip
-                if best is None:
-                    best = ip
-        if best:
-            return best
-    except Exception:
-        pass
+    for iface, ip, _pfx, brd, up in _iface_v4():
+        if _VPNISH_IFACES.match(iface):
+            continue
+        if rfc(r'(10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+'
+               r'|192\.168\.\d+\.\d+)', ip):
+            if brd and up:
+                return ip
+            if best is None:
+                best = ip
+    if best:
+        return best
     # last resort: default-route trick (wrong behind VPNs, but something)
     import socket
     try:
@@ -6009,25 +6052,17 @@ _FW_DATA = None
 
 
 def _lan_subnet():
-    """CIDR of the interface _lan_ip() chose (prefix read from 'ip addr';
-    /24 assumed when unparseable — the UI tells the user to adjust)."""
+    """CIDR of the interface _lan_ip() chose (netmask from the same
+    interface table; /24 assumed when unparseable — the UI tells the user
+    to adjust)."""
     ip = _lan_ip()
     if not ip:
         return ''
     prefix = 24
-    try:
-        out = subprocess.run(['ip', '-4', '-o', 'addr'],
-                             capture_output=True, text=True, timeout=5).stdout
-        for line in out.splitlines():
-            parts = line.replace('\\', ' ').split()
-            if len(parts) >= 4 and parts[3].split('/')[0] == ip and '/' in parts[3]:
-                try:
-                    prefix = int(parts[3].split('/')[1])
-                except ValueError:
-                    pass
-                break
-    except Exception:
-        pass
+    for _iface, addr, pfx, _brd, _up in _iface_v4():
+        if addr == ip and pfx:
+            prefix = pfx
+            break
     octets = ip.split('.')
     if len(octets) != 4:
         return ''
@@ -14479,8 +14514,19 @@ def generate_service():
         cards = sorted({g['index'] for g in get_gpu_info()}) or [0]
         gpus = cards if loader.key in ('vllm', 'radiance') else cards[:1]
     port = loader.fixed_port if loader.fixed_port else int(data.get('port') or next_free_port())
-    if not loader.fixed_port and data.get('port') and _port_in_use(port):
-        return jsonify({'success': False, 'message': f'Port {port} is already in use — pick a free port'}), 400
+    if not loader.fixed_port and data.get('port'):
+        if _port_in_use(port):
+            return jsonify({'success': False, 'message': f'Port {port} is already in use — pick a free port'}), 400
+        # Nothing listening is not proof the port is free to CONFIGURE. A second
+        # service on a port another (even stopped) service already owns is
+        # indistinguishable from it — the process is identified by model + port, so
+        # both cards resolve to one pid, and Stop on one gets answered by the
+        # other's watchdog restarting the engine. (Hit on the Windows VM: the
+        # dialog submitted twice and produced two llama.cpp services on 8010.)
+        clash = next((k for k, v in SERVICES.items() if int(v.get('port') or 0) == port), None)
+        if clash:
+            return jsonify({'success': False,
+                            'message': f'Port {port} is already configured on service "{clash}" — pick a free port'}), 400
     key = make_service_key(loader.key, model or loader.key)
     existing = set(SERVICES.keys())
     if key in existing:

@@ -40,6 +40,12 @@ logs/
 # Config (keep example)
 config/services.json
 config/windows-ports.json
+# Peer pairing tokens and this machine's mDNS identity: live per-install state,
+# never repo state (a committed peers.json would carry real pairing tokens into
+# every clone; a committed instance.id gets rejected anyway, since the file
+# records the hostname that minted it).
+config/peers.json
+config/instance.id
 config/power_usage.json
 config/totals.json
 config/totals.json.tmp
