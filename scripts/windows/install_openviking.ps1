@@ -289,7 +289,12 @@ Probe-Endpoint 'embedding' $EmbedApiBase $EmbedApiKey
 # off (files stay on disk), and OPENVIKING_* in the PROFILE's .env. HERMES_HOME is
 # pinned for every call, because writing memory settings into the wrong profile is
 # worse than writing none.
-$hermesHome = Join-Path $HOME '.hermes'
+# Windows Hermes home: %LOCALAPPDATA%\hermes (config.yaml sits directly in it --
+# verified against a real 1.0.7 install.ps1 install). ~/.hermes is the POSIX
+# layout and stays only as a fallback. HERMES_HOME always wins.
+$hermesHome = if ($env:HERMES_HOME) { $env:HERMES_HOME }
+              elseif (Test-Path (Join-Path $env:LOCALAPPDATA 'hermes\config.yaml')) { Join-Path $env:LOCALAPPDATA 'hermes' }
+              else { Join-Path $HOME '.hermes' }
 $activeFile = Join-Path $hermesHome 'active_profile'
 if (-not $ProfileId -and (Test-Path $activeFile)) {
     $ProfileId = ((Get-Content $activeFile -TotalCount 1) -as [string]).Trim()

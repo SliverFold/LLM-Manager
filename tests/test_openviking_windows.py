@@ -171,3 +171,7 @@ def test_hermes_lookup_covers_the_official_windows_home():
     for text in (inst, unw):
         assert "hermes\\bin\\hermes.exe" in text
         assert 'LOCALAPPDATA' in text
+    # ...and the profile HOME itself: Windows Hermes keeps config.yaml in
+    # %LOCALAPPDATA%\hermes, not ~/.hermes (verified on a real 1.0.7 install).
+    for text in (inst, unw):
+        assert "hermes\\config.yaml" in text

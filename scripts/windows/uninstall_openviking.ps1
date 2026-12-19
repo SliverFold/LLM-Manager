@@ -49,8 +49,12 @@ if ($running.Count -gt 0) {
 if ($DryRun) { Log 'Dry run -- nothing removed'; exit 0 }
 
 # --- 2. unwire the Hermes profile ---
-# '' means the sticky default profile (~/.hermes/active_profile), like the sh.
-$hermesHome = Join-Path $HOME '.hermes'
+# '' means the sticky default profile (active_profile), like the sh.
+# Windows Hermes home is %LOCALAPPDATA%\hermes (see installer ps1); ~/.hermes is
+# only a POSIX-style fallback.
+$hermesHome = if ($env:HERMES_HOME) { $env:HERMES_HOME }
+              elseif (Test-Path (Join-Path $env:LOCALAPPDATA 'hermes\config.yaml')) { Join-Path $env:LOCALAPPDATA 'hermes' }
+              else { Join-Path $HOME '.hermes' }
 $activeFile = Join-Path $hermesHome 'active_profile'
 if (-not $ProfileId -and (Test-Path $activeFile)) {
     $ProfileId = ((Get-Content $activeFile -TotalCount 1) -as [string]).Trim()
