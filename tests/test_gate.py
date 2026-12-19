@@ -403,3 +403,62 @@ def test_webapp_access_lan_client_needs_token(tok):
         'X-Manager-Proxy': '1', 'X-Manager-Remote': '192.168.1.99'},
         environ_base={'REMOTE_ADDR': '192.168.1.99'})
     assert r.status_code == 403
+
+
+# ---- interface table without the Linux `ip` command (Windows, 0.5.582) ----
+# _local_addrs() shelled out to `ip -4 -o addr`, which does not exist on
+# Windows: the call raised, a bare except swallowed it, the address set came
+# back EMPTY, and _origin_ok then refused every non-loopback browser Origin.
+# A paired phone/LAN dashboard could still GET (same-origin GETs carry no
+# Origin header) but every POST/PUT came back 403 'browser Origin is not the
+# Manager dashboard' — installs, service start/stop, the lot — measured on a
+# real Windows install at 10.66.0.45:3000.
+def _win_ifaces(monkeypatch):
+    import socket as _sock
+    from types import SimpleNamespace as NS
+    import psutil as ps
+
+    def addr(ip, mask, brd):
+        return NS(family=_sock.AF_INET, address=ip, netmask=mask, broadcast=brd)
+
+    ifs = {
+        'Loopback Pseudo-Interface 1': [addr('127.0.0.1', '255.0.0.0', None)],
+        'Ethernet': [addr('10.66.0.45', '255.255.255.0', '10.66.0.255')],
+        'vEthernet (WSL) - Hyper-V External': [addr('172.28.10.1', '255.255.255.0', None)],
+        'Tailscale': [addr('100.89.44.7', '255.255.255.255', None)],
+    }
+    monkeypatch.setattr(ps, 'net_if_addrs', lambda: ifs)
+    monkeypatch.setattr(ps, 'net_if_stats',
+                        lambda: {k: NS(isup=True, speed=1000, duplex='Full', mtu=1500)
+                                 for k in ifs})
+
+    def _no_ip(*a, **kw):
+        raise FileNotFoundError(2, 'The system cannot find the file specified: ip')
+
+    monkeypatch.setattr(appmod.subprocess, 'run', _no_ip)
+    monkeypatch.setattr(appmod, '_local_addr_ts', 0.0)
+    monkeypatch.setattr(appmod, '_local_addr_ips', set())
+
+
+def test_interface_table_survives_the_missing_ip_command(monkeypatch):
+    _win_ifaces(monkeypatch)
+    assert '10.66.0.45' in appmod._local_addrs()
+    # WSL's NAT adapter and the /32 tailnet endpoint must not be advertised
+    # to a phone that could never route to them.
+    assert appmod._lan_ip() == '10.66.0.45'
+    assert appmod._lan_subnet() == '10.66.0.0/24'
+
+
+def test_paired_lan_browser_write_is_allowed_on_windows(tok, monkeypatch):
+    _win_ifaces(monkeypatch)
+    hdrs = {'Origin': 'http://10.66.0.45:3000', 'X-Manager-Token': TOK,
+            'X-Manager-Proxy': '1', 'X-Manager-Remote': '10.66.0.45'}
+    r = tok.post('/api/services', headers=hdrs,
+                 environ_base={'REMOTE_ADDR': '10.66.0.45'})
+    # The gate must not be the one answering: /api/services has no POST, so a
+    # passed gate is 405, a refused one 403.
+    assert r.status_code == 405, r.get_json()
+    # ...and a foreign Origin from the same socket is still refused.
+    evil = tok.post('/api/services', headers={**hdrs, 'Origin': 'http://evil.example'},
+                    environ_base={'REMOTE_ADDR': '10.66.0.45'})
+    assert evil.status_code == 403

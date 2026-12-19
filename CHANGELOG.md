@@ -2,6 +2,78 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.582] - 2026-12-18
+
+**Phone access on Windows gave you a dashboard you could only look at.** Every
+mutating action — install a backend, start a service, stop one — answered `403
+browser Origin is not the Manager dashboard`, and the UI's response was to throw
+the sign-in card back in your face. Four Windows-only layers, all found by
+driving the live install over the LAN rather than by reading the code.
+
+*The machine did not know its own IP address.* `_local_addrs()` enumerated
+interfaces by shelling out to `ip -4 -o addr` — a Linux command. On Windows it
+raised, a bare `except` swallowed it, and the address set came back **empty**, so
+`_origin_ok` — which admits a browser Origin naming any address of this box —
+refused every non-loopback Origin. Browsers send `Origin` on POST but **not** on
+same-origin GET, which is exactly why the dashboard looked healthy (cards filled,
+models listed, GPU meters moved) and then refused to do anything at all.
+Interface enumeration now goes through `psutil` everywhere (`_iface_v4()`), with
+the `ip` parse kept as a fallback; the same table feeds `_lan_ip()`, which address
+to tell a phone, and `_lan_subnet()`, both of which had been silently dropping to
+a socket guess and a hardcoded /24 on Windows. `tests/test_gate.py` pins a fake
+Windows interface table — no `ip` binary, `Ethernet` + `vEthernet (WSL)` +
+`Tailscale` adapters — and asserts the address set, the chosen LAN IP (the WSL NAT
+adapter and the /32 tailnet endpoint excluded), the /24, that a paired browser at
+that address gets **past** the gate (405, not 403) and that an `evil.example`
+Origin from the same socket is still refused.
+
+*The Windows frontend never got the gateway wrapper.* `frontend/build.ps1` shipped
+stock Next `server.js`, while Linux's `build.sh` swaps in `manager-server.js`, the
+only thing that stamps `X-Manager-Remote` from the real socket peer. Without it the
+backend could not tell the Manager's own browser from a LAN device: switching
+Networking on made every `/api` call 403, `?token=` seeded nothing, and the local
+dashboard was locked out of itself.
+
+*Networking settings never reached the running process.* `windows/launcher.ps1`
+forwarded `HOST`/`PORT` from the frozen scheduled-task argument only, so the
+`0.0.0.0` bind that Settings writes stayed in `config/security.env` and never
+happened — the dashboard was unreachable from the LAN whatever the card said — and
+`MANAGER_TOKEN` was missing, which made the gate treat **every** LAN caller as a
+local browser. Measured on the guest: an unauthenticated browser on the network
+pulled live system stats from `/api/system`. The launcher now re-imports the pair
+each supervised iteration and drops what the toggle removed, so Networking off
+cannot leave a token or an open bind in the child environment. The update path
+shows the same split: a fresh 0.5.581 install over a box whose `security.env`
+already said `HOST=0.0.0.0` came back with both halves bound to `127.0.0.1` —
+phone access off while the card still read on — where the same install with this
+launcher answers `0.0.0.0`, `200` from the LAN with the token, `403` without.
+
+*The firewall rule reported a success that only exists when elevated.* A
+non-admin scheduled task got `netsh`'s rule-not-found error back verbatim and the
+route swallowed it; now the exact elevated command is surfaced as `fw_note`, and
+the rule covers the dashboard port as well as the API.
+
+After the four, from the LAN on a real Windows 11 guest: no token 403, right token
+200, wrong token 403, forged `X-Manager-Remote: 127.0.0.1` 403; from loopback both
+200; and the llama.cpp backend installer ran end-to-end from the paired browser.
+
+*The Docker media engines crashed instead of declining.* Radiance and Paiton run
+as Linux/ROCm Docker containers (`--device /dev/kfd`, host networking,
+`os.getuid`), and both start routes called `subprocess.run(['docker', …])` bare.
+On a box with no `docker` CLI — every Windows install, and any Linux that never
+installed Docker — that raised `FileNotFoundError`, and the global error handler
+turned an ordinary missing prerequisite into `500 Internal error
+(FileNotFoundError)`, a traceback in the manager log and an alert entry; measured
+on the Windows guest against `/api/media/paiton/start` with a valid slug. The
+dashboard does not offer those engines on a box that cannot run them (the engine
+dropdown gates on the install flags), so what was broken is the API surface —
+anything else talking to a Windows Manager hits it directly. Start and Stop now
+answer `400` with the reason in words and what to use instead,
+`/api/media/status` carries `docker.available` with the same message so the UI
+can say so rather than offer a Start button, and
+`tests/test_media_docker_guard.py` fails if any docker call is reachable before
+the check.
+
 # [0.5.581] - 2026-12-18
 
 **The Windows upgrade one-liner was killing the install it was upgrading.** Run

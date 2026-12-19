@@ -162,15 +162,30 @@ def test_peer_routes_serve_redacted_views():
 
 # ---------------------------------------------------------------- tripwire
 
+def _live_manager():
+    """True when a Manager built from THIS checkout is running on this box.
+    It polls its peers every ~20 s and rewrites the real store mid-suite, so a
+    changed mtime there belongs to that process, not to a test. CI runs with no
+    live Manager, so the tripwire keeps its teeth there."""
+    import urllib.request
+    import app as appmod
+    url = 'http://127.0.0.1:%d/api/system' % int(getattr(appmod, 'PORT', 9000))
+    try:
+        with urllib.request.urlopen(url, timeout=1.5) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
 def test_real_peer_store_never_touched():
     """pytest keeps file order, so this runs after every store mutation above.
-    The file the live Manager actually uses must still be exactly what it was
-    when this file started: same mtime, no fixture records anywhere in it."""
+    The file the live Manager actually uses must carry no fixture records, and
+    must not have been rewritten — unless a live Manager owns that write."""
     if _REAL_MTIME is None:
         assert not _REAL_PEERS_FILE.exists(), 'this suite created the real peers.json'
         return
-    assert _REAL_PEERS_FILE.stat().st_mtime_ns == _REAL_MTIME, \
-        f'{_REAL_PEERS_FILE} was written by a test'
+    if _REAL_PEERS_FILE.stat().st_mtime_ns != _REAL_MTIME:
+        assert _live_manager(), f'{_REAL_PEERS_FILE} was written by a test'
     raw = _REAL_PEERS_FILE.read_text(encoding='utf-8')
     for fixture_id in ('cafe0001', 'deadbeef01', 'tower-two'):
         assert fixture_id not in raw

@@ -15002,6 +15002,30 @@ def _docker_container_state(name):
     return False, bool((r.stdout or '').strip()) if r is not None else False
 
 
+def _media_docker_guard():
+    """None if the Docker-backed media engines are drivable here, else the
+    message to show instead of trying.
+
+    Radiance and Paiton are Docker containers, and Linux/ROCm ones at that
+    (--device /dev/kfd, host networking, os.getuid, stat -c). Both start routes
+    called subprocess.run(['docker', …]) bare, so on a box without the docker
+    CLI — every Windows install, any Linux that never installed Docker — the
+    call raised FileNotFoundError and the global handler turned an ordinary
+    missing prerequisite into '500 Internal error (FileNotFoundError)', a
+    traceback in the manager log and an alert entry (measured on the Windows
+    test install). A prerequisite check that answers in words is the whole fix.
+    """
+    if os.name != 'posix':
+        return ('Radiance and Paiton run as Linux Docker containers, which this '
+                'Windows install cannot run. Use ComfyUI or a Backend Installers '
+                'engine for media generation here.')
+    if shutil.which('docker') is None:
+        return ('Docker is not installed, and Radiance and Paiton run as Docker '
+                'containers. Install Docker, or use ComfyUI / a Backend '
+                'Installers engine for media generation here.')
+    return None
+
+
 def _radiance_media_yaml(model_name, gpus, port):
     """Single-model media radiance.yaml: kind-aware — image/video/audio models
     size themselves, so NO max-model-len / kv-cache / rope keys (those are
@@ -15089,6 +15113,11 @@ def media_status():
         info = installer.main_gpu_info(slug, det)
         return {'gpus': info.get('gpus') or {}, 'active': info.get('active')} if info else None
     payload = {
+        # The UI gates the Docker engines on this: on a box without the docker
+        # CLI (every Windows install) Radiance/Paiton rows are listed by the
+        # catalog regardless, and Start on them used to answer 500.
+        'docker': {'available': _media_docker_guard() is None,
+                   'message': _media_docker_guard()},
         'comfyui': {'running': cport is not None, 'port': cport or 8188,
                     'url': f"http://127.0.0.1:{cport or 8188}/",
                     'gpu': _gpu_info('comfyui', installer.detect_comfyui())},
@@ -15121,6 +15150,9 @@ def media_status():
 @app.route('/api/media/radiance/start', methods=['POST'])
 def radiance_media_start():
     body = request.get_json(silent=True) or {}
+    blocked = _media_docker_guard()
+    if blocked:
+        return jsonify({'success': False, 'message': blocked}), 400
     from installer import RADIANCE_MODELS
     name = body.get('model') or ''
     cfg = RADIANCE_MODELS.get(name)
@@ -15156,6 +15188,9 @@ def radiance_media_start():
 @app.route('/api/media/paiton/start', methods=['POST'])
 def paiton_media_start():
     body = request.get_json(silent=True) or {}
+    blocked = _media_docker_guard()
+    if blocked:
+        return jsonify({'success': False, 'message': blocked}), 400
     slug = body.get('slug') or ''
     spec = PAITON_MEDIA.get(slug)
     if not spec:
@@ -15199,7 +15234,15 @@ def media_stop():
         name = PAITON_MEDIA[slug]['container']
     else:
         return jsonify({'success': False, 'message': 'engine=radiance or paiton+slug required'}), 400
-    r = subprocess.run(['docker', 'stop', '--time', '30', name], capture_output=True, text=True, timeout=60)
+    blocked = _media_docker_guard()
+    if blocked:
+        return jsonify({'success': False, 'message': blocked}), 400
+    try:
+        r = subprocess.run(['docker', 'stop', '--time', '30', name],
+                           capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as e:
+        return jsonify({'success': False,
+                        'message': f'could not reach docker: {e}'}), 500
     return jsonify({'success': r.returncode == 0,
                     'message': None if r.returncode == 0 else (r.stderr or 'stop failed')[:300]})
 

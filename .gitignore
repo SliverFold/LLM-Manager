@@ -8,6 +8,9 @@ build/
 develop-eggs/
 dist/
 downloads/
+# A locally built AppImage left at the repo root is ~130 MB of binary that git
+# will happily stage — keep build output out of the index by pattern.
+*.AppImage
 eggs/
 .eggs/
 lib64/
