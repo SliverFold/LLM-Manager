@@ -2,6 +2,37 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.581] - 2026-12-18
+
+**The Windows upgrade one-liner was killing the install it was upgrading.** Run
+it on a box that already had LLM Manager and it fetched the new package, stopped
+the working install, then died clearing Mark-of-the-Web flags — leaving nothing
+running and no dashboard. Found by running the published command on the stock
+Windows 11 guest, twice: the first run died, the second finished and exposed
+what the first one's output had been hiding.
+
+*The Mark-of-the-Web sweep walked the previous install.* After unpacking, the
+bootstrap unblocked **every file in the install directory**, including the old
+`frontend\node_modules`. On `LongPathsEnabled=0` — the Windows default — one path
+in there sits past MAX_PATH, `Unblock-File` answers `FileNotFound`, and with
+`$ErrorActionPreference='Stop'` that is fatal. The guest died at
+`specifierNameMatches.d.ts`, five folders deep, three lines after it had stopped
+the running Manager. The sweep now covers only the extracted payload, which is
+also the only tree that can carry a zone marker — npm's own output never did —
+and one unreadable file is a note in the log, not an abandoned install.
+
+*A failed setup no longer leaves the machine dark.* The bootstrap stops a working
+install before replacing its files, so a setup that fails used to end with the
+user's dashboard gone and the upgrade indistinguishable from a deletion. It now
+restarts what it stopped before reporting the real failure.
+
+*The final readout stopped calling a starting backend dead.* Setup waited for the
+**frontend** only — usually still running from the install being upgraded — and
+then printed `manager.ps1 status`, which said `port 9000: closed` for a backend
+still importing on a perfectly healthy install. It waits for both now, gives the
+backend its own budget, and if the backend never binds, says so and names its log
+instead of printing a green summary over a dead one.
+
 # [0.5.580] - 2026-12-18
 
 **The first clean Windows install got to step 2, and four different things lied
