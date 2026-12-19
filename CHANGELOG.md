@@ -2,6 +2,74 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.580] - 2026-12-18
+
+**The first clean Windows install got to step 2, and four different things lied
+about why it couldn't get further.** All of them were silent-failure bugs, and
+none of them were Windows-specific in the way they looked. They were found by
+actually running the shipped package on a stock Windows 11 guest instead of
+reading the scripts.
+
+*Lie one: "npm install failed".* It hadn't. `Invoke-Native` returned its exit
+code as the function's return value, but in PowerShell a function's return value
+IS its whole output stream, so the exit code arrived appended to the command's
+stdout — and the callers compared that with `-ne 0`, which on an array *filters*
+rather than compares. Any step that printed anything "failed" no matter what it
+returned. npm prints a summary line, so setup reported
+`npm install failed (exit  up to date in 469ms 0)` for an install that had just
+succeeded, and stopped; the steps that passed were the ones that happened to
+print nothing. The exit code now leaves out of band in `$script:NATIVE_RC`.
+
+*Lie two: "missing python" — and then "python found".* Both wrong. On a stock
+image `python` resolves to the Microsoft Store app-execution alias: a stub that
+prints "Python was not found" and exits 9009. `Get-Command` says it exists, so
+`-WithPrereqs` skipped Python and the install died two steps later at
+`python -m venv failed`. The new probe in `windows/prereqs.ps1` rejects anything
+under `Microsoft\WindowsApps` and actually runs the interpreter, while accepting
+the python.org `py` launcher as a valid Python. The same probe stopped *running*
+`node` and `npm` to test them, which had invented a "missing npm" on a box with a
+working npm 11.21.3. `install-manager.ps1` carries its own copy — the bootstrap
+runs before the package is unpacked, so it cannot dot-source the file — and a
+contract test now fails if the two copies drift.
+
+*Lie three: a dashboard that asked for a password it never had.* The Windows
+install ships no Docker, and `_docker_container_state` called
+`subprocess.run(['docker', …])` with no guard, so every media-card poll raised
+`FileNotFoundError` (WinError 2), `/api/media/status` answered **500**, and the
+frontend's error boundary unmounted the whole page. Then `global-error.tsx` — which
+is supposed to show the sign-in card *when a gate 403 caused the crash* — showed it
+unconditionally. A perfectly healthy backend was being debugged as an auth problem
+because a card couldn't find Docker. Missing CLI and a refusing daemon now both
+read as "no containers here", and the password card only appears when an `/api/`
+call genuinely answered 403. Worth noting: this 500 would have hit **any**
+Docker-less machine; Windows was just the first one to have no Docker and no
+patience.
+
+*Lie four: the error boundary itself.* Its advice ("check the Manager backend on
+the host machine") was fine; the fact that it triggered at all was the bug, and it
+swallowed the real 500 behind a login prompt. A crash should show the crash.
+
+Tests: `tests/test_media_status_installed.py` (no docker / daemon down / idle
+container), `tests/test_windows_hardening.py` (native exit codes reach the
+caller), `tests/test_windows_package_contract.py` (the two prereq probes stay
+identical).
+
+# [0.5.579] - 2026-12-18
+
+*Two silent failures, no crashes.*
+
+* The Strata card's **Picture reading** toggle meant something other than what it
+  displayed. `build_service` dropped `-e VISION` when the card's value equalled
+  the card's own default (`on`) — but the image's unset default is an *auto*
+  rule whose GPU reader wants a ≥24 GB card, so on a 16+32 GB split it resolved
+  to **off** while the card kept saying **on**. Every explicit value now travels;
+  only an explicit `auto` defers to the image (`tests/test_strata_vision_env.py`).
+* The Windows install one-liner was unrunnable on a stock image:
+  `iwr https://… | iex` dies because Windows PowerShell's `Invoke-WebRequest`
+  renders through the Internet Explorer COM engine, and IE is gone. The README,
+  the parity plan, the in-app panel copy and `install-manager.ps1`'s own header
+  now say `iex (irm …)`, and that is what the downloadable asset carries.
+
 # [0.5.578] - 2026-12-18
 
 **0.5.577 shipped half a release; this one ships whole.** The AppImage job died
