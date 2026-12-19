@@ -102,7 +102,7 @@ if (Test-Path $venv) {
     Remove-Item -Recurse -Force $venv -ErrorAction SilentlyContinue
     # Defender scans every .pyd a venv touches; one Remove-Item pass can stall
     # for minutes on freshly-scanned extensions (witnessed on the guest: this
-    # line hung mid-venv with 13 .pyd left behind — all deletable seconds
+    # line hung mid-venv with 13 .pyd left behind -- all deletable seconds
     # later). Retry with pauses: AV locks release, and the count tells a
     # stuck user what is still held instead of a job that never finishes.
     for ($try = 1; $try -le 5 -and (Test-Path $venv); $try++) {

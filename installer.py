@@ -189,6 +189,14 @@ def _windows_unsupported(kind):
 # _windows_job_cmd returning None. This is only the sentence shown when refused,
 # so it names the blocker instead of shrugging.
 WINDOWS_UNPORTED_WHY = {
+    # Hermes is not really 'unported' — it runs on Windows (the guest proved
+    # the CLI + profile + OV plugin), but its INSTALL job drives the POSIX
+    # bootstrap, and Update All skipping it is HONEST, not a gap: the agent
+    # self-updates and notifies about new versions on every platform. The
+    # sentence says that so the skip does not read as a missing feature.
+    'hermes': 'Hermes updates itself -- the agent self-updates and notifies you '
+              'when a new version lands; this job would only re-run the POSIX '
+              'first-install bootstrap',
     'llamafactory': 'the Training Center installs torch + its CUDA/ROCm extras from '
                     'indexes with no Windows build we have verified, and unsloth '
                     'trains are wired to this machine\'s Linux GPU stack',

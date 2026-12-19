@@ -93,7 +93,7 @@ $embedDefault = 'http://127.0.0.1:8091/v1'
 # NO params (Update All passes none either), and ov.conf from the first
 # install is kept below. Re-reading it here is the difference between an
 # idempotent update and a hard stop: the guest's Update All failed with
-# "no embedding endpoint" while a working ov.conf sat three lines away —
+# "no embedding endpoint" while a working ov.conf sat three lines away --
 # the endpoints it already agreed to are the honest defaults for a re-run,
 # even when the tailnet bridge behind them happens to be down right now.
 $prevCfg = $null
@@ -126,7 +126,7 @@ if (-not $EmbedApiBase) {
     }
 }
 Log "embedding: $EmbedApiBase$(if ($LocalEmbed) { ' (LOCAL embed requested)' })"
-# VLM defaults are POSIX shapes (:8000, 'Qwen3.8') — on an update run the
+# VLM defaults are POSIX shapes (:8000, 'Qwen3.8') -- on an update run the
 # existing ov.conf is the truth. Only param-free re-runs inherit; explicit
 # -Vlm* args always win (that is how a user repoints the card).
 if ($prevCfg) {
