@@ -709,3 +709,59 @@ OpenClaw is now refused by name on Windows rather than raising. Whether the
 Windows Hermes CLI ships `hermes.exe` or a `.cmd` shim is unverified — the
 fallback paths use `pc.exe_name` now, but a `.cmd` would need `shell`-style
 resolution that `Popen` does not do for us.
+
+---
+
+## Pass 6 — 0.5.596: the probe-TTL fan-out, and the first green Windows CI
+
+`test_all_the_media_ports` still failed on Windows-latest after the .592
+probe gating. The real mechanism: the media fan-out called
+`get_live_service_status(force=True)` for every service, and each forced
+call re-ran **all four** `_system_port_map()` scans — ~1–2 s each under
+Windows `process_iter` — so the fan-out outlived the shared snapshot's 1 s
+TTL and every later card re-enumerated the system again. `live_context()`
+had no sharing at all (force=True per card, ~6–7 s per poll, p99 2.6 s).
+The `live_context` closed-port failure was the same family: the wrapper
+probed even for a card with no port in config, and the test patched only
+the inner symbol.
+
+Fixes (one commit): snapshot TTL 3 s + single-flight waiters on
+`/api/services` and `/api/media/status` (same shape `/api/gpu` already
+used); the media fan-out reuses the process→port map captured before the
+loop; `live_context()` renders the whole card tree from one
+`_status_snapshot()` and reports configured-but-closed ports as `stopped`
+without probing (the .593 invariant, now shared by every caller).
+
+Guest upgrade 0.5.594 -> 0.5.596 over SSH. Two false starts: launching the
+upinner script with `Start-Process` from the ssh session produced an
+instant no-op (redirect files created, zero bytes, no transcript) — even
+after the missing-scp was fixed. `Invoke-CimMethod Win32_Process Create`
+(spawns under the WMI provider, immune to the ssh pipe dying; ReturnValue 0
++ ProcessId = proof of life) worked: VERSION -> 0.5.596, service restarted
+on 9000. The pitfall is recorded in the kvm-windows-vm skill.
+
+**Windows-latest test job: SUCCESS** — the first green Windows run in this
+chain (Windows AppImage x64 also built). The 0.5.596 tag carries all
+Linux artifacts plus the two Windows ones; the installer.py/app.py syntax
+alerts on Code Scanning for this ref are the known whole-file-rewrite
+artifacts (no new alerts vs 0.5.594).
+
+Guest sweep (57 routes, same tree as the 0.5.592 baseline — 42x200,
+11x404, 4x400, zero status flips, zero regressions):
+
+| route | before | on 0.5.596 |
+|-------|--------|------------|
+| /api/services | p99 2616 ms, worst cold 2517 | 12–14 ms flat (10x) |
+| /api/media/status | 3912 ms/poll | 14–16 ms |
+| /api/phone-access (cold) | 10444 ms | 405 ms |
+| /api/network-info (cold) | 7391 ms | 424 ms |
+| per-service perf-presets | 1453 ms | 16 ms |
+| /api/gpu | WMI per call | 300 s TTL; 1162 ms only on first call |
+| /api/media/logs?engine=radiance | 500 (docker Popen) | 200 "docker is not installed" (85 ms) |
+
+Still slow by design on cold (first WMI/netsh call, then cached):
+`/api/hermes/desktop` (1.4 s), `/api/gpu` first call (1.2 s),
+`/api/network-info` (0.42 s). Remaining open probes of the same family,
+not yet gated on the listener table: `_port_health` (~1033, 2 s),
+ComfyUI `/api/ps` + `/api/version` per card (~10406/10417, 3 s x 2 per
+stopped card), `/v1/models` (~10572, 3 s), `/metrics` (~10830, 1.5 s).
