@@ -6855,21 +6855,75 @@ def _media_backend_running(slug):
 
 _PORT_CACHE = {}
 
+# One read of the listener table, shared by every port question in the process.
+_LISTENER_SNAPSHOT: dict = {'ts': 0.0, 'ports': None}
 
-def _port_listening(port, ttl=3.0):
-    """Cheap TCP probe on localhost, cached a few seconds (media status polls)."""
-    now = time.time()
+
+def _listening_ports(ttl=1.0):
+    """Set of TCP ports that have a listener here, from one psutil snapshot.
+
+    The per-port question used to be asked with a TCP connect (0.35 s / 0.4 s
+    timeout). On Windows a connect to a closed loopback port is not refused --
+    it waits out the whole timeout -- so the media card's 11 backend ports cost
+    3.91 s per poll and /api/services' harness ports another 2.4 s (measured on
+    the Windows test VM: 11 x 0.35 s, and the same 3.87 s when re-asked through
+    _media_backend_running). One table read answers all of them in ~0 ms, which
+    is the transport the LAN checks in platform_compat already use.
+
+    A port listening on ANY interface counts. The connect asked only about
+    127.0.0.1, so a backend bound to the LAN adapter alone now reads as
+    running -- that is what 'is it up' means on this card.
+
+    None means no snapshot could be taken (no psutil, no permission); the
+    caller falls back to a real connect.
+    """
+    now = time.monotonic()
+    snap = _LISTENER_SNAPSHOT
+    if snap['ports'] is not None and now - snap['ts'] < ttl:
+        return snap['ports']
+    try:
+        import psutil
+    except ImportError:
+        return None
+    try:
+        conns = psutil.net_connections(kind='tcp')
+    except (OSError, AttributeError, psutil.Error):
+        # psutil.AccessDenied is NOT an OSError, and it is the expected answer
+        # for net_connections() on an unprivileged Windows process -- there the
+        # caller falls back to real connects rather than calling everything down.
+        return None
+    ports = {c.laddr.port for c in conns if c.status == 'LISTEN' and c.laddr}
+    # Stamped after the work: a timestamp taken before it eats the TTL of every
+    # caller whose read was slow, and the cache then never serves.
+    snap['ts'], snap['ports'] = time.monotonic(), ports
+    return ports
+
+
+def _port_connect(port, host='127.0.0.1'):
+    """The old answer: try to open the port and see if anything is home."""
+    import socket
+    try:
+        with socket.create_connection((host, int(port)), timeout=0.35):
+            return True
+    except OSError:
+        return False
+
+
+def _port_listening(port, ttl=3.0, host='127.0.0.1'):
+    """Cheap TCP probe on localhost, cached a few seconds (media status polls).
+
+    Answered from the shared listener snapshot; the connect is the fallback for
+    a machine where that table can't be read. ttl=0 means 'ask now' (a start or
+    stop wait loop), which is why the snapshot ttl stays short.
+    """
+    port = int(port)
+    now = time.monotonic()
     hit = _PORT_CACHE.get(port)
     if hit and now - hit[0] < ttl:
         return hit[1]
-    import socket
-    ok = False
-    try:
-        with socket.create_connection(('127.0.0.1', port), timeout=0.35):
-            ok = True
-    except OSError:
-        ok = False
-    _PORT_CACHE[port] = (now, ok)
+    ports = _listening_ports(ttl=0.0 if ttl <= 0 else 1.0)
+    ok = (port in ports) if ports is not None else _port_connect(port, host)
+    _PORT_CACHE[port] = (time.monotonic(), ok)
     return ok
 
 

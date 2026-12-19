@@ -4620,14 +4620,16 @@ def _harness_bin(kind):
 
 
 def _port_listening(port, host='127.0.0.1'):
-    import socket
-    try:
-        with socket.socket() as s:
-            s.settimeout(0.4)
-            s.connect((host, int(port)))
-        return True
-    except OSError:
-        return False
+    """Is anything listening on this port right now?
+
+    Delegates to installer._port_listening, which answers from one read of the
+    listener table. The socket version this replaces cost 0.4 s per CLOSED port
+    on Windows -- a connect to a closed loopback port is not refused there, it
+    waits out its timeout -- and /api/services asks about half a dozen harness
+    ports per request (2.4 s measured on the Windows test VM). ttl=0 keeps the
+    'ask now' behaviour the start/stop wait loops depend on.
+    """
+    return installer._port_listening(port, ttl=0, host=host)
 
 
 def _harness_base_url(service_key, service):
@@ -15229,7 +15231,7 @@ def _hf_token():
 
 
 _MEDIA_STATUS_TTL = 3.0
-_MEDIA_STATUS_CACHE = {'ts': 0.0, 'data': None}
+_MEDIA_STATUS_CACHE: dict = {'ts': 0.0, 'data': None}
 
 @app.route('/api/media/status')
 def media_status():
@@ -15302,7 +15304,11 @@ def media_status():
         'paiton_gpu': _gpu_info('paiton_docker', installer.detect_paiton_docker()),
         'backends': installer.media_backends_status(),
     }
-    c['ts'], c['data'] = now, payload  # type: ignore[reportGeneralTypeIssues]
+    # Stamped at completion, not at entry. The build can take longer than the
+    # TTL (it did: 4 s against a 3 s TTL on Windows), and a timestamp from
+    # before it marks every later poll as expired -- the snapshot never served
+    # and both pollers (media card 4 s, sidebar 5 s) rebuilt it every cycle.
+    c['ts'], c['data'] = time.time(), payload  # type: ignore[reportGeneralTypeIssues]
     return jsonify(payload)
 
 

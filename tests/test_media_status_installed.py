@@ -7,6 +7,7 @@ installed (the row needs a visible Stop). Detection is faked; nothing real
 is probed.
 """
 import subprocess
+import time
 
 import app as A
 
@@ -92,3 +93,29 @@ def test_running_counts_as_installed(monkeypatch):
         d = c.get('/api/media/status').get_json()
     assert d['radiance']['installed'] is True
     assert d['paiton_installed'] is True
+
+
+def test_a_build_slower_than_the_ttl_still_gets_cached(monkeypatch):
+    """The snapshot was stamped when the request STARTED, not when it finished.
+
+    On Windows the build took 4 s against a 3 s TTL, so by the time the media
+    card (4 s) or the sidebar (5 s) asked again the entry was already 'expired'
+    and both rebuilt it every cycle -- the cache covered nothing, forever. A
+    stamp taken after the work is what makes a TTL mean anything.
+    """
+    _reset_cache()
+    _patch_env(monkeypatch, rad_installed=False, rad_running=False,
+               pd_installed=False, paiton_running=False)
+    builds = []
+
+    def slow_backends():
+        builds.append(1)
+        time.sleep(0.12)          # longer than the TTL set below
+        return []
+    monkeypatch.setattr(A.installer, 'media_backends_status', slow_backends)
+    monkeypatch.setattr(A, '_MEDIA_STATUS_TTL', 0.05)
+    with A.app.test_client() as c:
+        first = c.get('/api/media/status').get_json()
+        second = c.get('/api/media/status').get_json()
+    assert len(builds) == 1, f'snapshot rebuilt {len(builds)}x back to back'
+    assert second == first

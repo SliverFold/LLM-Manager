@@ -2,6 +2,27 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.594] - 2026-12-19
+
+**Two dashboard endpoints stopped waiting on ports that were never going to
+answer.** Asking 'is this port open?' was done by connecting to it. On Linux a
+closed loopback port refuses instantly; on Windows it does not — the connect
+sits out its whole timeout. The media card asks about 11 backend ports per poll,
+which measured **3.91 s of pure waiting** on the test VM (11 × 0.35 s), and
+`/api/services` paid another 2.4 s across the harness ports (× 0.4 s). Every
+media poll re-paid it, because the snapshot that was supposed to cover it
+recorded its timestamp when the request *started*: a 4 s build against a 3 s TTL
+means the entry is already expired when the next poll arrives, so the cache
+never served and both pollers (media card 4 s, sidebar 5 s) rebuilt the world
+every cycle. Port questions are now answered from one read of the listener
+table — ~0 ms for all of them, the same transport the LAN checks already use —
+and caches stamp when the work *finishes*. Two behaviour notes, both deliberate:
+a port listening on any interface counts as listening (the connect only asked
+about 127.0.0.1, so a backend bound to the LAN adapter alone now reads as
+running, which is what 'is it up' means here), and a process that cannot read
+the table — `psutil.AccessDenied` on an unprivileged Windows service — falls
+back to real connects rather than calling every service down.
+
 # [0.5.593] - 2026-12-19
 
 **Windows Networking diagnostics stopped spending ten seconds answering one
