@@ -261,7 +261,18 @@ def _security_gate():
     if request.path.startswith('/api/fs/'):
         return None
     if _net_key_active():
-        supplied = request.headers.get('X-Manager-Token') or request.args.get('token') or ''
+        # Media can't send headers: <img>/<video>/<audio> tags load their
+        # src through the gate like any other call, and the patched fetch's
+        # X-Manager-Token header only covers fetch(). Pairing therefore also
+        # drops a SameSite=Strict cookie (token-catcher.ts) which the browser
+        # attaches to every same-site request, so thumbnails render for a
+        # paired phone instead of blank boxes. Cookies are accepted for
+        # admission but NEVER counted by the wrong-token throttle below —
+        # a stale cookie after a password rotation would otherwise DoS the
+        # owner's own image grid with 429s.
+        from_head = request.headers.get('X-Manager-Token')
+        from_qs = request.args.get('token')
+        supplied = from_head or from_qs or request.cookies.get('mgr_wall', '')
         if _net_token_ok(supplied):
             _token_fails.pop(remote, None)
             return None
@@ -279,7 +290,7 @@ def _security_gate():
         # unpaired dashboard polling away) must not accumulate toward a
         # 429 — that just DoSes the user's own browser. Brute-forcers send
         # guesses, and every guess is counted.
-        if supplied and _token_throttled(remote):
+        if (from_head or from_qs) and _token_throttled(remote):
             return jsonify({'success': False,
                             'message': 'too many bad tokens — wait a minute'}), 429
         return jsonify({'success': False, 'message':

@@ -2,6 +2,39 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.600] - 2026-12-19
+
+**The media curation tab renders on a paired phone.** Every thumbnail in the
+gallery is an `<img>` load, and a browser cannot attach the
+`X-Manager-Token` header to an image, video, audio, or download URL — only
+the patched `fetch()` carries it. On the machine itself the security gate
+exempts localhost, so the desktop tab looked healthy; over Tailscale every
+load arrives remote, and the gate 403'd all forty thumbnails into a grid of
+blank boxes. Pairing now drops the same token into a `SameSite=Strict`
+cookie (`mgr_wall`) that the browser attaches to every same-site load, and
+the gate accepts it for admission — but never counts it as a wrong-token
+guess, because after a password rotation forty stale-cookie thumbnail loads
+would otherwise trip the owner's own browser into the 403→429 throttle.
+Browsers paired before this release pick the cookie up on their next load;
+no re-pairing.
+
+# [0.5.599] - 2026-12-19
+
+**Stack backups taken on Windows can be restored again, and the Windows
+supervisor survives being killed.** `tar` members were written with `os.sep`
+— a stack snapshot archived on Windows stored `Services\...` while the
+archive reader expects `Services/...`, so the backup list showed everything
+and the restore refused everything; members now use `/` on both platforms,
+and the reader still normalizes the old backslash archives taken before the
+fix. And the Windows launcher waited on its child with `Start-Process
+-Wait`, which on PowerShell 5.1 can hang forever in a tree wait after an
+external kill — the supervisor then never respawned the backend it was
+watching; it polls `HasExited` instead. Both proven on the VM: a
+backup→restore→restart round-trip with the OpenViking card intact, and the
+backend back up within ten seconds of a force-kill. First Windows
+self-update also ran end-to-end — 0.5.598 → 0.5.599 through
+`install-manager.ps1 -Tag`, config, backups and memory state surviving.
+
 # [0.5.598] - 2026-12-19
 
 **OpenViking installs, starts, and searches on Windows.** The first real

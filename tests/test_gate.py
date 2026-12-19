@@ -61,6 +61,34 @@ def test_proxied_lan_client_without_token_refused(tok):
     assert 'token' in r.get_json()['message'].lower()
 
 
+def test_wall_cookie_admits_media_loads(tok):
+    # Media tags (<img>/<video>/<audio>) can't send X-Manager-Token; pairing
+    # drops a mgr_wall cookie the browser attaches to those loads (0.5.599).
+    tok.set_cookie('mgr_wall', TOK)
+    r = tok.get('/api/services', headers={
+        'X-Manager-Proxy': '1', 'X-Manager-Remote': '192.168.1.99'},
+        environ_base={'REMOTE_ADDR': '192.168.1.99'})
+    assert r.status_code == 200
+
+
+def test_stale_wall_cookie_never_accumulates_throttle(tok):
+    # A password rotation leaves every paired browser holding a stale cookie.
+    # Those requests must 403 WITHOUT counting toward the wrong-token 429 —
+    # otherwise a 40-thumbnail media grid DoSes the owner's own browser.
+    tok.set_cookie('mgr_wall', 'stale-guess')
+    for _ in range(15):
+        r = tok.get('/api/services', headers={
+            'X-Manager-Proxy': '1', 'X-Manager-Remote': '192.168.1.99'},
+            environ_base={'REMOTE_ADDR': '192.168.1.99'})
+        assert r.status_code == 403
+    # Same browser, now with the fresh cookie, is admitted — no 429.
+    tok.set_cookie('mgr_wall', TOK)
+    r = tok.get('/api/services', headers={
+        'X-Manager-Proxy': '1', 'X-Manager-Remote': '192.168.1.99'},
+        environ_base={'REMOTE_ADDR': '192.168.1.99'})
+    assert r.status_code == 200
+
+
 def test_proxied_lan_client_with_token_ok(tok):
     r = tok.get('/api/services', headers={
         'X-Manager-Proxy': '1', 'X-Manager-Remote': '192.168.1.99',

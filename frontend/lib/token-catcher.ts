@@ -13,14 +13,32 @@
 // password, or the Hermes chat sign-in password (the gate checks all three).
 
 if (typeof window !== 'undefined') {
+  // Wall cookie for media tags. fetch() gets the X-Manager-Token header from
+  // the patched fetch below, but <img>/<video>/<audio>/<a download> src loads
+  // cannot carry headers — on a paired-but-remote browser (phone via Tailscale)
+  // the gate 403s them and the media curation grid renders blank boxes. The
+  // same token therefore rides a SameSite=Strict cookie the browser attaches
+  // to every same-site request; the backend gate accepts it (mgr_wall) for
+  // admission but never counts it as a wrong-token guess.
+  const setWallCookie = (tok: string) => {
+    try {
+      document.cookie = `mgr_wall=${encodeURIComponent(tok)}; path=/; SameSite=Strict; max-age=315360000`;
+    } catch { /* private mode, etc. */ }
+  };
+
   try {
     const u = new URL(window.location.href);
     const tk = u.searchParams.get('token');
     if (tk) {
       localStorage.setItem('manager_token', tk);
+      setWallCookie(tk);
       u.searchParams.delete('token');
       window.history.replaceState(null, '', u.toString());
     }
+    // Browsers paired before this release: the token already sits in
+    // localStorage — one reload arms the cookie, no re-pairing needed.
+    const held = localStorage.getItem('manager_token');
+    if (held && !document.cookie.includes('mgr_wall=')) setWallCookie(held);
   } catch { /* private mode, etc. */ }
 
   const orig = window.fetch.bind(window);
@@ -91,6 +109,7 @@ if (typeof window !== 'undefined') {
           return;
         }
         localStorage.setItem('manager_token', guess);
+        setWallCookie(guess);
         window.location.reload();
       } catch {
         msg.textContent = 'Could not reach the Manager.';
