@@ -99,3 +99,14 @@ def test_exit_code_helpers_clear_their_sentinel():
                     offenders.append(f'{path.name}:{n}')
     assert offenders == [], (f'{offenders} Invoke-Checked without a $LASTEXITCODE sentinel: a '
                              'command that never ran reports PASS on the previous exit code')
+
+
+def test_litellm_verify_does_not_read_a_lazy_attribute():
+    """litellm >= ~1.80 routes module attributes through _lazy_imports, and
+    '__version__' is not in the lazy table: reading litellm.__version__ raises
+    AttributeError AFTER a perfectly good `import litellm.proxy`. Found on the
+    first Windows gateway install (0.5.598): the venv was healthy, the job was
+    red. Verify through importlib.metadata like every other modern package."""
+    src = (REPO / 'scripts' / 'windows' / 'install_litellm.ps1').read_text(encoding='utf-8')
+    assert 'import litellm.proxy' in src
+    assert 'litellm.__version__' not in src

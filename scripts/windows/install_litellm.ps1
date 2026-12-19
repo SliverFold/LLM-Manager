@@ -87,7 +87,7 @@ if ($uv) {
 #          import is the real check (installer._litellm_has_proxy does the same
 #          at detect time, through the Scripts-sibling python.exe).
 Log 'Verifying'
-Invoke-Checked 'litellm.proxy import' { & $venvPy -c "import litellm, litellm.proxy; print('litellm', litellm.__version__)" }
+Invoke-Checked 'litellm.proxy import' { & $venvPy -c "import litellm.proxy; from importlib.metadata import version; print('litellm', version('litellm'))" }
 if (-not (Test-Path $venvLitellm)) { Fail "launcher not found after install: $venvLitellm" }
 Log "Installed: $(& $venvLitellm --version 2>&1 | Select-Object -First 1)"
 Log "Done - LiteLLM installed under $Dir (proxy entry: $venvLitellm)"
