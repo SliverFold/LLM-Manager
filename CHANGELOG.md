@@ -2,6 +2,23 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.591] - 2026-12-19
+
+**The dashboard's own autostart route is no longer an open door.** Sweeping the
+*dashboard* port on the Windows guest, not just the backend, showed
+`/api/autostart` answering 200 to an unpaired LAN caller while every proxied API
+route correctly answered 403. It is not proxied: the Next server answers that path
+itself, so the Flask security gate never sees the caller. On an AppImage that meant
+any device on the network could read the AppImage path and write or delete the
+owner's login-autostart entry with no credential at all — the row is hidden in the
+UI on other installs, but the route answered anyway. The backend now publishes
+`/api/authorize`, a no-op probe that only answers when the gate would let the
+caller through, and the route asks it with the browser's pairing token plus the
+proxy's real-client stamp. One decision for both servers, and the probe sits behind
+the gate too, so a LAN caller cannot use it to promote itself. Checked against the
+running stack: unpaired LAN → 403, a backend that has no probe → 403 (fails closed
+rather than passing), local owner → would proceed; gate tests pin the passes.
+
 # [0.5.590] - 2026-12-19
 
 **A missing Hermes CLI is an answer now, not a crash.** Swept every read-only API

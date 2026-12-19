@@ -78,6 +78,24 @@ def test_lan_attacker_forging_proxy_headers_refused(tok):
     assert r.status_code == 403
 
 
+def test_authorize_probe_local_passes(tok):
+    # The probe the Next server uses for routes it answers itself (AppImage
+    # autostart control, 0.5.591): the owner's own browser behind the proxy.
+    r = tok.get('/api/authorize', headers={
+        'X-Manager-Proxy': '1', 'X-Manager-Remote': '127.0.0.1'})
+    assert r.status_code == 200 and r.get_json()['success']
+
+
+def test_authorize_probe_lan_needs_token(tok):
+    lan = {'X-Manager-Proxy': '1', 'X-Manager-Remote': '192.168.1.99'}
+    r = tok.get('/api/authorize', headers=lan,
+                environ_base={'REMOTE_ADDR': '192.168.1.99'})
+    assert r.status_code == 403
+    r = tok.get('/api/authorize', headers={**lan, 'X-Manager-Token': TOK},
+                environ_base={'REMOTE_ADDR': '192.168.1.99'})
+    assert r.status_code == 200
+
+
 def test_dns_rebinding_from_local_socket_refused(tok):
     # Loopback socket but the Host header names an attacker domain.
     r = tok.get('/api/services', headers={'Host': 'evil.example.com'})

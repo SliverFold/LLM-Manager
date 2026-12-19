@@ -295,6 +295,22 @@ def _security_gate():
         'This Manager has no network password set, so it only serves '
         'localhost. Set one (Networking card) to allow LAN/tailnet access.'}), 403
 
+@app.route('/api/authorize')
+def authorize_probe():
+    """A no-op "may this caller act?" answer, for routes the gate cannot see.
+
+    The dashboard's Next server answers a few /api paths itself — the AppImage's
+    login-autostart switch — so the before_request gate never runs for them and
+    they were reachable, unauthenticated, from anything that could reach the
+    dashboard port. Such a route asks HERE instead: the probe crosses the same
+    gate with the same headers the browser sent (X-Manager-Token plus the
+    proxy's X-Manager-Remote stamp), so there is exactly one place that decides
+    who is in, and a Next-local route can never be more open than the API. A 403
+    here means the caller has not paired; the route must refuse, not proceed.
+    """
+    return jsonify({'success': True})
+
+
 @app.errorhandler(413)
 def _upload_too_large(e):
     return jsonify({'success': False,

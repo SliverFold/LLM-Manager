@@ -63,7 +63,41 @@ function readEnabled(): boolean {
 const NOT_APPIMAGE =
   'Autostart is AppImage-only — a service install starts at boot via systemctl --user enable instead.';
 
-export async function GET() {
+// Who may touch this? The Flask security gate cannot see routes the Next server
+// answers itself, so this route asks the gate through its probe endpoint
+// (/api/authorize), forwarding the headers the browser sent: the stored pairing
+// token and the proxy's real-client stamp. Until now any device that could reach
+// the dashboard port read the AppImage path and flipped the owner's login
+// autostart with no credential at all — the row is hidden in the UI, but the
+// route answered. Failing closed when the backend is unreachable is deliberate:
+// an auth check that errors must not turn into a pass.
+async function refusal(req: NextRequest): Promise<string> {
+  const base = process.env.API_URL
+    || process.env.NEXT_PUBLIC_API_URL || 'http://localhost:9000';
+  const headers: Record<string, string> = { 'X-Manager-Proxy': '1' };
+  const tk = req.headers.get('x-manager-token');
+  if (tk) headers['X-Manager-Token'] = tk;
+  const remote = req.headers.get('x-manager-remote');
+  if (remote) headers['X-Manager-Remote'] = remote;
+  try {
+    const r = await fetch(`${base}/api/authorize`, { headers, cache: 'no-store' });
+    if (r.ok) return '';
+    return r.status === 403
+      ? 'Sign in first: open the dashboard once as http://<host>:<port>/?token=<password> '
+        + 'before changing autostart.'
+      : `The Manager refused the sign-in check (HTTP ${r.status}).`;
+  } catch {
+    return 'Cannot reach the Manager backend, so autostart cannot be checked or changed.';
+  }
+}
+
+export async function GET(req: NextRequest) {
+  const denied = await refusal(req);
+  if (denied) {
+    return NextResponse.json(
+      { success: false, supported: false, enabled: false, appimage: '', path: '', message: denied },
+      { status: 403 });
+  }
   const app = appImagePath();
   return NextResponse.json({
     success: true,
@@ -76,6 +110,10 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  const denied = await refusal(req);
+  if (denied) {
+    return NextResponse.json({ success: false, message: denied }, { status: 403 });
+  }
   const app = appImagePath();
   if (!app) {
     return NextResponse.json({ success: false, message: NOT_APPIMAGE }, { status: 400 });
