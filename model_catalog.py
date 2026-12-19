@@ -12,7 +12,8 @@ for a multi-part GGUF). For vLLM, `file` is optional (downloads the whole repo).
 `family` is the picker group label (the searchable model picker groups by it).
 
 All models are the newest releases (Amazon Ergo, Qwen 3.5 / 3.6 / 3.8 / 4,
-Gemma 4, Inkling 2, MiniCPM5), aiming for the Q4 / 4-bit variants (AWQ-4bit /
+Gemma 4, Inkling 2, MiniCPM5, Meta Muse Glimmer, NVIDIA Nemotron 3 / 3.5,
+Mistral 5 / Small 4 / Ministral 3), aiming for the Q4 / 4-bit variants (AWQ-4bit /
 INT4 / NVFP4 / MXFP4 for vLLM; Q4_K_M / Q4_0 for LM Studio). The Qwen3.8-27B
 family has 16/24/32 GB versions. Sizes are the real repo/file weights (checked
 on HF, Dec 2026).
@@ -22,6 +23,15 @@ NOT a 4-bit-on-consumer-hardware model: its smallest lossless-ish form is
 MXFP4 at 626 GB, so the GGUF entries go down to ~2-bit (IQ2_S / IQ2_XXS,
 285-361 GB) for workstation rigs. llama.cpp needs a build with PR #33485
 (merged); vLLM needs the Ergo image / nightly.
+
+Meta Muse Glimmer 1.5 (30B dense multimodal, Dec 2026) is the other end of that
+curve: 30B for ~16 GB of 4-bit weights, so it is the default pick on a 16/24 GB
+card. The newest archs — Muse Glimmer, Mistral 5 (NemoChonk), Nemotron 3.5 —
+need a CURRENT llama.cpp / LM Studio build; an engine older than the release
+refuses the file. Mistral's own repos are gated (accept the licence on HF), so
+the Mistral GGUF entries point at unsloth's ungated quants, and the ~100B ones
+(NemoChonk 95B-A7B, Mistral Small 4 119B) only fit a multi-card rig at 4-bit —
+their single-card entries are Unsloth's dynamic low-bit quants, labelled as such.
 """
 
 # vLLM models (safetensors). The Qwen3.8-27B family has 16/24/32 GB versions.
@@ -54,6 +64,25 @@ VLLM_MODELS = [
     {'slug': 'ive-4b',           'name': 'IVE-4B (BF16)',         'repo': 'illuin/IVE-4B',                  'size': '~4.5 GB', 'vram': None, 'family': 'IVE (illuin)'},
     {'slug': 'ivonnet-0.8b',     'name': 'Ivonnet-0.8B (BF16)',   'repo': 'illuin/Ivonnet-0.8B',            'size': '~0.9 GB', 'vram': None, 'family': 'Ivonnet (illuin)'},
     {'slug': 'gpt-oss-20b',      'name': 'GPT-OSS 20B (MXFP4)',   'repo': 'openai/gpt-oss-20b',            'size': '~16 GB',  'vram': 16, 'family': 'GPT-OSS'},
+
+    # --- Late-2026 releases, chosen for what a 16/24/32 GB card can actually hold.
+    # Meta Muse Glimmer 1.5 (Dec 2026): 30B multimodal, Apache 2.0. Its INT4 /
+    # NVFP4 checkpoints are the cheapest 4-bit 30B class around — 16-17 GB of
+    # weights, and it reads images and video as well as text.
+    {'slug': 'muse-glimmer-30b-int4',  'name': 'Meta Muse Glimmer 1.5 30B (INT4)',  'repo': 'meta-models/Muse-Glimmer-1.5-30B-INT4',  'size': '~16 GB', 'vram': 24, 'family': 'Meta Muse Glimmer'},
+    {'slug': 'muse-glimmer-30b-nvfp4', 'name': 'Meta Muse Glimmer 1.5 30B (NVFP4)', 'repo': 'meta-models/Muse-Glimmer-1.5-30B-NVFP4', 'size': '~17 GB', 'vram': 32, 'family': 'Meta Muse Glimmer'},
+    # NVIDIA Nemotron 3 / 3.5: sparse MoE (30B total, 3B active) so throughput
+    # stays high on a small card. NVFP4 is the 4-bit line, FP8 the 8-bit one.
+    {'slug': 'nemotron-3-nano-30b-nvfp4', 'name': 'NVIDIA Nemotron 3 Nano 30B-A3B (NVFP4)', 'repo': 'nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-NVFP4', 'size': '~19 GB', 'vram': 24, 'family': 'NVIDIA Nemotron'},
+    {'slug': 'nemotron-3.5-lightning-30b-nvfp4', 'name': 'NVIDIA Nemotron 3.5 Lightning 30B-A3B (NVFP4)', 'repo': 'nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4', 'size': '~22 GB', 'vram': 32, 'family': 'NVIDIA Nemotron'},
+    {'slug': 'nemotron-3-nano-30b-fp8', 'name': 'NVIDIA Nemotron 3 Nano 30B-A3B (FP8)', 'repo': 'nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-FP8', 'size': '~33 GB', 'vram': 48, 'family': 'NVIDIA Nemotron'},
+    # The ~100 GB class: only a multi-card rig reaches these, but they are the
+    # biggest open-weights that 4-bit makes reachable at all.
+    {'slug': 'nemotron-3-super-120b-nvfp4', 'name': 'NVIDIA Nemotron 3 Super 120B-A12B (NVFP4)', 'repo': 'nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4', 'size': '~80 GB', 'vram': None, 'family': 'NVIDIA Nemotron'},
+    # Mistral: Ministral 3 14B FP8, and Mistral 5 Nano (a.k.a. NemoChonk
+    # 95B-A7B), whose published weights are already 4-bit (MXFP4 experts).
+    {'slug': 'ministral-3-14b-fp8', 'name': 'Mistral Ministral 3 14B (FP8)', 'repo': 'mistralai/Ministral-3-14B-Instruct-2512-FP8', 'size': '~31 GB', 'vram': 48, 'family': 'Mistral'},
+    {'slug': 'mistral-5-nano-95b-mxfp4', 'name': 'Mistral 5 Nano 95B-A7B (MXFP4)', 'repo': 'mistralai/NemoChonk-Nano-95B-A7B-Preview', 'size': '~63 GB', 'vram': None, 'family': 'Mistral 5'},
 ]
 
 # LM Studio models (GGUF). The Qwen3.8-27B family has 16/24/32 GB versions.
@@ -93,6 +122,34 @@ LMSTUDIO_MODELS = [
     {'slug': 'ive-4b',           'name': 'IVE-4B (Q4_K_M)',             'repo': 'Hansda/IVE-4B-GGUF',              'file': 'IVE-4B-Q4_K_M.gguf',              'size': '~2.2 GB',  'vram': None, 'family': 'IVE (illuin)'},
     {'slug': 'ivonnet-0.8b',     'name': 'Ivonnet-0.8B (Q4_K_M)',        'repo': 'Hansda/Ivonnet-0.8B-GGUF',        'file': 'Ivonnet-0.8B-Q4_K_M.gguf',        'size': '~0.4 GB',  'vram': None, 'family': 'Ivonnet (illuin)'},
     {'slug': 'gpt-oss-20b',      'name': 'GPT-OSS 20B (Q4_K_M)',        'repo': 'unsloth/gpt-oss-20b-GGUF',       'file': 'gpt-oss-20b-Q4_K_M.gguf',         'size': '~11.6 GB', 'vram': 16, 'family': 'GPT-OSS'},
+
+    # --- Late-2026 releases, 4-bit first, one entry per card size the model
+    # actually fits. Sizes are the real GGUF bytes from the HF tree API.
+    # These archs (Muse Glimmer, Mistral 5 / NemoChonk, Nemotron 3.5) need a
+    # CURRENT llama.cpp / LM Studio build — an older engine refuses them.
+    # Meta Muse Glimmer 1.5 30B (Dec 2026, Apache 2.0, multimodal): 30B dense at
+    # ~16 GB of weights is the best 4-bit-per-GB deal in the field right now.
+    {'slug': 'muse-glimmer-30b-iq3xxs', 'name': 'Meta Muse Glimmer 1.5 30B (UD-IQ3_XXS)', 'repo': 'unsloth/Muse-Glimmer-1.5-30B-GGUF', 'file': 'Muse-Glimmer-1.5-30B-UD-IQ3_XXS.gguf', 'size': '~13 GB', 'vram': 16, 'family': 'Meta Muse Glimmer'},
+    {'slug': 'muse-glimmer-30b-q4kxl',  'name': 'Meta Muse Glimmer 1.5 30B (UD-Q4_K_XL)', 'repo': 'unsloth/Muse-Glimmer-1.5-30B-GGUF', 'file': 'Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf', 'size': '~16 GB', 'vram': 24, 'family': 'Meta Muse Glimmer'},
+    {'slug': 'muse-glimmer-30b-q6kxl',  'name': 'Meta Muse Glimmer 1.5 30B (UD-Q6_K_XL)', 'repo': 'unsloth/Muse-Glimmer-1.5-30B-GGUF', 'file': 'Muse-Glimmer-1.5-30B-UD-Q6_K_XL.gguf', 'size': '~26 GB', 'vram': 32, 'family': 'Meta Muse Glimmer'},
+    # NVIDIA Nemotron 3 Nano 30B-A3B: MoE, 3B active — fast on a modest card.
+    # Omni variant is the multimodal one (ggml-org quants, needs its mmproj sidecar).
+    {'slug': 'nemotron-3-nano-iq4xs',  'name': 'NVIDIA Nemotron 3 Nano 30B-A3B (IQ4_XS)',  'repo': 'unsloth/Nemotron-3-Nano-30B-A3B-GGUF', 'file': 'Nemotron-3-Nano-30B-A3B-IQ4_XS.gguf', 'size': '~18 GB', 'vram': 24, 'family': 'NVIDIA Nemotron'},
+    {'slug': 'nemotron-3-nano-q5km',   'name': 'NVIDIA Nemotron 3 Nano 30B-A3B (Q5_K_M)',  'repo': 'unsloth/Nemotron-3-Nano-30B-A3B-GGUF', 'file': 'Nemotron-3-Nano-30B-A3B-Q5_K_M.gguf', 'size': '~26 GB', 'vram': 32, 'family': 'NVIDIA Nemotron'},
+    {'slug': 'nemotron-3-nano-omni-q4km', 'name': 'NVIDIA Nemotron 3 Nano Omni 30B-A3B (Q4_K_M, vision)', 'repo': 'ggml-org/NVIDIA-Nemotron-3-Nano-Omni-30B-A3B-GGUF', 'file': 'NVIDIA-Nemotron-3-Nano-Omni-30B-A3B-Q4_K_M.gguf', 'size': '~22 GB', 'vram': 24, 'family': 'NVIDIA Nemotron'},
+    # Nemotron 3.5 Bolt E4B (Dec 2026): small, multimodal, quick on any card.
+    {'slug': 'nemotron-3.5-bolt-e4b-q4kxl', 'name': 'NVIDIA Nemotron 3.5 Bolt E4B (UD-Q4_K_XL)', 'repo': 'unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF', 'file': 'NVIDIA-Nemotron-3.5-Bolt-E4B-UD-Q4_K_XL.gguf', 'size': '~5 GB', 'vram': 16, 'family': 'NVIDIA Nemotron'},
+    # Mistral 5 (Dec 2026). Nano is 95B-A7B: at 4-bit it wants ~53 GB, so the
+    # single-card entries below are Unsloth's dynamic low-bit quants — the
+    # honest way to run this one on 32 GB (or both cards of a 48 GB rig).
+    {'slug': 'mistral-5-nano-iq2xxs', 'name': 'Mistral 5 Nano 95B-A7B (UD-IQ2_XXS)', 'repo': 'unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF', 'file': 'NemoChonk-Nano-95B-A7B-Preview-UD-IQ2_XXS.gguf', 'size': '~27 GB', 'vram': 32, 'family': 'Mistral 5'},
+    {'slug': 'mistral-5-nano-iq3xxs', 'name': 'Mistral 5 Nano 95B-A7B (UD-IQ3_XXS)', 'repo': 'unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF', 'file': 'NemoChonk-Nano-95B-A7B-Preview-UD-IQ3_XXS.gguf', 'size': '~41 GB', 'vram': 48, 'family': 'Mistral 5'},
+    # Mistral Small 4 119B: the other ~100 GB class pick, same low-bit logic.
+    {'slug': 'mistral-small-4-iq2xxs', 'name': 'Mistral Small 4 119B (UD-IQ2_XXS)', 'repo': 'unsloth/Mistral-Small-4-119B-2603-GGUF', 'file': 'Mistral-Small-4-119B-2603-UD-IQ2_XXS.gguf', 'size': '~35 GB', 'vram': 48, 'family': 'Mistral Small 4'},
+    {'slug': 'mistral-small-4-iq3xxs', 'name': 'Mistral Small 4 119B (UD-IQ3_XXS)', 'repo': 'unsloth/Mistral-Small-4-119B-2603-GGUF', 'file': 'Mistral-Small-4-119B-2603-UD-IQ3_XXS.gguf', 'size': '~43 GB', 'vram': 48, 'family': 'Mistral Small 4'},
+    # Ministral 3 14B (Dec 2026): the small dense Mistral, comfortable anywhere.
+    {'slug': 'ministral-3-14b-iq4xs', 'name': 'Mistral Ministral 3 14B (IQ4_XS)', 'repo': 'unsloth/Ministral-3-14B-Instruct-2512-GGUF', 'file': 'Ministral-3-14B-Instruct-2512-IQ4_XS.gguf', 'size': '~7.4 GB', 'vram': 16, 'family': 'Ministral 3'},
+    {'slug': 'ministral-3-14b-q6kxl', 'name': 'Mistral Ministral 3 14B (UD-Q6_K_XL)', 'repo': 'unsloth/Ministral-3-14B-Instruct-2512-GGUF', 'file': 'Ministral-3-14B-Instruct-2512-UD-Q6_K_XL.gguf', 'size': '~12 GB', 'vram': 16, 'family': 'Ministral 3'},
 ]
 
 

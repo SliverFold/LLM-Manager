@@ -2,6 +2,32 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.592] - 2026-12-19
+
+**The installer catalogs gained December's releases, and the class of model
+4-bit only just made usable.** Sweeping Hugging Face for what shipped since the
+last catalog pass, the interesting movement is at the cheap end. Meta's
+**Muse Glimmer 1.5** (30B dense, multimodal, Apache 2.0) comes in INT4 at ~16 GB
+of weights — a 30B model that reads images and video on a 16/24 GB card — and
+NVIDIA's **Nemotron 3 Nano 30B-A3B** (sparse MoE, 3B active) at ~18 GB IQ4_XS /
+~19 GB NVFP4, which is the fastest thing in the catalog per GB of card. The
+~100 GB tier moved as well: **Mistral 5 Nano** (NemoChonk 95B-A7B, published
+already 4-bit as MXFP4 experts, ~63 GB) and **Mistral Small 4 119B** cannot sit
+on one consumer card at a honest 4-bit (~53 GB and ~67 GB), so their single-card
+rows are Unsloth's dynamic low-bit quants — 27-43 GB, labelled IQ2_XXS / IQ3_XXS
+rather than dressed up as 4-bit — and the 48 GB rows assume a two-card rig.
+Nemotron 3 Super 120B-A12B NVFP4 (~80 GB) is there for multi-card rigs.
+
+Twenty-one new entries (8 vLLM, 13 LM Studio), each one checked against the HF
+tree API rather than estimated: the repo resolves, the **exact filename**
+resolves, and the printed size is the repo's own byte count. Two traps written
+into the catalog docstring so the next pass does not re-learn them: the newest
+archs (Muse Glimmer, Mistral 5, Nemotron 3.5) need a **current** llama.cpp / LM
+Studio build — an engine older than the release refuses the file — and
+mistralai's own repos are gated behind licence acceptance on HF, so the Mistral
+GGUF rows point at unsloth's ungated quants, which is also where the multi-shard
+downloads live.
+
 # [0.5.591] - 2026-12-19
 
 **The dashboard's own autostart route is no longer an open door.** Sweeping the
