@@ -144,12 +144,31 @@ if ($Lan) {
     Write-Output "dashboard at $frontendUrl, Networking card, and copy the command it shows."
 }
 $ok = $false
-for ($i = 0; $i -lt 60 -and -not $ok; $i++) {
+$listening = { [bool](Get-NetTCPConnection -LocalPort $ports.backend -State Listen -ErrorAction SilentlyContinue) }
+$backendOk = & $listening
+for ($i = 0; $i -lt 60 -and -not ($ok -and $backendOk); $i++) {
     Start-Sleep -Seconds 1
-    try { Invoke-WebRequest "$frontendUrl/" -UseBasicParsing -TimeoutSec 5 | Out-Null; $ok = $true } catch { }
+    if (-not $ok) {
+        try { Invoke-WebRequest "$frontendUrl/" -UseBasicParsing -TimeoutSec 5 | Out-Null; $ok = $true } catch { }
+    }
+    if (-not $backendOk) { $backendOk = & $listening }
+}
+if ($ok -and -not $backendOk) {
+    # The UI answering first is normal -- it is usually still running from the
+    # install being upgraded. So the loop used to exit while the backend was
+    # still importing, and the line printed next (manager.ps1 status) said
+    # 'port 9000: closed' on a healthy install: a false alarm at exactly the
+    # moment a user decides whether the upgrade worked. Give the backend its own
+    # budget before its state is printed or judged.
+    Write-Output 'waiting for the backend to listen...'
+    for ($i = 0; $i -lt 30 -and -not $backendOk; $i++) {
+        Start-Sleep -Seconds 1
+        $backendOk = & $listening
+    }
 }
 & $manager status
 if (-not $ok) { throw "The UI did not answer on $frontendUrl - see $env:USERPROFILE\logs\llm-manager-*.log" }
+if (-not $backendOk) { throw "the backend never listened on :$($ports.backend) - see $env:USERPROFILE\logs\llm-manager-backend.log" }
 Write-Output ''
 Write-Output "Done. UI: $frontendUrl  (backend :$($ports.backend))"
 Write-Output "Logs: $env:USERPROFILE\logs\llm-manager-backend.log, llm-manager-frontend.log"
