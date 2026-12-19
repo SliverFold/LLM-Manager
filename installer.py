@@ -116,9 +116,11 @@ def _windows_job_cmd(kind, params, operation):
         # install is a venv + pip like LiteLLM (scripts/windows/install_openviking.ps1).
         # What is NOT here is a service: who RUNS Viking is the card's mode choice,
         # and 'manager' is this platform's default because there are no systemd units
-        # to install. -EmbedApiBase / -LocalEmbed stay hand-run flags rather than job
-        # params: POSIX always builds its local embedder, so a job param there would
-        # mean two different things depending on the machine running the job.
+        # to install. POSIX always builds its local embedder; Windows cannot
+        # (llama-cpp-python ships no win wheel without a toolchain), so the embed
+        # endpoint must be STATED -- accepted here as job params (embed_api_base /
+        # local_embed -> -EmbedApiBase / -LocalEmbed), though the dashboard card
+        # does not yet prompt for them (install then fails loudly, see parity plan).
         home = os.path.expanduser(str(params.get('dir') or '~/.openviking'))
         script = 'uninstall_openviking.ps1' if operation == 'uninstall' else 'install_openviking.ps1'
         cmd = pc.script_argv(str(WIN_SCRIPTS_DIR / script)) + ['-OvHome', home]

@@ -801,3 +801,45 @@ Harness facts learned the hard way (also in the kvm-windows-vm skill):
 `services` array), there is no `/api/service/<key>/status` route (poll
 the payload), and `./winsh <path>` copies the script itself — passing it
 a `C:/...` remote path makes scp parse `C` as a hostname.
+
+## Pass 8 — 0.5.597+: OpenViking on Windows, install cancels, pairing E2E
+
+**Install cancellation (kill_tree's whole point)** — the first jobs were too
+fast or not jobs at all: the ComfyUI Windows installer correctly refuses
+without git on PATH (honest failure, logged), llama.cpp installs in <40 s at
+the VM's throughput, and `llamafile`/`koboldcpp` have installer kinds but no
+routes (phantom POST -> 404/400, nothing to cancel). The honest target was
+the GGUF model download job (`/api/installer/llamacpp-model`, kind
+`llamacpp`): cancel mid-download returned success, the job entry showed
+`cancel_requested: true, exit_code: 15`, the log ended
+`=== cancelled by user ===`, and the partial model dir was cleaned. That is
+the first real execution of `pc.kill_tree`'s Windows arm. A now test covers
+both platforms for real: `tests/test_kill_tree.py` spawns a parent+child
+(`powershell` + `ping.exe` grandchild on Windows, session leader on POSIX)
+and asserts the tree dies and re-killing reports already-gone — the Windows
+arm finally runs in CI.
+
+**Pairing E2E over the LAN** — guest :3000 from a real browser: unpaired
+dashboard shows the sign-in card (global-error -> token-catcher overlay),
+submitting the network password probes `/api/system` with `X-Manager-Token`,
+accepts it into localStorage, and every later `/api/` fetch carries it —
+`/api/services` went 403 -> 200 and the dashboard rendered live (cards,
+media, monitor) on the Windows box. `POST /api/phone-access/rotate` mints a
+fresh one-time token; tokens are single-use-in-practice (a stale one lands
+the sign-in card, not a login). Harness fact: pasting tokens into prose
+invites typographic damage — a U+2026 once rode inside a `localStorage`
+token and every header-stamped fetch then died on
+"String contains non ISO-8859-1 code point"; pass tokens through files,
+never prose.
+
+**OpenViking on Windows** — route and job exist; the first job failed by
+design: Windows cannot build the local embedder (llama-cpp-python ships no
+win wheel without a C++ toolchain) and the script refuses to guess an
+embedding endpoint (`throw` before writing anything). The job builder DOES
+accept `embed_api_base`/`local_embed` params — the stale comment claiming
+otherwise was corrected. Gap filed against the dashboard: the OV install
+card never prompts for the embed endpoint, so the Windows install card
+always fails loudly. End-to-end install in flight: host embed (bge-small
+on :8091, localhost-only) bridged to the VM net via a temporary
+`socat 10.66.0.1:8091 -> 127.0.0.1:8091` (kill when testing ends), install
+POSTed with `embed_api_base=http://10.66.0.1:8091/v1`.
