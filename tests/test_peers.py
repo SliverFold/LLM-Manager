@@ -167,12 +167,19 @@ def _live_manager():
     It polls its peers every ~20 s and rewrites the real store mid-suite, so a
     changed mtime there belongs to that process, not to a test. CI runs with no
     live Manager, so the tripwire keeps its teeth there."""
+    import urllib.error
     import urllib.request
     import app as appmod
     url = 'http://127.0.0.1:%d/api/system' % int(getattr(appmod, 'PORT', 9000))
     try:
         with urllib.request.urlopen(url, timeout=1.5) as r:
             return r.status == 200
+    except urllib.error.HTTPError:
+        # A refusal is still a Manager. The token gate answers 403 to an
+        # unauthenticated probe, and a gated Manager polls peers and rewrites
+        # the store exactly the same way — only "nothing is listening" means a
+        # changed mtime belongs to this suite.
+        return True
     except Exception:
         return False
 
