@@ -2,6 +2,28 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.589] - 2026-12-19
+
+**Windows: Networking now says when the firewall disagrees with it.** Two related
+holes, both found by uninstalling and reinstalling the test machine.
+
+1. Uninstall removed the scheduled tasks but left the inbound allow rule the
+   Networking toggle creates (`LLM-Manager-LAN`, TCP 3000/9000, LocalSubnet). A
+   machine with no Manager on it kept those ports open to the LAN forever, since
+   the only code that ever removes that rule is the toggle being switched off on a
+   machine that is still installed. Uninstall now removes it by name and by group,
+   and if it lacks administrator it finishes anyway and prints the command to
+   paste.
+2. That rule is only ever (re)created when the toggle is POSTed, so anything else
+   that takes it away left three things agreeing to lie: `security.env` said
+   `HOST=0.0.0.0`, Settings showed Networking on, `/api/phone-access` answered
+   `enabled: true` — and a LAN client got a bare connect failure, not even the
+   auth wall's 403. The GET now reads the rule instead of trusting the config
+   (present, enabled, ports, scope, and any Block rule for the Manager's own
+   interpreter, which outranks the allow) and puts the plain-language note in the
+   `message` the panel already displays. Switching Networking off and on again
+   rewrites the rule, as it always did; now you learn you need to.
+
 # [0.5.588] - 2026-12-19
 
 **Windows: turning the Manager's autostart off now reports as off.** The state

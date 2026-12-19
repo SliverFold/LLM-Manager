@@ -5933,15 +5933,34 @@ def _phone_pairing_url(tok):
 def phone_access_get():
     _kv, _order, tok, enabled = _phone_state()
     supported = _systemd_units_active()
+    message = '' if supported else (
+        'Networking needs the service install — AppImage and ad-hoc '
+        'runs stay loopback-only.')
+    fw_state = 'ok'
+    if enabled and pc.IS_WINDOWS:
+        # 'enabled' is a config fact. On Windows whether a phone can actually
+        # connect is a second fact, owned by the firewall, and only the toggle's
+        # POST rewrites that rule - so uninstall, a Windows update or a hand edit
+        # leaves this endpoint answering enabled:true about a machine that drops
+        # every LAN connection (measured on the test VM: a bare connect failure on
+        # :3000 from the LAN, not even the auth wall's 403). Read it and put the
+        # answer in the message this panel already shows.
+        try:
+            be_port, fe_port = pc.windows_manager_ports()
+        except Exception:
+            be_port, fe_port = int(os.environ.get('PORT') or 9000), DASHBOARD_PORT
+        fw_state, fw_note = pc.lan_firewall_state(
+            ports=(be_port, fe_port), watch=pc.watched_interpreters())
+        if fw_note:
+            message = (message + ' ' + fw_note).strip()
     return jsonify({
         'success': True,
         'enabled': enabled,
         'supported': supported,
+        'firewall': fw_state,
         'token': tok if enabled else '',
         'pairing_url': _phone_pairing_url(tok) if enabled else '',
-        'message': '' if supported else
-            'Networking needs the service install — AppImage and ad-hoc '
-            'runs stay loopback-only.',
+        'message': message,
     })
 
 

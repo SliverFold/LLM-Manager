@@ -502,6 +502,68 @@ def set_lan_firewall_rules(enable, ports=(9000, 3000), watch=()):
 
 
 
+def lan_firewall_state(ports=(9000, 3000), watch=()):
+    """Read-only: what a LAN caller would actually meet on Windows right now.
+
+    Returns (state, note) with state in ok|missing|disabled|stale|wide|blocked|
+    unknown. Only the Networking toggle's POST (re)creates the allow rule, so
+    every other way it can vanish leaves the config saying networking is ON while
+    the firewall is shut. Measured on the test VM after an uninstall: the
+    dashboard gave a bare connect failure on :3000 from the LAN — not even the
+    auth wall's 403 — while Settings still showed Networking on and the API said
+    enabled:true. Repairing stays set_lan_firewall_rules' job; this only refuses
+    to let 'enabled: true' stand in for 'a phone can reach it'.
+    """
+    if not IS_WINDOWS:
+        return 'ok', ''
+    wanted = [int(p) for p in ports]
+    joined = ','.join(str(p) for p in wanted)
+    q = (f"$r = Get-NetFirewallRule -Name {ps_quote(WIN_FW_RULE_NAME)} "
+         "-ErrorAction SilentlyContinue; "
+         "if (-not $r) { 'absent' } else { "
+         "$p = $r | Get-NetFirewallPortFilter; "
+         "$ports = ($p.LocalPort | Where-Object { $_ -ne 'Any' }) -join ','; "
+         "$en = [string]$r.Enabled; "
+         "$ra = ($r | Get-NetFirewallAddressFilter).RemoteAddress -join ','; "
+         "'present|' + $en + '|' + $ports + '|' + $ra }")
+    out = (_powershell(q, timeout=30).stdout or '').strip().splitlines()
+    line = out[-1].strip() if out else ''
+    if line == 'absent':
+        return 'missing', (
+            'The Windows Firewall has no LAN allow rule for this Manager, so a '
+            'phone on the same network cannot reach it even though Networking is '
+            'on. Switch Networking off and on again to recreate it; if that '
+            'fails it needs administrator once.')
+    if not line.startswith('present|'):
+        # The query itself failed (Firewall service off, cmdlets missing). Do not
+        # upgrade "cannot tell" into "ok".
+        return 'unknown', 'Could not read the Windows Firewall state, so LAN access is unverified.'
+    _, en, ports_here, remote = line.split('|', 3)
+    en, ports_here, remote = en.strip(), ports_here.strip(), remote.strip()
+    if en != 'True':
+        return 'disabled', ('The LAN firewall rule exists but is switched off, so a phone '
+                            'cannot reach the dashboard. Switch Networking off and on again.')
+    got = {p.strip() for p in ports_here.split(',') if p.strip()}
+    if 'Any' in got:
+        return 'wide', ('The LAN firewall rule allows every TCP port from the local '
+                        'subnet, not just this Manager\'s. Switch Networking off and on '
+                        'again to narrow it.')
+    if not all(str(p) in got for p in wanted):
+        return 'stale', (f'The LAN firewall rule covers {ports_here or "no ports"}, not the '
+                         f'ports this Manager listens on ({joined}). Switch Networking off and '
+                         'on again to rewrite it.')
+    if remote != 'LocalSubnet':
+        return 'wide', (f'The LAN firewall rule accepts {remote} rather than LocalSubnet, so it '
+                        'is broader than this Manager ever asks for. Switch Networking off and '
+                        'on again to narrow it.')
+    clash = find_program_block_rules(watch)
+    if clash:
+        names = ', '.join(sorted({str(c['program']) for c in clash}))
+        return 'blocked', (f'A Windows Firewall block rule for {names} outranks the allow rule. '
+                           + block_rule_note(clash))
+    return 'ok', ''
+
+
 def powershell(command, timeout=30):
     """Run a PowerShell one-liner (read-only queries: WMI, task state, CIM).
     Public because the app needs those too, not only this module."""
