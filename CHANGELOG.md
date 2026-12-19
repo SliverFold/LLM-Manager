@@ -2,6 +2,20 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.597] - 2026-12-19
+
+**The last direct HTTP probes now ask the listener table too.** Four sites
+still connected first: `_port_health` (2 s, run per port-bearing card on
+every `/api/services` poll), Ollama's `/api/ps` + `/api/version` (3 s x 2
+per metrics refresh of a stopped card), LM Studio's `/v1/models` fallback
+(3 s), and llama.cpp's `/metrics` (1.5 s per refresh even when the card is
+stopped or runs without `--metrics`). On Linux a closed port is refused at
+once, so the cost was invisible; on Windows every one of those connects
+waits out its full timeout. Each now consults the shared listener-table
+answer (`ttl=3.0`, same grace `live_context` uses), and a test fires an
+exploding `urlopen` behind the table to pin that no connect happens when
+the table says nothing is listening.
+
 # [0.5.596] - 2026-12-19
 
 **A poll cycle now really pays for one listener-table read.** 0.5.594's shared

@@ -132,3 +132,31 @@ def test_app_port_check_uses_the_shared_answer(monkeypatch):
     monkeypatch.setattr(I, '_port_listening', probe)
     assert A._port_listening(18789) is True
     assert seen == [(18789, 0, '127.0.0.1')]
+
+
+def test_http_probes_consult_the_table_first(monkeypatch):
+    """The four remaining direct HTTP probes (_port_health, ollama's
+    /api/ps + /api/version, lmstudio's /v1/models fallback, llama.cpp's
+    /metrics) are the same family: with nothing listening they should not
+    connect at all -- on Windows a closed loopback port is not refused, it
+    waits out the full 1.5-3 s timeout on every poll or metrics refresh."""
+    monkeypatch.setattr(A, '_port_listening',
+                        lambda port, ttl=0, host='127.0.0.1': False)
+
+    def explode(*a, **k):
+        raise AssertionError('HTTP probe fired on a closed port')
+    monkeypatch.setattr(A.urllib.request, 'urlopen', explode)
+
+    assert A._port_health(18765) is False
+
+    out = A._ollama_metrics(11434)
+    assert out['loaded_models'] == [] and out['detail']
+
+    m = A._llama_cpp_metrics('probe-only-key',
+                             {'name': 'x', 'default_params': {'port': 1234}})
+    assert m['cache_reported'] is False
+
+    monkeypatch.setattr(A, '_lmstudio_ps_json', lambda: None)
+    monkeypatch.setattr(A, '_lmstudio_requests_window', lambda *a: [])
+    lm = A._lmstudio_metrics({'default_params': {'port': 45987}})
+    assert 'unavailable' in lm['detail']

@@ -1029,6 +1029,13 @@ def _find_pid_psutil(pattern):
 def _port_health(port):
     """Same verdict as `curl -s localhost:PORT/health` exit 0 — any HTTP
     response counts — but in-process, no subprocess per poll."""
+    # Ask the listener table before connecting (see _port_listening): on
+    # Windows a connect to a CLOSED loopback port is not refused, it waits
+    # out this whole 2 s timeout, and /api/services runs this for every
+    # card with a port on every poll. A port missing from the table would
+    # only have timed out here anyway; ttl=3.0 shares one read per cycle.
+    if not _port_listening(port, ttl=3.0):
+        return False
     try:
         with urllib.request.urlopen(f'http://localhost:{port}/health', timeout=2) as r:
             return True
@@ -10406,6 +10413,12 @@ def _vllm_metrics_payload(service_key, auth_key=None):
 def _ollama_metrics(port):
     """Ollama live stats: loaded models + VRAM (/api/ps) and version (/api/version)."""
     out = {'loader': 'ollama', 'loaded_models': []}
+    # Gate both probes on the listener table: a stopped ollama card would
+    # otherwise pay the full 3 s timeout twice per metrics refresh (closed
+    # loopback ports are not refused on Windows -- see _port_listening).
+    if not _port_listening(port, ttl=3.0):
+        out['detail'] = f'nothing listening on port {port}'
+        return out
     try:
         with urllib.request.urlopen(f'http://localhost:{port}/api/ps', timeout=3) as r:
             ps = json.loads(r.read().decode())
@@ -10572,6 +10585,8 @@ def _lmstudio_metrics(service):
         # CLI unavailable: fall back to the server's model list.
         port = service.get('default_params', {}).get('port', 45987)
         try:
+            if not _port_listening(port, ttl=3.0):
+                raise urllib.error.URLError(f'nothing listening on port {port}')
             with urllib.request.urlopen(
                     f'http://localhost:{port}/v1/models', timeout=3) as r:
                 for m in json.loads(r.read().decode()).get('data', []):
@@ -10831,6 +10846,12 @@ def _llama_cpp_metrics(service_key, service):
     try:
         port = (service.get('port')
                 or service.get('default_params', {}).get('port') or 8010)
+        if not _port_listening(port, ttl=3.0):
+            # Stopped card or --metrics off: a connect to a closed port is
+            # not refused on Windows, it waits out this 1.5 s on every
+            # refresh (see _port_listening). The table answers instantly and
+            # the verdict below is the same as a failed fetch.
+            return out
         with urllib.request.urlopen(f'http://127.0.0.1:{port}/metrics', timeout=1.5) as r:
             pdata, _ = _parse_prom(r.read().decode())
         out['cache_reported'] = True  # --metrics live: cache buckets named
