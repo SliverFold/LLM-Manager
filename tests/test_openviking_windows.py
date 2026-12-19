@@ -175,3 +175,51 @@ def test_hermes_lookup_covers_the_official_windows_home():
     # %LOCALAPPDATA%\hermes, not ~/.hermes (verified on a real 1.0.7 install).
     for text in (inst, unw):
         assert "hermes\\config.yaml" in text
+
+
+def test_hermes_root_windows_layout(tmp_path, monkeypatch):
+    """A Windows Hermes lives at %LOCALAPPDATA%\\hermes, NOT ~/.hermes
+    (confirmed against a 1.0.7 install.ps1 box). hermes_root() is the one
+    seam every profile site reads — if it regresses, the OV card's installed
+    state, profile dropdown and Update All targeting all silently go false."""
+    monkeypatch.setattr(pc, 'IS_WINDOWS', True)
+    monkeypatch.delenv('HERMES_HOME', raising=False)
+    monkeypatch.setattr(Path, 'home', classmethod(lambda cls: tmp_path))
+    lad = tmp_path / 'AppData' / 'Local'
+    monkeypatch.setenv('LOCALAPPDATA', str(lad))
+    # Nothing installed at LOCALAPPDATA -> POSIX-shaped fallback, no crash.
+    assert installer.hermes_root() == tmp_path / '.hermes'
+    # A real home (config.yaml present) wins.
+    real = lad / 'hermes'
+    real.mkdir(parents=True)
+    (real / 'config.yaml').write_text('model:\n', encoding='utf-8')
+    assert installer.hermes_root() == real
+    # HERMES_HOME always overrides (the test/odd-install seam).
+    monkeypatch.setenv('HERMES_HOME', str(tmp_path / 'custom'))
+    assert installer.hermes_root() == tmp_path / 'custom'
+
+
+def test_profile_sites_follow_windows_root(tmp_path, monkeypatch):
+    """Profile resolution AND the OV profile enumeration must come from the
+    Windows home — the guest bug this pins: OV showed installed=False to
+    Update All while the card had just installed it, because detection kept
+    looking under ~/.hermes."""
+    monkeypatch.setattr(pc, 'IS_WINDOWS', True)
+    monkeypatch.delenv('HERMES_HOME', raising=False)
+    monkeypatch.setattr(Path, 'home', classmethod(lambda cls: tmp_path))
+    lad = tmp_path / 'AppData' / 'Local'
+    monkeypatch.setenv('LOCALAPPDATA', str(lad))
+    root = lad / 'hermes'
+    prof = root / 'profiles' / 'work'
+    (prof / 'plugins' / 'openviking').mkdir(parents=True)
+    (root / 'config.yaml').write_text('model:\n', encoding='utf-8')
+    (prof / 'config.yaml').write_text("memory:\n  provider: openviking\n",
+                                      encoding='utf-8')
+    (prof / 'plugins' / 'openviking' / '__init__.py').write_text('', encoding='utf-8')
+
+    home, name = installer._hermes_profile_home('work')
+    assert home == prof and name == 'work'
+
+    profs = {p['id']: p for p in installer.detect_openviking_profiles()}
+    assert 'work' in profs, profs
+    assert profs['work']['plugin'] and profs['work']['configured']

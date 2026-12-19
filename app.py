@@ -4471,7 +4471,7 @@ def switch_hermes_port():
     #    add its bin dir explicitly)
     try:
         env = os.environ.copy()
-        env['PATH'] = env.get('PATH', '') + os.pathsep + os.path.expanduser('~/.hermes/hermes-agent/.hermes/bin')
+        env['PATH'] = env.get('PATH', '') + os.pathsep + installer.hermes_extra_path()
         result = subprocess.run(
             ['hermes', 'config', 'set', 'model.base_url', base_url],
             capture_output=True, text=True, timeout=10, env=env
@@ -4527,7 +4527,7 @@ def get_hermes_current():
     import re
     try:
         env = os.environ.copy()
-        env['PATH'] = env.get('PATH', '') + os.pathsep + os.path.expanduser('~/.hermes/hermes-agent/.hermes/bin')
+        env['PATH'] = env.get('PATH', '') + os.pathsep + installer.hermes_extra_path()
         result = subprocess.run(
             ['hermes', 'config', 'get', 'model.base_url'],
             capture_output=True, text=True, timeout=10, env=env
@@ -4547,7 +4547,7 @@ def get_hermes_context():
     """Return the current Hermes model.context_length (the global context pin)."""
     try:
         env = os.environ.copy()
-        env['PATH'] = env.get('PATH', '') + os.pathsep + os.path.expanduser('~/.hermes/hermes-agent/.hermes/bin')
+        env['PATH'] = env.get('PATH', '') + os.pathsep + installer.hermes_extra_path()
         result = subprocess.run(
             ['hermes', 'config', 'get', 'model.context_length'],
             capture_output=True, text=True, timeout=10, env=env
@@ -4578,7 +4578,7 @@ def set_hermes_context():
 
     try:
         env = os.environ.copy()
-        env['PATH'] = env.get('PATH', '') + os.pathsep + os.path.expanduser('~/.hermes/hermes-agent/.hermes/bin')
+        env['PATH'] = env.get('PATH', '') + os.pathsep + installer.hermes_extra_path()
         result = subprocess.run(
             ['hermes', 'config', 'set', 'model.context_length', str(ctx)],
             capture_output=True, text=True, timeout=10, env=env
@@ -4591,7 +4591,7 @@ def set_hermes_context():
     # Verify it landed
     try:
         env = os.environ.copy()
-        env['PATH'] = env.get('PATH', '') + os.pathsep + os.path.expanduser('~/.hermes/hermes-agent/.hermes/bin')
+        env['PATH'] = env.get('PATH', '') + os.pathsep + installer.hermes_extra_path()
         verify = subprocess.run(
             ['hermes', 'config', 'get', 'model.context_length'],
             capture_output=True, text=True, timeout=10, env=env
@@ -5289,7 +5289,7 @@ def get_hermes_webapp_link():
                 return jsonify({'success': False,
                                 'message': f'Unknown Hermes profile: {profile}'}), 400
         env = os.environ.copy()
-        env['PATH'] = env.get('PATH', '') + os.pathsep + os.path.expanduser('~/.hermes/hermes-agent/.hermes/bin')
+        env['PATH'] = env.get('PATH', '') + os.pathsep + installer.hermes_extra_path()
         if not shutil.which('hermes', path=env.get('PATH')):
             # A live cloud endpoint still needs the Hermes CLI to serve a webapp.
             # Without it Popen raises FileNotFoundError and this route answers a
@@ -5393,8 +5393,10 @@ _webapp_pending_restart = {}  # profile|'' -> {'host': target, 'argv': [restart 
 
 def _hermes_profiles_root():
     """Root of Hermes profile dirs. One seam so tests (and odd installs)
-    can point it somewhere else without patching Path.home globally."""
-    return Path.home() / '.hermes' / 'profiles'
+    can point it somewhere else without patching Path.home globally.
+    installer.hermes_root() handles the Windows layout (%LOCALAPPDATA%\\hermes);
+    patch HERMES_HOME or monkeypatch that seam in tests."""
+    return installer.hermes_root() / 'profiles'
 
 
 def _webapp_profile_from_args(service_key='', profile=''):
@@ -8811,7 +8813,7 @@ def _hermes_profiles_boot_check(profiles_root=None):
     Idempotent: _apply_profile_settings only shells out when a value actually
     differs, and a key whose hash marker no longer matches is re-verified
     against the live card (the silent 401 class)."""
-    root = Path(profiles_root) if profiles_root else (Path.home() / '.hermes' / 'profiles')
+    root = Path(profiles_root) if profiles_root else (installer.hermes_root() / 'profiles')
     for key, service in list(SERVICES.items()):
         try:
             profile = _hermes_profile_for_service(key, service)
@@ -8844,7 +8846,7 @@ def _point_hermes_profile_at_gateway(service_key, service):
     dedicated gw_<service> profile — the user's default/main profile is never
     silently re-pointed through the gateway."""
     profile = f'gw_{service_key}'[:60]
-    pdir = Path.home() / '.hermes' / 'profiles' / profile
+    pdir = installer.hermes_root() / 'profiles' / profile
     env = _hermes_env()
     created = not (pdir / 'config.yaml').exists()
     if created:
@@ -8891,7 +8893,7 @@ def _gateway_profile_routes_refresh(profiles_root=None, reason=''):
     merely stopped still owns its name, and an orphaned profile's owner may want
     any route at all — guessing there would silently move someone's chat to a
     different model, so it gets reported instead."""
-    root = Path(profiles_root) if profiles_root else (Path.home() / '.hermes' / 'profiles')
+    root = Path(profiles_root) if profiles_root else (installer.hermes_root() / 'profiles')
     if not root.is_dir():
         return []
     try:
@@ -9098,7 +9100,7 @@ def _ensure_cloud_hermes_profile(eid, ep, model_id):
         slug = _profile_slug(ep.get('name') or '') or eid[:8]
         taken = {(e.get('hermes_profile') or '') for k, e in eps.items() if k != eid}
         profile = f'cloud-{slug}-{eid[:6]}' if f'cloud-{slug}' in taken else f'cloud-{slug}'
-    pdir = Path.home() / '.hermes' / 'profiles' / profile
+    pdir = installer.hermes_root() / 'profiles' / profile
     env = _hermes_env()
     created = not (pdir / 'config.yaml').exists()
     if created:
@@ -9423,7 +9425,7 @@ def _hermes_bin():
 
 def _hermes_profile_homes():
     """Every Hermes home on this box: the default plus each profile."""
-    base = Path.home() / '.hermes'
+    base = installer.hermes_root()
     homes = [base]
     pdir = base / 'profiles'
     if pdir.is_dir():
@@ -9433,7 +9435,7 @@ def _hermes_profile_homes():
 
 def _profile_name(home):
     """'default' for the root home, the dir name for profiles/*."""
-    return 'default' if home == Path.home() / '.hermes' else home.name
+    return 'default' if home == installer.hermes_root() else home.name
 
 
 def _hermes_skins():
@@ -9445,7 +9447,7 @@ def _hermes_skins():
     skins, seen = [], set()
     binpath = _hermes_bin()
     if binpath:
-        env = dict(os.environ, HERMES_HOME=str(Path.home() / '.hermes'))
+        env = dict(os.environ, HERMES_HOME=str(installer.hermes_root()))
         try:
             p = subprocess.run([binpath, 'skin', 'list'],
                                capture_output=True, text=True, timeout=30, env=env)
@@ -11361,7 +11363,7 @@ def _ensure_hermes_profile(service_key, service):
     profile = _hermes_profile_for_service(service_key, service)
     if not profile:
         return profile  # the default profile (the user's main profile) — already configured
-    pdir = Path.home() / '.hermes' / 'profiles' / profile
+    pdir = installer.hermes_root() / 'profiles' / profile
     env = _hermes_env()
     created = not (pdir / 'config.yaml').exists()
     if created:
@@ -11433,7 +11435,7 @@ def _ensure_strata_hermes_profile(service_key, service):
     profile = _hermes_profile_for_service(service_key, service)
     if not profile:
         return profile
-    pdir = Path.home() / '.hermes' / 'profiles' / profile
+    pdir = installer.hermes_root() / 'profiles' / profile
     env = _hermes_env()
     created = not (pdir / 'config.yaml').exists()
     if created:
@@ -13950,7 +13952,7 @@ def _map_system_venvs():
 def _map_system_chats():
     """Chat files: Hermes profile sessions (per profile + default) and LM Studio."""
     chats = []
-    hermes = Path.home() / '.hermes'
+    hermes = installer.hermes_root()
     prof_root = hermes / 'profiles'
 
     def _count(p):
@@ -17093,12 +17095,12 @@ def hermes_profiles_remove():
     name = (body.get('profile') or '').strip()
     if not name or name == 'default' or '/' in name or '\\' in name or name.startswith('.') or '..' in name:
         return jsonify({'success': False, 'message': 'invalid profile name'}), 400
-    home = Path.home() / '.hermes' / 'profiles' / name
+    home = installer.hermes_root() / 'profiles' / name
     if not home.is_dir():
         _HPROF_CACHE['data'] = None  # list was stale (profile already gone)
         return jsonify({'success': False, 'message': 'profile not found'}), 404
     env = _hermes_env()
-    env['HERMES_HOME'] = str(Path.home() / '.hermes')  # pin: profiles live under the root home
+    env['HERMES_HOME'] = str(installer.hermes_root())  # pin: profiles live under the root home
     try:
         subprocess.run(['hermes', 'profile', 'delete', name, '-y'],
                        capture_output=True, text=True, timeout=60, env=env)

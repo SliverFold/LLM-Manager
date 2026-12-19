@@ -1242,7 +1242,7 @@ def detect_hermes():
     m = re.search(r'Hermes Agent v([\d.]+)', txt)
     out['version'] = m.group(1) if m else None
     # webapp enabled in config.yaml?
-    cfg = Path.home() / '.hermes' / 'config.yaml'
+    cfg = hermes_root() / 'config.yaml'
     if cfg.exists():
         try:
             m = re.search(r'^\s*webapp:\s*\n\s*enabled:\s*(true|false)', cfg.read_text(), re.M)
@@ -2362,34 +2362,61 @@ def openviking_supervise():
     return notes
 
 
+def hermes_root():
+    """Hermes home ROOT — where config.yaml, active_profile and profiles/ live.
+
+    POSIX is ~/.hermes. Windows is NOT: a real install (verified against a
+    1.0.7 install.ps1 box) keeps the home at %LOCALAPPDATA%\\hermes, and
+    ~/.hermes never exists there. HERMES_HOME env always wins. This is the
+    single seam every hermes-profile site resolves through — patch this (or
+    the env var) in tests, never Path.home globally.
+    """
+    env = os.environ.get('HERMES_HOME')
+    if env:
+        return Path(env)
+    if pc.IS_WINDOWS:
+        lad = os.environ.get('LOCALAPPDATA')
+        if lad:
+            cand = Path(lad) / 'hermes'
+            if (cand / 'config.yaml').exists():
+                return cand
+    return Path.home() / '.hermes'
+
+
+def hermes_extra_path():
+    """PATH addition that makes the hermes CLI reachable (POSIX: the source-
+    checkout bin; Windows: the install home's bin under %LOCALAPPDATA%)."""
+    if pc.IS_WINDOWS:
+        return str(hermes_root() / 'bin')
+    return os.path.expanduser('~/.hermes/hermes-agent/.hermes/bin')
+
+
 def _hermes_profile_home(profile=''):
     """Resolve a Hermes profile id to (home_dir, resolved_name).
 
-    '' -> sticky default (~/.hermes/active_profile), else 'default'.
-    'default' lives at ~/.hermes (the root); other profiles at
-    ~/.hermes/profiles/<name>.
+    '' -> sticky default (active_profile at the home root), else 'default'.
+    'default' lives at the home root; other profiles at <root>/profiles/<name>.
     """
     p = (profile or '').strip().strip('"').strip("'")
+    root = hermes_root()
     if not p:
-        active = Path.home() / '.hermes' / 'active_profile'
+        active = root / 'active_profile'
         try:
             p = active.read_text(encoding='utf-8').strip()
         except OSError:
             p = ''
     if not p or p == 'default':
-        return Path.home() / '.hermes', (p or 'default')
-    return Path.home() / '.hermes' / 'profiles' / p, p
+        return root, (p or 'default')
+    return root / 'profiles' / p, p
 
 
 def _hermes_bin():
     """Locate the hermes CLI (manager jobs run with a minimal PATH).
 
-    The fallback candidates are the POSIX install layouts. On Windows it is
-    `shutil.which('hermes')` or nothing, and that is not a dead end users hit:
-    the Windows Desktop launch goes through the Start-menu AUMID
-    (launch_hermes_desktop above) and never needs this. The list is left
-    unexpanded rather than guessed at — this box has never seen a Windows
-    Hermes install to confirm where it puts its launcher."""
+    The fallback candidates are the POSIX install layouts. Windows: Hermes
+    installs its CLI at %LOCALAPPDATA%\\hermes\\bin\\hermes.exe (confirmed
+    against a real 1.0.7 install.ps1 box — the old comment claimed we had
+    never seen a Windows install, so the list was left unexpanded)."""
     b = shutil.which('hermes')
     if b:
         return b
@@ -2398,6 +2425,13 @@ def _hermes_bin():
         p = Path.home() / cand
         if p.exists() and os.access(p, os.X_OK):
             return str(p)
+    if pc.IS_WINDOWS:
+        lad = os.environ.get('LOCALAPPDATA')
+        if lad:
+            for name in ('hermes.exe', 'hermes'):
+                p = Path(lad) / 'hermes' / 'bin' / name
+                if p.exists():
+                    return str(p)
     return None
 
 
@@ -2636,7 +2670,7 @@ def detect_openviking_profiles():
     installer dropdown (✓ = plugin + memory provider both set). Cheap:
     file/config checks only, no CLI. Same profile enumeration as
     detect_vcc_profiles."""
-    root = Path.home() / '.hermes'
+    root = hermes_root()
     try:
         sticky = (root / 'active_profile').read_text(encoding='utf-8').strip()
     except OSError:
@@ -2665,7 +2699,7 @@ def detect_vcc_profiles():
     dropdown. 'default' lives at ~/.hermes (root); the rest under
     ~/.hermes/profiles/<name>. is_default marks the sticky default
     (~/.hermes/active_profile, else 'default')."""
-    root = Path.home() / '.hermes'
+    root = hermes_root()
     try:
         sticky = (root / 'active_profile').read_text(encoding='utf-8').strip()
     except OSError:
@@ -2723,15 +2757,15 @@ def detect_orphan_profiles(live_names):
     matching card is an orphan — e.g. left behind when a card was removed
     before the manager learned to clean up, or from a pre-reinstall
     install whose service list a fresh install wiped."""
-    pdir = Path.home() / '.hermes' / 'profiles'
+    pdir = hermes_root() / 'profiles'
     out = []
-    # 'default' is the root profile (~/.hermes itself, not under profiles/) —
+    # 'default' is the root profile (the home itself, not under profiles/) —
     # `hermes profile list` counts it, so the card must too or the total
     # reads one short. It is the vLLM :8000 service's chat profile and can
     # never be an orphan or deleted from the card. Root-home size is NOT
     # scanned: ~/.hermes holds caches/backups, so a size there would be
     # misleading and slow; session count still reads fine.
-    root = Path.home() / '.hermes'
+    root = hermes_root()
     if (root / 'config.yaml').exists():
         out.append({
             'id': 'default',
@@ -2790,7 +2824,7 @@ def copy_vcc_plugin(profile=''):
         return False, f'no Hermes profile config at {home}'
     if _vcc_plugin_dir(home):
         return True, 'already installed'
-    root = Path.home() / '.hermes'
+    root = hermes_root()
     cands = []
     if (root / 'config.yaml').exists():
         cands.append(root)
@@ -2837,7 +2871,7 @@ def provision_openviking(profile=''):
     # 1. plugin: copy from a donor profile — no network, no CLI (the plugin
     #    dir IS the install; deps are the Hermes runtime's own).
     if not (home / 'plugins' / 'openviking' / '__init__.py').exists():
-        root = Path.home() / '.hermes'
+        root = hermes_root()
         cands = [root] if (root / 'config.yaml').exists() else []
         pdir = root / 'profiles'
         if pdir.is_dir():
