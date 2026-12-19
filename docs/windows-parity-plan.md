@@ -944,3 +944,22 @@ fired 13:57:54 (7 s); Manager :9000 answers 0.5.597; OV :1934 LISTEN, parent
 chain backend -> openviking-server.exe (backend spawned it itself, no manual
 start); cold `ov find` scored 0.846 through the host bridges. Hermes needs no
 autostart (user-launched).
+
+# Pass 12 — Update All on Windows
+
+POST /api/installer/update-all on the guest: llama.cpp, LiteLLM, KoboldAI all
+`done` in ~40 s total; Hermes honestly `skipped` (its job drives
+install_hermes.sh — a Windows update via `hermes update` is a separate wiring
+item). OpenViking initially VANISHED from the sweep: the Python detection side
+still hardcoded ~/.hermes (same bug class as the ps1 scripts, ~20 sites).
+Fixed with one installer.hermes_root() seam: HERMES_HOME env ->
+%LOCALAPPDATA%\hermes (when it has config.yaml) -> ~/.hermes; hermes_bin now
+finds %LOCALAPPDATA%\hermes\bin\hermes.exe too. Linux behavior unchanged;
+HERMES_HOME pins now actually respected on both. Then the OV update job
+reached its target and failed 'no embedding endpoint' — the param-free Update
+re-run demanded a stated embedder while the kept ov.conf sat right there;
+param-free runs now inherit embedding+VLM endpoints/model/keys from the conf
+(explicit args win). Witnessed green: 'embedding: reusing ... (update run)'
+x2, plugin 'already up to date', card installed+running after. Known noise:
+hermes plugins refresh prints 'Skipped Node deps' warning — Hermes CLI's own
+line, plugin works.
