@@ -191,6 +191,23 @@ def test_rollback_refuses_a_non_git_install_in_words(monkeypatch):
     assert 'WinError' not in msg
 
 
+def test_apply_refuses_a_non_git_install_before_touching_anything(monkeypatch):
+    """The action path has to answer the way rollback does. Measured on a real
+    Windows install (no .git, no git on PATH) before this guard: a POST here
+    wrote a settings snapshot and then answered 'git pull failed (fast-forward
+    only): [WinError 2] The system cannot find the file specified' — the one
+    updater message a release install was still allowed to show."""
+    _no_git(monkeypatch)
+    snapshots = []
+    monkeypatch.setattr(app, 'make_stack_backup', lambda *a, **k: snapshots.append(a))
+    r = app.app.test_client().post('/api/updater/apply', json={})
+    assert r.status_code == 400
+    msg = r.get_json()['message']
+    assert 'not a git checkout' in msg and 'install-manager.ps1' in msg
+    assert 'WinError' not in msg
+    assert snapshots == [], 'a snapshot for a pull that can never run'
+
+
 def test_manager_version_is_one_line_even_though_version_file_is_two():
     """VERSION line 2 is the release date. The peer wire (hello/services) and
     the updater both read line 1; announcing two lines made two Managers of the

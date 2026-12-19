@@ -5945,6 +5945,27 @@ def phone_access_get():
     })
 
 
+def _lan_fw_note(want):
+    """Create (or remove) the Windows LAN firewall rules and return the note the
+    Networking toggle should show. '' on Linux, where the bind needs no help.
+
+    One helper for both the toggle path and the already-on repair, so the
+    scoped rules and their wording can't drift apart. The Manager's own
+    interpreter is passed as `watch`: Windows may hold a Block rule for it
+    (a dismissed firewall prompt), and that rule outranks the Allow we just
+    made — the note has to say so instead of the toggle claiming LAN access.
+    """
+    if not pc.IS_WINDOWS:
+        return ''
+    try:
+        be_port, fe_port = pc.windows_manager_ports()
+    except Exception:
+        be_port, fe_port = int(os.environ.get('PORT') or 9000), DASHBOARD_PORT
+    _ok, msg = pc.set_lan_firewall_rules(want, ports=(be_port, fe_port),
+                                         watch=pc.watched_interpreters())
+    return (' ' + msg) if msg else ''
+
+
 @app.route('/api/phone-access', methods=['POST'])
 def phone_access_set():
     global MANAGER_TOKEN
@@ -5952,9 +5973,16 @@ def phone_access_set():
     want = bool(body.get('enabled'))
     kv, order, cur_tok, cur_enabled = _phone_state()
     if want and cur_enabled:
-        # already on — just re-issue the pairing URL, no service churn
+        # already on — just re-issue the pairing URL, no service churn. On
+        # Windows the firewall rules are still (re)created here: an install
+        # that turned Networking on while rule creation was broken ends up
+        # bound to 0.0.0.0 with no allow rule at all, and a short-circuit that
+        # skips the repair means the user can never fix it without first
+        # switching Networking off and waiting for both services to re-bind.
         return jsonify({'success': True, 'enabled': True, 'token': cur_tok,
-                        'pairing_url': _phone_pairing_url(cur_tok)})
+                        'pairing_url': _phone_pairing_url(cur_tok),
+                        'message': ('Networking was already on.'
+                                    + _lan_fw_note(True))})
     if not _systemd_units_active():
         return jsonify({'success': False, 'message':
                         'Networking needs the service install — AppImage '
@@ -5976,18 +6004,14 @@ def phone_access_set():
         _peers_mod.configure(token='')   # shared-token probes stop
         _peers_mod.stop()                # silent: no announce/browse offline
     _write_security_env(kv, order)
-    fw_note = ''
+    fw_note = _lan_fw_note(want)
     if pc.IS_WINDOWS:
         # Windows needs two things Linux gets for free: the launcher must learn
         # the new bind address (config/security.env, read at each start) and the
         # firewall must allow LAN callers, or the 0.0.0.0 bind just refuses
-        # everything with a timeout. Say so plainly if the rule failed (admin).
-        try:
-            be_port, fe_port = pc.windows_manager_ports()
-        except Exception:
-            be_port, fe_port = int(os.environ.get('PORT') or 9000), DASHBOARD_PORT
-        _fw_ok, fw_msg = pc.set_lan_firewall_rules(want, ports=(be_port, fe_port))
-        fw_note = (' ' + fw_msg) if fw_msg else ''
+        # everything with a timeout. The rules are _lan_fw_note's job; it says
+        # plainly if they failed (admin), so the toggle never looks like it
+        # worked while every LAN caller times out.
         pc.restart_manager_windows('backend', delay=1)
         pc.restart_manager_windows('frontend', delay=1)
     else:
@@ -6090,9 +6114,17 @@ def _firewall_info(api_port):
     # local subnet because that is all mDNS ever crosses.
     if pc.IS_WINDOWS:
         kind, status = 'windows', 'unknown'
-        commands = [
-            f'netsh advfirewall firewall add rule name="LLM-Manager {p}" '
-            f'dir=in action=allow protocol=TCP localport={p}' for p in ports]
+        # Print the rule the Networking toggle itself creates. The loose netsh
+        # lines this panel used to show opened each port to every remote
+        # address — more than the app ever asks for — and they said nothing
+        # about the failure mode that actually bit a real install: an enabled
+        # Block rule for python.exe (from a dismissed firewall prompt), which
+        # outranks any Allow and drops LAN callers with no trace.
+        create, _remove = pc.win_fw_commands(ports=ports)
+        commands = [create]
+        clash = pc.find_program_block_rules(pc.watched_interpreters())
+        if clash:
+            commands.append(pc.block_rule_note(clash).split('Run: ', 1)[-1])
         commands.append(
             'netsh advfirewall firewall add rule name="LLM-Manager mDNS" '
             'dir=in action=allow protocol=UDP localport=5353 remoteip=LocalSubnet')
@@ -9538,6 +9570,17 @@ def updater_check():
 def updater_apply():
     """Apply updates: git pull --ff-only, rebuild + redeploy the frontend,
     then restart the backend service (detached — it kills this process)."""
+    # A release-shaped install (Windows installer, zip, AppImage) has no .git
+    # and often no git at all. Without this guard the calls below answer with
+    # the OS error string — measured on a real Windows install as
+    # "git pull failed (fast-forward only): [WinError 2] The system cannot
+    # find the file specified" — and a settings snapshot gets written for a
+    # pull that was never going to happen.
+    if not _is_git_checkout():
+        return jsonify({'success': False,
+                        'message': 'This install is not a git checkout, so there is no update to '
+                                   'pull. Update it by re-running install-manager.ps1 (Windows) or '
+                                   'install.sh (Linux) instead.'}), 400
     # Record the commit currently running as the rollback point (the updater
     # is the only thing that moves this checkout, so "the commit before the
     # last pull" is exactly the last-good code state). Settings are snapshotted

@@ -11,6 +11,7 @@ reported success while the dashboard stayed unreachable from the LAN
 """
 import pathlib
 import re
+import sys
 from types import SimpleNamespace
 
 import platform_compat as pc
@@ -56,13 +57,13 @@ def test_restart_does_not_repin_the_loopback_bind(monkeypatch):
     assert argv[-5:] == ['restart', '-Component', 'backend', '-DelaySeconds', '1'], argv
 
 
-def _capturing_powershell(monkeypatch, returncode=0):
+def _capturing_powershell(monkeypatch, returncode=0, stdout=''):
     calls = []
 
     def fake(command, timeout=30):
         calls.append(command)
         return SimpleNamespace(
-            returncode=returncode, stdout='',
+            returncode=returncode, stdout=stdout,
             stderr='Access is denied.' if returncode else '')
 
     monkeypatch.setattr(pc, '_powershell', fake)
@@ -123,3 +124,83 @@ def test_linux_never_touches_the_firewall(monkeypatch):
     monkeypatch.setattr(pc, 'IS_WINDOWS', False)
     ok, msg = pc.set_lan_firewall_rules(True)
     assert ok and msg == '' and calls == []
+
+
+_BLOCK_LINE = ('C:\\users\\mgrtest\\appdata\\local\\programs\\python\\python312\\python.exe'
+               '|TCP Query User{A9D448A8-E477-4B0B-9A88-C9568CD10BB8}'
+               '|Public')
+
+
+def test_the_toggle_names_the_block_rule_that_defeats_it(monkeypatch):
+    """Measured on a real Windows install: Networking reported 'Firewall opened
+    for LAN callers' and meant it, while an enabled inbound BLOCK for
+    python.exe -- which Windows writes on the Public profile when a firewall
+    prompt is dismissed -- outranked that Allow and dropped every LAN SYN. The
+    pairing URL timed out forever; the same request answered 403 the moment the
+    block was flipped. A success message that promises access the firewall is
+    refusing is worse than no message."""
+    monkeypatch.setattr(pc, 'IS_WINDOWS', True)
+    exe = _BLOCK_LINE.split('|')[0]
+    calls = _capturing_powershell(monkeypatch, stdout=_BLOCK_LINE)
+    ok, msg = pc.set_lan_firewall_rules(True, ports=(9000, 3000), watch=(exe,))
+    assert ok
+    assert 'Firewall opened' in msg
+    assert 'BLOCKING' in msg and 'Public' in msg, msg
+    assert 'Set-NetFirewallRule' in msg, 'the message must carry the command that clears it'
+    query = [c for c in calls if 'Action Block' in c]
+    assert query, 'the block rules were never looked for'
+    # $_.Program is null on every rule that is not program-scoped, so reaching
+    # for a method on it aborts the whole pipeline and the search reports a
+    # clean firewall. The program has to come from the application filter.
+    assert 'Get-NetFirewallApplicationFilter' in query[0], query[0]
+    assert '$_.Program.' not in query[0], 'null-unsafe method call on $_.Program'
+
+
+def test_a_clean_firewall_gets_no_conflict_sentence(monkeypatch):
+    """The repair runs on every toggle-on, so it must stay silent when there is
+    nothing wrong -- a scary sentence on a healthy machine is its own bug."""
+    monkeypatch.setattr(pc, 'IS_WINDOWS', True)
+    calls = _capturing_powershell(monkeypatch)
+    ok, msg = pc.set_lan_firewall_rules(True, ports=(9000, 3000), watch=(sys.executable,))
+    assert ok and 'Firewall opened' in msg and 'BLOCKING' not in msg
+    assert len(calls) == 2, 'expected the create plus one block-rule query'
+
+
+def test_a_venv_watch_covers_the_base_interpreter(monkeypatch):
+    """Windows fires program firewall rules on the process IMAGE, and a venv
+    python.exe re-execs its base interpreter, so the image is the base python
+    while sys.executable names the venv path. Watching only sys.executable
+    reported a clean firewall on the machine where a Block rule for the base
+    python.exe was the whole outage."""
+    monkeypatch.setattr(sys, 'executable', r'C:\app\.venv\Scripts\python.exe')
+    monkeypatch.setattr(sys, '_base_executable', r'C:\Python312\python.exe')
+    watch = pc.watched_interpreters()
+    assert r'C:\app\.venv\Scripts\python.exe' in watch
+    assert r'C:\Python312\python.exe' in watch, 'the image Windows matches is missing'
+    assert len(watch) == len(set(watch)), 'no duplicates'
+
+
+def test_turning_networking_on_twice_still_repairs_the_firewall(monkeypatch):
+    """The repair has to be reachable without ceremony. On the measured machine
+    Networking was already on -- turned on by a build whose rule creation was
+    broken -- so the toggle short-circuited, answered without a word about the
+    firewall, and the user could only fix it by switching Networking off and
+    waiting for both services to re-bind."""
+    import app
+    monkeypatch.setattr(pc, 'IS_WINDOWS', True)
+    monkeypatch.setattr(pc, 'windows_manager_ports', lambda: (9000, 3000))
+    seen = []
+
+    def fake_fw(want, ports=(), watch=()):
+        seen.append((want, ports, watch))
+        return True, 'Firewall opened for LAN callers on port(s) 9000,3000.'
+
+    monkeypatch.setattr(pc, 'set_lan_firewall_rules', fake_fw)
+    monkeypatch.setattr(app, '_phone_state',
+                        lambda: ({'HOST': '0.0.0.0'}, ['HOST'], 'mk-test', True))
+    r = app.app.test_client().post('/api/phone-access', json={'enabled': True})
+    assert r.status_code == 200
+    body = r.get_json()
+    assert body['message'].startswith('Networking was already on. Firewall opened'), body
+    assert seen and seen[0][0] is True and list(seen[0][1]) == [9000, 3000]
+    assert sys.executable in seen[0][2], 'the Manager must watch its own interpreter'

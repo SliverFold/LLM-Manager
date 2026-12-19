@@ -102,7 +102,11 @@ def test_firewall_commands_open_mdns_for_peer_discovery(monkeypatch):
     mdns = [c for c in d['commands'] if '5353' in c]
     assert len(mdns) == 1, d['commands']
     assert 'protocol=UDP localport=5353' in mdns[0] and 'remoteip=LocalSubnet' in mdns[0]
-    assert [p for p in (3000, 9000, 9120) if f'localport={p}' in ' '.join(d['commands'])] == [3000, 9000, 9120]
+    rule = [c for c in d['commands'] if 'LocalPort' in c]
+    assert len(rule) == 1, d['commands']
+    assert [p for p in (3000, 9000, 9120) if str(p) in rule[0]] == [3000, 9000, 9120], rule[0]
+    assert 'RemoteAddress LocalSubnet' in rule[0], \
+        'the pasted rule must be subnet-scoped; the old netsh lines opened each port to the world'
 
     d = _fw(monkeypatch, windows=False,
             which_map={'ufw': '/usr/sbin/ufw'}, run_out={'ufw': 'Status: active\n'})

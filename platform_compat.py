@@ -364,7 +364,88 @@ def _fw_needs_admin(err):
                                   'denied access', 'administrat'))
 
 
-def set_lan_firewall_rules(enable, ports=(9000, 3000)):
+def watched_interpreters():
+    """Every interpreter image this process could be matched by.
+
+    A Windows venv's python.exe is a stub that re-execs the base interpreter:
+    the running process image is C:\\...\\Python312\\python.exe while
+    sys.executable reports the .venv path. Windows keys program-scoped firewall
+    rules on the image, so watching only sys.executable read a clean firewall on
+    a machine where a Block rule for the base python.exe was dropping every LAN
+    SYN. Both paths cost nothing to check."""
+    out = []
+    for path in (sys.executable, getattr(sys, '_base_executable', None),
+                 os.path.realpath(sys.executable)):
+        if path and path not in out:
+            out.append(path)
+    return out
+
+
+def find_program_block_rules(exes):
+    """Enabled inbound Block rules that name one of these executables.
+
+    Windows writes rules like this by itself when a firewall prompt is
+    dismissed: 'Allow access on private networks only' leaves a
+    Public-profile Block for that program covering every port. A Block
+    outranks the scoped Allow we create, so a Manager running on that
+    interpreter can bind 0.0.0.0, hold an enabled Allow rule for its own port,
+    and still drop every LAN SYN. Measured on a real install: the pairing URL
+    timed out forever, and the moment those two python.exe blocks were flipped
+    to Allow the same request answered 403 — the Manager's own auth wall, which
+    proves the drop was the firewall and not the bind.
+
+    Returns [{'program','name','profile'}]; [] when nothing conflicts.
+    """
+    if not IS_WINDOWS:
+        return []
+    wanted = [str(e).lower() for e in (exes or ()) if e]
+    if not wanted:
+        return []
+    lst = ','.join(ps_quote(e) for e in wanted)
+    # The program lives on the rule's *application filter*, not on the rule
+    # object: $_.Program is null for anything not program-scoped, and calling
+    # ToLower() on it kills the whole Where-Object pipeline mid-flight (measured
+    # on the machine this function exists for). Join from rule to filter, and let
+    # -contains do its native case-insensitive compare.
+    script = (f"$ex = @({lst}); "
+              "Get-NetFirewallRule -Direction Inbound -Action Block -Enabled True | "
+              "Get-NetFirewallApplicationFilter | "
+              "Where-Object { $ex -contains $_.Program } | "
+              "ForEach-Object { $r = $_ | Get-NetFirewallRule; "
+              "$_.Program + [char]124 + $r.Name + [char]124 + $r.Profile }")
+    try:
+        r = _powershell(script, timeout=60)
+    except Exception:
+        # A diagnostics panel and a settings toggle must not fall over because a
+        # read-only firewall query failed; silence here just means "no conflict
+        # sentence", which is what this function already returns most of the time.
+        return []
+    found = []
+    for line in r.stdout.splitlines():
+        parts = [p.strip() for p in line.split('|')]
+        if len(parts) == 3:
+            found.append({'program': parts[0], 'name': parts[1], 'profile': parts[2]})
+    return found
+
+
+def block_rule_note(clash):
+    """The sentence that names a conflict, or '' when there is none. It hands
+    over the command rather than running it: the block usually encodes something
+    the user actually clicked, so silently reversing their decision is not ours
+    to make."""
+    if not clash:
+        return ''
+    first = clash[0]
+    more = f' (+{len(clash) - 1} more)' if len(clash) > 1 else ''
+    fix = ('powershell -Command "Set-NetFirewallRule -Name '
+           f"{ps_quote(first['name'])} -Action Allow\"")
+    return (' But Windows is also BLOCKING '
+            f"{first['program']} on {first['profile']} networks{more} — a rule "
+            'from a dismissed firewall prompt that outranks ours, so LAN callers '
+            f'still time out until it is cleared. Run: {fix}')
+
+
+def set_lan_firewall_rules(enable, ports=(9000, 3000), watch=()):
     """Windows has no equivalent of systemd's EnvironmentFile, and its firewall
     denies inbound by default, so a LAN-exposed dashboard also needs scoped
     rules — without them phone access binds 0.0.0.0 and still refuses every
@@ -372,7 +453,10 @@ def set_lan_firewall_rules(enable, ports=(9000, 3000)):
     internet-facing scope) and removed again when Networking goes off.
     Returns (ok, message); the message reports the real failure — elevation only
     when the OS said access denied — because the toggle otherwise looks like it
-    worked while every LAN caller times out."""
+    worked while every LAN caller times out. `watch` names executables to look
+    for a blocking rule (the Manager's own interpreter): a Block for that
+    program outranks the Allow just created, so the success message has to say
+    so rather than promise access the firewall is refusing."""
     if not IS_WINDOWS:
         return True, ''
     joined = ','.join(str(int(p)) for p in ports)
@@ -382,7 +466,8 @@ def set_lan_firewall_rules(enable, ports=(9000, 3000)):
         return True, ''          # idempotent: nothing to do if there were none
     r = _powershell(create, timeout=60)
     if r.returncode == 0:
-        return True, f'Firewall opened for LAN callers on port(s) {joined}.'
+        return True, (f'Firewall opened for LAN callers on port(s) {joined}.'
+                      + block_rule_note(find_program_block_rules(watch)))
     err = (r.stderr or r.stdout or '').strip().replace('\r', ' ')[:200]
     paste = ("powershell -Command \"New-NetFirewallRule -DisplayName "
              f"'{WIN_FW_DISPLAY_NAME}' -Group '{WIN_FW_GROUP}' -Direction Inbound "
