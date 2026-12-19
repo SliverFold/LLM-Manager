@@ -70,6 +70,21 @@ def _capturing_powershell(monkeypatch, returncode=0, stdout=''):
     return calls
 
 
+def _no_netsh(monkeypatch):
+    """Force the PowerShell path in tests that are about the cmdlet contract.
+
+    The Windows firewall checks ask `netsh` first (0.05-0.34 s vs 5-9 s for the
+    cmdlets), so on a real Windows runner an unstubbed netsh answers these tests
+    for itself and the cmdlet assertions describe a call that never happened.
+    Making netsh unavailable is what the code's fallback branch is for; the netsh
+    path is covered in test_windows_firewall_rules.py and
+    test_windows_lan_firewall_state.py.
+    """
+    def _missing(args, timeout=30):
+        raise FileNotFoundError('netsh')
+    monkeypatch.setattr(pc, '_netsh', _missing)
+
+
 def test_windows_frontend_installs_the_gateway_wrapper():
     """manager-server.js stamps the real client socket and makes pairing work.
     The Windows frontend build shipped stock Next server.js, so once Networking
@@ -140,6 +155,7 @@ def test_the_toggle_names_the_block_rule_that_defeats_it(monkeypatch):
     block was flipped. A success message that promises access the firewall is
     refusing is worse than no message."""
     monkeypatch.setattr(pc, 'IS_WINDOWS', True)
+    _no_netsh(monkeypatch)
     exe = _BLOCK_LINE.split('|')[0]
     calls = _capturing_powershell(monkeypatch, stdout=_BLOCK_LINE)
     ok, msg = pc.set_lan_firewall_rules(True, ports=(9000, 3000), watch=(exe,))
@@ -160,6 +176,7 @@ def test_a_clean_firewall_gets_no_conflict_sentence(monkeypatch):
     """The repair runs on every toggle-on, so it must stay silent when there is
     nothing wrong -- a scary sentence on a healthy machine is its own bug."""
     monkeypatch.setattr(pc, 'IS_WINDOWS', True)
+    _no_netsh(monkeypatch)
     calls = _capturing_powershell(monkeypatch)
     ok, msg = pc.set_lan_firewall_rules(True, ports=(9000, 3000), watch=(sys.executable,))
     assert ok and 'Firewall opened' in msg and 'BLOCKING' not in msg
@@ -172,6 +189,7 @@ def test_windows_firewall_status_is_a_real_answer_not_a_shrug(monkeypatch):
     profile Enabled flags needs no elevation, and a failed probe still has to
     refuse rather than guess."""
     monkeypatch.setattr(pc, 'IS_WINDOWS', True)
+    _no_netsh(monkeypatch)
     _capturing_powershell(monkeypatch, stdout='1,1,1\n')
     assert pc.win_firewall_status() == 'on'
     _capturing_powershell(monkeypatch, stdout='0,0,0')
