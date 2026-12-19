@@ -364,6 +364,29 @@ def _fw_needs_admin(err):
                                   'denied access', 'administrat'))
 
 
+def win_firewall_status():
+    """'on' / 'off' / 'unknown' — is Windows actually filtering inbound?
+
+    Networking diagnostics used to print 'unknown' for every Windows install,
+    which reads as "no idea what the firewall is doing" on the one platform
+    where the firewall is the thing that breaks LAN access. Reading the three
+    profiles' Enabled flags needs no elevation. 'on' if ANY profile is enabled:
+    for a LAN caller the question is whether something will filter its SYN, and
+    one enabled profile is enough to do that."""
+    if not IS_WINDOWS:
+        return 'unknown'
+    try:
+        r = _powershell("(Get-NetFirewallProfile | "
+                        "ForEach-Object { [int][bool]$_.Enabled }) -join ','",
+                        timeout=15)
+    except Exception:
+        return 'unknown'
+    flags = [f for f in (r.stdout or '').strip().split(',') if f in ('0', '1')]
+    if not flags:
+        return 'unknown'
+    return 'on' if '1' in flags else 'off'
+
+
 def watched_interpreters():
     """Every interpreter image this process could be matched by.
 

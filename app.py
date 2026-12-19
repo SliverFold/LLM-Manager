@@ -6113,7 +6113,7 @@ def _firewall_info(api_port):
     # which reads as a bug rather than a firewall policy. Kept scoped to the
     # local subnet because that is all mDNS ever crosses.
     if pc.IS_WINDOWS:
-        kind, status = 'windows', 'unknown'
+        kind, status = 'windows', pc.win_firewall_status()
         # Print the rule the Networking toggle itself creates. The loose netsh
         # lines this panel used to show opened each port to every remote
         # address — more than the app ever asks for — and they said nothing

@@ -166,6 +166,22 @@ def test_a_clean_firewall_gets_no_conflict_sentence(monkeypatch):
     assert len(calls) == 2, 'expected the create plus one block-rule query'
 
 
+def test_windows_firewall_status_is_a_real_answer_not_a_shrug(monkeypatch):
+    """The Networking panel printed 'unknown' for every Windows install — the one
+    platform where the firewall is the thing that breaks LAN access. Reading the
+    profile Enabled flags needs no elevation, and a failed probe still has to
+    refuse rather than guess."""
+    monkeypatch.setattr(pc, 'IS_WINDOWS', True)
+    _capturing_powershell(monkeypatch, stdout='1,1,1\n')
+    assert pc.win_firewall_status() == 'on'
+    _capturing_powershell(monkeypatch, stdout='0,0,0')
+    assert pc.win_firewall_status() == 'off'
+    _capturing_powershell(monkeypatch, returncode=1, stdout='')
+    assert pc.win_firewall_status() == 'unknown', 'a failed probe must not claim either way'
+    monkeypatch.setattr(pc, 'IS_WINDOWS', False)
+    assert pc.win_firewall_status() == 'unknown', 'must not shell out to PowerShell on Linux'
+
+
 def test_a_venv_watch_covers_the_base_interpreter(monkeypatch):
     """Windows fires program firewall rules on the process IMAGE, and a venv
     python.exe re-execs its base interpreter, so the image is the base python
