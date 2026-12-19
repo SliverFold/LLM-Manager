@@ -303,7 +303,12 @@ Log "Hermes profile: $ProfileId -> $profileHome"
 $env:HERMES_HOME = $profileHome
 
 $hermesCmd = $null
-foreach ($cand in @('hermes', (Join-Path $HOME '.local\bin\hermes.exe'),
+# The official Windows Hermes (install.ps1 / MSIX) lives in %LOCALAPPDATA%\hermes\bin
+# and reaches PATH only through a NEW shell -- a service or ssh session carries the
+# old environment, so Get-Command 'hermes' alone misses it right after install.
+foreach ($cand in @('hermes',
+                    (Join-Path $env:LOCALAPPDATA 'hermes\bin\hermes.exe'),
+                    (Join-Path $HOME '.local\bin\hermes.exe'),
                     (Join-Path $profileHome 'bin\hermes.exe'),
                     (Join-Path $profileHome 'hermes-agent\.hermes\bin\hermes.exe'))) {
     $found = Get-Command $cand -ErrorAction SilentlyContinue

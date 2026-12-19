@@ -60,7 +60,10 @@ Log "hermes profile home: $hermesHome"
 
 $hermes = Get-Command hermes -ErrorAction SilentlyContinue
 if (-not $hermes) {
-    foreach ($cand in @((Join-Path $HOME '.local\bin\hermes.exe'),
+    # Same homes the installer enumerates: the official Windows Hermes lands in
+    # %LOCALAPPDATA%\hermes\bin and only reaches PATH through a new shell.
+    foreach ($cand in @((Join-Path $env:LOCALAPPDATA 'hermes\bin\hermes.exe'),
+                        (Join-Path $HOME '.local\bin\hermes.exe'),
                         (Join-Path $hermesHome 'bin\hermes.exe'))) {
         if (Test-Path $cand) { $hermes = Get-Command $cand -ErrorAction SilentlyContinue; break }
     }

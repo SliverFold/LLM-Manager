@@ -159,3 +159,15 @@ def test_installers_probe_the_vlm_endpoint_loudly():
         assert '/models' in text
     assert 'Probe-Endpoint' in ps
     assert 'VLM_PROBE' in sh
+
+
+def test_hermes_lookup_covers_the_official_windows_home():
+    """install.ps1 / MSIX put hermes in %LOCALAPPDATA%\\hermes\\bin, and a service
+    or ssh session keeps the PRE-install PATH -- so enumerating homes is not
+    optional, Get-Command 'hermes' alone finds nothing right after the CLI is
+    installed. Both directions must look: wire AND unwire."""
+    inst = (REPO / 'scripts' / 'windows' / 'install_openviking.ps1').read_text(encoding='utf-8')
+    unw = (REPO / 'scripts' / 'windows' / 'uninstall_openviking.ps1').read_text(encoding='utf-8')
+    for text in (inst, unw):
+        assert "hermes\\bin\\hermes.exe" in text
+        assert 'LOCALAPPDATA' in text
