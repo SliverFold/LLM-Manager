@@ -92,6 +92,35 @@ def test_smoke_job_installs_what_the_bootstrap_ships():
     assert 'Get-ScheduledTask' in smoke, 'smoke must verify start-at-logon registered'
 
 
+def test_prereq_probe_refuses_the_microsoft_store_alias():
+    """On a stock Windows 11 image 'python' is a stub, not an interpreter.
+
+    %LOCALAPPDATA%\\Microsoft\\WindowsApps\\python.exe is on PATH out of the box and
+    only prints "Python was not found; run without arguments to install from the
+    Microsoft Store" before exiting 9009. A prereq check built on Get-Command
+    accepts it, so -WithPrereqs never installs Python and windows\\setup.ps1 dies at
+    'python -m venv failed' - reproduced on a clean Windows 11 26100 VM, and
+    invisible to windows-latest CI, which ships a real Python.
+
+    The bootstrap cannot dot-source (it runs before the package is unpacked), so
+    it carries its own copy of the probe. This test is what keeps the two copies
+    from drifting back apart.
+    """
+    prereqs = _read('windows', 'prereqs.ps1')
+    boot = _read('windows', 'install-manager.ps1')
+    setup = _read('windows', 'setup.ps1')
+    for name, src in (('windows/prereqs.ps1', prereqs), ('windows/install-manager.ps1', boot)):
+        assert 'Microsoft\\WindowsApps' in src, f'{name}: probe no longer rejects the Store alias path'
+        assert 'Python was not found' in src, f'{name}: probe no longer checks what the stub prints'
+        assert 'Test-NativeTool' in src, f'{name}: probe function renamed'
+    # setup.ps1 uses the shared file rather than a second implementation.
+    assert ". (Join-Path $PSScriptRoot 'prereqs.ps1')" in setup
+    assert 'Get-UsablePython' in setup, 'setup.ps1 no longer runs the interpreter before using it'
+    # No prereq list may go back to trusting a filename.
+    assert "Get-Command $_ -ErrorAction SilentlyContinue" not in boot
+    assert "'python', 'node', 'npm'" not in setup
+
+
 def test_windows_command_lines_do_not_use_the_ie_engine():
     """`iwr https://... | iex` dies on current Windows before anything downloads.
 

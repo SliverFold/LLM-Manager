@@ -51,10 +51,55 @@ $zipUrl = if ($Tag -eq 'latest') { "$base/latest/download/$asset" } else { "$bas
 Write-Output "install dir: $To"
 Write-Output "package:     $zipUrl"
 
-# --- prerequisites (setup.ps1 needs python, node, npm on PATH) ---
-$missing = @('python', 'node', 'npm') | Where-Object { -not (Get-Command $_ -ErrorAction SilentlyContinue) }
+# --- prerequisites (setup.ps1 needs a working python, node, npm) ---
+# Same rule as windows/prereqs.ps1, carried here on purpose: this bootstrap runs
+# before the package is unpacked, so it cannot dot-source that file. The contract
+# test keeps the two copies of the probe agreeing.
+#
+# Get-Command alone is not enough. On a stock Windows 11 image 'python' resolves
+# to the Microsoft Store app-execution alias in ...\Microsoft\WindowsApps, a stub
+# that prints "Python was not found; run without arguments to install from the
+# Microsoft Store ..." and exits 9009. Accepting that stub is exactly what made
+# -WithPrereqs skip Python and the install die two steps later at
+# 'python -m venv failed' (clean Windows 11 26100 VM; GitHub's runner images ship
+# a real Python, so CI never sees it).
+function Test-NativeTool {
+    param([string]$Name)
+    $cmd = Get-Command $Name -ErrorAction SilentlyContinue
+    if (-not $cmd) { return $false }
+    if ($cmd.Source -like '*\Microsoft\WindowsApps\*') { return $false }
+    # Only the Python family is run-and-checked; node and npm are not stub-prone
+    # and probing them invents failures (this probe reported 'missing npm' on a
+    # box where npm 11.21.3 was on PATH and working).
+    if ($Name -notin @('python', 'py')) { return $true }
+    $probe = if ($Name -eq 'py') { @('-3', '-c', 'import sys; print(sys.executable)') }
+             else { @('-c', 'import sys; print(sys.executable)') }
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $global:LASTEXITCODE = -1
+        $out = & $Name @probe 2>&1
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+    if ($LASTEXITCODE -ne 0) { return $false }
+    if (($out -join ' ') -match 'Python was not found') { return $false }
+    return $true
+}
+
+# setup.ps1 drives either 'python' or the python.org 'py' launcher, and the alias
+# cannot shadow 'py', so Python counts as present when either one runs.
+$pythonOk = (Test-NativeTool 'python') -or (Test-NativeTool 'py')
+$missing = @('node', 'npm') | Where-Object { -not (Test-NativeTool $_) }
+if (-not $pythonOk) { $missing = @('python') + $missing }
 if ($missing) {
     Write-Output "missing on PATH: $($missing -join ', ')"
+    if (('python' -in $missing) -and (Get-Command python -ErrorAction SilentlyContinue)) {
+        Write-Output ("note: the 'python' on PATH is the Microsoft Store alias " +
+                      "($((Get-Command python).Source)), which is not an interpreter. -WithPrereqs " +
+                      'installs a real one; you can also turn the alias off under Settings > Apps > ' +
+                      'Advanced app settings > App execution aliases.')
+    }
     $winget = Get-Command winget -ErrorAction SilentlyContinue
     if ($WithPrereqs -and $winget) {
         # winget installs per-user here (no admin). PATH is not refreshed for the

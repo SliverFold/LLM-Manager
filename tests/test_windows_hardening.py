@@ -115,3 +115,19 @@ def test_localai_gallery_asked_the_posix_data_home_only(tmp_path, monkeypatch):
     monkeypatch.setattr(installer.pc, 'IS_WINDOWS', False)
     got = installer.list_media_models('localai')['models']
     assert [m['downloaded'] for m in got] == [False], got
+
+
+def test_native_exit_codes_never_come_back_through_the_output_stream():
+    """A PowerShell function's return value IS its output stream, so a helper that
+    runs npm and returns LASTEXITCODE yields npm's own lines plus the code. A caller
+    comparing that against 0 with -ne gets array FILTERING, not a comparison: any
+    non-empty result is true, so a command that prints to stdout always "failed".
+    setup.ps1 did exactly this, and a clean Windows 11 VM reported
+    'npm install failed (exit  up to date in 469ms 0)' for an install that had just
+    succeeded -- while the silent 'python -m venv' step passed by accident. The exit
+    code now leaves the helper in $script:NATIVE_RC and no caller captures the call."""
+    text = _read('windows/setup.ps1')
+    assert '$script:NATIVE_RC = $LASTEXITCODE' in text
+    assert '$script:NATIVE_RC -ne 0' in text
+    for trap in ('return $LASTEXITCODE', 'if ((Invoke-Native', '= Invoke-Native'):
+        assert trap not in text, trap

@@ -10,6 +10,7 @@
 param([switch]$Lan, [switch]$NoAutostart)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ports.ps1')
+. (Join-Path $PSScriptRoot 'prereqs.ps1')
 $frontendUrl = "http://127.0.0.1:$($ports.frontend)"
 $repo = Split-Path $PSScriptRoot -Parent
 Set-Location $repo
@@ -17,14 +18,26 @@ $bind = if ($Lan) { '0.0.0.0' } else { '127.0.0.1' }
 $launcher = Join-Path $PSScriptRoot 'launcher.ps1'
 $manager = Join-Path $PSScriptRoot 'manager.ps1'
 
+# The exit code leaves this function OUT OF BAND, in $script:NATIVE_RC.
+# A PowerShell function's return value is its entire output stream, so a native
+# command's stdout is part of what 'Invoke-Native ...' yields, and returning
+# LASTEXITCODE simply appends the code to that stream. Callers here compared the
+# call's result to 0 with -ne, and on an ARRAY -ne FILTERS instead of comparing: a
+# non-empty result is true, so any command that prints to stdout "failed" no matter
+# what it returned. That is how a clean Windows 11 VM reported 'npm install failed
+# (exit  up to date in 469ms 0)' for an install that had just succeeded, and why the
+# Windows installer never got past step 2: npm prints a summary line, while the steps
+# that did pass (python -m venv) happen to print nothing.
+$script:NATIVE_RC = 0
 function Invoke-Native {
-    # Run a native command (pip, npm, ...) and return its exit code.
-    # Windows PowerShell 5.1 turns a native command's stderr into a TERMINATING
-    # error while 'Stop' is in effect, and pip/npm write notices and progress
-    # there every day: the setup would abort in the middle of a good install,
-    # before the exit-code check below could say what really happened. So drop
-    # to Continue for the call itself and judge the result by exit code - the
-    # same shape install_llamacpp.ps1 uses for 'llama-server --version'.
+    # Run a native command (pip, npm, ...) and record its exit code in
+    # $script:NATIVE_RC. Windows PowerShell 5.1 turns a native command's stderr
+    # into a TERMINATING error while 'Stop' is in effect, and pip/npm write
+    # notices and progress there every day: the setup would abort in the middle
+    # of a good install, before the exit-code check below could say what really
+    # happened. So drop to Continue for the call itself and judge the result by
+    # exit code - the same shape install_llamacpp.ps1 uses for 'llama-server
+    # --version', and the same shape Invoke-Checked uses in the install_* scripts.
     param([string]$Exe, [string[]]$Arguments)
     $prev = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
@@ -33,23 +46,35 @@ function Invoke-Native {
         # LASTEXITCODE, and a stale 0 from the previous step reads as success.
         $global:LASTEXITCODE = -1
         & $Exe @Arguments
+        $script:NATIVE_RC = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $prev
     }
-    return $LASTEXITCODE
 }
 
-foreach ($tool in 'python', 'node', 'npm') {
-    if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "$tool is not on PATH - install it first" }
+foreach ($tool in 'node', 'npm') {
+    if (-not (Test-NativeTool $tool)) { throw "$tool is not on PATH - install it first" }
+}
+# 'python' needs more than Get-Command: on a stock Windows 11 image the name
+# resolves to the Microsoft Store app-execution alias, a stub that prints
+# "Python was not found..." and exits 9009. Run the interpreter instead of
+# trusting the filename, and fall back to the python.org 'py' launcher, which the
+# alias cannot shadow. (Reproduced on a clean Windows 11 26100 VM.)
+$py = Get-UsablePython
+if (-not $py) {
+    throw ("python is not usable on this machine. If 'where python' points at " +
+           '...\AppData\Local\Microsoft\WindowsApps\python.exe that is the Microsoft Store ' +
+           'alias, not Python: run install-manager.ps1 -WithPrereqs, or install Python from ' +
+           "python.org (its 'py' launcher works here with no PATH changes).")
 }
 
 Write-Output '[1/4] Python venv + dependencies'
 if (-not (Test-Path '.venv\Scripts\python.exe')) {
-    if ((Invoke-Native 'python' @('-m', 'venv', '.venv')) -ne 0) { throw 'python -m venv failed' }
+    Invoke-Native $py.Exe ($py.Pre + @('-m', 'venv', '.venv'))
+    if ($script:NATIVE_RC -ne 0) { throw "$($py.Exe) -m venv failed (exit $script:NATIVE_RC)" }
 }
-if ((Invoke-Native '.venv\Scripts\python.exe' @('-m', 'pip', 'install', '-q', '-r', 'requirements.txt')) -ne 0) {
-    throw 'pip install failed'
-}
+Invoke-Native '.venv\Scripts\python.exe' @('-m', 'pip', 'install', '-q', '-r', 'requirements.txt')
+if ($script:NATIVE_RC -ne 0) { throw "pip install failed (exit $script:NATIVE_RC)" }
 
 Write-Output '[2/4] Frontend build (Next.js standalone)'
 # frontend\node_modules regularly passes 260 characters. Windows can lift the
@@ -65,7 +90,23 @@ if ($lp -ne 1) {
 }
 & $manager stop -Component frontend
 Push-Location frontend
-if ((Invoke-Native 'npm' @('install')) -ne 0) { Pop-Location; throw 'npm install failed' }
+# npm's summary line goes to stdout, which is exactly the case the exit-code bug
+# above could never survive - this step was Windows install death #1. A retry is
+# still worth having: registry hiccups and antivirus holding a file mid-extract
+# (EPERM/EBUSY in node_modules) are ordinary transients on Windows, and re-running
+# is cheap because the venv and the unpacked files are kept.
+$npmArgs = @('install', '--no-audit', '--no-fund')
+Invoke-Native 'npm' $npmArgs
+if ($script:NATIVE_RC -ne 0) {
+    Write-Output "npm install failed (exit $script:NATIVE_RC) - retrying once"
+    Invoke-Native 'npm' $npmArgs
+}
+if ($script:NATIVE_RC -ne 0) {
+    Pop-Location
+    throw ("npm install failed twice (exit $script:NATIVE_RC). npm's own error is above; re-running " +
+           'this installer is safe (the venv and downloaded files are kept). If it mentions a path or ' +
+           'CreateFile, this machine needs LongPathsEnabled=1 - the note above has the command.')
+}
 & .\build.ps1 -NoRestart
 Pop-Location
 
