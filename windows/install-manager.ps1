@@ -167,8 +167,25 @@ try {
     New-Item -ItemType Directory -Force $To | Out-Null
 
     Write-Output "installing into $To (existing .venv is kept; the archive never contains one)"
+    # Clear the Mark-of-the-Web on the PAYLOAD, before it is copied in. Sweeping
+    # $To instead walked the PREVIOUS install's node_modules, and on a box with
+    # LongPathsEnabled=0 -- the Windows default -- one path in there sat past
+    # MAX_PATH: Unblock-File answered FileNotFound, 'Stop' made that fatal, and
+    # the bootstrap had already stopped the running install three lines earlier.
+    # A .d.ts five folders deep therefore left the user with nothing installed
+    # and nothing running. The payload is also the only tree that can carry a
+    # zone marker at all; npm's own output never did.
+    $unblockSkipped = 0
+    foreach ($f in Get-ChildItem -Path $src -Recurse -File -Force -ErrorAction SilentlyContinue) {
+        try {
+            Unblock-File -LiteralPath $f.FullName -ErrorAction Stop
+        } catch {
+            # One unreadable file is not a reason to abandon an install.
+            $unblockSkipped++
+        }
+    }
+    if ($unblockSkipped) { Write-Output "  ($unblockSkipped file(s) could not be unblocked; continuing)" }
     Copy-Item -Path (Join-Path $src '*') -Destination $To -Recurse -Force
-    Get-ChildItem -Path $To -Recurse -File -ErrorAction SilentlyContinue | Unblock-File
 
     # setup.ps1 does the venv, the frontend build and the two logon tasks.
     $setupArgs = @('-File', (Join-Path $To 'windows\setup.ps1'))
@@ -183,7 +200,14 @@ try {
         $global:LASTEXITCODE = -1
         & powershell @setupArgs
     }
-    if ($LASTEXITCODE -ne 0) { throw "setup.ps1 failed (exit $LASTEXITCODE) - see its output above" }
+    if ($LASTEXITCODE -ne 0) {
+        # This bootstrap STOPPED a working install to replace its files. If setup
+        # then fails, throwing alone leaves the machine with nothing running --
+        # the user's dashboard is gone and the upgrade looked like a deletion.
+        # Bring back what was there best-effort, then report the real failure.
+        & (Join-Path $To 'windows\manager.ps1') start 2>$null | Out-Null
+        throw "setup.ps1 failed (exit $LASTEXITCODE) - see its output above; the install was restarted if it could start"
+    }
 
     $ver = try { (Get-Content (Join-Path $To 'VERSION') -ErrorAction Stop | Select-Object -First 1) } catch { 'unknown' }
     # Ask the installed tree which ports it actually runs on: config\windows-ports.json
