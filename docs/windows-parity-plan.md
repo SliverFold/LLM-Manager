@@ -904,3 +904,39 @@ silently watches nothing.
   endpoint merely down warns. Keys go through request headers, never argv
   (argv is world-readable to process queries — this harness proves it daily).
   Card UI fields for the keys remain pending.
+
+# Pass 11 — Hermes on Windows: real install reshapes the OV card (GREEN)
+
+Installed Hermes v1.0.7 (official install.ps1) on the guest. Three durable facts,
+each silently breaking the OV card before the fix:
+
+1. hermes.exe, not .cmd — but published at %LOCALAPPDATA%\hermes\bin (fixed by
+   the lookup list).
+2. HERMES HOME on Windows is %LOCALAPPDATA%\hermes (config.yaml directly in it).
+   ~/.hermes does not exist. Both OV ps1 scripts hardcoded $HOME\.hermes, so a
+   real Windows Hermes was invisible to them; now resolve
+   HERMES_HOME > %LOCALAPPDATA%\hermes > $HOME\.hermes. Pinned by tests.
+3. Hermes bundles its own Node toolchain (%LOCALAPPDATA%\hermes\tools\node-*);
+   system Node also lands at C:\Program Files\nodejs. Job PATH prepend added
+   anyway (harmless, helps third-party CLIs).
+
+E2E: OV install job green end-to-end via the Manager card API (server started,
+supervised child visible, plugin installed+enabled in %LOCALAPPDATA%\hermes\plugins,
+memory.provider=openviking, built-in memory off, OPENVIKING_* in .env, embed
+endpoint verified). Semantic recall on the guest: `ov find` scores 0.765-0.846
+(bridge embed + rerank through llama-server). Queue 0 pending/0 errors.
+
+Known both-platform gaps (NOT Windows-specific): the plugin's Node bridge / MCP
+tool wiring (`hermes memory setup` wizard is interactive; card path sets config
+non-interactively, same as Linux) and the "Skipped Node deps ... rerun install"
+loop (hermes skips deps on first install regardless of Node visibility; force
+reinstall installs files but node deps stay deferred — same on Linux plugin
+versions; capture/recall works without the bridge).
+
+Also fixed this pass: litellm verify `litellm.__version__` lazy-attr crash
+(litellm>=1.94 moved the attr behind _lazy_imports; verify now imports
+litellm.proxy instead).
+
+Left: full VM reboot persistence (task at logon -> backend -> supervised OV),
+card UI fields for API keys (currently .env-file-only), LiteLLM master key +
+gateway live boot on boot.
