@@ -29,7 +29,7 @@ def _fresh(key):
 def test_closed_port_reports_config_without_probing(monkeypatch):
     boom = _Boom()
     monkeypatch.setattr('requests.get', boom)
-    monkeypatch.setattr(A, '_port_listening', lambda port, host='127.0.0.1': False)
+    monkeypatch.setattr(A, '_port_listening', lambda port, host='127.0.0.1', ttl=0: False)
     _fresh('svc-closed')
     assert A.live_context('svc-closed', 8010, {'max_model_len': 32768}) == 32768
     assert boom.calls == 0
@@ -49,7 +49,7 @@ def test_open_port_still_asks_the_engine(monkeypatch):
         return Resp()
 
     monkeypatch.setattr('requests.get', get)
-    monkeypatch.setattr(A, '_port_listening', lambda port, host='127.0.0.1': True)
+    monkeypatch.setattr(A, '_port_listening', lambda port, host='127.0.0.1', ttl=0: True)
     _fresh('svc-open')
     assert A.live_context('svc-open', 8080, {'max_model_len': 32768}) == 4096
     assert any(u.endswith('/props') for u in seen)
@@ -63,7 +63,7 @@ def test_engine_without_an_answer_falls_back_to_config(monkeypatch):
             return {}
 
     monkeypatch.setattr('requests.get', lambda url, **kw: Resp())
-    monkeypatch.setattr(A, '_port_listening', lambda port, host='127.0.0.1': True)
+    monkeypatch.setattr(A, '_port_listening', lambda port, host='127.0.0.1', ttl=0: True)
     _fresh('svc-quiet')
     assert A.live_context('svc-quiet', 8080, {'context_length': 16384}) == 16384
 

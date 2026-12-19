@@ -1326,8 +1326,10 @@ def live_context(key, port, default_params):
     # CLOSED loopback port is not refused, it waits out its timeout (1.2 s each
     # probe here, 2.4 s per stopped service -- see _port_listening), and a
     # stopped service is the common case: /api/services calls this for every
-    # card on every poll. The table is one read for the whole set of ports.
-    if _port_listening(port):
+    # card on every poll. The table is one read for the whole set of ports --
+    # ttl=3.0 takes that same answer rather than forcing a fresh read per card
+    # (ttl=0 would re-read the table for every uncached card in the build).
+    if _port_listening(port, ttl=3.0):
         try:
             import requests as _rq
             try:
@@ -4629,17 +4631,19 @@ def _harness_bin(kind):
     return p if os.access(p, os.X_OK) else None
 
 
-def _port_listening(port, host='127.0.0.1'):
+def _port_listening(port, host='127.0.0.1', ttl=0):
     """Is anything listening on this port right now?
 
     Delegates to installer._port_listening, which answers from one read of the
     listener table. The socket version this replaces cost 0.4 s per CLOSED port
     on Windows -- a connect to a closed loopback port is not refused there, it
     waits out its timeout -- and /api/services asks about half a dozen harness
-    ports per request (2.4 s measured on the Windows test VM). ttl=0 keeps the
-    'ask now' behaviour the start/stop wait loops depend on.
+    ports per request (2.4 s measured on the Windows test VM). ttl=0 (the
+    default) keeps the 'ask now' behaviour the start/stop wait loops depend
+    on; callers that only want 'is this card up in this poll' pass a few
+    seconds so one table read serves the whole build.
     """
-    return installer._port_listening(port, ttl=0, host=host)
+    return installer._port_listening(port, ttl=ttl, host=host)
 
 
 def _harness_base_url(service_key, service):

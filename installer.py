@@ -6914,14 +6914,20 @@ def _port_listening(port, ttl=3.0, host='127.0.0.1'):
 
     Answered from the shared listener snapshot; the connect is the fallback for
     a machine where that table can't be read. ttl=0 means 'ask now' (a start or
-    stop wait loop), which is why the snapshot ttl stays short.
+    stop wait loop); every other question lives as long as the answer cache.
     """
     port = int(port)
     now = time.monotonic()
     hit = _PORT_CACHE.get(port)
     if hit and now - hit[0] < ttl:
         return hit[1]
-    ports = _listening_ports(ttl=0.0 if ttl <= 0 else 1.0)
+    # The snapshot lives the same 3 s as the per-port answer above, so one
+    # poll cycle cannot outrun it. At 1 s it could, on Windows: the media
+    # fan-out answers the port-less backends by scanning every process
+    # (psutil.process_iter with cmdline, ~1-2 s on a Windows runner against
+    # 22 ms here), and the first port question after that scan re-read the
+    # whole table -- windows-latest CI saw '2 table reads for 11 ports'.
+    ports = _listening_ports(ttl=0.0 if ttl <= 0 else 3.0)
     ok = (port in ports) if ports is not None else _port_connect(port, host)
     _PORT_CACHE[port] = (time.monotonic(), ok)
     return ok

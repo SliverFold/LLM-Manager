@@ -93,6 +93,34 @@ def test_no_table_means_one_real_connect(monkeypatch):
     assert seen == [(5000, '127.0.0.1')]
 
 
+def test_live_context_and_media_share_the_one_read(monkeypatch):
+    """A /api/services build asks live_context per card AND fans the media
+    card's ports out; the whole build costs ONE table read, not one per card."""
+    A._LIVE_CTX_CACHE.clear()
+    up = 9090  # invokeai's port
+    reads = []
+
+    def counting(kind='tcp'):
+        reads.append(kind)
+        return [_conn(up)]
+    _fresh_table(monkeypatch, [up])
+    monkeypatch.setattr(psutil, 'net_connections', counting)
+
+    import requests
+
+    def no_http(*a, **k):
+        raise AssertionError('HTTP probe against a closed port')
+    monkeypatch.setattr(requests, 'get', no_http)
+
+    # Two stopped cards fall back to their configured context...
+    assert A.live_context('ctx-a', 8123, {'context_length': 8192}) == 8192
+    assert A.live_context('ctx-b', 3000, {'context_length': 4096}) == 4096
+    # ...and the media fan-out rides the same snapshot.
+    assert I._media_backend_running('invokeai') is True
+    assert reads == ['tcp'], f'{len(reads)} table reads for 3 questions'
+    A._LIVE_CTX_CACHE.clear()
+
+
 def test_app_port_check_uses_the_shared_answer(monkeypatch):
     """app._port_listening was its own copy with a 0.4 s timeout -- the
     /api/services cost. Both now ask the same question once."""
