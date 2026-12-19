@@ -321,6 +321,20 @@ foreach ($cand in @('hermes',
 }
 if (-not $hermesCmd) { Fail 'hermes not found -- install Hermes first' }
 
+# A service process (the Manager) holds the PATH it had at START -- it never sees
+# a Node/npm CLI installed afterwards. Hermes then silently skips Node deps
+# ("run plugins install again to retry"), and the openviking plugin's MCP bridge
+# is exactly the part that needs them. Put standard Node homes on PATH for this
+# job before invoking hermes.
+foreach ($nd in @(($env:ProgramFiles + '\nodejs'),
+                  ($env:LOCALAPPDATA + '\hermes\node'),
+                  ($env:APPDATA + '\nvm\current'))) {
+    if ((Test-Path (Join-Path $nd 'node.exe')) -and ($env:PATH -notlike "*$nd*")) {
+        $env:PATH = "$nd;$env:PATH"
+        Log "Node home added to this job's PATH: $nd"
+    }
+}
+
 # 7a. plugin. 'plugins list' misses a disabled or failed-load plugin, and
 # 'plugins install' then dies with "already exists" -- which killed a whole
 # update job on POSIX even though the server had updated fine. So: try, and if it
