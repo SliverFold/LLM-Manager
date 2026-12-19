@@ -765,3 +765,39 @@ Still slow by design on cold (first WMI/netsh call, then cached):
 not yet gated on the listener table: `_port_health` (~1033, 2 s),
 ComfyUI `/api/ps` + `/api/version` per card (~10406/10417, 3 s x 2 per
 stopped card), `/v1/models` (~10572, 3 s), `/metrics` (~10830, 1.5 s).
+
+---
+
+## Pass 7 — 0.5.597: the last probes gated, and the first engine started on Windows
+
+All four remaining direct probes now consult `_port_listening(ttl=3.0)`
+before connecting: `_port_health`, the Ollama `/api/ps`+`/api/version`
+pair (one gate covers both), the LM Studio `/v1/models` fallback, and the
+llama.cpp `/metrics` read (which was paying 1.5 s per refresh even on a
+stopped card or one started without `--metrics`). The new test monkey-
+patches an exploding `urlopen` behind the table gate, pinning that a
+closed port never reaches a socket. 640 tests green; tag `v0.5.597`,
+Windows CI green, both Windows artifacts published.
+
+Guest upgraded 0.5.596 -> 0.5.597 (same WMI `Win32_Process Create` path;
+the Start-Process-from-ssh no-op is now permanent in the harness scripts).
+Sweep after the upgrade: same 57-route profile — 42x200, 11x404, 4x400 —
+zero status flips.
+
+**First full engine lifecycle ever run on Windows**, with the guest's
+tiny `Ivonnet-0.8B-Q4_K_M.gguf` llama.cpp card (CPU only — the VM has no
+GPU, which is the whole point of the box): `POST /api/service/<key>/start`
+-> running at t+5s, model loaded and one inference pass completed per
+the card log (85.6 t/s prefill / 36.4 t/s decode on 8 vCPUs), direct
+`GET :8010/metrics` -> 200 with `llamacpp:prompt_tokens_total`, the
+manager's `/api/service/<key>/metrics` -> `cache_reported=True` (the new
+gate lets the fetch through on an open port), `POST .../stop` ->
+`success: true`, zero `llama-server` processes and zero :8010 listeners
+afterwards. That exercises the stop script, the process-pattern kill
+arm, and the health/metrics probes on live ports in one pass.
+
+Harness facts learned the hard way (also in the kvm-windows-vm skill):
+`/api/services` is keyed by service key at the **top level** (not under a
+`services` array), there is no `/api/service/<key>/status` route (poll
+the payload), and `./winsh <path>` copies the script itself — passing it
+a `C:/...` remote path makes scp parse `C` as a hostname.
