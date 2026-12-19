@@ -92,17 +92,20 @@ def test_firewall_rules_are_scoped_to_the_local_subnet(monkeypatch):
     assert '-RemoteAddress LocalSubnet' in cmd, 'rule must not open every remote address'
     assert '-LocalPort 9000,3000' in cmd
     assert '-Action Allow' in cmd and '-Direction Inbound' in cmd
-    assert "Remove-NetFirewallRule -DisplayGroup 'LLM Manager'" in cmd, \
-        'stale rules must go before new ones'
+    assert f"Remove-NetFirewallRule -Name '{pc.WIN_FW_RULE_NAME}'" in cmd, \
+        'its own rule must go before a new one is created'
 
 
 def test_off_removes_the_group(monkeypatch):
+    """Off must clear both the rule this build creates (by name) and anything an
+    older build left in the group -- a rule left behind is a door left open."""
     monkeypatch.setattr(pc, 'IS_WINDOWS', True)
     calls = _capturing_powershell(monkeypatch)
     ok, msg = pc.set_lan_firewall_rules(False)
     assert ok and msg == ''
-    assert calls == ["Remove-NetFirewallRule -DisplayGroup 'LLM Manager' "
-                     "-ErrorAction SilentlyContinue"]
+    cmd = calls[0]
+    assert f"Remove-NetFirewallRule -Name '{pc.WIN_FW_RULE_NAME}'" in cmd
+    assert "Remove-NetFirewallRule -DisplayGroup 'LLM Manager'" in cmd
 
 
 def test_admin_failure_is_reported_not_swallowed(monkeypatch):

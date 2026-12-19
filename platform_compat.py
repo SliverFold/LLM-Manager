@@ -325,6 +325,43 @@ def restart_manager_windows(component='backend', delay=1):
 
 
 WIN_FW_GROUP = 'LLM Manager'
+WIN_FW_RULE_NAME = 'LLM-Manager-LAN'
+WIN_FW_DISPLAY_NAME = 'LLM Manager dashboard (LAN)'
+
+
+def win_fw_commands(ports=(9000, 3000)):
+    """(create, remove) one-liners for the LAN firewall rules.
+
+    The parameter names here are the ones Windows PowerShell 5.1 actually binds:
+    `New-NetFirewallRule` takes `-Group`, while `-DisplayGroup` exists only as a
+    *filter* on Get/Set/Remove. Asking New for `-DisplayGroup` fails at parameter
+    binding — before the firewall is touched — and it failed on every Windows
+    machine, on every toggle: Networking went on, the launcher bound 0.0.0.0, the
+    firewall stayed shut, and the message that came back blamed a missing
+    administrator that was never the problem. `-Name` is set too so the removal
+    matches the rule by id even if the display string changes later.
+    """
+    joined = ','.join(str(int(p)) for p in ports)
+    create = (
+        f"Remove-NetFirewallRule -Name '{WIN_FW_RULE_NAME}' -ErrorAction SilentlyContinue; "
+        f"New-NetFirewallRule -Name '{WIN_FW_RULE_NAME}' "
+        f"-DisplayName '{WIN_FW_DISPLAY_NAME}' -Group '{WIN_FW_GROUP}' "
+        "-Direction Inbound -Action Allow "
+        f"-Protocol TCP -LocalPort {joined} -RemoteAddress LocalSubnet -Profile Any "
+        "| Out-Null")
+    remove = (
+        f"Remove-NetFirewallRule -Name '{WIN_FW_RULE_NAME}' -ErrorAction SilentlyContinue; "
+        f"Remove-NetFirewallRule -DisplayGroup '{WIN_FW_GROUP}' "
+        "-ErrorAction SilentlyContinue")
+    return create, remove
+
+
+def _fw_needs_admin(err):
+    """Only an actual access denial means elevation; anything else must not be
+    reported as 'needs administrator' or the real cause disappears."""
+    low = (err or '').lower()
+    return any(k in low for k in ('access is denied', 'permission denied',
+                                  'denied access', 'administrat'))
 
 
 def set_lan_firewall_rules(enable, ports=(9000, 3000)):
@@ -333,30 +370,26 @@ def set_lan_firewall_rules(enable, ports=(9000, 3000)):
     rules — without them phone access binds 0.0.0.0 and still refuses every
     connection. Rules are limited to LocalSubnet callers (never the whole
     internet-facing scope) and removed again when Networking goes off.
-    Returns (ok, message); 'needs admin' is the common failure and is reported
-    rather than swallowed, because the toggle otherwise looks like it worked."""
+    Returns (ok, message); the message reports the real failure — elevation only
+    when the OS said access denied — because the toggle otherwise looks like it
+    worked while every LAN caller times out."""
     if not IS_WINDOWS:
         return True, ''
     joined = ','.join(str(int(p)) for p in ports)
+    create, remove = win_fw_commands(ports)
     if not enable:
-        _powershell(f"Remove-NetFirewallRule -DisplayGroup '{WIN_FW_GROUP}' "
-                    "-ErrorAction SilentlyContinue")
+        _powershell(remove, timeout=60)
         return True, ''          # idempotent: nothing to do if there were none
-    cmd = (
-        "Remove-NetFirewallRule -DisplayGroup 'LLM Manager' -ErrorAction SilentlyContinue; "
-        "New-NetFirewallRule -DisplayName 'LLM Manager dashboard (LAN)' "
-        f"-DisplayGroup '{WIN_FW_GROUP}' -Direction Inbound -Action Allow "
-        f"-Protocol TCP -LocalPort {joined} -RemoteAddress LocalSubnet -Profile Any "
-        "| Out-Null")
-    r = _powershell(cmd, timeout=60)
+    r = _powershell(create, timeout=60)
     if r.returncode == 0:
         return True, f'Firewall opened for LAN callers on port(s) {joined}.'
     err = (r.stderr or r.stdout or '').strip().replace('\r', ' ')[:200]
-    paste = ("powershell -Command \"New-NetFirewallRule -DisplayName 'LLM Manager "
-             "dashboard (LAN)' -DisplayGroup 'LLM Manager' -Direction Inbound "
+    paste = ("powershell -Command \"New-NetFirewallRule -DisplayName "
+             f"'{WIN_FW_DISPLAY_NAME}' -Group '{WIN_FW_GROUP}' -Direction Inbound "
              f"-Action Allow -Protocol TCP -LocalPort {joined} "
              "-RemoteAddress LocalSubnet -Profile Any\"")
-    return False, ('Could not open the Windows Firewall (needs administrator once). '
+    admin = ' (needs administrator once)' if _fw_needs_admin(err) else ''
+    return False, (f'Could not open the Windows Firewall{admin}. '
                    f'Paste this into an elevated PowerShell: {paste}. ({err})')
 
 
