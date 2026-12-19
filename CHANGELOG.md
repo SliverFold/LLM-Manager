@@ -2,6 +2,20 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.596] - 2026-12-19
+
+**A poll cycle now really pays for one listener-table read.** 0.5.594's shared
+snapshot lived 1 s — and on Windows one media poll can outrun that: the
+port-less backends are answered by scanning every process (`psutil.process_iter`
+with cmdline — 1-2 s on a Windows runner against 22 ms on Linux), so the first
+port question after that scan re-read the whole table. windows-latest CI caught
+it exactly: `2 table reads for 11 ports`. The snapshot now lives the same 3 s
+as the per-port answers it feeds; `ttl=0` still means "ask now" for the
+start/stop wait loops. Same fix from the other side: `live_context`'s 0.5.595
+table gate ran at `ttl=0`, so every uncached card in `/api/services` forced its
+own full read — it now takes the answer the build already paid for. A new test
+pins the whole agreement: two stopped cards plus the media fan-out, one read.
+
 # [0.5.595] - 2026-12-19
 
 **Two more Windows waits removed, and one endpoint stopped answering with a
