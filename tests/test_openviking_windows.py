@@ -223,3 +223,20 @@ def test_profile_sites_follow_windows_root(tmp_path, monkeypatch):
     profs = {p['id']: p for p in installer.detect_openviking_profiles()}
     assert 'work' in profs, profs
     assert profs['work']['plugin'] and profs['work']['configured']
+
+
+def test_ov_update_rerun_inherits_existing_conf():
+    """Update All re-runs install_openviking.ps1 with NO params. Without
+    reading the kept ov.conf back, the re-run hard-stops on 'no embedding
+    endpoint' (witnessed on the guest) and the VLM probe would use POSIX
+    defaults (:8000/'Qwen3.8') plus the 'local' key default — wrong on a
+    real Windows home. Param-free runs inherit; explicit -Vlm*/-Embed*
+    args still win via PSBoundParameters."""
+    s = (REPO / 'scripts' / 'windows' / 'install_openviking.ps1').read_text(
+        encoding='utf-8')
+    assert 'reusing $EmbedApiBase from existing ov.conf' in s
+    assert "PSBoundParameters.ContainsKey('VlmApiBase')" in s
+    assert "PSBoundParameters.ContainsKey('VlmApiKey')" in s
+    # The hard stop must stay for the case it guards: nothing stated AND
+    # no previous conf.
+    assert 'no embedding endpoint: pass -EmbedApiBase' in s

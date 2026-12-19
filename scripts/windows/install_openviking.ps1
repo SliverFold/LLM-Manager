@@ -89,6 +89,23 @@ Log "python: $(if ($uv) { 'uv' } else { $py -join ' ' })"
 # 127.0.0.1:8091 on a host where nothing listens -- the install finished happily
 # and the first memory write failed somewhere the log never looked.
 $embedDefault = 'http://127.0.0.1:8091/v1'
+# Update/re-run inheritance: the card's Update button re-runs this script with
+# NO params (Update All passes none either), and ov.conf from the first
+# install is kept below. Re-reading it here is the difference between an
+# idempotent update and a hard stop: the guest's Update All failed with
+# "no embedding endpoint" while a working ov.conf sat three lines away —
+# the endpoints it already agreed to are the honest defaults for a re-run,
+# even when the tailnet bridge behind them happens to be down right now.
+$prevCfg = $null
+if (Test-Path $conf) {
+    try { $prevCfg = Get-Content $conf -Raw | ConvertFrom-Json } catch { }
+}
+if (-not $EmbedApiBase) {
+    if ($prevCfg -and $prevCfg.embedding.dense.api_base) {
+        $EmbedApiBase = $prevCfg.embedding.dense.api_base
+        Log "embedding: reusing $EmbedApiBase from existing ov.conf (update run)"
+    }
+}
 if (-not $EmbedApiBase) {
     if ($LocalEmbed) {
         # We are about to start one here, so the address is the one it will sit on.
@@ -109,6 +126,26 @@ if (-not $EmbedApiBase) {
     }
 }
 Log "embedding: $EmbedApiBase$(if ($LocalEmbed) { ' (LOCAL embed requested)' })"
+# VLM defaults are POSIX shapes (:8000, 'Qwen3.8') — on an update run the
+# existing ov.conf is the truth. Only param-free re-runs inherit; explicit
+# -Vlm* args always win (that is how a user repoints the card).
+if ($prevCfg) {
+    if (-not $PSBoundParameters.ContainsKey('VlmApiBase') -and $prevCfg.vlm.api_base) {
+        $VlmApiBase = $prevCfg.vlm.api_base
+        Log "vlm: reusing $VlmApiBase from existing ov.conf (update run)"
+    }
+    if (-not $PSBoundParameters.ContainsKey('VlmModel') -and $prevCfg.vlm.model) {
+        $VlmModel = $prevCfg.vlm.model
+    }
+    # Keys too: the conf holds the ones that actually authenticate. The
+    # 'local' param default would probe (and later write) a wrong key.
+    if (-not $PSBoundParameters.ContainsKey('VlmApiKey') -and $prevCfg.vlm.api_key) {
+        $VlmApiKey = $prevCfg.vlm.api_key
+    }
+    if (-not $PSBoundParameters.ContainsKey('EmbedApiKey') -and $prevCfg.embedding.dense.api_key) {
+        $EmbedApiKey = $prevCfg.embedding.dense.api_key
+    }
+}
 Log "vlm: $VlmApiBase ($VlmModel)"
 if ($DryRun) { Log 'Dry run -- nothing written'; exit 0 }
 
