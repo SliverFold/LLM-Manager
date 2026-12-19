@@ -5933,7 +5933,18 @@ def phone_access_set():
         _peers_mod.configure(token='')   # shared-token probes stop
         _peers_mod.stop()                # silent: no announce/browse offline
     _write_security_env(kv, order)
+    fw_note = ''
     if pc.IS_WINDOWS:
+        # Windows needs two things Linux gets for free: the launcher must learn
+        # the new bind address (config/security.env, read at each start) and the
+        # firewall must allow LAN callers, or the 0.0.0.0 bind just refuses
+        # everything with a timeout. Say so plainly if the rule failed (admin).
+        try:
+            be_port, fe_port = pc.windows_manager_ports()
+        except Exception:
+            be_port, fe_port = int(os.environ.get('PORT') or 9000), DASHBOARD_PORT
+        _fw_ok, fw_msg = pc.set_lan_firewall_rules(want, ports=(be_port, fe_port))
+        fw_note = (' ' + fw_msg) if fw_msg else ''
         pc.restart_manager_windows('backend', delay=1)
         pc.restart_manager_windows('frontend', delay=1)
     else:
@@ -5953,7 +5964,8 @@ def phone_access_set():
                                 'seconds.'
                                 if want else
                                 'Networking off — LAN callers are refused '
-                                'again; sockets re-bind to loopback shortly.')})
+                                'again; sockets re-bind to loopback shortly.')
+                    + fw_note})
 
 
 @app.route('/api/phone-access/rotate', methods=['POST'])

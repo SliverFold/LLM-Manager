@@ -40,6 +40,21 @@ New-Item -ItemType Directory -Force -Path "$sa\.next" | Out-Null
 Copy-Item -Recurse '.next\static' "$sa\.next\static"
 if (Test-Path 'public') { Copy-Item -Recurse 'public' "$sa\public" }
 
+Write-Output '==> installing gateway wrapper (X-Manager-Remote socket stamp)'
+# The swap frontend/build.sh does on Linux, and it is not optional: the wrapper
+# stamps the TRUE client socket before Next sees it, which is how the backend
+# tells the Manager's own browser (loopback behind this proxy) apart from a LAN
+# device. With the stock server.js, pairing can never complete on Windows -
+# verified on a real install: every /api call returned 403 once Networking was
+# on, ?token= set no cookie, and the local dashboard was locked out too.
+if ((Test-Path 'manager-server.js') -and (Test-Path "$sa\server.js")) {
+    $head = Get-Content "$sa\server.js" -TotalCount 4 -ErrorAction SilentlyContinue | Out-String
+    if ($head -notmatch 'server-real\.js') {
+        Copy-Item -Force "$sa\server.js" "$sa\server-real.js"
+    }
+    Copy-Item -Force 'manager-server.js' "$sa\server.js"
+}
+
 if ($NoRestart) { Write-Output 'OK'; exit 0 }
 
 Write-Output '==> starting frontend'

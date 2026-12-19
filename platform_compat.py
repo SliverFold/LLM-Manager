@@ -312,12 +312,53 @@ def manager_log_path(component):
 
 def restart_manager_windows(component='backend', delay=1):
     """Restart a manager component through windows\\manager.ps1, detached: when
-    the component is the backend, the script kills this very process."""
+    the component is the backend, the script kills this very process.
+
+    No -BindHost here on purpose: the bind address lives in config/security.env
+    (phone access on/off) and windows\\launcher.ps1 re-reads it on every start.
+    Passing os.environ['HOST'] would re-pin the loopback value this process was
+    started with and silently undo a Networking toggle."""
     argv = script_argv(os.path.join(REPO_DIR, 'windows', 'manager.ps1')) + [
-        'restart', '-Component', component, '-DelaySeconds', str(delay),
-        '-BindHost', os.environ.get('HOST') or '127.0.0.1']
+        'restart', '-Component', component, '-DelaySeconds', str(delay)]
     subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, **detached_kwargs())
+
+
+WIN_FW_GROUP = 'LLM Manager'
+
+
+def set_lan_firewall_rules(enable, ports=(9000, 3000)):
+    """Windows has no equivalent of systemd's EnvironmentFile, and its firewall
+    denies inbound by default, so a LAN-exposed dashboard also needs scoped
+    rules — without them phone access binds 0.0.0.0 and still refuses every
+    connection. Rules are limited to LocalSubnet callers (never the whole
+    internet-facing scope) and removed again when Networking goes off.
+    Returns (ok, message); 'needs admin' is the common failure and is reported
+    rather than swallowed, because the toggle otherwise looks like it worked."""
+    if not IS_WINDOWS:
+        return True, ''
+    joined = ','.join(str(int(p)) for p in ports)
+    if not enable:
+        _powershell(f"Remove-NetFirewallRule -DisplayGroup '{WIN_FW_GROUP}' "
+                    "-ErrorAction SilentlyContinue")
+        return True, ''          # idempotent: nothing to do if there were none
+    cmd = (
+        "Remove-NetFirewallRule -DisplayGroup 'LLM Manager' -ErrorAction SilentlyContinue; "
+        "New-NetFirewallRule -DisplayName 'LLM Manager dashboard (LAN)' "
+        f"-DisplayGroup '{WIN_FW_GROUP}' -Direction Inbound -Action Allow "
+        f"-Protocol TCP -LocalPort {joined} -RemoteAddress LocalSubnet -Profile Any "
+        "| Out-Null")
+    r = _powershell(cmd, timeout=60)
+    if r.returncode == 0:
+        return True, f'Firewall opened for LAN callers on port(s) {joined}.'
+    err = (r.stderr or r.stdout or '').strip().replace('\r', ' ')[:200]
+    paste = ("powershell -Command \"New-NetFirewallRule -DisplayName 'LLM Manager "
+             "dashboard (LAN)' -DisplayGroup 'LLM Manager' -Direction Inbound "
+             f"-Action Allow -Protocol TCP -LocalPort {joined} "
+             "-RemoteAddress LocalSubnet -Profile Any\"")
+    return False, ('Could not open the Windows Firewall (needs administrator once). '
+                   f'Paste this into an elevated PowerShell: {paste}. ({err})')
+
 
 
 def powershell(command, timeout=30):

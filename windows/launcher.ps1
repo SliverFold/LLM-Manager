@@ -14,11 +14,46 @@ New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 $log = Join-Path $logDir "llm-manager-$Component.log"
 $env:LLM_MANAGER_SUPERVISED = '1'
 
+function Get-NetworkEnv {
+    # config/security.env is what Settings > Networking writes: HOST, HOSTNAME and
+    # MANAGER_TOKEN. systemd loads it with EnvironmentFile, so the Windows launcher
+    # has to import it as well - the scheduled task's -BindHost is frozen when
+    # setup.ps1 registers the task (the toggle would be a no-op), and without
+    # MANAGER_TOKEN the backend's gate treats every LAN caller as a local browser
+    # and answers /api for anyone on the network. Read it per iteration so a toggle
+    # lands on the next supervised start instead of the next re-registration.
+    $pairs = @{}
+    $f = Join-Path $repo 'config\security.env'
+    if (Test-Path $f) {
+        Get-Content $f -ErrorAction SilentlyContinue | ForEach-Object {
+            if ($_ -match '^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$') {
+                $pairs[$Matches[1]] = ($Matches[2] -replace '^["\x27]|["\x27]$', '')
+            }
+        }
+    }
+    return $pairs
+}
+
 while ($true) {
     # Keep the previous run's log as .1 (the backend's log viewer shows the current one).
     if (Test-Path $log) { Move-Item -Force $log "$log.1" }
+    $sec = Get-NetworkEnv
+    # Networking off removes the keys again; the child must not keep a token (or a
+    # 0.0.0.0 bind) inherited from the previous iteration of this loop. Guard on
+    # $script:secKeys: on the first pass it is $null, and @($null) enumerates one
+    # $null element - ContainsKey($null) then throws and the task dies at startup.
+    if ($script:secKeys) {
+        foreach ($stale in $script:secKeys) {
+            if ($stale -and -not $sec.ContainsKey($stale)) {
+                Remove-Item "Env:$stale" -ErrorAction SilentlyContinue
+            }
+        }
+    }
+    $script:secKeys = @($sec.Keys)
+    foreach ($k in $sec.Keys) { Set-Item -Path "Env:$k" -Value $sec[$k] }
+    $bind = if ($sec['HOST']) { $sec['HOST'] } else { $BindHost }
     if ($Component -eq 'backend') {
-        $env:HOST = $BindHost
+        $env:HOST = $bind
         $env:PORT = [string]$ports.backend
         $env:PYTHONUNBUFFERED = '1'
         $env:PYTHONIOENCODING = 'utf-8'
@@ -31,7 +66,7 @@ while ($true) {
     } else {
         $env:NODE_ENV = 'production'
         $env:PORT = [string]$ports.frontend
-        $env:HOSTNAME = $BindHost
+        $env:HOSTNAME = $bind
         $exe = (Get-Command node).Source
         $workDir = Join-Path $repo 'frontend\.next\standalone'
         $target = Join-Path $workDir 'server.js'
