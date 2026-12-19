@@ -2,6 +2,24 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.590] - 2026-12-19
+
+**A missing Hermes CLI is an answer now, not a crash.** Swept every read-only API
+route on the Windows test machine — 85 endpoints, exactly two failed, both 500:
+`/api/hermes/webapp-access` (Settings' phone sign-in panel) and
+`/api/hermes/webapp-link` (the Chat sign-in button). Both shell out to the Hermes
+CLI, that box has no Hermes Agent installed, and Popen's `FileNotFoundError` came
+back as "Internal error (FileNotFoundError); see Manager log" — the same class as
+the Docker-less 500s (0.5.580). The routes now ask whether the CLI exists before
+running it: the status read answers `{cli: "missing"}` plus a sentence about
+installing Hermes, and the sign-in link and Apply buttons refuse with 400s saying
+the same instead of half-running. Where the CLI is found it is now passed as a
+resolved path. Tests no longer depend on whether the machine running them happens
+to have Hermes installed. Also fixed the panel that was supposed to show last
+release's firewall warning: Settings → Networking rendered the backend's `message`
+only when the platform was *unsupported*, so on Windows — where the warning
+exists — it was invisible.
+
 # [0.5.589] - 2026-12-19
 
 **Windows: Networking now says when the firewall disagrees with it.** Two related

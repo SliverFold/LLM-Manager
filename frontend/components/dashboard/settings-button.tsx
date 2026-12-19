@@ -143,7 +143,7 @@ export function SettingsButton() {
   // security gate; this row just flips it and renders the pairing QR.
   // Enabling/disabling restarts both services (same dance as the Restart
   // row) — the pairing QR survives the restart because it lives on disk.
-  interface PhoneState { success: boolean; enabled: boolean; supported: boolean; pairing_url: string; message: string }
+  interface PhoneState { success: boolean; enabled: boolean; supported: boolean; pairing_url: string; message: string; firewall?: string }
   const [phone, setPhone] = useState<PhoneState | null>(null);
   const [phoneBusy, setPhoneBusy] = useState(false);
   const [phoneQr, setPhoneQr] = useState('');
@@ -526,6 +526,16 @@ export function SettingsButton() {
                     ? (phone.message || t('page.setPhoneUnsupported'))
                     : t('page.setPhoneHint')}
                 </div>
+                {/* On Windows 'on' is only half the story. The LAN firewall rule is
+                    created by this toggle alone, so uninstall, a Windows update or a
+                    hand edit leaves the switch on and every LAN connection refused —
+                    the backend now reads the rule and says so (message + firewall).
+                    Without this line the panel promises a phone can connect. */}
+                {phone?.supported && !!phone.message && (
+                  <div className="mt-1 text-[11px] leading-4 text-amber-600 dark:text-amber-400">
+                    {phone.message}
+                  </div>
+                )}
               </div>
               {(!phone || phone.supported) && (
                 <label className="flex h-7 shrink-0 cursor-pointer select-none items-center gap-1.5 text-[11px] text-muted-foreground"

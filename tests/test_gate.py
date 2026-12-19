@@ -9,6 +9,24 @@ import app as appmod
 TOK = 'mk-test-token'
 
 
+@pytest.fixture(autouse=True)
+def _hermes_cli_present(monkeypatch):
+    """These tests fake what the Hermes CLI *prints*; the routes also ask whether
+    it exists at all before running it (0.5.590), so without this the file is
+    green on a dev box that has Hermes and red on a runner that does not. Other
+    lookups go to the real implementation."""
+    real = appmod.shutil.which
+
+    def _which(name, path=None, **kw):
+        if name == 'hermes':
+            # Presence is what the route asks about; keep the bare name so the
+            # argv assertions below still read as the command a user would type.
+            return 'hermes'
+        return real(name, path=path, **kw)
+
+    monkeypatch.setattr(appmod.shutil, 'which', _which)
+
+
 @pytest.fixture
 def tok(monkeypatch, tmp_path):
     monkeypatch.setattr(appmod, 'MANAGER_TOKEN', TOK)

@@ -5251,6 +5251,13 @@ def get_hermes_webapp_link():
                                 'message': f'Unknown Hermes profile: {profile}'}), 400
         env = os.environ.copy()
         env['PATH'] = env.get('PATH', '') + os.pathsep + os.path.expanduser('~/.hermes/hermes-agent/.hermes/bin')
+        if not shutil.which('hermes', path=env.get('PATH')):
+            # A live cloud endpoint still needs the Hermes CLI to serve a webapp.
+            # Without it Popen raises FileNotFoundError and this route answers a
+            # 500 the user cannot act on (same class as the Docker-less 500s).
+            return jsonify({'success': False,
+                            'message': 'Hermes Agent is not installed on this machine, so it '
+                                       'cannot open a webapp for a cloud endpoint.'}), 400
         cmd = ['hermes', 'webapp', '--no-open', '--skip-build']
         if profile:
             cmd = ['hermes', '-p', profile, 'webapp', '--no-open', '--skip-build']
@@ -5311,6 +5318,10 @@ def get_hermes_webapp_link():
         return jsonify({'success': True, 'url': url})
     except subprocess.TimeoutExpired:
         return jsonify({'success': False, 'message': 'Timed out minting the webapp link'}), 500
+    except ValueError as e:
+        # No Hermes CLI on this box (or a rejected profile): a sentence the user
+        # can act on, not the stack trace the generic handler turns it into.
+        return jsonify({'success': False, 'message': str(e)}), 400
     except Exception as e:
         # Raw exception text goes to the log, not the wire (CodeQL stack-trace
         # exposure: responses are reachable by any paired LAN device).
@@ -5381,7 +5392,22 @@ def _webapp_profile_from_args(service_key='', profile=''):
 
 
 def _webapp_cli_argv(profile, tail):
-    cmd = ['hermes']
+    """argv for a hermes CLI call, with the CLI resolved to a real path.
+
+    Every webapp route builds its argv here, so this is the one place that can
+    tell 'Hermes is not installed' apart from a crash. Handing Popen a bare
+    'hermes' on a box without it raises FileNotFoundError — on the Windows test
+    guest that made Settings' phone sign-in panel and the Chat sign-in button
+    answer 500 'Internal error (FileNotFoundError)', because each route's own
+    except turned it into a 500 the user can neither read nor act on. Same class
+    as the Docker-less 500s (0.5.580). ValueError keeps the routes' existing
+    400 mapping honest instead.
+    """
+    exe = shutil.which('hermes', path=_webapp_cli_env().get('PATH'))
+    if not exe:
+        raise ValueError('Hermes Agent is not installed on this machine, so its '
+                         'webapp cannot be set up or signed into from here.')
+    cmd = [exe]
     if profile:
         cmd += ['-p', profile]
     return cmd + tail
@@ -5486,6 +5512,13 @@ def _webapp_access_state(profile):
     config), which the Manager cannot recompute reliably on its own. The
     sign-in gate resolves the same way — see _webapp_auth_profile."""
     out = {'success': True, 'profile': profile or 'default'}
+    if not shutil.which('hermes', path=_webapp_cli_env().get('PATH')):
+        # A status read has to answer rather than 500: this panel is reachable on
+        # every Manager, and plenty of Managers sit on a box with no Hermes Agent.
+        out['cli'] = 'missing'
+        out['message'] = ('Hermes Agent is not installed on this machine, so there is no '
+                          'webapp to sign a phone into. Install it, then reopen this panel.')
+        return out
     try:
         r = subprocess.run(_webapp_cli_argv(profile, ['webapp', '--status']),
                            capture_output=True, text=True, timeout=20,
@@ -5568,6 +5601,13 @@ def set_webapp_access():
     except ValueError as e:
         return jsonify({'success': False, 'message': str(e)}), 400
     env = _webapp_cli_env()
+    if not shutil.which('hermes', path=env.get('PATH')):
+        # Nothing on this panel can work without the CLI. Say it once up front
+        # rather than letting Popen raise FileNotFoundError inside whichever step
+        # the user happened to press (each of those excepts answers 500).
+        return jsonify({'success': False,
+                        'message': 'Hermes Agent is not installed on this machine, so its '
+                                   'webapp cannot be set up from here.'}), 400
     key = profile or ''
 
     # Explicit, double-confirmed apply: restarting the gateway interrupts

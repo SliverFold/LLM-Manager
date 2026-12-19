@@ -263,6 +263,21 @@ def test_remove_and_cap():
     check(len(data) == app.CLOUD_MAX_ENDPOINTS, 'cap count persisted in cloud.json')
 
 
+def _pin_cli_present():
+    """The webapp routes ask whether the Hermes CLI exists before running it
+    (0.5.590) — a box without it gets 'Hermes is not installed', not a 500. CI
+    runners have no Hermes installed and these tests fake the CLI's output, so
+    pin the lookup rather than depending on what the host happens to have.
+    Returns the original `which` for the caller to restore."""
+    orig = app.shutil.which
+
+    def _which(name, path=None, **kw):
+        return '/usr/local/bin/hermes' if name == 'hermes' else orig(name, path=path, **kw)
+
+    app.shutil.which = _which  # type: ignore[assignment]
+    return orig
+
+
 def test_webapp_link_cloud():
     print('test_webapp_link_cloud')
     client, base = setup()
@@ -279,6 +294,7 @@ def test_webapp_link_cloud():
     # branch wires model + profile through correctly.
     seen = {}
     orig_ensure, orig_run = app._ensure_cloud_hermes_profile, app.subprocess.run
+    orig_which = _pin_cli_present()
     def fake_ensure(e, ep, model):
         seen.update(eid=e, base=ep.get('base_url'), model=model)
         return 'cloud-fake'
@@ -304,6 +320,7 @@ def test_webapp_link_cloud():
         check(r.status_code == 200, 'force=1 bypasses the failed pre-flight')
     finally:
         app._ensure_cloud_hermes_profile, app.subprocess.run = orig_ensure, orig_run
+        app.shutil.which = orig_which
 
 
 def test_webapp_link_host_rewrite():
@@ -313,6 +330,7 @@ def test_webapp_link_host_rewrite():
 
     orig_ensure, orig_run, orig_lan = (app._ensure_cloud_hermes_profile,
                                        app.subprocess.run, app._lan_ip)
+    orig_which = _pin_cli_present()
     try:
         app._ensure_cloud_hermes_profile = lambda e, ep, model: 'lan-fake'
         app._lan_ip = lambda: '10.9.8.7'
@@ -334,6 +352,7 @@ def test_webapp_link_host_rewrite():
     finally:
         app._ensure_cloud_hermes_profile, app.subprocess.run, app._lan_ip = (
             orig_ensure, orig_run, orig_lan)
+        app.shutil.which = orig_which
 
 
 def test_set_and_frontend_choice():
