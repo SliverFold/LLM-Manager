@@ -7628,9 +7628,9 @@ def _backup_arc(p, root):
     the repo (LLM_MANAGER_CONFIG_DIR); those members are stored under the
     stable 'config/' prefix so restore can always map them back."""
     try:
-        return str(p.relative_to(root))
+        return p.relative_to(root).as_posix()
     except ValueError:
-        return 'config/' + str(p.relative_to(CONFIG_DIR))
+        return 'config/' + p.relative_to(CONFIG_DIR).as_posix()
 
 def _backup_manifest(tag, names):
     host = os.uname().nodename if hasattr(os, 'uname') else ''
@@ -7723,6 +7723,10 @@ def _check_backup_members(tf):
         if m.isdir():
             continue
         n = m.name
+        # Windows-built archives (pre-as_posix writers) carry backslash
+        # separators; normalize for the allowlist so those snapshots remain
+        # restorable, and '..' traversal checks see the real hierarchy.
+        n = n.replace('\\', '/')
         # Symlinks/hardlinks have no place in a snapshot and would make
         # filter='data' abort mid-extraction (partial restore) — reject the
         # whole archive up front instead.
@@ -7783,6 +7787,11 @@ def restore_stack_backup():
             # repo (LLM_MANAGER_CONFIG_DIR shared tree) — extractall relative
             # to the repo root would miss it, and mapping it with '../' paths
             # trips filter='data'. Write those members directly instead.
+            # Names are normalized to '/' (Windows writers) both for the
+            # routing below and for extractall, so a member never lands as a
+            # single file with embedded backslashes on Linux.
+            for m in members:
+                m.name = m.name.replace('\\', '/')
             other = [m for m in members if not m.name.startswith('config/')]
             tf.extractall(str(root), members=other, filter='data')
             CONFIG_DIR.mkdir(parents=True, exist_ok=True)
