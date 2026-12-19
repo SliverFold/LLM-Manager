@@ -103,3 +103,30 @@ def test_the_windows_install_creates_no_service():
         for banned in ('new-service', 'sc.exe create', 'schtasks /create',
                        'register-scheduledtask'):
             assert banned not in text, f'{name} mentions {banned}'
+
+
+def test_configs_are_written_without_a_bom():
+    """Found on the first real Windows install: PowerShell 5.1's `-Encoding UTF8`
+    writes a byte-order mark, the RAGFS Rust binding refuses an ov.conf that
+    starts with one, and the server dies in storage init behind a swallowed
+    RuntimeError -- everything BEFORE storage (auth, studio, version check)
+    passes, so the install job is the only honest witness. Configs must be
+    written BOM-free, and a re-run must heal the BOM an older script left."""
+    text = (installer.WIN_SCRIPTS_DIR / 'install_openviking.ps1').read_text(encoding='utf-8')
+    for banned in ('Set-Content -Path $conf', 'Set-Content -Path $cliConf'):
+        assert banned not in text, f'writes a BOM: {banned}'
+    assert '[System.IO.File]::WriteAllText($conf' in text
+    assert '[System.IO.File]::WriteAllText($cliConf' in text
+    assert 'Stripping UTF-8 BOM' in text
+
+
+def test_embed_endpoint_is_a_job_param_not_only_a_hand_flag():
+    """Windows cannot build the local embedder (llama-cpp-python ships no win
+    wheel without a C++ toolchain), so the card's job body is the ONLY way an
+    embedding endpoint reaches the script. If this mapping regresses, every
+    Windows OV install dies at the endpoint question."""
+    cmd = installer._windows_job_cmd('openviking',
+                                     {'embed_api_base': 'http://10.66.0.1:8091/v1'},
+                                     'install')
+    assert '-EmbedApiBase' in cmd
+    assert cmd[cmd.index('-EmbedApiBase') + 1] == 'http://10.66.0.1:8091/v1'

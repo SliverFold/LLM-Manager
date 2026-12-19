@@ -2,6 +2,24 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.598] - 2026-12-19
+
+**OpenViking installs, starts, and searches on Windows.** The first real
+Windows install brought the server exe, auth, and Web Studio up and then died
+in storage init behind a RuntimeError the structured logger swallowed whole.
+The cause was three bytes: the installer had written ov.conf with PowerShell's
+`-Encoding UTF8`, which carries a byte-order mark, and the RAGFS Rust
+binding's config parser refuses a leading U+FEFF -- every stage BEFORE
+storage passes, so it looked like a server bug. Both configs are now written
+with `[IO.File]::WriteAllText` (no BOM), and a re-run strips the mark from
+any config an older script left behind. Two tests pin the write style and the
+`embed_api_base -> -EmbedApiBase` mapping, which on Windows is the ONLY way
+an embedding endpoint reaches the job (llama-cpp-python ships no win wheel,
+so there is no local embedder to build). With both in place the VM closed the
+whole loop: stop/start toggles, `server: true` at :1934, and `ov
+add-resource` -> embedding -> VLM summary -> `ov find` scored 0.875 and `ov
+read` returned the stored text.
+
 # [0.5.597] - 2026-12-19
 
 **The last direct HTTP probes now ask the listener table too.** Four sites

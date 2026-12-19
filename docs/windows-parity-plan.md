@@ -843,3 +843,40 @@ always fails loudly. End-to-end install in flight: host embed (bge-small
 on :8091, localhost-only) bridged to the VM net via a temporary
 `socat 10.66.0.1:8091 -> 127.0.0.1:8091` (kill when testing ends), install
 POSTed with `embed_api_base=http://10.66.0.1:8091/v1`.
+
+## Pass 9 — OpenViking end-to-end on the VM: BOM bug found, loop closed
+
+The pass-8 install completed through venv, config, CLI config, and version
+check, then the server died in storage init with a RuntimeError the
+structured logger swallowed (`error_stack` only, message discarded). The
+cause was three bytes: PowerShell 5.1's `Set-Content -Encoding UTF8` wrote
+a UTF-8 BOM into ov.conf, and the RAGFS Rust binding's config parser
+refuses a leading U+FEFF. Everything BEFORE storage (auth, Web Studio
+mount, the pip version check) passes, so the failure looked like a server
+bug — foreground runs of the server exe showed the same silent death.
+Fix: `[IO.File]::WriteAllText` for both configs (no BOM), plus a re-run
+self-heal that strips the mark from configs an older script wrote. The
+re-heal was proven on the VM by re-adding the BOM and watching the job log
+say `Stripping UTF-8 BOM from ov.conf / ovcli.conf`, after which the
+server started healthy (`server: true`, `version 0.5.9`, :1934 healthy).
+
+The full memory loop then closed: `ov add-resource` -> embedding through
+the bridged bge-small (:8091) -> VLM summary -> vector records -> `ov find
+"what coffee does the manager drink"` returned the note ranked at 0.875
+with the generated overview, and `ov read` returned the exact stored text.
+Two more Windows facts that cost time: the FIRST find silently returned
+zero results because VLM point-fing at 127.0.0.1:8000 (nothing there) —
+`retrieval ... 100.0% zero-result rate` in `ov status` is the tell, the
+queue reports the summary as failed-but-nonfatal; and the `ov` CLI halts
+on first run until `ov language en` sets a display language. Bridges for
+the test were socat forwards bound to the libvirt bridge only
+(10.66.0.1:8091 and :8080 -> host loopback), killed after testing.
+
+Manager lifecycle facts from the same pass: the toggle-start request can
+time out client-side while the start succeeds (the 30 s embed-health poll
+inside `openviking_children_start` plus slow first boot) — verify by
+health, never by re-POSTing; and repeated failed starts are supervised
+retries, so one toggle can leave three child pids in the log.
+`/api/installer/status`'s running job entries are keyed by `kind`+
+`proc_pid` (no `job` id until finished) — a poller matching `$s.jobs.$jid`
+silently watches nothing.

@@ -201,7 +201,13 @@ if (-not (Test-Path $conf)) {
             max_retries = 2
         }
     }
-    $cfg | ConvertTo-Json -Depth 6 | Set-Content -Path $conf -Encoding UTF8
+    # WriteAllText, not Set-Content: Windows PowerShell's -Encoding UTF8 writes
+    # a byte-order mark, and the RAGFS Rust binding's config parser refuses a
+    # leading U+FEFF -- the server then dies during storage init with an
+    # exception the structured logger swallows whole. Found on the first real
+    # Windows install: the server exe, auth, and studio all came up fine and
+    # died on ov.conf's first three bytes.
+    [System.IO.File]::WriteAllText($conf, ($cfg | ConvertTo-Json -Depth 6))
 } else {
     Log 'Server config present (keeping existing)'
 }
@@ -217,15 +223,31 @@ if (-not (Test-Path $cliConf)) {
         }
     }
     Log "Writing $cliConf"
-    [ordered]@{
+    $cliJson = [ordered]@{
         url = "http://127.0.0.1:$ovPort"
         api_key = $rootKey
         root_api_key = $rootKey
         account = $env:USERNAME
         user = $env:USERNAME
-    } | ConvertTo-Json -Depth 4 | Set-Content -Path $cliConf -Encoding UTF8
+    } | ConvertTo-Json -Depth 4
+    [System.IO.File]::WriteAllText($cliConf, $cliJson)
 } else {
     Log 'CLI config present (keeping existing)'
+}
+
+# --- 5b. BOM self-heal (installs from before the WriteAllText fix) ---
+# Windows PowerShell's Set-Content -Encoding UTF8 wrote a BOM into both configs;
+# the Rust binding refuses ov.conf outright and the Python CLI json reader
+# chokes on ovcli.conf the same way. Rewriting the same bytes without the mark
+# is invisible to everything else, so do it unconditionally when found.
+foreach ($f in @($conf, $cliConf)) {
+    if (Test-Path $f) {
+        $bytes = [System.IO.File]::ReadAllBytes($f)
+        if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
+            Log "Stripping UTF-8 BOM from $(Split-Path $f -Leaf)"
+            [System.IO.File]::WriteAllBytes($f, $bytes[3..($bytes.Length - 1)])
+        }
+    }
 }
 
 # --- 6. verify: the package must import and the launcher must exist ---
