@@ -169,7 +169,14 @@ def parse_pairing(url):
     port = u.port
     if port in (None, 3000):
         port = _cfg['api_port']       # dashboard port -> API port convention
-    return f'{u.scheme}://{u.hostname}:{port}', tok or None
+    # `hostname` strips the brackets that an IPv6 literal needs in a URL, so the
+    # rebuild put `http://fe80::1%2542:9000` in the peer record — the port stops
+    # being separable from the address there, and the peer sits at 'unreachable'
+    # with a nonsense host in the log. Re-bracket anything that looks v6.
+    host = u.hostname
+    if host.count(':') and not host.startswith('['):
+        host = f'[{host}]'
+    return f'{u.scheme}://{host}:{port}', tok or None
 
 
 def _manual_id(api_base):
