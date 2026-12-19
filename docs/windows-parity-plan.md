@@ -937,6 +937,10 @@ Also fixed this pass: litellm verify `litellm.__version__` lazy-attr crash
 (litellm>=1.94 moved the attr behind _lazy_imports; verify now imports
 litellm.proxy instead).
 
-Left: full VM reboot persistence (task at logon -> backend -> supervised OV),
-card UI fields for API keys (currently .env-file-only), LiteLLM master key +
-gateway live boot on boot.
+Left: card UI fields for API keys (currently .env-file-only), LiteLLM master key +
+gateway live boot on boot. ~~Full VM reboot persistence~~ — PASS, witnessed:
+remote reboot sent 13:57, guest back ~90 s; boot 13:57:47, both scheduled tasks
+fired 13:57:54 (7 s); Manager :9000 answers 0.5.597; OV :1934 LISTEN, parent
+chain backend -> openviking-server.exe (backend spawned it itself, no manual
+start); cold `ov find` scored 0.846 through the host bridges. Hermes needs no
+autostart (user-launched).
