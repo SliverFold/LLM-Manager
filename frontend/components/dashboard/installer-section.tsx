@@ -942,7 +942,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   const [comfyuiDeleting, setComfyuiDeleting] = useState(false);
   // Media backends: rows from /api/installer/media/backends + per-slug model
   // catalogs + busy flags (one slug at a time per flag, like the comfy group).
-  interface MediaBackendRow { slug: string; name: string; kind: string; url: string; dir: string; port: number | null; ui: boolean; note: string; installed: boolean; version: string | null; running: boolean; gpus?: Record<string, string>; active?: { vendor: string; stack?: string } | null }
+  interface MediaBackendRow { slug: string; name: string; kind: string; url: string; dir: string; port: number | null; ui: boolean; note: string; installed: boolean; version: string | null; running: boolean; gpus?: Record<string, string>; active?: { vendor: string; stack?: string } | null; win_installable?: boolean; win_note?: string }
   interface MediaModelRow { slug: string; name: string; family?: string; kind: string; size: string; url?: string; note?: string; downloaded?: boolean; managed?: boolean; elsewhere?: string[] }
   const [mediaBackends, setMediaBackends] = useState<MediaBackendRow[]>([]);
   const [mediaModels, setMediaModels] = useState<Record<string, MediaModelRow[]>>({});
@@ -953,6 +953,9 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   const [mediaDownloading, setMediaDownloading] = useState<string | null>(null);
   const [mediaAdopting, setMediaAdopting] = useState<string | null>(null);
   const [mediaDeleting, setMediaDeleting] = useState<string | null>(null);
+  // Which unportable-on-Windows media row has its reason spelled out (the chip
+  // is a button so phones, which have no hover, can still read the why).
+  const [mediaWhy, setMediaWhy] = useState<string | null>(null);
   // LiteLLM gateway runtime (0.5.553): Start/Stop moved off the Media
   // Generation card onto the gateway's installer card on the Network card.
   const [gwToggling, setGwToggling] = useState<null | 'start' | 'stop'>(null);
@@ -4093,6 +4096,18 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                     <Trash2 className={`h-3 w-3 ${mediaUninstalling === s ? 'animate-pulse' : ''}`} />
                     {mediaUninstalling === s ? t('inst.uninstalling') : t('inst.uninstall')}
                   </Button>
+                ) : winKinds && b.win_installable === false ? (
+                  // Windows: this engine has no installer here. The row used to
+                  // carry a normal Install button and the refusal only arrived
+                  // on click; the chip states it, and tapping it spells out the
+                  // reason (phones have no hover, so it cannot be a tooltip).
+                  <button
+                    type="button"
+                    onClick={() => setMediaWhy(mediaWhy === s ? null : s)}
+                    className="h-6 shrink-0 rounded-md border border-border/60 px-2 text-[11px] text-muted-foreground hover:bg-muted/40"
+                  >
+                    {t('inst.mediaNotWin')}
+                  </button>
                 ) : (
                   <Button
                     size="sm"
@@ -4103,6 +4118,11 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                     <Download className={`h-3 w-3 ${mediaInstalling === s ? 'animate-pulse' : ''}`} />
                     {mediaInstalling === s ? t('inst.installing') : t('inst.install')}
                   </Button>
+                )}
+                {winKinds && b.win_installable === false && mediaWhy === s && b.win_note && (
+                  <span className="w-full text-[10px] leading-snug text-muted-foreground">
+                    {b.win_note}
+                  </span>
                 )}
                 <InstallerLogsButton kind={s} label={b.name} t={t} />
                 {b.installed && (

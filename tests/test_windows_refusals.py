@@ -98,3 +98,47 @@ def test_refused_kinds_really_produce_no_command():
     # the ones Windows CAN install must not be swept into the refusal
     for kind in ('llamacpp', 'koboldcpp', 'comfyui', 'litellm', 'ollama', 'lmstudio'):
         assert installer._windows_job_cmd(kind, {}, 'install'), kind
+
+
+# The media engines a Windows user reaches for after ComfyUI (parity-plan audit,
+# docs/windows-parity-plan.md section 5c). The media card lists every catalog row
+# with an Install button, so these need a real sentence on the row itself.
+MEDIA_UNPORTED = ['wangp', 'fugue', 'acestep', 'diffrhythm', 'musicgpt',
+                  'sglang', 'tensorrt']
+
+
+def test_each_unported_media_engine_names_its_actual_blocker():
+    """Six of the seven are genuinely absent from Windows; the sentence must come
+    from what our installer does with upstream (Linux wheels, an AppImage, a CUDA
+    Docker image), not from the generic 'it is a shell script' fallback that
+    covers everything and explains nothing."""
+    for slug in MEDIA_UNPORTED:
+        assert slug not in installer.WIN_INSTALLER_KINDS, slug
+        assert installer.windows_install_note(slug), slug
+    unexplained = [s for s in MEDIA_UNPORTED if s not in installer.WINDOWS_UNPORTED_WHY]
+    assert unexplained == ['musicgpt'], unexplained
+
+
+def test_musicgpt_admits_the_gap_is_ours_not_upstreams():
+    """Upstream publishes musicgpt-x86_64-pc-windows-msvc.exe, so claiming Windows
+    is unsupported upstream would be false: the true sentence is that WE have no
+    PowerShell equivalent yet. Pinned so the port (when it lands) has to update
+    this rather than let a wrong excuse age out."""
+    note = installer.windows_install_note('musicgpt')
+    assert 'install_musicgpt.sh' in note and 'no PowerShell equivalent' in note
+
+
+def test_the_media_catalog_publishes_the_answer_the_card_needs():
+    """The card builds its Install buttons from this payload. Before this, the
+    refusal lived only behind the click, so Windows users saw a live Install
+    button on engines the backend would turn down."""
+    import app as appmod
+    rows = appmod.app.test_client().get('/api/installer/media/backends').get_json()['backends']
+    by = {r['slug']: r for r in rows}
+    assert by, rows
+    for slug in MEDIA_UNPORTED:
+        assert by[slug]['win_installable'] is False, slug
+        assert by[slug]['win_note'], slug
+    for slug in ('invokeai', 'koboldcpp', 'llamafile', 'localai', 'litellm', 'basalt'):
+        assert by[slug]['win_installable'] is True, slug
+        assert by[slug]['win_note'] == '', slug

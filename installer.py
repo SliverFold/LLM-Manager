@@ -164,23 +164,33 @@ WIN_VERSION_STAMPS = {'koboldcpp': 'koboldcpp.version',
                       'llamafile': 'llamafile.version'}
 
 
+def windows_install_note(kind):
+    """Short reason a kind cannot install on Windows ('' when it can).
+
+    The media card shows this per row: an engine with no Windows equivalent was
+    listed with a normal Install button, and only the click told the user
+    otherwise. The full refusal -- which also lists what IS installable there --
+    stays in _windows_unsupported for whoever hits the port directly."""
+    if kind in WIN_INSTALLER_KINDS:
+        return ''
+    why = WINDOWS_UNPORTED_WHY.get(kind)
+    if why:
+        return why
+    # No researched reason yet, so the sentence stays a fact about our own
+    # dispatcher rather than a claim about upstream's platform support.
+    sh = SCRIPTS_DIR / f'install_{kind}.sh'
+    return (f'this job drives {sh.name}, a Linux shell script, and no PowerShell '
+            f'equivalent exists yet' if sh.exists()
+            else 'this job has no PowerShell equivalent yet')
+
+
 def _windows_unsupported(kind):
     """Why a job was refused on Windows. The list of what IS installable there is
     derived from WIN_INSTALLER_KINDS -- the hand-written version of this string
     named six backends for months after LocalAI and friends landed, so the error
     told the user the port did not exist."""
     can = ', '.join(sorted(_windows_kind_label(k) for k in WIN_INSTALLER_KINDS))
-    why = WINDOWS_UNPORTED_WHY.get(kind)
-    if not why:
-        # Kinds we have no researched reason for still get one, and it is a fact
-        # about our own dispatcher rather than a claim about upstream's platform
-        # support: the POSIX job drives a shell script, and that script is the
-        # part with no Windows equivalent.
-        sh = SCRIPTS_DIR / f'install_{kind}.sh'
-        why = (f'this job drives {sh.name}, a Linux shell script, and no PowerShell '
-               f'equivalent exists yet' if sh.exists()
-               else 'this job has no PowerShell equivalent yet')
-    return (f'{kind}: not available on Windows yet -- {why}'
+    return (f'{kind}: not available on Windows yet -- {windows_install_note(kind)}'
             + f'. Installable on Windows: {can}.')
 
 
@@ -227,6 +237,21 @@ WINDOWS_UNPORTED_WHY = {
                    'serving port',
     'intel': 'the intelligence-benchmark venv (lm-eval-harness + CPU torch) is '
              'created by a Linux script',
+    # The four media engines a Windows user reaches for after ComfyUI. Each
+    # sentence is taken from what OUR installer actually does with upstream, so
+    # it can be checked against scripts/install_<slug>.sh rather than remembered.
+    'wangp': 'video generation needs a GPU build of PyTorch, and our installer '
+             'takes the CUDA wheels or the ROCm wheels matching the installed '
+             '/opt/rocm -- both are Linux wheel builds',
+    'fugue': 'upstream ships a Linux AppImage plus generation-helper tarballs, '
+             'and we install it in --appimage mode; there is no Windows package '
+             'to run',
+    'acestep': 'its pyproject pins CUDA torch wheels (on AMD we replace them '
+               'with ROCm wheels matching /opt/rocm); both are Linux wheel '
+               'builds, and the app runs from a uv Linux venv',
+    'diffrhythm': 'upstream\'s supported deployment is NVIDIA CUDA on Linux (the '
+                  'official CUDA Docker image), and its pinned torchaudio '
+                  'predates the RDNA4 ROCm wheels',
 }
 
 # Kinds that are not MEDIA_BACKENDS entries and would otherwise print their slug.

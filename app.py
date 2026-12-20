@@ -17723,10 +17723,15 @@ def media_backend_list():
     rows = []
     for slug, spec in installer.MEDIA_BACKENDS.items():
         det = installer.detect_media_backend(slug)
+        # Windows users saw a normal Install button on engines the backend would
+        # refuse (the refusal only arrived on click). The slug -- not spec['kind'],
+        # which is the media type -- is what WIN_INSTALLER_KINDS gates on.
+        win_note = installer.windows_install_note(slug)
         rows.append({'slug': slug, 'name': spec['name'], 'kind': spec['kind'],
                      'url': spec['url'], 'dir': det['dir'], 'port': spec['port'],
                      'ui': spec['ui'], 'note': spec['note'],
                      'gpus': spec.get('gpus', {}),
+                     'win_installable': not win_note, 'win_note': win_note,
                      'active': installer.media_backend_active(slug, det['installed']),
                      'llm': bool(spec.get('llm', False)),
                      'installed': det['installed'], 'version': det['version'],
