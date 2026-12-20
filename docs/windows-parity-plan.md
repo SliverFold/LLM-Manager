@@ -39,7 +39,7 @@ Two rules the first section paid for:
   that writes `venv/bin/litellm` proves nothing on Windows, where the launcher is
   `venv\Scripts\litellm.exe`; branch the fixture on `installer.pc.IS_WINDOWS`.
 
-## Section 1 — LiteLLM gateway (Model access, LAN/remote chat) — DONE pending CI
+## Section 1 — LiteLLM gateway (Model access, LAN/remote chat) — DONE (CI green 2026-12-19)
 
 Why first: the Network card now leads with the gateway (0.5.557), and every
 remote/phone path routes through it. Pure Python, no GPU wheels, so it is the
@@ -85,7 +85,7 @@ Still open inside this section:
 - The friend-access download (`_friend_script_text`) now has a PowerShell sibling
   (`FRIEND_SCRIPT_PS`, `?platform=windows`); see Section 3, marked done there.
 
-## Section 2 — Tailscale rail (remote access) — DONE pending CI + hardware check
+## Section 2 — Tailscale rail (remote access) — DONE; still needs a box running Tailscale
 
 Landed:
 - `_ts_state()` daemon state: Windows has no `tailscaled` unit, and
@@ -123,13 +123,18 @@ Still open inside this section:
 - Inbound mDNS (UDP 5353) for peer discovery is a different question and lives
   with Section 3.
 
-## Section 3 — Manager-to-Manager peers + LAN access — DONE except the hardware check
+## Section 3 — Manager-to-Manager peers + LAN access — DONE, hardware check closed 2026-12-19
 
 Audited rather than assumed:
 - `peers.py` is platform-neutral — zeroconf (`ServiceBrowser`/`ServiceInfo`) plus
   `socket.gethostname()`; no `/proc`, no `os.getuid()`, no raw socket options.
-  Nothing to port. What is missing is proof a Windows box announces **and** is
-  discovered, which needs the box.
+  Nothing to port. What was missing was proof a Windows box announces **and** is
+  discovered. Both directions are shown on real boxes now: `avahi-browse -r -t
+  _llm-manager._tcp` on the Linux host returns
+  `llm-25d3c24cad6181f9._llm-manager._tcp.local → 10.66.0.45:9000`,
+  `name=WIN-VM ver=0.5.602` over the VM bridge, and the Windows box's own
+  `/api/peers` lists the Linux host (`name=Compute2`,
+  `api_base=http://192.168.1.170:9000`, `source=mdns`, `lan_enabled=true`).
 - **Fixed (helps Linux too):** `_firewall_info()` listed TCP 3000/9000/9120 only.
   The "other Managers on the LAN" list is mDNS, so on any host with default-deny
   inbound the ports worked while the peer list stayed empty — indistinguishable
@@ -192,7 +197,7 @@ koboldcpp (`installer.MEDIA_PROCESS_TELL`). The sentence that used to sit here �
 Section 5 shipped; it is replaced by the fact, because a stale instruction in
 this doc is exactly how a later pass ends up "fixing" something already fixed.
 
-## Section 5 — Media backends + Hermes/OpenViking/Training — DONE pending hardware checks
+## Section 5 — Media backends + Hermes/OpenViking/Training — DONE; GPU, Store and Tailscale checks remain
 
 **5a — KoboldCpp: PORTED (0.5.561).** The cheapest Windows backend and the
 pattern case for the rest: upstream ships one release binary per platform, and
@@ -336,7 +341,9 @@ source install is started with `hermes desktop`. Detection reports `msix` and a
 hides the Build button when it is not buildable instead of offering a job that
 would fail. Both shards pin this in `tests/test_hermes_desktop_windows.py`;
 whether `explorer.exe` really brings the package up on a desktop session still
-needs the hardware check.
+needs the hardware check -- and the check needs a Store install as much as a
+desktop: the test VM's `Get-StartApps` returns 88 entries and none of them is
+Hermes, so there is no package there for `shell:AppsFolder` to launch.
 
 **5c decision (0.5.563): OpenViking and the Training Center stay off Windows for
 the first Windows release, and say why instead of disappearing silently.** Both
@@ -445,7 +452,12 @@ asset name across the bootstrap, the workflow and the documented URL — the thr
 places a rename would turn into a 404 on the user's box.
 
 Owed on hardware: run the one-liner end to end (prerequisites via
-`-WithPrereqs`, venv + frontend build, logon tasks, dashboard on 3000).
+`-WithPrereqs`, venv + frontend build, logon tasks, dashboard on 3000). Partly
+answered on the test VM, which is installed that way and running it:
+`%LOCALAPPDATA%\Programs\llm-manager` with its own `.venv`,
+`windows\manager.ps1`, both logon tasks registered, `:3000` serving
+`.next\standalone\server.js`, and `-Tag` self-update exercised on it.
+`-WithPrereqs` is the piece still unexercised.
 
 ## Section 7 — Benchmarks + GPU probes — VERIFY ONLY
 
@@ -454,7 +466,7 @@ Owed on hardware: run the one-liner end to end (prerequisites via
 finding that `/api/gpu` came back empty on Windows was that field list. Confirm
 the Bench center runs a committed suite there before calling this closed.
 
-## Section 8 — POSIX-isms the port left running (0.5.570) — FIXED, needs the box
+## Section 8 — POSIX-isms the port left running (0.5.570) — FIXED; the box has answered part of the list
 
 Sections 1-7 branched the *visible* platform logic. This section is about the
 calls that were copied straight through from the Linux code and only misbehave on
@@ -508,12 +520,19 @@ Training card on Windows is container-only, so it is unreachable rather than
 wrong — that stays a hardware check, not a branch.
 
 **Owed on hardware (the arms CI cannot reach).** (1) Cancel a real running install
-job — the `kill_tree` Windows arm has never run anywhere. (2) Stop a host engine
-via `kill_group` on Windows. (3) Updater rollback end to end on a Windows git
-checkout (the zip install has no `.git`, so this path is dev-only there). (4) The
-Section 6 one-liner first run, and the Section 7 bench run. Everything else in
-this section is CI-verified as far as Linux can verify it: the source scans run
-on both shards.
+job — `kill_tree`'s Windows arm still has not run there, though that shape of
+walk now has: ComfyUI Stop on the test VM killed the venv redirector **and** the
+base interpreter it re-execs (three pids, children first) and port 8188 came
+free, so a Windows tree kill is no longer theoretical -- the caller is what is
+still unproven. (2) Stop a host engine via `kill_group` on Windows, still owed,
+and the test VM cannot shortcut it: LocalAI, KoboldCpp, llamafile and Basalt are
+none of them installed there (`%LOCALAPPDATA%` has none of the four
+directories). (3) Updater rollback end to end on a Windows git checkout (the zip
+install has no `.git`, so this path is dev-only there). (4) The Section 6
+one-liner first run (partly answered in Section 6) and the Section 7 bench run,
+which needs a real GPU -- the VM's display adapter makes any timing read there
+worthless. Everything else in this section is CI-verified as far as Linux can
+verify it: the source scans run on both shards.
 
 ## Section 9 — The same class, second pass: product logic (0.5.570, later the same day)
 
@@ -545,7 +564,7 @@ hand-run guarantee, `create_time` on a real child) and
 hub-cache models still count, delete reaches both roots, and the roots are pinned
 against the shell scripts that write them).
 
-## Section 10 — The PowerShell surface itself (0.5.571) — FIXED, needs the box
+## Section 10 — The PowerShell surface itself (0.5.571) — FIXED; the logon tasks are now box-proven
 
 Everything above asked what a Python line does on Windows. This pass asked the
 same question of the 25 shipped `.ps1` files, because on a real desktop the
@@ -585,10 +604,18 @@ the process. `tests/test_friend_scripts.py` generates a script from a name full 
 curly quotes, an em dash and a `$`, and requires it to stay pure ASCII.
 
 **What still needs the box.** 0.5.576 hardened four of these without confirming
-any of them on hardware. The task principal in `setup.ps1` now comes from
+any of them on hardware at the time; one of the four is now confirmed, and the
+rest still need a backend installed that the test VM does not have. The task
+principal in `setup.ps1` now comes from
 `[Security.Principal.WindowsIdentity]::GetCurrent().Name` rather than
 `$env:USERNAME` -- that is the robust form on a Microsoft-account or Azure-AD
-desktop, but only a desktop can show the task actually firing at logon.
+desktop, and the test VM shows it firing: both tasks are registered for the real
+user with S4U logon and carry logon **and** boot triggers, and the Backend
+instance is live (`LastTaskResult` 0x41301, meaning still running, `:9000`
+answering). The Frontend task's last recorded result is 0x800710E0 -- the code
+Task Scheduler writes when it ends a running instance, which is what
+`manager.ps1 stop` asks for -- so that task's logon start is supported by `:3000`
+serving `.next\standalone\server.js`, not by its exit code.
 `install_winget.ps1` now reads the package id out of the `winget list` output
 instead of trusting its exit code. Basalt's download is now checked against the
 sha256 upstream publishes in `release.json`, on both platforms (the `.minisig`
@@ -599,9 +626,11 @@ build instead of after it fails, because `LongPathsEnabled` is an administrator'
 setting -- `Copy-Item` over `frontend\node_modules` still has to survive the
 limit itself. LocalAI's gallery scan now also asks
 `%LOCALAPPDATA%\local-ai\models`, which is where its Windows binary is expected
-to keep gallery models, and "expected" is exactly the word that needs the box.
+to keep gallery models, and "expected" is still the operative word -- LocalAI is
+not installed on the test VM, so the path stays an assumption until something
+installs it.
 
-## Section 11 — `app.py` itself (same release) — FIXED, needs the box
+## Section 11 — `app.py` itself (same release) — FIXED; the Hermes CLI shape is box-verified
 
 A third read-only pass, over the 17,000 lines that decide what a card does, rather
 than the scripts it calls. It confirmed the ported surface is clean — no
@@ -691,8 +720,11 @@ probed wrongly, and that is frontend work. `shutil.which` plus `~/.npm-global/bi
 and `~/.lmstudio/bin` resolve the npm CLIs (codex, qwen, aider) and `lms`, none of
 which is where npm or LM Studio put them on Windows (`%APPDATA%\npm\<name>.cmd` — and
 a `.cmd` needs `cmd /c`, which `Popen` will not do for a bare path). Whether the
-Windows Hermes CLI ships `hermes.exe` or a `.cmd` shim is still unverified, and the
-same question applies to `lms`.
+Windows Hermes CLI ships `hermes.exe` or a `.cmd` shim is settled: it is
+`%LOCALAPPDATA%\hermes\bin\hermes.exe`, resolved as an `Application`, so
+`Popen` on the resolved path needs no `cmd /c` wrapper. The same question for
+`lms` and the npm CLIs (`codex`, `qwen`, `aider`) is still open -- none of them
+is on the test VM, so `%APPDATA%\npm\<name>.cmd` remains an assumption.
 
 **Known and left alone, on purpose.** `os.chmod(0o600)` on `auth.json`, key files
 and `friends.json` is decorative on Windows (it toggles one read-only bit); the
