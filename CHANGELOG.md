@@ -2,6 +2,42 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.604] - 2026-12-20
+
+**Tools installed through npm are now found where Windows puts them.** Codex, Qwen Code
+and the npm-backed chat harnesses were detected by asking the command PATH and then
+looking in `~/.npm-global/bin` — a directory that exists on Linux and never on Windows —
+so a CLI the Manager installed itself could sit on disk while its card still read *not
+installed*, and its version came back empty because the Windows package root was never
+checked. What Windows actually does was measured on the test machine rather than guessed:
+npm's global folder there is `%APPDATA%\npm` (it is on PATH even before npm creates it),
+its launchers are `.cmd` batch files, and running one by its full path works with no
+command-shell wrapper. The failure is the bare command name: Windows refuses to execute a
+name without a file extension even after the PATH lookup found it. Detection now resolves
+an absolute path — PATH first, then `%APPDATA%\npm` on Windows and `~/.npm-global/bin`
+here — and every launch uses that path, so the same helper answers both systems. When a
+package is present but its launcher is nowhere to run, the card says so and names the
+directories it searched instead of pointing at one hardcoded path.
+
+# [0.5.603] - 2026-12-20
+
+**An update reports what it did to the running process.** Rolling back the UI moved the
+code on disk and answered *"Rolled back — the UI is reloading."* while the Manager process
+behind the dashboard stayed exactly the same for a full minute: the restart was launched
+with its output thrown away and any failure swallowed, so a restart that died instantly was
+indistinguishable from one that worked, and the message asserted the optimistic reading
+either way. The apply path had the same gap in miniature — it checked nothing and always
+reported success, while the rollback path at least looked at the dashboard build. A restart
+is now confirmed or refused: the launcher's exit is waited for and its output captured to
+`config/last_restart.log`, exit 0 is reported as confirmed, a non-zero exit carries its
+code and output, and a command still alive at the deadline is reported as *issued, not
+confirmed* rather than as a success; the dashboard warns when the build failed or the
+restart failed, instead of promising a reload. On the Windows machine this was taken all
+the way through: an update from the release ran against the installed service and the
+process listening on the Manager's port was genuinely replaced (new process, new build
+stamp reported by the running API), with settings, the environment and the autostart
+tasks unchanged.
+
 # [0.5.602] - 2026-12-19
 
 **The wall over the network now has a switch for this machine's own dashboard.**
