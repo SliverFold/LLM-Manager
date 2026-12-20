@@ -2,6 +2,51 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.608] - 2026-12-20
+
+**Docker could be demanded but not installed, and on Windows it could not even be
+seen.** The Paiton and Strata cards carried a red `Docker required` badge with
+nothing behind it, and the SearXNG and radiance handlers refused with the same
+sentence. That sentence — `docker client present, daemon not reachable` — was also
+doing the work of four different diagnoses: nothing installed, CLI present but no
+daemon answering, socket this account cannot write, and (before this release,
+only on Windows) an install the probe could not find at all. Each has a different
+fix, so one string sent people to the wrong place. `detect_docker` now says which
+of them it found: `docker not found` / `docker CLI present, no daemon answering` /
+`daemon up but this account cannot open the socket — add yourself to the docker
+group` / `server <version>`, and on Windows the missing-client sentence names
+Docker Desktop instead.
+
+**The Windows miss was a PATH-only lookup, and it reached past detection.** Docker
+Desktop writes `docker.exe` into `%PROGRAMFILES%\Docker\Docker\resources\bin` and
+adds that folder to `PATH` only when its desktop app is first run, for the account
+that ran it. A Manager that starts as a service before that — or under another
+account, or over SSH — got `docker not found` from `shutil.which` on a machine
+running Docker fine, which is what painted the Paiton badge red. Because the CLI is
+called **by name** from roughly forty places (the loaders, service control, the
+installers), fixing every call site would drift, so `platform_compat.ensure_docker_on_path`
+puts the folder on the process `PATH` once at import — which also reaches the job
+scripts this process spawns — and `docker_cli_path` stays for callers that need the
+absolute path. POSIX is untouched: the package manager keeps docker on `PATH`, and
+`docker_bin_dirs` returns nothing there.
+
+**Install, both shards.** `scripts/install_docker.sh` uses the distro's own package
+(`docker` on Arch/CachyOS, `docker.io`/`docker-ce` where that is what the repos
+carry), never the upstream `curl | sudo tee` repo step, because that step is where
+the RPM path dies on keyring issues that are not Docker's problem. It enables the
+WSL2 distro's systemd unit when it finds one, and prints the docker-group step for
+anyone not already a member. `scripts/windows/install_docker.ps1` installs
+`Docker.DockerDesktop` through winget, checks the virtualization/WSL prereqs first
+so a guest VM gets a readable sentence instead of a winget error three steps later,
+and says plainly that a session with no desktop cannot answer the UAC prompt. Both
+have a read-only `--check` / `-Check` that prints engine, service and group state
+and writes nothing, and both print the exact elevated commands when there is no TTY
+to elevate from — a dashboard job has none — because the commands are then the
+result, not a hang waiting for a password. The `docker` kind left
+`windows_install_note`'s refusal list, and the two cards now share a `DockerGate`
+that shows the badge, the probe's reason, and an Install button that opens the job
+log. Tests in `tests/test_docker_support.py`.
+
 # [0.5.607] - 2026-12-20
 
 **Installing the Manager into a second folder stole the first install's autostart,

@@ -437,6 +437,51 @@ function ModelSourceLink({ url, name }: { url?: string; name?: string }) {
   );
 }
 
+// The Docker prerequisite, shown on the cards that run on that engine (Paiton,
+// Strata). Until now a red badge was the end of the road: nothing here
+// could install Docker, and one sentence mixed together three states with three
+// different fixes (nothing installed / client present but no daemon answering /
+// socket this account may not write). The probe now names which one it is, and
+// the button starts the install job and opens its log -- when the machine needs
+// root, or a UAC answer an unattended session cannot give, the exact commands
+// written to that log ARE the result.
+function DockerGate({ docker, t, onInstall, busy, disabled }: {
+  docker?: { installed: boolean; running: boolean; detail?: string } | null;
+  t: (k: string) => string;
+  onInstall: () => void;
+  busy: boolean;
+  disabled: boolean;
+}) {
+  if (!docker) return null;
+  return (
+    <>
+      {docker.installed && docker.running ? (
+        <Badge className="bg-sky-500/15 text-sky-600 dark:text-sky-400">
+          <CheckCircle2 className="mr-1 h-3 w-3" />
+          {t('inst.paitonDockerOk')}
+        </Badge>
+      ) : (
+        <Badge variant="destructive">
+          <AlertCircle className="mr-1 h-3 w-3" />
+          {t('inst.paitonNoDocker')}
+        </Badge>
+      )}
+      {!docker.running && (
+        <Button size="sm" variant="outline" className="h-6 gap-1 px-2 text-[11px]"
+          onClick={onInstall} disabled={disabled}>
+          <Download className="h-3 w-3" />
+          {busy ? t('inst.dockerInstalling') : t('inst.dockerInstall')}
+        </Button>
+      )}
+      {docker.detail && (
+        <span className="max-w-[320px] truncate text-xs text-muted-foreground font-mono"
+          title={docker.detail}>{docker.detail}</span>
+      )}
+    </>
+  );
+}
+
+
 // Collapse arrow for the three picker cards (Backend/Frontend/System). Every
 // main-window card has a clickable chevron at its right edge: with the
 // group's installer open it folds the card back up; while collapsed it
@@ -776,7 +821,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
   const [channel, setChannel] = useState<'nightly' | 'stable'>('nightly');
   const [comfyDir, setComfyDir] = useState('~/ComfyUI-plain');
   const [qwenVenv, setQwenVenv] = useState('~/qwen-tools-venv');
-  const [installing, setInstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands' | 'searxng' | 'unsloth' | 'llamafactory'>(null);
+  const [installing, setInstalling] = useState<null | 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands' | 'searxng' | 'unsloth' | 'llamafactory' | 'docker'>(null);
   const [paitonInstalling, setPaitonInstalling] = useState(false);
   const [paitonDownloading, setPaitonDownloading] = useState(false);
   const [paitonDelete, setPaitonDelete] = useState(false);
@@ -1382,7 +1427,7 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
     status?.vllm?.version && /dev\d|nightly/i.test(status.vllm.version) ? 'nightly' : 'stable';
 
   const startInstall = useCallback(
-    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands' | 'searxng' | 'unsloth' | 'llamafactory') => {
+    async (kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'guidellm' | 'intel' | 'openviking' | 'qwen' | 'codex' | 'aider' | 'vcc' | 'llamacpp' | 'ollama' | 'opencode' | 'openclaw' | 'openhands' | 'searxng' | 'unsloth' | 'llamafactory' | 'docker') => {
       const body = kind === 'vllm' ? { venv, channel: vllm?.installed ? vllmChannel : channel } : kind === 'comfyui' ? { dir: comfyDir } : kind === 'qwen' ? { venv: qwenVenv } : kind === 'vcc' ? { profile: vccProfile } : kind === 'openviking' ? { profile: ovProfile } : {};
       setInstalling(kind);
       try {
@@ -2823,19 +2868,9 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
             <CardDescription>{t('inst.paitonDesc')}</CardDescription>
             <VendorChips gpus={paitonDocker?.gpus ?? status?.paiton?.gpus} active={paitonDocker?.active ?? status?.paiton?.active} />
             <div className="flex flex-wrap items-center gap-2">
-              {docker && (
-                docker.installed && docker.running ? (
-                  <Badge className="bg-sky-500/15 text-sky-600 dark:text-sky-400">
-                    <CheckCircle2 className="mr-1 h-3 w-3" />
-                    {t('inst.paitonDockerOk')}
-                  </Badge>
-                ) : (
-                  <Badge variant="destructive">
-                    <AlertCircle className="mr-1 h-3 w-3" />
-                    {t('inst.paitonNoDocker')}
-                  </Badge>
-                )
-              )}
+              <DockerGate docker={docker} t={t} onInstall={() => startInstall('docker')}
+                busy={installing === 'docker'}
+                disabled={installing !== null || uninstalling !== null} />
               {paitonDocker?.installed && (paitonDocker.images || []).map((img) => (
                 <Badge key={img.tag} variant="secondary">image {img.tag}</Badge>
               ))}
@@ -3488,19 +3523,9 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
             <CardDescription>{t('inst.strataDesc')}</CardDescription>
             <VendorChips gpus={strata?.gpus} active={strata?.active} />
             <div className="flex flex-wrap items-center gap-2">
-              {docker && (
-                docker.installed && docker.running ? (
-                  <Badge className="bg-sky-500/15 text-sky-600 dark:text-sky-400">
-                    <CheckCircle2 className="mr-1 h-3 w-3" />
-                    {t('inst.paitonDockerOk')}
-                  </Badge>
-                ) : (
-                  <Badge variant="destructive">
-                    <AlertCircle className="mr-1 h-3 w-3" />
-                    {t('inst.paitonNoDocker')}
-                  </Badge>
-                )
-              )}
+              <DockerGate docker={docker} t={t} onInstall={() => startInstall('docker')}
+                busy={installing === 'docker'}
+                disabled={installing !== null || uninstalling !== null} />
               {strata?.installed && (
                 <Badge variant="secondary">{t('inst.strataImageOk')} {strata.version}</Badge>
               )}

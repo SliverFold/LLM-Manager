@@ -398,6 +398,66 @@ def npm_cli_path(name):
     return None
 
 
+def docker_bin_dirs():
+    """Directories Docker Desktop puts its CLI in (Windows).
+
+    The desktop installer writes docker.exe under its own program folder and only
+    adds that folder to PATH when the desktop app is first run, for the account
+    that ran it. A Manager that starts before that -- or runs as another account,
+    or over SSH -- gets 'docker not found' from shutil.which and from every
+    subprocess.run(['docker', ...]) on a machine where Docker is installed and
+    working. Program Files is where the default install lands; LOCALAPPDATA
+    covers a per-user install. POSIX is empty by design: there the package
+    manager puts docker in /usr/bin, and install_docker.sh is what puts it there.
+    """
+    out = []
+    for env in ('PROGRAMFILES', 'PROGRAMFILES(X86)', 'LOCALAPPDATA'):
+        base = os.environ.get(env)
+        if base:
+            out.append(os.path.join(base, 'Docker', 'Docker', 'resources', 'bin'))
+    return out
+
+
+def docker_cli_path():
+    """Absolute path of the docker CLI, or None when this machine has none.
+
+    PATH first, then the Docker Desktop folders: the same trap npm_cli_path
+    documents for npm launchers. This one decides whether the dashboard tells the
+    user Docker is not installed, so a PATH-only answer is a wrong answer."""
+    found = shutil.which('docker')
+    if found:
+        return found
+    for d in docker_bin_dirs():
+        for cand in (('docker.exe', 'docker') if IS_WINDOWS else ('docker',)):
+            p = os.path.join(d, cand)
+            if os.path.isfile(p):
+                return p
+    return None
+
+
+def ensure_docker_on_path():
+    """Add Docker Desktop's bin folder to this process's PATH; return it, or ''.
+
+    One fix instead of forty: the docker CLI is called BY NAME from the installer,
+    the loaders and the service-control code (~40 call sites), so resolving every
+    one of them through docker_cli_path would drift. Fixing the process PATH once
+    at import makes shutil.which, subprocess.run(['docker', ...]) and the install
+    jobs this process spawns all see the same docker. Nothing happens on POSIX, or
+    when docker already resolves, so the Linux path stays byte-identical."""
+    if not IS_WINDOWS or shutil.which('docker'):
+        return ''
+    path = os.environ.get('PATH', '')
+    for d in docker_bin_dirs():
+        if d in path.split(os.pathsep):
+            # Already done -- this runs at import and may be called again. The
+            # folder is on PATH, so appending it a second time would only grow it.
+            return ''
+        if os.path.exists(os.path.join(d, 'docker.exe')):
+            os.environ['PATH'] = path + os.pathsep + d
+            return d
+    return ''
+
+
 def detached_kwargs():
     """Popen kwargs for a child that must outlive the request/backend."""
     if IS_WINDOWS:

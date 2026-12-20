@@ -17306,6 +17306,19 @@ def installer_searxng():
         return jsonify({'success': False, 'message': err}), 400
     return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
 
+@app.route('/api/installer/docker', methods=['POST'])
+def installer_docker():
+    """Install Docker, the engine the container-backed cards run on (Paiton,
+    SearXNG, radiance). Linux: the distro package manager plus systemctl;
+    Windows: winget Docker.DockerDesktop. It is a machine-level install, so a
+    job that cannot get root without a prompt (no passwordless sudo) or cannot
+    answer a UAC prompt (SSH, desktopless task) exits with the exact commands to
+    run in a terminal -- read the job log, that IS the answer."""
+    job_id, err = installer.start_job('docker', {})
+    if err:
+        return jsonify({'success': False, 'message': err}), 400
+    return jsonify({'success': True, 'job': job_id, 'log_file': installer.JOBS[job_id]['log_file']})
+
 @app.route('/api/installer/searxng/toggle', methods=['POST'])
 def installer_searxng_toggle():
     """Start/stop the SearXNG container (card power toggle). The container is

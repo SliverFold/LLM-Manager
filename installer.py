@@ -142,6 +142,14 @@ def _windows_job_cmd(kind, params, operation):
         if params.get('local_embed'):
             cmd += ['-LocalEmbed']
         return cmd
+    if kind == 'docker':
+        # The engine Paiton, SearXNG and radiance run on. Not a per-user app: it
+        # is a machine-level winget install behind a UAC prompt, with WSL2 and
+        # virtualization prereqs that fail inside a VM, so the script names the
+        # exact command when the session cannot elevate
+        # (scripts/windows/install_docker.ps1).
+        cmd = pc.script_argv(str(WIN_SCRIPTS_DIR / 'install_docker.ps1'))
+        return cmd + (['-Uninstall'] if operation == 'uninstall' else [])
     if kind in WIN_WINGET_APPS:
         pkg, name, url = WIN_WINGET_APPS[kind]
         cmd = pc.script_argv(str(WIN_SCRIPTS_DIR / 'install_winget.ps1')) + [
@@ -152,7 +160,17 @@ def _windows_job_cmd(kind, params, operation):
 
 # Kinds _windows_job_cmd can install; the dashboard hides the other cards.
 WIN_INSTALLER_KINDS = ('comfyui', 'llamacpp', 'basalt', 'litellm', 'koboldcpp',
-                       'localai', 'llamafile', 'invokeai', 'openviking', *WIN_WINGET_APPS)
+                       'localai', 'llamafile', 'invokeai', 'openviking', 'docker',
+                       *WIN_WINGET_APPS)
+
+# Windows: the docker CLI lives in Docker Desktop's own folder and reaches PATH
+# only after that desktop app has run once. This app calls docker BY NAME from
+# the installer, the loaders and the service-control code, so without this every
+# one of them reports a working install as 'docker not found' -- which is what
+# made the Paiton card's Docker badge red on a machine that had Docker. Fixing the
+# process PATH once at import covers those call sites and the job scripts this
+# process spawns. No-op on POSIX and when docker already resolves.
+pc.ensure_docker_on_path()
 
 # Tag files the Windows single-binary installers write next to their .exe. The
 # card shows the version from here; see detect_media_backend for why these three
@@ -821,20 +839,46 @@ def tool_connected_to(tool):
 
 
 def detect_docker():
-    """Is Docker installed and is the daemon reachable? (Prerequisite for the Paiton install.)"""
-    out = {'installed': False, 'running': False, 'detail': ''}
-    if not shutil.which('docker'):
-        out['detail'] = 'docker not found'
+    """Is Docker installed, and can a client actually reach a daemon?
+
+    Four states, four sentences, because each one has a different fix and the
+    cards block on this probe: nothing installed (install it), a CLI outside
+    PATH (Docker Desktop is there, the Manager just cannot see it), a CLI that
+    reaches no daemon (the service/desktop app is not running), and a socket the
+    Manager's own account may not write (Linux group membership). 'docker not
+    found' used to cover all four, and the Paiton card stopped there with no way
+    out."""
+    out = {'installed': False, 'running': False, 'detail': '', 'cli': ''}
+    cli = pc.docker_cli_path() or ''
+    out['cli'] = cli
+    if not cli:
+        out['detail'] = 'Docker Desktop is not installed' if pc.IS_WINDOWS else 'docker not found'
         return out
-    rc, txt = _run(['docker', 'version', '--format', '{{.Server.Version}}'], timeout=10)
+    # A CLI found outside PATH is worth naming: it means the fix is a PATH or
+    # restart problem, not an install.
+    off_path = '' if shutil.which('docker') else f' ({cli} is not on PATH)'
+    rc, txt = _run([cli, 'version', '--format', '{{.Server.Version}}'], timeout=10)
     if rc == 0 and txt.strip():
         out['installed'] = True
         out['running'] = True
-        out['detail'] = f"server {txt.strip()}"
+        out['detail'] = f"server {txt.strip()}{off_path}"
+        return out
+    out['installed'] = True
+    low = (txt or '').lower()
+    if 'permission denied' in low:
+        # The daemon is up and this account is not allowed to talk to it -- on
+        # Linux that is docker group membership, and the Manager runs as that
+        # account, so no card backed by a container will ever work.
+        out['detail'] = ('daemon socket not writable by this user - add it to the '
+                         'docker group (sudo usermod -aG docker <user>), then sign '
+                         'back in')
+    elif rc == 124:
+        out['detail'] = f'docker client present, the daemon did not answer within 10s{off_path}'
     else:
-        out['installed'] = True
-        out['running'] = False
-        out['detail'] = 'docker client present, daemon not reachable'
+        out['detail'] = (('docker client present, no daemon answering - start Docker Desktop'
+                          if pc.IS_WINDOWS else
+                          'docker client present, no daemon answering - is the docker service running?')
+                         + off_path)
     return out
 
 
@@ -3202,6 +3246,12 @@ def _build_install_cmd(kind, params):
         return ['bash', str(SCRIPTS_DIR / 'install_ollama.sh'), d]
     elif kind == 'searxng':
         return ['bash', str(SCRIPTS_DIR / 'install_searxng.sh')]
+    elif kind == 'docker':
+        # The engine the container-backed cards (Paiton, SearXNG, radiance) need.
+        # Machine-level: the script goes through the distro package manager when
+        # it can get root without a prompt, and otherwise prints the exact
+        # commands for a terminal and exits 2.
+        return ['bash', str(SCRIPTS_DIR / 'install_docker.sh')]
     elif kind in MEDIA_BACKENDS:
         d = os.path.expanduser(params.get('dir') or MEDIA_BACKENDS[kind]['dir'])
         return ['bash', str(SCRIPTS_DIR / f'install_{kind}.sh'), d]
