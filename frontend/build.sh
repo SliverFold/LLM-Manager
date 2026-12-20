@@ -11,6 +11,15 @@ set -euo pipefail
 
 cd "$(dirname "$0")"   # the frontend/ dir
 
+# setup.sh installs deps once; an updater path (git pull -> build) can land on a
+# checkout where node_modules was never installed, or where package.json changed
+# under it. npx's implicit fallback does not save a git install here, so install
+# from the lockfile instead of letting 'next build' fail on a missing toolchain.
+if [ ! -d node_modules ] && [ -f package-lock.json ]; then
+  echo "==> installing frontend dependencies (node_modules missing)"
+  npm ci || npm install || { echo "FAILED: npm could not install frontend dependencies"; exit 1; }
+fi
+
 echo "==> next build"
 npx next build
 

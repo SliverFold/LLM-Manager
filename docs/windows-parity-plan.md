@@ -1141,3 +1141,26 @@ on the whole tree and had hung on the dead cmd. The loop now uses
 `test_windows_launcher_supervisor_does_not_tree_wait`). Reproduced once,
 could not re-trigger at will — a race, which is exactly why the loop must
 not depend on it.
+
+**Owed item (3) is closed, and it caught a second bug on the way.** The rollback
+probe ran against a real git checkout on the guest (`git init` + fetch +
+`reset --hard` over the install tree): `POST /api/updater/rollback` moved HEAD
+9cccc4c -> ed651e6, and `git status` afterwards still showed ` M
+config/platform.json` — the stack snapshot had restored the settings edit across a
+`reset --hard` that would otherwise have thrown it away. The running process is a
+separate question that probe left open: after the rollback the checkout's `VERSION`
+read 0.5.603 while `/api/system/status` still reported `build 9cccc4c-202612200421`,
+which is re-checked below rather than assumed.
+
+Then the same probe's `Apply now` did the forward half and exposed the rest of that
+Section 8 row: the checkout had no `frontend\node_modules`, `npx next build` answered
+"Could not find the Next.js package" (`next build failed (exit 1)`), and the route
+still said **"Update applied — the UI is reloading."** Both routes ran the build in
+an `except` that only caught exceptions, so a non-zero exit was read by nobody — the
+code moved, the dashboard did not, and the answer was a success toast. Two changes,
+both under test (`tests/test_updater_build_honesty.py`, which drives each route with
+a stubbed build at exit 0 and exit 1): `_rebuild_frontend()` returns `(ok, output)`,
+the routes carry `build_failed` and say which half landed, and the button warns
+instead of celebrating; and `build.sh`/`build.ps1` now install from
+`package-lock.json` when `node_modules` is missing, so an update on a git checkout
+can rebuild the UI instead of only reporting that it couldn't.

@@ -14,6 +14,32 @@ $frontendUrl = "http://127.0.0.1:$($ports.frontend)"
 # Windows won't overwrite loaded files: stop it before building.
 if (-not $NoRestart) { & $manager stop -Component frontend }
 
+# setup.ps1 installs deps once, but the updater path (git pull -> build) can land
+# on a checkout that never had them: on a real Windows install with no
+# frontend\node_modules, 'npx next build' answered "Could not find the Next.js
+# package" and both updater routes still reported success. Install from the
+# lockfile here so an update can rebuild the dashboard on its own.
+if (-not (Test-Path 'node_modules') -and (Test-Path 'package-lock.json')) {
+    Write-Output '==> installing frontend dependencies (node_modules missing)'
+    & {
+        $ErrorActionPreference = 'Continue'
+        $global:LASTEXITCODE = -1
+        & npm ci
+    }
+    if ($LASTEXITCODE -ne 0) {
+        & {
+            $ErrorActionPreference = 'Continue'
+            $global:LASTEXITCODE = -1
+            & npm install
+        }
+        if ($LASTEXITCODE -ne 0) {
+            throw ("frontend dependencies could not be installed (npm exit $LASTEXITCODE) - " +
+                  'the dashboard cannot be rebuilt without frontend\node_modules; install Node.js ' +
+                  'or run windows\setup.ps1')
+        }
+    }
+}
+
 Write-Output '==> next build'
 $previousApiUrl = $env:API_URL
 try {

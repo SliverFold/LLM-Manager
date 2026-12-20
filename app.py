@@ -10024,15 +10024,7 @@ def updater_apply():
     # Bump the patch version to mark this local update (0.5.0 -> 0.5.1 -> 0.5.2 ...).
     version = _bump_version()
     # Rebuild + redeploy the frontend (build.sh restarts the frontend service).
-    try:
-        if pc.IS_WINDOWS:
-            r = pc.run_script(str(REPO_DIR / 'frontend' / 'build.ps1'), timeout=600)
-        else:
-            r = subprocess.run(['bash', 'build.sh'], cwd=str(REPO_DIR / 'frontend'),
-                               capture_output=True, text=True, timeout=600)
-        build_out = (r.stdout + r.stderr).strip()
-    except Exception as e:
-        build_out = str(e)
+    build_ok, build_out = _rebuild_frontend()
     # Restart the backend service so it loads the new code. Detached: the
     # restart kills this process, so the response must already be on its way.
     try:
@@ -10047,7 +10039,44 @@ def updater_apply():
             )
     except Exception:
         pass
-    return jsonify({'success': True, 'message': 'Update applied — the UI is reloading.', 'version': version, 'build': build_out[-500:]})
+    return jsonify({'success': True,
+                    'message': ('Update applied — the UI is reloading.' if build_ok
+                                else _build_warning(f'Update applied to {version}', build_out)),
+                    'version': version, 'build': build_out[-500:],
+                    'build_failed': not build_ok})
+
+def _rebuild_frontend():
+    """Rebuild + redeploy the dashboard; build.sh/build.ps1 also restart the
+    frontend service. Returns (ok, output).
+
+    The exit code is the whole point. On a git checkout whose frontend has no
+    node_modules, build.ps1's 'npx next build' pulls a throwaway next out of the
+    npm cache and dies on 'Could not find the Next.js package' -- and both
+    updater routes used to answer 'Update applied — the UI is reloading.'
+    regardless, because the build ran inside an except arm that only caught
+    exceptions, never a non-zero exit. The code underneath really did move, so
+    the user gets a backend on one commit and a stale or blank dashboard from
+    another, with a success toast on top. Report the split instead.
+    """
+    try:
+        if pc.IS_WINDOWS:
+            r = pc.run_script(str(REPO_DIR / 'frontend' / 'build.ps1'), timeout=600)
+        else:
+            r = subprocess.run(['bash', 'build.sh'], cwd=str(REPO_DIR / 'frontend'),
+                               capture_output=True, text=True, timeout=600)
+        return r.returncode == 0, (r.stdout + r.stderr).strip()
+    except Exception as e:
+        return False, str(e)
+
+
+def _build_warning(kind, build_out):
+    """Message for a code change that landed but whose dashboard did not."""
+    return (f'{kind}, but the dashboard build failed — the code is updated and '
+            'the service restarted, while the UI may still show the previous '
+            'version or a blank page. Re-run frontend/build (it needs '
+            'frontend/node_modules) to finish the update. '
+            f'Last build output: {build_out[-300:]}')
+
 
 # --- Updater rollback ---------------------------------------------------------
 # The updater only ever fast-forwards this checkout, so the pre-pull commit is
@@ -10168,15 +10197,7 @@ def updater_rollback():
     # its Windows arms: without them a rollback on a Windows box reports
     # 'Rolled back — the UI is reloading' while build.sh and systemctl both
     # failed inside their except arms and the running code stayed where it was.
-    try:
-        if pc.IS_WINDOWS:
-            r = pc.run_script(str(REPO_DIR / 'frontend' / 'build.ps1'), timeout=600)
-        else:
-            r = subprocess.run(['bash', 'build.sh'], cwd=str(REPO_DIR / 'frontend'),
-                               capture_output=True, text=True, timeout=600)
-        build_out = (r.stdout + r.stderr).strip()
-    except Exception as e:
-        build_out = str(e)
+    build_ok, build_out = _rebuild_frontend()
     try:
         if pc.IS_WINDOWS:
             pc.restart_manager_windows('backend', delay=1)
@@ -10189,9 +10210,11 @@ def updater_rollback():
             )
     except Exception:
         pass
-    return jsonify({'success': True, 'message': 'Rolled back — the UI is reloading.',
+    return jsonify({'success': True,
+                    'message': ('Rolled back — the UI is reloading.' if build_ok
+                                else _build_warning(f'Rolled back to {sha[:8]}', build_out)),
                     'to_version': target.get('version'), 'to_commit': sha[:8],
-                    'build': build_out[-500:]})
+                    'build': build_out[-500:], 'build_failed': not build_ok})
 
 def _resolve_log_file(service):
     """Resolve a service's log file, with loader-specific fallbacks.

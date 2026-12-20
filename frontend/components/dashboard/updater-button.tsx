@@ -205,9 +205,13 @@ export function UpdaterButton({ menuChannel }: { menuChannel?: string } = {}) {
     };
     try {
       const res = await fetch(getApiUrl('/api/updater/rollback'), { method: 'POST' });
-      const data: { success: boolean; message?: string } = await res.json();
+      const data: { success: boolean; message?: string; build_failed?: boolean } = await res.json();
       if (data.success) {
-        toast.success(data.message || t('sidebar.rolledBack'));
+        // build_failed = the checkout moved but the dashboard did not rebuild.
+        // Not an error (the code really did roll back) and not a success: the
+        // page is about to reload into a stale or blank UI.
+        if (data.build_failed) toast.warning(data.message || t('sidebar.rolledBack'), { duration: 14000 });
+        else toast.success(data.message || t('sidebar.rolledBack'));
         await waitBackend();
       } else {
         toast.error(data.message || t('sidebar.rollbackFailed', { msg: data.message || '?' }));
