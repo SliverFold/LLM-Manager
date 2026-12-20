@@ -572,6 +572,34 @@ Windows gap, but a scripted or dashboard-less start will show empty stats next
 to a non-zero media count, and whether the sampler should seed from `/history`
 instead of only live queue diffs is a decision this write-up does not make.
 
+**Install-job cancel is now proven on Windows, which closes owed item (1).**
+InvokeAI was started on the guest -- its installer takes the documented
+non-NVIDIA branch (`--torch-backend=cpu`) and pulls torch and diffusers through
+uv/pip, so the job is a tree rather than a process -- watched at 5 to 7 live
+processes, then cancelled 45 s into polling with
+`POST /api/installer/cancel {kind: 'invokeai'}`, the call the card's Cancel
+button makes. The route answered `invokeai job cancelled`; the job record ended
+`status: cancelled, cancel_requested: true, exit_code: 15`; a same-kind
+double-start while it ran was refused with
+`409 invokeai install already running (job install-invokeai-...)` and allowed
+again afterwards. After the cancel, the only processes still matching the name
+were the probe itself -- `uv`, `pip`, `git` and the venv `python` were gone,
+which is exactly what `kill_tree`'s recursive arm is for. Cancel does not roll
+back: the partial checkout survived at 18,607 files including a working
+`.venv\Scripts\python.exe`, matching POSIX where cancel never rolled back
+either, and it is what lets a re-run resume instead of starting over. Deleting
+that tree took `rmdir /s /q`; the `Remove-Item -Recurse -Force` attempt did not
+report finishing.
+
+**The status payload drops job ids.** `JOBS` is keyed by id and the install
+route returns that id, but `GET /api/installer/status` emits
+`list(JOBS.values())`, so a caller that did not keep the start response can only
+address a job by `kind`. `POST /api/installer/cancel {job: ...}` is implemented
+and unreachable from the status route -- fine for the UI, which cancels by kind,
+and a trap for anyone scripting against it. My first harness tried to match a
+job by id through that endpoint, matched nothing, and reported a cancel that had
+never been sent.
+
 ## Section 9 — The same class, second pass: product logic (0.5.570, later the same day)
 
 The first pass read the *system-call* surface. The second read the product logic
