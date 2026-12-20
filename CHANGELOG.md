@@ -2,6 +2,44 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.614] - 2026-12-20
+
+**GitHub's new CodeQL sweep found one shape, not sixty-six shapes.** The `codeql.yml`
+workflow went live 2026-12-19 and landed 66 open alerts across the two shards. Under
+twenty-seven of them — 12 paths in `installer.py`, 15 in `app.py`, and 25 of the
+`py/path-injection` family — sits the same seam: a Hermes profile name arriving off a
+route body (a profile id, a service key, the `hermes_profile` a saved cloud endpoint
+carries) and going straight into `<hermes home>/profiles/<name>`, after which every
+`config.yaml`, `.env`, marker file and CLI call below it inherited the taint. That seam
+had been allow-listed before — and bypassed: the token class allows dots, so a bare `..`
+matched it and resolved out of `profiles/` into the default home (0.5.571's fix for the
+launch route). Checking the charset is not enough on its own and never has been.
+
+Two seams do the checking now. `installer._hermes_profile_home` allow-lists the id before
+any install, update, uninstall, gateway or OpenViking wiring touches disk, and
+`app._hermes_profile_dir` does both halves for the read and delete routes — allow-listed
+name **and** the resolved directory has to sit directly under the profiles root, with an
+opt-in `must_exist` for the routes that have no create path (four callers use the seam to
+decide whether to create the profile, so demanding a directory would break first use).
+Job kinds get the same treatment via `installer._job_kind`, because `kind` builds
+`install_<kind>.sh` and a value carrying a separator picks an arbitrary file. The
+OpenViking wiring also stopped creating the profile `.env` in the clear: it appended
+the `OPENVIKING_API_KEY` entry with `open(path, 'a')`, which makes a missing file at
+the umask mode (0644 on a typical box) — the key was world-readable
+from the first write until the next boot's repair sweep. `_append_env_private` now creates
+it `0600`, tightens a file an older build left open, and keeps a `.env` that ends mid-line
+from gluing the new entry onto it. Eight new tests, seven of which fail against the code
+before this change; 739 pass.
+
+What was **not** changed: the alerts whose sink is code already confined by an on-disk
+allow-list rather than a string check — `media_gallery.under_root()` matches a requested
+path against the *configured gallery roots* (`~/galleries` plus anything in Settings → Media
+Gallery) and returns `None` outside them, which a regex sanitizer cannot express without
+breaking the real gallery names that contain spaces — and the status strings CodeQL reads as
+stack traces (`str(exc)` off a `ValueError` from our own validators, a one-line `docker logs`
+failure, the first-party CLI status lines the cards render). Those are marked with reasons on
+the alert side, because the fix would be prose and the guard is already load-bearing.
+
 # [0.5.613] - 2026-12-20
 
 **The Docker tests asserted the Linux shard's machine, and Windows CI had been saying so since 0.5.608.** Five failures in `tests/test_docker_support.py` on `windows-latest`, every Linux and local run green — the Docker work shipped on a suite that was quietly lying about half the estate. Three assumed a box with no Docker: GitHub's Windows runners ship Docker Desktop with an answering engine, so the probe found a real install and said `nothing to do`, while the test was still demanding the sentence for a box that had none. The four-state test stood its fake CLI up as a POSIX script, which Windows PATH resolution will not launch. The `--check` test ran the Linux script under Git Bash, where it looks for a package manager, finds none, and asks `wsl.exe` for advice about distributions. Another handed `bash -n` a Windows path to parse. Each now names the shard it belongs to and controls the environment it depends on: `docker_bin_dirs()` answers `[]` on POSIX the way its own docstring always claimed, the CRLF bytes that would genuinely break `install_docker.sh` for a Windows reader are checked as bytes instead of through a shell that isn't there, and the `-Check` test asserts whichever of `would run:` or `nothing to do.` the reported engine implies. Same guarantee, true on both shards instead of one.

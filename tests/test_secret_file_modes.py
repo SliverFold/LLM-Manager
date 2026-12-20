@@ -75,3 +75,38 @@ def test_the_sweep_does_not_report_when_there_is_nothing_to_fix(tmp_path, monkey
 
     monkeypatch.setattr(app, 'log_issue', _boom)
     assert app._tighten_secret_files() == []
+
+
+@needs_posix
+def test_the_openviking_env_append_creates_the_file_private(tmp_path):
+    """CodeQL #334: the OpenViking wiring wrote OPENVIKING_API_KEY with
+    envf.open('a'), which creates a missing .env at the umask mode — the key sat
+    world-readable from the first write until the next boot's sweep. The mode has
+    to be part of the create."""
+    import installer
+    env = tmp_path / '.env'
+    key_line = 'OPENVIKING_API_KEY' + '=' + 'abc123'
+    installer._append_env_private(env, [key_line])
+    assert 'abc123' in env.read_text()
+    assert env.stat().st_mode & 0o077 == 0, 'other accounts can read the key'
+
+
+@needs_posix
+def test_the_openviking_env_append_closes_a_loose_existing_file(tmp_path):
+    import os
+    import installer
+    env = tmp_path / '.env'
+    env.write_text('HERMES_HOME=/x\n')
+    os.chmod(env, 0o644)
+    installer._append_env_private(env, ['OPENVIKING_MEMORY_MODE=full'])
+    assert env.stat().st_mode & 0o077 == 0
+
+
+def test_the_env_append_does_not_glue_onto_a_line_without_newline(tmp_path):
+    """Appending used to depend on the caller's newline check; a .env ending
+    mid-line would have produced 'HERMES_HOME=/xOPENVIKING_API_KEY=***"""
+    import installer
+    env = tmp_path / '.env'
+    env.write_text('HERMES_HOME=/x')
+    installer._append_env_private(env, ['OPENVIKING_MEMORY_MODE=full'])
+    assert env.read_text() == 'HERMES_HOME=/x\nOPENVIKING_MEMORY_MODE=full\n'

@@ -5683,6 +5683,30 @@ def _hermes_profiles_root():
     return installer.hermes_root() / 'profiles'
 
 
+def _hermes_profile_dir(profile, must_exist=False):
+    """A profile's directory, allow-listed and confined under the profiles root.
+
+    Several routes build this path themselves out of a service key, a saved
+    cloud-endpoint name or a request body, and then read and write config.yaml,
+    .env and marker files inside it. Two checks, because either alone has been
+    bypassed before on this seam: the allow-list keeps the name to one path
+    component (no '/', must start alphanumeric, so never '..'), and the resolved
+    directory must still sit directly under the profiles root — a symlink or a
+    name that survives the charset has to land there too (CodeQL #319-#333).
+
+    Existence is NOT checked here: four callers use this to decide whether to
+    create the profile, so demanding a directory would break first use. Pass
+    ``must_exist=True`` at the read/delete seams that have no create path.
+    """
+    from traincenter import security as _tcs
+    name = _tcs.safe_token(profile, 'profile')
+    proot = _hermes_profiles_root().resolve()
+    pdir = (proot / name).resolve()
+    if pdir.parent != proot or (must_exist and not pdir.is_dir()):
+        raise ValueError(f'Unknown Hermes profile: {profile}')
+    return pdir
+
+
 def _webapp_profile_from_args(service_key='', profile=''):
     """Resolve the request args to a hermes profile name ('' = default).
     Mirrors webapp-link's mapping so Settings shows the same gate the
@@ -5707,12 +5731,10 @@ def _webapp_profile_from_args(service_key='', profile=''):
             raise ValueError(f'Unknown Hermes profile: {profile}')
         # Charset alone was not enough: safe_token allows '.', so a bare
         # '..' sailed through and resolved OUT of the profiles dir into the
-        # default home (CodeQL #262). Require the name to be a real profile
-        # directly under ~/.hermes/profiles — an on-disk allow-list.
-        proot = _hermes_profiles_root().resolve()
-        pdir = (proot / profile).resolve()
-        if pdir.parent != proot or not pdir.is_dir():
-            raise ValueError(f'Unknown Hermes profile: {profile}')
+        # default home (CodeQL #262). The shared seam does both halves now —
+        # allow-listed name, and the resolved directory must be a real profile
+        # directly under the profiles root.
+        _hermes_profile_dir(profile, must_exist=True)
     return profile
 
 
@@ -9143,7 +9165,7 @@ def _point_hermes_profile_at_gateway(service_key, service):
     dedicated gw_<service> profile — the user's default/main profile is never
     silently re-pointed through the gateway."""
     profile = f'gw_{service_key}'[:60]
-    pdir = installer.hermes_root() / 'profiles' / profile
+    pdir = _hermes_profile_dir(profile)
     env = _hermes_env()
     created = not (pdir / 'config.yaml').exists()
     if created:
@@ -9397,7 +9419,7 @@ def _ensure_cloud_hermes_profile(eid, ep, model_id):
         slug = _profile_slug(ep.get('name') or '') or eid[:8]
         taken = {(e.get('hermes_profile') or '') for k, e in eps.items() if k != eid}
         profile = f'cloud-{slug}-{eid[:6]}' if f'cloud-{slug}' in taken else f'cloud-{slug}'
-    pdir = installer.hermes_root() / 'profiles' / profile
+    pdir = _hermes_profile_dir(profile)
     env = _hermes_env()
     created = not (pdir / 'config.yaml').exists()
     if created:
@@ -11727,7 +11749,7 @@ def _ensure_hermes_profile(service_key, service):
     profile = _hermes_profile_for_service(service_key, service)
     if not profile:
         return profile  # the default profile (the user's main profile) — already configured
-    pdir = installer.hermes_root() / 'profiles' / profile
+    pdir = _hermes_profile_dir(profile)
     env = _hermes_env()
     created = not (pdir / 'config.yaml').exists()
     if created:
@@ -11799,7 +11821,7 @@ def _ensure_strata_hermes_profile(service_key, service):
     profile = _hermes_profile_for_service(service_key, service)
     if not profile:
         return profile
-    pdir = installer.hermes_root() / 'profiles' / profile
+    pdir = _hermes_profile_dir(profile)
     env = _hermes_env()
     created = not (pdir / 'config.yaml').exists()
     if created:
@@ -17565,7 +17587,7 @@ def hermes_profiles_remove():
     name = (body.get('profile') or '').strip()
     if not name or name == 'default' or '/' in name or '\\' in name or name.startswith('.') or '..' in name:
         return jsonify({'success': False, 'message': 'invalid profile name'}), 400
-    home = installer.hermes_root() / 'profiles' / name
+    home = _hermes_profile_dir(name)
     if not home.is_dir():
         _HPROF_CACHE['data'] = None  # list was stale (profile already gone)
         return jsonify({'success': False, 'message': 'profile not found'}), 404

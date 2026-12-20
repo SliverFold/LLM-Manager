@@ -2462,8 +2462,16 @@ def _hermes_profile_home(profile=''):
 
     '' -> sticky default (active_profile at the home root), else 'default'.
     'default' lives at the home root; other profiles at <root>/profiles/<name>.
+
+    The id arrives off route bodies, and everything downstream of this seam is
+    a real file operation on it (config.yaml, .env, plugins/), so it is
+    allow-listed HERE rather than at the dozen callers: the class excludes '/'
+    and must start alphanumeric, so a profile can never be '..' or 'a/../../x'
+    and the returned home is always inside <root>/profiles (CodeQL #305-#318).
     """
     p = (profile or '').strip().strip('"').strip("'")
+    if p and p != 'default':
+        p = _sec.safe_token(p, 'profile')
     root = hermes_root()
     if not p:
         active = root / 'active_profile'
@@ -2918,6 +2926,34 @@ def copy_vcc_plugin(profile=''):
     return True, 'plugin copied from an installed profile'
 
 
+def _append_env_private(path, lines):
+    """Append KEY=VALUE lines to a profile .env without ever making it readable.
+
+    The OpenViking wiring writes OPENVIKING_API_KEY here. `open(path, 'a')`
+    creates a missing file at the umask mode (0644 on a normal box), so the key
+    sat world-readable from the moment it was saved — the mode has to be part of
+    the create (CodeQL #334, and the same reason app.py has _write_private).
+    Windows: the mode bit maps to the read-only flag and is decorative here; the
+    protection is the per-user ACL, so this stays best-effort.
+    """
+    p = str(path)
+    if os.path.exists(p) and (os.stat(p).st_mode & 0o077):
+        os.chmod(p, 0o600)
+    fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, 'a', encoding='utf-8') as fh:
+        # An existing file that does not end in a newline would otherwise glue
+        # the first new KEY=VALUE onto its last line.
+        try:
+            if os.path.getsize(p) > 0:
+                with open(p, 'rb') as raw:
+                    raw.seek(-1, os.SEEK_END)
+                    if raw.read(1) != b'\n':
+                        fh.write('\n')
+        except OSError:
+            pass
+        fh.write('\n'.join(lines) + '\n')
+
+
 def provision_openviking(profile=''):
     """Wire OpenViking into a Hermes profile with zero network — the same
     end-state the installer card produces: plugin copied from a profile that
@@ -2993,10 +3029,9 @@ def provision_openviking(profile=''):
         existing = envf.read_text() if envf.exists() else ''
         missing = [f'{k}={v}' for k, v in pairs if f'{k}=' not in existing]
         if missing:
-            with envf.open('a', encoding='utf-8') as fh:
-                if existing and not existing.endswith('\n'):
-                    fh.write('\n')
-                fh.write('\n'.join(missing) + '\n')
+            # OPENVIKING_API_KEY lands in this file, so the mode has to exist
+            # before the key does (CodeQL #334) — see _append_env_private.
+            _append_env_private(envf, missing)
             notes.append(f"{len(missing)} env var(s) added")
     except OSError as e:
         return False, f'.env write failed: {e}'
@@ -3258,8 +3293,21 @@ def _build_install_cmd(kind, params):
     return None
 
 
+def _job_kind(kind):
+    """Allow-list a job kind before it turns into a script name.
+
+    Route bodies hand this straight to the job entries, and it is used to build
+    `SCRIPTS_DIR / f'install_{kind}.sh'` — a value carrying a separator or '..'
+    would pick an arbitrary file on disk (CodeQL #338). Shape is checked here;
+    what is actually installable stays the registry's business (the callers'
+    'unknown kind' path is unchanged).
+    """
+    return _sec.safe_token(kind, 'kind')
+
+
 def _start_install_like_job(kind, params, operation):
     """Start an install or update job. operation: 'install' | 'update'. Returns (job_id, error)."""
+    kind = _job_kind(kind)
     with JOBS_LOCK:
         active = _ACTIVE.get(kind)
         if active and JOBS.get(active, {}).get('status') == 'running':
@@ -4620,6 +4668,9 @@ def uninstall_radiance():
 def start_uninstall_job(kind, params):
     """Start an uninstall job. kind: 'vllm' | 'hermes' | 'comfyui' | 'lmstudio' | 'openviking'. Returns (job_id, error).
 
+    The kind is allow-listed like the install entries: this route takes it from
+    a request body and the same value names a script and a log file.
+
     vLLM: pip-uninstalls vLLM from the given venv (optionally removes the venv).
     Hermes: disables the webapp (the safe reverse — does NOT remove the running agent).
     ComfyUI: removes the venv (optionally the whole checkout).
@@ -4627,6 +4678,7 @@ def start_uninstall_job(kind, params):
     OpenViking: stops/removes the services + Hermes plugin/config (memory data kept
     unless remove_workspace=true).
     """
+    kind = _job_kind(kind)
     with JOBS_LOCK:
         active = _ACTIVE.get(kind)
         if active and JOBS.get(active, {}).get('status') == 'running':
