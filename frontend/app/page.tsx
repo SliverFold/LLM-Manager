@@ -245,6 +245,18 @@ export default function DashboardPage() {
         if (nProcs || nConts) {
           toast.info(t('page.purged', { procs: nProcs, conts: nConts, freed: purge.freed_gb ?? 0 }));
         }
+        // Ports the purge could not free (app.py _purge_strays → ports_still_held).
+        // Without this, a card whose port is still bound reads as unloaded and
+        // the next Start just repeats the same 409.
+        const held = Object.entries(purge.ports_still_held || {});
+        if (held.length) {
+          toast.warning(
+            t('page.portsStillHeld', {
+              ports: held.map(([port, who]) => `${port}: ${who}`).join(' | '),
+            }),
+            { duration: 12000 },
+          );
+        }
       } else {
         toast.error(t('page.unloadAllFailed', { msg: result.message }));
       }

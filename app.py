@@ -3320,6 +3320,122 @@ def _port_holder_pids(port):
     return pids
 
 
+DOCKER_SCAN_TIMEOUT = 8
+
+
+def _docker_containers_on_port(port):
+    """{name: state} for every container publishing host `port`, any state.
+
+    A card's own container is not the only thing that can squat on a port: the
+    container of a deleted card, or one whose stop never finished, keeps the
+    published port allocated while `docker ps` (running-only) already reports
+    the card as stopped. `docker ps -a` prints the mapping for running *and*
+    exited containers — exactly the set that can still hold it.
+    """
+    try:
+        r = subprocess.run(
+            ['docker', 'ps', '-a', '--format', '{{.Names}}|{{.State}}|{{.Ports}}'],
+            capture_output=True, text=True, timeout=DOCKER_SCAN_TIMEOUT)
+    except Exception:
+        return {}
+    if r.returncode != 0:
+        return {}
+    hit, needle = {}, f':{port}->'
+    for line in (r.stdout or '').splitlines():
+        parts = line.split('|')
+        if len(parts) >= 3 and needle in parts[2]:
+            hit[parts[0]] = parts[1]
+    return hit
+
+
+def _card_for_container(name):
+    """Service-card key that owns a container name ('' when no card owns it)."""
+    for key, service in SERVICES.items():
+        if service.get('container_name') == name:
+            return key
+    return ''
+
+
+def _docker_opt(args, flag):
+    """Value following a docker-proxy flag ('' when absent)."""
+    try:
+        return args[args.index(flag) + 1]
+    except (ValueError, IndexError):
+        return ''
+
+
+def _docker_proxy_holders(port):
+    """docker-proxy processes publishing `port` — the holder a non-root user can't see.
+
+    The manager runs as the user, and psutil's connection table reports
+    pid=None for sockets owned by another user, so a Docker-published port
+    looks ownerless to _port_holder_pids: every refusal said "stop whatever
+    holds it" while port 8080 sat busy for two hours with nothing to point at
+    (user, 2026-12-19; only a reboot released it). Process cmdlines ARE
+    world-readable and docker-proxy's carries the host port, so a cmdline scan
+    names the holder without root. With -use-listen-fd (docker >= 23) the
+    LISTEN socket belongs to dockerd and the proxy is only its handler —
+    killing the proxy does not free the port, restarting dockerd does.
+    """
+    hits = []
+    try:
+        procs = psutil.process_iter(['pid', 'name', 'username', 'cmdline'])
+    except Exception:
+        return hits
+    for p in procs:
+        try:
+            if (p.info.get('name') or '') != 'docker-proxy':
+                continue
+            args = p.info.get('cmdline') or []
+            for i, arg in enumerate(args):
+                if arg == '-host-port' and i + 1 < len(args) and args[i + 1] == str(port):
+                    hits.append({'pid': p.info.get('pid'), 'user': p.info.get('username') or '?',
+                                 'host_ip': _docker_opt(args, '-host-ip'),
+                                 'daemon_socket': '-use-listen-fd' in args})
+                    break
+        except (psutil.Error, AttributeError, KeyError, IndexError):
+            continue
+    return hits
+
+
+def _port_holder_report(port):
+    """Who holds :port, phrased so a refusal names it and says what to run.
+
+    {'holders': [...], 'advice': str, 'text': str}. Every branch resolves
+    without root: containers through docker, the listener through its command
+    line, and when neither resolves, the exact sudo command for the user to
+    run — never a bare "something holds it" the user can only guess at.
+    """
+    holders, advice = [], ''
+    conts = _docker_containers_on_port(port)
+    proxies = _docker_proxy_holders(port)
+    for name, state in sorted(conts.items()):
+        owner = _card_for_container(name)
+        holders.append(f"container '{name}' [{state}, "
+                       f"{f'card {owner}' if owner else 'no card (leftover)'}]")
+    for h in proxies:
+        holders.append(f"docker-proxy pid {h['pid']} ({h['user']}) on {h['host_ip'] or '0.0.0.0'}:{port}")
+    if conts:
+        names = ' '.join(sorted(conts))
+        tracked = [n for n in conts if _card_for_container(n)]
+        advice = (f'stop the card that owns it first, or: docker rm -f {names}'
+                  if tracked else f'clear the leftover: docker rm -f {names}')
+    elif proxies:
+        advice = ('no container publishes this port — dockerd itself is keeping the '
+                  'allocation; release it with: sudo systemctl restart docker')
+    else:
+        for pid in sorted(_port_holder_pids(port)):
+            cmd = _purge_cmdline(pid) or ''
+            holders.append(f"pid {pid}{': ' + cmd[:120] if cmd else ''}")
+        if not holders:
+            advice = ('the holder belongs to another user and is invisible to the manager; '
+                      f"identify it with: sudo ss -ltnp '( sport = :{port} )'")
+    text = ('held by ' + '; '.join(holders)) if holders else 'holder unknown'
+    if advice:
+        text += f' — {advice}'
+    return {'holders': holders, 'advice': advice, 'text': text}
+
+
 def _clear_stale_native_process(service, port):
     """Clear this service's own orphaned native process if it holds the port.
 
@@ -3403,7 +3519,22 @@ def _clear_stale_container(service, port, service_key=None):
     except Exception:
         return False
     if r.returncode != 0 or not (r.stdout or '').strip():
-        return False  # no such container — the port is held by something else
+        # Not our container. A leftover container that NO card owns — a deleted
+        # card's container, or one whose stop never finished — still holds the
+        # published port, and nothing in the manager could reach it: Unload all
+        # only stops tracked containers, so the port stayed busy until a reboot
+        # (2026-12-19, :8080 for two hours). Untracked leftovers ARE ours to
+        # clear. A container owned by a DIFFERENT card is a real conflict and
+        # stays untouched — _port_holder_report will name that card.
+        strays = [n for n in _docker_containers_on_port(port) if n != container
+                  and not _card_for_container(n)]
+        if not strays:
+            return False  # no such container — the port is held by something else
+        for name in strays:
+            try:
+                subprocess.run(['docker', 'rm', '-f', name], capture_output=True, timeout=90)
+            except Exception:
+                pass
     # Our own container exists (running/exiting/created) — force-clear it.
     # Budgets are generous on purpose: tearing down a 20GB+ container can keep
     # the docker daemon busy well past 30s, and a tight wait is exactly what
@@ -3817,7 +3948,14 @@ def start_service(service_key):
         else:
             cleared = _clear_stale_native_process(service, port)
         if not cleared:
-            return jsonify({'success': False, 'message': f'Port {port} is already in use — stop whatever holds it or recreate this service on a free port'}), 409
+            # Name the holder instead of shrugging, and say what clears it: the
+            # bare 'stop whatever holds it' left a two-hour :8080 deadlock with
+            # nothing to act on and no trace in the journal (2026-12-19).
+            report = _port_holder_report(port)
+            print(f'start {service_key}: REFUSED — port {port} in use — {report["text"]}',
+                  flush=True)
+            return jsonify({'success': False,
+                            'message': f'Port {port} is already in use — {report["text"]}'}), 409
 
     # llama.cpp: warn (loudly, in the log and the toast) when the saved context
     # can't fit — the engine segfaults in the GPU driver instead of reporting
@@ -4446,6 +4584,16 @@ def _purge_strays(dry_run=False):
                     containers.append(name)
             except Exception:
                 pass
+            # Stop leaves the container (and its published-port allocation,
+            # which dockerd itself holds since -use-listen-fd) sitting there
+            # exited. That leftover is what Unload all could never clear on
+            # 2026-12-19: the card read as stopped while :8080 stayed bound.
+            # Removal is what the start scripts do anyway (`docker rm -f`
+            # before `docker run`), so an unloaded card owns nothing back.
+            try:
+                subprocess.run(['docker', 'rm', '-f', name], capture_output=True, timeout=30)
+            except Exception:
+                pass
         # Escalate survivors (re-check the pattern so a recycled pid can't be hit).
         for k in killed:
             try:
@@ -4460,7 +4608,23 @@ def _purge_strays(dry_run=False):
                 pass
         time.sleep(1)
     after = _shmem_kb() if not dry_run else before
-    return {'killed': killed, 'containers': containers,
+    # The purge's own report card: a button that says 'purged' while a card's
+    # port is still bound sends the user straight back into the same 409. Name
+    # the holder per port so Unload all admits what it could not reach (and
+    # what to run for it) instead of implying it fixed everything.
+    ports_held = {}
+    if not dry_run:
+        for key, service in SERVICES.items():
+            port = (service.get('default_params') or {}).get('port')
+            if port is None:
+                continue
+            try:
+                port = int(port)
+            except (TypeError, ValueError):
+                continue
+            if _port_in_use(port):
+                ports_held[str(port)] = _port_holder_report(port)['text']
+    return {'killed': killed, 'containers': containers, 'ports_still_held': ports_held,
             'freed_gb': round(max(0, before - after) / 1048576.0, 1) if not dry_run else 0.0}
 
 @app.route('/api/hermes/switch', methods=['POST'])

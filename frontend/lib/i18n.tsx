@@ -385,6 +385,7 @@ const en: Record<string, string> = {
   'page.unloadAll': 'Unload all',
   'page.unloadAllTip': 'Stops every service card, then force-kills leftover backend processes and containers. Some backends keep model weights cached in RAM until force-unloaded — after a purge, the first model reload is slower.',
   'page.purged': 'Force-purged {procs} stray process(es) and {conts} container(s) — {freed} GB RAM freed',
+  'page.portsStillHeld': 'Still holding a service port — {ports}',
   'page.unloading': 'Unloading…',
   'page.unloadAllConfirm': 'Stopping all service/media cards.',
   'page.unloaded': 'Unloaded: {list}',

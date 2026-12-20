@@ -67,7 +67,9 @@ def test_stop_all_route_answers_with_purge_summary(monkeypatch):
     res = app.app.test_client().post('/api/stop_all')
     body = res.get_json()
     assert res.status_code == 200 and body['success']
-    assert body['purge'] == {'killed': [], 'containers': [], 'freed_gb': 0.0}
+    # ports_still_held: the purge names any card port it could not free, so a
+    # green toast can't precede the same 409 (2026-12-19, :8080 for two hours).
+    assert body['purge'] == {'killed': [], 'containers': [], 'ports_still_held': {}, 'freed_gb': 0.0}
 
 
 def test_log_janitor_rotates_by_size_without_st_blocks(tmp_path, monkeypatch):
