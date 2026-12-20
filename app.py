@@ -16233,7 +16233,17 @@ def media_backend_start():
         return jsonify({'success': False, 'message': f'Failed to launch {spec["name"]}: {e}'}), 500
     installer.LAUNCHED_MEDIA_PIDS[slug] = proc.pid
     installer.MEDIA_RUN_SINCE[slug] = time.time()
-    msg = f'{spec["name"]} starting on GPU {gpu} (pid {proc.pid}) — give it a few seconds'
+    # gpu defaults to 0, so a machine with no GPU at all was told "starting on
+    # GPU 0 (pid …)" while its own status row said vendor cpu (proved on a
+    # Windows guest whose only display device is the basic adapter). Name the
+    # stack the box actually has; the exported index is unchanged.
+    where = f'GPU {gpu}'
+    try:
+        if installer.host_gpu_vendor() not in ('amd', 'nvidia', 'intel'):
+            where = 'CPU'
+    except Exception:
+        pass
+    msg = f'{spec["name"]} starting on {where} (pid {proc.pid}) — give it a few seconds'
     return jsonify({'success': True, 'pid': proc.pid, 'gpu': gpu,
                     'url': f"http://127.0.0.1:{port}/" if port else None,
                     'message': msg})
@@ -16524,7 +16534,11 @@ def get_installer_status():
     guidellm_venv = '~/guidellm-venv'
     intel_venv = '~/.eval-venv'
     with installer.JOBS_LOCK:
-        jobs = [dict(j) for j in installer.JOBS.values()]
+        # The job id is the dict key, and the cancel route accepts {job: <id>}.
+        # Dropping the key here made that arm unreachable for install jobs: a
+        # caller that did not keep the start response had the kind and nothing
+        # else, and a script that assumed otherwise matched no job at all.
+        jobs = [dict(job, id=jid) for jid, job in installer.JOBS.items()]
     key = (venv, comfy_dir, tools_venv, vcc_profile, ov_profile,
            guidellm_venv, intel_venv,
            len(jobs), max((j.get('finished_at') or '' for j in jobs), default=''))
