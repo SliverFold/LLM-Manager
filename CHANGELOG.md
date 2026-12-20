@@ -2,6 +2,29 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.602] - 2026-12-19
+
+**The wall over the network now has a switch for this machine's own dashboard.**
+Turning Networking on asks every device but this one for the network password,
+which reads fine on the personal workstation it was written for and wrong on any
+box more than one person can sit at: whoever reaches an unlocked screen can
+start, stop and read the whole stack without ever being asked for anything.
+Settings → Networking now carries that decision next to the password itself —
+*Desktop dashboards must unlock too*. On, this machine's browsers (the desktop
+dashboard and the AppImage window included) unlock once with the network
+password or the Hermes chat sign-in password, exactly like a phone; local
+scripts and the CLI stay free on purpose, because a process running as your user
+can already read `config/security.env` — the line sits at the screen, not at the
+shell. The setting takes effect on the next request with no restart, lives in
+`config/security.env` as `MANAGER_WALL_LOCAL_BROWSER=1` beside the token, is
+reported by `/api/auth/status`, and applies under a Tailscale Serve hop as well,
+where the Manager's own Node proxy forwards with a loopback peer and
+`X-Manager-Remote` is the only word for where the request really came from. If
+it locks the desktop out, deleting that one line on the machine and restarting
+clears it, and the sign-in card says so on the screen it is blocking.
+`tests/test_gate.py` pins both settings against every caller class, including
+the Serve hop that must never be allowed to pass itself as local.
+
 # [0.5.601] - 2026-12-19
 
 **A port conflict names who holds it, and Unload all really releases the port.**

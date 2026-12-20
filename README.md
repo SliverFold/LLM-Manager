@@ -348,6 +348,18 @@ account under **Settings → Phone sign-in (Hermes Web UI)**, that very password
 is copied). The Manager only ever guides tailnet-only routes — it never opens
 a port to the public internet.
 
+The password covers every device **except this machine's own browsers** — that
+is what lets the desktop dashboard and the AppImage window keep working with no
+sign-in, and on a workstation you use yourself it is the right shape: you are
+the boundary. On a machine other people can sit at, it isn't. **Settings →
+Networking → Desktop dashboards must unlock too** turns that last exemption
+off: this machine's browsers then unlock once with the same password, while
+scripts and the CLI on it stay free (a process running as your user can already
+read the password file, so the line sits at the screen, not at the shell). It
+applies to every request, including one that arrives through Tailscale Serve,
+takes effect without a restart, and can be undone from that same machine by
+deleting the `MANAGER_WALL_LOCAL_BROWSER` line in `config/security.env`.
+
 ### Add a new model
 
 Click **Add Service** and pick a backend (e.g. vLLM), a model, and the GPU(s)

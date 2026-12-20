@@ -50,7 +50,14 @@ app = Flask(__name__, static_folder='static', template_folder='templates')
 #     token-free; a LAN caller cannot fake that because the stamp is only
 #     believed from a loopback socket peer and the proxy overwrites any
 #     client-supplied value. Bind stays a second wall: HOST defaults to
-#     127.0.0.1.
+#     127.0.0.1. That own-machine pass is an OPTION (0.5.602): with
+#     MANAGER_WALL_LOCAL_BROWSER=1 in config/security.env (Settings →
+#     Networking) this machine's OWN browsers must present the password as
+#     well, so a desktop dashboard on an unlocked screen is no more open than
+#     a phone. Direct loopback calls keep their pass whatever that switch
+#     says: a process running as the owner's own user can already read
+#     security.env, so demanding a token from the CLI buys no boundary, only
+#     friction.
 # Mutating requests from a browser must carry an Origin matching the
 # dashboard (CORS alone does NOT stop drive-by POSTs to localhost).
 MANAGER_TOKEN = os.environ.get('MANAGER_TOKEN', '').strip()
@@ -94,6 +101,46 @@ def _auth_clear() -> None:
 
 def _net_key_active() -> bool:
     return bool(MANAGER_TOKEN or _auth_hash())
+
+
+WLB_KEY = 'MANAGER_WALL_LOCAL_BROWSER'
+_WLB_CACHE = None        # (path, mtime_ns, size) -> parsed bool of security.env
+
+
+def _wall_local_browser() -> bool:
+    """Should this machine's OWN dashboards present the password as well?
+
+    Opt-in (0.5.602), because the honest answer differs per machine: on a
+    workstation the owner IS the trust boundary, on a shared/always-on box an
+    unlocked screen shouldn't hand out a running GPU stack. Settings →
+    Networking writes ``MANAGER_WALL_LOCAL_BROWSER=1`` into
+    config/security.env; the gate then drops its own-browser pass.
+
+    Read per request: the environment first, so the settings route takes
+    effect on the next call with no restart, and the file second, so a
+    hand-edited security.env is honoured in run modes that never load it into
+    the environment (ad-hoc/AppImage launches). Cached on the file signature;
+    a missing file simply means off.
+    """
+    global _WLB_CACHE
+    v = (os.environ.get(WLB_KEY) or '').strip().lower()
+    if v:
+        return v in ('1', 'true', 'yes', 'on')
+    try:
+        st = SECURITY_ENV_FILE.stat()
+        sig = (str(SECURITY_ENV_FILE), st.st_mtime_ns, st.st_size)
+        if _WLB_CACHE and _WLB_CACHE[0] == sig:
+            return _WLB_CACHE[1]
+        val = ''
+        for line in SECURITY_ENV_FILE.read_text(encoding='utf-8').splitlines():
+            s = line.strip()
+            if s.startswith(WLB_KEY + '='):
+                val = s.split('=', 1)[1].strip().lower()
+                break
+        _WLB_CACHE = (sig, val in ('1', 'true', 'yes', 'on'))
+        return _WLB_CACHE[1]
+    except OSError:
+        return False
 
 _CHAT_PW_CACHE = None
 
@@ -285,7 +332,15 @@ def _security_gate():
         xr = (request.headers.get('X-Manager-Remote')
               or '').removeprefix('::ffff:')
         if local and (not proxied or xr in ('127.0.0.1', '::1')):
-            return None  # local CLI/scripts/self-calls and local browsers
+            # Browsers are tellable even off the proxy path: Sec-Fetch-* ships
+            # on every request a modern browser makes and curl/urllib never
+            # send it, so 'this machine's dashboards must unlock' also closes
+            # a browser typed straight at :9000 rather than only the
+            # :3000/:3100 dashboard ports. Scripts stay free (see the header
+            # comment) — that is the deliberate line of this option.
+            browserish = proxied or bool(request.headers.get('Sec-Fetch-Mode'))
+            if not (browserish and _wall_local_browser()):
+                return None  # local CLI/scripts/self-calls and local browsers
         # Throttle wrong-token attempts only. No-token requests (an
         # unpaired dashboard polling away) must not accumulate toward a
         # 429 — that just DoSes the user's own browser. Brute-forcers send
@@ -347,7 +402,13 @@ def auth_status_get():
     # (booleans only; no hash, no secret ever crosses this route).
     return jsonify({'success': True, 'token_set': src != 'none', 'source': src,
                     'local': local, 'dashboard_port': DASHBOARD_PORT,
-                    'chat_pw_set': bool(_chat_pw_hashes())})
+                    'chat_pw_set': bool(_chat_pw_hashes()),
+                    # Why the unlock card appeared at all: 'desktop dashboards
+                    # must unlock too' is a setting the owner chose, and an
+                    # unpaired browser on THIS machine needs to be told that
+                    # rather than looking broken. Booleans only — this route is
+                    # gate-exempt, so nothing secret may cross it.
+                    'wall_local_browser': _wall_local_browser()})
 
 
 @app.route('/api/auth/set-token', methods=['POST'])
@@ -373,6 +434,55 @@ def auth_clear_token_post():
             'password there instead'}), 409
     _auth_clear()
     return jsonify({'success': True})
+
+
+@app.route('/api/auth/wall-local', methods=['POST'])
+def auth_wall_local_post():
+    """Let the owner decide whether THIS machine's dashboards need the password.
+
+    Deliberately not gate-exempt: flipping it requires being inside the wall
+    already, so an unpaired browser — including a desktop dashboard that this
+    very switch locked — can see the setting but can never switch itself open.
+    Nothing restarts: the gate re-reads the flag per request. It is also
+    independent of the Networking toggle, because a Tailscale Serve hop is
+    remote traffic whether Networking is on or off.
+    """
+    body = request.get_json(silent=True) or {}
+    if 'enabled' not in body:
+        return jsonify({'success': False,
+                        'wall_local_browser': _wall_local_browser(),
+                        'message': 'expected {"enabled": true|false}'}), 400
+    want = bool(body.get('enabled'))
+    if not _net_key_active():
+        # Turning this on with no credential anywhere would 403 every browser
+        # on the box with nothing to type into the unlock card.
+        return jsonify({'success': False, 'wall_local_browser': False,
+                        'message': 'No Manager password is set yet — set one '
+                                   'under Networking first. Turning this on '
+                                   'now would ask every browser on this '
+                                   'machine for a password that does not '
+                                   'exist.'}), 409
+    kv, order = _read_security_env()
+    if want:
+        kv[WLB_KEY] = '1'
+    else:
+        kv.pop(WLB_KEY, None)
+    _write_security_env(kv, order)
+    # The gate reads the environment first, so this lands on the next request;
+    # clearing it (rather than deleting) lets the file, which no longer holds
+    # the key, decide — and a hand-set MANAGER_TOKEN-style override elsewhere
+    # stays untouched, exactly like the token toggle above.
+    os.environ[WLB_KEY] = '1' if want else ''
+    return jsonify({
+        'success': True, 'wall_local_browser': want,
+        'message': (
+            "This machine's dashboards ask for the password now too — reload "
+            'the desktop dashboard and unlock once with the network password '
+            '(or your Hermes chat sign-in password). Locked out? Delete '
+            'MANAGER_WALL_LOCAL_BROWSER from config/security.env and restart '
+            'the Manager.' if want else
+            "This machine's dashboards are password-free again; phones, LAN "
+            'and tailnet devices still need it.')})
 
 # Process start stamp — served on /api/system so the UI can tell when the
 # backend has ACTUALLY come back after a self-restart (restore/rollback),
@@ -6216,6 +6326,10 @@ def phone_access_get():
         'firewall': fw_state,
         'token': tok if enabled else '',
         'pairing_url': _phone_pairing_url(tok) if enabled else '',
+        # the sibling switch on the same card: do THIS machine's dashboards
+        # need the password too? Independent of 'enabled' above — a Tailscale
+        # Serve route is remote traffic either way.
+        'wall_local_browser': _wall_local_browser(),
         'message': message,
     })
 

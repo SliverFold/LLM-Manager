@@ -530,3 +530,105 @@ def test_paired_lan_browser_write_is_allowed_on_windows(tok, monkeypatch):
     evil = tok.post('/api/services', headers={**hdrs, 'Origin': 'http://evil.example'},
                     environ_base={'REMOTE_ADDR': '10.66.0.45'})
     assert evil.status_code == 403
+
+
+# ── 0.5.602: the own-browser pass is an OPTION ─────────────────────────────
+# 'Should the AppImage on this box ask for the password?' used to be a design
+# decision made for the user. MANAGER_WALL_LOCAL_BROWSER hands it over, and the
+# whole point is that it moves ONE line: this machine's browsers. Everything
+# below pins where the line sits — too far and local scripts die (the 0.5.517
+# lockout shape), not far enough and the switch is a lie.
+
+@pytest.fixture(autouse=True)
+def _wlb_isolated(monkeypatch, tmp_path):
+    """The flag reads the developer's REAL config/security.env otherwise, so a
+    machine that happens to have it switched on would flip every exemption test
+    above. Pin it off per test; the WLB tests then set it explicitly."""
+    monkeypatch.delenv(appmod.WLB_KEY, raising=False)
+    monkeypatch.setattr(appmod, 'SECURITY_ENV_FILE',
+                        tmp_path / 'unused-security.env')
+    yield
+
+
+@pytest.fixture
+def wlb(monkeypatch, tmp_path):
+    """Password set, security.env isolated in tmp_path (the settings route
+    writes it, so it must not touch the repo's)."""
+    monkeypatch.setattr(appmod, 'MANAGER_TOKEN', TOK)
+    monkeypatch.setattr(appmod, 'SECURITY_ENV_FILE',
+                        tmp_path / 'security.env')
+    monkeypatch.delenv(appmod.WLB_KEY, raising=False)
+    return appmod.app.test_client()
+
+
+OWN_BROWSER = {'X-Manager-Proxy': '1', 'X-Manager-Remote': '127.0.0.1'}
+
+
+def test_wlb_off_keeps_the_owners_dashboard_free(wlb):
+    assert wlb.get('/api/services', headers=OWN_BROWSER).status_code == 200
+
+
+def test_wlb_on_asks_the_owners_dashboard(wlb, monkeypatch):
+    monkeypatch.setenv(appmod.WLB_KEY, '1')
+    r = wlb.get('/api/services', headers=OWN_BROWSER)
+    assert r.status_code == 403, r.get_json()
+    assert 'password' in r.get_json()['message'].lower()
+
+
+def test_wlb_on_unlocks_with_the_token(wlb, monkeypatch):
+    monkeypatch.setenv(appmod.WLB_KEY, '1')
+    r = wlb.get('/api/services', headers={**OWN_BROWSER,
+                                          'X-Manager-Token': TOK})
+    assert r.status_code == 200
+
+
+def test_wlb_on_unlocks_the_cookie_so_media_loads(wlb, monkeypatch):
+    # The desktop gallery is <img> tags: after unlocking once, the pairing
+    # cookie must carry those loads like it does on a phone.
+    monkeypatch.setenv(appmod.WLB_KEY, '1')
+    wlb.set_cookie('mgr_wall', TOK)
+    assert wlb.get('/api/services', headers=OWN_BROWSER).status_code == 200
+
+
+def test_wlb_on_never_asks_a_local_script(wlb, monkeypatch):
+    # The deliberate line: direct loopback calls (CLI, manager.sh, self-calls)
+    # stay free. A process running as the owner can already read security.env,
+    # so gating it is friction with no boundary — and 0.5.517 is the reminder
+    # of what happens when this line is drawn in the wrong place.
+    monkeypatch.setenv(appmod.WLB_KEY, '1')
+    assert wlb.get('/api/services').status_code == 200
+
+
+def test_wlb_on_asks_a_browser_at_the_api_port_too(wlb, monkeypatch):
+    # Closing the dashboard path but leaving http://127.0.0.1:9000/ open in a
+    # browser would make the switch decorative. Sec-Fetch-* is the tell:
+    # browsers always send it, curl/urllib never do.
+    monkeypatch.setenv(appmod.WLB_KEY, '1')
+    r = wlb.get('/api/services', headers={'Sec-Fetch-Mode': 'navigate'})
+    assert r.status_code == 403, r.get_json()
+
+
+def test_wlb_settings_route_roundtrip(wlb):
+    # The UI's switch: writes the key, applies on the next request without a
+    # restart, and removes it again.
+    r = wlb.post('/api/auth/wall-local', json={'enabled': True})
+    assert r.status_code == 200, r.get_json()
+    assert 'MANAGER_WALL_LOCAL_BROWSER=1' in \
+        appmod.SECURITY_ENV_FILE.read_text()
+    assert wlb.get('/api/services', headers=OWN_BROWSER).status_code == 403
+    r = wlb.post('/api/auth/wall-local', json={'enabled': False})
+    assert r.status_code == 200, r.get_json()
+    assert 'MANAGER_WALL_LOCAL_BROWSER' not in \
+        appmod.SECURITY_ENV_FILE.read_text()
+    assert wlb.get('/api/services', headers=OWN_BROWSER).status_code == 200
+
+
+def test_wlb_refuses_to_lock_everyone_out_with_no_password(wlb, monkeypatch):
+    # On with no credential anywhere = every browser 403s with nothing to
+    # type into the unlock card. Refuse the combination instead.
+    monkeypatch.setattr(appmod, 'MANAGER_TOKEN', '')
+    monkeypatch.setattr(appmod, '_auth_hash', lambda: '')
+    r = wlb.post('/api/auth/wall-local', json={'enabled': True})
+    assert r.status_code == 409, r.get_json()
+    assert 'no manager password' in r.get_json()['message'].lower()
+    assert wlb.get('/api/services', headers=OWN_BROWSER).status_code == 200

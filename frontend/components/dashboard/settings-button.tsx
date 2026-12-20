@@ -143,9 +143,10 @@ export function SettingsButton() {
   // security gate; this row just flips it and renders the pairing QR.
   // Enabling/disabling restarts both services (same dance as the Restart
   // row) — the pairing QR survives the restart because it lives on disk.
-  interface PhoneState { success: boolean; enabled: boolean; supported: boolean; pairing_url: string; message: string; firewall?: string }
+  interface PhoneState { success: boolean; enabled: boolean; supported: boolean; pairing_url: string; message: string; firewall?: string; wall_local_browser?: boolean }
   const [phone, setPhone] = useState<PhoneState | null>(null);
   const [phoneBusy, setPhoneBusy] = useState(false);
+  const [wlbBusy, setWlbBusy] = useState(false);
   const [phoneQr, setPhoneQr] = useState('');
   useEffect(() => {
     fetch(getApiUrl('/api/phone-access'))
@@ -178,6 +179,30 @@ export function SettingsButton() {
       toast.error(`${t('page.setPhoneFailed')}: ${(e as Error).message}`);
     } finally {
       setPhoneBusy(false);
+    }
+  };
+  // 0.5.602 — the second half of the same card: WHO the wall covers. Turning
+  // Networking on asks every other device for the password and leaves this
+  // machine's own dashboards free; this switch decides whether that last
+  // exemption stands. Unlike Networking itself it needs no restart (the gate
+  // re-reads the flag on every request), which is why it can be a plain
+  // checkbox used mid-session, and it applies whether Networking is on or off
+  // — a Tailscale Serve hop is remote traffic either way.
+  const setWallLocal = async (enabled: boolean) => {
+    setWlbBusy(true);
+    try {
+      const res = await fetch(getApiUrl('/api/auth/wall-local'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled }),
+      });
+      const d = await readJson<{ success: boolean; message?: string }>(res);
+      if (!d.success) { toast.error(d.message || t('page.setWlbFailed')); return; }
+      toast.success(d.message || t(enabled ? 'page.setWlbOn' : 'page.setWlbOff'));
+      setPhone(p => p ? { ...p, wall_local_browser: enabled } : p);
+    } catch (e) {
+      toast.error(`${t('page.setWlbFailed')}: ${(e as Error).message}`);
+    } finally {
+      setWlbBusy(false);
     }
   };
   // Access-info panel (0.5.523): everything a device that cannot reach
@@ -659,6 +684,34 @@ export function SettingsButton() {
                 ) : (
                   <div className="mt-2 h-24 animate-pulse rounded-lg bg-muted/40" />
                 ))}
+              </div>
+            )}
+            {/* 0.5.602 — WHO the wall covers, sitting next to the password it
+                asks for. The gate has always stopped every device except this
+                machine's own browsers: right on a personal workstation, wrong
+                on a shared or always-on box. Not ours to decide for the user,
+                so it is a switch with the trade-off written out. */}
+            {phone && (
+              <div className="py-1.5 border-b border-border last:border-b-0">
+                <div className={labelCls}>{t('page.setWlb')}</div>
+                <div className={hintCls}>{t('page.setWlbHint')}</div>
+                <label className="mt-1.5 flex items-center gap-2 text-[11px]">
+                  <input
+                    type="checkbox"
+                    className="h-3 w-3 cursor-pointer"
+                    checked={!!phone.wall_local_browser}
+                    disabled={wlbBusy}
+                    onChange={e => setWallLocal(e.target.checked)}
+                  />
+                  {t('page.setWlbToggle')}
+                </label>
+                {/* Only shown when it can bite: this switch is the one setting
+                    that can lock the desktop dashboard out of its own card. */}
+                {!!phone.wall_local_browser && (
+                  <div className="mt-1.5 max-w-[52ch] rounded-md border border-border/60 bg-muted/30 p-2 text-[10px] text-muted-foreground">
+                    {t('page.setWlbRecover')}
+                  </div>
+                )}
               </div>
             )}
             {!!phone?.enabled && waServices.length > 0 && (

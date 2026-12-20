@@ -88,6 +88,26 @@ if (typeof window !== 'undefined') {
 
     const pw = el.querySelector('#mgr-signin-pw') as HTMLInputElement;
     const msg = el.querySelector('#mgr-signin-msg') as HTMLDivElement;
+    // 'Desktop dashboards must unlock too' (0.5.602) can put this overlay on
+    // the owner's own screen, where the switch that caused it sits behind the
+    // overlay itself. Ask the gate-exempt status route (booleans only) and say
+    // what to delete on this machine, so the setting can never be a trap.
+    orig('/api/auth/status')
+      .then(r => r.json())
+      .then(d => {
+        if (!d || !d.wall_local_browser) return;
+        const note = document.createElement('div');
+        note.id = 'mgr-signin-note';
+        note.setAttribute('style', 'font-size:11px;opacity:.6;line-height:1.45;max-width:38ch');
+        note.textContent =
+          "This dashboard runs on the Manager's own machine — you turned on " +
+          '"Desktop dashboards must unlock too". To undo it without the ' +
+          'password: delete the MANAGER_WALL_LOCAL_BROWSER line from ' +
+          'config/security.env on this machine and restart the Manager.';
+        const form = el.querySelector('#mgr-signin-form');
+        if (form) form.appendChild(note);
+      })
+      .catch(() => { /* status unreachable: the two-password note above stands */ });
     el.querySelector('#mgr-signin-form')!.addEventListener('submit', async (ev) => {
       ev.preventDefault();
       const guess = pw.value;
