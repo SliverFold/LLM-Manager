@@ -35,6 +35,16 @@ def _prep(tmp_path, monkeypatch):
     Path(vp).write_text('')
     monkeypatch.setattr(A, '_find_comfyui_pids', lambda: [])
     monkeypatch.setattr(A.psutil, 'net_connections', lambda **kw: [])
+    # Pin the card table. The start route asks what the picked index actually
+    # is (an index with no accelerator behind it means CPU mode), and an
+    # unpinned get_gpu_info shells out to rocm-smi/nvidia-smi — which this
+    # file's fake Popen would capture as if it were the ComfyUI launch, and the
+    # result would depend on the machine running the tests.
+    monkeypatch.setattr(A, 'get_gpu_info', lambda: [
+        {'index': 0, 'name': 'Radeon RX 9070', 'vendor': 'amd',
+         'memory_total': 34359738368, 'memory_unknown': False},
+        {'index': 1, 'name': 'Radeon RX 7900', 'vendor': 'amd',
+         'memory_total': 25769803776, 'memory_unknown': False}])
     monkeypatch.setattr(A.subprocess, 'Popen', _FakePopen)
     return d
 

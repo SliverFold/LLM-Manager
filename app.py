@@ -15194,12 +15194,34 @@ def get_comfyui_status():
     return jsonify(result)
 
 # --- ComfyUI stop (kill button) ---
-# The headless launcher's Python, as a constant RELATIVE path (cwd is the
-# checkout, so no user-supplied path ever enters the command line -- CodeQL
-# #157). A venv puts its interpreter in bin/ here and Scripts/python.exe there,
-# and both the launch and the matcher that reads our own command line back have
-# to use the same spelling, which is why it is computed once here.
-_COMFY_PY = str(pc.venv_bin(Path('.venv'), 'python'))
+# The headless launcher's Python. It used to be a CONSTANT RELATIVE path
+# ('.venv/bin/python … main.py', cwd=<checkout>) so that a request-supplied dir
+# could never enter argv (CodeQL #157). That shape is wrong on Windows:
+# CreateProcess resolves a relative program path against the CALLER's cwd (the
+# Manager's own install dir, which has its own .venv), not the child's — so
+# ComfyUI was launched with the Manager's interpreter and died on its first
+# import ('ModuleNotFoundError: No module named PIL'). POSIX forks and chdirs
+# before exec, which is why Linux never showed it. Same protection, absolute
+# spelling: the path comes only from the already-validated checkout and is
+# re-checked to stay inside it, so a symlinked .venv cannot point argv
+# somewhere else. Both the launch and the matcher below read it the same way.
+def _comfy_python(comfy_dir):
+    """Absolute interpreter of a checkout's venv, or None if it escapes it."""
+    prog = Path(pc.venv_bin(comfy_dir / '.venv', 'python'))
+    from traincenter import security as tc_security
+    if not tc_security.under_root(prog, comfy_dir):
+        return None
+    return str(prog)
+
+
+def _is_venv_python(tok):
+    """True if argv[0] is a venv interpreter — absolute (today) or the old
+    constant relative spelling (a ComfyUI started before this fix)."""
+    norm = str(tok).replace('\\', '/')
+    base = norm.rsplit('/', 1)[-1].lower()
+    if base not in ('python', 'python.exe', 'python3', 'python3.exe'):
+        return False
+    return '/.venv/' in ('/' + norm)
 
 
 def _comfyui_cmdline_match(cmd):
@@ -15210,9 +15232,10 @@ def _comfyui_cmdline_match(cmd):
         return False
     if 'main.py' in cmd and ('ComfyUI' in cmd or 'comfyui' in cmd):
         return True
-    # Headless launches from this manager use a CONSTANT relative argv
-    # ('.venv/bin/python … main.py', cwd=<checkout>) — see start_comfyui / CodeQL #157.
-    if cmd.split()[:1] == [_COMFY_PY] and 'main.py' in cmd:
+    # Headless launches from this manager: a venv interpreter + main.py
+    # (start_comfyui; absolute since the Windows fix, relative before it).
+    head = cmd.split()[:1]
+    if head and 'main.py' in cmd and _is_venv_python(head[0]):
         return True
     if 'comfyui-desktop' in cmd or 'comfyui-standalone' in cmd:
         return True
@@ -15273,10 +15296,25 @@ def _find_comfyui_pids():
 
 @app.route('/api/comfyui/stop', methods=['POST'])
 def stop_comfyui():
-    """Stop the headless ComfyUI server (SIGTERM, then SIGKILL if needed)."""
-    pids = _find_comfyui_pids()
-    if not pids:
+    r"""Stop the headless ComfyUI server (SIGTERM, then SIGKILL if needed).
+
+    The whole tree goes, children first. A Windows venv launch is a redirector:
+    .venv\Scripts\python.exe re-execs the BASE interpreter as a child, and that
+    child — not the pid we recorded — owns port 8188 (proved on a Windows
+    guest). Its argv carries no ComfyUI path, so the cmdline matcher cannot see
+    it and a cmdline-only kill would answer 'killed' while the server keeps
+    listening. Killing the tree also takes the worker children a real ComfyUI
+    spawns on Linux.
+    """
+    roots = _find_comfyui_pids()
+    if not roots:
         return jsonify({'ok': False, 'error': 'ComfyUI not running', 'pids': []})
+    pids = list(roots)
+    for pid in roots:
+        try:
+            pids = [c.pid for c in psutil.Process(pid).children(recursive=True)] + pids
+        except psutil.NoSuchProcess:
+            pass
     for pid in pids:
         try:
             psutil.Process(pid).terminate()
@@ -15291,7 +15329,7 @@ def stop_comfyui():
             p.kill()
         except psutil.NoSuchProcess:
             pass
-    return jsonify({'ok': True, 'killed': pids})
+    return jsonify({'ok': True, 'killed': sorted(set(pids))})
 
 
 @app.route('/api/comfyui/start', methods=['POST'])
@@ -15343,11 +15381,11 @@ def start_comfyui():
     except Exception:
         pass
 
-    # CodeQL #157 (py/command-line-injection): the request-supplied dir must
-    # never appear in argv — not as the interpreter, not as the script path.
-    # We validate it (strict id class + home containment), verify the venv,
-    # then launch with cwd=comfy_dir and RELATIVE constant program/script
-    # entries ('.venv/bin/python main.py'), so the command line is a constant.
+    # CodeQL #157 (py/command-line-injection): the request-supplied dir is
+    # validated (strict id class + home/data containment), the checkout and its
+    # venv are verified to exist, and the interpreter path is then re-checked to
+    # stay inside that checkout (_comfy_python) — so nothing unvalidated and no
+    # escaping path ever reaches argv.
     from traincenter import security as tc_security
     try:
         comfy_dir = Path(tc_security.safe_path(body.get('dir') or '~/ComfyUI-plain', 'dir'))
@@ -15365,11 +15403,33 @@ def start_comfyui():
         return jsonify({'success': False, 'message': f'No ComfyUI checkout at {comfy_dir} — install it first'}), 400
     if not Path(pc.venv_python(comfy_dir / '.venv')).exists():
         return jsonify({'success': False, 'message': f'No venv at {comfy_dir} — install ComfyUI first'})
+    comfy_py = _comfy_python(comfy_dir)
+    if comfy_py is None:
+        return jsonify({'success': False, 'message':
+                        'that ComfyUI venv does not live inside the checkout — refusing to launch it'}), 400
 
+    # The program entry is ABSOLUTE, resolved against the validated checkout.
+    # A relative one is a Windows trap: CreateProcess has no fork-then-chdir, so
+    # '.venv/Scripts/python.exe' resolves against OUR cwd (the Manager install
+    # dir, which has its own .venv) instead of cwd=comfy_dir — ComfyUI then ran
+    # on the Manager's interpreter and died importing PIL.
     cmd = [
-        _COMFY_PY, '-s', '-u', 'main.py',
+        comfy_py, '-s', '-u', 'main.py',
         '--disable-assets', '--reserve-vram', '3',
     ]
+    # ComfyUI's device state defaults to GPU and the only escape is --cpu: with
+    # no CUDA/ROCm device behind it, it calls torch.cuda.current_device() at
+    # import time and dies ('Torch not compiled with CUDA enabled'). Proved on a
+    # Windows guest whose only video device is the Microsoft Basic Display
+    # Adapter: that index exists for the GPU picker, torch sees zero devices. So
+    # an index with no real accelerator behind it means CPU, same on a GPU-less
+    # Linux box where get_gpu_info() returns nothing at all.
+    cards = {g.get('index'): g for g in (get_gpu_info() or []) if isinstance(g, dict)}
+    cpu_only = not any((cards.get(i) or {}).get('vendor') in ('amd', 'nvidia')
+                       for i in gpu_idx)
+    if cpu_only:
+        cmd += ['--cpu']
+
     # Comfy Desktop instance model paths (same as the launch scripts)
     desktop_paths = Path.home() / '.local' / 'share' / 'comfyui-desktop-2' / 'instance-model-paths'
     if desktop_paths.is_dir():
@@ -15405,8 +15465,12 @@ def start_comfyui():
         return jsonify({'success': False, 'message': f'Failed to launch ComfyUI: {e}'}), 500
 
     gpu_out = gpu_idx[0] if len(gpu_idx) == 1 else gpu_idx
-    where = f'GPU {gpu_idx[0]}' if len(gpu_idx) == 1 else \
-        f'GPUs {gpu_idx[0]}+{gpu_idx[-1]} (node device inputs pin sections to either card)'
+    if cpu_only:
+        where = f'CPU (no accelerator behind device index {gpu_idx[0]})'
+    elif len(gpu_idx) == 1:
+        where = f'GPU {gpu_idx[0]}'
+    else:
+        where = f'GPUs {gpu_idx[0]}+{gpu_idx[-1]} (node device inputs pin sections to either card)'
     return jsonify({'success': True, 'pid': proc.pid, 'gpu': gpu_out, 'dir': str(comfy_dir),
                     'message': f'ComfyUI starting on {where} (pid {proc.pid}) — the UI polls the server, give it ~10s'})
 
