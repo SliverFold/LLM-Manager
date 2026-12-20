@@ -2,6 +2,21 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.610] - 2026-12-20
+
+**A Windows prerequisite was decided from text that could never match.** The follow-up
+run of `install_docker.ps1 -Check` on the test guest printed `The Windows Subsystem
+for Linux is not installed` — and stayed silent about the WSL2 warning attached to
+it, because the check for it was `-match 'not installed'` and that returned false.
+`wsl.exe` writes UTF-16LE; PowerShell 5.1 decodes native output through the console
+codepage, so the captured string has a NUL between every character. The characters
+are invisible in a terminal, they turn the state block into control characters in
+the job log the dashboard renders, and no substring match against readable text can
+ever succeed. `Invoke-NativeProbe` now strips NULs from every probe result, and WSL2
+presence is read from `wsl --status`'s exit code (`prereq: wsl (rc=N) ...`) rather
+than from its wording. Same lesson the winget branch already carried: a native
+command's exit code is the evidence, its prose is for the human.
+
 # [0.5.609] - 2026-12-20
 
 **The Docker state script wrote its own diagnosis as PowerShell noise.** Run on the

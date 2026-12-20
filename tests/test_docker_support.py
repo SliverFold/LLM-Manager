@@ -164,9 +164,12 @@ def test_check_mode_reports_state_without_probe_noise():
                        capture_output=True, text=True, timeout=300)
     out = r.stdout
     assert r.returncode == 0, out + r.stderr
-    for line in ('== Docker state ==', 'cli:', 'engine:', 'prereq: OS build', 'would run:'):
+    for line in ('== Docker state ==', 'cli:', 'engine:', 'prereq: OS build', 'prereq: wsl (rc=', 'would run:'):
         assert line in out, f'{line!r} missing from: {out}'
     assert 'CategoryInfo' not in out and 'NativeCommandError' not in out
+    # wsl.exe answers in UTF-16LE, which PS 5.1 decodes with a NUL between every
+    # character: invisible on screen, garbage in the job log the card renders.
+    assert '\x00' not in out, 'a native probe leaked UTF-16 NULs into the output'
 
 
 def test_route_exists_for_the_dashboard_button():

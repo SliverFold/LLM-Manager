@@ -43,6 +43,12 @@ function Invoke-NativeProbe {
     } finally {
         $ErrorActionPreference = $prev
     }
+    # wsl.exe writes UTF-16LE and PowerShell 5.1 decodes native output through the
+    # console codepage, which leaves a NUL between every character. They are
+    # invisible in a terminal but turn the block into control characters in the job
+    # log the dashboard renders -- and they break -match, so decisions must not be
+    # taken from this text (see $WslRc below). Drop them before collapsing runs.
+    $out = $out.Replace([string][char]0, '')
     return (($out -replace "`r", ' ' -replace "`n", ' ') -replace '\s+', ' ').Trim()
 }
 
@@ -115,14 +121,21 @@ $Firmware = $false
 try { $Hypervisor = (Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).HypervisorPresent } catch { }
 try { $Firmware = @((Get-CimInstance Win32_Processor -ErrorAction Stop).VirtualizationFirmwareEnabled) -contains $true } catch { }
 $Wsl = Get-Command wsl -ErrorAction SilentlyContinue
-$WslState = if ($Wsl) { Invoke-NativeProbe -Exe 'wsl' -Rest @('--status') } else { 'wsl.exe not present' }
-# 'not installed' in that output is the state a Docker Desktop install would have
-# to fix first, and fixing it costs a sign-out -- worth saying before the install
-# rather than after, because the card stays red through the reboot.
-$WslMissing = (-not $Wsl) -or ($WslState -match 'not installed')
+if ($Wsl) {
+    $WslState = Invoke-NativeProbe -Exe 'wsl' -Rest @('--status')
+    $WslRc = $script:NATIVE_RC
+} else {
+    $WslState = 'wsl.exe not present'
+    $WslRc = 1
+}
+# Presence comes from the exit code, not the wording. On the test guest the
+# sentence '...is not installed' arrived with a NUL between characters, so
+# -match 'not installed' was false while the line plainly said it: rc != 0 from
+# --status is the same fact stated reliably. The text is printed for the human.
+$WslMissing = (-not $Wsl) -or ($WslRc -ne 0)
 Write-Output "prereq: OS build $Build (WSL2 needs 19041 or newer)"
 Write-Output "prereq: hypervisor present $Hypervisor, virtualization enabled in firmware $Firmware"
-Write-Output "prereq: wsl $WslState"
+Write-Output "prereq: wsl (rc=$WslRc) $WslState"
 
 if ($Engine) {
     Write-Output 'Docker is installed and the engine answers; nothing to do.'
