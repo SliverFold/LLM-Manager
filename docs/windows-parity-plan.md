@@ -523,8 +523,11 @@ wrong — that stays a hardware check, not a branch.
 job — `kill_tree`'s Windows arm still has not run there, though that shape of
 walk now has: ComfyUI Stop on the test VM killed the venv redirector **and** the
 base interpreter it re-execs (three pids, children first) and port 8188 came
-free, so a Windows tree kill is no longer theoretical -- the caller is what is
-still unproven. (2) Stop a host engine via `kill_group` on Windows, still owed,
+free, so a Windows tree kill is no longer theoretical -- and the caller is
+proven too, one Stop taking down the redirector, the base interpreter
+and a torchrun child that had been orphaned by an earlier aborted server. What
+is still owed there is a cancelled *install job*, which needs an installer
+actually mid-run. (2) Stop a host engine via `kill_group` on Windows, still owed,
 and the test VM cannot shortcut it: LocalAI, KoboldCpp, llamafile and Basalt are
 none of them installed there (`%LOCALAPPDATA%` has none of the four
 directories). (3) Updater rollback end to end on a Windows git checkout (the zip
@@ -533,6 +536,41 @@ one-liner first run (partly answered in Section 6) and the Section 7 bench run,
 which needs a real GPU -- the VM's display adapter makes any timing read there
 worthless. Everything else in this section is CI-verified as far as Linux can
 verify it: the source scans run on both shards.
+
+**ComfyUI on Windows is now end to end (guest `mgrtest`, which has no GPU).**
+That box's only video device is the Microsoft Basic Display Adapter, and that
+is what turned the start route's `gpu` gate into a wall: with no cards to
+offer, the picker sent `gpu: null`, the gate answered 400, and the `--cpu`
+branch underneath it -- the branch written for exactly this machine -- could
+not be reached, because reaching it required passing an index. `d26f89f` made
+an omitted key, `null` and `[]` one request meaning "no card". Started that
+way, the server answered on 8188 in 10 s, an 18-step 512x512 txt2img finished
+in 176 s on CPU, `mgrwin_00001_.png` appeared in `output/`, the gallery
+catalog counted it (`media_images: 1`), and
+`/api/media/gallery/thumb` answered 200 with a real PNG (`89504e47`, 508,718
+bytes) on a box where `ffmpeg` is absent -- image thumbs never needed it.
+Stop reported `killed: [6888, 8040, 9752]`: the venv redirector, the base
+interpreter and the torchrun child, including **the child orphaned by the run
+that aborted earlier in the same session**, and after it
+`Get-NetTCPConnection` showed no listener on 8187-8189 and no ComfyUI python
+process left. That closes owed item (1): the tree kill is now proven from its
+caller, one Stop sweeping across two server generations.
+
+**The generation counters are a queue sampler, so they depend on how often the
+status route is called.** `total_images` / `last_gen_s` / `avg_gen_s` come from
+diffing `/api/queue` prompt ids between status polls (`app.py:15171-15189`);
+`COMFYUI_STATE` is a module-level dict, so that history lives until the backend
+restarts, and the route returns its zero defaults whenever ComfyUI is not
+running (`app.py:15149-15160`) -- which is why a stopped server reads
+`total_images: 0` beside a `media_images: 1` that came from the persisted
+curation totals. Tested on the guest rather than inferred: with no status call
+during a 190 s generation the counters stayed at 0 because the sampler never
+saw the id in a queue, and with one status call every 5 s the same generation
+read `current_gen_s` climbing from 75.6 s to 171.4 s and then landed as
+`last_gen_s: 176.4, total_images: 1`. Same code on both OSes, so it is not a
+Windows gap, but a scripted or dashboard-less start will show empty stats next
+to a non-zero media count, and whether the sampler should seed from `/history`
+instead of only live queue diffs is a decision this write-up does not make.
 
 ## Section 9 — The same class, second pass: product logic (0.5.570, later the same day)
 
