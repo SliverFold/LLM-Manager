@@ -24,12 +24,18 @@ POSIX_ONLY = pytest.mark.skipif(sys.platform == 'win32',
 
 @pytest.fixture
 def fake_posix_home(tmp_path, monkeypatch):
-    """HOME pointing at a temp tree, with PATH emptied of the real npm bins."""
+    """HOME pointing at a temp tree, with PATH emptied of the real npm bins.
+
+    USERPROFILE is set too because a Windows runner resolves '~' through it, not
+    HOME — without that the 'POSIX shape' tests there measured the runner's real
+    home and pinned a path that only existed on Linux.
+    """
     home = tmp_path / 'home'
     (home / '.npm-global' / 'bin').mkdir(parents=True)
     monkeypatch.setattr(pc, 'IS_WINDOWS', False)
     monkeypatch.delenv('NPM_CONFIG_PREFIX', raising=False)
     monkeypatch.setenv('HOME', str(home))
+    monkeypatch.setenv('USERPROFILE', str(home))
     monkeypatch.setenv('PATH', str(tmp_path / 'empty-path'))
     return home
 
@@ -93,11 +99,18 @@ def test_cli_path_finds_the_cmd_shim_off_path(fake_windows_shape):
 
 
 def test_cli_path_prefers_what_path_already_resolves(tmp_path, monkeypatch):
+    """PATH wins over the npm directories. The file name follows the platform:
+    on Windows CreateProcess only matches names whose suffix is in PATHEXT, so a
+    bare extension-less 'opencode' is a Linux-only shape there."""
     bindir = tmp_path / 'bin'
     bindir.mkdir()
-    real = bindir / 'opencode'
-    real.write_text('#!/bin/sh\necho hi\n')
-    real.chmod(0o755)
+    if sys.platform == 'win32':
+        real = bindir / 'opencode.cmd'
+        real.write_text('@ECHO OFF\r\nECHO hi\r\n')
+    else:
+        real = bindir / 'opencode'
+        real.write_text('#!/bin/sh\necho hi\n')
+        real.chmod(0o755)
     monkeypatch.setattr(pc, 'IS_WINDOWS', False)
     monkeypatch.delenv('NPM_CONFIG_PREFIX', raising=False)
     monkeypatch.setenv('PATH', str(bindir))

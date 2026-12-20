@@ -25,6 +25,16 @@ def _git(cwd, *args):
                           capture_output=True, text=True, check=True).stdout.strip()
 
 
+def _restart_dies_at_once(component='backend', delay=1, log_file=None):
+    """Stands in for pc.restart_manager_windows: a child that fails immediately
+    and writes its reason to log_file, which is what a missing script or a
+    checkout with no .venv beside it looks like on a Windows install."""
+    fh = open(log_file, 'w', encoding='utf-8') if log_file else subprocess.DEVNULL
+    return subprocess.Popen(['sh', '-c',
+                             'echo manager.ps1: no .venv next to this checkout >&2; exit 4'],
+                            stdout=fh, stderr=subprocess.STDOUT)
+
+
 @pytest.fixture
 def checkout(tmp_path, monkeypatch):
     """Throwaway two-commit checkout with one tracked config file, so the
@@ -56,7 +66,14 @@ def checkout(tmp_path, monkeypatch):
     monkeypatch.setattr(appmod, 'RESTART_CONFIRM_SECS', 1.0)
     (repo / 'config' / 'update_history.json').write_text(
         '[{"sha": "%s", "version": "0.4.9", "date": "2026-01-01T00:00:00"}]' % old_sha)
-    (repo / 'frontend' / 'build.sh').write_text('#!/bin/sh\nexit 0\n')
+    if appmod.pc.IS_WINDOWS:
+        # A nonexistent systemd unit is not a Windows failure mode, and the route
+        # would call the real restart helper there. Stand in with a child that
+        # dies at once with output: same contract, the platform's own shape.
+        monkeypatch.setattr(appmod.pc, 'restart_manager_windows', _restart_dies_at_once)
+        (repo / 'frontend' / 'build.ps1').write_text('exit 0\n')
+    else:
+        (repo / 'frontend' / 'build.sh').write_text('#!/bin/sh\nexit 0\n')
     return {'repo': repo, 'old_sha': old_sha, 'client': flask_app.test_client()}
 
 
@@ -143,5 +160,10 @@ def test_rollback_does_not_promise_a_reload_it_did_not_do(checkout):
     # ...and the payload now says the service half did not.
     assert body['restart']['failed'] is True
     assert 'BACKEND RESTART FAILED' in body['message']
-    assert 'probe-nonexistent.service' in body['message']
+    # The POSIX arm names the unit it could not find; the Windows arm names the
+    # helper it could not get running, carrying that child's exit code.
+    expected = 'manager.ps1' if appmod.pc.IS_WINDOWS else 'probe-nonexistent.service'
+    assert expected in body['message']
+    if appmod.pc.IS_WINDOWS:
+        assert 'exit 4' in body['restart']['detail']
     assert (repo / 'config' / 'last_restart.log').exists()

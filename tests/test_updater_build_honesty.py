@@ -27,11 +27,17 @@ def _git(cwd, *args):
 
 
 def _stub_build(repo, rc):
-    """Put a fake build.sh in the checkout: same path the route runs on Linux,
-    exit code chosen by the test (build.ps1's twin is exercised on the Windows
-    guest, where this suite cannot run)."""
-    (repo / 'frontend').mkdir(exist_ok=True)
-    (repo / 'frontend' / 'build.sh').write_text(f'#!/bin/sh\necho "next build says hello"\nexit {rc}\n')
+    """Put a fake build script in the checkout: whichever one THIS platform runs
+    (pc.run_script takes frontend\\build.ps1 on Windows, bash takes build.sh on
+    Linux), exit code chosen by the test. Writing only build.sh on a Windows
+    runner left build.ps1 missing, so the rc=0 arm also read as a failed build
+    and the stub's own output never reached the message."""
+    fe = repo / 'frontend'
+    fe.mkdir(exist_ok=True)
+    if appmod.pc.IS_WINDOWS:
+        (fe / 'build.ps1').write_text("Write-Output 'next build says hello'\nexit %d\n" % rc)
+    else:
+        (fe / 'build.sh').write_text(f'#!/bin/sh\necho "next build says hello"\nexit {rc}\n')
 
 
 @pytest.fixture
