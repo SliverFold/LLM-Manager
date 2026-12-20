@@ -205,12 +205,14 @@ export function UpdaterButton({ menuChannel }: { menuChannel?: string } = {}) {
     };
     try {
       const res = await fetch(getApiUrl('/api/updater/rollback'), { method: 'POST' });
-      const data: { success: boolean; message?: string; build_failed?: boolean } = await res.json();
+      const data: { success: boolean; message?: string; build_failed?: boolean;
+                    restart?: { failed?: boolean } } = await res.json();
       if (data.success) {
-        // build_failed = the checkout moved but the dashboard did not rebuild.
-        // Not an error (the code really did roll back) and not a success: the
-        // page is about to reload into a stale or blank UI.
-        if (data.build_failed) toast.warning(data.message || t('sidebar.rolledBack'), { duration: 14000 });
+        // build_failed = the checkout moved but the dashboard did not rebuild;
+        // restart.failed = the code moved but the service did not. Neither is
+        // an error (the rollback itself worked) and neither is a success: the
+        // page is about to reload into a stale or blank UI on the old build.
+        if (data.build_failed || data.restart?.failed) toast.warning(data.message || t('sidebar.rolledBack'), { duration: 14000 });
         else toast.success(data.message || t('sidebar.rolledBack'));
         await waitBackend();
       } else {
@@ -229,9 +231,14 @@ export function UpdaterButton({ menuChannel }: { menuChannel?: string } = {}) {
     setUpdating(true);
     try {
       const res = await fetch(getApiUrl('/api/updater/apply'), { method: 'POST' });
-      const data: { success: boolean; message?: string } = await res.json();
+      const data: { success: boolean; message?: string; build_failed?: boolean;
+                    restart?: { failed?: boolean } } = await res.json();
       if (data.success) {
-        toast.success(data.message || t('sidebar.updated'));
+        // Same arms as the rollback handler, which this one used to be missing:
+        // a code update whose dashboard or service did not follow is neither an
+        // error nor a green success.
+        if (data.build_failed || data.restart?.failed) toast.warning(data.message || t('sidebar.updated'), { duration: 14000 });
+        else toast.success(data.message || t('sidebar.updated'));
         try { localStorage.setItem('mgr.rollbackHint', '1'); } catch { /* nicety */ }
         // The backend restarts itself (and the frontend was rebuilt) — the page
         // reloads itself shortly; give the toast a moment to show.

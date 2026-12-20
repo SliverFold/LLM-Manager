@@ -1147,10 +1147,15 @@ probe ran against a real git checkout on the guest (`git init` + fetch +
 `reset --hard` over the install tree): `POST /api/updater/rollback` moved HEAD
 9cccc4c -> ed651e6, and `git status` afterwards still showed ` M
 config/platform.json` — the stack snapshot had restored the settings edit across a
-`reset --hard` that would otherwise have thrown it away. The running process is a
-separate question that probe left open: after the rollback the checkout's `VERSION`
-read 0.5.603 while `/api/system/status` still reported `build 9cccc4c-202612200421`,
-which is re-checked below rather than assumed.
+`reset --hard` that would otherwise have thrown it away. The first answer to "did the
+running process follow?" was wrong to even ask the way it asked: the checkout's
+`VERSION` read 0.5.603 while `/api/manager/version` still reported
+`build 9cccc4c-202612200421`, and that comparison proves nothing. `_manager_build()`
+(app.py:9667) reads a **`BUILD_STAMP` file written at package time** and answers `''`
+in a source checkout, so `build`/`version` always describe the installed tree
+(`%LOCALAPPDATA%\Programs\llm-manager`, stamp `9cccc4c-202612200421`) — never the
+`~/LLM-Manager-git` checkout the probe was driving, which the service does not run
+from at all. The observable that matters is the process, so that is what got measured.
 
 Then the same probe's `Apply now` did the forward half and exposed the rest of that
 Section 8 row: the checkout had no `frontend\node_modules`, `npx next build` answered
@@ -1164,3 +1169,35 @@ the routes carry `build_failed` and say which half landed, and the button warns
 instead of celebrating; and `build.sh`/`build.ps1` now install from
 `package-lock.json` when `node_modules` is missing, so an update on a git checkout
 can rebuild the UI instead of only reporting that it couldn't.
+
+**Measuring the process instead of the stamp found a hole of the same kind.** Re-running
+the rollback with `harness_rb_only.py` (rolls back and stops, so a poll is not fighting a
+forward move) moved HEAD `9cccc4c -> ed651e6`, kept the `config/platform.json` marker, and
+answered **"Rolled back — the UI is reloading."** The process listening on `:9000` stayed
+`pid 6536`, started 01:10:19, for the entire 60-second poll: nothing restarted. The arm was
+`pc.restart_manager_windows()` (platform_compat.py:314) — `Popen(..., stdout=DEVNULL,
+stderr=DEVNULL)` — inside `try/except Exception: pass`, i.e. fire-and-forget with the
+evidence discarded, so a restart command that dies immediately is indistinguishable from
+one that worked. On this guest dying immediately is the expected outcome (`manager.ps1`
+belongs to the installed tree; the checkout has no `.venv` beside it), which is exactly why
+the silent version was worth fixing rather than explaining away. The fix cannot be "wait
+for the restart to finish" — the restart kills the caller. What is catchable is a restart
+that fails *fast*: `restart_manager_windows` now returns the `Popen` and takes `log_file`,
+and `_request_backend_restart()` writes `config/last_restart.log`, waits up to
+`RESTART_CONFIRM_SECS` (3 s) and returns `{requested, failed, command, detail}` — exit 0 is
+*confirmed*, non-zero comes back as e.g. `exit 4 no .venv next to this checkout` (or
+`exit 7 (no output captured)` when the child said nothing), and a command still alive at the
+deadline is reported as *"still running after 3s: the restart was issued, not confirmed"*.
+Both updater routes carry `restart` in the payload and swap the promise for
+*"The BACKEND RESTART FAILED: … the dashboard will keep showing the old build until it is
+restarted by hand (windows\manager.ps1 restart -Component backend)"*.
+`tests/test_updater_restart_honesty.py` pins those arms and the route: it asserts HEAD
+really moved **and** that the message admits the service did not follow — the two facts the
+old payload blurred into one green sentence. The dashboard had the same gap in miniature:
+the rollback handler looked at `build_failed`, the **apply handler looked at nothing at
+all** and always toasted success (`frontend/components/dashboard/updater-button.tsx`); both
+now warn on `build_failed || restart.failed`, and `tsc --noEmit` is clean. What this row
+still has not shown on Windows is a *running* backend picking up new code, because this
+guest's service runs from the installed tree while the probe drives a separate checkout.
+The restart payload makes that visible the first time it happens (`requested`/`failed`)
+instead of assuming it.

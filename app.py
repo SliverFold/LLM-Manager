@@ -10027,23 +10027,15 @@ def updater_apply():
     build_ok, build_out = _rebuild_frontend()
     # Restart the backend service so it loads the new code. Detached: the
     # restart kills this process, so the response must already be on its way.
-    try:
-        if pc.IS_WINDOWS:
-            pc.restart_manager_windows('backend')
-        else:
-            subprocess.Popen(
-                ['systemctl', '--user', 'restart', *_unit_names('backend')],
-                **pc.detached_kwargs(),
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-    except Exception:
-        pass
+    restart = _request_backend_restart()
+    message = ('Update applied — the UI is reloading.' if build_ok
+               else _build_warning(f'Update applied to {version}', build_out))
+    if restart['failed']:
+        message = _restart_warning(message, restart)
     return jsonify({'success': True,
-                    'message': ('Update applied — the UI is reloading.' if build_ok
-                                else _build_warning(f'Update applied to {version}', build_out)),
+                    'message': message,
                     'version': version, 'build': build_out[-500:],
-                    'build_failed': not build_ok})
+                    'build_failed': not build_ok, 'restart': restart})
 
 def _rebuild_frontend():
     """Rebuild + redeploy the dashboard; build.sh/build.ps1 also restart the
@@ -10076,6 +10068,65 @@ def _build_warning(kind, build_out):
             'version or a blank page. Re-run frontend/build (it needs '
             'frontend/node_modules) to finish the update. '
             f'Last build output: {build_out[-300:]}')
+
+
+RESTART_CONFIRM_SECS = 3.0
+
+
+def _request_backend_restart():
+    """Ask for the backend restart and report what was actually observable.
+
+    The restart kills this process, so it has to be detached -- which also makes
+    every caller blind. Both updater routes used to answer '... the UI is
+    reloading' because a Popen had been issued: on the Windows guest a rollback
+    moved HEAD, promised a reload, and the process serving :9000 was the same
+    pid 60 seconds later. Nobody can watch their own replacement, but a restart
+    that fails immediately (missing script, no .venv beside the checkout,
+    unknown systemd unit) is catchable, so wait briefly and report which of the
+    two happened instead of asserting the optimistic one.
+    """
+    log = CONFIG_DIR / 'last_restart.log'
+    command = (r'windows\manager.ps1 restart -Component backend' if pc.IS_WINDOWS
+               else 'systemctl --user restart ' + ' '.join(_unit_names('backend')))
+    try:
+        out_fh = open(log, 'w', encoding='utf-8', errors='replace')
+        if pc.IS_WINDOWS:
+            proc = pc.restart_manager_windows('backend', delay=1, log_file=str(log))
+        else:
+            proc = subprocess.Popen(
+                ['systemctl', '--user', 'restart', *_unit_names('backend')],
+                **pc.detached_kwargs(), stdout=out_fh, stderr=subprocess.STDOUT)
+    except Exception as e:
+        return {'requested': False, 'failed': True, 'command': command,
+                'detail': 'could not launch: %s' % str(e)[:200]}
+    if proc is None:
+        return {'requested': False, 'failed': True, 'command': command,
+                'detail': 'the restart helper returned no process'}
+    deadline = time.time() + RESTART_CONFIRM_SECS
+    while time.time() < deadline:
+        time.sleep(0.4)
+        rc = proc.poll()
+        if rc is None:
+            continue
+        if rc == 0:
+            return {'requested': True, 'failed': False, 'command': command,
+                    'detail': 'restart command finished cleanly'}
+        try:
+            out = Path(log).read_text(errors='replace')[-400:].strip()
+        except Exception:
+            out = ''
+        return {'requested': False, 'failed': True, 'command': command,
+                'detail': ('exit %d %s' % (rc, out or '(no output captured)')).strip()}
+    return {'requested': True, 'failed': False, 'command': command,
+            'detail': 'still running after %ss: the restart was issued, not confirmed'
+                      % int(RESTART_CONFIRM_SECS)}
+
+
+def _restart_warning(base, restart):
+    """The code moved; the running service did not. Say that in the message."""
+    return (f'{base} The BACKEND RESTART FAILED: {restart.get("detail")}. The code on disk '
+            'changed while the running service did not, so the dashboard will keep showing '
+            f'the old build until it is restarted by hand ({restart.get("command")}).')
 
 
 # --- Updater rollback ---------------------------------------------------------
@@ -10198,23 +10249,16 @@ def updater_rollback():
     # 'Rolled back — the UI is reloading' while build.sh and systemctl both
     # failed inside their except arms and the running code stayed where it was.
     build_ok, build_out = _rebuild_frontend()
-    try:
-        if pc.IS_WINDOWS:
-            pc.restart_manager_windows('backend', delay=1)
-        else:
-            subprocess.Popen(
-                ['systemctl', '--user', 'restart', *_unit_names('backend')],
-                **pc.detached_kwargs(),
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-    except Exception:
-        pass
+    restart = _request_backend_restart()
+    message = ('Rolled back — the UI is reloading.' if build_ok
+               else _build_warning(f'Rolled back to {sha[:8]}', build_out))
+    if restart['failed']:
+        message = _restart_warning(message, restart)
     return jsonify({'success': True,
-                    'message': ('Rolled back — the UI is reloading.' if build_ok
-                                else _build_warning(f'Rolled back to {sha[:8]}', build_out)),
+                    'message': message,
                     'to_version': target.get('version'), 'to_commit': sha[:8],
-                    'build': build_out[-500:], 'build_failed': not build_ok})
+                    'build': build_out[-500:], 'build_failed': not build_ok,
+                    'restart': restart})
 
 def _resolve_log_file(service):
     """Resolve a service's log file, with loader-specific fallbacks.

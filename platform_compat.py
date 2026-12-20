@@ -311,9 +311,16 @@ def manager_log_path(component):
     return os.path.join(os.path.expanduser('~'), 'logs', f'llm-manager-{component}.log')
 
 
-def restart_manager_windows(component='backend', delay=1):
+def restart_manager_windows(component='backend', delay=1, log_file=None):
     """Restart a manager component through windows\\manager.ps1, detached: when
     the component is the backend, the script kills this very process.
+
+    Returns the Popen so a caller can at least catch a restart that fails FAST
+    (bad script path, no .venv next to the checkout, execution policy). Without
+    that handle every caller was blind: the updater answered 'the UI is
+    reloading' on the strength of a process nobody ever checked.
+
+    log_file: capture stdout+stderr there instead of throwing them away.
 
     No -BindHost here on purpose: the bind address lives in config/security.env
     (phone access on/off) and windows\\launcher.ps1 re-reads it on every start.
@@ -321,8 +328,12 @@ def restart_manager_windows(component='backend', delay=1):
     started with and silently undo a Networking toggle."""
     argv = script_argv(os.path.join(REPO_DIR, 'windows', 'manager.ps1')) + [
         'restart', '-Component', component, '-DelaySeconds', str(delay)]
-    subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL, **detached_kwargs())
+    if log_file:
+        out, err = open(log_file, 'w', encoding='utf-8', errors='replace'), subprocess.STDOUT
+    else:
+        out, err = subprocess.DEVNULL, subprocess.DEVNULL
+    return subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out,
+                            stderr=err, **detached_kwargs())
 
 
 WIN_FW_GROUP = 'LLM Manager'
