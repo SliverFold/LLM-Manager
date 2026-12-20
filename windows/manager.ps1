@@ -74,8 +74,27 @@ switch ($Action) {
             $task = if ($t) { "$($t.State)" } else { 'not installed' }
             $procs = @(Get-ComponentProcess $c | Where-Object { $_.Name -notin 'cmd.exe', 'powershell.exe' })
             $pids = if ($procs) { ($procs.ProcessId -join ', ') } else { '-' }
-            '{0,-9} task: {1,-14} pid: {2,-12} port {3}: {4}' -f $c, $task, $pids, $ports[$c],
-                $(if (Test-Port $ports[$c]) { 'listening' } else { 'closed' })
+            # 'listening' has to mean THIS install is listening. The port alone
+            # cannot say that: a second install, or any other process, holding it
+            # used to print the same word on the line under 'pid: -', so a start
+            # that never happened read as a success. Get-ComponentProcess matches
+            # on this repo's own paths, so another install's process is not in
+            # $procs and the distinction is real rather than assumed.
+            $owners = @(Get-NetTCPConnection -LocalPort $ports[$c] -State Listen -ErrorAction SilentlyContinue |
+                ForEach-Object { $_.OwningProcess } | Sort-Object -Unique)
+            $mine = @($procs | ForEach-Object { $_.ProcessId })
+            $ours = $false
+            foreach ($o in $owners) {
+                if ($mine -contains $o) { $ours = $true; break }
+                $op = Get-Process -Id $o -ErrorAction SilentlyContinue
+                if ($op -and $op.Path -and $op.Path.StartsWith($repo, [StringComparison]::OrdinalIgnoreCase)) {
+                    $ours = $true; break
+                }
+            }
+            $portTxt = if (-not $owners) { 'closed' }
+                elseif ($ours) { 'listening' }
+                else { "in use by pid $($owners -join ', ') - not this install" }
+            '{0,-9} task: {1,-14} pid: {2,-12} port {3}: {4}' -f $c, $task, $pids, $ports[$c], $portTxt
         }
     }
 }

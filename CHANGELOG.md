@@ -2,6 +2,27 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.607] - 2026-12-20
+
+**Installing the Manager into a second folder stole the first install's autostart,
+and could leave the machine booting into nothing.** The two scheduled tasks are
+named `LLM-Manager Backend` and `LLM-Manager Frontend` no matter which directory the
+install lives in, and `windows\setup.ps1` registered them with `-Force`, so
+`install-manager.ps1 -To <other dir>` rewrote the task actions to run the new
+copy's `launcher.ps1` — silently. If that run also passed `-NoAutostart`, setup then
+disabled the task it had just moved. Witnessed on the test guest: both tasks left
+pointing at `C:\Manager-preq\windows\launcher.ps1` with state `Disabled`, while the
+primary install kept answering on `:9000` only because it was already in memory —
+the next reboot would have started nothing at all. The task names are shared
+precisely because the ports are shared, and two installs cannot both serve
+9000/3000, so a second install now states the conflict instead of creating it, and
+moves the tasks only when asked with `-TakeoverTasks`. Same honesty pass on the
+status line: `manager.ps1 status` decided `listening` from the port alone, so a
+component that had not started printed `pid: -` beside `port 9000: listening` while
+a *different* install held it; the verdict is now tied to the owning pid and says
+`in use by pid N - not this install`. `-WithPrereqs` also reports what it found
+instead of going silent when the prerequisites are already on PATH.
+
 # [0.5.606] - 2026-12-20
 
 **A stopped engine could stay on the dashboard as `Running` indefinitely, and Stop

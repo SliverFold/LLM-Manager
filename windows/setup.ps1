@@ -10,7 +10,7 @@
 # No administrator rights needed: the tasks run as you. Starting them with
 # nobody signed in is attempted, and skipped with a plain-language reason when
 # the account cannot do it - see the S4U note in step 3.
-param([switch]$Lan, [switch]$NoAutostart, [switch]$NoBootStart)
+param([switch]$Lan, [switch]$NoAutostart, [switch]$NoBootStart, [switch]$TakeoverTasks)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ports.ps1')
 . (Join-Path $PSScriptRoot 'prereqs.ps1')
@@ -140,6 +140,36 @@ $logonTypes = if ($NoBootStart) { @('Interactive') } else { @('S4U', 'Interactiv
 foreach ($c in 'backend', 'frontend') {
     $name = if ($c -eq 'backend') { 'LLM-Manager Backend' } else { 'LLM-Manager Frontend' }
     $arg = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$launcher`" -Component $c -BindHost $bind"
+    # The task names are shared, because the ports are shared: two installs on one
+    # box cannot both serve 9000 and 3000. Register-ScheduledTask -Force used to
+    # overwrite whatever was there, so installing to a second directory silently
+    # moved the first install's autostart onto the new path - and with -NoAutostart
+    # the task was then disabled, so at the next boot nothing started at all
+    # (witnessed on the test guest: both tasks left pointing at the new dir, state
+    # Disabled, the primary still answering only because it was already running).
+    # Taking another install's task is now something the user asks for.
+    $existing = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+    if ($existing) {
+        $other = ''
+        foreach ($a in $existing.Actions) {
+            if ($a.Arguments -match '-File "([^"]+)"') {
+                # launcher.ps1 lives in <repo>\windows, so the install root is two
+                # levels up from the file the task runs.
+                $other = Split-Path -Parent (Split-Path -Parent $matches[1])
+            }
+        }
+        if ($other -and ($other -ne $repo)) {
+            if (-not $TakeoverTasks) {
+                Write-Output "  ${name}: left alone. This box already autostarts an install at"
+                Write-Output "  $other, and both installs use port $($ports.backend)/$($ports.frontend), so the"
+                Write-Output "  one installed here ($repo) cannot listen while that one runs."
+                Write-Output '  Remove the other install (windows\uninstall.ps1 in it), or re-run this'
+                Write-Output '  installer with -TakeoverTasks to move the autostart here on purpose.'
+                continue
+            }
+            Write-Output "  ${name}: moving autostart from $other to $repo (-TakeoverTasks)"
+        }
+    }
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg -WorkingDirectory $repo
     foreach ($lt in $logonTypes) {
         $principal = New-ScheduledTaskPrincipal -UserId $me -LogonType $lt -RunLevel Limited

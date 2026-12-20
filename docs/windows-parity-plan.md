@@ -560,13 +560,22 @@ answer False rather than raise; both are now asserted. It is a behavioural test
 probe. What is still out of reach is the *caller*: it needs a GPU or a container
 runtime the guest does not have, and since 0.5.605 the section that reaches it is
 hidden on Windows, so a Windows dashboard cannot start what it cannot stop.
-(3) Updater rollback end to end on a
-Windows git checkout (the zip
-install has no `.git`, so this path is dev-only there). (4) The Section 6
-one-liner first run (partly answered in Section 6) and the Section 7 bench run,
-which needs a real GPU -- the VM's display adapter makes any timing read there
-worthless. Everything else in this section is CI-verified as far as Linux can
-verify it: the source scans run on both shards.
+(3) Updater rollback end to end on a Windows git checkout (the zip install has no
+`.git`, so this path is dev-only there). (4) The Section 7 bench run, which needs a
+real GPU -- the VM's display adapter makes any timing read there worthless. The
+Section 6 one-liner first run has now been run for real on the guest (`-To
+C:\Manager-preq -WithPrereqs -NoAutostart`: prereqs checked, unpack, venv, frontend
+build, exit 0, the new directory at the same version as the primary), and it paid
+for itself at once -- the behaviour *before* 0.5.607 was that such a run overwrote
+the primary install's autostart tasks. `setup.ps1` registered the two task names
+with `-Force` whichever directory it was installing into, so the second install
+re-pointed `\LLM-Manager Backend` / `\LLM-Manager Frontend` at its own
+`launcher.ps1`, and with `-NoAutostart` it then disabled them, leaving the box with
+no autostart at all and only an already-running primary answering on `:9000`.
+Nothing in the running install reveals this: it takes a task-definition read
+(`Get-ScheduledTask` action path and state) to see it at all. Everything else in
+this section is CI-verified as far as Linux can verify it: the source scans run on
+both shards.
 
 **ComfyUI on Windows is now end to end (guest `mgrtest`, which has no GPU).**
 That box's only video device is the Microsoft Basic Display Adapter, and that

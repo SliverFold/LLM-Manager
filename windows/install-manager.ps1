@@ -10,7 +10,11 @@
 #
 # ...or downloaded and run with switches:
 #   install-manager.ps1 [-To <path>] [-Tag latest] [-Lan] [-NoAutostart]
-#                       [-WithPrereqs] [-DryRun]
+#                       [-WithPrereqs] [-DryRun] [-TakeoverTasks]
+#   -TakeoverTasks only matters for a second install into a second directory:
+#   the autostart task names are shared (the ports are shared), so by default a
+#   second install leaves the first one's tasks alone instead of silently
+#   stealing them. See setup.ps1.
 #
 # What it does: download the release's LLM-Manager-windows.zip, unpack it under
 # %LOCALAPPDATA%\Programs\llm-manager (default), then run the repo's own
@@ -35,6 +39,7 @@ param(
     [switch]$Lan,
     [switch]$NoAutostart,
     [switch]$NoBootStart,
+    [switch]$TakeoverTasks,
     [switch]$WithPrereqs,
     [switch]$DryRun
 )
@@ -133,6 +138,11 @@ if ($missing) {
         throw "missing: $($missing -join ', ') - install them manually (python.org, nodejs.org), then re-run."
     }
     throw "missing: $($missing -join ', ') - re-run with -WithPrereqs to install them with winget."
+} else {
+    # Saying nothing here read as though -WithPrereqs had done nothing at all: a
+    # user dry-running a first install cannot otherwise tell that the
+    # prerequisites were checked and found on PATH.
+    Write-Output 'prerequisites on PATH: python, node, npm (nothing to install)'
 }
 
 if ($DryRun) { Write-Output 'dry run: nothing downloaded, nothing installed'; exit 0 }
@@ -194,6 +204,7 @@ try {
     if ($Lan) { $setupArgs += '-Lan' }
     if ($NoAutostart) { $setupArgs += '-NoAutostart' }
     if ($NoBootStart) { $setupArgs += '-NoBootStart' }
+    if ($TakeoverTasks) { $setupArgs += '-TakeoverTasks' }
     Write-Output 'running windows\setup.ps1 ...'
     & {
         # powershell.exe is a native command here: setup.ps1's own pip/npm
