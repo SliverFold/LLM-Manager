@@ -2505,7 +2505,16 @@ def _hermes_profile_home(profile=''):
             p = ''
     if not p or p == 'default':
         return root, (p or 'default')
-    return root / 'profiles' / p, p
+    # Containment on top of the class. The b19ed80 re-scan showed the Werkzeug
+    # sanitizer alone was not enough here: the installer family (#305-#317)
+    # stayed open while the app.py seam, which resolves and checks the parent,
+    # went quiet. This is also the check that actually proves what the docstring
+    # claims — the home is directly under <root>/profiles, whatever the id was.
+    proot = (root / 'profiles').resolve()
+    home = (proot / p).resolve()
+    if home.parent != proot:
+        raise ValueError(f'Unknown Hermes profile: {profile}')
+    return home, p
 
 
 def _hermes_bin():

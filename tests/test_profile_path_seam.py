@@ -22,7 +22,7 @@ import installer
 def test_profile_home_names_a_real_profile(tmp_path, monkeypatch):
     monkeypatch.setattr(installer, 'hermes_root', lambda: tmp_path)
     home, name = installer._hermes_profile_home('strata-qwen3-8-flash-next-iq3-s')
-    assert home == tmp_path / 'profiles' / 'strata-qwen3-8-flash-next-iq3-s'
+    assert home == (tmp_path / 'profiles' / name).resolve()
     assert name == 'strata-qwen3-8-flash-next-iq3-s'
 
 
@@ -64,3 +64,16 @@ def test_job_kind_stays_a_script_name():
     for bad in ['../../bin/sh', 'a;rm', 'intel bench', '..']:
         with pytest.raises(ValueError):
             installer._job_kind(bad)
+
+
+def test_profile_home_refuses_a_symlink_out_of_the_root(tmp_path, monkeypatch):
+    """Containment is checked after resolve, so a profile dir that is a symlink
+    pointing outside profiles/ is refused instead of followed — the only way a
+    name that passes the class could still leave the root."""
+    monkeypatch.setattr(installer, 'hermes_root', lambda: tmp_path)
+    outside = tmp_path / 'elsewhere'
+    outside.mkdir()
+    (tmp_path / 'profiles').mkdir(parents=True)
+    (tmp_path / 'profiles' / 'linked').symlink_to(outside)
+    with pytest.raises(ValueError):
+        installer._hermes_profile_home('linked')
