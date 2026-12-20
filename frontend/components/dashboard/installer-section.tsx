@@ -24,7 +24,7 @@ import { pollMs } from '@/hooks/use-dashboard-data';
 import { useLang } from '@/lib/i18n';
 import { copyText } from '@/lib/clipboard';
 import { useSectionOpen } from './card-section';
-import { Cpu, Bot, Download, ExternalLink, Play, PowerOff, RefreshCw, CheckCircle2, AlertCircle, Trash2, XCircle, Image as ImageIcon, Sparkles, Brain, ChevronDown, Search, Zap, Gauge, Terminal, Boxes, FileText, Copy, Palette, Link2, SlidersHorizontal } from 'lucide-react';
+import { Cpu, Bot, Download, ExternalLink, Play, PowerOff, RefreshCw, CheckCircle2, AlertCircle, Trash2, XCircle, Image as ImageIcon, Sparkles, Brain, ChevronDown, Search, Zap, Gauge, Terminal, Boxes, FileText, Copy, Palette, Link2, SlidersHorizontal, Container } from 'lucide-react';
 
 export type VendorState = {
   gpus?: Record<string, string> | null;
@@ -792,7 +792,7 @@ function InstallerLogsButton({ kind, label, t }: {
 const SHOW_MODEL_TOOLS = false;
 // Installer groups — a loaded card renders directly under its group's picker
 // row, pushing the other rows below it.
-const BACKEND_KEYS = new Set(['vllm', 'paiton', 'radiance', 'lmstudio', 'llamacpp', 'ollama', 'strata', 'comfyui', 'unsloth', 'llamafactory', 'invokeai', 'wangp', 'fugue', 'localai', 'acestep', 'diffrhythm', 'musicgpt', 'sglang', 'tensorrt', 'koboldcpp', 'llamafile', 'basalt']);
+const BACKEND_KEYS = new Set(['vllm', 'paiton', 'docker', 'radiance', 'lmstudio', 'llamacpp', 'ollama', 'strata', 'comfyui', 'unsloth', 'llamafactory', 'invokeai', 'wangp', 'fugue', 'localai', 'acestep', 'diffrhythm', 'musicgpt', 'sglang', 'tensorrt', 'koboldcpp', 'llamafile', 'basalt']);
 // Media generation backends (backend installer cards + media service engines).
 // Their catalog lives in installer.MEDIA_BACKENDS; the FE renders ONE generic
 // card per open slug, formatted exactly like the ComfyUI card.
@@ -3390,6 +3390,50 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
         )}
 
         {/* Ollama card */}
+        {group.has('docker') && openCards.has('docker') && (
+          // Its own card, not only a badge on the Paiton card: the Paiton card is
+          // absent on machines that never installed Paiton, and on those the
+          // question 'is Docker here, and is anything answering it?' had no answer
+          // anywhere in the dashboard even though half the backends need it.
+          <CollapsibleCard
+            icon={<Container className="h-4 w-4 text-primary" />}
+            title={t('inst.dockerTitle')}
+            headerRight={
+              <div className="flex items-center gap-2">
+                {siteLink('https://docs.docker.com/engine/')}
+              </div>
+            }
+            statusBadges={
+              docker?.installed && docker.running ? (
+                <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                  <CheckCircle2 className="mr-1 h-3 w-3" />
+                  {t('inst.installed')} {docker.detail || ''}
+                </Badge>
+              ) : docker?.installed ? (
+                <Badge variant="destructive">
+                  <AlertCircle className="mr-1 h-3 w-3" />
+                  {t('inst.dockerNoDaemon')}
+                </Badge>
+              ) : (
+                <Badge variant="outline">{t('inst.notInstalled')}</Badge>
+              )
+            }
+            expanded
+            bare
+            onToggle={() => closeCard('docker')}
+          >
+            <CardDescription>{t('inst.dockerDesc')}</CardDescription>
+            <div className="flex flex-wrap items-center gap-2">
+              <DockerGate docker={docker} t={t} onInstall={() => startInstall('docker')}
+                busy={installing === 'docker'}
+                disabled={installing !== null || uninstalling !== null} />
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <InstallerLogsButton kind="docker" label="Docker" t={t} />
+            </div>
+          </CollapsibleCard>
+        )}
+
         {group.has('ollama') && openCards.has('ollama') && (
           <CollapsibleCard
             icon={<Boxes className="h-4 w-4 text-primary" />}
@@ -5387,6 +5431,9 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
                 ...mediaBackends.filter((b) => !b.kind.includes('llm') && ['image', 'photo'].includes(b.kind.split('/')[0])).map((b) => ({ key: b.slug, name: `${b.name} (${b.kind})`, ...inst(b.installed) })),
                 // audio group last
                 ...mediaBackends.filter((b) => !b.kind.includes('llm') && b.kind.split('/')[0] === 'audio').map((b) => ({ key: b.slug, name: `${b.name} (${b.kind})`, ...inst(b.installed) })),
+                // Not a model engine: the container runtime several of them run on.
+                // It sits last because the picker is read LLM -> media -> plumbing.
+                { key: 'docker', name: 'Docker (container engine)', ...inst(status?.docker?.installed, status?.docker?.detail) },
                 // safety valve: any future kind not covered above still shows
                 ...mediaBackends.filter((b) => !b.kind.includes('llm') && !['video', 'image', 'photo', 'audio'].includes(b.kind.split('/')[0])).map((b) => ({ key: b.slug, name: `${b.name} (${b.kind})`, ...inst(b.installed) })),
               ].filter((e) => allowedKey(e.key))}

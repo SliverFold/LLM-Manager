@@ -2,6 +2,22 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.611] - 2026-12-20
+
+**Docker has a card of its own in Backend Installers.** Docker has been detectable and
+installable on both systems since 0.5.608, but its state only ever surfaced as a badge on
+the Paiton and Strata cards — and a machine that never installed Paiton has no Paiton card.
+So the dashboard had nowhere to answer the question that 0.5.601's phantom-container fix
+and every Docker-based service depend on: is Docker here at all, and is anything answering
+it? The Backend Installers picker now lists **Docker (container engine)**. Its card states
+the three things the backend already knows separately — client present, engine answering,
+and the server version — and an installed CLI with a dead engine reads as *Docker
+installed, no engine answering* rather than the generic *Not installed*, which is the
+state that produced half the reports. **Install Docker** runs the real install on either
+system (`scripts/install_docker.sh` through the distro's package manager,
+`scripts/windows/install_docker.ps1` through winget plus the WSL2 feature), and the job log
+button opens what was executed. Copy added in the ten locales that carry installer strings.
+
 # [0.5.610] - 2026-12-20
 
 **A Windows prerequisite was decided from text that could never match.** The follow-up
