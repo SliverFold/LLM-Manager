@@ -28,7 +28,14 @@ function Invoke-NativeProbe {
     $ErrorActionPreference = 'Continue'
     $out = ''
     try {
-        $out = & $Exe @Rest 2>&1 | Out-String
+        # PowerShell 5.1 merges a native command's stderr in as ErrorRecord
+        # objects, so `2>&1 | Out-String` prints the whole decoration
+        # ('+ CategoryInfo : NotSpecified ...') around the one line that matters.
+        # Unwrap the records to their message: the daemon-down and no-WSL2
+        # sentences then read the way the card shows them.
+        $out = & $Exe @Rest 2>&1 | ForEach-Object {
+            if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.Exception.Message } else { [string]$_ }
+        } | Out-String
         $script:NATIVE_RC = $LASTEXITCODE
     } catch {
         $script:NATIVE_RC = 1
@@ -109,6 +116,10 @@ try { $Hypervisor = (Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).Hyp
 try { $Firmware = @((Get-CimInstance Win32_Processor -ErrorAction Stop).VirtualizationFirmwareEnabled) -contains $true } catch { }
 $Wsl = Get-Command wsl -ErrorAction SilentlyContinue
 $WslState = if ($Wsl) { Invoke-NativeProbe -Exe 'wsl' -Rest @('--status') } else { 'wsl.exe not present' }
+# 'not installed' in that output is the state a Docker Desktop install would have
+# to fix first, and fixing it costs a sign-out -- worth saying before the install
+# rather than after, because the card stays red through the reboot.
+$WslMissing = (-not $Wsl) -or ($WslState -match 'not installed')
 Write-Output "prereq: OS build $Build (WSL2 needs 19041 or newer)"
 Write-Output "prereq: hypervisor present $Hypervisor, virtualization enabled in firmware $Firmware"
 Write-Output "prereq: wsl $WslState"
@@ -119,6 +130,7 @@ if ($Engine) {
 }
 if ($Check -or $DryRun) {
     Write-Output "would run: $InstallCmd"
+    if ($WslMissing) { Write-Output '  ...and WSL2 is missing here, so Docker Desktop would enable it, which costs a sign-out (sometimes a reboot) before any engine answers.' }
     if ($Check) { Write-Output '(--Check: nothing changed)' }
     exit 0
 }
@@ -139,6 +151,7 @@ if (-not $Hypervisor -and -not $Firmware) {
 }
 
 Write-Output "== Installing $Id (this is a large download) =="
+if ($WslMissing) { Write-Output 'WSL2 is not installed here; Docker Desktop can enable it, and that needs a sign-out (sometimes a reboot) before the engine starts.' }
 Invoke-NativeProbe -Exe 'winget' -Rest (@('install') + $Common + @('--silent')) | Out-Null
 $Rc = $script:NATIVE_RC
 # -1978335135: already installed (winget's 0x8A150061), which is a success here.

@@ -153,6 +153,22 @@ def test_docker_check_job_changes_nothing_and_reports(tmp_path):
         assert token in r.stdout
 
 
+@pytest.mark.skipif(not pc.IS_WINDOWS, reason='runs the PowerShell script')
+def test_check_mode_reports_state_without_probe_noise():
+    """The guest run of this script put its own diagnosis inside PowerShell's
+    ErrorRecord decoration ('+ CategoryInfo : NotSpecified ...'), which is how a
+    readable 'WSL2 is not installed' became three lines nobody can act on."""
+    r = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass',
+                        '-File', os.path.join(REPO, 'scripts', 'windows', 'install_docker.ps1'),
+                        '-Check'],
+                       capture_output=True, text=True, timeout=300)
+    out = r.stdout
+    assert r.returncode == 0, out + r.stderr
+    for line in ('== Docker state ==', 'cli:', 'engine:', 'prereq: OS build', 'would run:'):
+        assert line in out, f'{line!r} missing from: {out}'
+    assert 'CategoryInfo' not in out and 'NativeCommandError' not in out
+
+
 def test_route_exists_for_the_dashboard_button():
     """The card's Install button posts to /api/installer/docker and startInstall
     builds that path from the kind, so the route name is the contract."""

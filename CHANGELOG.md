@@ -2,6 +2,22 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.609] - 2026-12-20
+
+**The Docker state script wrote its own diagnosis as PowerShell noise.** Run on the
+test guest, `install_docker.ps1 -Check` reported the one thing that would have
+blocked a Docker Desktop install there — WSL2 not installed — inside a wall of
+`+ CategoryInfo : NotSpecified ... NativeCommandError`, because PowerShell 5.1
+merges a native command's stderr into ErrorRecord objects and `2>&1 | Out-String`
+prints the decoration along with the message. The probe now unwraps each record to
+its message, so the daemon-down and no-WSL2 lines read the way the card shows them,
+and a missing WSL2 is called out on the check/dry-run line and before the install
+as a step that costs a sign-out (sometimes a reboot) before the engine answers.
+Verified on the guest at this version; the read-only check there also confirmed the
+Manager's probe says `Docker Desktop is not installed` rather than the old
+`docker not found`, and that `docker_bin_dirs` points at the three folders a Desktop
+install could be in.
+
 # [0.5.608] - 2026-12-20
 
 **Docker could be demanded but not installed, and on Windows it could not even be
