@@ -409,7 +409,12 @@ def docker_bin_dirs():
     working. Program Files is where the default install lands; LOCALAPPDATA
     covers a per-user install. POSIX is empty by design: there the package
     manager puts docker in /usr/bin, and install_docker.sh is what puts it there.
+    The guard makes that sentence true rather than implied: the env vars exist on
+    every Windows-shaped test host too, so an unguarded scan hands a POSIX caller
+    three Windows paths it can never use.
     """
+    if not IS_WINDOWS:
+        return []
     out = []
     for env in ('PROGRAMFILES', 'PROGRAMFILES(X86)', 'LOCALAPPDATA'):
         base = os.environ.get(env)

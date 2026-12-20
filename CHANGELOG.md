@@ -2,6 +2,10 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.613] - 2026-12-20
+
+**The Docker tests asserted the Linux shard's machine, and Windows CI had been saying so since 0.5.608.** Five failures in `tests/test_docker_support.py` on `windows-latest`, every Linux and local run green — the Docker work shipped on a suite that was quietly lying about half the estate. Three assumed a box with no Docker: GitHub's Windows runners ship Docker Desktop with an answering engine, so the probe found a real install and said `nothing to do`, while the test was still demanding the sentence for a box that had none. The four-state test stood its fake CLI up as a POSIX script, which Windows PATH resolution will not launch. The `--check` test ran the Linux script under Git Bash, where it looks for a package manager, finds none, and asks `wsl.exe` for advice about distributions. Another handed `bash -n` a Windows path to parse. Each now names the shard it belongs to and controls the environment it depends on: `docker_bin_dirs()` answers `[]` on POSIX the way its own docstring always claimed, the CRLF bytes that would genuinely break `install_docker.sh` for a Windows reader are checked as bytes instead of through a shell that isn't there, and the `-Check` test asserts whichever of `would run:` or `nothing to do.` the reported engine implies. Same guarantee, true on both shards instead of one.
+
 # [0.5.612] - 2026-12-20
 
 **The Docker card now says why the engine matters, not only what detection reports.** 0.5.611

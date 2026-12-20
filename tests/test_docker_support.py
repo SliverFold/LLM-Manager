@@ -79,9 +79,16 @@ def test_ensure_docker_on_path_leaves_posix_alone(tmp_path, monkeypatch):
     assert os.environ['PATH'] == before
 
 
+@pytest.mark.skipif(pc.IS_WINDOWS, reason='the stand-in CLI is a POSIX script')
 def test_detect_docker_names_each_state(tmp_path, monkeypatch):
     """Four states, four sentences: the fix differs for each, and the install
-    button is only offered where an install is the fix."""
+    button is only offered where an install is the fix.
+
+    POSIX-only because the stand-in CLI is a POSIX script: Windows PATH resolution
+    (PATHEXT, a .cmd shim CreateProcess will not launch by name) is a shell problem,
+    not the state machine under test. The Windows 'nothing installed' sentence has
+    its own test below, and the Windows state script is executed there.
+    """
     monkeypatch.setenv('PATH', str(tmp_path))
     out = installer.detect_docker()
     assert out == {'installed': False, 'running': False, 'cli': '',
@@ -128,7 +135,14 @@ def test_docker_is_installable_on_both_shards():
                for c in cmd), cmd
     script = os.path.join(REPO, 'scripts', 'install_docker.sh')
     assert os.path.isfile(script) and os.access(script, os.X_OK)
-    assert subprocess.run(['bash', '-n', script]).returncode == 0
+    # A bash syntax check belongs to the shard that runs the script. On Windows the
+    # same file is only ever read by a human (or by WSL/Git Bash), so what matters
+    # there is that the bytes survived checkout: a CRLF install_docker.sh fails at
+    # its first 'do' inside WSL, with a message that names no line anyone wrote.
+    with open(script, 'rb') as fh:
+        assert b'\r\n' not in fh.read(), 'install_docker.sh has CRLF line endings'
+    if not pc.IS_WINDOWS:
+        assert subprocess.run(['bash', '-n', script]).returncode == 0
     assert os.path.isfile(os.path.join(REPO, 'scripts', 'windows', 'install_docker.ps1'))
 
 
@@ -140,9 +154,16 @@ def test_windows_job_cmd_points_at_the_docker_script():
     assert '-Uninstall' in installer._windows_job_cmd('docker', {}, 'uninstall')
 
 
+@pytest.mark.skipif(pc.IS_WINDOWS, reason='runs the Linux shard script')
 def test_docker_check_job_changes_nothing_and_reports(tmp_path):
     """--check is the safe half of the script: it prints the state a user can read
-    (cli, daemon, service, group) and writes nothing."""
+    (cli, daemon, service, group) and writes nothing.
+
+    The Linux shard only. Under Git Bash on Windows this script looks for a package
+    manager, finds none, and its advice calls wsl.exe, which answers about
+    distributions instead. The Windows half of --check is executed for real in the
+    test below.
+    """
     log = tmp_path / 'out.txt'
     r = subprocess.run(['bash', os.path.join(REPO, 'scripts', 'install_docker.sh'), '--check'],
                        capture_output=True, text=True, timeout=120)
@@ -164,8 +185,17 @@ def test_check_mode_reports_state_without_probe_noise():
                        capture_output=True, text=True, timeout=300)
     out = r.stdout
     assert r.returncode == 0, out + r.stderr
-    for line in ('== Docker state ==', 'cli:', 'engine:', 'prereq: OS build', 'prereq: wsl (rc=', 'would run:'):
+    for line in ('== Docker state ==', 'cli:', 'engine:', 'prereq: OS build', 'prereq: wsl (rc='):
         assert line in out, f'{line!r} missing from: {out}'
+    # The last line of the state block follows the engine, and so must the test.
+    # GitHub's windows-latest runner ships Docker Desktop with an answering engine,
+    # where the script correctly says 'nothing to do' and plans nothing; the test
+    # guest has no Docker at all, where 'would run:' is the point. Asserting the
+    # plan unconditionally failed on a machine the script was reading correctly.
+    if 'engine: not reachable' in out:
+        assert 'would run:' in out, f'no engine, so where is the plan? {out}'
+    else:
+        assert 'nothing to do.' in out, f'engine answered, so where is the no-op? {out}'
     assert 'CategoryInfo' not in out and 'NativeCommandError' not in out
     # wsl.exe answers in UTF-16LE, which PS 5.1 decodes with a NUL between every
     # character: invisible on screen, garbage in the job log the card renders.
