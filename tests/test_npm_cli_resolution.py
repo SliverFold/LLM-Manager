@@ -99,9 +99,13 @@ def test_cli_path_finds_the_cmd_shim_off_path(fake_windows_shape):
 
 
 def test_cli_path_prefers_what_path_already_resolves(tmp_path, monkeypatch):
-    """PATH wins over the npm directories. The file name follows the platform:
-    on Windows CreateProcess only matches names whose suffix is in PATHEXT, so a
-    bare extension-less 'opencode' is a Linux-only shape there."""
+    """PATH wins over the npm directories, and it resolves to the same file on
+    either system. The NAME follows the platform (CreateProcess matches only
+    suffixes listed in PATHEXT, so a bare extension-less 'opencode' is a
+    Linux-only shape there), and the CASE follows the OS: shutil.which echoes
+    PATHEXT's own spelling - 'opencode.CMD' here, 'codex.CMD' on the installed
+    guest - which executes identically. So pin the file with normcase, never the
+    spelling the OS chose to print."""
     bindir = tmp_path / 'bin'
     bindir.mkdir()
     if sys.platform == 'win32':
@@ -111,10 +115,10 @@ def test_cli_path_prefers_what_path_already_resolves(tmp_path, monkeypatch):
         real = bindir / 'opencode'
         real.write_text('#!/bin/sh\necho hi\n')
         real.chmod(0o755)
-    monkeypatch.setattr(pc, 'IS_WINDOWS', False)
     monkeypatch.delenv('NPM_CONFIG_PREFIX', raising=False)
     monkeypatch.setenv('PATH', str(bindir))
-    assert pc.npm_cli_path('opencode') == str(real)
+    got = pc.npm_cli_path('opencode')
+    assert got and os.path.normcase(got) == os.path.normcase(str(real))
 
 
 @POSIX_ONLY
