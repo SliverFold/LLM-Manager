@@ -1,0 +1,9 @@
+# Shell scripts stay LF in every checkout, including Windows.
+#
+# GitHub's Windows runner images set core.autocrlf=true system-wide, so a plain
+# checkout there rewrote every scripts/*.sh to CRLF. Those files are still read by
+# bash on Windows (Git Bash, WSL, and anything the dashboard hands a POSIX shell),
+# and bash treats the carriage return as part of the line: the failure arrives as
+# "syntax error near unexpected token" or "$'\r': command not found" several lines
+# after the line that caused it. tests/test_docker_support.py checks the bytes.
+*.sh text eol=lf
