@@ -519,18 +519,20 @@ builds the unsloth path as `VENV/'bin'/unsloth`, which is POSIX-only, but the
 Training card on Windows is container-only, so it is unreachable rather than
 wrong — that stays a hardware check, not a branch.
 
-**Owed on hardware (the arms CI cannot reach).** (1) Cancel a real running install
-job — `kill_tree`'s Windows arm still has not run there, though that shape of
-walk now has: ComfyUI Stop on the test VM killed the venv redirector **and** the
-base interpreter it re-execs (three pids, children first) and port 8188 came
-free, so a Windows tree kill is no longer theoretical -- and the caller is
-proven too, one Stop taking down the redirector, the base interpreter
-and a torchrun child that had been orphaned by an earlier aborted server. What
-is still owed there is a cancelled *install job*, which needs an installer
-actually mid-run. (2) Stop a host engine via `kill_group` on Windows, still owed,
-and the test VM cannot shortcut it: LocalAI, KoboldCpp, llamafile and Basalt are
-none of them installed there (`%LOCALAPPDATA%` has none of the four
-directories). (3) Updater rollback end to end on a Windows git checkout (the zip
+**Owed on hardware (the arms CI cannot reach).** (1) Cancel a real running
+install job -- closed further down this section: an InvokeAI install was
+cancelled mid-run on the guest and its `uv`/`pip`/`git`/venv-`python` tree was
+swept. The shape of that walk had already run once via ComfyUI Stop, which
+killed the venv redirector **and** the base interpreter it re-execs (three pids,
+children first, port 8188 free). (2) Stop a host engine via `kill_group` on
+Windows -- still owed, and no longer for want of an engine: KoboldCpp is now
+installed and has run real inference there. What keeps it owed is that
+`kill_group`'s only callers are the Training Center's host engines
+(`traincenter/engines.py:156`, `traincenter/runs.py:274`), which need a GPU or a
+container runtime the guest does not have. Its Windows arm is a delegation to
+`kill_tree`, whose callers are now proven twice over, so what remains is the
+call path rather than the mechanism. (3) Updater rollback end to end on a
+Windows git checkout (the zip
 install has no `.git`, so this path is dev-only there). (4) The Section 6
 one-liner first run (partly answered in Section 6) and the Section 7 bench run,
 which needs a real GPU -- the VM's display adapter makes any timing read there
@@ -571,6 +573,34 @@ read `current_gen_s` climbing from 75.6 s to 171.4 s and then landed as
 Windows gap, but a scripted or dashboard-less start will show empty stats next
 to a non-zero media count, and whether the sampler should seed from `/history`
 instead of only live queue diffs is a decision this write-up does not make.
+
+**A second backend runs for real on Windows.** KoboldCpp was installed through
+the Manager (one binary, `koboldcpp-nocuda.exe`, 89,600 KB plus a
+`koboldcpp.version` stamp and a `models/` directory), a GGUF was pulled through
+`POST /api/installer/media/download` (MiniCPM5-2B-Q4_K_M, 1,489 MB, into
+`~/koboldcpp/models`), and `POST /api/media/backend/start` returned
+`pid 8824` with `/v1/models` answering `status: loaded` 15 s later. A
+`/v1/chat/completions` request came back 200 in 2.2 s with 24 completion tokens
+-- the first non-ComfyUI engine to generate anything on this box. The card's own
+row described it as `installed: true, running: true, active: {stack: "Vulkan
+build", vendor: "cpu"}`. Stop said `KoboldCpp stopped (pids [2544, 8824])`: the
+registered pid **and** a second found by name/port rather than trusting the one
+pid it stored, after which no koboldcpp process existed and `:5001` had no
+listener. A restart straight after took a fresh pid (1688) with no lock left
+behind. The guest was left clean: no engine processes, ports 5001/8188/8000
+free, only `:9000` listening, 15.3 GB free on C.
+
+**That start message says GPU on a box that has none.**
+`/api/media/backend/start` defaults `gpu` to 0 when the body omits it
+(`app.py:16189`), passes it into `HIP_VISIBLE_DEVICES` / `CUDA_VISIBLE_DEVICES`
+(`app.py:16220-16221`) and then composes
+`'{name} starting on GPU {gpu} (pid {pid})'` (`app.py:16236`). On the card-less
+guest the message read `KoboldCpp starting on GPU 0 (pid 8824)` while the same
+route's status row reported `vendor: "cpu"` on a `Vulkan build`. Nothing breaks:
+`CUDA_VISIBLE_DEVICES=0` selects nothing where there is no CUDA device, and
+KoboldCpp never asked for one. It is the same family as the Section 9 cosmetics
+-- the card showing a number the machine does not have -- and it is not yet
+changed.
 
 **Install-job cancel is now proven on Windows, which closes owed item (1).**
 InvokeAI was started on the guest -- its installer takes the documented
