@@ -204,6 +204,9 @@ def scan_gallery(refresh=False):
         'roots': roots_out,
         'files': files,
         'sequences': sequences,
+        # False on a box without ffmpeg (a fresh Windows install): the card says
+        # so instead of leaving the video tiles blank with no explanation.
+        'ffmpeg': shutil.which('ffmpeg') is not None,
         'totals': {
             'files': len(files),
             'sequences': len(sequences),
@@ -251,6 +254,12 @@ def thumb_for(path, mtime=None):
     if os.path.isfile(out):
         return out
     os.makedirs(_THUMB_DIR, exist_ok=True)
+    if shutil.which('ffmpeg') is None:
+        # No ffmpeg — a fresh Windows box, a minimal Linux install. A video
+        # first-frame genuinely needs it; an image tile does not: hand back the
+        # image and let the browser scale it, so the card shows real tiles
+        # instead of the blank squares a failed ffmpeg call used to leave.
+        return rp if kind == 'image' else None
     tmp = out + '.tmp.jpg'
     cmd = ['ffmpeg', '-y', '-loglevel', 'quiet', '-i', rp,
            '-frames:v', '1', '-vf', "scale='min(400,iw)':-2", tmp]
@@ -310,19 +319,27 @@ def _trash_dir_for(path):
 
 
 def _win_recycle(rp):
-    """The freedesktop Trash below is an XDG construct. On Windows it would
+    r"""The freedesktop Trash below is an XDG construct. On Windows it would
     create ~/.local/share/Trash as a plain folder the Recycle Bin ignores, so
     'Delete' would look like it worked and leave the file unrecoverable from
     any UI. .NET's FileIO (in-box, no dependency) sends it to the real Recycle
-    Bin instead."""
+    Bin instead.
+
+    The path travels in an environment variable, never as a trailing -Command
+    argument: PowerShell parses extra arguments as script tokens, so a bare
+    C:\Users\... path was an 'Unexpected token' parse error and Delete answered
+    ok=false with the file still on disk (proved on a Windows guest).
+    """
     ps = shutil.which('powershell') or shutil.which('pwsh')
     if not ps:
         return False, 'no PowerShell available to reach the Recycle Bin — nothing deleted'
     fn = 'DeleteDirectory' if os.path.isdir(rp) else 'DeleteFile'
-    code = ("[Microsoft.VisualBasic.FileIO.FileSystem]::" + fn +
-            "($args[0],'OnlyErrorDialogs','SendToRecycleBin')")
+    code = ("Add-Type -AssemblyName Microsoft.VisualBasic; "
+            "[Microsoft.VisualBasic.FileIO.FileSystem]::" + fn +
+            "($env:LLM_MANAGER_TRASH_PATH,'OnlyErrorDialogs','SendToRecycleBin')")
     try:
-        r = subprocess.run([ps, '-NoProfile', '-NonInteractive', '-Command', code, rp],
+        r = subprocess.run([ps, '-NoProfile', '-NonInteractive', '-Command', code],
+                           env=dict(os.environ, LLM_MANAGER_TRASH_PATH=rp),
                            capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError) as exc:
         return False, f'recycle failed ({exc})'

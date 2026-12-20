@@ -19,6 +19,7 @@ export const LANGS: { code: Lang; label: string }[] = [
 
 // English is the base language — every other dictionary only lists the
 // keys that differ (t() falls back to English, then to the key itself).
+
 const en: Record<string, string> = {
   // Benchmark & Auto-Tuning Center (bcc.*; bc.* belongs to the Benchmark Results card)
   'bcc.title': 'Benchmark & Auto-Tuning Center', 'bcc.button': 'Benchmark Center',
@@ -933,6 +934,7 @@ const en: Record<string, string> = {
   'mc.scanning': 'Scanning output folders…',
   'mc.rescan': 'Rescan now',
   'mc.count': '{{m}} media · {{s}} sequences · {{g}} GB',
+  "mc.noFfmpeg": "No ffmpeg on this machine — video previews unavailable; images show at full size",
   'mc.all': 'All',
   'mc.images': 'Images',
   'mc.videos': 'Videos',
@@ -2167,6 +2169,7 @@ const zh: Record<string, string> = {
   'mc.scanning': "正在扫描输出目录……",
   'mc.rescan': "立即重新扫描",
   'mc.count': "{{m}} 个媒体 · {{s}} 个序列 · {{g}} GB",
+  "mc.noFfmpeg": "此电脑没有 ffmpeg — 无法生成视频预览；图片按原始尺寸显示",
   'mc.all': "全部",
   'mc.images': "图片",
   'mc.videos': "视频",
@@ -3277,6 +3280,7 @@ const fr: Record<string, string> = {
   'mc.scanning': "Analyse des dossiers de sortie…",
   'mc.rescan': "Réanalyser",
   'mc.count': "{{m}} médias · {{s}} séquences · {{g}} GB",
+  "mc.noFfmpeg": "ffmpeg absent sur cette machine — aperçus vidéo indisponibles ; images en taille réelle",
   'mc.all': "Tous",
   'mc.images': "Images",
   'mc.videos': "Vidéos",
@@ -4410,6 +4414,7 @@ const es: Record<string, string> = {
   'mc.scanning': "Analizando carpetas de salida…",
   'mc.rescan': "Volver a analizar",
   'mc.count': "{{m}} medios · {{s}} secuencias · {{g}} GB",
+  "mc.noFfmpeg": "No hay ffmpeg en esta máquina — sin vistas previas de vídeo; imágenes a tamaño completo",
   'mc.all': "Todos",
   'mc.images': "Imágenes",
   'mc.videos': "Vídeos",
@@ -5539,6 +5544,7 @@ const de: Record<string, string> = {
   'mc.scanning': "Ausgabeordner werden durchsucht…",
   'mc.rescan': "Jetzt neu scannen",
   'mc.count': "{{m}} Medien · {{s}} Sequenzen · {{g}} GB",
+  "mc.noFfmpeg": "Kein ffmpeg auf diesem Rechner – Videovorschauen nicht verfügbar; Bilder in voller Größe",
   'mc.all': "Alle",
   'mc.images': "Bilder",
   'mc.videos': "Videos",
@@ -6666,6 +6672,7 @@ const pt: Record<string, string> = {
   'mc.scanning': "Analisando pastas de saída…",
   'mc.rescan': "Reanalisar agora",
   'mc.count': "{{m}} mídias · {{s}} sequências · {{g}} GB",
+  "mc.noFfmpeg": "Sem ffmpeg nesta máquina — prévias de vídeo indisponíveis; imagens em tamanho cheio",
   'mc.all': "Todas",
   'mc.images': "Imagens",
   'mc.videos': "Vídeos",
@@ -7793,6 +7800,7 @@ const ja: Record<string, string> = {
   'mc.scanning': "出力フォルダをスキャン中…",
   'mc.rescan': "今すぐ再スキャン",
   'mc.count': "{{m}} メディア · {{s}} シーケンス · {{g}} GB",
+  "mc.noFfmpeg": "このマシンに ffmpeg がありません — 動画プレビューは不可、画像は原寸で表示",
   'mc.all': "すべて",
   'mc.images': "画像",
   'mc.videos': "動画",
@@ -8920,6 +8928,7 @@ const ko: Record<string, string> = {
   'mc.scanning': "출력 폴더 스캔 중…",
   'mc.rescan': "지금 재스캔",
   'mc.count': "{{m}} 미디어 · {{s}} 시퀀스 · {{g}} GB",
+  "mc.noFfmpeg": "이 기기에 ffmpeg이 없습니다 — 동영상 미리보기 없음, 이미지는 원본 크기로 표시",
   'mc.all': "전체",
   'mc.images': "이미지",
   'mc.videos': "비디오",
@@ -10047,6 +10056,7 @@ const ru: Record<string, string> = {
   'mc.scanning': "Сканирование папок вывода…",
   'mc.rescan': "Просканировать сейчас",
   'mc.count': "{{m}} медиа · {{s}} секвенций · {{g}} ГБ",
+  "mc.noFfmpeg": "На этой машине нет ffmpeg — предпросмотр видео недоступен; изображения в полном размере",
   'mc.all': "Все",
   'mc.images': "Изображения",
   'mc.videos': "Видео",

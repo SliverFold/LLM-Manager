@@ -14933,6 +14933,7 @@ def media_gallery():
         'success': True,
         'at': data['at'],
         'roots': data['roots'],
+        'ffmpeg': data.get('ffmpeg', True),
         'totals': data['totals'],
         'filtered': len(files),
         'files': files[offset:offset + limit],
@@ -14947,7 +14948,10 @@ def media_gallery_thumb():
     tp = mg.thumb_for(p, mtime=request.args.get('t'))
     if tp is None:
         return '', 404
-    return send_file(tp, mimetype='image/jpeg')
+    # Sniffed, not hardcoded: with no ffmpeg the 'thumb' of an image IS the
+    # image (png/webp), and claiming image/jpeg for it is a lie the browser has
+    # to sniff its way out of.
+    return send_file(tp)
 
 
 @app.route('/api/media/gallery/file')

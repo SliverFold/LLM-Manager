@@ -61,6 +61,31 @@ def test_windows_delete_asks_for_the_recycle_bin(gallery, monkeypatch):
     assert 'Trash' not in joined, joined
 
 
+def test_windows_recycle_path_travels_in_the_environment(gallery, monkeypatch):
+    """The path must not be a trailing -Command argument. PowerShell parses the
+    extra arguments as script tokens, so a bare C:\\Users\\... path was an
+    'Unexpected token' parse error: Delete answered ok=false and left the file
+    on disk (proved on a Windows guest). One argument of script, path in env."""
+    root, shot = gallery
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        seen['cmd'] = [str(c) for c in cmd]
+        seen['kw'] = kw
+        return _Ok()
+
+    monkeypatch.setattr(mg.pc, 'IS_WINDOWS', True)
+    monkeypatch.setattr(mg.shutil, 'which', lambda name: 'powershell.exe')
+    monkeypatch.setattr(mg.subprocess, 'run', fake_run)
+    ok, msg = mg.to_trash(str(shot))
+    assert ok, msg
+    assert str(shot) not in seen['cmd'], (
+        'the path went to PowerShell as an argument, which parses it as a token')
+    script = seen['cmd'][-1]
+    assert 'LLM_MANAGER_TRASH_PATH' in script, script
+    assert seen['kw']['env']['LLM_MANAGER_TRASH_PATH'] == str(shot)
+
+
 def test_windows_delete_refuses_when_there_is_no_powershell(gallery, monkeypatch):
     """A refusal that deletes anyway is the worst shape this can have."""
     root, shot = gallery

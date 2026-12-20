@@ -57,6 +57,9 @@ interface GalleryData {
   at: number;
   roots: GalleryRoot[];
   totals: { files: number; sequences: number; size: number };
+  // Absent/true when ffmpeg is on the box. False = no ffmpeg: video previews
+  // cannot be made, so the card says so instead of showing blank tiles.
+  ffmpeg?: boolean;
   filtered: number;
   files: GalleryFile[];
   sequences: GallerySeq[];
@@ -335,6 +338,12 @@ export function MediaCurationCard() {
         {data && (
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="rounded-md border border-input px-2 py-0.5 text-[11px] text-muted-foreground">{totalLabel}</span>
+            {data && data.ffmpeg === false && (
+              /* No ffmpeg (a fresh Windows install): video tiles cannot be
+                 previewed. Say it rather than leaving the user with blanks —
+                 images still show, served full size. */
+              <span className="rounded-md border border-input px-2 py-0.5 text-[11px] text-muted-foreground">{t('mc.noFfmpeg')}</span>
+            )}
             {data.roots.map((r) => (
               <span key={r.path} className="rounded-md border border-input px-2 py-0.5 text-[11px] text-muted-foreground" title={r.path}>
                 {r.app} {(r.size / 2 ** 30).toFixed(1)} GB
