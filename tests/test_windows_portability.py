@@ -240,6 +240,34 @@ def test_gateway_bounce_uses_the_guarded_signals(tmp_path, monkeypatch):
 #     Windows sails past the handler that was there to report the failure.
 #     platform_compat.uid_gid() returns None there.
 
+def test_shared_task_names_are_only_repointed_on_request():
+    r"""Both installs register the SAME two task names, so an installer that just
+    registers with -Force silently moves the other install's autostart. Witnessed
+    on the test guest: a second install re-pointed '\LLM-Manager Backend' and
+    '\LLM-Manager Frontend' at its own launcher, then -NoAutostart disabled them,
+    leaving the box with no autostart at all and nothing in the running install to
+    reveal it. The installer has to read whose launcher the existing task runs and
+    hold unless -TakeoverTasks asks for the move."""
+    text = (ROOT / 'windows' / 'setup.ps1').read_text(encoding='utf-8')
+    param_line = next(ln for ln in text.splitlines() if ln.startswith('param('))
+    assert 'TakeoverTasks' in param_line, 'takeover must be an explicit installer switch'
+    # Comment-aware: the fix explains itself in comments, and a scan that reads
+    # those as code fails on its own fix (c68475e learned this the hard way).
+    code = '\n'.join(ln for ln in text.splitlines() if not ln.strip().startswith('#'))
+    i_existing = code.index('Get-ScheduledTask -TaskName $name')
+    i_whose = code.index('-ne $repo')
+    i_guard = code.index('-not $TakeoverTasks')
+    i_reg = code.index('Register-ScheduledTask -TaskName')
+    assert i_existing < i_whose < i_guard < i_reg, (
+        'setup.ps1 must read the existing task, work out whose install it runs, '
+        'and only then decide whether to register')
+    assert 'continue' in code[i_guard:i_reg], (
+        'a foreign task has to be skipped outright, not patched')
+    # the ownership test needs the install root, which is two levels up from the
+    # launcher.ps1 named in the task action
+    assert 'Split-Path -Parent (Split-Path -Parent' in text
+
+
 def test_no_direct_start_new_session_outside_the_guard():
     """Code that spawns a long-lived child has to go through the guard.
     scripts/ is exempt: the AppImage helper and the shell wrappers there only

@@ -47,6 +47,54 @@ def test_manager_status_runs():
     assert 'backend' in r.stdout and 'frontend' in r.stdout
 
 
+@pytest.fixture()
+def foreign_backend_task(tmp_path):
+    """Register 'LLM-Manager Backend' so that it runs a launcher in ANOTHER
+    directory, which is exactly what a second install sees. Skips if the runner
+    already has that task (never clobber a real install) or refuses to register."""
+    ps = 'powershell'
+    probe = [ps, '-NoProfile', '-Command',
+             "(Get-ScheduledTask -TaskName 'LLM-Manager Backend' -ErrorAction SilentlyContinue) "
+             '-ne $null']
+    if subprocess.run(probe, capture_output=True, text=True, timeout=60).stdout.strip() == 'True':
+        pytest.skip('runner already has a real LLM-Manager Backend task; not touching it')
+    other = tmp_path / 'other-install' / 'windows'
+    other.mkdir(parents=True)
+    (other / 'launcher.ps1').write_text('# probe only, never started\n', encoding='utf-8')
+    register = (
+        "$a = New-ScheduledTaskAction -Execute 'powershell.exe' "
+        f"-Argument '-File \"{other / 'launcher.ps1'}\"' -WorkingDirectory '{other}'; "
+        "$p = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive; "
+        "Register-ScheduledTask -TaskName 'LLM-Manager Backend' -Action $a -Principal $p "
+        "-Trigger (New-ScheduledTaskTrigger -AtLogOn) -Force | Out-Null; $LASTEXITCODE")
+    reg = subprocess.run([ps, '-NoProfile', '-Command', register],
+                         capture_output=True, text=True, timeout=120)
+    if 'Registered' not in reg.stdout + reg.stderr and reg.returncode != 0:
+        pytest.skip(f'runner refuses Register-ScheduledTask: {reg.stderr.strip()[:200]}')
+    try:
+        yield other
+    finally:
+        subprocess.run([ps, '-NoProfile', '-Command',
+                        "Unregister-ScheduledTask -TaskName 'LLM-Manager Backend' "
+                        "-Confirm:$false -ErrorAction SilentlyContinue"],
+                       capture_output=True, text=True, timeout=60)
+
+
+def test_a_task_from_another_install_is_not_ours(foreign_backend_task):
+    """The two installs share both task names. manager.ps1 used to resolve a task
+    by NAME, so run from the second install the FIRST install's task printed as
+    'task: Ready' under this install's 'pid: -' -- and start/stop acted on it.
+    Witnessed on the test guest (stop there would have stopped the running
+    primary); pinned here with a task whose action points at a different dir."""
+    r = subprocess.run(pc.script_argv(os.path.join(REPO, 'windows', 'manager.ps1')) + ['status'],
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert 'not ours: runs' in r.stdout, r.stdout
+    assert str(foreign_backend_task.parent) in r.stdout, r.stdout
+    lines = [ln for ln in r.stdout.splitlines() if ln.startswith('backend')]
+    assert not any('task: Ready' in ln for ln in lines), lines
+
+
 def test_detached_powershell_runs_its_script(tmp_path):
     # DETACHED_PROCESS made PowerShell exit without running the script.
     marker = tmp_path / 'ran.txt'

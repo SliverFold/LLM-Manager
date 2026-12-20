@@ -20,7 +20,16 @@ moves the tasks only when asked with `-TakeoverTasks`. Same honesty pass on the
 status line: `manager.ps1 status` decided `listening` from the port alone, so a
 component that had not started printed `pid: -` beside `port 9000: listening` while
 a *different* install held it; the verdict is now tied to the owning pid and says
-`in use by pid N - not this install`. `-WithPrereqs` also reports what it found
+`in use by pid N - not this install`. The shared names leaked the other way as
+well: `manager.ps1` looked tasks up **by name**, so run from the second install,
+`start` started the first install, `stop` stopped it, and `status` printed the other
+install's state as `task: Ready` under its own `pid: -`. A task is now identified by
+whose launcher it runs: a foreign one is named (`not ours: runs <dir>`) and never
+touched. Verified on the guest — from the second install, status reads
+`task: not ours: runs C:\Users\mgrtest\AppData\Local\Programs\llm-manager` plus
+`port 9000: in use by pid 956 - not this install`, and `stop backend` there left the
+primary completely alone (same pid 956, same `Ready`, API still answering on
+`:9000`). `-WithPrereqs` also reports what it found
 instead of going silent when the prerequisites are already on PATH.
 
 # [0.5.606] - 2026-12-20

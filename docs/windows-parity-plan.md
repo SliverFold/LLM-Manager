@@ -573,7 +573,14 @@ re-pointed `\LLM-Manager Backend` / `\LLM-Manager Frontend` at its own
 `launcher.ps1`, and with `-NoAutostart` it then disabled them, leaving the box with
 no autostart at all and only an already-running primary answering on `:9000`.
 Nothing in the running install reveals this: it takes a task-definition read
-(`Get-ScheduledTask` action path and state) to see it at all. Everything else in
+(`Get-ScheduledTask` action path and state) to see it at all. The same names leaked
+back the other way in `manager.ps1`, where they *were* on screen: it resolves a task
+by name, so run from the second install `start` started the primary, `stop` stopped
+it, and `status` printed the primary's state as `task: Ready` above its own `pid: -`.
+A task is now identified by the launcher path in its action, which says whose it is;
+a foreign one is reported (`not ours: runs <dir>`) and never touched. Checked on the
+guest by issuing `stop backend` from the second install and confirming the primary
+kept pid 956, stayed `Ready`, and still answered on `:9000`. Everything else in
 this section is CI-verified as far as Linux can verify it: the source scans run on
 both shards.
 

@@ -35,15 +35,42 @@ function Get-ComponentProcess($c) {
 }
 
 function Stop-Component($c) {
-    $t = Get-Task $c
+    $t = Get-OwnTask $c
     if ($t -and $t.State -eq 'Running') { Stop-ScheduledTask -TaskName $taskNames[$c] }
     Get-ComponentProcess $c | ForEach-Object {
         Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
     }
 }
 
-function Start-Component($c) {
+function Get-TaskOwner($t) {
+    # The task names are fixed because the ports are fixed, so a second install on
+    # this box finds the FIRST install's tasks sitting under the same names. Reading
+    # the action's launcher path says whose task it is. Without that, 'manager.ps1
+    # start' from the second install started the OTHER one, 'stop' stopped it, and
+    # 'status' printed its state as if it were ours (seen on the test guest: a
+    # second install reporting 'task: Ready' for a task that runs the primary).
+    foreach ($a in $t.Actions) {
+        if ($a.Arguments -match '-File "([^"]+)"') {
+            # launcher.ps1 lives in <repo>\windows
+            $other = Split-Path -Parent (Split-Path -Parent $matches[1])
+            if ($other -and ($other -ne $repo)) { return $other }
+        }
+    }
+    return ''
+}
+
+function Get-OwnTask($c) {
+    # Only the task that actually runs THIS install. A foreign one is left alone:
+    # it belongs to a different directory, and acting on it would start or stop
+    # something the user did not mean to touch.
     $t = Get-Task $c
+    if (-not $t) { return $null }
+    if (Get-TaskOwner $t) { return $null }
+    return $t
+}
+
+function Start-Component($c) {
+    $t = Get-OwnTask $c
     if ($t -and $t.State -ne 'Disabled') {  # a disabled task can't be started
         Start-ScheduledTask -TaskName $taskNames[$c]
     } else {
@@ -70,8 +97,14 @@ switch ($Action) {
     }
     'status' {
         foreach ($c in $list) {
-            $t = Get-Task $c
-            $task = if ($t) { "$($t.State)" } else { 'not installed' }
+            $t = Get-OwnTask $c
+            # A task under our name that runs a DIFFERENT install must not be
+            # reported as ours: on the test guest a second install printed
+            # 'task: Ready' while the Ready task started the primary install.
+            $foreign = Get-TaskOwner (Get-Task $c)
+            $task = if ($t) { "$($t.State)" }
+                elseif ($foreign) { "not ours: runs $foreign" }
+                else { 'not installed' }
             $procs = @(Get-ComponentProcess $c | Where-Object { $_.Name -notin 'cmd.exe', 'powershell.exe' })
             $pids = if ($procs) { ($procs.ProcessId -join ', ') } else { '-' }
             # 'listening' has to mean THIS install is listening. The port alone
