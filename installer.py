@@ -455,13 +455,10 @@ def detect_qwen(venv=None):
                 out['installed_at'] = _iso_mtime(infos[-1])
         except OSError:
             pass
-    # qwen-code is a global npm CLI (not in the venv) — it may live in the
-    # user-local npm prefix (~/.npm-global/bin) when the default prefix
-    # (e.g. /usr) isn't writable by the current user.
-    out['code'] = (
-        shutil.which('qwen') is not None
-        or (Path.home() / '.npm-global' / 'bin' / 'qwen').exists()
-    )
+    # qwen-code is a global npm CLI (not in the venv) — its launcher can live in
+    # the user-local npm prefix (~/.npm-global/bin here, %APPDATA%\npm on
+    # Windows) when the default prefix isn't writable by the current user.
+    out['code'] = pc.npm_cli_path('qwen') is not None
     out['installed'] = out['agent'] or out['code']
     return out
 
@@ -470,9 +467,7 @@ def detect_codex():
     """Is the OpenAI Codex CLI installed? (npm, machine-wide)"""
     out = {'installed': False, 'version': None, 'detail': '',
            'connected_to': tool_connected_to('codex')}
-    exe = shutil.which('codex')
-    if not exe and (Path.home() / '.npm-global' / 'bin' / 'codex').exists():
-        exe = str(Path.home() / '.npm-global' / 'bin' / 'codex')
+    exe = pc.npm_cli_path('codex')
     if exe:
         rc, txt = _run([exe, '--version'], timeout=10)
         if rc == 0 and txt.strip():
@@ -506,18 +501,13 @@ def detect_aider():
     return out
 
 
-def _npm_user_bin(name):
-    return Path.home() / '.npm-global' / 'bin' / name
-
-
 def _npm_global_version(pkg):
     """Version of a globally-installed npm package (works even when its bin
     is not on PATH). Returns None when npm does not list it."""
     # package.json under the known global roots is more reliable than
     # `npm ls -g` (which only lists the *configured* prefix — the manager
     # installs into ~/.npm-global when /usr is not writable).
-    for root in (str(Path.home() / '.npm-global' / 'lib' / 'node_modules'),
-                 '/usr/lib/node_modules', '/usr/local/lib/node_modules'):
+    for root in pc.npm_global_modules_dirs():
         try:
             pj = json.loads(open(os.path.join(root, pkg, 'package.json')).read())
             if pj.get('version'):
@@ -537,9 +527,7 @@ def _detect_npm_harness(pkg, bin_name):
     openclaw, agent-canvas): installed = npm lists it OR its bin resolves;
     version best-effort from --version then npm ls."""
     out = {'installed': False, 'version': None, 'detail': ''}
-    exe = shutil.which(bin_name)
-    if not exe and _npm_user_bin(bin_name).exists():
-        exe = str(_npm_user_bin(bin_name))
+    exe = pc.npm_cli_path(bin_name)
     ver = None
     if exe:
         rc, txt = _run([exe, '--version'], timeout=20)
@@ -551,7 +539,8 @@ def _detect_npm_harness(pkg, bin_name):
     if not out['installed']:
         out['detail'] = f'{bin_name} not installed'
     elif not exe:
-        out['detail'] = 'installed but not on PATH (~/.npm-global/bin)'
+        dirs = ', '.join(pc.npm_bin_dirs()) or 'the npm global bin'
+        out['detail'] = f'installed but no launcher on PATH or in {dirs}'
     return out
 
 

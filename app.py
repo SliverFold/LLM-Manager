@@ -4919,8 +4919,7 @@ def _harness_bin(kind):
     found = shutil.which(name)
     if found:
         return found
-    p = os.path.expanduser(f'~/.npm-global/bin/{name}')
-    return p if os.access(p, os.X_OK) else None
+    return pc.npm_cli_path(name)
 
 
 def _port_listening(port, host='127.0.0.1', ttl=0):

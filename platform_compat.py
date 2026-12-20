@@ -7,6 +7,7 @@ Linux, so the Linux behaviour stays the same and Windows gets its own branch.
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -283,6 +284,75 @@ def hermes_bin_candidates():
     out.append(os.path.join(home, '.local', 'bin', hb))
     out.append(os.path.join(home, '.hermes', 'bin', hb))
     return out
+
+
+def npm_bin_dirs():
+    """Directories an npm-installed CLI's launcher lives in, worth trying first.
+
+    Measured on the Windows test VM (npm 11.21.3, node 26): the global prefix is
+    %APPDATA%\\npm, that directory is on PATH even before npm has created it, and
+    the launchers are batch files named <name>.cmd. On POSIX, ~/.npm-global/bin is
+    where the manager's own npm installs land when /usr is not writable
+    (installer.npm_install sets that prefix), so a detection that only asks PATH
+    misses a tool the manager installed itself.
+    """
+    out = []
+    prefix = os.environ.get('NPM_CONFIG_PREFIX')
+    if prefix:
+        # npm treats the prefix as the bin directory itself on Windows and as its
+        # parent on POSIX.
+        out.append(prefix if IS_WINDOWS else os.path.join(prefix, 'bin'))
+    if IS_WINDOWS:
+        appdata = os.environ.get('APPDATA')
+        if appdata:
+            out.append(os.path.join(appdata, 'npm'))
+    else:
+        out.append(os.path.join(os.path.expanduser('~'), '.npm-global', 'bin'))
+    return out
+
+
+def npm_global_modules_dirs():
+    """Where a global npm package's own tree sits, for reading its package.json."""
+    if IS_WINDOWS:
+        appdata = os.environ.get('APPDATA')
+        prefix = os.environ.get('NPM_CONFIG_PREFIX')
+        roots = []
+        if prefix:
+            roots.append(os.path.join(prefix, 'node_modules'))
+        if appdata:
+            roots.append(os.path.join(appdata, 'npm', 'node_modules'))
+        return roots
+    return [os.path.join(os.path.expanduser('~'), '.npm-global', 'lib', 'node_modules'),
+            '/usr/lib/node_modules', '/usr/local/lib/node_modules']
+
+
+def npm_cli_path(name):
+    """Resolve an npm-installed CLI to a path that can actually be exec'd here.
+
+    Measured on the Windows test VM against a real npm-shaped shim
+    (%APPDATA%\\npm\\probe-cli.cmd, run from the manager's own venv):
+
+        shutil.which('probe-cli')            -> that .cmd (PATH already had the dir)
+        os.access(<the .cmd>, os.X_OK)       -> True   (an X_OK gate is not a break)
+        Popen([<full path to the .cmd>])     -> rc 0   (no 'cmd /c' wrapper needed)
+        Popen(['probe-cli'])                 -> FileNotFoundError WinError 2
+        Popen(['probe-cli.cmd'])             -> rc 0
+
+    So the trap is the bare NAME, not the extension: CreateProcess applies neither
+    PATH nor PATHEXT to a name without a suffix, which means the string
+    shutil.which resolves is NOT a string Popen accepts. Callers get a full path
+    from here and must never fall back to the bare command.
+    """
+    found = shutil.which(name)
+    if found:
+        return found
+    for d in npm_bin_dirs():
+        for cand in ((name, name + '.cmd', name + '.bat', name + '.ps1') if IS_WINDOWS
+                     else (name,)):
+            p = os.path.join(d, cand)
+            if os.path.isfile(p) and (IS_WINDOWS or os.access(p, os.X_OK)):
+                return p
+    return None
 
 
 def detached_kwargs():

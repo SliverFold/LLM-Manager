@@ -828,15 +828,22 @@ Also fixed in this pass, all the same "right call, POSIX-shaped part" family:
 detectors read pip metadata at `lib/python*/site-packages/`, which is the POSIX venv
 layout — a Windows venv keeps `Lib/site-packages` with no version directory; those
 kinds have no Windows installer, so the card should be hidden there rather than
-probed wrongly, and that is frontend work. `shutil.which` plus `~/.npm-global/bin`
-and `~/.lmstudio/bin` resolve the npm CLIs (codex, qwen, aider) and `lms`, none of
-which is where npm or LM Studio put them on Windows (`%APPDATA%\npm\<name>.cmd` — and
-a `.cmd` needs `cmd /c`, which `Popen` will not do for a bare path). Whether the
+probed wrongly, and that is frontend work. Whether the
 Windows Hermes CLI ships `hermes.exe` or a `.cmd` shim is settled: it is
 `%LOCALAPPDATA%\hermes\bin\hermes.exe`, resolved as an `Application`, so
-`Popen` on the resolved path needs no `cmd /c` wrapper. The same question for
-`lms` and the npm CLIs (`codex`, `qwen`, `aider`) is still open -- none of them
-is on the test VM, so `%APPDATA%\npm\<name>.cmd` remains an assumption.
+`Popen` on the resolved path needs no `cmd /c` wrapper. The npm CLIs (`codex`,
+`qwen`) are settled too, and the guess in the previous draft was wrong in the
+safe direction (Pass 14): `%APPDATA%\npm` **is** npm's global prefix there and is
+on PATH even before npm creates the directory, its launchers are `<name>.cmd`,
+`os.access(that, os.X_OK)` is **True** — so an `X_OK` gate is not a Windows break —
+and `Popen` on the full `.cmd` path runs it with **no `cmd /c` wrapper**. What does
+fail is the bare name: `Popen(['probe-cli'])` raises `FileNotFoundError`
+(WinError 2) because CreateProcess applies neither PATH nor PATHEXT to a name
+without a suffix, which means the string `shutil.which` answers with is not a
+string `Popen` accepts. `pc.npm_cli_path` now returns a full path (PATH first, then
+`%APPDATA%\npm` there / `~/.npm-global/bin` here) and callers never fall back to
+the command name. `lms` stays an assumption: LM Studio's CLI is not on the test VM
+and its Windows layout is unverified.
 
 **Known and left alone, on purpose.** `os.chmod(0o600)` on `auth.json`, key files
 and `friends.json` is decorative on Windows (it toggles one read-only bit); the
@@ -1196,8 +1203,72 @@ really moved **and** that the message admits the service did not follow — the 
 old payload blurred into one green sentence. The dashboard had the same gap in miniature:
 the rollback handler looked at `build_failed`, the **apply handler looked at nothing at
 all** and always toasted success (`frontend/components/dashboard/updater-button.tsx`); both
-now warn on `build_failed || restart.failed`, and `tsc --noEmit` is clean. What this row
-still has not shown on Windows is a *running* backend picking up new code, because this
-guest's service runs from the installed tree while the probe drives a separate checkout.
-The restart payload makes that visible the first time it happens (`requested`/`failed`)
-instead of assuming it.
+now warn on `build_failed || restart.failed`, and `tsc --noEmit` is clean. The other half
+of that row — a *running* backend actually picking up new code — was still unproven here,
+because the probe drove a separate checkout while the service ran from the installed tree.
+Pass 13 closes it on the installed tree itself.
+
+---
+
+## Pass 13 — a zip install updates itself, and the running backend follows (0.5.603)
+
+The Windows install has no `.git`, so the updater's in-app button is correctly absent:
+`/api/updater/mode` answers `{appimage: false, git_checkout: false, self_update: false}`
+and the routes point at `install-manager.ps1`. What had never been shown is what that
+does to a **live** service. Ran the documented path on the guest
+(`install-manager.ps1 -Tag v0.5.603`, bootstrap fetched from the release) with
+fingerprints on both sides:
+
+| | before | after |
+|---|---|---|
+| `BUILD_STAMP` on disk | `9cccc4c-202612200421` | `ae1101c-202612201205` |
+| `/api/manager/version` (the running process) | `0.5.602`, build `9cccc4c…` | `0.5.603`, build `ae1101c…` |
+| listener on `:9000` | pid 6536, started 01:10:19 | pid 4508, started 05:08:31 |
+| `security.env` / `services.json` / `platform.json` (sha256, first 16) | `7CC5…` / `C86A…` / `1BC6…` | unchanged |
+| marker file written into `config/` by the probe | present | present |
+| scheduled tasks matching `llm` | 5 | 5 |
+
+An overwrite install on Windows therefore keeps config, `.venv` and autostart, and the
+backend process really is replaced: the running service reports the released build. The
+release asset was checked before spending a multi-minute update on the guest —
+`unzip -p LLM-Manager-windows.zip BUILD_STAMP` → `ae1101c-202612201205` — because a tag
+can point at an older commit than the CI build that carries it, and a green "Latest"
+badge proves nothing about contents.
+
+One log line worth not misreading: under PowerShell 5.1, `2>&1` converts any stderr from
+the installer child into a `NativeCommandError` / `RemoteException` record (pip's
+"[notice] To update, run:" was enough). That is not an installer failure; the child exited
+0 and the after-state above is the evidence.
+
+## Pass 14 — npm CLIs resolve on Windows (0.5.604)
+
+Detection of `codex`, `qwen-code` and the npm chat harnesses asked PATH and then fell back
+to `~/.npm-global/bin/<name>` — a path that only exists on POSIX. On Windows a CLI the
+manager installed itself (`installer.npm_install` sets a user-local prefix) could read as
+not installed, and `_npm_global_version` never looked at the Windows package root.
+
+Probed on the guest rather than guessed (npm 11.21.3, node v26.15.1, run from the
+manager's own venv against an npm-shaped shim at `%APPDATA%\npm\probe-cli.cmd`):
+`npm prefix -g` is `%APPDATA%\npm`; that directory is on PATH **before** npm creates it;
+`os.access(shim, os.X_OK)` is **True**, so the `X_OK` gate in `_harness_bin` was never the
+Windows break the draft assumed; `Popen([full path to the .cmd])` returns 0 with **no
+`cmd /c` wrapper**; `Popen(['probe-cli'])` — the bare name — raises `FileNotFoundError`
+(WinError 2). That last one is the real trap: `shutil.which('probe-cli')` answers
+`…\probe-cli.CMD`, and that same string used as a *name* cannot be executed, because
+CreateProcess applies neither PATH nor PATHEXT to a name without a suffix.
+
+`platform_compat` gained `npm_bin_dirs()`, `npm_global_modules_dirs()` and
+`npm_cli_path(name)` — each docstring carrying the measured expectation — and the five
+call sites (`installer.detect_qwen`, `detect_codex`, `_detect_npm_harness`,
+`_npm_global_version`, `app._harness_bin`) use it instead of hand-built POSIX paths;
+`_npm_user_bin` is gone, and the "not on PATH" detail now names the directories it
+actually searched. `tests/test_npm_cli_resolution.py` pins both shapes: the POSIX fallback
+still requires the exec bit, the Windows shape resolves an off-PATH `.cmd` to an absolute
+path, and a package found only under the global root reports that detail. Re-proved on
+real Windows with the shipped module copied to the guest: with `%APPDATA%\npm` **removed
+from PATH**, `npm_cli_path('probe-cli')` still returns the `.cmd` and the resolved path
+launches (rc 0) at the point where `shutil.which` alone returns `None`.
+
+`aider` (`~/.local/bin`) and `lms` (`~/.lmstudio/bin`) were left as they were: neither has
+a Windows installer in the manager, and their Windows layout is unverified rather than
+imagined.
