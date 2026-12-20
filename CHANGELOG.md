@@ -2,6 +2,27 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.601] - 2026-12-19
+
+**A port conflict names who holds it, and Unload all really releases the port.**
+Stopping the Strata card stopped the container cleanly, but the engine port stayed
+reserved, and every later Start answered `Port 8080 is already in use — stop whatever
+holds it` with nothing named and nothing in the log — Unload all reported success and
+only a reboot cleared it, because the holder was root's `docker-proxy`: the daemon runs
+with `-use-listen-fd`, so the listening socket belongs to dockerd and a process list
+owned by the Manager's own user reports no pid for it. A refused start is now an answer
+instead of a dead end. The message names the container that still publishes the port
+(`docker ps -a`, matched on the host side of the mapping so a container's internal port
+is never mistaken for a published one), identifies the proxy process from its
+world-readable command line, and when the socket is the daemon's says to restart Docker
+rather than naming a process nobody can kill. A container that publishes the port and
+belongs to no card — the leftover of a deleted one — is removed on the spot; another
+card's container is still a real conflict and gets named. Unload all now removes each
+container it stops, because an exited container keeps its published port reserved, and
+then re-checks every card port: anything still held comes back as `ports_still_held`
+and the dashboard warns instead of reporting a clean purge. Every port refusal also
+lands in the Manager log, which previously held no trace of the whole incident.
+
 # [0.5.600] - 2026-12-19
 
 **The media curation tab renders on a paired phone.** Every thumbnail in the
