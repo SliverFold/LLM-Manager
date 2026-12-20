@@ -5487,8 +5487,17 @@ export function InstallerSection({ activeServiceKey = '', orderLeft = [], onMove
     // card above it. The rest render in the saved order.
     const saved = (orderLeft || []).filter((id) => LEFT_IDS.includes(id) && id !== 'comfy');
     const seq = ['comfy', ...saved, ...LEFT_IDS.filter((id) => id !== 'comfy' && !saved.includes(id))];
-    // Windows has no installer for any Frontend entry, so that card goes.
-    return winKinds ? seq.filter((id) => id !== 'frontend') : seq;
+    // Windows has no installer for any Frontend entry, so that card goes. The
+    // Training Center card goes by the same DERIVED rule: both of its engines
+    // (unsloth, llamafactory) sit outside windows_kinds — the tuple that gates
+    // install jobs — so on Windows the card could only ever offer an Install
+    // button the backend refuses and a train form whose engine is absent.
+    // Derive it from that list rather than naming Windows twice: port an engine,
+    // add it to WIN_INSTALLER_KINDS, and this section comes back by itself.
+    if (!winKinds) return seq;
+    const TRAIN_ENGINES = ['unsloth', 'llamafactory'];
+    return seq.filter((id) => id !== 'frontend' &&
+      !(id === 'training' && !TRAIN_ENGINES.some((k) => winKinds.has(k))));
   })();
 
   return (

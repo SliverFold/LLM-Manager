@@ -107,6 +107,31 @@ MEDIA_UNPORTED = ['wangp', 'fugue', 'acestep', 'diffrhythm', 'musicgpt',
                   'sglang', 'tensorrt']
 
 
+def test_the_training_center_card_stays_out_of_the_windows_dashboard():
+    """The dashboard hides the Training Center section on Windows by asking
+    whether either of its engine kinds is in `windows_kinds` - and that field IS
+    WIN_INSTALLER_KINDS (app.py), so this tuple is the single authority for the
+    card's visibility. Pinning it here is what keeps the two honest: port an
+    engine and add it below, and the frontend gate lifts by itself, at which
+    point the training RUN path (traincenter/runs.py builds the command line)
+    has to be ported in the same change or this card offers a button that fails.
+    """
+    for engine in ('unsloth', 'llamafactory'):
+        assert engine not in installer.WIN_INSTALLER_KINDS, engine
+        assert installer._windows_job_cmd(engine, {}, 'install') is None, engine
+
+
+def test_the_refusal_for_the_training_engines_points_at_the_real_blocker():
+    """'Same reason as X' copy rots the moment X's reason changes, and these two
+    are the sentences a Windows user reads if they reach the engines at all
+    (paired peer, bookmarked job). They must name the actual blocker: the torch
+    CUDA/ROCm extras, not a generic 'unsupported'."""
+    for engine in ('unsloth', 'llamafactory'):
+        why = installer.WINDOWS_UNPORTED_WHY[engine].lower()
+        assert 'torch' in why or 'training stack' in why, engine
+        assert 'unsupported' not in why, engine
+
+
 def test_each_unported_media_engine_names_its_actual_blocker():
     """Six of the seven are genuinely absent from Windows; the sentence must come
     from what our installer does with upstream (Linux wheels, an AppImage, a CUDA

@@ -515,9 +515,15 @@ ASCII-checked on both shards and parsed wherever pwsh exists — no gap.
 `platform_compat.windows_disks`' sort key trips the type checker
 (`-(d['size_gb'] or 0)`) but every append puts a float: inference artifact, not
 a bug. `_port_holder_pids` already uses psutil. `traincenter/engines.py` still
-builds the unsloth path as `VENV/'bin'/unsloth`, which is POSIX-only, but the
-Training card on Windows is container-only, so it is unreachable rather than
-wrong — that stays a hardware check, not a branch.
+builds the unsloth path as `VENV/'bin'/unsloth`, which is POSIX-only. The claim
+under 5c that "the Training card on Windows is container-only, so it is
+unreachable" was **wrong** — measured on the guest at 0.5.604, the dashboard
+renders a full "Training Center / Experimental" section there with an Install row
+and a *Start training* form. The picker's `windows_kinds` filter never covered it
+because it is a section, not a card. 0.5.605 hides the section on the same derived
+rule (neither engine kind in `windows_kinds`), so porting an engine lifts the gate
+by itself; `tests/test_windows_refusals.py` pins the coupling. The engine path
+itself stays a hardware check, not a branch.
 
 **Owed on hardware (the arms CI cannot reach).** (1) Cancel a real running
 install job -- closed further down this section: an InvokeAI install was

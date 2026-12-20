@@ -2,6 +2,25 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.605] - 2026-12-20
+
+**The Training Center no longer shows up on Windows.** The dashboard already hid the
+installer cards Windows cannot install, by filtering against a list the backend sends
+for exactly that purpose — but the Training Center is a *section*, not one of the cards
+in that picker, so nothing ever filtered it: a Windows dashboard still carried a
+"Training Center · Experimental · Not installed" card with an **Install** row for
+Unsloth Studio and LLaMA-Factory, a dataset picker and a *Start training* button.
+None of it can work there — both engines pre-seed torch's CUDA/ROCm extras from
+indexes with no Windows build we have verified, and a training run is built as a POSIX
+command line — so the section was a dead end in plain sight, and its own backend said
+so (`runs.py` refuses when the engine is missing, the install job refuses with a
+reason). The gate now follows the same derived rule as the picker: the section is
+hidden while neither engine kind appears in `windows_kinds`. That keeps one authority
+instead of naming Windows twice — port an engine, add it to the installable list, and
+the section comes back by itself. `tests/test_windows_refusals.py` pins that coupling
+and pins the two refusal sentences to name their real blocker, for the paths that can
+still reach them (a paired peer's dashboard, an old bookmark).
+
 # [0.5.604] - 2026-12-20
 
 **Tools installed through npm are now found where Windows puts them.** Codex, Qwen Code
