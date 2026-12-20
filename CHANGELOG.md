@@ -2,6 +2,16 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.612] - 2026-12-20
+
+**The Docker card now says why the engine matters, not only what detection reports.** 0.5.611
+gave Docker a card of its own, and its description explained what the backend checks — client,
+engine, version — which is not the reason anyone needs Docker. Most AI backends (vLLM, Ollama,
+LocalAI, text-generation-webui) ship as containers, so with no answering engine they never load
+a model at all; a reader who has never hit that wall had no way to tell from the card that a
+missing Docker costs an afternoon rather than nothing. The description now says so, in the ten
+locales that carry installer strings. Nothing else moved.
+
 # [0.5.611] - 2026-12-20
 
 **Docker has a card of its own in Backend Installers.** Docker has been detectable and
