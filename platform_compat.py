@@ -27,14 +27,55 @@ SIG_TERM = signal.SIGTERM
 SIG_KILL = getattr(signal, 'SIGKILL', signal.SIGTERM)
 
 
+def _zombie(pid):
+    """Is that pid a zombie - a child that exited and was never reaped?
+
+    POSIX only; NT has no zombie state, which is why this never showed up while
+    the Windows side was being built. It matters because the app starts its
+    long-running jobs with ``subprocess.Popen`` and never waits on them, so after
+    a stop the job's own pid lingers in the process table: ``psutil.pid_exists``
+    answers True and ``os.getpgid`` still resolves it, while the process runs no
+    code and holds no port. A caller that reads that as 'alive' reports a stopped
+    engine or bench as Running indefinitely (measured on Linux: after
+    ``kill_group`` the group leader is a zombie and both probes said True).
+    """
+    if IS_WINDOWS:
+        return False
+    try:
+        return psutil.Process(int(pid)).status() == psutil.STATUS_ZOMBIE
+    except (AttributeError, TypeError, ValueError, OSError, psutil.Error):
+        # No status to read (gone, or a stub without the method): not a zombie.
+        return False
+
+
+def _group_has_live_member(pgid):
+    """Fallback for a zombie group leader: the group is alive only if some other
+    member of it is. Only paid for in that one case - the fast path stays a
+    single ``os.getpgid``. Note there is no pgid to read off psutil (no such
+    attribute; ``process_iter(['pgid'])`` raises ValueError), so the membership
+    test has to be the syscall."""
+    for pid in psutil.pids():
+        if pid == pgid:
+            continue  # the zombie leader itself
+        try:
+            if os.getpgid(pid) != pgid:
+                continue
+        except (AttributeError, OSError):
+            continue  # permission, or a pid that exited mid-walk
+        if not _zombie(pid):
+            return True
+    return False
+
+
 def pid_alive(pid):
     """Cross-platform 'is this pid still there' probe. Do NOT use the usual
     os.kill(pid, 0): on Windows that path goes through TerminateProcess, so the
     liveness check kills the process it was asking about."""
     try:
-        return psutil.pid_exists(int(pid))
+        pid = int(pid)
     except (TypeError, ValueError):
         return False
+    return psutil.pid_exists(pid) and not _zombie(pid)
 
 
 def group_alive(pgid):
@@ -49,9 +90,11 @@ def group_alive(pgid):
         return psutil.pid_exists(pgid)
     try:
         os.getpgid(pgid)
-        return True
     except OSError:
         return False
+    if not _zombie(pgid):
+        return True
+    return _group_has_live_member(pgid)
 
 
 def kill_group(pgid, grace=5.0, escalate=True):

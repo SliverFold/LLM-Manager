@@ -2,6 +2,29 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.606] - 2026-12-20
+
+**A stopped engine could stay on the dashboard as `Running` indefinitely, and Stop
+would spend its whole grace waiting for something already dead.** Not a Windows
+problem — it is the mirror image of one. The app starts long-running jobs with
+`subprocess.Popen` and never waits on them, so on POSIX the process it started
+lingers in the pid table as a **zombie** once it is killed: nothing runs there, no
+memory, no port, but `psutil.pid_exists` answers True and `os.getpgid` still
+resolves it, so both liveness probes reported it alive and the card repeated that.
+Measured here: after `kill_group`, the group leader was a zombie, `pid_alive` True,
+`group_alive` True. Bench runs had the same hole through a `create_time` compare, so
+a bench that had already finished kept status `running` and never got reconciled.
+Both probes now discount zombies, and `group_alive` falls back to asking whether any
+*member* of the group is live — a launcher that died while its children keep working
+still reads as running, which is the other half of the same mistake. NT has no
+zombie state, which is exactly why the Windows build never met it; the Windows kill
+path it was discovered under (`kill_group`, the entry point the Training Center uses)
+is now proven there as well — three levels deep, 6 pids once the venv redirector and
+the base interpreter it re-execs are counted, port released, and an already-dead or
+non-pid argument answered `False` instead of raising. That probe became
+`tests/test_kill_group_tree.py`, which runs on both CI shards;
+`test_a_zombie_launcher_does_not_read_as_alive` pins both halves of the zombie rule.
+
 # [0.5.605] - 2026-12-20
 
 **The Training Center no longer shows up on Windows.** The dashboard already hid the

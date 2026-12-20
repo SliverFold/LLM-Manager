@@ -491,6 +491,24 @@ exist), `pid_alive`, `group_alive`, `kill_group(grace, escalate)` and
 bottom-up, kill the survivors after the grace). Call sites went to those
 helpers, and three files lost a now-unused `import signal`.
 
+**The probe that was supposed to prove the Windows kill found a POSIX lie.** The
+app starts its long-running jobs with `subprocess.Popen` and never waits on them,
+so once a job is killed the process it started lingers in the pid table as a
+**zombie**. `psutil.pid_exists` answers True for it and `os.getpgid` still resolves
+it, so `pid_alive` and `group_alive` both said True -- and with them
+`traincenter/engines.py`'s `_pid_alive`, which is what the dashboard uses to call
+an engine running (measured on Linux: after `kill_group` the group leader was a
+zombie, `pid_alive` True, `group_alive` True, `proc.poll()` -15). The child
+processes were fine; they get reparented and reaped, and the only pid that lies is
+the one the app stores. `benchcenter/api.py`'s `_pid_alive` had the same hole
+through `create_time`, so a finished bench kept status `running`. NT has no zombie
+state, which is why none of this surfaced while Windows was being built. Both
+probes now discount zombies, and `group_alive` falls back to asking whether any
+*member* of the group is live, so a zombie launcher whose children are still
+working does not read as finished -- psutil has no `pgid` attribute
+(`process_iter(['pgid'])` raises ValueError), so that membership test is the
+syscall, inside the guard where the scan allows it.
+
 **Guards, because reading found one class and the same class will come back.**
 `tests/test_windows_portability.py` scans every repo `.py` with `ast` (comments
 cannot fake it) and fails the build on: a bare `signal.SIGKILL`, an
@@ -531,13 +549,18 @@ cancelled mid-run on the guest and its `uv`/`pip`/`git`/venv-`python` tree was
 swept. The shape of that walk had already run once via ComfyUI Stop, which
 killed the venv redirector **and** the base interpreter it re-execs (three pids,
 children first, port 8188 free). (2) Stop a host engine via `kill_group` on
-Windows -- still owed, and no longer for want of an engine: KoboldCpp is now
-installed and has run real inference there. What keeps it owed is that
-`kill_group`'s only callers are the Training Center's host engines
-(`traincenter/engines.py:156`, `traincenter/runs.py:274`), which need a GPU or a
-container runtime the guest does not have. Its Windows arm is a delegation to
-`kill_tree`, whose callers are now proven twice over, so what remains is the
-call path rather than the mechanism. (3) Updater rollback end to end on a
+Windows -- **done on the guest**, through the same entry point the Training Center
+uses: a three-level tree (6 pids once the venv redirector and the base interpreter
+it re-execs are counted at each level), `kill_group(pid, grace=5)` returned True in
+0.01 s, every pid was gone, and port 8123 came free. The port was held by the
+*re-execed child*, not by the pid that was passed -- which is why the caller also
+kills whoever owns the port, and why an already-dead or non-pid argument has to
+answer False rather than raise; both are now asserted. It is a behavioural test
+(`tests/test_kill_group_tree.py`) that runs on both shards rather than a one-off
+probe. What is still out of reach is the *caller*: it needs a GPU or a container
+runtime the guest does not have, and since 0.5.605 the section that reaches it is
+hidden on Windows, so a Windows dashboard cannot start what it cannot stop.
+(3) Updater rollback end to end on a
 Windows git checkout (the zip
 install has no `.git`, so this path is dev-only there). (4) The Section 6
 one-liner first run (partly answered in Section 6) and the Section 7 bench run,

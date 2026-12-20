@@ -175,7 +175,14 @@ class HttpControl:
 def _pid_alive(pid, ct):
     try:
         import psutil
-        return psutil.Process(int(pid)).create_time() == ct
+        proc = psutil.Process(int(pid))
+        # A runner the Manager started but never waited on stays in the process
+        # table as a zombie once it exits (POSIX only). Its pid and create_time
+        # both still answer, so without this a finished bench keeps reporting
+        # status 'running' and never gets reconciled to 'interrupted'.
+        if proc.status() == psutil.STATUS_ZOMBIE:
+            return False
+        return proc.create_time() == ct
     except Exception:
         return False
 

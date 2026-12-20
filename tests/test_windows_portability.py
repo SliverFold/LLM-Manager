@@ -151,6 +151,47 @@ def test_pid_alive_probe_behaves_on_this_platform():
     assert pc.pid_alive('not a pid') is False
 
 
+@pytest.mark.skipif(pc.IS_WINDOWS, reason='POSIX process groups; NT has no zombies')
+def test_a_zombie_launcher_does_not_read_as_alive():
+    """The app starts long-running jobs with Popen and never waits on them, so the
+    launcher it started turns into a zombie sitting in the process table while the
+    real work carries on in the same process group. Neither half may be misread: a
+    zombie with live members behind it is alive, a zombie with nothing behind it is
+    not - otherwise a stopped engine shows 'Running' forever (measured on Linux:
+    after kill_group the group leader was a zombie and both probes said True)."""
+    import subprocess as sp
+
+    import psutil
+
+    leader = sp.Popen(['sh', '-c', 'sleep 120 & sleep 120 & exit 0'],
+                      start_new_session=True)
+    pgid = leader.pid
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        try:
+            if psutil.Process(pgid).status() == psutil.STATUS_ZOMBIE:
+                break
+        except psutil.NoSuchProcess:
+            break
+        time.sleep(0.1)
+    assert psutil.pid_exists(pgid), 'the unreaped launcher should still be listed'
+    assert psutil.Process(pgid).status() == psutil.STATUS_ZOMBIE
+
+    # The leader is provably a zombie, so a True answer below can only be coming
+    # from the sleeps that outlived it - and that is the half that must stay
+    # alive. (No raw os.getpgid here either: the audit test in this file bans it
+    # outside platform_compat, and pc.group_alive is the legal way to ask.)
+    assert pc.pid_alive(pgid) is False, 'a zombie is not a running process'
+    assert pc.group_alive(pgid) is True, 'live members, not the corpse, decide the group'
+
+    assert pc.kill_group(pgid, grace=2.0) is True
+    deadline = time.time() + 10
+    while time.time() < deadline and pc.group_alive(pgid):
+        time.sleep(0.2)
+    assert pc.group_alive(pgid) is False, 'the zombie leader kept the group "alive"'
+    leader.wait(timeout=5)  # reap the child this test made
+
+
 def test_gateway_bounce_uses_the_guarded_signals(tmp_path, monkeypatch):
     """Behavioural twin of the audit finding: the bounce must ask for TERM and
     then escalate with the guarded constant - never a signal name win32 lacks.
