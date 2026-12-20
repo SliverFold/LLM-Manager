@@ -157,6 +157,14 @@ are marked by platform: **Linux** is `LLM-Manager-x86_64.AppImage`, **Windows** 
 `install-manager.ps1` (run that one) and `LLM-Manager-windows.zip` (the package it
 fetches). The `Source code` entries are GitHub's own archives, not builds.
 
+**If you download the script instead of pasting the command, right-click
+`install-manager.ps1` and pick "Run with PowerShell".** A double-click does not run
+it — `.ps1` files open in Notepad, which is the single most common reason a Windows
+install "does nothing". If the window flashes open and closes, PowerShell's execution
+policy blocked it: use the one-line command above, which bypasses the policy for that
+one process. Downloaded scripts also carry a web mark: **right-click → Properties →
+Unblock** if it refuses to run.
+
 It downloads the release package (`LLM-Manager-windows.zip`), unpacks it into
 `%LOCALAPPDATA%\Programs\llm-manager`, builds the Python venv and the frontend there,
 and registers the two autostart tasks (machine boot and logon). **Re-run the same

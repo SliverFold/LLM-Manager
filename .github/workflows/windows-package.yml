@@ -110,5 +110,5 @@ jobs:
               echo "::warning::no $name asset on $tag to label"
             fi
           }
-          label_asset 'install-manager.ps1' 'Windows - one-line installer (run this)'
+          label_asset 'install-manager.ps1' 'Windows - installer: right-click, Run with PowerShell'
           label_asset 'LLM-Manager-windows.zip' 'Windows - package the installer fetches'

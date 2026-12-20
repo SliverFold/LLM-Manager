@@ -83,6 +83,12 @@ jobs:
 
             (or take `LLM-Manager-windows.zip` and unpack it yourself)
 
+            Downloaded `install-manager.ps1` by hand instead? **Right-click it and pick
+            "Run with PowerShell"** — double-clicking opens it in Notepad, which is why a
+            hand-downloaded install can look like it did nothing. A PowerShell window
+            that opens and closes at once means the execution policy blocked it; the
+            one-line command above bypasses it for that one process.
+
             **Something broke?** Open a bug report and attach the **Diagnostics Bundle** —
             Settings menu → **Diagnostics Bundle** downloads a zip of manager logs, config
             and system info with keys redacted.

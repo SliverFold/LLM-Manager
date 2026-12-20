@@ -9,6 +9,10 @@
 #   the nightly windows-smoke.yml run hit and now proves fixed on a real runner.
 #
 # ...or downloaded and run with switches:
+#   Right-click the file and choose "Run with PowerShell" -- double-clicking opens
+#   it in Notepad instead, which is why a hand-downloaded install can look like it
+#   did nothing. If a PowerShell window opens and closes at once, the execution
+#   policy blocked it; use the -Command line above or -File with Bypass below.
 #   install-manager.ps1 [-To <path>] [-Tag latest] [-Lan] [-NoAutostart]
 #                       [-WithPrereqs] [-DryRun] [-TakeoverTasks]
 #   -TakeoverTasks only matters for a second install into a second directory:

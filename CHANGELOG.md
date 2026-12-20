@@ -2,6 +2,33 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.615] - 2026-12-20
+
+**The CodeQL sweep went from 66 open alerts to 0, and the last part of it is a
+measurement, not a fix.** Two barrier attempts on the Hermes profile-name seam, each
+pushed and re-scanned: putting `werkzeug.utils.secure_filename` on the seam closed all
+12 `app.py` path-injection flows and **zero** of the 20 in `installer.py`; adding
+resolve-and-parent containment on top closed nothing new and got flagged on its own
+line. So the guard is real and the query just does not model it in that module — the
+remaining 22 path-injection alerts are dismissed as false positives with the guard
+named in the comment, alongside the 7 `py/stack-trace-exposure` alerts this repo has
+always treated as its diagnostic channel (84 earlier dismissals of the same rule).
+Both families are reversible if that verdict ever wants revisiting.
+
+What the code did gain: `installer._hermes_profile_home` now resolves the profile
+directory and proves its parent is the profiles root, which is the check that actually
+backs the helper's own docstring — a profile dir symlinked outside `profiles/` is
+refused rather than followed. Profile ids and job kinds also go through the
+framework's own filename sanitizer after the allow-list; `secure_filename` is a no-op
+on every id and kind used here, asserted in tests.
+
+**Windows installs: say how to start the script.** `install-manager.ps1` now opens
+with "right-click → Run with PowerShell" and the README says it too, because
+double-clicking a `.ps1` opens Notepad and a hand-downloaded install then looks like it
+did nothing. The note also covers the two follow-on confusions: a window that opens and
+closes at once is the execution policy (use the one-line command, which bypasses it for
+that process), and a refused download needs Properties → Unblock.
+
 # [0.5.614] - 2026-12-20
 
 **GitHub's new CodeQL sweep found one shape, not sixty-six shapes.** The `codeql.yml`
