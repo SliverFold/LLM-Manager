@@ -600,7 +600,10 @@ route's status row reported `vendor: "cpu"` on a `Vulkan build`. Nothing breaks:
 `CUDA_VISIBLE_DEVICES=0` selects nothing where there is no CUDA device, and
 KoboldCpp never asked for one. It is the same family as the Section 9 cosmetics
 -- the card showing a number the machine does not have -- and it is not yet
-changed.
+changed. It was, later the same day: the label now follows the host vendor, and
+on this same guest the message reads `KoboldCpp starting on CPU (pid 3280)`
+while `gpu` in the response stays 0 and the exported index is untouched; the
+test pins that a host reporting `amd` still gets `GPU 1`.
 
 **Install-job cancel is now proven on Windows, which closes owed item (1).**
 InvokeAI was started on the guest -- its installer takes the documented
@@ -621,14 +624,27 @@ either, and it is what lets a re-run resume instead of starting over. Deleting
 that tree took `rmdir /s /q`; the `Remove-Item -Recurse -Force` attempt did not
 report finishing.
 
-**The status payload drops job ids.** `JOBS` is keyed by id and the install
-route returns that id, but `GET /api/installer/status` emits
-`list(JOBS.values())`, so a caller that did not keep the start response can only
-address a job by `kind`. `POST /api/installer/cancel {job: ...}` is implemented
+**The status payload dropped job ids.** `JOBS` is keyed by id and the install
+route returns that id, but `GET /api/installer/status` emitted
+`list(JOBS.values())`, so a caller that did not keep the start response could only
+address a job by `kind`. `POST /api/installer/cancel {job: ...}` was implemented
 and unreachable from the status route -- fine for the UI, which cancels by kind,
 and a trap for anyone scripting against it. My first harness tried to match a
 job by id through that endpoint, matched nothing, and reported a cancel that had
 never been sent.
+
+**Fixed the same day, and verified on the guest.** Every job in the status
+payload now carries its `id`. On Windows, while an InvokeAI install was running,
+the status call reported `with_id=1/1`, the payload's own id fed
+`POST /api/installer/cancel {job: 'install-invokeai-1797754461'}` and answered
+`job install-invokeai-1797754461 cancelled`, and the record ended
+`status=cancelled cancel_requested=True exit=15` with `workers_left=0`. The
+negative cases are distinguishable, which is what makes the positive one mean
+anything: an id not in `JOBS` answers `unknown job: <id>` and a finished job
+answers `job is not running`. The first attempt raced that second message -- the
+KoboldCpp re-install found its binary already cached and finished inside the two
+seconds between the status poll and the cancel -- so the run was repeated
+against a job that really takes minutes.
 
 ## Section 9 — The same class, second pass: product logic (0.5.570, later the same day)
 
