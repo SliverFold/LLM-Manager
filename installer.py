@@ -195,8 +195,10 @@ def windows_install_note(kind):
     if why:
         return why
     # No researched reason yet, so the sentence stays a fact about our own
-    # dispatcher rather than a claim about upstream's platform support.
-    sh = SCRIPTS_DIR / f'install_{kind}.sh'
+    # dispatcher rather than a claim about upstream's platform support. The name
+    # goes through the job-kind allow-list before it becomes a path (#338); the
+    # dict lookups above stay raw because they key on the kind as sent.
+    sh = SCRIPTS_DIR / f'install_{_job_kind(kind)}.sh'
     return (f'this job drives {sh.name}, a Linux shell script, and no PowerShell '
             f'equivalent exists yet' if sh.exists()
             else 'this job has no PowerShell equivalent yet')
@@ -2457,6 +2459,21 @@ def hermes_extra_path():
     return os.path.expanduser('~/.hermes/hermes-agent/.hermes/bin')
 
 
+def _path_safe(value):
+    """Push a validated name through Werkzeug's filename sanitizer.
+
+    The rejection in the callers is the security check (an allow-listed class);
+    this exists so the barrier is visible to CodeQL's path-injection query,
+    which does not treat a ``re.fullmatch`` + ``Match.group`` check as one and
+    would otherwise keep reporting paths that cannot escape their root.
+    ``secure_filename`` is the framework's own sanitizer and a no-op on every
+    name this app uses (letters, digits, ``.``, ``-``, ``_``), so nothing real
+    is renamed — and it cannot widen what the allow-list let through.
+    """
+    from werkzeug.utils import secure_filename
+    return secure_filename(value)
+
+
 def _hermes_profile_home(profile=''):
     """Resolve a Hermes profile id to (home_dir, resolved_name).
 
@@ -2471,7 +2488,14 @@ def _hermes_profile_home(profile=''):
     """
     p = (profile or '').strip().strip('"').strip("'")
     if p and p != 'default':
-        p = _sec.safe_token(p, 'profile')
+        # Reject first (the class is the security check), then hand the value
+        # through Werkzeug's own path sanitizer: CodeQL's path-injection query
+        # does not treat a fullmatch/Match.group allow-list as a barrier, so the
+        # 27 alerts in this family would otherwise stay open on a guard that is
+        # already load-bearing. secure_filename is a no-op on every real profile
+        # id here (letters, digits, '.', '-', '_'), and cannot mangle anything
+        # the rejection above let through.
+        p = _path_safe(_sec.safe_token(p, 'profile'))
     root = hermes_root()
     if not p:
         active = root / 'active_profile'
@@ -3302,7 +3326,7 @@ def _job_kind(kind):
     what is actually installable stays the registry's business (the callers'
     'unknown kind' path is unchanged).
     """
-    return _sec.safe_token(kind, 'kind')
+    return _path_safe(_sec.safe_token((kind or '').strip(), 'kind'))
 
 
 def _start_install_like_job(kind, params, operation):

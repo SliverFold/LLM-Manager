@@ -5699,7 +5699,10 @@ def _hermes_profile_dir(profile, must_exist=False):
     ``must_exist=True`` at the read/delete seams that have no create path.
     """
     from traincenter import security as _tcs
-    name = _tcs.safe_token(profile, 'profile')
+    # Reject first (see installer._hermes_profile_home for why the charset alone
+    # was not enough), then Werkzeug's sanitizer so the barrier is one CodeQL's
+    # path-injection query recognises. No real profile id is renamed.
+    name = installer._path_safe(_tcs.safe_token(profile, 'profile'))
     proot = _hermes_profiles_root().resolve()
     pdir = (proot / name).resolve()
     if pdir.parent != proot or (must_exist and not pdir.is_dir()):
