@@ -507,11 +507,20 @@ export function ComfyUIStats({ onViewLogs, pollSeconds }: { onViewLogs: (engine:
     try {
       let res: Response;
       if (engine === 'comfyui') {
-        if (!multiOn && selectedGpu === null) { setStarting(false); return; }
+        // A box with no GPU list has nothing to select, so send no gpu key at
+        // all and let the backend start on CPU. It used to be unstartable: the
+        // picker had no index to offer, this call sent gpu=null, and the gate
+        // answered 400 — while the guard below returned without even trying.
+        const noGpus = gpus.length === 0;
+        if (!multiOn && selectedGpu === null && !noGpus) { setStarting(false); return; }
+        const payload: Record<string, unknown> =
+          (noGpus && !multiOn && selectedGpu === null)
+            ? {}
+            : { gpu: multiOn ? [...selectedGpus].sort((a, b) => a - b) : selectedGpu };
         res = await fetch(getApiUrl('/api/comfyui/start'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ gpu: multiOn ? [...selectedGpus].sort((a, b) => a - b) : selectedGpu }),
+          body: JSON.stringify(payload),
         });
       } else if (engine === 'radiance') {
         if (!radModel || selectedGpus.length === 0) { setStarting(false); return; }

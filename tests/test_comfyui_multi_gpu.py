@@ -80,7 +80,36 @@ def test_both_cards_visible(tmp_path, monkeypatch):
 def test_bad_values_rejected(tmp_path, monkeypatch):
     d = _prep(tmp_path, monkeypatch)
     with A.app.test_client() as c:
-        for bad in ('0', -1, True, [], [0, 'x'], [0, -2], None):
+        for bad in ('0', -1, True, [0, 'x'], [0, -2]):
             r = _post(c, d, bad)
             assert r.status_code == 400, bad
     assert _FakePopen.launched == []
+
+
+def _prep_no_cards(tmp_path, monkeypatch):
+    """The same install on a box that reports no cards at all — a Windows
+    guest whose only video device is the Microsoft Basic Display Adapter. The
+    picker has no index to offer, so no request can name one."""
+    d = _prep(tmp_path, monkeypatch)
+    monkeypatch.setattr(A, 'get_gpu_info', lambda: [])
+    return d
+
+
+def test_no_cards_still_starts_on_cpu(tmp_path, monkeypatch):
+    """Omitted key, null and [] are one request — 'no card' — and all three
+    must launch on CPU. They used to be a 400, which left a GPU-less install
+    with no way to start at all: the escape hatch below the gate could never
+    run because the gate rejected the request first."""
+    d = _prep_no_cards(tmp_path, monkeypatch)
+    with A.app.test_client() as c:
+        for body in ({'dir': str(d)}, {'gpu': None, 'dir': str(d)},
+                     {'gpu': [], 'dir': str(d)}):
+            r = c.post('/api/comfyui/start', json=body)
+            j = r.get_json()
+            assert r.status_code == 200, (body, j)
+            assert j['gpu'] is None and 'CPU' in j['message'], (body, j)
+    assert len(_FakePopen.launched) == 3
+    for cmd, kw in _FakePopen.launched:
+        assert '--cpu' in cmd, cmd
+        assert kw['env']['HIP_VISIBLE_DEVICES'] == ''
+        assert kw['env']['CUDA_VISIBLE_DEVICES'] == ''

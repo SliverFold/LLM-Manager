@@ -15364,6 +15364,14 @@ def start_comfyui():
         gpu_idx = [gpu]
     elif isinstance(gpu, list) and gpu and all(_valid_idx(g) for g in gpu):
         gpu_idx = sorted(set(gpu))
+    elif gpu is None or (isinstance(gpu, list) and not gpu):
+        # No index at all means the box has no accelerator to pick, and a
+        # request cannot name one the picker never rendered. A GPU-less install
+        # was therefore unstartable: the UI sent gpu=null, this gate answered
+        # 400, and the `--cpu` escape below could never run (proved on a Windows
+        # guest whose only video device is the Microsoft Basic Display Adapter).
+        # An empty list means the same thing as an omitted key: no card.
+        gpu_idx = []
     else:
         return jsonify({'success': False, 'message':
                         'gpu must be a non-negative integer index, or a list of indices for both cards'}), 400
@@ -15447,6 +15455,8 @@ def start_comfyui():
 
     env = dict(os.environ)
     dev_list = ','.join(str(g) for g in gpu_idx)
+    # An empty dev_list is the point, not an oversight: with no card selected,
+    # '' hides every device from torch, which is what --cpu above is for.
     env['HIP_VISIBLE_DEVICES'] = dev_list      # AMD ROCm
     env['CUDA_VISIBLE_DEVICES'] = dev_list     # NVIDIA
     env['GPU_RESOURCE_CACHE_SIZE'] = '0'       # ROCm DynamicVRAM state fix
@@ -15468,9 +15478,10 @@ def start_comfyui():
     except Exception as e:
         return jsonify({'success': False, 'message': f'Failed to launch ComfyUI: {e}'}), 500
 
-    gpu_out = gpu_idx[0] if len(gpu_idx) == 1 else gpu_idx
+    gpu_out = gpu_idx[0] if len(gpu_idx) == 1 else (gpu_idx or None)
     if cpu_only:
-        where = f'CPU (no accelerator behind device index {gpu_idx[0]})'
+        where = ('CPU (this box reports no accelerator to select)' if not gpu_idx
+                 else f'CPU (no accelerator behind device index {gpu_idx[0]})')
     elif len(gpu_idx) == 1:
         where = f'GPU {gpu_idx[0]}'
     else:
