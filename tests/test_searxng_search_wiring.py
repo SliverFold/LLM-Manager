@@ -9,6 +9,11 @@ web_search call) also showed the deploy template's engine set handing back 20 of
 25 results as unusable relative /go/v1 redirect links, so the engine and URL
 choices the probe settled on are pinned here too. What is NOT pinned: which
 engine wins a given query — that is upstream's to decide.
+
+The same end-to-end pass then caught the other half of the wiring: writing
+SEARXNG_URL makes Hermes' EXTRACT autodetect pick searxng, which is search-only,
+so web_extract refused every URL. The suite pins the fix (an extract pin, only
+when no extract-capable vendor is configured) rather than the vendor's behaviour.
 """
 from __future__ import annotations
 
@@ -47,7 +52,8 @@ def test_running_searxng_wires_a_new_profile(monkeypatch):
     monkeypatch.setattr(installer, 'detect_searxng', lambda *a, **k: dict(UP))
     app._apply_searxng_auto('svc_test', Path('/tmp/does-not-matter'), {})
     assert ('env', 'SEARXNG_URL', f'http://127.0.0.1:{installer.SEARXNG_PORT}') in calls
-    assert ('settings', 'svc_test', (('web.search_backend', 'searxng'),)) in calls
+    assert ('settings', 'svc_test', (('web.search_backend', 'searxng'),
+                                     ('web.extract_backend', 'keenable'))) in calls
 
 
 def test_no_container_leaves_the_profile_alone(monkeypatch):
@@ -65,6 +71,36 @@ def test_half_up_container_is_not_wired(monkeypatch):
                         lambda *a, **k: {'installed': True, 'running': True, 'api_ok': False})
     app._apply_searxng_auto('svc_test', Path('/tmp/does-not-matter'), {})
     assert calls == []
+
+
+def test_search_wiring_does_not_break_extract_for_a_keyed_vendor(monkeypatch, tmp_path):
+    """A profile that already holds an extract-capable vendor key must keep
+    Hermes' own choice: that vendor sits ABOVE searxng in the extract ladder, so
+    pinning keenable would downgrade it."""
+    (tmp_path / '.env').write_text(
+        'SEARXNG_URL=http://127.0.0.1:8899\nFIRECRAWL_API_KEY=fc-secret\n', encoding='utf-8')
+    calls = _record_writes(monkeypatch)
+    monkeypatch.setattr(installer, 'detect_searxng', lambda *a, **k: dict(UP))
+    app._apply_searxng_auto('svc_test', tmp_path, {})
+    assert ('settings', 'svc_test', (('web.search_backend', 'searxng'),)) in calls
+
+
+def test_inherited_process_key_also_suppresses_the_pin(monkeypatch):
+    calls = _record_writes(monkeypatch)
+    monkeypatch.setattr(installer, 'detect_searxng', lambda *a, **k: dict(UP))
+    app._apply_searxng_auto('svc_test', Path('/tmp/does-not-matter'),
+                            {'EXA_API_KEY': 'exa-secret'})
+    assert ('settings', 'svc_test', (('web.search_backend', 'searxng'),)) in calls
+
+
+def test_unreadable_profile_env_still_gets_the_pin(tmp_path):
+    # No .env at all (fresh profile): nothing is claiming extract, so the pin is
+    # what keeps web_extract working.
+    assert app._searxng_extract_pin_needed(tmp_path / 'missing', {}) is True
+    (tmp_path / '.env').write_text('HERMES_MODEL_API_KEY=k\n', encoding='utf-8')
+    assert app._searxng_extract_pin_needed(tmp_path, {}) is True
+    (tmp_path / '.env').write_text('KEENABLE_API_KEY=\n', encoding='utf-8')
+    assert app._searxng_extract_pin_needed(tmp_path, {}) is True  # empty != configured
 
 
 def test_detection_failure_cannot_break_a_chat(monkeypatch):

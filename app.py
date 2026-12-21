@@ -11794,6 +11794,49 @@ def _apply_ov_auto(profile):
         pass
 
 
+# Vendor env vars that make Hermes' extract ladder pick that vendor ahead of
+# searxng (the rungs in tools/web_tools.py::_autodetect_backend). Keep in sync
+# with that ladder: if Hermes adds a rung, a profile holding the new key would
+# get an unnecessary keenable pin.
+_EXTRACT_CAPABLE_ENV = ('TAVILY_API_KEY', 'PERPLEXITY_API_KEY', 'EXA_API_KEY',
+                        'PARALLEL_API_KEY', 'KEENABLE_API_KEY',
+                        'FIRECRAWL_API_KEY', 'FIRECRAWL_API_URL')
+
+
+def _searxng_extract_pin_needed(pdir, env):
+    """True when wiring searxng would silently break web_extract.
+
+    Hermes resolves the EXTRACT backend separately from search. With no
+    web.extract_backend pin it autodetects (tools/web_tools.py::
+    _autodetect_backend), and that ladder walks keyed vendors first and then
+    reaches SEARXNG_URL — which is search-only — BEFORE the keyless free tier,
+    so the keyless rung is never reached. Result: every web_extract returns
+    "SearXNG is a search-only backend and cannot extract URL content" (a typed
+    config error raised before any call, so Hermes' keyless rescue never fires).
+    Measured 2026-12-21: writing the pin restored extraction of the exact URL
+    that had refused, with no API key.
+
+    A pin is only needed when nothing else could serve extract. If the user has
+    a key for an extract-capable vendor, the ladder already beats searxng, and
+    pinning keenable would clobber the better choice — so stay out of the way.
+    The one rung this cannot see from outside Hermes is the managed Nous Tool
+    Gateway; a profile on that route gets a needless keenable pin and the user
+    (or a later Hermes install) can clear it with 'hermes config set
+    web.extract_backend'. Deliberate: probing gateway readiness would mean
+    importing Hermes internals into the Manager.
+    """
+    if any((env or {}).get(k) for k in _EXTRACT_CAPABLE_ENV):
+        return False
+    try:
+        for line in (pdir / '.env').read_text(encoding='utf-8').splitlines():
+            name, _, value = line.partition('=')
+            if value.strip() and name.strip() in _EXTRACT_CAPABLE_ENV:
+                return False
+    except Exception:
+        pass  # no profile .env: nothing is claiming extract
+    return True
+
+
 def _apply_searxng_auto(profile, pdir, env):
     """SearXNG auto-wire: if the Manager-managed SearXNG container is answering,
     a fresh Hermes profile gets SEARXNG_URL in its .env and
@@ -11802,17 +11845,21 @@ def _apply_searxng_auto(profile, pdir, env):
     14 raw results in ~0.8 s, zero API cost, all URLs direct (an end-to-end
     probe with the card's engine defaults returned 20 of 25 results as unusable
     relative /go/v1 links — see scripts/install_searxng.sh for the engine set
-    that probe selected). Only NEW profiles are touched, so a search_backend the
-    user picked by hand is never overwritten. Best-effort: a chat must never
-    fail because search wiring failed."""
+    that probe selected). It also pins web.extract_backend when no extract-capable
+    vendor is configured, because the search wiring alone breaks extraction
+    (see _searxng_extract_pin_needed). Only NEW profiles are touched, so a search
+    backend the user picked by hand is never overwritten. Best-effort: a chat must
+    never fail because search wiring failed."""
     try:
         st = installer.detect_searxng()
         if not (st.get('installed') and st.get('running') and st.get('api_ok')):
             return
         _write_profile_env(pdir, 'SEARXNG_URL',
                            f'http://127.0.0.1:{installer.SEARXNG_PORT}')
-        _apply_profile_settings(profile, pdir,
-                                [('web.search_backend', 'searxng')], env)
+        settings = [('web.search_backend', 'searxng')]
+        if _searxng_extract_pin_needed(pdir, env):
+            settings.append(('web.extract_backend', 'keenable'))
+        _apply_profile_settings(profile, pdir, settings, env)
     except Exception:
         pass
 

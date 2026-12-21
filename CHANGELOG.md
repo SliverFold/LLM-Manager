@@ -2,6 +2,37 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.623] - 2026-12-21
+
+**The search wiring shipped hours ago and broke extraction on every profile it wired — and the card stayed green, because search was the half that worked.**
+
+0.5.622 writes `SEARXNG_URL` and `web.search_backend: searxng` into a new profile. Hermes resolves
+**extract** separately: with no `web.extract_backend` pin it autodetects, and the ladder in
+`tools/web_tools.py::_autodetect_backend` walks keyed vendors, then the managed gateway, then
+`SEARXNG_URL` — a **search-only** provider — *before* the keyless free tier. So the keyless rung
+was never reached and `web_extract` answered "SearXNG is a search-only backend and cannot extract
+URL content" for every URL. It is a typed config error raised before any call, which is exactly why
+Hermes' keyless rescue never fired, and why the card stayed green: search was fine.
+
+It surfaced by doing the work: a price-research question needed four paywall-free analyst pages, and
+every extract failed while `web_search` was returning 14 results in 765 ms through the same
+container. Pinning `web.extract_backend: keenable` on the affected profile (keyless tier, no API
+key; the ring is keenable → exa → parallel → firecrawl) returned the URL that had just refused —
+7,058 characters clean — and file tools cannot write Hermes config, so the pin goes in through
+`hermes config set`.
+
+`_apply_searxng_auto` now writes that pin next to the search pin, **only when nothing else could
+serve extract**: `_searxng_extract_pin_needed` reads the passed environment and the profile's own
+`.env` for the vendor keys that sit *above* searxng in that ladder (tavily, perplexity, exa,
+parallel, keenable, firecrawl) and stays out of the way when any is set — pinning keenable over a
+keyed vendor would downgrade a better choice. The one rung nothing outside Hermes can see is the
+managed Nous Tool Gateway: a profile on that route gets a needless pin, and `hermes config set
+web.extract_backend` clears it. Surveyed this box afterwards: 5 profiles, exactly 1 had
+`SEARXNG_URL`, and it is pinned and re-verified live.
+
+3 new tests (keyed-vendor suppression from both the process environment and the profile `.env`,
+and the missing/empty-`.env` cases that must still get the pin); 770 pass.
+
 # [0.5.622] - 2026-12-21
 
 **The SearXNG card deployed green while search stayed broken, and its engine list was a guess.**
