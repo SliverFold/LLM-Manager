@@ -9241,6 +9241,7 @@ def _point_hermes_profile_at_gateway(service_key, service):
     if created:
         _apply_vcc_auto(profile)
         _apply_ov_auto(profile)
+        _apply_searxng_auto(profile, pdir, env)
     return profile
 
 
@@ -9494,6 +9495,7 @@ def _ensure_cloud_hermes_profile(eid, ep, model_id):
     if created:
         _apply_vcc_auto(profile)
         _apply_ov_auto(profile)
+        _apply_searxng_auto(profile, pdir, env)
     if eps.get(eid) is not None and (eps[eid].get('hermes_profile') or '') != profile:
         eps[eid]['hermes_profile'] = profile
         _cloud_save(eps)
@@ -11792,6 +11794,29 @@ def _apply_ov_auto(profile):
         pass
 
 
+def _apply_searxng_auto(profile, pdir, env):
+    """SearXNG auto-wire: if the Manager-managed SearXNG container is answering,
+    a fresh Hermes profile gets SEARXNG_URL in its .env and
+    web.search_backend=searxng, so harness chats search through the local
+    instance instead of the keyless scraping fallback. Measured 2026-12-21:
+    14 raw results in ~0.8 s, zero API cost, all URLs direct (an end-to-end
+    probe with the card's engine defaults returned 20 of 25 results as unusable
+    relative /go/v1 links — see scripts/install_searxng.sh for the engine set
+    that probe selected). Only NEW profiles are touched, so a search_backend the
+    user picked by hand is never overwritten. Best-effort: a chat must never
+    fail because search wiring failed."""
+    try:
+        st = installer.detect_searxng()
+        if not (st.get('installed') and st.get('running') and st.get('api_ok')):
+            return
+        _write_profile_env(pdir, 'SEARXNG_URL',
+                           f'http://127.0.0.1:{installer.SEARXNG_PORT}')
+        _apply_profile_settings(profile, pdir,
+                                [('web.search_backend', 'searxng')], env)
+    except Exception:
+        pass
+
+
 def _ensure_hermes_profile(service_key, service):
     """Create + configure a Hermes profile for a paiton/vllm/lmstudio service on
     first use, so the chat button can open a Hermes chat bound to this service's
@@ -11839,6 +11864,7 @@ def _ensure_hermes_profile(service_key, service):
     if created:
         _apply_vcc_auto(profile)
         _apply_ov_auto(profile)
+        _apply_searxng_auto(profile, pdir, env)
     return profile
 
 
@@ -11918,6 +11944,7 @@ def _ensure_strata_hermes_profile(service_key, service):
     if created:
         _apply_vcc_auto(profile)
         _apply_ov_auto(profile)
+        _apply_searxng_auto(profile, pdir, env)
     return profile
 
 

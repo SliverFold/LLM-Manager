@@ -2,6 +2,51 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.622] - 2026-12-21
+
+**The SearXNG card deployed green while search stayed broken, and its engine list was a guess.**
+Both gaps surfaced by following one query end to end: raw SearXNG JSON → what the harness's own
+formatter shows → the profile's real `web_search` call.
+
+Nothing ever connected the card to the chats the Manager creates. `_ensure_hermes_profile` and its
+three siblings auto-wire VCC and OpenViking on creation, and had no search wiring at all, so
+`SEARXNG_URL` and `web.search_backend` never reached a generated profile's `.env` / `config.yaml`,
+and every harness chat searched through Hermes' keyless scraping fallback — the same path that gets
+it rate-limited. `_apply_searxng_auto` now sits beside the other two auto-wires and fires only when
+`detect_searxng()` reports installed **and** running **and** `api_ok`, so a half-up container never
+points a chat at a dead backend; it runs on creation only, so a search provider picked by hand is
+never overwritten, and a detection exception is swallowed, because chat must not fail over search
+plumbing. Measured after pinning one profile by hand: **14 raw results in 765 ms, zero API cost,
+every URL direct**.
+
+The deploy template enabled `bing`, `brave` and `yahoo` and left the image's other ~80 engines on.
+An isolation probe (one engine per request with `format=json`, so attribution cannot leak between
+engines) found: bing 10 results / 0 unusable URLs; yahoo 7 / 0; **brave 25 results, 20 of them
+`http:///go/v1/<token>`** — scraped Brave hands back relative redirect paths, and with no
+`server.base_url` SearXNG filled the host with nothing; duckduckgo and qwant answered 403 *unusual
+traffic*; google cse answered *No API key*. The template now enables bing and yahoo and disables
+those four, each with the reason written next to it.
+
+`general.contact_url` was never set, and this build refuses to register **wikipedia and wikidata** —
+both default-enabled — without it, logging `engine setup was not successful` for each on every
+start. With it, startup errors fall to just `ahmia` and `torch` (Tor-only engines, expected without
+Tor), enabled engines go 80 → 77, and a plain query answers **17 results in 789 ms with 0 unusable
+URLs and no unresponsive engines**.
+
+The install smoke test stopped asking only *is there a `results` key?* It now reports what the sample
+query actually returned — engines answering, result URLs total, how many arrived with an empty host,
+and a `WARN` pointing at the engine panel when that count is not zero. A metasearch engine that
+answers with unusable links is worse than no search at all, and liveness had been standing in for
+quality.
+
+`tests/test_searxng_search_wiring.py` (6 tests): wires when the container is fully up, no-ops when
+it is absent or half-up, survives a `detect_searxng` explosion, asserts that **all four**
+profile-creation helpers wire search next to their other auto-wires, and pins the template's engine
+set plus `base_url` and `contact_url` — the last one caught a real miss while the test was being
+written, since the `contact_url` fix had been made live and never back into the script. Full suite:
+**767 passed, 108 skipped**. No Windows behaviour changed: SearXNG is Docker-only and the Windows
+media backend list has no card for it.
+
 # [0.5.621] - 2026-12-20
 
 **A restart test that could only fail on a loaded runner.** The `Tests` run on v0.5.620 went

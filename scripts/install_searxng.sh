@@ -26,9 +26,16 @@ docker run --rm --entrypoint sh -v "$DIR:/fix" searxng/searxng:latest \
   -c 'chown -R 1002:1000 /fix 2>/dev/null; chmod -R 2775 /fix' >/dev/null 2>&1 || true
 
 if [ ! -f "$DIR/settings.yml" ]; then
-  echo "Writing $DIR/settings.yml (limiter off, JSON output, bing/brave/yahoo)"
-  cat > "$DIR/settings.yml" <<'YAML'
+  echo "Writing $DIR/settings.yml (limiter off, JSON output, probe-chosen engines)"
+  cat > "$DIR/settings.yml" <<YAML
 use_default_settings: true
+general:
+  # SearXNG refuses to load wikipedia and wikidata (both default-enabled)
+  # without a contact URL — it logs 'engine setup was not successful' for each
+  # and the reference engines silently never answer. This instance binds to
+  # localhost only, so a local contact is honest; point it at a real address if
+  # the card is ever exposed beyond localhost.
+  contact_url: mailto:admin@localhost
 server:
   limiter: false
   image_proxy: true
@@ -36,17 +43,38 @@ server:
   # every request logs a config warning that looks like a real failure.
   # secret_key is injected below (the image refuses to start on the default).
   container: localhost
+  # Absolute URLs (image_proxy redirects, outgoing links) need a known origin;
+  # with no base_url SearXNG builds them with an EMPTY host, and a caller that
+  # hands the URL straight to an agent gets 'http:///go/v1/…' — unusable.
+  base_url: http://127.0.0.1:${PORT}/
 search:
   formats:
     - html
     - json
 engines:
+  # Probe-chosen 2026-12-21: these answer from a residential IP AND return
+  # direct URLs. use_default_settings leaves the image's ~80 engines on, so the
+  # bad ones have to be switched off here instead of hoped for.
   - name: bing
-    disabled: false
-  - name: brave
     disabled: false
   - name: yahoo
     disabled: false
+  # No wikipedia on purpose: this build's wikipedia engine refuses to register
+  # unless general.contact_url (SEARXNG_CONTACT_URL) is set, and logs three
+  # ERROR lines at startup when you enable it anyway.
+  # brave is disabled on purpose: without a Brave API key the image scrapes
+  # search.brave.com and gets back relative /go/v1/<token> redirect paths —
+  # 20 of 25 results had unusable URLs in the probe. Add a brave api_key here
+  # if you have one and re-enable it. duckduckgo, google cse and qwant answer
+  # 403 / "unusual traffic" from home IPs and only add latency.
+  - name: brave
+    disabled: true
+  - name: duckduckgo
+    disabled: true
+  - name: google cse
+    disabled: true
+  - name: qwant
+    disabled: true
 YAML
 else
   echo "Keeping existing $DIR/settings.yml"
@@ -78,8 +106,20 @@ docker run -d --name "$CONTAINER" \
 echo "Waiting for the search API..."
 for i in $(seq 1 60); do
   sleep 2
-  if curl -s -m 4 "http://127.0.0.1:$PORT/search?q=hello&format=json" | grep -q '"results"'; then
+  RAW=$(curl -s -m 6 "http://127.0.0.1:$PORT/search?q=hello&format=json")
+  if printf '%s' "$RAW" | grep -q '"results"'; then
     echo "OK: SearXNG answering JSON on http://127.0.0.1:$PORT"
+    # Liveness is not quality: a metasearch engine that answers with unusable
+    # links is worse than no search at all, so report what the sample returned.
+    TOT=$(printf '%s' "$RAW" | grep -o '"url":' | wc -l | tr -d ' ')
+    BAD=$(printf '%s' "$RAW" | grep -o 'http:///' | wc -l | tr -d ' ')
+    ENG=$(printf '%s' "$RAW" | grep -o '"engine": "[^"]*"' | sed 's/"engine": //' | sort -u | tr '\n' ' ')
+    echo "  engines answering: ${ENG:-none}"
+    echo "  result URLs: ${TOT:-0} total, ${BAD:-0} with an empty host"
+    if [ "${BAD:-0}" -gt 0 ]; then
+      echo "  WARN: some engine is handing back redirect links, not direct URLs."
+      echo "        Open the SearXNG card's engine panel and disable it."
+    fi
     echo "done"
     exit 0
   fi
