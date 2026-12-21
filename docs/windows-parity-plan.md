@@ -1451,3 +1451,66 @@ still not *working*: the mint call needs either a longer ceiling or the same col
 treatment 0.5.616 gave Linux (`cli_cold`, background repair at backend start). Direct CLI
 timings — first call after the build vs a warm second call — are what decide which, and that
 probe is the first thing to run in Pass 16.
+
+---
+
+## Pass 16 — the timings Pass 15 asked for, and a renderer count to correct
+
+Run on the guest (`10.66.0.45`, `mgrtest`) with the Manager at **0.5.617 plus the 0.5.618
+overlay Pass 15 left in place**, and **Hermes v1.0.7** at `%LOCALAPPDATA%\hermes`.
+Read the numbers below as describing that mix, not a clean 0.5.620 tree; taking the guest back
+to the tag is the first item for the next pass. The overlay is worth spelling out, because the
+"rollback copy" Pass 15 wrote down does not roll anything back: the installed
+`Programs\llm-manager` reports `VERSION` 0.5.617, but its `app.py` and `installer.py` hash
+identical to **v0.5.618's** blobs (`bc101a5f…`, `aa0e7070…`), and the file Pass 15 called
+`out617\installer.py.bak617` is byte-identical to the installed one — the *new* content, not
+the old. There was never an `app.py` backup at all. A Windows install has no second copy of
+those files to fall back to, so undoing an overlay means reinstalling the tag
+(`windows\install-manager.ps1 -Tag v0.5.617`), not restoring a `.bak`. (Harness note: the
+guest's SSH key trust had rotted since Pass 15 — `Permission denied (publickey)`.
+`pwrunc.sh` + `srv/keys3.ps1` re-armed it over the winrm-era bootstrap in ~90 s; key auth is
+back and `winsh` needs no password again.)
+
+**The mint call is not slow.** `hermes webapp --no-open --skip-build`, with the `:9120`
+listener killed first so the first call paid for a fresh webapp server:
+
+| call | result |
+| --- | --- |
+| cold, no listener | rc 0, **16.7 s**, `http://127.0.0.1:9120/webapp/launch#ticket=…` |
+| warm, same session | rc 0, **2.6 s** |
+| the Manager's own `GET /api/hermes/webapp-link` | **200 in 2.5 s**, `{"success":true,"url":…}` |
+| `GET http://127.0.0.1:9120/webapp/` | 200, 4596 bytes of shell |
+
+`_HERMES_CLI_T` is 60 s. Neither the cold nor the warm mint comes near it, and the route that
+500ed in Pass 15 now returns a working link. So the choice Pass 15 set up — longer ceiling or
+the 0.5.616 cold-start treatment — **has nothing to choose between**: the slowness is gone,
+and I could not bring it back. What Pass 15 measured once (a mint past 60 s, immediately after
+the build) stays unexplained. The plausible difference is a renderer that had just been written
+and was still stale against the installed tip, since the CLI re-enters the build path for a
+renderer it does not trust; the tree now holds a renderer whose `hermes-build.json` reports
+`platform: win32`, `arch: x64`, `node: 26.15.1` with a `sourceHash`/`outputHash` pair. That is
+a hypothesis about one sample, not a result, and it is the thing to re-test on a clean tree.
+
+**"15-file renderer" was a counting error.** `apps/desktop/dist-webapp` has 15 *top-level
+entries*; the renderer is **619 files / 33,536,898 bytes**, and it was built **on the guest**:
+`hermes-build.json` names node 26.15.1, which is that box's node, and a successful CLI build
+cleans up after itself — no `node_modules`, no `.next` — so their absence means "already
+finished", not "never happened". 0.5.618's 503 body points at a command that genuinely works
+there (193 s).
+
+**What is left for Chat on Windows, narrowed.** The route is correct in all three states now:
+200 with a link, 503 + `needs_build` naming `hermes webapp --build-only`, 400 for an unusable
+profile. The only real gap is the **first** build: `install.ps1` hands over a Hermes with no
+renderer, and nothing in the Manager runs that 193-second build for the user — the card tells
+them to run a command. Whether to (a) have the card start the build itself with progress,
+(b) build during `install_hermes.ps1`, or (c) leave the instruction is a product decision, and
+the measurement meant to decide it says the timeout ceiling is not the constraint.
+
+**Owed after Pass 16.** Take the guest to `v0.5.620` (`install-manager.ps1 -Tag`) and re-run
+both the 80-route sweep and these timings on a clean tree. The gate's third item — a human at
+a real desktop — still stands for everything hardware-shaped: KoboldCpp and llama.cpp against
+a real GPU, a Store/Microsoft-account check, Tailscale on a box that can join the tailnet, the
+Bench center running a committed suite (Sections 2, 5, 7). And Section 8's assumptions are
+unchanged because they need backends the VM does not have: LocalAI's
+`%LOCALAPPDATA%\local-ai\models` gallery path, Basalt's `bin\basalt.exe` layout, the unread
+`.minisig`, and `LongPathsEnabled` surviving a `Copy-Item` over `frontend\node_modules`.

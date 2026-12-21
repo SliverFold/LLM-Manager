@@ -2,6 +2,47 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.621] - 2026-12-20
+
+**A restart test that could only fail on a loaded runner.** The `Tests` run on v0.5.620 went
+red on the tag and green on `main` — same commit, same tree — with exactly one failure:
+`test_a_fast_restart_failure_is_reported_not_swallowed`, on `backend (windows-latest)`,
+reading `assert (False is True)`. No product code was involved. The test stands in for
+`restart_manager_windows` with a child process that dies immediately, then asks
+`_request_backend_restart` to notice — and it shrank the notice window to **1.0 s**, polled
+every 0.4 s, against the 3.0 s production actually uses. Process creation on a runner already
+busy with 844 other tests can exceed a second, so the child had not exited by the time the wait
+loop gave up; the code answered its honest third arm, *"still running after 1s: the restart was
+issued, not confirmed"*, and the test's claim that it had failed died. Three sibling tests had
+the same shape, and all four launched their child through `sh`, which on `windows-latest` means
+Git's `sh.exe` rather than anything the OS guarantees. The child is now the test's own
+interpreter (`sys.executable -c`), present on both shards with no shell in `PATH`, and the
+window in these tests is 10 s: the loop returns on the first poll after the child exits, so the
+room costs a fraction of a second when things work and removes the race when they don't. The
+production 3.0 s stays where it is — for a restart that genuinely is still running, "issued,
+not confirmed" is the correct answer, and it was only the tests that asserted they could see
+the child dead. The same lesson was sitting in the peers tripwire: `test_real_peer_store_never_touched`
+tolerates a changed `config/peers.json` mtime when a live Manager owns the write, and it asked
+`/api/system` — a route that walks processes, GPUs and endpoints — with a **1.5 s** client
+timeout. On a box already running 760 tests that answer can arrive late, "no Manager" is
+assumed, and a legitimate live write reads as a test writing to the real store. The probe now
+takes 6 s and tries three times before answering for the port; with nothing listening it still
+fails all three and keeps its teeth on CI. Nothing user-facing changed.
+
+**Pass 16 of the Windows parity plan**, with the timings Pass 15 asked for: on the guest,
+`hermes webapp --no-open --skip-build` mints in **2.6 s** warm and **16.7 s** after the `:9120`
+listener is killed, and the Manager's own `/api/hermes/webapp-link` answers **200 in 2.5 s** —
+against a 60 s ceiling, so the ceiling was never what blocked the Chat button, and Pass 15's
+plan to choose between a longer timeout and 0.5.616-style cold-start handling has nothing to
+choose between. It also corrects Pass 15: "a 15-file renderer" counted `dist-webapp`'s
+*top-level entries*; the renderer is **619 files / 33.5 MB**, built on the guest by the very
+`--build-only` command 0.5.618 points the user at (193 s), and a finished CLI build cleans up
+`node_modules` and `.next` behind itself, so their absence means "already done", not "never
+built". What is left for Chat on Windows is a product decision about the **first** build, not a
+timeout.
+
+---
+
 # [0.5.620] - 2026-12-20
 
 **A preview test that could only pass on a box with ffmpeg.** The `Tests` run on v0.5.619

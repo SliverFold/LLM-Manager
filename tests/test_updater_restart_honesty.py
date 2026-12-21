@@ -13,6 +13,7 @@ the restart detached, wait briefly, and report which of the two happened. These
 tests pin both arms plus the wording that used to lie.
 """
 import subprocess
+import sys
 
 import pytest
 
@@ -25,13 +26,26 @@ def _git(cwd, *args):
                           capture_output=True, text=True, check=True).stdout.strip()
 
 
+def _dies_at_once(argv_exit, argv_text=None):
+    """A child that exits now, optionally writing its reason where the caller
+    sends the restart log. The interpreter is the child, never `sh`: on
+    windows-latest `sh` only exists through Git's bin, and creating that process
+    on a loaded runner can take longer than RESTART_CONFIRM_SECS, which is how
+    this file went red on a tag run while the same commit passed on main."""
+    code = "import sys; "
+    if argv_text:
+        code += "sys.stderr.write(%r); " % (argv_text + "\n")
+    code += "sys.exit(%d)" % argv_exit
+    return code
+
+
 def _restart_dies_at_once(component='backend', delay=1, log_file=None):
     """Stands in for pc.restart_manager_windows: a child that fails immediately
     and writes its reason to log_file, which is what a missing script or a
     checkout with no .venv beside it looks like on a Windows install."""
     fh = open(log_file, 'w', encoding='utf-8') if log_file else subprocess.DEVNULL
-    return subprocess.Popen(['sh', '-c',
-                             'echo manager.ps1: no .venv next to this checkout >&2; exit 4'],
+    return subprocess.Popen([sys.executable, '-c',
+                             _dies_at_once(4, 'manager.ps1: no .venv next to this checkout')],
                             stdout=fh, stderr=subprocess.STDOUT)
 
 
@@ -63,7 +77,10 @@ def checkout(tmp_path, monkeypatch):
     # than bounce whatever is running the tests.
     monkeypatch.setattr(appmod, '_unit_names', lambda *a, **k: ('probe-nonexistent.service',))
     monkeypatch.setattr(appmod, '_prune_stack_backups', lambda *a, **k: None)
-    monkeypatch.setattr(appmod, 'RESTART_CONFIRM_SECS', 1.0)
+    # Wide on purpose: the loop returns the moment the child exits, so the only
+    # cost is one poll, while a 1 s window loses to process-creation latency on
+    # a loaded windows-latest runner.
+    monkeypatch.setattr(appmod, 'RESTART_CONFIRM_SECS', 10.0)
     (repo / 'config' / 'update_history.json').write_text(
         '[{"sha": "%s", "version": "0.4.9", "date": "2026-01-01T00:00:00"}]' % old_sha)
     if appmod.pc.IS_WINDOWS:
@@ -82,13 +99,14 @@ def test_a_fast_restart_failure_is_reported_not_swallowed(monkeypatch, tmp_path)
     checkout). The detail must reach the caller with its exit code and output."""
     monkeypatch.setattr(appmod.pc, 'IS_WINDOWS', True)
     monkeypatch.setattr(appmod, 'CONFIG_DIR', tmp_path)
-    monkeypatch.setattr(appmod, 'RESTART_CONFIRM_SECS', 1.0)
+    monkeypatch.setattr(appmod, 'RESTART_CONFIRM_SECS', 10.0)
 
     def fake_restart(component='backend', delay=1, log_file=None):
         """Mirrors restart_manager_windows: the child's output goes to log_file."""
         fh = open(log_file, 'w', encoding='utf-8') if log_file else subprocess.DEVNULL
-        return subprocess.Popen(['sh', '-c', 'echo no .venv next to this checkout >&2; exit 4'],
-                                stdout=fh, stderr=subprocess.STDOUT)
+        return subprocess.Popen(
+            [sys.executable, '-c', _dies_at_once(4, 'no .venv next to this checkout')],
+            stdout=fh, stderr=subprocess.STDOUT)
 
     monkeypatch.setattr(appmod.pc, 'restart_manager_windows', fake_restart)
     out = appmod._request_backend_restart()
@@ -103,9 +121,10 @@ def test_a_restart_that_fails_silently_still_says_so(monkeypatch, tmp_path):
     """An exit code with no output must not read like a reason."""
     monkeypatch.setattr(appmod.pc, 'IS_WINDOWS', True)
     monkeypatch.setattr(appmod, 'CONFIG_DIR', tmp_path)
-    monkeypatch.setattr(appmod, 'RESTART_CONFIRM_SECS', 1.0)
+    monkeypatch.setattr(appmod, 'RESTART_CONFIRM_SECS', 10.0)
     monkeypatch.setattr(appmod.pc, 'restart_manager_windows',
-                        lambda *a, **k: subprocess.Popen(['sh', '-c', 'exit 7']))
+                        lambda *a, **k: subprocess.Popen(
+                            [sys.executable, '-c', _dies_at_once(7)]))
     out = appmod._request_backend_restart()
     assert out['failed'] is True
     assert out['detail'] == 'exit 7 (no output captured)'
@@ -124,9 +143,9 @@ def test_a_restart_helper_that_returns_nothing_is_a_failure(monkeypatch, tmp_pat
 def test_a_cleanly_finished_restart_is_called_confirmed(monkeypatch, tmp_path):
     monkeypatch.setattr(appmod.pc, 'IS_WINDOWS', True)
     monkeypatch.setattr(appmod, 'CONFIG_DIR', tmp_path)
-    monkeypatch.setattr(appmod, 'RESTART_CONFIRM_SECS', 1.0)
+    monkeypatch.setattr(appmod, 'RESTART_CONFIRM_SECS', 10.0)
     monkeypatch.setattr(appmod.pc, 'restart_manager_windows',
-                        lambda *a, **k: subprocess.Popen(['sh', '-c', 'exit 0']))
+                        lambda *a, **k: subprocess.Popen([sys.executable, '-c', _dies_at_once(0)]))
     out = appmod._request_backend_restart()
     assert out['failed'] is False and out['requested'] is True
     assert 'cleanly' in out['detail']
@@ -138,7 +157,7 @@ def test_a_still_running_restart_is_only_claimed_as_issued(monkeypatch, tmp_path
     monkeypatch.setattr(appmod.pc, 'IS_WINDOWS', True)
     monkeypatch.setattr(appmod, 'CONFIG_DIR', tmp_path)
     monkeypatch.setattr(appmod, 'RESTART_CONFIRM_SECS', 0.6)
-    proc = subprocess.Popen(['sleep', '30'])
+    proc = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])
     monkeypatch.setattr(appmod.pc, 'restart_manager_windows', lambda *a, **k: proc)
     try:
         out = appmod._request_backend_restart()

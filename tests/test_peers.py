@@ -166,22 +166,33 @@ def _live_manager():
     """True when a Manager built from THIS checkout is running on this box.
     It polls its peers every ~20 s and rewrites the real store mid-suite, so a
     changed mtime there belongs to that process, not to a test. CI runs with no
-    live Manager, so the tripwire keeps its teeth there."""
+    live Manager, so the tripwire keeps its teeth there.
+
+    `/api/system` walks processes, GPUs and endpoints, so on a box already busy
+    with the rest of the suite it can sit past a short client timeout — and a
+    timeout reads as "no Manager", which turns a legitimate live write into a
+    failed test. Ask more than once before answering for the port."""
+    import time
     import urllib.error
     import urllib.request
     import app as appmod
     url = 'http://127.0.0.1:%d/api/system' % int(getattr(appmod, 'PORT', 9000))
-    try:
-        with urllib.request.urlopen(url, timeout=1.5) as r:
-            return r.status == 200
-    except urllib.error.HTTPError:
-        # A refusal is still a Manager. The token gate answers 403 to an
-        # unauthenticated probe, and a gated Manager polls peers and rewrites
-        # the store exactly the same way — only "nothing is listening" means a
-        # changed mtime belongs to this suite.
-        return True
-    except Exception:
-        return False
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(url, timeout=6) as r:
+                if r.status == 200:
+                    return True
+        except urllib.error.HTTPError:
+            # A refusal is still a Manager. The token gate answers 403 to an
+            # unauthenticated probe, and a gated Manager polls peers and rewrites
+            # the store exactly the same way — only "nothing is listening" means a
+            # changed mtime belongs to this suite.
+            return True
+        except Exception:
+            if attempt == 2:
+                return False
+            time.sleep(1.0)
+    return False
 
 
 def test_real_peer_store_never_touched():
