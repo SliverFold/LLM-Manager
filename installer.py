@@ -1821,11 +1821,102 @@ def detect_hermes_desktop():
     return out
 
 
+# A GUI app launched by the Manager inherits THIS process's environment, and a
+# systemd user unit does not always have a display in it. On a 2026-12-20 boot the
+# backend unit came up at 16:44:20 while Plasma exported the session env at
+# 16:44:38 — the unit kept DBUS but never got DISPLAY/WAYLAND_DISPLAY, so every
+# Manager-spawned Hermes Desktop died at 'Missing X server or $DISPLAY' with its
+# output pointed at DEVNULL: a button that appeared to do nothing while detection
+# (filesystem-only) kept reporting built=true. The systemd user manager holds the
+# session's live answer, so ask it instead of trusting what this process happened
+# to inherit.
+_SESSION_ENV_KEYS = ('DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY', 'XDG_SESSION_TYPE',
+                     'XDG_CURRENT_DESKTOP', 'XDG_SEAT', 'XDG_VTNR',
+                     'DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR',
+                     'XKB_DEFAULT_LAYOUT', 'XKB_DEFAULT_MODEL', 'XKB_DEFAULT_VARIANT',
+                     'GDK_BACKEND', 'QT_QPA_PLATFORM', 'MOZ_ENABLE_WAYLAND')
+
+
+def _unquote_unit_value(raw):
+    """`systemctl show-environment` double-quotes values containing '$' and
+    backslash-escapes the '$', '"' and '\\' inside them."""
+    v = raw.strip()
+    if len(v) < 2 or v[0] != '"' or v[-1] != '"':
+        return v
+    v, out, i = v[1:-1], [], 0
+    while i < len(v):
+        if v[i] == '\\' and i + 1 < len(v):
+            out.append(v[i + 1])
+            i += 2
+        else:
+            out.append(v[i])
+            i += 1
+    return ''.join(out)
+
+
+def _session_environment(base=None):
+    """`base` (default: a copy of os.environ) with any display/session key it is
+    missing filled from `systemctl --user show-environment`. Fill-only: a value
+    this process already carries always wins, so an intentional override — and a
+    machine with no systemd user manager at all — behaves exactly as before.
+    Never raises; returns the merged dict."""
+    env = dict(os.environ if base is None else base)
+    if pc.IS_WINDOWS:
+        return env
+    try:
+        r = subprocess.run(['systemctl', '--user', 'show-environment'],
+                           capture_output=True, text=True, timeout=4)
+        if r.returncode != 0:
+            return env
+        for line in (r.stdout or '').splitlines():
+            if '=' not in line:
+                continue
+            key, val = line.split('=', 1)
+            key, val = key.strip(), _unquote_unit_value(val)
+            if key in _SESSION_ENV_KEYS and val and not env.get(key):
+                env[key] = val
+    except Exception:  # noqa: BLE001 - no systemd, no bus, old systemd: inherit as before
+        pass
+    return env
+
+
+_DESKTOP_ALREADY_UP = 'single-instance lock'
+
+
+def _desktop_death_reason(tail, code=None):
+    """Why a just-spawned desktop exited, or '' when nothing looks wrong.
+    Hermes Desktop is single-instance: a fast exit whose log mentions the lock is
+    the existing window being focused, not a failure."""
+    text = tail or ''
+    if _DESKTOP_ALREADY_UP in text:
+        return ''
+    for line in reversed([l.strip() for l in text.splitlines() if l.strip()]):
+        low = line.lower()
+        if 'missing x server' in low or '$display' in low:
+            return ('the Manager backend has no display in its environment — it '
+                    'started before the desktop session exported one. Restart it '
+                    'while logged in: systemctl --user restart vllm-manager-backend')
+        if 'wayland' in low and ('display' in low or 'connect' in low):
+            return 'the Manager backend has no Wayland display in its environment'
+        if 'platform failed to initialize' in low:
+            return ('Hermes Desktop could not open a display — the Manager backend '
+                    'has none in its environment; restart it while logged in: '
+                    'systemctl --user restart vllm-manager-backend')
+        if 'no such file or directory' in low or 'command not found' in low:
+            return f'the desktop launch command failed: {line}'
+    if code:
+        return f'Hermes Desktop exited at once (code {code}); see the launch log'
+    return ''
+
+
 def launch_hermes_desktop():
-    """Launch Hermes Desktop detached from the Manager. The backend is a user
-    unit carrying the session env (DBUS/Wayland), so the window lands on the
-    desktop. Prefers the installed desktop entry (the user's own launcher
-    line). Returns (pid, error)."""
+    """Launch Hermes Desktop detached from the Manager. The child env is the
+    inherited one plus anything the systemd user manager knows that this process
+    is missing (see _session_environment) — a user unit that starts before the
+    desktop session has no display, and Electron dies quietly without one.
+    Prefers the installed desktop entry (the user's own launcher line). The
+    child's output goes to logs/hermes-desktop-launch.log so a silent death can
+    be explained rather than swallowed. Returns (pid, error)."""
     if pc.IS_WINDOWS:
         cmd, err = _hermes_desktop_launch_windows(_hermes_msix_appid(), _hermes_bin())
         if not cmd:
@@ -1853,14 +1944,51 @@ def launch_hermes_desktop():
         cmd = [d['hermes_bin'], 'desktop', '--skip-build']
     if not cmd:
         return None, 'desktop entry Exec is empty'
+    env = _session_environment()
+    log_path = None
+    try:
+        LOG_DIR.mkdir(exist_ok=True)
+        log_path = LOG_DIR / 'hermes-desktop-launch.log'
+        # The spawned app keeps this descriptor open, so it accumulates across
+        # launches and runs; start a fresh one past a quarter megabyte.
+        if log_path.exists() and log_path.stat().st_size > 262144:
+            log_path.write_bytes(b'')
+        offset = log_path.stat().st_size if log_path.exists() else 0
+        logf = open(log_path, 'ab')
+    except OSError:
+        offset, logf = 0, subprocess.DEVNULL
     try:
         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL,
+                                stdout=logf, stderr=logf, env=env,
                                 **pc.detached_kwargs())
-        return proc.pid, ''
     except OSError as e:
+        if hasattr(logf, 'close'):
+            logf.close()
         return None, f'launch failed: {e}'
+    if hasattr(logf, 'close'):
+        logf.close()          # the child holds its own copy of the descriptor
+    # The wrapper exits on its own once Electron is up, so a child that is gone
+    # after a moment is not by itself news — what the child printed is. Read
+    # only what this launch appended (DEVNULL used to throw that away, which is
+    # how a missing display became an unexplainable silent button).
+    deadline = time.time() + 1.5
+    while proc.poll() is None and time.time() < deadline:
+        time.sleep(0.15)
+    code = proc.poll()
+    if code is None:
+        return proc.pid, ''
+    tail = ''
+    if log_path is not None:
+        try:
+            with open(log_path, 'rb') as fh:
+                fh.seek(offset)
+                tail = fh.read(4000).decode('utf-8', 'replace')
+        except OSError:
+            tail = ''
+    reason = _desktop_death_reason(tail, code)
+    if reason:
+        return None, reason
+    return proc.pid, ''
 
 
 def _hermes_memory_provider(profile=''):

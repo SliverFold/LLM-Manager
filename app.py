@@ -4759,7 +4759,7 @@ def switch_hermes_port():
         env['PATH'] = env.get('PATH', '') + os.pathsep + installer.hermes_extra_path()
         result = subprocess.run(
             ['hermes', 'config', 'set', 'model.base_url', base_url],
-            capture_output=True, text=True, timeout=10, env=env
+            capture_output=True, text=True, timeout=_HERMES_CLI_T, env=env
         )
         if result.returncode != 0:
             return jsonify({'success': False, 'message': f'Failed to set config: {result.stderr}'})
@@ -4866,7 +4866,7 @@ def set_hermes_context():
         env['PATH'] = env.get('PATH', '') + os.pathsep + installer.hermes_extra_path()
         result = subprocess.run(
             ['hermes', 'config', 'set', 'model.context_length', str(ctx)],
-            capture_output=True, text=True, timeout=10, env=env
+            capture_output=True, text=True, timeout=_HERMES_CLI_T, env=env
         )
         if result.returncode != 0:
             return jsonify({'success': False, 'message': f'Failed to set context_length: {result.stderr}'})
@@ -5586,7 +5586,7 @@ def get_hermes_webapp_link():
             cmd = ['hermes', '-p', profile, 'webapp', '--no-open', '--skip-build']
         result = subprocess.run(
             cmd,
-            capture_output=True, text=True, timeout=20, env=env
+            capture_output=True, text=True, timeout=_HERMES_CLI_T, env=env
         )
         output = (result.stdout or '') + (result.stderr or '')
         # Preferred: the one-use launch link (http://127.0.0.1:9120/webapp/launch#ticket=...
@@ -5770,10 +5770,37 @@ def _webapp_cli_env():
     return env
 
 
+# A cold `hermes` CLI is not one fixed cost. While a Hermes source update is
+# owed, its FIRST call runs the whole repair before it answers — measured 23 s
+# on a 2026-12-20 boot (Node deps, the desktop packaged-app build, skills sync).
+# The ceilings below were sized for the warm CLI (1-3 s), so that one-time
+# repair came back as subprocess.TimeoutExpired on the Chat and webapp paths and
+# the user saw a bare failure with no reason (the Next frontend logged repeated
+# 'socket hang up' on /api/hermes/webapp-access). Widen them, and pay the repair
+# off the request path at boot — see _hermes_cli_boot_warm.
+_HERMES_CLI_T = 60          # writes: 'hermes config set ...'
+_HERMES_CLI_T_READ = 45     # reads: 'config get', 'webapp --status'
+
+HERMES_UPDATE_HINT = ('The Hermes CLI cannot answer yet on this machine — an '
+                      'interrupted Hermes update has to finish first. Try again '
+                      'in a minute, or run `hermes update` in a terminal.')
+
+
+def _hermes_cli_cold(text):
+    """True when CLI output carries Hermes's own 'unfinished update' admission."""
+    return 'source update is unfinished' in (text or '')
+
+
 def _webapp_cfg_get(profile, key):
-    r = subprocess.run(_webapp_cli_argv(profile, ['config', 'get', key]),
-                       capture_output=True, text=True, timeout=15,
-                       env=_webapp_cli_env())
+    try:
+        r = subprocess.run(_webapp_cli_argv(profile, ['config', 'get', key]),
+                           capture_output=True, text=True, timeout=_HERMES_CLI_T_READ,
+                           env=_webapp_cli_env())
+    except (subprocess.TimeoutExpired, OSError, ValueError):
+        # A read that cannot be answered is a read of nothing — it must not
+        # abort the caller's whole status build (a cold CLI used to turn the
+        # Chat panel's GET into a 500 with only a traceback in the journal).
+        return ''
     if r.returncode != 0:
         return ''
     return (r.stdout or '').strip()
@@ -5869,11 +5896,15 @@ def _webapp_access_state(profile):
         out['message'] = ('Hermes Agent is not installed on this machine, so there is no '
                           'webapp to sign a phone into. Install it, then reopen this panel.')
         return out
+    cold = False
     try:
         r = subprocess.run(_webapp_cli_argv(profile, ['webapp', '--status']),
-                           capture_output=True, text=True, timeout=20,
+                           capture_output=True, text=True, timeout=_HERMES_CLI_T_READ,
                            env=_webapp_cli_env())
         text = (r.stdout or '') + (r.stderr or '')
+    except subprocess.TimeoutExpired:
+        cold = True
+        text = 'error: the hermes CLI did not answer in time'
     except Exception as e:
         text = f'error: {e}'
     # 'Serving at http://0.0.0.0-spin:9120 (this machine's own clients use ...)'
@@ -5890,6 +5921,12 @@ def _webapp_access_state(profile):
         out['status_line'] = text.strip()[:160]
     out['lan_serving'] = bool(out['serving']) and out['serving_host'] not in \
         ('127.0.0.1', '::1', 'localhost', '0.0.0.0')
+    if cold or _hermes_cli_cold(text):
+        # A status read that never reached the CLI must not come back as
+        # 'not serving' — that tells the user to start something that is
+        # already fine. Name the blocker they can actually clear.
+        out['cli_cold'] = True
+        out['message'] = HERMES_UPDATE_HINT
     # The host gateway reads webapp.host from the DEFAULT root's config, so
     # 'wants LAN' is judged there (for a dedicated-gateway profile this can
     # over-eagerly ask the question — harmless: the probe is a local socket
@@ -6000,7 +6037,7 @@ def set_webapp_access():
             for home in homes:
                 r = subprocess.run(_webapp_cli_argv(home, ['config', 'set',
                                                               'dashboard.basic_auth.password_hash', '']),
-                                   capture_output=True, text=True, timeout=30, env=env)
+                                   capture_output=True, text=True, timeout=_HERMES_CLI_T, env=env)
                 if r.returncode != 0:
                     return jsonify({'success': False, 'message': ((r.stdout or '') + (r.stderr or '')).strip()[:200]}), 400
             subprocess.run(_webapp_cli_argv(profile, ['webapp', '--host', '127.0.0.1',
@@ -11883,14 +11920,14 @@ def _verify_hermes_key_ref(profile, pdir, api_key, env):
     """
     try:
         r = subprocess.run(['hermes', '-p', profile, 'config', 'get', '--raw', 'model.api_key'],
-                           capture_output=True, text=True, timeout=30, env=env)
+                           capture_output=True, text=True, timeout=_HERMES_CLI_T, env=env)
         got = (r.stdout or '').strip()
     except Exception:
         return
     if got == api_key:
         return
     subprocess.run(['hermes', '-p', profile, 'config', 'set', 'model.api_key', api_key],
-                   capture_output=True, text=True, timeout=30, env=env)
+                   capture_output=True, text=True, timeout=_HERMES_CLI_T, env=env)
 
 
 def _apply_profile_settings(profile, pdir, settings, env, force=False):
@@ -11928,7 +11965,7 @@ def _apply_profile_settings(profile, pdir, settings, env, force=False):
             changed.append((key, val))
     for key, val in changed:
         subprocess.run(['hermes', '-p', profile, 'config', 'set', key, val],
-                       capture_output=True, text=True, timeout=30, env=env)
+                       capture_output=True, text=True, timeout=_HERMES_CLI_T, env=env)
     if api_val is None:
         return
     key_hash = hashlib.sha256(api_val.encode('utf-8')).hexdigest()
@@ -11939,7 +11976,7 @@ def _apply_profile_settings(profile, pdir, settings, env, force=False):
         current = False
     if not current:
         subprocess.run(['hermes', '-p', profile, 'config', 'set', 'model.api_key', api_val],
-                       capture_output=True, text=True, timeout=30, env=env)
+                       capture_output=True, text=True, timeout=_HERMES_CLI_T, env=env)
         _verify_hermes_key_ref(profile, pdir, api_val, env)
         try:
             marker.write_text(key_hash + '\n', encoding='utf-8')
@@ -18470,6 +18507,32 @@ if __name__ == '__main__':
             pass
     threading.Thread(target=_installer_boot_warm, daemon=True,
                      name='installer-warm').start()
+
+    # Hermes CLI boot warm. While a Hermes source update is owed, the FIRST
+    # `hermes` call runs the whole repair before it answers — measured 23 s on a
+    # 2026-12-20 boot (Node deps, the desktop packaged-app build, skills sync).
+    # The Chat/webapp routes shell out with tens-of-seconds ceilings, so right
+    # after a reboot every one of them died inside that repair and the card
+    # showed a failure with no reason. Pay the repair here, off the request
+    # path. Deliberately read-only: never `hermes update` from here — it
+    # restarts gateways, which end live Hermes sessions.
+    def _hermes_cli_boot_warm():
+        try:
+            argv = _webapp_cli_argv('', ['config', 'get', '--raw', 'model.default'])
+        except ValueError:
+            return          # no Hermes on this box: nothing to warm
+        try:
+            t0 = time.time()
+            subprocess.run(argv, capture_output=True, text=True, timeout=600,
+                           env=_webapp_cli_env())
+            took = time.time() - t0
+            if took > 8:
+                print(f'hermes: first CLI call took {took:.0f}s — an owed Hermes '
+                      f'update had to finish before it could answer', flush=True)
+        except Exception as e:
+            log_issue('hermes-cli', f'boot CLI warm-up: {e}')
+    threading.Thread(target=_hermes_cli_boot_warm, daemon=True,
+                     name='hermes-cli-warm').start()
 
     # Metrics shim: universal throughput capture for backends with no
     # native telemetry (enrolled cards; see shim.py). Background thread —

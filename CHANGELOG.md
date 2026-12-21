@@ -2,6 +2,55 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.616] - 2026-12-20
+
+**Hermes Chat would not open from the dashboard, and the cause was 18 seconds of
+boot ordering.** The Manager backend is a systemd user unit; on this boot it started at
+16:44:20 and Plasma exported the session environment at 16:44:38. The desktop the
+**Launch** button spawns inherits the backend's environment, so that environment carried
+`DBUS_SESSION_BUS_ADDRESS` but no `DISPLAY`, `WAYLAND_DISPLAY` or `XAUTHORITY` — Electron
+died at `Missing X server or $DISPLAY`, its output went to `DEVNULL`, and
+`GET /api/hermes/desktop` still answered `built: true`, so the card looked healthy while
+the spawn could never work. An A/B probe said it exactly: the CLI launch line with no
+display variables dies in 2 s, the same line plus the session variables reaches
+`another Hermes Desktop instance holds the single-instance lock; exiting` — which is a
+*success*, because it means the window focused.
+
+Three layers shipped, because a silent GUI spawn is the bug worth closing rather than the
+one timer that happened to lose today. `installer._session_environment` completes the
+child env from `systemctl --user show-environment` — an allow-list of the seven session
+variables, filled only where missing (an intentional blank stays blank), cached, and never
+raising; it asks nothing on Windows, where desktop launch goes through
+`explorer.exe appid:…`. The child's stdout/stderr now go to
+`logs/hermes-desktop-launch.log` next to the job logs, and the launch is **confirmed**:
+the process is watched for 1.5 s, and a death is read back out of that log —
+`Missing X server or $DISPLAY` comes back as *"Hermes Desktop could not open a display —
+restart the Manager backend while logged in: systemctl --user restart
+vllm-manager-backend"*, a missing command names itself, and the single-instance line is
+explicitly not an error. Detection was already filesystem-only, which is why the card
+could look fine; the launch is the only thing that can answer whether a window appeared.
+
+**The other half of the incident was a cold `hermes` CLI, and it was lying about the
+webapp.** While a Hermes source update is owed, the first CLI call runs the whole repair —
+Node dependencies, the packaged-app build, skills sync — measured **23 s** here before it
+printed a word. The Chat panel's reads were capped at 15/20/30 s, so on the first minutes
+of a boot the panel's status call timed out inside that repair, the route 500'd, and the
+card reported a webapp that was simply not running. Reads now get 45 s and writes 60 s
+(the webapp bind keeps its 180 s), a status read that cannot be answered is a read of
+nothing instead of an exception that aborts the whole status build, and a timed-out CLI is
+named as its own state: `cli_cold: true` with *"the Hermes CLI is busy finishing an update
+it owes"* rather than a launch failure. The repair is now paid at backend start in a
+background thread (`hermes config get model.default`) — deliberately read-only:
+`hermes update` restarts gateways, which ends live Hermes sessions, and the Manager has no
+business doing that to someone's chat.
+
+Eight new tests (session-env completion, its allow-list, no-override and
+never-raise paths, the four death signatures, a launch that must hand the child a display
+and its own log, and the cold-CLI status answer); 747 pass, `tsc --noEmit` clean. Live on
+the box that could not launch: the restarted backend carries `DISPLAY=:0
+WAYLAND_DISPLAY=wayland-1`, `POST /api/hermes/desktop/launch` returned a pid, and the new
+log captured the real child output including the single-instance line.
+
 # [0.5.615] - 2026-12-20
 
 **The CodeQL sweep went from 66 open alerts to 0, and the last part of it is a

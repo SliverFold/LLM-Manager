@@ -57,6 +57,34 @@ def test_sign_in_link_refuses_plainly(monkeypatch):
     assert code == 400 and 'not installed' in body['message']
 
 
+def test_a_cold_cli_is_named_instead_of_blaming_the_webapp(monkeypatch):
+    """Linux boot, 2026-12-20: an owed Hermes update made the FIRST cli call take
+    23 s (Node deps, packaged-app build, skills sync). The Chat panel's status
+    read timed out inside that repair, the route 500'd, and the card claimed the
+    webapp was down. A slow CLI is its own state now."""
+    import subprocess
+
+    monkeypatch.setattr(backend.shutil, 'which',
+                        lambda name, path=None, **kw: '/usr/bin/hermes'
+                        if name == 'hermes' else None)
+
+    def cold(*a, **k):
+        raise subprocess.TimeoutExpired(cmd='hermes', timeout=k.get('timeout', 0))
+
+    monkeypatch.setattr(backend.subprocess, 'run', cold)
+    # A read that cannot be answered must not raise into the caller's build.
+    assert backend._webapp_cfg_get('', 'gateway.webapp.host') == ''
+    with backend.app.test_request_context('/api/hermes/webapp-access'):
+        resp = backend.get_webapp_access()
+    assert resp.status_code == 200
+    data = json.loads(resp.get_data())
+    assert data['cli_cold'] is True and data.get('serving') is not True
+    assert 'update' in data['message'].lower()
+    # The cold CLI is the named cause — it must not be reported as a webapp
+    # that is simply not running (that sends people to the launch button).
+    assert 'not running' not in data['message'].lower()
+
+
 def test_apply_refuses_before_any_step(monkeypatch):
     _no_hermes_cli(monkeypatch)
     with backend.app.test_request_context('/api/hermes/webapp-access', method='POST',
