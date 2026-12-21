@@ -2,6 +2,40 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.618] - 2026-12-20
+
+**Eighty routes swept on the Windows guest; one answered wrong, and it was the Hermes
+Chat button.** The guest had been asleep since Pass 13 (0.5.603) while thirteen releases
+went past it, so it was taken to 0.5.617 through the shipped `install-manager.ps1 -Tag`
+path and every GET surface was called against the installed backend: 79 routes answered,
+11 returned a non-200, and comparing that list against the 0.5.597 sweep left exactly one
+drift — `/api/hermes/webapp-link` had gone **400 → 500** once Hermes itself was installed.
+The reason was Windows-only and invisible from Linux. The Chat button asks the CLI for a
+one-time link with `hermes webapp --no-open --skip-build`, and `--skip-build` refuses
+outright when there is no built Webapp renderer: `scripts/install_hermes.sh` runs
+`hermes webapp --build-only` during a Linux install, while the Windows Hermes box came from
+`install.ps1`, which never builds one. So the CLI's refusal text became this route's 500
+body — a crash-shaped answer to a state that has a fix. `installer.hermes_webapp_renderer()`
+now answers whether that renderer exists (missing, or present-but-empty), and the route
+returns **503** with `needs_build: true` and the command that fixes it
+(`hermes webapp --build-only`, Node required) instead of spawning a CLI it knows will
+refuse. Next to it sat the same mistake this repo has been closing since 0.5.614:
+`_hermes_win_built()` probed `Path.home()/.hermes/hermes-agent/...`, and a real Windows
+install keeps its home at `%LOCALAPPDATA%\hermes`, so a box with Hermes Desktop built
+reported `built: false`. Both probes now go through `hermes_root()` via the new
+`hermes_install_tree()` seam. `tests/test_windows_hermes_webapp.py` pins the renderer
+lookup in a Windows-shaped home, the empty-directory case, the desktop-build probe at the
+`%LOCALAPPDATA%` layout, and both halves of the route: 503 + `needs_build` with **no CLI
+spawned** when the renderer is missing, and the ordinary launch ticket when it is there.
+Proved on the guest by overlaying the two patched files into the installed tree, restarting
+the backend with `manager.ps1 restart -Component backend`: the identical request that
+returned 500 at 0.5.617 now returns 503 with `hermes webapp --build-only` in the body.
+`docs/windows-parity-plan.md` also caught up: it had stopped at Pass 14 (0.5.604), two of
+its sections were both numbered Pass 10, and 0.5.606 → 0.5.617 lived only in commit
+messages — now a Pass 14b backfill, with the duplicate renumbered Pass 12b.
+
+---
+
 # [0.5.617] - 2026-12-20
 
 **The front page still told Windows users that long-term memory was not for them.**

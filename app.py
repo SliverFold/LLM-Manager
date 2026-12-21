@@ -5581,6 +5581,17 @@ def get_hermes_webapp_link():
             return jsonify({'success': False,
                             'message': 'Hermes Agent is not installed on this machine, so it '
                                        'cannot open a webapp for a cloud endpoint.'}), 400
+        if installer.hermes_webapp_renderer() is None:
+            # Windows ships this way: install.ps1 puts Hermes on the box but never
+            # builds the Webapp renderer (scripts/install_hermes.sh does on Linux),
+            # so the CLI refused `--skip-build` and this route answered a 500 whose
+            # body was raw CLI output — the same class as the Docker-less 500s. A
+            # renderer that was never built is a state with a named fix.
+            return jsonify({'success': False, 'needs_build': True,
+                            'message': 'The Hermes Webapp has never been built on this '
+                                       'machine, so there is nothing to open. Run '
+                                       '"hermes webapp --build-only" in a terminal once '
+                                       '(needs Node), then Chat works.'}), 503
         cmd = ['hermes', 'webapp', '--no-open', '--skip-build']
         if profile:
             cmd = ['hermes', '-p', profile, 'webapp', '--no-open', '--skip-build']

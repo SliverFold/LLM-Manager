@@ -1077,7 +1077,7 @@ retries, so one toggle can leave three child pids in the log.
 `proc_pid` (no `job` id until finished) — a poller matching `$s.jobs.$jid`
 silently watches nothing.
 
-# Pass 10 — gateway live on the VM; OV key gap found and fixed
+## Pass 10 — gateway live on the VM; OV key gap found and fixed
 
 - LiteLLM gateway ran E2E on Windows for the first time: installer job ->
   venv + litellm[proxy] 1.114.2, card start wrote config.yaml from the RUNNING
@@ -1101,7 +1101,7 @@ silently watches nothing.
   (argv is world-readable to process queries — this harness proves it daily).
   Card UI fields for the keys remain pending.
 
-# Pass 11 — Hermes on Windows: real install reshapes the OV card (GREEN)
+## Pass 11 — Hermes on Windows: real install reshapes the OV card (GREEN)
 
 Installed Hermes v1.0.7 (official install.ps1) on the guest. Three durable facts,
 each silently breaking the OV card before the fix:
@@ -1141,7 +1141,7 @@ chain backend -> openviking-server.exe (backend spawned it itself, no manual
 start); cold `ov find` scored 0.846 through the host bridges. Hermes needs no
 autostart (user-launched).
 
-# Pass 12 — Update All on Windows
+## Pass 12 — Update All on Windows
 
 POST /api/installer/update-all on the guest: llama.cpp, LiteLLM, KoboldAI all
 `done` in ~40 s total; Hermes honestly `skipped` (its job drives
@@ -1160,7 +1160,12 @@ x2, plugin 'already up to date', card installed+running after. Known noise:
 hermes plugins refresh prints 'Skipped Node deps' warning — Hermes CLI's own
 line, plugin works.
 
-## Pass 10 — Stack backup/restore E2E on the VM: tars speak '/', and -Wait lies
+## Pass 12b — Stack backup/restore E2E on the VM: tars speak '/', and -Wait lies
+
+*(Renumbered from a second "Pass 10" on 2026-12-20: this pass ran after Pass 12
+(Update All) and before Pass 13 (self-update on the installed tree), and the
+document had two sections with the same number — one of them at heading level
+`#`. Nothing else in the file cross-references this number.)*
 
 Backup ran green on the guest; restore rejected its OWN snapshot:
 `Archive contains unexpected path: config\bench_reference.json`.
@@ -1317,3 +1322,132 @@ launches (rc 0) at the point where `shutil.which` alone returns `None`.
 `aider` (`~/.local/bin`) and `lms` (`~/.lmstudio/bin`) were left as they were: neither has
 a Windows installer in the manager, and their Windows layout is unverified rather than
 imagined.
+
+---
+
+## Pass 14b — backfill: what 0.5.606 → 0.5.617 changed on Windows
+
+This section was written on 2026-12-20. Thirteen releases landed after Pass 14 and the
+plan never mentioned them: their whole record was commit messages, which is the wrong
+place for a gate document. Each row below is the commit's own claim plus where it was
+witnessed. Nothing here re-verifies them — Pass 15 re-entered the guest at the end of the
+run and found what the sweep could still see.
+
+**Liveness said "alive" about a corpse (`054f279`, 0.5.606).** Jobs start with `Popen` and
+are never waited on, so on POSIX the killed leader stays in the pid table as a zombie:
+`psutil.pid_exists` answers True and `os.getpgid` still resolves it, so `pc.pid_alive` and
+`pc.group_alive` — the answer the Training Center card and bench status both read — called a
+stopped engine running. Measured after `kill_group`: leader zombie, both probes True. Both
+now discount zombies, and `group_alive` falls back to "does any member of the group live?"
+so a launcher that died while its children keep working still counts as running.
+
+**A second install used to steal the first one's autostart (`c806c38`, 0.5.607).**
+`setup.ps1` registered `LLM-Manager Backend` / `LLM-Manager Frontend` with `-Force` in
+whichever directory it was installing into, so a `-To <other dir>` run rewrote the tasks to
+the new copy's launcher — and `-NoAutostart` then disabled them. Witnessed on the guest:
+both tasks pointed at `C:\Manager-preq\windows\launcher.ps1`, state Disabled, while the
+primary kept answering on 9000 only because it was already in memory. The next boot would
+have started nothing, and no read of the running install reveals it.
+`manager.ps1` got the matching half (`bd23f60`): it had resolved those tasks **by name**, so
+from a second install `status` printed the first install's task as `task: Ready`, `start`
+started the other install, and `stop` stopped it. A task is now identified by the launcher
+path inside its action — `Get-OwnTask` returns only a task that runs this install's
+launcher, `Get-TaskOwner` names whoever does hold the name, and `status` prints
+`not ours: runs <dir>`.
+
+**Docker stopped being a prerequisite the Manager could only name.** It was demanded in
+~40 call sites with one sentence covering four different failures (nothing installed / no
+daemon answering / socket not writable / client the probe cannot find), and the fourth was
+the common Windows one: Docker Desktop keeps `docker.exe` in its own folder and only puts it
+on PATH once the desktop app has run, so a Manager service that started earlier saw a
+working install as `docker not found`. `platform_compat.ensure_docker_on_path` fixes the
+process PATH once at import — including for spawned jobs — instead of a resolver per call
+site (`4abce12`). Detection then split into the states it can actually distinguish, and the
+Docker card became its own surface saying which state it found (336adef, 829df0e). Two
+Windows-only probe bugs came out of the same guest runs: `wsl.exe` writes UTF-16LE that
+PowerShell 5.1 decodes into a string with a NUL between every character, so a `-text` match
+on "not installed" could never fire and control characters went into the job log the card
+renders (`667c5bf` — strip NULs in `Invoke-NativeProbe`, take WSL2 presence from
+`wsl --status`'s exit code); and that same check wrapped its one useful line in
+`+ CategoryInfo : NotSpecified … NativeCommandError` because PS 5.1 merges native stderr
+into ErrorRecord objects (`8f30b35` — unwrap to the message).
+
+**CI was saying the truth about the tests (`e136c1d`, 0.5.613).** Five failures on
+`windows-latest`, every Linux run green: three asserted a box with no Docker (GitHub's
+Windows runners ship Docker Desktop with an answering engine), one raised its fake CLI as a
+POSIX script Windows cannot launch, one ran the Linux install script under Git Bash. Each
+now names its shard. The byte check behind it caught a real one: Windows checkouts were
+rewriting `scripts/*.sh` to CRLF, so `.gitattributes` pins shell scripts to LF (60ff432).
+
+**The profile-name seam got closed once (93bf262, b19ed80, 20ebfd6, 5e6e5fd).** A profile id
+off a route body went into `<hermes home>/profiles/<name>` and the allow-list already there
+let a bare `..` through; twenty-seven of sixty-six CodeQL alerts sat on that one seam. Both
+the name and the resolved directory are checked now, job kinds (which build a shell-script
+name) get the same guard, and the OpenViking wiring creates the profile `.env` at `0600`
+instead of the umask default. `install-manager.ps1` also says *right-click → Run with
+PowerShell*, because double-clicking a `.ps1` opens an editor and the install never begins.
+
+**0.5.616–0.5.617 are Linux-shaped and stay out of the Windows column.** The Chat-launch fix
+was a systemd/Plasma environment race for a spawned Electron desktop; Windows does not have
+that failure mode, and nothing in it was re-proved there. 0.5.617 corrected the README
+where it still called OpenViking unported. The Windows-only consequence worth carrying:
+`hermes update` is still skipped on Windows (Pass 12), and Pass 15 below is what the guest
+found the first time the whole route surface was swept after these thirteen releases.
+
+---
+
+## Pass 15 — 0.5.618: the guest comes back up to date, 80 routes swept, and the Chat button's last 500
+
+The VM had not been opened since Pass 13 (0.5.603, `ae1101c-202612201205`) while thirteen
+releases went past it. Booting it and updating it is the only gate item on the list that
+needs neither a GPU nor a Store account, so it ran first.
+
+**Upgrade path re-proved across thirteen releases.** `install-manager.ps1 -Tag v0.5.617`
+into the existing tree: rc 0, backend and frontend tasks `Running`, ports 9000/3000
+listening, "LLM Manager 0.5.617 installed at
+`C:\Users\mgrtest\AppData\Local\Programs\llm-manager`". Config, `.venv` and OpenViking state
+survived, as Pass 13 established; nothing new broke across the Docker card, the autostart
+guard, the liveness fix or the profile-seam work.
+
+**Route sweep, not spot checks.** The GET surface was harvested from `app.py`'s decorators
+(80 paths) and called against the installed backend over loopback. 79 answered something,
+11 with a non-200: `400 /api/basalt/options`, `400 /api/benchmarks/results`,
+`500 /api/hermes/webapp-link`, `404 /api/installer/logs`,
+`400 /api/installer/media/models`, `400 /api/installer/searxng/engines`,
+`400 /api/media/backend/logs`, `404 /api/media/gallery/file`,
+`404 /api/media/gallery/thumb`, `400 /api/media/logs`,
+`404 /api/model-access/friend/script`. Every one of those but one is a route that wants
+parameters the sweep does not send (a 400 for a missing body) or a sub-path with nothing
+behind it (a 404 for a file id). Diffed against the 0.5.597 sweep, exactly one had
+**drifted**: `/api/hermes/webapp-link` went 400 → 500 — 400 when Hermes was not installed,
+500 now that it is.
+
+**Root cause: the CLI's refusal became the route's crash.** The Chat button mints a one-use
+link with `hermes webapp --no-open --skip-build`. `--skip-build` refuses outright when the
+Webapp renderer (`<hermes home>/hermes-agent/apps/desktop/dist-webapp`) does not exist, and
+on Windows it never does: `scripts/install_hermes.sh` runs `hermes webapp --build-only`
+during a Linux install, while the Windows box got Hermes from `install.ps1`, which does not
+build it. The route pasted that refusal into a 500 body. `installer.hermes_webapp_renderer()`
+now answers the state (absent, or present-but-empty, resolved through `hermes_root()` via
+the new `hermes_install_tree()`), and the route answers **503 + `needs_build: true`** naming
+`hermes webapp --build-only` instead of spawning a CLI that is certain to refuse. The probe
+beside it was lying in the same direction: `_hermes_win_built()` globbed
+`Path.home()/.hermes/...`, and a real Windows home is `%LOCALAPPDATA%\hermes` — so a Desktop
+build that exists there is invisible. Same class as the 0.5.614/0.5.615 profile-home seam:
+code that assumes the POSIX home layout on a box that does not have it.
+
+**Proved by overlay, before releasing.** `app.py` and `installer.py` were copied into the
+installed 0.5.617 tree (the pre-overlay files saved to `out617\*.bak617`), `py_compile`
+clean, backend restarted with `windows\manager.ps1 restart -Component backend`. The same
+request that had returned 500 returned **503** with
+`{"needs_build": true, "message": "… hermes webapp --build-only …"}`.
+
+**And then the next wall, measured rather than assumed.** Running the fix's own advice on
+the guest worked: `hermes webapp --build-only` returned 0 in **193 s** and produced a
+15-file renderer. With that in place the pre-flight stops firing (correctly) and the route
+went back to a 500 — now `{"message": "Timed out minting the webapp link"}`, i.e. the CLI
+call itself outlives `_HERMES_CLI_T` (60 s). So on Windows the Chat button is *honest* and
+still not *working*: the mint call needs either a longer ceiling or the same cold-start
+treatment 0.5.616 gave Linux (`cli_cold`, background repair at backend start). Direct CLI
+timings — first call after the build vs a warm second call — are what decide which, and that
+probe is the first thing to run in Pass 16.

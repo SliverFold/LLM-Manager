@@ -1742,12 +1742,40 @@ def _hermes_msix_appid():
     return appid
 
 
+def hermes_install_tree():
+    """The Hermes SOURCE tree (its config/home root is one level up).
+
+    Resolved through hermes_root(), never Path.home(): on Windows a real
+    install.ps1 layout keeps the home at %LOCALAPPDATA%\\hermes and ~/.hermes
+    does not exist, so anything probed under the home directory is invisible.
+    """
+    return hermes_root() / 'hermes-agent'
+
+
+def hermes_webapp_renderer():
+    """Path of the built Webapp renderer, or None when it was never built.
+
+    `hermes webapp --skip-build` — the form every Chat button uses — refuses
+    outright when this is missing. Linux never hits that because
+    scripts/install_hermes.sh runs `hermes webapp --build-only` at install
+    time; a Windows box gets Hermes from install.ps1, which does not build it,
+    so its Chat buttons used to fail with a 500 whose text was raw CLI output.
+    """
+    p = hermes_install_tree() / 'apps' / 'desktop' / 'dist-webapp'
+    try:
+        if p.is_dir() and any(p.iterdir()):
+            return p
+    except OSError:
+        pass
+    return None
+
+
 def _hermes_win_built():
     """Windows: is there a Hermes Desktop to start? Either a package is
     registered (Store/MSIX) or the source installer has built one. The build
     folder is globbed, not named, because electron-builder's directory and exe
     follow the product name rather than a constant we control."""
-    root = Path.home() / '.hermes' / 'hermes-agent' / 'apps' / 'desktop' / 'release'
+    root = hermes_install_tree() / 'apps' / 'desktop' / 'release'
     try:
         for d in root.glob('*unpacked*'):
             if any(f.suffix.lower() == '.exe' for f in d.glob('Hermes*.exe')):
