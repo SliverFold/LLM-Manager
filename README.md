@@ -34,10 +34,10 @@ get help, and share what you're building.
 
 - **Windows runs the Manager natively.** One PowerShell command, no administrator
   rights: the dashboard, the LiteLLM gateway, the GPU monitor (NVIDIA and AMD), the
-  model installers, Hermes profiles, the Model Map, Media Curation and remote access
-  all work on Windows itself — not through a VM. The two areas that are not there yet
-  (fine-tuning, OpenViking) say so on the card and name the reason instead of failing
-  quietly.
+  model installers, Hermes profiles, the Model Map, Media Curation, OpenViking memory
+  and remote access all work on Windows itself — not through a VM. The one area that
+  is not there yet (fine-tuning) says so on the card and names the reason instead of
+  failing quietly.
 - **One URL in front of everything.** The **LiteLLM gateway** card publishes every
   running model — local or cloud — as a single OpenAI-compatible endpoint, with
   separate keys per device, per friend and per app, each revocable on its own.
@@ -201,17 +201,22 @@ cards including endpoint switching and profile discovery under `%LOCALAPPDATA%`,
 ComfyUI and the other media backends' start/stop, **Media Curation** with
 Recycle-Bin delete, the **Model Map** with real folder sizes, benchmarks, Tailscale
 and Manager-to-Manager peers, and one-click installers for llama.cpp, Ollama,
-LM Studio, ComfyUI, Basalt, the LiteLLM gateway, KoboldCpp, LocalAI, llamafile and
-InvokeAI.
+LM Studio, ComfyUI, Basalt, the LiteLLM gateway, KoboldCpp, LocalAI, llamafile,
+InvokeAI and **OpenViking** (the memory server, its embedding endpoint or the
+Manager supervising it itself, plus the Hermes profile wiring under
+`%LOCALAPPDATA%\hermes`).
 
 **Through Docker Desktop:** vLLM and the other container-only engines
 (`docker pull vllm/vllm-openai:latest` first) — same card, same buttons.
 
-**Not on Windows yet:** the **Training Center**, and **OpenViking's install step**
-(the package itself has Windows wheels, and either run mode works there — see
-the card explains both modes — but there is no Windows
-install script yet). Both are refused on the card with the reason named rather
-than hidden. What is being ported, and how far it has got:
+**Not on Windows yet:** the **Training Center** — Unsloth Studio and LLaMA-Factory both
+pre-seed a full torch trio from vendor indexes, and there is no verified Windows build of
+those index sets, so a training run that silently lands on CPU torch is worse than one
+that refuses to start. It is refused on the card with the reason named rather than hidden,
+and porting an engine lifts the gate by itself. **OpenViking is no longer on this list**:
+its Install button was proved end-to-end on a Windows test VM — install job green, server
+running under the Manager's own supervisor, semantic recall scoring 0.76–0.85, and still
+up after a full reboot. What is being ported, and how far it has got:
 [docs/windows-parity-plan.md](docs/windows-parity-plan.md).
 
 ---
@@ -621,7 +626,8 @@ installers: **Unsloth Studio** and **LLaMA-Factory** (LLaMA Board).
 **On Windows**, llama.cpp, Ollama and LM Studio run as native Windows processes and
 the LiteLLM gateway installs and serves there too; the container-based engines
 (vLLM, Strata, Paiton) go through Docker Desktop with the same cards and buttons.
-The Training Center and OpenViking are the two areas not on Windows yet.
+The Training Center is the one area not on Windows yet; **OpenViking** memory installs
+and runs there too.
 
 Beyond those service backends (and ComfyUI, above), the Installers section
 installs **media and extra engines** — image, video, audio and additional
@@ -881,6 +887,7 @@ MIT — see [LICENSE](LICENSE).
 
 ## Changelog
 
+- 0.5.617 (2026-12-20): **The front page still told Windows users that long-term memory was not for them** — OpenViking left the "not on Windows yet" list at 0.5.575 and the dashboard has offered its Install button there ever since (`openviking` in `WIN_INSTALLER_KINDS`, no `WINDOWS_UNPORTED_WHY` entry, pinned by `tests/test_openviking_windows.py`), with a real guest install behind it: job green, server supervised by the Manager, `ov find` at 0.765–0.846, still listening after a reboot. Three README passages still called it unported. The Training Center is the only area left on that list, and OpenViking now sits with what runs natively — proved on a test VM, not yet on a GPU desktop. Docs only; no code changed.
 - 0.5.616 (2026-12-20): **Hermes Chat would not open from the dashboard, and the cause was 18 seconds of boot ordering.** The Manager backend (a systemd user unit) started at 16:44:20 and Plasma exported the session environment at 16:44:38, so the desktop the **Launch** button spawns had no `DISPLAY`, `WAYLAND_DISPLAY` or `XAUTHORITY` — Electron died at *Missing X server or $DISPLAY*, its output went to `DEVNULL`, and the card still answered **built: true**. The child env is completed from the systemd user manager now, its output goes to a log, and a fast death comes back named — *could not open a display, restart the Manager backend while logged in* — instead of a silent nothing. The same boot's second half: while a Hermes update is owed, the first CLI call pays for the whole repair (23 s measured here), which blew the Chat panel's 15 s reads and got reported as a webapp that is not running. That state is now called what it is (`cli_cold`), the reads got room, and the repair is paid at backend start in a background thread — a read-only call, because `hermes update` restarts gateways and ends live sessions. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.615 (2026-12-20): **The CodeQL alerts got an audit trail instead of a shrug, and a double-clicked `.ps1` stopped opening Notepad.** The sweep's 66 open alerts are at 0, and the last 38 are dismissals that name the guard already holding rather than a blank *false positive*: two barrier attempts proved the Hermes profile-name seam is load-bearing (a containment check CodeQL does not model in Python), so `installer._hermes_profile_home` proves the profile directory sits under the profiles root and ids/job kinds pass `secure_filename`. `install-manager.ps1` says how to start it — right-click → *Run with PowerShell* — because double-clicking a `.ps1` opens an editor and the install never begins. Details in [CHANGELOG.md](CHANGELOG.md).
 - 0.5.614 (2026-12-20): **A Hermes profile name could walk out of `profiles/`, and an API key sat world-readable until the next boot.** Twenty-seven of CodeQL's 66 alerts sat on one seam: a profile id off a route body going into `<hermes home>/profiles/<name>` — and the allow-list already there let a bare `..` through. Two seams check the name **and** the resolved directory now, job kinds get the same guard (they build a shell-script name), and the OpenViking wiring creates the profile `.env` at `0600` instead of the umask default of 0644. Eight new tests, seven of which fail against the old code. Details in [CHANGELOG.md](CHANGELOG.md).

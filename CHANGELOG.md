@@ -2,6 +2,26 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.617] - 2026-12-20
+
+**The front page still told Windows users that long-term memory was not for them.**
+OpenViking left the "not on Windows yet" list at 0.5.575: the card's Install button
+drives `scripts/windows/install_openviking.ps1`, `tests/test_openviking_windows.py`
+pins `openviking in WIN_INSTALLER_KINDS` and asserts it carries **no**
+`WINDOWS_UNPORTED_WHY` entry, and the parity plan's Passes 8/9/11 witnessed a real
+install on the Windows test VM — job green end-to-end, `openviking-server.exe`
+spawned and supervised by the Manager itself, `ov find` scoring 0.765–0.846, and the
+server still listening after a full guest reboot. The dashboard had caught up; the
+README had not, and it was the one surface a stranger reads: three passages still
+named OpenViking as unported, one of them inside the "Not on Windows yet" block that
+also explained why. The Training Center is now the only entry there — Unsloth Studio
+and LLaMA-Factory pre-seed a full torch trio from vendor indexes with no verified
+Windows build — and OpenViking moves onto the list of what runs natively there, with
+the honest qualifier that it is proved on a test VM, not yet on a GPU desktop. No
+code changed: this is the docs matching a gate the tests already enforce.
+
+---
+
 # [0.5.616] - 2026-12-20
 
 **Hermes Chat would not open from the dashboard, and the cause was 18 seconds of
