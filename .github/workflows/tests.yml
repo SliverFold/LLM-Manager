@@ -20,6 +20,13 @@ jobs:
           cache: pip
           cache-dependency-path: requirements*.txt
       - run: python -m pip install -r requirements-dev.txt
+      # The runner images carry no ffmpeg, so every encode-backed test skipped on CI and
+      # v0.5.619 shipped with the VP8 path untested there -- one test even assumed the
+      # cache directory existed and failed for that reason alone. One apt line buys the
+      # real encode, the cache-hit and the single-flight tests on every push. Windows
+      # keeps its skips: no cheap equivalent, and the refusal paths are covered there.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       # The Windows installer dry-run tests resolve real GitHub releases through
       # api.github.com, which serves 60 requests/hour per IP -- and runners share
       # IPs, so an unauthenticated run eventually reads as a broken installer

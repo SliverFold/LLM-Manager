@@ -2,6 +2,22 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.620] - 2026-12-20
+
+**A preview test that could only pass on a box with ffmpeg.** The `Tests` run on v0.5.619
+failed on both shards while its AppImage and Windows package built clean, because
+`test_encode_fails_cleanly` asked what a failed encode leaves behind and answered by reading
+the cache directory. `preview_for` returns *before* it creates that directory when there is
+no encoder to try, and the runners have none — so the assertion only ever ran on a dev box
+like this one. The fallback behaved the same everywhere; the test was the part that couldn't
+see it. It now supplies its own `ffmpeg`, so the failed-encode path is exercised on a runner
+that has no encoder: 5 passed / 3 skipped with none, 8 passed with one. And the Linux shard
+now installs ffmpeg, so the real VP8/Opus encode, the cache-hit and the single-flight tests
+run on every push instead of skipping on every runner. No product code changed, and
+v0.5.619's AppImage and zip were never wrong — only unverified by that test.
+
+---
+
 # [0.5.619] - 2026-12-20
 
 **Every video tile in Media Curation read as a dead poster, and inside the Manager's own

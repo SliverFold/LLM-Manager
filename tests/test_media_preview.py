@@ -61,6 +61,10 @@ def test_encode_fails_cleanly(monkeypatch, tmp_path, preview_dir):
     clip = tmp_path / 'broken.mp4'
     clip.write_bytes(b'x')
     _fake_root(monkeypatch, clip)
+    # Supply the encoder instead of finding one: `preview_for` returns before it
+    # creates the cache directory when ffmpeg is absent, and CI has no ffmpeg, so
+    # a runner that happens to have one would be the only box reaching the assert.
+    monkeypatch.setattr(shutil, 'which', lambda name: 'ffmpeg')
     monkeypatch.setattr(subprocess, 'run', lambda *a, **k: None)
     assert mg.preview_for(str(clip)) is None
     # ...and it leaves no half-written file for the next boot to serve.
