@@ -15103,6 +15103,25 @@ def media_gallery_file():
     return send_file(rp, conditional=True)
 
 
+@app.route('/api/media/gallery/preview')
+def media_gallery_preview():
+    """WebM copy of a video, for a window that cannot decode H.264.
+
+    The desktop AppImage is a QtWebEngine view, and that build ships without
+    proprietary codecs — an MP4 lightbox in it is a black frame plus
+    MEDIA_ERR_SRC_NOT_SUPPORTED, while the identical clip plays in any real
+    browser. The card only asks for this when its own canPlayType probe says the
+    original is undecodable, so nothing is ever transcoded for a browser that
+    can play it. 404 = no copy possible (no ffmpeg, source too big, encode
+    failed); the card then says so, and Reveal still opens the real file.
+    """
+    import media_gallery as mg
+    pp = mg.preview_for(request.args.get('path') or '')
+    if not pp:
+        return '', 404
+    return send_file(pp, mimetype='video/webm', conditional=True)
+
+
 @app.route('/api/media/gallery/trash', methods=['POST'])
 def media_gallery_trash():
     import media_gallery as mg
@@ -18501,6 +18520,8 @@ if __name__ == '__main__':
         try:
             import media_gallery
             media_gallery.thumbs_gc()
+            # ...and the WebM preview copies, which are far bigger per file.
+            media_gallery.previews_gc()
         except Exception:
             pass
     threading.Thread(target=_thumbs_gc, daemon=True, name='thumbs-gc').start()

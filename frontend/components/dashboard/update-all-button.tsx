@@ -13,7 +13,8 @@ import { announceMenuOpen, onCloseOtherMenus } from './menu-coordinator';
 // Update All (header button, left of the style pickers): one click updates
 // every INSTALLED tool — each through its own card's Update path, one at a
 // time — and the dialog keeps a live per-tool summary with the outcome
-// (updated / up to date / reinstalled / failed / skipped). The sweep runs in
+// (updated / up to date / failed / skipped; the backend's 'done' — the script
+//  ran with no change marker — also reads as up to date). The sweep runs in
 // the backend, so closing the dialog or reloading the page never stops it;
 // the button re-attaches to the running sweep on mount.
 export function UpdateAllButton() {
@@ -94,9 +95,14 @@ export function UpdateAllButton() {
 
   const results = state?.results || [];
   const updatedCount = results.filter((r) => r.status === 'updated').length;
+  /* 'done' is the backend's "the update ran, but the script printed no change
+     marker" — in practice the tool was current, or its updater re-fetched the
+     version it already had. It used to show as 'Reinstalled', which both scared
+     users and described something Update All tries not to do, so it reads as up
+     to date, the same as an explicit 'current'. */
   const statusLabel = (s: string) =>
     s === 'updated' ? t('page.uaUpdated')
-    : s === 'current' ? t('page.uaCurrent')
+    : (s === 'current' || s === 'done') ? t('page.uaCurrent')
     : s === 'failed' ? t('page.uaFailed')
     : s === 'skipped' ? t('page.uaSkipped')
     : t('page.uaDone');
@@ -143,7 +149,13 @@ export function UpdateAllButton() {
                   : t('page.updateAllTip')}
             </div>
           ) : (
-            <div className="max-h-[50vh] space-y-1.5 overflow-y-auto">
+            /* scrollbar-gutter reserves the scrollbar's slot whether or not the
+               list overflows. Without it, the gutter appearing narrows the rows
+               by a few px, a long install-log note unwraps a line, the list
+               fits, the gutter disappears, and the scrollbar flickers in and out
+               several times a second right above the badges. The padding keeps
+               the badges clear of the gutter itself. */
+            <div className="max-h-[50vh] space-y-1.5 overflow-y-auto pr-3 [scrollbar-gutter:stable]">
               {results.map((r) => (
                 <div key={r.kind} className="flex items-start justify-between gap-2 border-b border-border/40 pb-1.5 text-xs">
                   <div className="min-w-0">

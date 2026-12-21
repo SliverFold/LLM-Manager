@@ -50,7 +50,8 @@ get help, and share what you're building.
   one folder instead of three.
 - **Media Curation.** The images and videos your media backends generate, collected in
   one place, deleted to the freedesktop Trash on Linux or the **Recycle Bin** on
-  Windows — never past it.
+  Windows — never past it. Clips play in the Manager's own window too: when that window
+  cannot decode the file, the Manager converts a copy for it and says so.
 - **Fine-tuning, experimentally.** The **Training Center** runs LoRA and QLoRA jobs on
   Unsloth or LLaMA-Factory with a preset, an estimate before you start, and progress
   read off the run log; finished adapters go straight back into the model library.

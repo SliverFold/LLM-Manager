@@ -18,6 +18,7 @@ import hashlib
 import os
 import re
 import shutil
+import threading
 import subprocess
 import time
 
@@ -283,6 +284,113 @@ def thumbs_gc(max_age_days=30):
         cutoff = time.time() - max_age_days * 86400
         for fn in os.listdir(_THUMB_DIR):
             fp = os.path.join(_THUMB_DIR, fn)
+            if os.path.isfile(fp) and os.stat(fp).st_mtime < cutoff:
+                os.remove(fp)
+    except (FileNotFoundError, OSError):
+        pass
+
+
+# ---------------------------------------------------------------------------
+# Preview transcode (WebM) — for a window that cannot decode H.264
+# ---------------------------------------------------------------------------
+#
+# The Manager's own desktop window is a QtWebEngine view, and the pip wheel is
+# built without proprietary codecs: there, canPlayType('video/mp4;
+# codecs="avc1.42E01E"') answers '' and an MP4 lightbox is a black frame plus
+# MEDIA_ERR_SRC_NOT_SUPPORTED — which reads to the user as "none of the videos
+# play", while the same clip plays in Chrome/Firefox/Edge and on a phone. VP8 +
+# Opus in WebM are always in that build, so the card asks for a WebM copy of the
+# clip when (and only when) its own codec probe says the original is undecodable.
+# Encoding costs CPU the box also wants for its models, hence: cache it, keep it
+# short (720p-class, CRF 32), one pass per source at a time, and give up on
+# sources too big to convert on the spot.
+
+_PREVIEW_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), 'config', 'media-previews')
+PREVIEW_MAX_SRC_MB = 600
+PREVIEW_TIMEOUT = 180
+_preview_busy = {}
+_preview_busy_lock = threading.Lock()
+
+
+def preview_for(path, mtime=None):
+    """Cached WebM copy of a video or audio file, or None when one cannot be
+    made (no ffmpeg, not media, source too big, encode failed/timed out). The
+    caller serves the original file in that case and the card says the window
+    cannot play it — the Reveal button still opens it in a real player.
+
+    Audio is included because the same window that lacks H.264 lacks MP3/AAC:
+    the QtWebEngine build is built without proprietary codecs, so an mp3 in the
+    lightbox is silence plus a media error there too.
+    """
+    rp = under_root(path)
+    if rp is None or not os.path.isfile(rp):
+        return None
+    kind = _kind(os.path.splitext(rp)[1].lower())
+    if kind not in ('video', 'audio'):
+        return None
+    try:
+        mt = float(mtime) if mtime is not None else os.stat(rp).st_mtime
+        size = os.path.getsize(rp)
+    except (OSError, ValueError):
+        return None
+    if size > PREVIEW_MAX_SRC_MB * 1024 * 1024:
+        return None
+    # The profile tag is part of the key: changing the encoder settings below
+    # invalidates the cache instead of serving years-old quality forever.
+    tag = 'opus-96' if kind == 'audio' else 'vp8-720'
+    key = hashlib.sha1(f'{rp}|{int(mt)}|{tag}'.encode()).hexdigest()[:20]
+    out = os.path.join(_PREVIEW_DIR, key + '.webm')
+    if os.path.isfile(out):
+        return out
+    if shutil.which('ffmpeg') is None:
+        return None
+    with _preview_busy_lock:
+        ev = _preview_busy.get(key)
+        first = ev is None
+        if first:
+            ev = threading.Event()
+            _preview_busy[key] = ev
+    if not first:
+        # Already encoding (arrow-key browsing re-requests the same clip, and a
+        # remount does too). Wait instead of starting a second VP8 pass.
+        ev.wait(PREVIEW_TIMEOUT)
+        return out if os.path.isfile(out) else None
+    tmp = out + '.tmp.webm'
+    try:
+        os.makedirs(_PREVIEW_DIR, exist_ok=True)
+        cmd = (['ffmpeg', '-y', '-loglevel', 'quiet', '-i', rp, '-vn',
+                '-c:a', 'libopus', '-b:a', '96k', '-ac', '2', tmp]
+               if kind == 'audio' else
+               ['ffmpeg', '-y', '-loglevel', 'quiet', '-i', rp,
+                '-vf', "scale='min(1280,iw)':-2",
+                '-c:v', 'libvpx', '-crf', '32', '-b:v', '0', '-cpu-used', '5',
+                '-c:a', 'libopus', '-b:a', '96k', '-ac', '2', tmp])
+        try:
+            subprocess.run(cmd, timeout=PREVIEW_TIMEOUT, capture_output=True)
+        except (subprocess.TimeoutExpired, OSError):
+            pass
+        if os.path.isfile(tmp) and os.path.getsize(tmp) > 0:
+            os.replace(tmp, out)
+            return out
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return None
+    finally:
+        with _preview_busy_lock:
+            mine = _preview_busy.pop(key, None)
+        if mine is not None:
+            mine.set()
+
+
+def previews_gc(max_age_days=14):
+    """Drop cached preview transcodes older than max_age_days (startup)."""
+    try:
+        cutoff = time.time() - max_age_days * 86400
+        for fn in os.listdir(_PREVIEW_DIR):
+            fp = os.path.join(_PREVIEW_DIR, fn)
             if os.path.isfile(fp) and os.stat(fp).st_mtime < cutoff:
                 os.remove(fp)
     except (FileNotFoundError, OSError):

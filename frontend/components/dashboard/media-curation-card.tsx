@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown, ChevronLeft, ChevronRight, Film, FolderOpen,
-  Mic, Play, RefreshCw, Search, Trash2, X,
+  Mic, Play, RefreshCw, Search, Trash2, Volume2, VolumeX, X,
 } from 'lucide-react';
 import { getApiUrl } from '@/lib/api-config';
 import { useLang } from '@/lib/i18n';
@@ -66,6 +66,7 @@ interface GalleryData {
 }
 
 const OPEN_KEY = 'dashboard.mediaCurationOpen';
+const SOUND_KEY = 'dashboard.mediaCurationSound';
 const SEQ_OPEN_KEY = 'dashboard.mediaSeqOpen.v2'; // v2: default flipped to
 // collapsed in 0.5.369; the old key auto-saved '1' on mount, so bumping the
 // key is what actually makes existing browsers start collapsed once.
@@ -88,6 +89,16 @@ const thumbUrl = (path: string, mtime: number) =>
   getApiUrl(`/api/media/gallery/thumb?path=${encodeURIComponent(path)}&t=${Math.floor(mtime)}`);
 const fileUrl = (path: string) =>
   getApiUrl(`/api/media/gallery/file?path=${encodeURIComponent(path)}`);
+/* WebM copy of a clip, made by the Manager on demand (media_gallery.preview_for).
+ * Needed because the Manager's own desktop window is a QtWebEngine view and that
+ * build ships without proprietary codecs: canPlayType('video/mp4;
+ * codecs="avc1.42E01E"') answers '' there, so an MP4 lightbox is a black frame
+ * plus MEDIA_ERR_SRC_NOT_SUPPORTED — "none of the videos play" — while the very
+ * same file plays in Chrome/Firefox/Edge and on a phone. Ask, never assume:
+ * probe the engine (below) and only request a copy when it cannot decode what
+ * the file actually is; a real browser never costs a transcode. */
+const previewUrl = (path: string) =>
+  getApiUrl(`/api/media/gallery/preview?path=${encodeURIComponent(path)}`);
 
 export function MediaCurationCard() {
   const { t } = useLang();
@@ -117,6 +128,40 @@ export function MediaCurationCard() {
   }, [seqOpen]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [view, setView] = useState<GalleryFile | null>(null);
+  /* What this window can decode, and how many sources we have given up on for
+     the clip on screen. An engine with H.264 (any real browser, Edge's WebView2
+     on Windows) gets the file itself; one without it (the AppImage's
+     QtWebEngine) gets the WebM copy first and the raw file as the last try. */
+  const codecs = useMemo(() => {
+    try {
+      return {
+        video: !!document.createElement('video').canPlayType('video/mp4; codecs="avc1.42E01E"'),
+        audio: !!document.createElement('audio').canPlayType('audio/mpeg'),
+      };
+    } catch {
+      return { video: true, audio: true };
+    }
+  }, []);
+  const [srcTry, setSrcTry] = useState(0);
+  useEffect(() => { setSrcTry(0); }, [view?.path]);
+  const mediaSrcs = (f: GalleryFile) => {
+    const ext = (f.name.split('.').pop() || '').toLowerCase();
+    if (['webm', 'ogg', 'oga', 'opus', 'wav'].includes(ext)) return [fileUrl(f.path)];
+    if (f.kind === 'video' && codecs.video && ['mp4', 'm4v', 'mov'].includes(ext)) return [fileUrl(f.path)];
+    if (f.kind === 'audio' && codecs.audio && ['mp3', 'm4a', 'aac'].includes(ext)) return [fileUrl(f.path)];
+    return [previewUrl(f.path), fileUrl(f.path)];
+  };
+  const isMedia = !!view && (view.kind === 'video' || view.kind === 'audio');
+  const srcs = isMedia ? mediaSrcs(view as GalleryFile) : [];
+  const srcIdx = Math.min(srcTry, Math.max(srcs.length - 1, 0));
+  const playFailed = isMedia && srcs.length > 0 && srcTry >= srcs.length;
+  /* Lightbox sound, OFF until the user asks for it — the video element has to
+     start muted or no browser will start it by itself at all (see the lightbox
+     below). Remembered per browser so an unmuted session stays unmuted. */
+  const [sound, setSound] = useState(() => {
+    try { return localStorage.getItem(SOUND_KEY) === '1'; } catch { return false; }
+  });
+  const vidRef = useRef<HTMLVideoElement | null>(null);
   const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const toggle = () => setOpen((v) => {
@@ -242,6 +287,21 @@ export function MediaCurationCard() {
     if (viewIdx === -1) return;
     const n = lightboxList[viewIdx + d];
     if (n) setView(n);
+  };
+  /* Volume lives outside the player on purpose. The element starts muted so it
+     starts at all; this button is the user gesture that makes audible playback
+     stick, so it flips the live element (already playing) instead of waiting for
+     the next render — a re-render alone would be outside the gesture, which is
+     exactly the situation browsers refuse. */
+  const toggleSound = () => {
+    const next = !sound;
+    setSound(next);
+    try { localStorage.setItem(SOUND_KEY, next ? '1' : '0'); } catch { /* private mode */ }
+    const v = vidRef.current;
+    if (v) {
+      v.muted = !next;
+      if (next) v.play().catch(() => undefined);
+    }
   };
   useEffect(() => {
     if (!view) return;
@@ -496,11 +556,26 @@ export function MediaCurationCard() {
             <>
               <div className="flex max-h-[62vh] min-w-0 items-center justify-center overflow-hidden rounded-lg bg-black/60">
                 {view.kind === 'image' && <img src={fileUrl(view.path)} alt={view.name} className="max-h-[62vh] w-auto max-w-full object-contain" />}
-                {view.kind === 'video' && <video src={fileUrl(view.path)} controls autoPlay className="max-h-[62vh] w-auto max-w-full" />}
+                {/* Autoplay policy is the whole story: no browser lets a media element
+                    WITH sound begin on its own — Firefox and Brave block it outright,
+                    Chrome allows it only when the element is created inside a user
+                    gesture, and React creates it in the render after the click, not in
+                    the click. So an audible autoPlay video just sits paused on frame 0
+                    and every video tile in the grid reads as a dead poster. `muted` is
+                    what makes it start, `playsInline` is the same rule on the phone
+                    (iOS), and key= gives each open a fresh element to re-trigger it. */}
+                {view.kind === 'video' && (
+                  <video key={`${view.path}:${srcs[srcIdx] || ''}`} ref={vidRef} src={srcs[srcIdx]} controls
+                         autoPlay muted={!sound} playsInline
+                         onError={() => setSrcTry((n) => n + 1)}
+                         className="max-h-[62vh] w-auto max-w-full" />
+                )}
                 {view.kind === 'audio' && (
                   <div className="flex w-full max-w-xl flex-col items-center gap-4 p-6">
                     <Mic className="h-12 w-12 text-muted-foreground" />
-                    <audio src={fileUrl(view.path)} controls className="w-full" />
+                    <audio key={`${view.path}:${srcs[srcIdx] || ''}`} src={srcs[srcIdx]}
+                           onError={() => setSrcTry((n) => n + 1)}
+                           controls className="w-full" />
                   </div>
                 )}
               </div>
@@ -510,6 +585,21 @@ export function MediaCurationCard() {
                 <span>·</span><span>{fmtDate(view.mtime)}</span>
                 <span>·</span><span>{view.app}</span>
                 <span className="flex-1" />
+                {/* Only ever shown to a window that needed the WebM copy (or that
+                    needed both and got neither) — a browser playing the original
+                    says nothing about codecs. */}
+                {isMedia && playFailed && (
+                  <span className="text-[11px] text-destructive">{t('mc.noplay')}</span>
+                )}
+                {isMedia && !playFailed && srcs.length > 1 && (
+                  <span className="text-[11px] text-muted-foreground">{t('mc.converted')}</span>
+                )}
+                {view.kind === 'video' && (
+                  <Button size="sm" variant="outline" className="h-6 gap-1 px-2 text-[11px]"
+                          onClick={toggleSound} title={t(sound ? 'mc.mute' : 'mc.unmute')}>
+                    {sound ? <Volume2 className="h-3 w-3" /> : <VolumeX className="h-3 w-3" />} {t(sound ? 'mc.mute' : 'mc.unmute')}
+                  </Button>
+                )}
                 <Button size="sm" variant="outline" className="h-6 gap-1 px-2 text-[11px]" onClick={() => void reveal(view.path)}>
                   <FolderOpen className="h-3 w-3" /> {t('mc.openFolder')}
                 </Button>

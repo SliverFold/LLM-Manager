@@ -2,6 +2,45 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.619] - 2026-12-20
+
+**Every video tile in Media Curation read as a dead poster, and inside the Manager's own
+window nothing would have played even if it had started.** Two independent causes, both in
+the lightbox. The first is the autoplay policy: no browser begins a media element that has
+sound, Firefox and Brave block it outright, and Chrome allows it only when the element is
+created inside the user gesture — which React never is, it creates the element in the render
+*after* the click. So `autoPlay` on an audible `<video>` leaves it paused on frame 0. The
+element now starts `muted` with `playsInline` (the same rule on iOS) and a `key` that gives
+each open a fresh element; **Unmute** lives outside the player and flips the live element
+inside the click, because a re-render alone sits outside the gesture and is exactly what
+browsers refuse. The choice is remembered per browser.
+
+The second cause was the window itself. The desktop build's view is QtWebEngine, and that
+wheel ships without proprietary codecs: `canPlayType('video/mp4; codecs="avc1.42E01E"')`
+answers `''` there, so an MP4 lightbox is a black frame plus `MEDIA_ERR_SRC_NOT_SUPPORTED` —
+while the same file plays in Chrome, Firefox, Edge and on a phone. The card now **probes the
+engine** and only asks for a copy when that engine cannot decode what the file actually is;
+`/api/media/gallery/preview` (`media_gallery.preview_for`) makes a cached WebM — VP8 + Opus
+are always in that build — at 720p-class CRF 32, one pass per source at a time, refusing
+sources over 600 MB and encoding calls over 180 s, cached under `config/media-previews/` and
+swept with the thumbnails after 14 days. A real browser never costs a transcode. The player
+tries the copy then the original, and says which happened: **converted for this window**, or
+**this window can't play that file — open it from the folder**, with **Show in folder** still
+working either way. `tests/test_media_preview.py` pins the cache, the refusal reasons, the
+single-flight lock and the GC.
+
+**Update All stopped calling a no-op a reinstall, and its list stopped flickering.** The
+backend's `done` — the updater ran but printed no change marker, in practice the tool was
+already current — rendered as **Reinstalled**, which described something Update All tries not
+to do. It now reads **Up to date**, matching an explicit `current`, in all nine locales. The
+list itself flickered several times a second above the badges: the scrollbar gutter appeared,
+narrowed the rows, let a long install-log note unwrap a line, the list fit, the gutter went
+away. `scrollbar-gutter: stable` reserves the slot either way; measured in the payload's own
+QtWebEngine 6.14 / Chromium 140 the gutter now holds a single value (15 px) whether the list
+fits, sits at the overflow boundary, or overflows, where the old CSS alternated 0/15.
+
+---
+
 # [0.5.618] - 2026-12-20
 
 **Eighty routes swept on the Windows guest; one answered wrong, and it was the Hermes

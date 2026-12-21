@@ -83,6 +83,7 @@ scripts/generated/
 
 # Media Curation thumbnail cache (regenerated on demand)
 config/media-thumbs/
+config/media-previews/
 shim.pid
 
 # local security env (token) — never commit
