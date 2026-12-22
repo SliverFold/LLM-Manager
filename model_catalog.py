@@ -52,9 +52,15 @@ VLLM_MODELS = [
     {'slug': 'qwen38-flashnext', 'name': 'Qwen3.8 Flash-Next (MXFP4)', 'repo': 'amd/Qwen3.8-Flash-Next-Quark-MXFP4', 'size': '~20 GB', 'vram': None, 'family': 'Qwen3.8 Flash-Next'},
     {'slug': 'qwen35-35b-a3b',   'name': 'Qwen3.5 35B-A3B (MoE, AWQ 4-bit)', 'repo': 'cyankiwi/Qwen3.5-35B-A3B-AWQ-4bit', 'size': '~20 GB', 'vram': None, 'family': 'Qwen3.5-35B-A3B'},
     {'slug': 'qwen36-35b-a3b',   'name': 'Qwen3.6 35B-A3B (MoE, NVFP4)', 'repo': 'nvidia/Qwen3.6-35B-A3B-NVFP4',  'size': '~24 GB',  'vram': 24, 'family': 'Qwen3.6-35B-A3B'},
-    {'slug': 'gemma4-12b',       'name': 'Gemma 4 12B (W4A16)',   'repo': 'google/gemma-4-12B-it-qat-w4a16-ct', 'size': '~8 GB',  'vram': None, 'family': 'Gemma 4'},
-    {'slug': 'gemma4-26b-a4b',   'name': 'Gemma 4 26B-A4B (MoE, NVFP4)', 'repo': 'nvidia/Gemma-4-26B-A4B-NVFP4', 'size': '~16 GB',  'vram': None, 'family': 'Gemma 4'},
-    {'slug': 'gemma4-31b',       'name': 'Gemma 4 31B (NVFP4)',   'repo': 'nvidia/Gemma-4-31B-IT-NVFP4',      'size': '~20 GB',  'vram': None, 'family': 'Gemma 4'},
+    # Gemma 4 (Oct/Nov 2026): E2B/E4B any-to-any, 12B dense, 26B-A4B MoE, 31B
+    # dense. Sizes below are the real safetensors bytes from the HF tree API.
+    # Note the 31B NVFP4 repo ships ~1 byte/param (33 GB), so the Google W4A16
+    # QAT checkpoint is the single-card form of that one.
+    {'slug': 'gemma4-e4b-w4a16', 'name': 'Gemma 4 E4B (any-to-any, W4A16)', 'repo': 'google/gemma-4-E4B-it-qat-w4a16-ct', 'size': '~12 GB', 'vram': 16, 'family': 'Gemma 4'},
+    {'slug': 'gemma4-12b',       'name': 'Gemma 4 12B (W4A16)',   'repo': 'google/gemma-4-12B-it-qat-w4a16-ct', 'size': '~10 GB',  'vram': 16, 'family': 'Gemma 4'},
+    {'slug': 'gemma4-26b-a4b',   'name': 'Gemma 4 26B-A4B (MoE, NVFP4)', 'repo': 'nvidia/Gemma-4-26B-A4B-NVFP4', 'size': '~19 GB',  'vram': 24, 'family': 'Gemma 4'},
+    {'slug': 'gemma4-31b-w4a16', 'name': 'Gemma 4 31B (W4A16)',   'repo': 'google/gemma-4-31B-it-qat-w4a16-ct', 'size': '~23 GB',  'vram': 32, 'family': 'Gemma 4'},
+    {'slug': 'gemma4-31b',       'name': 'Gemma 4 31B (NVFP4)',   'repo': 'nvidia/Gemma-4-31B-IT-NVFP4',      'size': '~33 GB',  'vram': None, 'family': 'Gemma 4'},
     {'slug': 'inkling2-mini',    'name': 'Inkling 2 Mini (MoE, 20 GB)', 'repo': 'thinkingmachines/Inkling-2-Mini', 'size': '~20 GB', 'vram': 24, 'family': 'Inkling 2'},
     # Inkling 2 Small (Thinking Machines, 594B MoE / 17B active, multimodal,
     # Apache 2.0). Official weights are already NVFP4 (modelopt) — 393 GB.
@@ -83,6 +89,24 @@ VLLM_MODELS = [
     # 95B-A7B), whose published weights are already 4-bit (MXFP4 experts).
     {'slug': 'ministral-3-14b-fp8', 'name': 'Mistral Ministral 3 14B (FP8)', 'repo': 'mistralai/Ministral-3-14B-Instruct-2512-FP8', 'size': '~31 GB', 'vram': 48, 'family': 'Mistral'},
     {'slug': 'mistral-5-nano-95b-mxfp4', 'name': 'Mistral 5 Nano 95B-A7B (MXFP4)', 'repo': 'mistralai/NemoChonk-Nano-95B-A7B-Preview', 'size': '~63 GB', 'vram': None, 'family': 'Mistral 5'},
+
+    # --- December 2026 releases, 4-bit first. Nothing here is filtered by what
+    # one machine can hold: the sizes are the repos' real safetensors bytes and
+    # the vram class is left unset when the model is multi-card or host-RAM
+    # territory, so the user decides whether their rig reaches it.
+    # DeepSeek V4.1 Flash 1214 (Dec 14, MIT, vision): a 763B-parameter MoE whose
+    # published weights already run ~0.67 bytes/param, so the official checkpoint
+    # IS the cheap rung — 510 GB, no separate 4-bit build needed.
+    {'slug': 'deepseek-v41-flash-1214', 'name': 'DeepSeek V4.1 Flash 1214 (763B MoE, FP4)', 'repo': 'deepseek-ai/DeepSeek-V4.1-Flash-1214', 'size': '~510 GB', 'vram': None, 'family': 'DeepSeek V4.1'},
+    # Mistral 5 Flash (NemoChonk 422B-A24B, Dec 18): the big sibling of Nano,
+    # also published pre-quantised (MXFP4 experts). Ungated, unlike most of
+    # Mistral's repos.
+    {'slug': 'mistral-5-flash-422b-mxfp4', 'name': 'Mistral 5 Flash 422B-A24B (MXFP4)', 'repo': 'mistralai/NemoChonk-Flash-422B-A24B-Preview', 'size': '~258 GB', 'vram': None, 'family': 'Mistral 5'},
+    # NVIDIA Nemotron Labs Cascade 3 (Dec 19): 30B-A3B Mamba2/MoE hybrid. NVIDIA
+    # ships BF16 only — the 4-bit rungs are on the GGUF side.
+    {'slug': 'nemotron-cascade-3-30b', 'name': 'NVIDIA Nemotron Labs Cascade 3 30B-A3B (BF16)', 'repo': 'nvidia/Nemotron-Labs-Cascade-3-30B-A3B', 'size': '~63 GB', 'vram': None, 'family': 'NVIDIA Nemotron'},
+    # NVIDIA's own NVFP4 build of Qwen4 35B-A3B (Dec 17), next to RadixArk's.
+    {'slug': 'qwen4-35b-a3b-nvfp4-nvidia', 'name': 'Qwen4 35B-A3B (MoE, NVFP4, NVIDIA)', 'repo': 'nvidia/Qwen4-35B-A3B-NVFP4', 'size': '~47 GB', 'vram': None, 'family': 'Qwen4 35B-A3B'},
 ]
 
 # LM Studio models (GGUF). The Qwen3.8-27B family has 16/24/32 GB versions.
@@ -106,9 +130,20 @@ LMSTUDIO_MODELS = [
     {'slug': 'ternary-bonsai-27b', 'name': 'Ternary-Bonsai 2.5 27B (ternary Q2_0)', 'repo': 'prism-ml/Ternary-Bonsai-2.5-27B-GGUF', 'file': 'Ternary-Bonsai-2.5-27B-Q2_0.gguf', 'size': '~7.7 GB', 'vram': 16, 'family': 'Ternary-Bonsai'},
     {'slug': 'ornith-1.5-9b',    'name': 'Ornith 1.5 9B (Q4_K_M)',        'repo': 'ornith-ai/Ornith-1.5-9B-GGUF',    'file': 'Ornith-1.5-9B-Q4_K_M.gguf',       'size': '~5.8 GB',  'vram': 16, 'family': 'Ornith 1.5'},
     {'slug': 'lfm25-24b-a2b',    'name': 'LFM2.5 24B-A2B (MoE, Q4_K_M)', 'repo': 'AtomicChat/LFM2.5-24B-A2B-Uncensored-GGUF', 'file': 'LFM2.5-24B-A2B-Uncensored-AD-Q4_K_M.gguf', 'size': '~15 GB', 'vram': 16, 'family': 'LFM2.5-24B-A2B'},
-    {'slug': 'gemma4-12b',       'name': 'Gemma 4 12B (Q4_0)',           'repo': 'google/gemma-4-12B-it-qat-q4_0-gguf', 'file': 'gemma-4-12b-it-qat-q4_0.gguf',  'size': '~8 GB',    'vram': None, 'family': 'Gemma 4'},
-    {'slug': 'gemma4-26b-a4b',   'name': 'Gemma 4 26B-A4B (MoE, Q4_0)', 'repo': 'google/gemma-4-26B-A4B-it-qat-q4_0-gguf', 'file': 'gemma-4-26B_q4_0-it.gguf',  'size': '~16 GB',   'vram': None, 'family': 'Gemma 4'},
-    {'slug': 'gemma4-31b',       'name': 'Gemma 4 31B (Q4_0)',           'repo': 'google/gemma-4-31B-it-qat-q4_0-gguf', 'file': 'gemma-4-31B_q4_0-it.gguf',     'size': '~20 GB',   'vram': None, 'family': 'Gemma 4'},
+    # Gemma 4 (Oct/Nov 2026): E2B/E4B any-to-any, 12B dense, 26B-A4B MoE, 31B
+    # dense. Google's QAT Q4_0 files are the quality-per-byte pick; Unsloth's
+    # dynamic quants cover the small-card and two-card ends. The 31B gets one
+    # entry per card size it fits (16/24/32/48). 12B/26B/31B are vision models —
+    # the mmproj-*.gguf sidecar lives in the same repo (not auto-fetched).
+    {'slug': 'gemma4-e2b',       'name': 'Gemma 4 E2B (any-to-any, Q4_0)', 'repo': 'ggml-org/gemma-4-E2B-it-GGUF', 'file': 'gemma-4-E2B-it-Q4_0.gguf',  'size': '~2.9 GB',  'vram': 16, 'family': 'Gemma 4'},
+    {'slug': 'gemma4-e4b',       'name': 'Gemma 4 E4B (any-to-any, Q4_0)', 'repo': 'ggml-org/gemma-4-E4B-it-GGUF', 'file': 'gemma-4-E4B-it-Q4_0.gguf',  'size': '~4.6 GB',  'vram': 16, 'family': 'Gemma 4'},
+    {'slug': 'gemma4-12b',       'name': 'Gemma 4 12B (Q4_0)',           'repo': 'google/gemma-4-12B-it-qat-q4_0-gguf', 'file': 'gemma-4-12b-it-qat-q4_0.gguf',  'size': '~7 GB',    'vram': 16, 'family': 'Gemma 4'},
+    {'slug': 'gemma4-26b-a4b',   'name': 'Gemma 4 26B-A4B (MoE, Q4_0)', 'repo': 'google/gemma-4-26B-A4B-it-qat-q4_0-gguf', 'file': 'gemma-4-26B_q4_0-it.gguf',  'size': '~14.4 GB', 'vram': 16, 'family': 'Gemma 4'},
+    {'slug': 'gemma4-26b-a4b-q4kxl', 'name': 'Gemma 4 26B-A4B (MoE, UD-Q4_K_XL)', 'repo': 'unsloth/gemma-4-26B-A4B-it-GGUF', 'file': 'gemma-4-26B-A4B-it-UD-Q4_K_XL.gguf', 'size': '~17 GB', 'vram': 24, 'family': 'Gemma 4'},
+    {'slug': 'gemma4-31b-iq3xxs', 'name': 'Gemma 4 31B (UD-IQ3_XXS)',    'repo': 'unsloth/gemma-4-31B-it-GGUF', 'file': 'gemma-4-31B-it-UD-IQ3_XXS.gguf', 'size': '~12 GB',  'vram': 16, 'family': 'Gemma 4'},
+    {'slug': 'gemma4-31b',       'name': 'Gemma 4 31B (Q4_0)',           'repo': 'google/gemma-4-31B-it-qat-q4_0-gguf', 'file': 'gemma-4-31B_q4_0-it.gguf',     'size': '~17.7 GB', 'vram': 24, 'family': 'Gemma 4'},
+    {'slug': 'gemma4-31b-q4kxl', 'name': 'Gemma 4 31B (UD-Q4_K_XL)',     'repo': 'unsloth/gemma-4-31B-it-GGUF', 'file': 'gemma-4-31B-it-UD-Q4_K_XL.gguf', 'size': '~19 GB',  'vram': 32, 'family': 'Gemma 4'},
+    {'slug': 'gemma4-31b-q8kxl', 'name': 'Gemma 4 31B (UD-Q8_K_XL)',     'repo': 'unsloth/gemma-4-31B-it-GGUF', 'file': 'gemma-4-31B-it-UD-Q8_K_XL.gguf', 'size': '~35 GB',  'vram': 48, 'family': 'Gemma 4'},
     {'slug': 'minicpm5-2b',      'name': 'MiniCPM5 2B (Q4_K_M)',         'repo': 'openbmb/MiniCPM5-2B-GGUF',        'file': 'MiniCPM5-2B-Q4_K_M.gguf',         'size': '~1.6 GB',  'vram': 16, 'family': 'MiniCPM5'},
     {'slug': 'inkling2-mini',    'name': 'Inkling 2 Mini (Q4_K_M)',      'repo': 'unsloth/Inkling-2-Mini-GGUF',     'file': 'Inkling-2-Mini-UD-Q4_K_M.gguf',   'size': '~17 GB',   'vram': None, 'family': 'Inkling 2'},
     # Inkling 2 Small GGUFs: sharded quants live in per-quant SUBDIRECTORIES
@@ -123,10 +158,13 @@ LMSTUDIO_MODELS = [
     {'slug': 'ivonnet-0.8b',     'name': 'Ivonnet-0.8B (Q4_K_M)',        'repo': 'Hansda/Ivonnet-0.8B-GGUF',        'file': 'Ivonnet-0.8B-Q4_K_M.gguf',        'size': '~0.4 GB',  'vram': None, 'family': 'Ivonnet (illuin)'},
     {'slug': 'gpt-oss-20b',      'name': 'GPT-OSS 20B (Q4_K_M)',        'repo': 'unsloth/gpt-oss-20b-GGUF',       'file': 'gpt-oss-20b-Q4_K_M.gguf',         'size': '~11.6 GB', 'vram': 16, 'family': 'GPT-OSS'},
 
-    # --- Late-2026 releases, 4-bit first, one entry per card size the model
-    # actually fits. Sizes are the real GGUF bytes from the HF tree API.
-    # These archs (Muse Glimmer, Mistral 5 / NemoChonk, Nemotron 3.5) need a
-    # CURRENT llama.cpp / LM Studio build — an older engine refuses them.
+    # --- Late-2026 releases, 4-bit first. Sizes are the real GGUF bytes from the
+    # HF tree API. Small models get one entry per card size they fit; the big
+    # MoEs get one entry per quant rung their repo publishes, with vram unset —
+    # which of those a rig can hold is the user's decision, not the catalog's.
+    # These archs (Muse Glimmer, Mistral 5 / NemoChonk, Nemotron 3.5, DeepSeek
+    # V4.1, Nemotron Cascade 3) need a CURRENT llama.cpp / LM Studio build — an
+    # older engine refuses them.
     # Meta Muse Glimmer 1.5 30B (Dec 2026, Apache 2.0, multimodal): 30B dense at
     # ~16 GB of weights is the best 4-bit-per-GB deal in the field right now.
     {'slug': 'muse-glimmer-30b-iq3xxs', 'name': 'Meta Muse Glimmer 1.5 30B (UD-IQ3_XXS)', 'repo': 'unsloth/Muse-Glimmer-1.5-30B-GGUF', 'file': 'Muse-Glimmer-1.5-30B-UD-IQ3_XXS.gguf', 'size': '~13 GB', 'vram': 16, 'family': 'Meta Muse Glimmer'},
@@ -137,6 +175,29 @@ LMSTUDIO_MODELS = [
     {'slug': 'nemotron-3-nano-iq4xs',  'name': 'NVIDIA Nemotron 3 Nano 30B-A3B (IQ4_XS)',  'repo': 'unsloth/Nemotron-3-Nano-30B-A3B-GGUF', 'file': 'Nemotron-3-Nano-30B-A3B-IQ4_XS.gguf', 'size': '~18 GB', 'vram': 24, 'family': 'NVIDIA Nemotron'},
     {'slug': 'nemotron-3-nano-q5km',   'name': 'NVIDIA Nemotron 3 Nano 30B-A3B (Q5_K_M)',  'repo': 'unsloth/Nemotron-3-Nano-30B-A3B-GGUF', 'file': 'Nemotron-3-Nano-30B-A3B-Q5_K_M.gguf', 'size': '~26 GB', 'vram': 32, 'family': 'NVIDIA Nemotron'},
     {'slug': 'nemotron-3-nano-omni-q4km', 'name': 'NVIDIA Nemotron 3 Nano Omni 30B-A3B (Q4_K_M, vision)', 'repo': 'ggml-org/NVIDIA-Nemotron-3-Nano-Omni-30B-A3B-GGUF', 'file': 'NVIDIA-Nemotron-3-Nano-Omni-30B-A3B-Q4_K_M.gguf', 'size': '~22 GB', 'vram': 24, 'family': 'NVIDIA Nemotron'},
+
+    # NVIDIA Nemotron Labs Cascade 3 30B-A3B (Dec 19, Apache 2.0): Mamba2/MoE
+    # hybrid, 3B active. No Unsloth build yet — netprojects' ladder is the one
+    # with the full quant spread (IQ4_NL 18 GB up to Q8_0 34 GB).
+    {'slug': 'nemotron-cascade-3-iq4nl', 'name': 'NVIDIA Nemotron Labs Cascade 3 30B-A3B (IQ4_NL)', 'repo': 'netprojects/Nemotron-Labs-Cascade-3-30B-A3B-GGUF', 'file': 'Nemotron-Labs-Cascade-3-30B-A3B-IQ4_NL.gguf', 'size': '~18 GB', 'vram': 24, 'family': 'NVIDIA Nemotron'},
+    {'slug': 'nemotron-cascade-3-q4kxl', 'name': 'NVIDIA Nemotron Labs Cascade 3 30B-A3B (Q4_K_XL)', 'repo': 'netprojects/Nemotron-Labs-Cascade-3-30B-A3B-GGUF', 'file': 'Nemotron-Labs-Cascade-3-30B-A3B-Q4_K_XL.gguf', 'size': '~23 GB', 'vram': 32, 'family': 'NVIDIA Nemotron'},
+    {'slug': 'nemotron-cascade-3-q5km',  'name': 'NVIDIA Nemotron Labs Cascade 3 30B-A3B (Q5_K_M)',  'repo': 'netprojects/Nemotron-Labs-Cascade-3-30B-A3B-GGUF', 'file': 'Nemotron-Labs-Cascade-3-30B-A3B-Q5_K_M.gguf', 'size': '~26 GB', 'vram': 32, 'family': 'NVIDIA Nemotron'},
+    # Mistral 5 Flash (NemoChonk 422B-A24B, Dec 18): ggml-org's quants, sharded
+    # flat in the repo. Vision needs mmproj-*.gguf (~1.9 GB) and the mtp-*.gguf
+    # speculative head sits alongside — neither is auto-downloaded.
+    {'slug': 'mistral-5-flash-mxfp4', 'name': 'Mistral 5 Flash 422B-A24B (MXFP4)', 'repo': 'ggml-org/NemoChonk-Flash-422B-A24B-Preview-GGUF', 'file': 'NemoChonk-Flash-422B-A24B-Preview-MXFP4-*.gguf', 'size': '~233 GB', 'vram': None, 'family': 'Mistral 5'},
+    {'slug': 'mistral-5-flash-q2k',   'name': 'Mistral 5 Flash 422B-A24B (Q2_K)',   'repo': 'ggml-org/NemoChonk-Flash-422B-A24B-Preview-GGUF', 'file': 'NemoChonk-Flash-422B-A24B-Preview-Q2_K-*.gguf',   'size': '~192 GB', 'vram': None, 'family': 'Mistral 5'},
+    # DeepSeek V4.1 Flash 1214 (Dec 14, MIT, vision): Unsloth's quants live in
+    # per-quant SUBDIRECTORIES, so the globs carry a leading '*' (the hf CLI's
+    # --include matches the full repo path, like the Inkling 2 Small rows).
+    # Labelled by the repo's measured bytes, NOT a bits-per-weight claim: this
+    # repo's advertised param count and its file sizes disagree, and the
+    # Q4_K_XL and Q8_K_XL directories weigh the same — the download size is the
+    # only honest number here.
+    {'slug': 'deepseek-v41-flash-q4kxl', 'name': 'DeepSeek V4.1 Flash 1214 (763B MoE, UD-Q4_K_XL)', 'repo': 'unsloth/DeepSeek-V4.1-Flash-1214-GGUF', 'file': '*UD-Q4_K_XL-*.gguf', 'size': '~507 GB', 'vram': None, 'family': 'DeepSeek V4.1'},
+    {'slug': 'deepseek-v41-flash-iq3xxs', 'name': 'DeepSeek V4.1 Flash 1214 (763B MoE, UD-IQ3_XXS)', 'repo': 'unsloth/DeepSeek-V4.1-Flash-1214-GGUF', 'file': '*UD-IQ3_XXS-*.gguf', 'size': '~395 GB', 'vram': None, 'family': 'DeepSeek V4.1'},
+    {'slug': 'deepseek-v41-flash-q2kxl', 'name': 'DeepSeek V4.1 Flash 1214 (763B MoE, UD-Q2_K_XL)', 'repo': 'unsloth/DeepSeek-V4.1-Flash-1214-GGUF', 'file': '*UD-Q2_K_XL-*.gguf', 'size': '~335 GB', 'vram': None, 'family': 'DeepSeek V4.1'},
+    {'slug': 'deepseek-v41-flash-iq1s',  'name': 'DeepSeek V4.1 Flash 1214 (763B MoE, UD-IQ1_S)',  'repo': 'unsloth/DeepSeek-V4.1-Flash-1214-GGUF', 'file': '*UD-IQ1_S-*.gguf',   'size': '~233 GB', 'vram': None, 'family': 'DeepSeek V4.1'},
     # Nemotron 3.5 Bolt E4B (Dec 2026): small, multimodal, quick on any card.
     {'slug': 'nemotron-3.5-bolt-e4b-q4kxl', 'name': 'NVIDIA Nemotron 3.5 Bolt E4B (UD-Q4_K_XL)', 'repo': 'unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF', 'file': 'NVIDIA-Nemotron-3.5-Bolt-E4B-UD-Q4_K_XL.gguf', 'size': '~5 GB', 'vram': 16, 'family': 'NVIDIA Nemotron'},
     # Mistral 5 (Dec 2026). Nano is 95B-A7B: at 4-bit it wants ~53 GB, so the

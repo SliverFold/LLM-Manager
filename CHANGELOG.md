@@ -2,6 +2,26 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.624] - 2026-12-21
+
+**The model catalog was sized to one machine — the machine that builds it — and that is the wrong reference for a tool other people run.**
+
+It started as "add Gemma 4 to every backend card, add Mistral's December release, and check what else is current." What came back was a policy problem: the catalog carried no DeepSeek at all, no Mistral 5 *Flash*, no Nemotron Labs Cascade 3, and its biggest GGUF entries were the ones a 32 GB card could hold. The correction, stated in the file's own comments and now enforced by tests: **list the newest releases at every quant rung their repo publishes, label each row with the repo's measured bytes, leave `vram` unset when a model is multi-card or host-RAM territory, and let the person using the Manager decide.**
+
+Sizes come from the HF tree API, and the probe had to follow the tree's **pagination**: a recursive listing stops after the first page, which silently undercounts a 48-shard MoE across quant subdirectories — the same class of miss that let a row advertise `~20 GB` for a 32.6 GB payload. Per-directory sums are what the labels now match, verified row by row against the live repos.
+
+- **Gemma 4** reaches every card that can serve its file type: each GGUF row lands on the KoboldCpp, llamafile and LocalAI cards, each safetensors row on SGLang and TensorRT-LLM (the media rails are *derived* from the two hand-written lists, so a family should never need a third list). The 31B got one row per card size — 16 / 24 / 32 / 48 GB — and the old row's size label was corrected to its real payload.
+- **Mistral 5 Flash (NemoChonk 422B-A24B, Dec 18)**: the big sibling of the Nano already in the catalog, ungated, published pre-quantised — vLLM 258 GB, ggml-org GGUFs at MXFP4 233 GB and Q2_K 192 GB, with the `mmproj` vision projector and `mtp` speculative head noted as sidecars that are not auto-fetched.
+- **DeepSeek V4.1 Flash 1214 (Dec 14, MIT, 763B-parameter vision MoE)**: the first DeepSeek row in the product. Its official checkpoint is already ~0.67 bytes/param, so the official repo *is* the cheap rung (510 GB), and Unsloth's four rungs follow at 507 / 395 / 335 / 233 GB — sharded inside per-quant subdirectories, so the globs carry a leading `*` like the Inkling 2 Small rows. The row comment records that this repo's advertised parameter count and its file sizes disagree (its `Q4_K_XL` and `Q8_K_XL` directories weigh the same), so the label is a measured download size, never a bits-per-weight claim.
+- **NVIDIA Nemotron Labs Cascade 3 30B-A3B (Dec 19, Mamba2/MoE hybrid, 3B active)**: NVIDIA ships BF16 only (63 GB), so the 4-bit rungs came from the community ladder — IQ4_NL 18 GB, Q4_K_XL 23 GB, Q5_K_M 26 GB — and those three do reach the KoboldCpp, llamafile and LocalAI cards, which is what a 3B-active MoE should get.
+- **nvidia/Qwen4-35B-A3B-NVFP4 (Dec 17)**: NVIDIA's own 47 GB NVFP4 build, added beside RadixArk's rather than replacing it, so an install already keyed to the old slug keeps its bytes.
+
+Deliberately left out: hubs, fine-tunes and re-quant aggregators with no first-party repo and no established quant mirror behind them — those belong in the hub browser, not a curated card.
+
+Two guard files came with it. `tests/test_gemma4_catalog_coverage.py` pins both halves of the derivation (rails carry the family; size labels stay inside the card class they claim) and the 31B ladder. `tests/test_big_moe_catalog_coverage.py` pins the new rule from the other side: a big release must keep **multiple** quant rungs, must not claim a card class it cannot fill, and a small sibling like Cascade 3 must never be quietly dropped from the rails by a size gate. Known boundary, stated rather than hidden: the rails cap at 40 GB (GGUF) and 64 GB (safetensors) and skip sharded globs, so the 200–500 GB MoEs are served from the llama.cpp and vLLM cards, not from KoboldCpp.
+
+8 new tests; 776 pass.
+
 # [0.5.623] - 2026-12-21
 
 **The search wiring shipped hours ago and broke extraction on every profile it wired — and the card stayed green, because search was the half that worked.**
