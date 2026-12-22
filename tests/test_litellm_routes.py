@@ -10,16 +10,33 @@ already correct must NOT be bounced out from under the chats using it.
 """
 import json
 import sys
+import threading
 import time
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import app as appmod
 
+# Captured before any test stubs it (see _fake_stack): the rail keepalive is
+# stubbed out everywhere by default so no test can launch a real proxy.
+REAL_KEEPALIVE = appmod._gateway_keepalive
+
+
+@pytest.fixture(autouse=True)
+def _drain_route_threads():
+    """No test here may leave a debounced refresh thread alive: it wakes after
+    monkeypatch has undone the stubs and then mutates the next test's globals."""
+    yield
+    for th in list(threading.enumerate()):
+        if th.name.startswith('litellm-routes'):
+            th.join(10)
+
 
 def _fake_stack(tmp_path, monkeypatch, services=None, ports_up=(8000,),
-                cloud=None, gateway_up=True):
+                cloud=None, gateway_up=True, friends=None, pairing=None):
     """Cards + gateway as pure state: no processes, no proxy, no HTTP."""
     services = services if services is not None else {
         'k1': {'port': 8000, 'default_params': {'port': 8000}, 'model': 'm-A',
@@ -46,6 +63,24 @@ def _fake_stack(tmp_path, monkeypatch, services=None, ports_up=(8000,),
     bounces = []
     monkeypatch.setattr(appmod, '_litellm_bounce',
                         lambda reason='': (bounces.append(reason) or (True, 'ok')))
+    # Shrink the debounce so the refresh thread this helper spawns finishes
+    # INSIDE the test. Left running, it wakes after monkeypatch has undone the
+    # stubs and hits the real sync + real keepalive — which in a full-suite run
+    # polluted a later test's launch recorder and cooldown clock.
+    monkeypatch.setattr(appmod, '_LITELLM_SYNC_DEBOUNCE_S', 0.05)
+    # The rail keepalive must never be able to launch a real proxy from a test:
+    # the demand files (friends.json / pairing.json) are real host state, so pin
+    # them and stub the keepalive itself. Tests that WANT the real keepalive
+    # re-patch it away from this stub.
+    pair = tmp_path / 'model-access-pairing.json'
+    pair.write_text(json.dumps(pairing or {}), encoding='utf-8')
+    monkeypatch.setattr(appmod, 'MA_PAIR_FILE', pair)
+    monkeypatch.setattr(appmod, '_friends_load', lambda: list(friends or []))
+    monkeypatch.setattr(appmod, '_GATEWAY_KEEP',
+                        {'fails': 0, 'attempts': 0, 'last_try': 0.0,
+                         'suppressed': False, 'reason': ''})
+    monkeypatch.setattr(appmod, '_gateway_keepalive',
+                        lambda reason='': ('stub', reason))
     return bounces
 
 
@@ -282,3 +317,99 @@ def test_gateway_profile_refresh_is_quiet_while_nothing_routes(tmp_path, monkeyp
     monkeypatch.setattr(appmod, 'log_issue', lambda *a, **k: issues.append(a))
     assert appmod._gateway_profile_routes_refresh(profiles_root=root, reason='boot') == []
     assert not applied and not issues
+
+
+# --- rail keepalive: the gateway exists for OTHER people's chats -------------
+# A solo box never notices whether :4000 is up, because every locally bound
+# Hermes profile dials its engine port. A friend's Hermes or a paired phone has
+# only the tailnet rail, so a reboot used to leave them a bare 502 while the
+# dashboard looked perfectly healthy.
+
+def _keep_stack(tmp_path, monkeypatch, gateway_up=False, friends=None, pairing=None):
+    """Same fake cast, but with the real keepalive and a launch recorder."""
+    _fake_stack(tmp_path, monkeypatch, gateway_up=gateway_up, friends=friends,
+                pairing=pairing)
+    launches = []
+    monkeypatch.setattr(appmod, '_gateway_keepalive', REAL_KEEPALIVE)
+    monkeypatch.setattr(appmod, '_litellm_ensure_running',
+                        lambda: (launches.append('launch') or (True, 'started')))
+    return launches
+
+
+def test_no_demand_never_launches_the_proxy(tmp_path, monkeypatch):
+    """A machine nobody else chats through keeps its ~800 MB."""
+    launches = _keep_stack(tmp_path, monkeypatch)
+    action, note = appmod._gateway_keepalive('watchdog')
+    assert action == 'off' and launches == []
+    assert appmod._gateway_demand() == (False, '')
+
+
+def test_friend_or_paired_device_keeps_the_rail_up(tmp_path, monkeypatch):
+    for kwargs in ({'friends': [{'alias': 'pal'}]},
+                   {'pairing': {'x': {'alias': 'Pixel9a'}}}):
+        launches = _keep_stack(tmp_path, monkeypatch, **kwargs)
+        want, why = appmod._gateway_demand()
+        assert want is True and why
+        action, note = appmod._gateway_keepalive('boot')
+        assert action == 'started' and launches == ['launch']
+        assert why in note
+
+
+def test_running_gateway_is_left_alone(tmp_path, monkeypatch):
+    launches = _keep_stack(tmp_path, monkeypatch, gateway_up=True,
+                           friends=[{'alias': 'pal'}])
+    assert appmod._gateway_keepalive('watchdog')[0] == 'up'
+    assert launches == []
+
+
+def test_cooldown_stops_a_launch_loop(tmp_path, monkeypatch):
+    """A proxy that will not come up must not be relaunched every tick."""
+    launches = _keep_stack(tmp_path, monkeypatch, friends=[{'alias': 'pal'}])
+    monkeypatch.setattr(appmod, '_litellm_ensure_running',
+                        lambda: (launches.append('launch') or (False, 'boom')))
+    issues = []
+    monkeypatch.setattr(appmod, 'log_issue', lambda *a, **k: issues.append(a))
+    assert appmod._gateway_keepalive('watchdog')[0] == 'failed'
+    for _ in range(5):
+        assert appmod._gateway_keepalive('watchdog')[0] == 'cooldown'
+    assert launches == ['launch'] and len(issues) == 1
+    assert 'model rail is down' in str(issues[0])
+
+
+def test_manual_stop_is_not_fought(tmp_path, monkeypatch):
+    """Stop means stop for the rest of the session — the watchdog re-arms it at
+    the next boot, it does not wrestle the operator for the port."""
+    _keep_stack(tmp_path, monkeypatch, friends=[{'alias': 'pal'}])
+    appmod._GATEWAY_KEEP['suppressed'] = True
+    assert appmod._gateway_keepalive('watchdog')[0] == 'suppressed'
+    assert appmod._gateway_keepalive_view()['suppressed'] is True
+
+
+def test_backend_stop_endpoint_suppresses_the_rail(tmp_path, monkeypatch):
+    """The wire that makes the above true from the UI's Stop button."""
+    _fake_stack(tmp_path, monkeypatch, gateway_up=False)
+    killed = []
+    monkeypatch.setattr(appmod.os, 'kill',
+                        lambda pid, sig: killed.append((pid, sig)))
+    assert appmod._GATEWAY_KEEP['suppressed'] is False
+    j = appmod.app.test_client().post('/api/media/backend/stop',
+                                      json={'slug': 'litellm'}).get_json()
+    assert j['success'] and appmod._GATEWAY_KEEP['suppressed'] is True
+    assert killed, 'the Stop must actually TERM the proxy'
+    # Another backend's Stop must not silence the model rail.
+    appmod._GATEWAY_KEEP['suppressed'] = False
+    appmod.app.test_client().post('/api/media/backend/stop', json={'slug': 'invokeai'})
+    assert appmod._GATEWAY_KEEP['suppressed'] is False
+
+
+def test_status_explains_the_rail_decision(tmp_path, monkeypatch):
+    """'Do I even need the gateway?' has to be answerable from the card."""
+    _fake_stack(tmp_path, monkeypatch, gateway_up=True, friends=[{'alias': 'pal'}])
+    monkeypatch.setattr(appmod, '_ma_db_state', lambda: (False, False))
+    monkeypatch.setattr(appmod, '_litellm_admin_api', lambda *a, **k: ({'keys': []}, ''))
+    monkeypatch.setattr(appmod, '_ts_state', lambda force=False: {
+        'installed': False, 'serve_possible': False, 'serve': []})
+    j = appmod.app.test_client().get('/api/model-access/status').get_json()
+    ka = j['keepalive']
+    assert ka['demand'] is True and ka['reason'] == '1 friend'
+    assert ka['listening'] is True and ka['suppressed'] is False

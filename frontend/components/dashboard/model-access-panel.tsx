@@ -37,6 +37,11 @@ interface MaStatus {
   // no longer matches (a dead local route falls through to the cloud chain).
   route_sync?: { action: string; at: number; reason: string; pending: boolean;
                  local: string[]; cloud: string[]; stale: boolean };
+  // 0.5.625: why the gateway is up (or politely not up). Friends and paired
+  // devices are the demand: their only model endpoint is this rail.
+  keepalive?: { demand: boolean; reason: string; suppressed: boolean;
+                fails: number; attempts: number; cooldown_s: number;
+                listening: boolean };
 }
 
 interface FriendRow {
@@ -364,7 +369,22 @@ export function ModelAccessPanel() {
       ) : (
         <div className="mt-2 space-y-2">
           {!st.gateway_running ? (
-            <div className={hintCls}>{t('ma.gwDown')}</div>
+            <div className="space-y-1.5">
+              <div className={hintCls}>{t('ma.gwDown')}</div>
+              {/* 0.5.569/0.5.625: with demand on the rail this state is
+                  temporary — the watchdog brings the proxy back on its own.
+                  With no demand it is deliberate: nothing local routes
+                  through :4000, so it stays off and keeps its RAM. */}
+              {st.keepalive?.demand ? (
+                <div className={hintCls}>
+                  {st.keepalive.suppressed
+                    ? t('ma.railHeld')
+                    : t('ma.railWake', { reason: st.keepalive.reason })}
+                </div>
+              ) : st.keepalive ? (
+                <div className={hintCls}>{t('ma.railOff')}</div>
+              ) : null}
+            </div>
           ) : (
             <>
               {/* Serve route: the URL a friend pastes into Hermes' self-hosted connect */}
@@ -399,6 +419,13 @@ export function ModelAccessPanel() {
                 <div className={hintCls}>
                   {t('ma.routesNow', { local: st.route_sync.local.length,
                                        cloud: st.route_sync.cloud.length })}
+                </div>
+              ) : null}
+              {/* ...and, when it is up, for whom. Cheap honesty: the proxy is
+                  the only path a friend or a paired phone has to a model. */}
+              {st.keepalive?.demand ? (
+                <div className={hintCls}>
+                  {t('ma.railKept', { reason: st.keepalive.reason })}
                 </div>
               ) : null}
               {st.route_sync?.stale && (

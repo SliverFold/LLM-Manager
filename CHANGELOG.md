@@ -2,6 +2,23 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.625] - 2026-12-21
+
+**The LiteLLM gateway was load-bearing for everyone except the person running it, so nobody was watching it — and it was never the RAM hog it was blamed for.**
+
+The question that opened this was a boot footprint of ~8.5 GB on a CachyOS desktop, with the proxy as the obvious suspect. It isn't: measured on this box, the LiteLLM proxy is **797 MB in one process** — beside the model engine's **33 GB** (`strata --serve`, plus 1.2 GB of OpenViking and 0.7 GB of llmster), the proxy is a rounding error. What *was* real is a seam nobody had to notice. The dashboard's Model access card answers fine with the gateway stopped (`success: true, gateway_running: false, keys: []`, route table empty), and every locally bound Hermes profile dials its engine directly — `strata` and the default profile both sit on `127.0.0.1:8000`. **Nothing on the box cares whether :4000 is up.** The people who do care are a paired phone and a friend's Hermes, whose only model endpoint is the tailnet rail, which proxies straight to that port with no fallback. So a reboot left the box looking perfectly healthy while every chat that isn't this machine got a bare 502, and no alert ever fired because nothing local failed.
+
+That was partly by design: 0.5.569 decided route refresh must never conjure a stopped proxy ("*written: routes saved, proxy stopped — nothing to bounce*"), which is right for a solo operator paying 797 MB for nothing. The correction is to make that choice depend on whether someone is dialing:
+
+- **Demand decides it.** `_gateway_demand()` counts friends and paired devices — the rail's whole audience. No demand: the gateway stays down and keeps its RAM, and the Model access card says so ("*no friends or paired devices dial this rail*"). Demand: the proxy is kept up at backend start, on the existing watchdog's own tick (~60 s), and after any route refresh, so a crash or a reboot self-heals instead of waiting for someone to open the LiteLLM card and press Start.
+- **Intent still wins.** A manual **Stop** is honoured for the rest of the session (`suppressed`) — seamless must not mean unkillable — and the next backend start re-arms it. The card explains which state it is in ("*kept down because you stopped it by hand*") so the watchdog is never invisible magic.
+- **A failure is named, once.** A proxy that will not come up gets a 120 s launch cooldown and one alert bell (at the 1st, 10th and 50th failure), not a launch loop and not a silent 502. `/api/model-access/status` now carries `keepalive: {demand, reason, suppressed, fails, attempts, cooldown_s, listening}` — the answer to "do I even need this?" without an experiment.
+- **Not automated on purpose:** the Tailscale *serve* rule. If the rail was never published, a running proxy changes nothing for a friend — but auto-publishing a port is a network exposure the user should choose, so the card keeps its Publish button and the watchdog leaves it alone.
+
+**A test that could only pass in isolation, caught by its own pollution.** Adding the keepalive tests, the file went green alone and red in the full suite. The cause was 0.5.569's debounce thread: `test_debounce_collapses_a_burst` spawns it with a 5 s delay, the test finishes, monkeypatch undoes the stubs, and the thread then wakes into the **real** `_litellm_sync_routes` and the real keepalive — mutating the launch recorder and cooldown clock of whichever test happened to run next. It also meant a test run on this machine could have launched a real proxy. The helper now shrinks the debounce to 0.05 s so the thread finishes inside its own test, pins `friends.json` / `model-access-pairing.json` to the test's temp dir, stubs the keepalive by default (with one symbol to un-stub for the tests that want the real decision), and an autouse fixture drains any surviving `litellm-routes` thread. Same class of bug as 0.5.620/0.5.621: a green run that only held because of what else wasn't running.
+
+7 new tests (21 in that file now) cover: no demand never launches, a friend or a paired device does, a running gateway is left alone, cooldown stops a launch loop, a manual Stop holds and only a Stop on *this* backend sets it, and the status payload explains the decision. **785 passed, 108 skipped.**
+
 # [0.5.624] - 2026-12-21
 
 **The model catalog was sized to one machine — the machine that builds it — and that is the wrong reference for a tool other people run.**

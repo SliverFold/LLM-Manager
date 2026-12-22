@@ -191,6 +191,13 @@ const en: Record<string, string> = {
   "ma.gwStopped": "gateway stopped",
   "ma.gwDown": "Start the LiteLLM gateway (sidebar) to publish it and hand out keys.",
   "ma.routesNow": "routes: {local} local · {cloud} cloud — kept in step with Start/Stop",
+  // 0.5.625: the gateway is other people's only model endpoint, so it is kept
+  // up when someone is dialing it and left down otherwise. Say which case this
+  // box is in, and why a manual Stop is being respected.
+  "ma.railKept": "kept up for {reason} — a friend's Hermes or a paired phone has no other model endpoint",
+  "ma.railOff": "no friends or paired devices dial this rail, so it stays off and saves its RAM",
+  "ma.railWake": "{reason} dial this rail — it comes back on its own within a minute",
+  "ma.railHeld": "kept down because you stopped it by hand — Start it, or restart the backend, to re-arm",
   "ma.routesStale": "Gateway routes are stale: it would not restart to pick up the current cast. Restart the gateway, or Start/Stop a service to retry.",
   "ma.publish": "Publish gateway on tailnet",
   "ma.publishHint": "Reachable by your tailnet devices at:",

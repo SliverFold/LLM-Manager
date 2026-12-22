@@ -7083,6 +7083,7 @@ def model_access_status():
                     'db': {'registered': db_registered, 'running': db_running,
                            'port': MA_DB_PORT},
                     'route_sync': route_sync,
+                    'keepalive': _gateway_keepalive_view(),
                     'tailscale_installed': bool(ts.get('installed')),
                     'serve_possible': bool(ts.get('serve_possible')),
                     'serve_url': serve_url, 'chat_url': chat_url})
@@ -8506,6 +8507,11 @@ def _watchdog_loop():
         try:
             # Janitor rides along every 60 ticks (~15 min), no second thread.
             _watchdog_tick(janitor_due=(tick % 60 == 0))
+            # The model rail every friend and paired device dials dies with the
+            # gateway and nothing else notices, so this loop is its supervisor
+            # too (~every 60 s; the probe is 2 file reads + a port check).
+            if tick % 4 == 0:
+                _gateway_keepalive('watchdog')
             # Viking in manager mode has no systemd Restart=always behind it, so
             # this loop is its supervisor; the notes it returns are what the
             # alert bell and the card need to show, not a silent print.
@@ -9166,8 +9172,110 @@ def _litellm_routes_may_have_changed(reason=''):
                 _LITELLM_SYNC['hash'] = ''
             log_issue('litellm-routes', f'auto-refresh failed ({reason}): {e}',
                       title='Gateway routes could not refresh')
+        # A card Start / Stop is also the moment the rail gains or loses its
+        # model, so this thread re-checks whether the proxy should exist at all.
+        # Deliberately here and not in the caller: a launch waits up to 60 s for
+        # the port, and that must never be added to a Start request's latency.
+        try:
+            _gateway_keepalive(reason or 'routes')
+        except Exception as e:  # noqa: BLE001  (keepalive must never break sync)
+            log_issue('litellm-routes', f'rail keepalive check failed: {e}',
+                      title='Model rail check failed')
 
     threading.Thread(target=_run, daemon=True, name='litellm-routes').start()
+
+
+# --- Gateway keepalive: the rail is other people's only path to a model -----
+# Route sync deliberately never conjures a stopped proxy (the 'written' branch
+# in _litellm_sync_routes), which is right for a solo operator: the proxy costs
+# ~800 MB and every local Hermes profile dials its engine port directly, so
+# nothing local notices whether it is up. It stops being right the moment the
+# Manager publishes the rail — a paired phone or a friend's Hermes has NO other
+# endpoint — and after a reboot they both get a bare 502 from tailscale while
+# the box looks perfectly healthy. So keep the proxy up exactly when somebody
+# else depends on it, and stay out of the RAM otherwise.
+_GATEWAY_KEEP = {'fails': 0, 'attempts': 0, 'last_try': 0.0, 'suppressed': False,
+                 'reason': ''}
+_GATEWAY_KEEP_LOCK = threading.Lock()
+_GATEWAY_KEEP_COOLDOWN_S = 120.0
+
+
+def _gateway_demand():
+    """(bool, reason) — does anything OTHER than this dashboard need :4000 up?
+
+    Friends and paired devices are the whole list: their base URL is the tailnet
+    rail, which proxies to this port and has no fallback. Saved cloud endpoints
+    do NOT count — they are what the gateway falls back TO, not a caller — and
+    neither does a running card, because every locally bound Hermes profile
+    points at the engine directly."""
+    n_friends = n_pair = 0
+    try:
+        n_friends = len(_friends_load() or [])
+    except Exception:  # noqa: BLE001  (a malformed friends.json means no demand)
+        pass
+    try:
+        n_pair = len(json.loads(MA_PAIR_FILE.read_text(encoding='utf-8')) or {})
+    except (OSError, ValueError):
+        pass
+    bits = []
+    if n_friends:
+        bits.append(f'{n_friends} friend' + ('s' if n_friends != 1 else ''))
+    if n_pair:
+        bits.append(f'{n_pair} paired device' + ('s' if n_pair != 1 else ''))
+    return bool(bits), ' + '.join(bits)
+
+
+def _gateway_keepalive(reason=''):
+    """Start the gateway when there is demand and nobody is listening on its
+    port. Cheap enough for a watchdog tick (two small file reads + a port
+    probe), with a launch cooldown so a proxy that will not come up does not
+    become a launch loop, and a one-off alert instead of a per-minute one.
+    A manual Stop is honoured for the rest of the session — seamless must not
+    mean unkillable — and the next Manager start re-arms it.
+    Returns (action, note) with action in off|suppressed|up|cooldown|started|failed."""
+    want, why = _gateway_demand()
+    _GATEWAY_KEEP['reason'] = why
+    if not want:
+        return 'off', 'no friends or paired devices on the rail'
+    if _GATEWAY_KEEP['suppressed']:
+        return 'suppressed', 'gateway stopped by hand this session'
+    spec = installer.MEDIA_BACKENDS['litellm']
+    if installer._port_listening(spec['port'], ttl=0):
+        return 'up', why
+    now = time.time()
+    since = now - _GATEWAY_KEEP['last_try']
+    if since < _GATEWAY_KEEP_COOLDOWN_S:
+        return 'cooldown', f'{int(since)}s since the last launch attempt'
+    if not _GATEWAY_KEEP_LOCK.acquire(blocking=False):
+        return 'busy', 'another keepalive pass is launching it'
+    try:
+        _GATEWAY_KEEP['last_try'] = now
+        _GATEWAY_KEEP['attempts'] += 1
+        ok, msg = _litellm_ensure_running()
+    finally:
+        _GATEWAY_KEEP_LOCK.release()
+    if not ok:
+        _GATEWAY_KEEP['fails'] += 1
+        if _GATEWAY_KEEP['fails'] in (1, 10, 50):
+            log_issue('litellm-routes',
+                      f'model rail is down ({why}, {reason}): {msg}',
+                      title='Model rail is down')
+        return 'failed', msg
+    _GATEWAY_KEEP['fails'] = 0
+    print(f'litellm: rail kept up for {why} ({reason})', flush=True)
+    return 'started', why
+
+
+def _gateway_keepalive_view():
+    """UI view of the keepalive decision, so 'is this thing needed?' is
+    answerable from the Model access card instead of by experiment."""
+    want, why = _gateway_demand()
+    port = installer.MEDIA_BACKENDS['litellm']['port']
+    return {'demand': want, 'reason': why, 'suppressed': _GATEWAY_KEEP['suppressed'],
+            'fails': _GATEWAY_KEEP['fails'], 'attempts': _GATEWAY_KEEP['attempts'],
+            'cooldown_s': int(max(0.0, _GATEWAY_KEEP_COOLDOWN_S
+                                  - (time.time() - _GATEWAY_KEEP['last_try']))),
+            'listening': installer._port_listening(port)}
 
 
 def _hermes_profiles_boot_check(profiles_root=None):
@@ -16413,6 +16521,7 @@ def media_backend_start():
     if slug == 'litellm':
         # Routes come from live Manager state (running services + saved cloud
         # endpoints) — regenerate on every start so the table is never stale.
+        _GATEWAY_KEEP['suppressed'] = False   # an explicit Start re-arms the rail
         summary, err = _litellm_write_router(Path(det['dir']))
         if err:
             return jsonify({'success': False, 'message': err}), 400
@@ -16591,6 +16700,12 @@ def media_backend_stop():
         deadline = time.time() + 8
         while time.time() < deadline and installer._port_listening(spec['port']):
             time.sleep(0.5)
+    if slug == 'litellm':
+        # Honour the Stop: the rail keepalive would otherwise relaunch the proxy
+        # on its next tick. Cleared by an explicit Start, and by the next backend
+        # boot (a reboot re-arms it — that was the original complaint).
+        _GATEWAY_KEEP['suppressed'] = True
+        _GATEWAY_KEEP['last_try'] = 0.0
     return jsonify({'success': True, 'message': f'{spec["name"]} stopped (pids {sorted(pids)})'})
 
 
@@ -18676,6 +18791,16 @@ if __name__ == '__main__':
             _gateway_profile_routes_refresh(reason='boot')
         except Exception as e:
             log_issue('hermes-profiles', f'boot profile sweep failed: {e}')
+        # Last, once the routes exist: a reboot used to leave the rail returning
+        # 502 to every friend and paired phone until someone opened the LiteLLM
+        # card and clicked Start. Nobody was watching, because nothing local
+        # cares — see _gateway_keepalive.
+        try:
+            act, note = _gateway_keepalive('boot')
+            if act in ('started', 'failed'):
+                print(f'litellm: rail keepalive at boot: {act} ({note})', flush=True)
+        except Exception as e:
+            log_issue('litellm-routes', f'boot rail keepalive failed: {e}')
     threading.Thread(target=_routes_and_profiles_boot_check, daemon=True,
                      name='routes-boot').start()
 
