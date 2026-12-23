@@ -83,28 +83,52 @@ def test_stale_snapshot_serves_immediately_and_refreshes(monkeypatch, clean_cach
     monkeypatch.setattr(appmod, '_installer_snapshot_file',
                         lambda: tmp_path / 'installer_status_snapshot.json')
     counter = []
-    monkeypatch.setattr(appmod, '_installer_detect_snapshot',
-                        _fake_snapshot_factory(counter, delay=0.5))
+    # A time RATIO between two wall-clock readings is what flakes on Windows
+    # runners: the "stale" request can be descheduled and double, failing the
+    # ratio while the route behaves correctly. Assert the ORDER instead - the
+    # refresh sweep blocks until this test releases it, so a request that
+    # waited on it never returns in time.
+    enter = threading.Event()
+    release = threading.Event()
+    block_sweep = {'on': False}
+
+    def blocking_fake(*args):
+        counter.append(1)
+        if block_sweep['on']:
+            enter.set()
+            release.wait(timeout=20)
+        return {k: {'installed': False} for k in
+                ('claude_code', 'codex', 'open_ai', 'aider', 'litellm')}
+
+    monkeypatch.setattr(appmod, '_installer_detect_snapshot', blocking_fake)
     c = flask_app.test_client()
 
-    t0 = time.time()
     r1 = c.get('/api/installer/status')  # miss -> synchronous compute
     assert r1.status_code == 200
-    first_ms = (time.time() - t0) * 1000
     assert len(counter) == 1
 
     # Expire the TTL without removing the entry: the next call must serve
-    # the stale copy fast and revalidate in the background.
+    # the stale copy and revalidate in the background.
     monkeypatch.setattr(appmod, '_INSTALLER_STATUS_TTL', 0.0)
-    t0 = time.time()
-    r2 = c.get('/api/installer/status')
-    stale_ms = (time.time() - t0) * 1000
-    assert r2.status_code == 200
-    assert stale_ms < first_ms / 2, 'stale hit should not wait on the sweep'
-    # (no counter assert here: whether the just-spawned refresh thread has
-    # entered the fake yet is pure scheduling - the timing assert above is
-    # the proof the request did not wait on it)
+    block_sweep['on'] = True
+    outcome = {}
 
+    def stale_hit():
+        r = c.get('/api/installer/status')
+        outcome['code'] = r.status_code
+        outcome['payload'] = r.get_json()
+
+    worker = threading.Thread(target=stale_hit, daemon=True)
+    worker.start()
+    worker.join(timeout=5)
+    assert not worker.is_alive(), 'stale hit should not wait on the sweep'
+    assert outcome['code'] == 200
+    assert outcome['payload']['codex']['installed'] is False
+
+    # The sweep was still in flight when that request answered, which is the
+    # whole point of serving a stale copy.
+    assert enter.wait(timeout=2), 'background refresh never started'
+    release.set()
     deadline = time.time() + 5
     while time.time() < deadline and len(counter) < 2:
         time.sleep(0.1)

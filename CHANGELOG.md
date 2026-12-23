@@ -2,6 +2,20 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.627] - 2026-12-23
+
+**One test timed itself with wall clocks and compared two durations, so a loaded Windows runner could — and did — fail a route that was behaving.**
+
+Pushing `v0.5.626` fired two `Tests` runs (the branch push and the tag push). `#454`'s `backend (windows-latest)` job came back red on `test_stale_snapshot_serves_immediately_and_refreshes` → *stale hit should not wait on the sweep*; `#455`, same commit, same minute, went green on both operating systems. Nothing in the product differed between them.
+
+The assert was `stale_ms < first_ms / 2`, with `first_ms` measured around a fake sweep that sleeps 0.5 s. On an idle machine that ratio is ~500:1 and unlosable. On a runner sharing cores with the rest of the suite, the stale request — which spawns a thread and returns the cached copy — can be descheduled and cost a few hundred ms, and the assert fails while the route does exactly what it should. Same shape as the two quiet-machine tests fixed in 0.5.621; this one had just been passing on luck.
+
+The rewrite asserts **order** instead of duration. The fake sweep now blocks on an event the test holds: the stale request runs on its own worker thread, `join(timeout=5)` returns while the sweep is still parked inside the fake, and `assert not worker.is_alive()` is the proof the request did not wait on it. A route that refreshed inline would sit in that fake until the test released it, so the failure mode is deterministic rather than a coin flip — confirmed with a throwaway negative control that patches the refresh to run inline and watches the worker stay parked. The test still asserts the sweep actually ran and that a second trigger does not stack while one is in flight. The 0.5 s sleeps are gone, so the file dropped from ~2.7 s to ~1.5 s.
+
+Verified on the Windows guest while cutting this, since it was three releases behind: `install-manager.ps1` off the release page took it **0.5.617 → 0.5.626** in place (stamp `1e01bb9-202612231820`, both scheduled-task services back with `:9000` and `:3000` listening), and the 0.5.626 locality wall re-probed there answers **403** to every header-bought shape from the LAN — bare, `X-Forwarded-For: 127.0.0.1`, `XFF + X-Manager-Proxy + X-Manager-Remote` forgery, a proxy chain, `X-Forwarded-Host` — on both ports, while **200** stays true for a token header, `?token=` pairing, gate-exempt `api/auth/status`, and every loopback path inside the guest. The 0.5.602 local-browser switch flips both ways there too: ON gives `:3000` API 403 / page nav 200 / `:9000` still exempt / token unlocks; OFF returns `:3000` to 200.
+
+No new tests; 808 pass.
+
 # [0.5.626] - 2026-12-23
 
 **The password wall had a door that opened on one header: `X-Forwarded-For: 127.0.0.1` from the LAN handed over the whole API with no pairing.**
