@@ -17,15 +17,20 @@ http.createServer = function (...args) {
   if (i >= 0) {
     const handler = args[i];
     args[i] = (req, res) => {
-      // Tailscale Serve connects on a loopback socket but stamps the real
-      // tailnet peer in X-Forwarded-For (the daemon overwrites any
-      // client-supplied XFF, so the first entry is trustworthy). Prefer it;
-      // otherwise use the socket peer. Either way the client cannot forge
-      // its own locality.
+      // Trust X-Forwarded-For only when the hop that wrote it is on this box.
+      // Tailscale Serve connects on a loopback socket and stamps the real
+      // tailnet peer there (the daemon overwrites any client-supplied XFF), so
+      // there the first entry is authoritative. A LAN client talking to this
+      // proxy directly is NOT on loopback, so its XFF is ignored: its locality
+      // comes from the socket it actually used. Reading XFF unconditionally let
+      // any LAN device write 'X-Forwarded-For: 127.0.0.1' and be stamped local.
+      const peer = req.socket.remoteAddress || 'unknown';
+      const isLoopback = (a) => a === '::1' || a === '::ffff:127.0.0.1' ||
+        a.startsWith('127.');
       const xff = String(req.headers['x-forwarded-for'] || '')
         .split(',')[0].trim();
       req.headers['x-manager-remote'] =
-        xff || req.socket.remoteAddress || 'unknown';
+        (isLoopback(peer) && xff) ? xff : peer;
       handler(req, res);
     };
   }

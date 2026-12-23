@@ -2,6 +2,9 @@
 # this file pins every one of them, because a mis-set exemption either
 # locks the owner out of their own dashboard (the 0.5.517 Phone-toggle
 # bug) or opens the API to the LAN.
+import pathlib
+import re
+
 import pytest
 
 import app as appmod
@@ -632,3 +635,69 @@ def test_wlb_refuses_to_lock_everyone_out_with_no_password(wlb, monkeypatch):
     assert r.status_code == 409, r.get_json()
     assert 'no manager password' in r.get_json()['message'].lower()
     assert wlb.get('/api/services', headers=OWN_BROWSER).status_code == 200
+
+
+# --- 0.5.626: X-Forwarded-For cannot buy locality ---------------------------
+# Live finding on the dev box: from the LAN, 'X-Forwarded-For: 127.0.0.1' to the
+# dashboard port returned the full service list with no password, because both
+# the Next wrapper and this gate read the FIRST XFF entry — which is written by
+# the client — as the caller's address. The proxy hop's socket is always
+# loopback, so nothing but the wrapper's own-socket stamp can say 'local'.
+
+def test_forged_xff_through_proxy_cannot_claim_local(tok):
+    # The exact attack shape: proxy hop (loopback socket), attacker writes
+    # XFF=127.0.0.1, wrapper stamps its TRUE peer (the LAN address).
+    r = tok.get('/api/services', headers={
+        'X-Manager-Proxy': '1', 'X-Manager-Remote': '192.168.1.99',
+        'X-Forwarded-For': '127.0.0.1'})
+    assert r.status_code == 403
+    assert 'token' in r.get_json()['message'].lower()
+
+
+def test_xff_chain_with_a_real_hop_is_remote(tok):
+    # A proxy that appends to a forged first hop still cannot hide the real one.
+    r = tok.get('/api/services', headers={
+        'X-Manager-Proxy': '1', 'X-Manager-Remote': '192.168.1.99',
+        'X-Forwarded-For': '127.0.0.1, 192.168.1.99'})
+    assert r.status_code == 403
+
+
+def test_tailscale_serve_shape_still_needs_the_token(tok, monkeypatch):
+    # Serve writes XFF authoritatively on a loopback socket: that marks the
+    # tailnet peer REMOTE (as before), it does not smuggle it inside.
+    monkeypatch.setattr(appmod, '_ts_host', lambda: 'box.tail0.ts.net')
+    r = tok.get('/api/services', headers={
+        'X-Manager-Proxy': '1', 'X-Manager-Remote': '100.64.1.2',
+        'X-Forwarded-For': '100.64.1.2'})
+    assert r.status_code == 403
+    assert tok.get('/api/services', headers={
+        'X-Manager-Proxy': '1', 'X-Manager-Remote': '100.64.1.2',
+        'X-Forwarded-For': '100.64.1.2', 'X-Manager-Token': TOK,
+        'Origin': 'https://box.tail0.ts.net'}).status_code == 200
+
+
+def test_owners_browser_through_proxy_stays_free(tok):
+    # THE REGRESSION THIS FIX MUST NOT CAUSE: local browser -> :3000 -> us,
+    # Next appending its own loopback XFF entry. No pairing asked.
+    assert tok.get('/api/services', headers={
+        'X-Manager-Proxy': '1', 'X-Manager-Remote': '127.0.0.1',
+        'X-Forwarded-For': '127.0.0.1'}).status_code == 200
+
+
+def test_local_direct_call_with_loopback_xff_stays_free(tok):
+    # Scripts/CLI on the box, and anything a local wrapper put XFF noise on.
+    assert tok.get('/api/services', headers={
+        'X-Forwarded-For': '127.0.0.1'}).status_code == 200
+
+
+def test_wrapper_stamps_from_its_own_socket_not_the_clients_xff():
+    # frontend/manager-server.js is the only thing that can vouch for locality
+    # on the dashboard port, so pin the rule: XFF is trusted only when the
+    # socket that connected to the proxy is itself loopback (Tailscale Serve).
+    src = (pathlib.Path(__file__).resolve().parents[1]
+           / 'frontend' / 'manager-server.js').read_text(encoding='utf-8')
+    assert 'req.socket.remoteAddress' in src
+    assert re.search(r'isLoopback\(peer\)\s*&&\s*xff', src), \
+        'wrapper no longer gates XFF trust on a loopback socket'
+    assert not re.search(r"'x-manager-remote'\]?\s*=\s*\n?\s*xff \|\|", src), \
+        'wrapper fell back to client-supplied XFF again'

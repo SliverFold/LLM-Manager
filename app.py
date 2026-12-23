@@ -219,6 +219,32 @@ def _ts_host() -> str:
 
 app.config['MAX_CONTENT_LENGTH'] = 32 * 1024 * 1024  # no giant-upload DoS
 
+def _clean_ip(value):
+    """An address as the gate reads it: stripped, IPv4-mapped prefix removed."""
+    return (value or '').strip().removeprefix('::ffff:').strip()
+
+
+def _loopback(value):
+    """'This machine' — 127/8 and ::1. Empty is NOT loopback (unknown peer)."""
+    ip = _clean_ip(value)
+    return ip == '::1' or ip.startswith('127.')
+
+
+def _xff_says_remote(request_obj):
+    """True when any X-Forwarded-For entry names a non-local address.
+
+    XFF is used here in ONE direction only: to mark a caller remote. It can
+    never mark one local, because the header arrives written by someone else —
+    Tailscale Serve stamps the real tailnet peer (the daemon overwrites any
+    client XFF), but the dashboard proxy forwards whatever the browser sent, so
+    its first entry is attacker-writable. Checking every entry rather than only
+    the first also stops a chain like '127.0.0.1, 192.168.1.9' that a proxy
+    appends to a forged first hop.
+    """
+    return any(_clean_ip(a) and not _loopback(a)
+               for a in (request_obj.headers.get('X-Forwarded-For') or '').split(','))
+
+
 def _origin_ok(origin):
     """Browser Origin must be a local dashboard. A loopback name on ANY port
     is allowed (dev :3000, AppImage :3100, ...): the rebinding wall is the
@@ -286,16 +312,15 @@ def _security_gate():
         return jsonify({'success': False, 'message':
             'blocked: browser Origin is not the Manager dashboard'}), 403
     proxied = request.headers.get('X-Manager-Proxy') == '1'
-    remote = (request.remote_addr or '').removeprefix('::ffff:')
-    # Tailscale Serve hops in on a LOOPBACK socket but stamp the real tailnet
-    # peer in X-Forwarded-For (the daemon overwrites any client-supplied XFF,
-    # and manager-server.js prefers XFF for its X-Manager-Remote stamp too).
-    # Such a hop is remote, not local — otherwise Serve would smuggle tailnet
-    # traffic through the own-browser exemption.
-    xff = ((request.headers.get('X-Forwarded-For') or '').split(',')[0]
-           .strip().removeprefix('::ffff:'))
-    local = (remote in ('127.0.0.1', '::1')
-             and not (xff and xff not in ('127.0.0.1', '::1')))
+    remote = _clean_ip(request.remote_addr)
+    # Tailscale Serve hops in on a LOOPBACK socket but stamps the real tailnet
+    # peer in X-Forwarded-For; the dashboard proxy forwards the browser's own
+    # XFF. So XFF only ever marks a caller remote (see _xff_says_remote) — what
+    # grants locality is the socket peer, plus the proxy's X-Manager-Remote
+    # stamp (manager-server.js takes it from its own socket) when the call came
+    # through the proxy. A LAN device cannot make its socket loopback, so it can
+    # no longer launder locality out of a header.
+    local = _loopback(remote) and not _xff_says_remote(request)
     if local and not _host_ok_local():
         return jsonify({'success': False, 'message':
             'blocked: request Host is not a local address '
@@ -325,13 +350,14 @@ def _security_gate():
             return None
         # Own-browser exemption: the user's dashboard on the Manager
         # machine arrives THROUGH the proxy, whose loopback socket would
-        # otherwise hide it. The proxy overwrites X-Manager-Remote with
-        # the real client address, and the stamp is only consulted when
-        # the socket peer is itself loopback — a LAN caller cannot forge
-        # its way behind the proxy, so phones still need the token.
-        xr = (request.headers.get('X-Manager-Remote')
-              or '').removeprefix('::ffff:')
-        if local and (not proxied or xr in ('127.0.0.1', '::1')):
+        # otherwise hide it. The proxy overwrites X-Manager-Remote with the
+        # peer of ITS OWN socket (manager-server.js), ignoring any XFF the
+        # client sent unless that socket is itself loopback — the one case
+        # where an upstream hop (Tailscale Serve) writes XFF authoritatively.
+        # A LAN caller therefore gets stamped with its real address and still
+        # needs the token.
+        xr = _clean_ip(request.headers.get('X-Manager-Remote'))
+        if local and (not proxied or _loopback(xr)):
             # Browsers are tellable even off the proxy path: Sec-Fetch-* ships
             # on every request a modern browser makes and curl/urllib never
             # send it, so 'this machine's dashboards must unlock' also closes
@@ -390,11 +416,8 @@ def _upload_too_large(e):
 
 @app.route('/api/auth/status', methods=['GET'])
 def auth_status_get():
-    remote = (request.remote_addr or '').removeprefix('::ffff:')
-    xff = ((request.headers.get('X-Forwarded-For') or '').split(',')[0]
-           .strip().removeprefix('::ffff:'))
-    local = (remote in ('127.0.0.1', '::1')
-             and not (xff and xff not in ('127.0.0.1', '::1')))
+    remote = _clean_ip(request.remote_addr)
+    local = _loopback(remote) and not _xff_says_remote(request)
     src = 'env' if MANAGER_TOKEN else ('stored' if _auth_hash() else 'none')
     # chat_pw_set: a Hermes chat sign-in account exists somewhere on this
     # machine, and _net_token_ok() accepts that password too — so the UI can
@@ -5565,10 +5588,16 @@ def get_hermes_webapp_link():
         # this argv. Strict character allow-list (no '/', no metacharacters,
         # <=64 chars); on-disk existence is NOT required because strata_*
         # profiles are legitimately created on first use further below.
+        #
+        # CodeQL #349 (critical) was the real half of this: the validator ran and
+        # its result was DISCARDED, so the raw request string is what landed in
+        # argv. A check whose output is dropped is not a boundary — the validated
+        # value has to be the value that gets used, which is also what ends the
+        # taint flow for CodeQL (see traincenter/security.py docstring).
         from traincenter import security as _tcs
         if profile:
             try:
-                _tcs.safe_token(profile, 'profile')
+                profile = _tcs.safe_token(profile, 'profile')
             except _tcs.UnsafeValue:
                 return jsonify({'success': False,
                                 'message': f'Unknown Hermes profile: {profile}'}), 400
@@ -5740,7 +5769,9 @@ def _webapp_profile_from_args(service_key='', profile=''):
     if profile:
         from traincenter import security as _tcs
         try:
-            _tcs.safe_token(profile, 'profile')
+            # Same lesson as CodeQL #349: bind the VALIDATED name, otherwise the
+            # raw request string is what every caller below puts in argv.
+            profile = _tcs.safe_token(profile, 'profile')
         except _tcs.UnsafeValue:
             raise ValueError(f'Unknown Hermes profile: {profile}')
         # Charset alone was not enough: safe_token allows '.', so a bare

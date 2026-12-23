@@ -2,6 +2,41 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.626] - 2026-12-23
+
+**The password wall had a door that opened on one header: `X-Forwarded-For: 127.0.0.1` from the LAN handed over the whole API with no pairing.**
+
+This came out of the CodeQL triage rather than the scan. The audit had six open alerts and none of them were this; reading the wall to decide which alerts were real, I probed the live dashboard port on this box — phone access ON, `HOST=0.0.0.0`, no pairing — with read-only `GET /api/services`:
+
+| request to `:3000` (dashboard port) | before | after |
+|---|---|---|
+| LAN, no headers | 403 | 403 |
+| **LAN, `X-Forwarded-For: 127.0.0.1`** | **200 + full service list** | 403 |
+| **LAN, that XFF *plus* forged `X-Manager-Proxy/Remote`** | **200** | 403 |
+| LAN, `XFF: 127.0.0.1, 192.168.1.170` | 403 | 403 |
+| LAN, `XFF: 8.8.8.8` / tailnet-shaped | 403 | 403 |
+| LAN → `:9000` direct with forged stamps | 403 | 403 |
+| owner's browser → `:3000`, loopback | 200 | 200 |
+| LAN → `:3000` **with the real token** | 200 | 200 |
+
+The reply body was the real payload (`{"success": true, "services": [...gpu_memory_utilization...]}`), not a landing page — and `:3000` is the *public* face of everything (`tailscale serve` points at it), so this was not a dev-port curiosity.
+
+**Two layers each asked "who is behind me?" by reading a header the client writes.** `manager-server.js` stamped `x-manager-remote = first(XFF) || socket peer` — a client-supplied value preferred over the one fact the kernel knows. And the gate in `app.py` took `XFF[0]` as *evidence of locality* whenever the socket was loopback. Because the Next rewrite proxies to the backend on a **loopback socket**, the socket never distinguishes "my browser" from "a device on my LAN" — the header was the only separator, and the header is whatever the caller typed. The `X-Manager-Proxy: 1` marker didn't save it either: that too is a header anyone can send.
+
+**The fix makes locality come from sockets only.** X-Forwarded-For is now read in **one direction — to mark a caller remote, never to mark one local** — and every entry counts, not just the first, so a chain like `127.0.0.1, 192.168.1.9` (what a real proxy appends to a forged first hop) reads as remote. The wrapper stamps the peer of **its own socket** and ignores client XFF *unless the socket that connected to it is itself loopback*, which is the single case where an upstream hop writes XFF authoritatively. The wrapper overwrites the stamp, so a forged `X-Manager-Remote` is inert — no shared secret between the two processes was needed, and none was added. `_clean_ip` / `_loopback` replace four hand-rolled parse blocks; 127/8 and `::1` are now the same answer in all of them (the old code only knew `127.0.0.1` and `::1` literally, so `127.0.0.53` and a plain `::ffff:127.0.0.1` disagreed between layers).
+
+**Tailscale is the path that had to keep working, and it does.** Serve connects on loopback and stamps the tailnet peer; that stamp now marks the caller **remote** (as before) so it pairs with the token — verified: `compute2.tail641563.ts.net:9443` still answers 403 unpaired, and the owner's browser arriving through the proxy keeps its exemption, with and without the XFF entry Next appends itself. Measured after deploy: both forged shapes that were 200 are now 403, while loopback `:9000`, the owner's dashboard through `:3000`, the tokened LAN call and the `?token=` pairing page all still return 200.
+
+**6 new gate tests** pin the whole matrix, including the two regressions this fix must *not* cause (owner's browser through the proxy, and a local script hitting `:9000` with loopback XFF noise), plus a source pin on the wrapper: if it ever goes back to `xff || socket peer`, the suite fails. `tests/test_gate.py` is 39 tests.
+
+**Same release, CodeQL #349 finished properly.** `get_hermes_webapp_link` and `_webapp_profile_from_args` called `safe_token(profile)` and **threw the result away**, then put the raw request string into `hermes webapp -p <profile>` argv. A validator whose output is discarded is not a boundary; both sites now bind the validated name (`profile = safe_token(...)`), which also ends the taint flow the analyzer was tracking. `tests/test_profile_argv_bound.py` (17 tests) pins that the argv carries the validated value, not the request value.
+
+**Triage of the remaining alerts** (the gallery ones were already answered in code, the finding is in `media_gallery.serve_media_file`'s comment): `py/path-injection` #350–#353 sit on `send_file` / `thumb_for` behind the serve-path guard added in 0.5.619 — a path must resolve under a curated root, so the taint is stopped upstream of the sink; #354 (`py/command-line-injection`, ffmpeg preview) is an argv **list** with no shell anywhere, and its input is that same guarded path. Dismissing those with the guard named is honest; the one that was genuinely open was #349, and the header-locality hole that the scan never saw.
+
+**Deploy note:** the wrapper half lives in `frontend/.next/standalone/server.js`, which `frontend/build.sh` installs from `frontend/manager-server.js`. On this box it was copied and both services restarted. An AppImage or packaged install only gets it when its frontend is rebuilt — the backend half (XFF cannot buy locality) is in `app.py` and protects a stale wrapper as long as the wrapper stamps *something*, so an old frontend degrades to "LAN blocked, owner's own browser asked to pair" rather than to the bypass.
+
+**808 passed, 108 skipped.**
+
 # [0.5.625] - 2026-12-21
 
 **The LiteLLM gateway was load-bearing for everyone except the person running it, so nobody was watching it — and it was never the RAM hog it was blamed for.**
