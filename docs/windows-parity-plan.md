@@ -1514,3 +1514,58 @@ Bench center running a committed suite (Sections 2, 5, 7). And Section 8's assum
 unchanged because they need backends the VM does not have: LocalAI's
 `%LOCALAPPDATA%\local-ai\models` gallery path, Basalt's `bin\basalt.exe` layout, the unread
 `.minisig`, and `LongPathsEnabled` surviving a `Copy-Item` over `frontend\node_modules`.
+
+## Pass 17 — 0.5.626/0.5.628: the password wall holds, and the diagnostics bundle reports nothing
+
+Guest (`10.66.0.45`, `mgrtest`), taken **0.5.617 → 0.5.626** by the published one-liner
+(`windows\install-manager.ps1`, in place, ~2 min; re-confirmed this pass: `VERSION` on disk reads
+`0.5.626`). Everything the upgrade was supposed to keep did: `config/`, `.venv`, `node_modules`,
+both scheduled tasks, the network token, the Hermes install, and the OpenViking install +
+`ov.conf`; the backend came back on `:9000` with a new PID and `GET /api/manager/version`
+agreeing with the `VERSION` file.
+
+**The 0.5.626 locality wall, re-proved on real Windows rather than in tests**
+(`srv/wall626_host.sh`, run from the Linux host against the guest's NAT address, plus
+`srv/wall626_guest.ps1` / `srv/walllocal626.ps1` run on the box itself). Every caller-written
+locality shape 403'd with the pairing page — bare, `X-Forwarded-For: 127.0.0.1`, XFF plus a
+forged `X-Manager-Remote`/`X-Manager-Proxy: 1`, the chain `127.0.0.1, 192.168.1.9`, and
+`X-Forwarded-Host: 127.0.0.1:9000`, at both `:3000` and `:9000` (8 probes); `:3100`, the
+AppImage-only frontend port, answered nothing at all, which is correct on a Windows install.
+Every authorized path stayed 200 — token in the header at both ports, token in the query string,
+tokened page navigation, and the gate-exempt `/api/auth/status` at both ports (6 probes). On the
+box, genuine loopback stayed exempt and the 0.5.602 **local-browser switch** flipped correctly
+both ways (`wall-local` on → `:3000` api unpaired still 403 while `:9000` and page nav answer
+200; off → `:3000` unpaired 200). So the header-walk fixed in 0.5.626 is closed on the platform
+it was reported from.
+
+**Then the diagnostics bundle was opened instead of just downloaded, and it was hollow.**
+`GET /api/diagnostics/bundle` on Windows answers a redacted 2.4 KB zip whose member list looks
+right; its contents do not:
+
+| member | on the guest | why |
+| --- | --- | --- |
+| `config/generated-scripts.txt` | `(none)` | the glob was `*.sh`; the card's generated scripts are `mgr_..._start.ps1` / `_stop.ps1` (`loaders/base.py`: `ext = '.ps1' if IS_WINDOWS else '.sh'`) |
+| `system/meminfo.txt` | **member absent** | read from `/proc/meminfo` inside `except Exception: pass` — no such file on Windows, no error surfaces |
+| `meta.json` → `services[]` | every card `{"kind": null, "state": null, "port": null}` | those keys do not exist on a generated row, which carries `loader`, `default_params.port`, `model` and keeps state in runtime |
+
+That is the third time this pattern bit: a route that is **green by status code** and empty by
+content, invisible from Linux. Fixed in **0.5.628** — glob takes `.sh` and `.ps1` (generated
+`.key`/`.pid` still excluded), `_diag_memory_text()` prefers `/proc/meminfo` and falls back to
+psutil so exactly one member is written, and the summary reports `loader`/`port`/`model` plus
+`status`/`pid` from `check_service_status()`. `meta.json` now also carries `executable` and
+`prefix`, which is how the report distinguishes the uv venv trampoline the scheduled task
+launches from the base-Python child that actually owns `:9000` — a fact that made this session's
+own `Get-NetTCPConnection` readings confusing until it was written down.
+5 tests in `tests/test_diagnostics_bundle_windows.py`; 813 pass locally, 108 skipped.
+
+**Owed after Pass 17.**
+- Re-fetch the bundle from the guest once it is on **0.5.628** and assert the contents: the two
+  generated `.ps1` bodies present, no `.key` contents, `system/meminfo.txt` non-empty, and the
+  llama.cpp card's summary showing real `port`/`status`/`pid`. Everything above was proven on
+  Linux; the Windows run of the fixed code is still the missing half.
+- The Pass 16 sweep numbers were taken on an overlaid tree. 0.5.626/0.5.628 are installed in
+  place now, so the 80-route sweep and the Chat timings are re-runnable on a clean tree.
+- Still hardware-gated, unchanged: real-GPU KoboldCpp/llama.cpp, a Store/Microsoft-account box,
+  Tailscale on a joinable tailnet, Bench center with a committed suite, and Section 8's
+  backend-specific paths.
+
