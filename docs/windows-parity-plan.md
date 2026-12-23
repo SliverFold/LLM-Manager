@@ -1558,13 +1558,37 @@ launches from the base-Python child that actually owns `:9000` — a fact that m
 own `Get-NetTCPConnection` readings confusing until it was written down.
 5 tests in `tests/test_diagnostics_bundle_windows.py`; 813 pass locally, 108 skipped.
 
+**Done inside this same pass — the bundle re-fetched on 0.5.628, and the contents hold.**
+The guest was taken **0.5.626 → 0.5.628** in place with the tagged one-liner
+(`releases/download/v0.5.628/install-manager.ps1`, spawned through the detached runner pair,
+`ReturnValue=0`), then `GET /api/diagnostics/bundle` was fetched and **opened**, not just
+downloaded: 3,367 bytes, 8 members, and every claim from the fix is true on Windows now —
+
+- `config/generated-scripts.txt` is 1,635 chars naming `..._start.ps1` and `..._stop.ps1`
+  (was `(none)`), and the member list contains **no `.key` and no `.pid`** entries;
+- `system/meminfo.txt` exists with real numbers: `total=7.9 GiB`, `available=5.2 GiB`,
+  `used_percent=34.7`, `swap_total=1.9 GiB` — the psutil fallback replacing `/proc/meminfo`;
+- `meta.json` reports `"version": "0.5.628"`, `"build": "7494858-202612232036"` (the tag commit),
+  `"executable": "...\\.venv\\Scripts\\python.exe"`, `"prefix": "...\\.venv"`, and its service
+  entry carries `loader`/`port`/`model`/`status` — `llama_cpp`, `8010`,
+  `Ivonnet-0.8B-Q4_K_M.gguf`, `stopped` — with no `kind`/`state` nulls left.
+
+Post-upgrade readback: `Get-NetTCPConnection` shows `python` on `0.0.0.0:9000` and `node` on
+`0.0.0.0:3000`, the dashboard answers 200 from the host, and an unpaired remote call to
+`:9000/api/manager/version` answers **403** — the password wall surviving an upgrade.
+
+**Task names are not what the probe scripts assumed.** `Get-ScheduledTask -TaskName
+ManagerStartup` / `ManagerWatchdog` returns **MISSING** on this guest: what the installer
+registers is **`LLM-Manager Backend`** and **`LLM-Manager Frontend`** (both `Running`, next run
+`N/A` while running). Re-check with `schtasks /Query /FO CSV` piped through a name filter rather
+than trusting one guessed `-TaskName`.
+
 **Owed after Pass 17.**
-- Re-fetch the bundle from the guest once it is on **0.5.628** and assert the contents: the two
-  generated `.ps1` bodies present, no `.key` contents, `system/meminfo.txt` non-empty, and the
-  llama.cpp card's summary showing real `port`/`status`/`pid`. Everything above was proven on
-  Linux; the Windows run of the fixed code is still the missing half.
-- The Pass 16 sweep numbers were taken on an overlaid tree. 0.5.626/0.5.628 are installed in
-  place now, so the 80-route sweep and the Chat timings are re-runnable on a clean tree.
+- Boot persistence of **0.5.628** specifically: the guest booted at 13:00, the upgrade landed at
+  13:41, so the tasks proving `Running` afterwards says nothing about a cold boot on this build.
+  Reboot and re-check before Pass 18.
+- The Pass 16 sweep numbers were taken on an overlaid tree. 0.5.628 is installed in place now, so
+  the 80-route sweep and the Chat timings are re-runnable on a clean tree.
 - Still hardware-gated, unchanged: real-GPU KoboldCpp/llama.cpp, a Store/Microsoft-account box,
   Tailscale on a joinable tailnet, Bench center with a committed suite, and Section 8's
   backend-specific paths.
