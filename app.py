@@ -10638,6 +10638,31 @@ def _manager_log_tail(unit, lines):
         return f'(journalctl failed: {e})'
 
 
+def _diag_memory_text(proc_path='/proc/meminfo'):
+    """RAM numbers for the diagnostics bundle.
+
+    /proc/meminfo on Linux; psutil anywhere the file is absent (Windows has no
+    /proc, and a Windows report with no memory numbers cannot rule out OOM).
+    """
+    try:
+        return '\n'.join(Path(proc_path).read_text().splitlines()[:5])
+    except Exception:
+        pass
+    try:
+        vm = psutil.virtual_memory()
+        sm = psutil.swap_memory()
+        gib = 2 ** 30
+        return '\n'.join([
+            f'total={vm.total / gib:.1f} GiB',
+            f'available={vm.available / gib:.1f} GiB',
+            f'used_percent={vm.percent}',
+            f'swap_total={sm.total / gib:.1f} GiB',
+            f'swap_used={sm.used / gib:.1f} GiB ({sm.percent}%)',
+        ])
+    except Exception:
+        return None
+
+
 @app.route('/api/diagnostics/bundle', methods=['GET', 'POST'])
 def diagnostics_bundle():
     """Zip up manager logs, config, alerts, and system info for bug reports.
@@ -10665,11 +10690,31 @@ def diagnostics_bundle():
         'platform': ' '.join(p for p in _uname.uname() if p),
         'cpu_count': os.cpu_count(),
         'manager_dir': str(REPO_DIR),
+        # Which interpreter is actually serving (a uv-created venv on Windows
+        # trampolines to the base Python, so the path the launcher used is not
+        # the path that owns the port).
+        'executable': sys.executable,
+        'prefix': sys.prefix,
     }
     try:
-        meta['services'] = {k: {'kind': v.get('kind'), 'state': v.get('state'),
-                                'port': v.get('port')}
-                            for k, v in SERVICES.items()}
+        # 'kind'/'state'/'port' are not keys a generated card carries, so the old
+        # summary was three nulls on every real install. Read the shape the cards
+        # do have, and ask the same status probe the dashboard uses.
+        summary = {}
+        for k, v in SERVICES.items():
+            dp = v.get('default_params') or {}
+            entry = {'loader': v.get('loader') or v.get('kind'),
+                     'port': dp.get('port', v.get('port')),
+                     'model': v.get('model')}
+            try:
+                st = check_service_status(k)
+                entry['status'] = st.get('status')
+                if st.get('pid'):
+                    entry['pid'] = st.get('pid')
+            except Exception as se:
+                entry['status_error'] = str(se)
+            summary[k] = entry
+        meta['services'] = summary
     except Exception as e:
         meta['services_error'] = str(e)
     member('meta.json', json.dumps(meta, indent=2))
@@ -10691,7 +10736,14 @@ def diagnostics_bundle():
 
     gen = []
     try:
-        for sp in sorted((REPO_DIR / 'scripts' / 'generated').glob('*.sh')):
+        # loaders/base.py names the generated start/stop scripts '.ps1' on
+        # Windows and '.sh' elsewhere, so a '*.sh'-only glob put '(none)' in
+        # every Windows bug report -- exactly the launcher lines those reports
+        # need. Generated *.key / *.pid files stay out on purpose (key material).
+        gen_dir = REPO_DIR / 'scripts' / 'generated'
+        gen_paths = sorted({p for pat in ('*.sh', '*.ps1')
+                            for p in gen_dir.glob(pat)})
+        for sp in gen_paths:
             txt = sp.read_text(errors='replace')
             gen.append(f'=== {sp.name} ===\n' + '\n'.join(txt.splitlines()[:200]))
     except Exception as e:
@@ -10713,11 +10765,9 @@ def diagnostics_bundle():
     if not gpu:
         gpu.append('(no nvidia-smi/rocm-smi output)')
     member('system/gpu.txt', '\n\n'.join(gpu))
-    try:
-        mem = Path('/proc/meminfo').read_text().splitlines()[:5]
-        member('system/meminfo.txt', '\n'.join(mem))
-    except Exception:
-        pass
+    mem_txt = _diag_memory_text()
+    if mem_txt:
+        member('system/meminfo.txt', mem_txt)
 
     if request.method == 'POST':
         data = request.get_json(silent=True) or {}

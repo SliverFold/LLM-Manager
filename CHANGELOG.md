@@ -2,6 +2,20 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.628] - 2026-12-23
+
+**The Diagnostics Bundle was hollow on Windows: no launcher lines, no memory numbers, and a per-service summary of three nulls.**
+
+Downloaded the bundle from the VM guest to check something else: the endpoint itself is fine there (2.4 KB zip, every member present, secrets redacted, meta stamped `1e01bb9-202612231820`). Then the contents were read.
+
+`config/generated-scripts.txt` said `(none)` on a machine whose only card has `mgr_llama_cpp_ivonnet_0_8b_q4_k_m_gguf_start.ps1` and `..._stop.ps1` sitting in `scripts/generated` right now — `loaders/base.py` names the generated scripts `ext = '.ps1' if IS_WINDOWS else '.sh'`, and the bundle globbed `*.sh` and nothing else. The generated command lines are the single most useful thing a Windows report can carry, and every Windows report had been shipping without them.
+
+Two more of the same shape in that one function: `system/meminfo.txt` was read out of `/proc/meminfo` inside a bare `except: pass`, so on Windows the member quietly vanished — a report about an out-of-memory story with no RAM numbers — and `meta.json`'s service summary printed `kind`/`state`/`port`, keys a generated card does not carry (`loader`, `default_params.port`, runtime state live elsewhere), so each entry came out as three nulls even while the card was up.
+
+Now the glob takes `.sh` **and** `.ps1` on any OS, still leaving the generated `.key` and `.pid` siblings out — that directory holds key material; memory text comes from a `_diag_memory_text()` helper that reads `/proc/meminfo` when it exists and falls back to `psutil` (already a dependency) when it does not, rather than an `if IS_WINDOWS` block that would have written a duplicate `system/meminfo.txt` entry on any box with both paths live; and the summary reports `loader`, `port`, `model` plus `status`/`pid` from the same `check_service_status()` the dashboard cards use. `meta.json` also carries `executable` and `prefix`: on the uv-created Windows venv the interpreter the scheduled task launches is a trampoline, and the process that actually owns `:9000` is its base-Python child — worth stating in the report, because that is exactly the thing a remote diagnosis gets wrong.
+
+5 new tests: `.ps1` scripts reach the bundle while `.key` contents do not, `/proc` preferred when present, psutil shape when absent, the bundle carries a non-empty memory member, and a card's summary carries real values. Green locally (813 pass); the same fetch on the guest is the check after it takes this release.
+
 # [0.5.627] - 2026-12-23
 
 **One test timed itself with wall clocks and compared two durations, so a loaded Windows runner could — and did — fail a route that was behaving.**
