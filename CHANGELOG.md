@@ -2,6 +2,22 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.632] - 2026-12-24
+
+**A machine with no systemd got a 500 where the autostart toggle should have said "no systemd here". Two tests also stopped reading the host they ran on.**
+
+`_autostart_units()` asked `systemctl --user is-enabled …` before asking whether `systemctl` exists at all. On a host with no service manager — a container, WSL1, any non-systemd image — the OS answered `FileNotFoundError`, and `GET /api/autostart` returned a 500 instead of the honest `platform: 'none'` message the very same function writes a few lines later.
+
+The test that claims to pin that answer (`test_a_host_without_systemd_cannot_answer_the_question`) was green for the wrong reason: it patches `shutil.which` to return nothing, but on a Linux runner a real `systemctl` still sits on the PATH, so nothing raised. The first environment where the seam showed up was the Windows runner — `FileNotFoundError: [WinError 2]` — and the two neighbouring tests, which never pinned `IS_WINDOWS`, silently took the task-scheduler branch and asserted systemd unit files (`families: []` where two families were faked).
+
+That is red on `4d9b345` (0.5.630), which sat unpushed until today: it added the file, so today was its first Windows run. Fixed in `7638e78`:
+
+- the unit read is guarded by `shutil.which('systemctl')` and answers with nothing — which is what makes `platform: 'none'` reachable instead of unreachable-but-claimed;
+- every systemd-path test pins `pc.IS_WINDOWS` rather than inheriting it from the runner, the same red-and-green class as 0.5.627's clock test;
+- a new test fails outright if anything asks a service manager that is not installed.
+
+Windows behaviour is unchanged for users: the Windows branch returned before the POSIX call, so nobody's Settings page was broken — this was a Linux-host defect wearing a Windows CI costume. 839 tests pass locally; `backend (ubuntu)`, `backend (windows)` and `frontend` green on `7638e78`.
+
 # [0.5.631] - 2026-12-24
 
 **A snapshot member name could write anywhere the backend user could write. Reported through private disclosure by @Cherry7593 — confirmed, fixed, credited.**
