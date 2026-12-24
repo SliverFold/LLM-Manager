@@ -379,13 +379,22 @@ export function SettingsButton() {
     }
   };
 
-  // -- Autostart at login (AppImage only) ----------------------------------
-  // Served by the Next server itself (app/api/autostart/route.ts): the
-  // AppImage's own frontend is the only dashboard that has APPIMAGE in its
-  // env, so supported=false (row hidden) on repo/service installs. Enabling
-  // writes the same XDG autostart .desktop entry AppRun's do_autostart()
-  // uses; nothing starts at boot for service installs — those use systemctl.
-  interface AutoState { success: boolean; supported: boolean; enabled: boolean; appimage: string; path: string; message: string }
+  // -- Autostart, two halves, one GET ---------------------------------------
+  // 'window': open the AppImage window at login (XDG .desktop entry). Served by
+  //   the Next server itself (app/api/autostart/route.ts) because the AppImage's
+  //   own frontend is the only dashboard with APPIMAGE in its env — so
+  //   supported=false hides that row on repo/service installs.
+  // 'service': the Manager answers its OWN ports after a reboot (systemd user
+  //   units on Linux, the two scheduled tasks on Windows), which is what lets
+  //   you use the dashboard in Firefox with the app closed. The backend answers
+  //   that half; on an AppImage install with no units at all it installs them
+  //   rather than reporting a boot start nothing performs.
+  interface ServiceState {
+    success: boolean; platform: string; installed: boolean; enabled: boolean; active: boolean;
+    family: string; mode: string; appimage: boolean; can_install: boolean;
+    units: Record<string, { enabled: boolean; active: boolean }>; message: string;
+  }
+  interface AutoState { success: boolean; supported: boolean; enabled: boolean; appimage: string; path: string; message: string; service: ServiceState | null }
   const [autoStart, setAutoStart] = useState<AutoState | null>(null);
   const [autoBusy, setAutoBusy] = useState(false);
   useEffect(() => {
@@ -407,6 +416,25 @@ export function SettingsButton() {
       toast.success(d.message || t(enabled ? 'page.setAutoOn' : 'page.setAutoOff'));
     } catch (e) {
       toast.error(`${t('page.setAutoFailed')}: ${(e as Error).message}`);
+    } finally {
+      setAutoBusy(false);
+    }
+  };
+  const setBootAutostart = async (enabled: boolean) => {
+    setAutoBusy(true);
+    try {
+      const res = await fetch(getApiUrl('/api/autostart'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled, target: 'service' }),
+      });
+      const d = await readJson<{ success: boolean; message: string; state?: ServiceState }>(res);
+      if (!d.success) { toast.error(d.message || t('page.setBootFailed')); return; }
+      // Show what the service manager says now, not what we asked for: an
+      // install that half-fails has to be visible in the checkbox.
+      setAutoStart(p => p ? { ...p, service: d.state || (p.service ? { ...p.service, enabled } : p.service) } : p);
+      toast.success(d.message || t(enabled ? 'page.setBootOn' : 'page.setBootOff'));
+    } catch (e) {
+      toast.error(`${t('page.setBootFailed')}: ${(e as Error).message}`);
     } finally {
       setAutoBusy(false);
     }
@@ -823,7 +851,41 @@ export function SettingsButton() {
               </div>
             )}
 
-            {/* Autostart at login — AppImage only (the row itself is hidden
+            {/* Start at boot — the Manager answers its own ports after a
+                reboot, so a plain browser works with the app closed. The
+                backend answers this row on every install type (systemd user
+                units / Windows scheduled tasks). */}
+            {!!autoStart?.service && (
+              <div className={rowCls}>
+                <div>
+                  <div className={labelCls}>{t('page.setBoot')}</div>
+                  <div className={hintCls}>{t('page.setBootHint')}</div>
+                  {(!autoStart.service.installed || autoStart.service.platform === 'none') && (
+                    <div className="mt-1 text-[10px] leading-4 text-amber-600 dark:text-amber-400">
+                      {autoStart.service.message}
+                    </div>
+                  )}
+                  {autoStart.service.installed && (
+                    <div className="mt-1 break-all font-mono text-[10px] text-muted-foreground select-all">
+                      {autoStart.service.family} · {autoStart.service.mode}
+                    </div>
+                  )}
+                </div>
+                <label className="flex h-7 shrink-0 cursor-pointer select-none items-center gap-1.5 text-[11px] text-muted-foreground"
+                       title={t('page.setBoot')}>
+                  <input
+                    type="checkbox"
+                    className="h-3 w-3 cursor-pointer"
+                    checked={!!autoStart.service.enabled}
+                    disabled={autoBusy || autoStart.service.platform === 'none'}
+                    onChange={e => setBootAutostart(e.target.checked)}
+                  />
+                  <Power className="h-3 w-3" />
+                </label>
+              </div>
+            )}
+
+            {/* Open the window at login — AppImage only (the row itself is hidden
                 unless the Next server reports APPIMAGE, see route.ts). */}
             {autoStart?.supported && (
               <div className={rowCls}>

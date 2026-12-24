@@ -465,10 +465,25 @@ RestartSec=10
 WantedBy=default.target
 EOF
   systemctl --user daemon-reload
-  # Move from app-run mode to service mode so two backends never fight.
-  do_stop >/dev/null 2>&1 || true
-  systemctl --user enable --now llm-manager-backend.service llm-manager-frontend.service
-  echo "Installed as user services (start at login): llm-manager-backend / llm-manager-frontend"
+  if [ "${1:-}" = 'enable-only' ]; then
+    # The Settings start-at-boot toggle calls THIS form from inside the running
+    # Manager: write + enable the units, but do not stop the stack that owns the
+    # ports and do not start the units now — the plain form below would stop the
+    # very process that served the click. The units take the ports at the next
+    # login; `service on` does the handover today.
+    # Linger is what makes a USER unit come up at boot before anyone logs in;
+    # setup.sh does the same for the repo install. Never disabled on the way
+    # off — another user service (Viking) may be relying on it.
+    loginctl enable-linger "${USER:-$(id -un)}" >/dev/null 2>&1 || true
+    systemctl --user enable llm-manager-backend.service llm-manager-frontend.service
+    echo "Installed and ENABLED (not started): llm-manager-backend / llm-manager-frontend"
+    echo "They take over at the next login/boot; the running window keeps serving until then."
+  else
+    # Move from app-run mode to service mode so two backends never fight.
+    do_stop >/dev/null 2>&1 || true
+    systemctl --user enable --now llm-manager-backend.service llm-manager-frontend.service
+    echo "Installed as user services (start at login): llm-manager-backend / llm-manager-frontend"
+  fi
   echo "Dashboard: http://localhost:${FRONTEND_PORT}"
 }
 
@@ -559,7 +574,7 @@ case "${1:-default}" in
   logs) do_logs ;;
   ports) do_ports "${2:-}" "${3:-}" ;;
   gui) do_gui ;;
-  install-service) do_install_service ;;
+  install-service) do_install_service "$@" ;;
   uninstall-service) do_uninstall_service ;;
   service) do_service "${2:-status}" ;;
   *) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//' ;;

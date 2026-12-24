@@ -71,16 +71,24 @@ const NOT_APPIMAGE =
 // autostart with no credential at all — the row is hidden in the UI, but the
 // route answered. Failing closed when the backend is unreachable is deliberate:
 // an auth check that errors must not turn into a pass.
-async function refusal(req: NextRequest): Promise<string> {
-  const base = process.env.API_URL
-    || process.env.NEXT_PUBLIC_API_URL || 'http://localhost:9000';
+function gateHeaders(req: NextRequest): Record<string, string> {
   const headers: Record<string, string> = { 'X-Manager-Proxy': '1' };
   const tk = req.headers.get('x-manager-token');
   if (tk) headers['X-Manager-Token'] = tk;
   const remote = req.headers.get('x-manager-remote');
   if (remote) headers['X-Manager-Remote'] = remote;
+  return headers;
+}
+
+function backendBase(): string {
+  return process.env.API_URL
+    || process.env.NEXT_PUBLIC_API_URL || 'http://localhost:9000';
+}
+
+async function refusal(req: NextRequest): Promise<string> {
   try {
-    const r = await fetch(`${base}/api/authorize`, { headers, cache: 'no-store' });
+    const r = await fetch(`${backendBase()}/api/authorize`,
+      { headers: gateHeaders(req), cache: 'no-store' });
     if (r.ok) return '';
     return r.status === 403
       ? 'Sign in first: open the dashboard once as http://<host>:<port>/?token=<password> '
@@ -91,20 +99,52 @@ async function refusal(req: NextRequest): Promise<string> {
   }
 }
 
+// The OTHER half of autostart: does the Manager answer its own dashboard ports
+// after a reboot (systemd user units on Linux, the two scheduled tasks on
+// Windows)? That belongs to the Flask backend, which is the only side that
+// knows the service manager — and, for an AppImage install that has no units at
+// all, can install them (`install-service enable-only`) so the window becomes
+// the service instead of promising a boot start nothing performs. This route
+// only relays: one browser-facing path, and the caller travels with the same
+// token and real-client stamp, so the gate judges the same identity here as it
+// would if the browser had reached the backend directly.
+async function relayServiceAutostart(req: NextRequest, body?: unknown) {
+  const init: RequestInit = {
+    headers: body === undefined ? gateHeaders(req)
+      : { ...gateHeaders(req), 'Content-Type': 'application/json' },
+    cache: 'no-store',
+  };
+  if (body !== undefined) {
+    init.method = 'POST';
+    init.body = JSON.stringify(body);
+  }
+  try {
+    return await (await fetch(`${backendBase()}/api/autostart`, init)).json();
+  } catch {
+    return { success: false, message:
+      'Cannot reach the Manager backend, so start-at-boot cannot be read or changed.' };
+  }
+}
+
 export async function GET(req: NextRequest) {
   const denied = await refusal(req);
   if (denied) {
     return NextResponse.json(
-      { success: false, supported: false, enabled: false, appimage: '', path: '', message: denied },
+      { success: false, supported: false, enabled: false, appimage: '', path: '',
+        service: null, message: denied },
       { status: 403 });
   }
   const app = appImagePath();
+  // 'window' = the XDG login entry (AppImage only). 'service' = start-at-boot,
+  // which works on every install type and is answered by the backend.
+  const service = await relayServiceAutostart(req);
   return NextResponse.json({
     success: true,
     supported: !!app,
     enabled: !!app && readEnabled(),
     appimage: app,
     path: autostartFile(),
+    service: service?.success ? service : null,
     message: app ? '' : NOT_APPIMAGE,
   });
 }
@@ -115,15 +155,22 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ success: false, message: denied }, { status: 403 });
   }
   const app = appImagePath();
-  if (!app) {
-    return NextResponse.json({ success: false, message: NOT_APPIMAGE }, { status: 400 });
-  }
   let want = false;
+  let target = 'window';
   try {
-    want = !!(await req.json())?.enabled;
+    const body = (await req.json()) || {};
+    want = !!body.enabled;
+    if (body.target === 'service') target = 'service';
   } catch {
     /* body-less POST counts as "off" only if we were brave; refuse instead */
     return NextResponse.json({ success: false, message: 'Expected JSON body {enabled}.' }, { status: 400 });
+  }
+  if (target === 'service') {
+    const r = await relayServiceAutostart(req, { enabled: want });
+    return NextResponse.json(r, { status: r?.success ? 200 : 409 });
+  }
+  if (!app) {
+    return NextResponse.json({ success: false, message: NOT_APPIMAGE }, { status: 400 });
   }
   try {
     if (want) {

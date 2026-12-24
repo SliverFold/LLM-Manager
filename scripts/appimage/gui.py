@@ -11,6 +11,16 @@ import os
 import re
 import sys
 
+# Dev seam: LLM_MANAGER_DEBUG_PORT=<port> enables Chromium remote debugging in
+# the QtWebEngine renderers, so QA can drive the REAL window over CDP instead
+# of approximating it in another browser. Unset in normal use; must be set
+# before QtWebEngine initialises, which is why it sits at import time.
+_dbg_port = os.environ.get("LLM_MANAGER_DEBUG_PORT", "").strip()
+if _dbg_port.isdigit():
+    os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (
+        (os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS") or "")
+        + f" --remote-debugging-port={int(_dbg_port)} --remote-allow-origins=*").strip()
+
 if "--first-run" in sys.argv:
     # First-launch question; the exit code is the choice (AppRun acts on it):
     # 0 = just run, 10 = menu+autostart, 11 = install as services.

@@ -15534,12 +15534,101 @@ def generate_service():
         'note': 'Restart the manager backend to activate the new service.',
     })
 
-# --- Autostart (systemd user units) ---
+# --- Autostart: does the Manager answer its OWN ports after a reboot? -------
+# One toggle, three hosts:
+#   Linux with units    — the systemd user units (setup.sh installs
+#                         vllm-manager-*, the AppImage's install-service
+#                         installs llm-manager-*)
+#   Windows             — the two scheduled tasks windows\setup.ps1 registers
+#   AppImage, no units  — the window runs a PRIVATE backend inside its own
+#                         process (app-run mode), so there is nothing to
+#                         enable. Turning the toggle on there makes the
+#                         AppImage install its own units
+#                         (`install-service enable-only`): the window becomes
+#                         the service, which is what opening the dashboard in
+#                         a plain browser after a reboot needs.
+# Enable never means start: the stack that owns the ports right now keeps
+# them, and the units/tasks take them at the next boot or logon. State is
+# always read back from the service manager — never replayed from the last
+# value we set (an edited unit file, a manual `systemctl disable` and a
+# machine move all have to show up here honestly).
 
 MANAGER_UNITS = ['vllm-manager-backend', 'vllm-manager-frontend']  # Windows task names; Linux uses _unit_names()
 
-@app.route('/api/autostart')
-def get_autostart():
+
+def _unit_file_dir():
+    """Where the user's systemd units live — one seam so the tests can point it
+    at a temp dir instead of the developer's real ~/.config."""
+    return Path.home() / '.config' / 'systemd' / 'user'
+
+
+# Families in the order `enable` arms them when more than one is installed.
+# _UNIT_FAMILIES (restart paths) is ordered the other way round on purpose —
+# there the RUNNING one wins first. Here nothing is running, so the tie goes to
+# the AppImage's family: it is the one AppRun's install-service writes, and
+# AppRun's installed_unit_family() iterates in this same order, so the shell and
+# this API can never arm different units on the same box.
+_INSTALL_ORDER = ('llm-manager', 'vllm-manager')
+
+
+def _installed_unit_families():
+    """Every systemd user unit family with both unit files present.
+
+    _active_unit_family() answers 'is it running', which is the wrong question
+    here: an installed-but-stopped family is still what `enable` must aim at.
+    Same rule as AppRun's installed_unit_family() — both unit FILES present —
+    so the shell and the API cannot disagree about who owns autostart.
+    More than one is a real problem, not a detail: two enabled families both
+    grab the dashboard port at login and the frontend crash-loops, so it gets
+    reported rather than hidden behind whichever name sorts first.
+    """
+    if pc.IS_WINDOWS:
+        return []
+    unit_dir = _unit_file_dir()
+    return [fam for fam in _INSTALL_ORDER
+            if all((unit_dir / f'{fam}-{c}.service').exists() for c in ('backend', 'frontend'))]
+
+
+def _installed_unit_family():
+    return (_installed_unit_families() or [''])[0]
+
+
+def _family_conflict_note(families, family):
+    """One sentence when more than one unit family sits on this box, '' when
+    only one does. Two families both armed for login each book the dashboard
+    port and the frontend restart-loops — the toggle has to name which one it
+    controls and how to remove the other, instead of letting it surface as a
+    dashboard that comes up and dies after every reboot."""
+    if len(families) < 2:
+        return ''
+    others = ', '.join(f for f in families if f != family)
+    return (f' Note: {others} is installed too. Only one family can hold the dashboard '
+            f'port at login — this toggle controls {family}; remove the other install '
+            f'(systemctl --user disable --now {others}-backend.service '
+            f'{others}-frontend.service, then delete its unit files).')
+
+
+def _arm_family():
+    """Which family a toggle should talk to — the single precedence shared by
+    the state read and the POST, so the units named in the message are always
+    the units systemctl was asked about.
+
+    The running family wins only if its unit FILES exist: 'active' without
+    files means the window launched the stack directly, and there is nothing to
+    enable — the caller must go through install-service instead. With two
+    families installed, the running one is what a boot start continues; with
+    none running, the AppImage's (_INSTALL_ORDER) is what its install-service
+    wrote and what AppRun's own shell would pick.
+    """
+    fams = _installed_unit_families()
+    if not fams:
+        return ''
+    active = _active_unit_family()
+    return active if active in fams else fams[0]
+
+
+def _autostart_units():
+    """Per-unit {enabled, active}, read from systemd / the task scheduler."""
     out = {}
     if pc.IS_WINDOWS:
         states = pc.win_task_states()
@@ -15549,30 +15638,156 @@ def get_autostart():
         for u in MANAGER_UNITS:
             out[u] = {'enabled': u in states and states[u] != 'Disabled',
                       'active': _port_in_use(ports[u])}
-        return jsonify(out)
-    for u in _unit_names('backend', 'frontend'):
+        return out
+    fam = _active_unit_family() or _installed_unit_family() or _UNIT_FAMILIES[0]
+    for u in [f'{fam}-{c}' for c in ('backend', 'frontend')]:
         enabled = subprocess.run(['systemctl', '--user', 'is-enabled', f'{u}.service'],
                                 capture_output=True, text=True, timeout=10)
         active = subprocess.run(['systemctl', '--user', 'is-active', f'{u}.service'],
                                capture_output=True, text=True, timeout=10)
         out[u] = {
-            'enabled': enabled.stdout.strip() == 'enabled',
-            'active': active.stdout.strip() == 'active',
+            'enabled': (enabled.stdout or '').strip() == 'enabled',
+            'active': (active.stdout or '').strip() == 'active',
         }
-    return jsonify(out)
+    return out
+
+
+def manager_autostart_state():
+    """Everything the Settings toggle needs: what is installed, what is
+    enabled, how this Manager is running right now, and what turning the
+    toggle would actually do."""
+    units = _autostart_units()
+    appimage = os.environ.get('APPIMAGE') or ''
+    if pc.IS_WINDOWS:
+        platform, family, families = 'windows', '', []
+        installed = bool(pc.win_task_states())
+        running = installed
+    elif shutil.which('systemctl'):
+        platform = 'systemd'
+        # One precedence, shared with the POST (_arm_family), so what the
+        # toggle claims to control and what it then controls are the same units.
+        families = _installed_unit_families()
+        family = _arm_family()
+        installed = bool(families)
+        running = bool(_active_unit_family())
+    else:
+        platform, family, families, installed, running = 'none', '', [], False, False
+    # 'service' means the units/tasks are what answers the ports today. An
+    # AppImage holding the ports inside its own window is 'app-run' — the state
+    # the reboot question is asked about most often, and the one that used to be
+    # invisible.
+    mode = 'service' if running else ('app-run' if appimage else 'adhoc')
+    enabled = bool(units) and all(v['enabled'] for v in units.values())
+    active = bool(units) and any(v['active'] for v in units.values())
+    if platform == 'none':
+        message = ('No systemd here, so this Manager cannot start itself at boot '
+                   '(run it yourself, or install it with setup.sh on a systemd host).')
+    elif not installed:
+        message = ('Nothing is installed to start at boot yet. '
+                   + ('The AppImage installs its services when you turn this on.'
+                      if appimage else
+                      'Run ./setup.sh (Linux) or install-manager.ps1 (Windows) first.'))
+    elif enabled:
+        message = ('On — the Manager answers its own ports after the next boot or logon, '
+                   'so the dashboard opens in a plain browser with the app closed.')
+    else:
+        message = 'Off — the Manager answers only while it is running.'
+    if platform == 'systemd':
+        message += _family_conflict_note(families, family)
+    return {'success': True, 'platform': platform, 'installed': installed,
+            'enabled': enabled, 'active': active, 'family': family, 'mode': mode,
+            'families': families,
+            'appimage': bool(appimage), 'can_install': bool(appimage) and platform == 'systemd',
+            'units': units, 'message': message}
+
+
+@app.route('/api/autostart')
+def get_autostart():
+    return jsonify(manager_autostart_state())
 
 @app.route('/api/autostart', methods=['POST'])
 def set_autostart():
     data = request.get_json(silent=True) or {}
     enabled = bool(data.get('enabled'))
+    # 'service' (the default here) means the boot units/tasks. The login-window
+    # entry is written by the AppImage's own shell, which stops its service
+    # first; this backend writing it too would double-book the same login with
+    # the units, so a window ask gets refused rather than served as a service ask.
+    target = str(data.get('target', 'service')).strip().lower()
+    if target == 'window':
+        return jsonify({'success': False, 'message':
+            'the login-window entry belongs to the AppImage '
+            '(Settings → open Manager at login); this endpoint serves the '
+            'boot service'}), 400
+    if target != 'service':
+        return jsonify({'success': False,
+                        'message': f'unknown autostart target: {target}'}), 400
     if pc.IS_WINDOWS:
+        # Missing tasks is a different answer than disabled tasks: saying 'off'
+        # for a Manager that was never installed would promise a boot start
+        # that nothing performs.
+        if not pc.win_task_states():
+            return jsonify({'success': False, 'message':
+                'No Manager scheduled tasks on this machine, so there is nothing to '
+                'start at boot. Install the Manager (windows\\install-manager.ps1) — '
+                'it registers the two tasks — then turn this on.'}), 409
         ok, output = pc.set_win_tasks_enabled(enabled)
-        return jsonify({'success': ok, 'output': output})
+        msg = ('Start at boot on — the Manager answers its ports after the next boot or logon.'
+               if enabled else
+               'Start at boot off — the Manager will not come back by itself '
+               '(what is running keeps running).')
+        return jsonify({'success': ok, 'message': msg if ok else output,
+                        'output': output, 'state': manager_autostart_state()})
+    # One precedence, shared with the state read (_arm_family): the running
+    # family when its unit files exist, otherwise the family the AppImage's
+    # install-service wrote. No unit files at all is the 'become the service'
+    # case below, so a probe of units that do not exist would only log noise.
+    family = _arm_family()
+    if not family:
+        appimage = os.environ.get('APPIMAGE') or ''
+        if not (appimage and os.path.exists(appimage)):
+            return jsonify({'success': False, 'message':
+                'No Manager systemd units are installed, so there is nothing to enable. '
+                'Run ./setup.sh for a repo install, or start the Manager from its '
+                'AppImage — it installs the services when you turn this on.'}), 409
+        if not enabled:
+            return jsonify({'success': True,
+                            'message': 'Start at boot off — nothing was installed, '
+                                       'so nothing starts itself.',
+                            'state': manager_autostart_state()})
+        # The AppImage becomes the service. 'enable-only' writes and enables the
+        # units WITHOUT stopping the stack that owns the ports: called from
+        # inside the Manager, the plain install-service would stop the very
+        # process serving this click. The units take the ports at the next
+        # login; the in-window service switch does the handover today.
+        r = subprocess.run([appimage, 'install-service', 'enable-only'],
+                           capture_output=True, text=True, timeout=180)
+        ok = r.returncode == 0
+        state = manager_autostart_state()
+        return jsonify({'success': ok,
+                        'message': (('Start at boot on — the AppImage installed the Manager '
+                                     'services; they take over at your next login. Nothing '
+                                     'restarted now — use the service switch in the window to '
+                                     'hand over today.')
+                                    + _family_conflict_note(state['families'],
+                                                            state['family'])) if ok
+                                   else (r.stdout + r.stderr).strip()[:400],
+                        'state': state})
     verb = 'enable' if enabled else 'disable'
     r = subprocess.run(['systemctl', '--user', verb] +
-                       [f'{u}.service' for u in _unit_names('backend', 'frontend')],
+                       [f'{family}-{c}.service' for c in ('backend', 'frontend')],
                        capture_output=True, text=True, timeout=15)
-    return jsonify({'success': r.returncode == 0, 'output': (r.stdout + r.stderr).strip()})
+    ok = r.returncode == 0
+    # The click's own answer carries the same two-installs warning the panel
+    # shows, so a user who only reads the toast still learns the other family
+    # will fight for the port at login.
+    done = (f'Start at boot {"on" if enabled else "off"} — '
+            f'{family}-backend.service and {family}-frontend.service are now {verb}d.'
+            ) + _family_conflict_note(_installed_unit_families(), family)
+    return jsonify({'success': ok,
+                    'message': done if ok else (r.stdout + r.stderr).strip()[:400],
+                    'output': (r.stdout + r.stderr).strip(),
+                    'state': manager_autostart_state()})
 
 # --- ComfyUI per-image generation tracking (queue-diff across polls) ---
 # The card polls /api/comfyui/status every 2s; each poll diffs the queue so

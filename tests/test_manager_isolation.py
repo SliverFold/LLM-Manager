@@ -47,7 +47,12 @@ def test_windows_autostart_checks_configured_ports(monkeypatch, tmp_path):
     monkeypatch.setattr(pc, 'win_task_states', lambda: {'vllm-manager-backend': 'Running'})
     checked = []
     monkeypatch.setattr(app, '_port_in_use', lambda port: checked.append(port) or port == 9200)
-    assert app.app.test_client().get('/api/autostart').get_json() == {
+    # The endpoint answers with the whole toggle state, but the point of this
+    # test stays: the task states come from the CONFIGURED ports (env PORT and
+    # config/windows-ports.json), not the defaults.
+    body = app.app.test_client().get('/api/autostart').get_json()
+    assert body['platform'] == 'windows'
+    assert body['units'] == {
         'vllm-manager-backend': {'enabled': True, 'active': True},
         'vllm-manager-frontend': {'enabled': False, 'active': False},
     }
