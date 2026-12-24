@@ -13638,16 +13638,20 @@ def _comfyui_track_history():
     so it works with the dashboard closed, and a backend restart banks
     the catch-up count on its first pass."""
     import requests
-    port, _pid = _find_comfyui_server()
-    if port is None:
+    servers = _find_comfyui_servers()
+    if not servers:
         return
-    try:
-        history = requests.get(f'http://127.0.0.1:{port}/api/history',
-                               params={'max_items': COMFYUI_HISTORY_MAX_ITEMS},
-                               timeout=5).json()
-    except Exception:
-        return
-    if not isinstance(history, dict):
+    history = {}
+    for _port, _pid in servers:
+        try:
+            h = requests.get(f'http://127.0.0.1:{_port}/api/history',
+                             params={'max_items': COMFYUI_HISTORY_MAX_ITEMS},
+                             timeout=5).json()
+            if isinstance(h, dict):
+                history.update(h)
+        except Exception:
+            continue
+    if not history:
         return
     global TOTALS_DIRTY
     with TOTALS_LOCK:
@@ -13670,9 +13674,25 @@ def _comfyui_track_history():
             for node_out in outputs.values():
                 if not isinstance(node_out, dict):
                     continue
-                di += len(node_out.get('images') or [])
-                dv += len(node_out.get('videos') or [])
-                da += len(node_out.get('audio') or [])
+                # Classify by the SAVED ARTIFACT, not the output key:
+                # VHS VideoCombine (and ComfyUI's newer SaveVideo) put mp4s
+                # under 'images' with a video flag, so key-based counting
+                # booked every video render into the image counter.
+                for _key in ('images', 'videos', 'audio'):
+                    for e in (node_out.get(_key) or []):
+                        fn, vflag = '', False
+                        if isinstance(e, dict):
+                            fn = str(e.get('filename') or '').lower()
+                            vflag = bool(e.get('video'))
+                        elif isinstance(e, str):
+                            fn = e.lower()
+                        ext = fn[fn.rfind('.'):] if '.' in fn else ''
+                        if vflag or ext in ('.mp4', '.webm', '.mkv', '.mov', '.avi', '.m4v'):
+                            dv += 1
+                        elif ext in ('.wav', '.mp3', '.flac', '.ogg', '.m4a', '.opus', '.aac'):
+                            da += 1
+                        else:
+                            di += 1
         cu['baselined'] = True
         cu['images'] = int(cu.get('images', 0)) + di
         cu['videos'] = int(cu.get('videos', 0)) + dv
@@ -15554,11 +15574,12 @@ def get_comfyui_status():
     Finds ANY running ComfyUI server (headless or GUI) on whatever port it
     listens on — not hardcoded to :8188."""
     import requests
-    port, _pid = _find_comfyui_server()
+    instances = _find_comfyui_servers()
     result = {
         'running': False, 'queue_running': 0, 'queue_pending': 0, 'devices': [],
         'avg_gen_s': None, 'last_gen_s': None, 'total_images': 0, 'current_gen_s': None,
-        'port': port,
+        'port': instances[0][0] if instances else None,
+        'instances': [{'port': p} for p, _ in instances],
     }
     # Persistent media counters (totals ledger) — shown on the card even
     # while stopped; the 5-s background poller is what updates them.
@@ -15567,27 +15588,46 @@ def get_comfyui_status():
         result['media_images'] = int(_cu.get('images', 0))
         result['media_videos'] = int(_cu.get('videos', 0))
         result['media_audio'] = int(_cu.get('audio', 0))
-    if port is None:
+    if not instances:
         return jsonify(result)
-    base = f'http://127.0.0.1:{port}'
-    try:
-        # ComfyUI >= 0.45 removed /api/health — use /api/queue for liveness
-        queue_resp = requests.get(f'{base}/api/queue', timeout=3)
-        result['running'] = queue_resp.status_code == 200
-    except Exception:
-        queue_resp = None
-
-    if not result['running'] or queue_resp is None:
+    # Dual-GPU rigs run one ComfyUI per card on its own port: poll every
+    # server and aggregate queues/devices, so the card tracks the whole
+    # rig, not just the first instance found.
+    queues = []
+    for _port, _pid in instances:
+        try:
+            # ComfyUI >= 0.45 removed /api/health — use /api/queue for liveness
+            qr = requests.get(f'http://127.0.0.1:{_port}/api/queue', timeout=3)
+            if qr.status_code == 200:
+                result['running'] = True
+                queues.append((_port, qr))
+        except Exception:
+            continue
+    if not queues:
         return jsonify(result)
-
-    try:
-        queue = queue_resp.json()
-    except Exception:
-        queue = {}
-    running = queue.get('queue_running', [])
-    pending = queue.get('queue_pending', [])
+    running, pending = [], []
+    for _port, qr in queues:
+        try:
+            _q = qr.json()
+        except Exception:
+            _q = {}
+        running += _q.get('queue_running', [])
+        pending += _q.get('queue_pending', [])
+        try:
+            ss = requests.get(f'http://127.0.0.1:{_port}/api/system_stats', timeout=3).json()
+            for inst in result['instances']:
+                if inst['port'] == _port:
+                    inst['devices'] = [d.get('name', '') for d in ss.get('devices', [])]
+        except Exception:
+            pass
     result['queue_running'] = len(running)
     result['queue_pending'] = len(pending)
+    _seen_devs = set()
+    for inst in result['instances']:
+        for _name in inst.get('devices', []):
+            if _name and _name not in _seen_devs:
+                _seen_devs.add(_name)
+                result['devices'].append({'name': _name})
 
     # --- queue-diff: prompts that left the queue since we first saw them ---
     now = time.time()
@@ -15608,13 +15648,6 @@ def get_comfyui_status():
         if pid in COMFYUI_STATE['seen']:
             result['current_gen_s'] = round(now - COMFYUI_STATE['seen'][pid], 1)
     result['total_images'] = COMFYUI_STATE['total_images']
-
-    try:
-        sys_stats = requests.get(f'{base}/api/system_stats', timeout=3).json()
-        for d in sys_stats.get('devices', []):
-            result['devices'].append({'name': d.get('name', '')})
-    except Exception:
-        pass
 
     return jsonify(result)
 
@@ -15668,10 +15701,12 @@ def _comfyui_cmdline_match(cmd):
         return True
     return False
 
-def _find_comfyui_server():
-    """Find a running ComfyUI server (ANY launch mode: headless or GUI):
-    (port, pid) or (None, None). Primary: a TCP listener whose process
-    cmdline matches; fallback: process scan (port unknown -> default 8188)."""
+def _find_comfyui_servers():
+    """ALL running ComfyUI servers as [(port, pid), ...]. A dual-GPU rig runs
+    one instance per card on its own port (comfyui-9700.sh :8188 +
+    comfyui-9070.sh :8189); status and media counting must walk every one,
+    not just the first match."""
+    servers = []
     try:
         for conn in psutil.net_connections(kind='tcp'):
             if conn.laddr and conn.pid and conn.status == 'LISTEN':
@@ -15681,17 +15716,28 @@ def _find_comfyui_server():
                 except (psutil.NoSuchProcess, psutil.AccessDenied):
                     continue
                 if _comfyui_cmdline_match(cmd):
-                    return conn.laddr.port, conn.pid
+                    pair = (conn.laddr.port, conn.pid)
+                    if pair not in servers:
+                        servers.append(pair)
     except Exception:
         pass
+    if servers:
+        return sorted(servers)
     for p in psutil.process_iter(['pid', 'cmdline']):
         try:
             cmd = ' '.join(p.info.get('cmdline') or [])
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue
         if _comfyui_cmdline_match(cmd):
-            return 8188, p.pid
-    return None, None
+            return [(8188, p.pid)]
+    return []
+
+def _find_comfyui_server():
+    """Find a running ComfyUI server (ANY launch mode: headless or GUI):
+    (port, pid) or (None, None). Primary: a TCP listener whose process
+    cmdline matches; fallback: process scan (port unknown -> default 8188)."""
+    servers = _find_comfyui_servers()
+    return servers[0] if servers else (None, None)
 
 def _find_comfyui_pids():
     """PIDs of any running ComfyUI (headless or GUI): every listener on a
