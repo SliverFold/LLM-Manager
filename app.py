@@ -11119,12 +11119,38 @@ def _lmstudio_lms_bin():
     return shutil.which('lms')
 
 
+def _lmstudio_daemon_present():
+    """Is LM Studio's daemon resident on this host — headless llmster, or the
+    GUI binary acting as one? Answered with a psutil walk, never an `lms`
+    call: every lms command auto-starts the daemon, so this is the one
+    question that must be answerable without asking LM Studio itself."""
+    names = {'llmster', 'lm-studio', 'LM Studio'}
+    try:
+        for p in psutil.process_iter(['name']):
+            if (p.info.get('name') or '') in names:
+                return True
+    except Exception:
+        return True  # enumeration failed: keep the old (CLI-probe) behaviour
+    return False
+
+
 def _lmstudio_ps_json():
     """`lms ps --json` — models currently loaded + live generation state.
     Returns parsed JSON (a list when nothing is loaded), or None if the CLI
     is missing / LM Studio is unreachable."""
     lms = _lmstudio_lms_bin()
     if not lms:
+        return None
+    if not pc.IS_WINDOWS and not _lmstudio_daemon_present():
+        # `lms ps` against a downed daemon is not a read-only probe: the CLI
+        # starts llmster itself. Proven 2026-12-24 — while a stopped lmstudio
+        # card was being polled (dashboard metrics + the work-timer loop,
+        # both status-blind), `lms daemon down` was undone ~20 s later by the
+        # backend itself: daemon reborn in the backend's cgroup, silently,
+        # ~1 GiB, with no watchdog print and no lmstudio.log write. Answer
+        # "unreachable" without touching the CLI; _lmstudio_metrics then
+        # falls back to the port check, which also honestly says no.
+        # Windows keeps its existing path untouched.
         return None
     try:
         proc = subprocess.run([lms, 'ps', '--json'], capture_output=True,
