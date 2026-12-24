@@ -2,6 +2,28 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.631] - 2026-12-24
+
+**A snapshot member name could write anywhere the backend user could write. Reported through private disclosure by @Cherry7593 — confirmed, fixed, credited.**
+
+The restore allowlist (`_check_backup_members`) asked one question of a `config/` member: does the name contain `..`? An absolute remainder contains none. And the write path was `dest = (CONFIG_DIR / m.name[len('config/')])` — in `pathlib`, `Path('/a/b') / '/etc'` **drops the left side**: the destination becomes `/etc`. So one member named `config/<absolute path>` wrote that file wherever the manager backend — the user running it — had write permission. It is not an anonymous remote entry: it needs someone who can already call restore, which is why it scores medium. But it does turn "restore a snapshot" into "write anywhere".
+
+Reproduced against the real route in a sandbox (config dir in a temp tree, victim path outside it) on 0.5.630 before the fix:
+
+```
+route status : 200   {'success': True, 'message': 'Stack restored...'}
+victim exists: True   'PWNED by a tar member name'
+config dir   : only the pre-restore snapshot — the payload never landed inside it
+```
+
+Windows has the same shape one step earlier: a member like `config/C:/Users/…/Start-Programs/x.json`. `Path('/config') / 'C:/x'` resets on Windows the way `Path('/config') / '/x'` resets on POSIX, so the `..` screen misses both.
+
+Config members are now resolved against the config root and refused unless the resolved destination stays inside it — `abspath` + `normpath`, then a `realpath` pass, so an escape cannot ride a symlink that already lives in the config tree either. The guard rejects the whole archive **before anything is written** (a partially applied restore is a half-broken config), and the write loop re-checks each destination as a second net. The manifest half is deliberately unchanged: manifest members stay name-checked, because their contents are parsed as JSON and never written to disk.
+
+6 new tests in `tests/test_restore_config_member_escape.py`: the guard refuses an absolute remainder and a `..` remainder; the route answers 400 and leaves nothing outside the config dir; drive-absolute, `config//…` and `config` itself refused; writing through a symlink in the config tree refused; and the half that must keep working — genuine snapshots, nested config dirs plus the old Windows backslash member names from 0.5.598 guests — still restore, with a byte-for-byte round-trip of a real `make_stack_backup` archive as the check, because a backup that cannot be restored is theatre.
+
+Also: the earlier private report from @ucsurf (0.5.584 and earlier: one `X-Forwarded-For` header walked the `MANAGER_TOKEN` wall, GHSA-7vq4-xc35-48cg, CVSS 8.8) was re-checked against the current code and was already closed by 0.5.626 — locality comes from sockets, not headers. Its advisory now carries patched-version 0.5.626 and the reporter's credit.
+
 # [0.5.629] - 2026-12-23
 
 **Media Curation showed the thumbnail, and pressing play did nothing — the codec probe trusted the engine's own answer, and the engine was lying.**
