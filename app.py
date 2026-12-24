@@ -8109,6 +8109,36 @@ def list_stack_backups():
                           'created': int(st.st_mtime)})
     return jsonify({'success': True, 'backups': items})
 
+def _within(root, path):
+    r, p = str(root), str(path)
+    return p == r or p.startswith(r.rstrip('/\\') + os.sep)
+
+def _config_member_dest(name, config_dir=None):
+    """Where a 'config/...' archive member may land, or None if it would escape.
+
+    Joining is not a guard: Path('/cfg') / '/etc/x' yields '/etc/x' — an
+    absolute remainder drops the left side — and a Windows drive remainder
+    ('C:/x') resets the join on Windows the same way. So 'config//tmp/x' had no
+    '..' component, passed the allowlist, and was written anywhere the backend
+    could write (GHSA-3f7w-jpfj-cxv5). Resolve the destination and require the
+    result to stay under the config root; realpath catches a link already sitting
+    in the config tree pointing out of it.
+    """
+    cfg = Path(config_dir) if config_dir is not None else CONFIG_DIR
+    rel = name[len('config/'):]
+    if not rel or rel.startswith(('/', '\\')):
+        return None
+    if len(rel) > 1 and rel[1] == ':' and rel[0].isalpha():
+        return None                      # Windows drive-absolute ('C:/...')
+    root = os.path.abspath(str(cfg))
+    dest = os.path.normpath(os.path.join(root, rel))
+    if not _within(root, dest):
+        return None
+    real_root = os.path.realpath(root)
+    if not _within(real_root, os.path.realpath(dest)):
+        return None
+    return Path(dest)
+
 # Restore only ever accepts paths a snapshot itself produces; anything else in
 # an archive (symlinks, ../ tricks, absolute paths) rejects the whole restore.
 def _check_backup_members(tf):
@@ -8127,7 +8157,10 @@ def _check_backup_members(tf):
             return False, m.name
         if n in ('manifest.json', 'VERSION') or n.startswith('config/'):
             if '..' not in n.split('/'):
-                continue
+                # '..' is not the only escape: 'config//tmp/x' has no '..' and
+                # re-roots on join. Resolve config members before accepting them.
+                if not n.startswith('config/') or _config_member_dest(n) is not None:
+                    continue
         if n.startswith('scripts/generated/') and '..' not in n.split('/'):
             continue
         return False, n
@@ -8191,7 +8224,13 @@ def restore_stack_backup():
             for m in members:
                 if not m.isfile() or not m.name.startswith('config/'):
                     continue
-                dest = (CONFIG_DIR / m.name[len('config/'):])
+                # Second net: the destination is resolved, not joined, and must
+                # still be inside CONFIG_DIR (_check_backup_members already
+                # rejected escaping archives before anything was written).
+                dest = _config_member_dest(m.name)
+                if dest is None:
+                    return jsonify({'success': False,
+                                    'message': f'Archive contains unexpected path: {m.name}'}), 400
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 src = tf.extractfile(m)
                 if src is not None:
