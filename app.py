@@ -15405,6 +15405,21 @@ def media_gallery_preview():
     return send_file(pp, mimetype='video/webm', conditional=True)
 
 
+@app.route('/api/media/gallery/codec-test.mp4')
+def media_gallery_codec_test():
+    """Tiny H.264/AAC clip the Media Curation card decodes to find out whether
+    this window REALLY plays MP4 — canPlayType's answer is unreliable (it says
+    'probably' to builds that then stall silently). 404 when no ffmpeg: the card
+    falls back to its heuristic, same as before this route existed."""
+    import media_gallery as mg
+    p = mg.codec_test_clip()
+    if not p:
+        return '', 404
+    resp = send_file(p, mimetype='video/mp4', conditional=True)
+    resp.headers['Cache-Control'] = 'public, max-age=86400'
+    return resp
+
+
 @app.route('/api/media/gallery/trash', methods=['POST'])
 def media_gallery_trash():
     import media_gallery as mg

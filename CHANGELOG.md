@@ -2,6 +2,16 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.629] - 2026-12-23
+
+**Media Curation showed the thumbnail, and pressing play did nothing — the codec probe trusted the engine's own answer, and the engine was lying.**
+
+Reported from the desktop AppImage (PyQt6 QtWebEngine) and reproduced in a second engine on this box. The server side was innocent, measured first: `206` with correct `Content-Range` for leading, **suffix** (`bytes=-1024` — the shape Chromium uses when the moov sits at EOF) and middle ranges, correct MIME on `:9000` and through the `:3000` wrapper, and `/api/media/gallery/preview` producing a valid VP8/Opus WebM in 26 ms. The failure was in the window: `canPlayType('video/mp4; codecs="avc1.42E01E"')` answers `'probably'` on builds whose media pipeline then **cannot decode the file at all** — the `<video>` element sits at `readyState 0` forever, fires **neither `loadeddata` nor `error`**, and since the 0.5.619 mp4→WebM fallback chain advances on `onError`, a silent stall advances nothing. No message, no play, exactly "I click play and nothing happens."
+
+A `canPlayType` string is a self-report; the only honest signal is a decoded frame. The backend now generates a **0.3 s black H.264/AAC clip** once (`config/media-previews/codec-test.mp4`, baseline profile, `+faststart` so the load needs no seeks) and serves `/api/media/gallery/codec-test.mp4`; when the heuristic says *yes*, the card decodes that clip and demands `loadeddata` within 3 s — and a **4 s stall watchdog** in the lightbox covers the case the probe cannot: an engine that decodes a 32×32 baseline clip but wedges on a real 1440p high-profile file (hardware-decode-path gaps). The watchdog walks the source chain with no event at all, and even promotes a file-only chain to the WebM copy once (`forcePreview`). 404 on the clip (no ffmpeg on the host) leaves the old heuristic, which is what existed before. Both paths land on the same `preview_for` WebM that already plays in QtWebEngine. 3 new tests (probe clip absent without ffmpeg, generated exactly once and cached, route registered as the card hard-codes it).
+
+Also riding this release (landed as `9ced89e`): the dashboard's ComfyUI tracker had been tracking **only the first instance** it found, so a dual-GPU render — one ComfyUI per card — showed the second card as doing nothing, and looked like the multi-GPU setup had broken. `_find_comfyui_servers()` now feeds per-instance status and stats across every instance. And gallery tiles were labelled by the **output key** (`images`) instead of the artifact that actually landed, which is why tonight's videos announced themselves as images.
+
 # [0.5.628] - 2026-12-23
 
 **The Diagnostics Bundle was hollow on Windows: no launcher lines, no memory numbers, and a per-service summary of three nulls.**

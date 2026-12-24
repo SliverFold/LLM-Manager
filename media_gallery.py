@@ -313,6 +313,53 @@ _preview_busy = {}
 _preview_busy_lock = threading.Lock()
 
 
+# The card's canPlayType probe LIES: a build whose media pipeline cannot decode
+# H.264 (this harness's chrome-headless-shell, some QtWebEngine variants) still
+# answers 'probably' to canPlayType('video/mp4; codecs="avc1.42E01E"'), then
+# loads a <video> that never fires loadeddata and never fires error either — a
+# silent stall that reads to the user as "play does nothing". The only honest
+# probe is to decode a real file, so the card loads this 0.3 s black clip
+# (generated once, cached) and demands loadeddata inside a timeout. It is
+# written with +faststart so the moov atom leads and the load needs no seeks.
+# The path is resolved from _PREVIEW_DIR at CALL time, not import time, so the
+# suite's preview_dir fixture can point it at a scratch directory.
+
+
+def codec_test_clip():
+    """Cached ~KB H.264/AAC probe clip, or None if it cannot be made (no
+    ffmpeg). Served at /api/media/gallery/codec-test.mp4 for the frontend's
+    decode probe; 404 there means the card keeps its canPlayType heuristic."""
+    target = os.path.join(_PREVIEW_DIR, 'codec-test.mp4')
+    if os.path.isfile(target):
+        return target
+    if shutil.which('ffmpeg') is None:
+        return None
+    tmp = target + '.tmp.mp4'
+    try:
+        os.makedirs(_PREVIEW_DIR, exist_ok=True)
+        subprocess.run(
+            ['ffmpeg', '-y', '-loglevel', 'quiet',
+             '-f', 'lavfi', '-i', 'color=c=black:s=32x32:r=8',
+             '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=mono',
+             '-t', '0.3',
+             '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+             '-profile:v', 'baseline', '-level', '3.0',
+             '-movflags', '+faststart',
+             '-c:a', 'aac', '-b:a', '32k', tmp],
+            timeout=30, capture_output=True)
+        if os.path.isfile(tmp) and os.path.getsize(tmp) > 0:
+            os.replace(tmp, target)
+            return target
+    except (subprocess.TimeoutExpired, OSError):
+        pass
+    try:
+        if os.path.isfile(tmp):
+            os.remove(tmp)
+    except OSError:
+        pass
+    return None
+
+
 def preview_for(path, mtime=None):
     """Cached WebM copy of a video or audio file, or None when one cannot be
     made (no ffmpeg, not media, source too big, encode failed/timed out). The

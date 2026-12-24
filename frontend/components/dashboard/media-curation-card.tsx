@@ -131,8 +131,16 @@ export function MediaCurationCard() {
   /* What this window can decode, and how many sources we have given up on for
      the clip on screen. An engine with H.264 (any real browser, Edge's WebView2
      on Windows) gets the file itself; one without it (the AppImage's
-     QtWebEngine) gets the WebM copy first and the raw file as the last try. */
-  const codecs = useMemo(() => {
+     QtWebEngine) gets the WebM copy first and the raw file as the last try.
+
+     The canPlayType STRING check alone is not enough: some engines (the
+     headless-shell family, some QtWebEngine builds) answer 'probably' and then
+     stall forever on a real file — no loadeddata, no error, just a dead player
+     that reads as "play does nothing". So when the heuristic says yes we
+     PROVE it: decode the backend's 0.3 s test clip (/codec-test.mp4) and
+     require loadeddata within 3 s. Loadeddata (readyState >= 2) means a frame
+     actually came out of the decoder — the only honest signal there is. */
+  const [codecs, setCodecs] = useState(() => {
     try {
       return {
         video: !!document.createElement('video').canPlayType('video/mp4; codecs="avc1.42E01E"'),
@@ -141,13 +149,33 @@ export function MediaCurationCard() {
     } catch {
       return { video: true, audio: true };
     }
+  });
+  useEffect(() => {
+    if (!codecs.video) return;  // heuristic already said no; preview chain it is
+    const v = document.createElement('video');
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      v.removeAttribute('src'); v.load();
+      if (!ok) setCodecs((c) => ({ ...c, video: false }));
+    };
+    const timer = setTimeout(() => finish(false), 3000);
+    v.muted = true;
+    v.preload = 'auto';
+    v.addEventListener('loadeddata', () => { clearTimeout(timer); finish(true); });
+    v.addEventListener('error', () => { clearTimeout(timer); finish(false); });
+    v.src = getApiUrl('/api/media/gallery/codec-test.mp4');
+    return () => { clearTimeout(timer); settled = true; v.removeAttribute('src'); v.load(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [srcTry, setSrcTry] = useState(0);
-  useEffect(() => { setSrcTry(0); }, [view?.path]);
+  const [forcePreview, setForcePreview] = useState(false);
+  useEffect(() => { setSrcTry(0); setForcePreview(false); }, [view?.path]);
   const mediaSrcs = (f: GalleryFile) => {
     const ext = (f.name.split('.').pop() || '').toLowerCase();
     if (['webm', 'ogg', 'oga', 'opus', 'wav'].includes(ext)) return [fileUrl(f.path)];
-    if (f.kind === 'video' && codecs.video && ['mp4', 'm4v', 'mov'].includes(ext)) return [fileUrl(f.path)];
+    if (f.kind === 'video' && codecs.video && !forcePreview && ['mp4', 'm4v', 'mov'].includes(ext)) return [fileUrl(f.path)];
     if (f.kind === 'audio' && codecs.audio && ['mp3', 'm4a', 'aac'].includes(ext)) return [fileUrl(f.path)];
     return [previewUrl(f.path), fileUrl(f.path)];
   };
@@ -155,6 +183,26 @@ export function MediaCurationCard() {
   const srcs = isMedia ? mediaSrcs(view as GalleryFile) : [];
   const srcIdx = Math.min(srcTry, Math.max(srcs.length - 1, 0));
   const playFailed = isMedia && srcs.length > 0 && srcTry >= srcs.length;
+  /* Stall watchdog: a broken decoder accepts a <video> src and then does
+     NOTHING — no loadeddata, no error (that is precisely how the lying
+     canPlayType engines treat real files; a wedged network load looks the
+     same). onError alone would never advance the source chain, so if the
+     element on screen has not produced a decodable frame within 4 s we move
+     to the next source ourselves — the WebM copy loads where the original
+     stalled. */
+  useEffect(() => {
+    if (!view || view.kind !== 'video' || playFailed) return;
+    const t = setTimeout(() => {
+      const el = vidRef.current;
+      if (!el || el.readyState >= 2) return;
+      // Chain left to try? walk it. Chain exhausted but still MP4 with no
+      // fallback? promote to the WebM copy and retry once (the probe passed,
+      // yet THIS file will not decode — often a profile/hardware-decode gap).
+      if (srcIdx < srcs.length - 1) setSrcTry((n) => n + 1);
+      else if (!forcePreview && ['mp4', 'm4v', 'mov'].includes((view.name.split('.').pop() || '').toLowerCase())) setForcePreview(true);
+    }, 4000);
+    return () => clearTimeout(t);
+  }, [view?.path, srcIdx, playFailed, srcs.length, forcePreview]);
   /* Lightbox sound, OFF until the user asks for it — the video element has to
      start muted or no browser will start it by itself at all (see the lightbox
      below). Remembered per browser so an unmuted session stays unmuted. */

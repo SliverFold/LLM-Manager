@@ -157,3 +157,40 @@ def test_two_requests_one_encode(monkeypatch, tmp_path, preview_dir):
         t.join(timeout=120)
     assert len(runs) == 1
     assert len({got[i] for i in got}) == 1 and got[0] and os.path.isfile(got[0])
+
+
+# ---------- the decode probe clip (codec-test.mp4) ----------
+# canPlayType lies: engines that cannot decode H.264 still answer 'probably',
+# then stall silently (no loadeddata, no error). The card proves the answer by
+# decoding this clip, so the clip must exist, be cached, and vanish honestly
+# when the box has no ffmpeg.
+
+def test_probe_clip_without_ffmpeg_is_none(monkeypatch, preview_dir):
+    monkeypatch.setattr(shutil, 'which', lambda name: None)
+    assert mg.codec_test_clip() is None
+
+
+def test_probe_clip_is_real_and_cached(monkeypatch, preview_dir):
+    if shutil.which('ffmpeg') is None:
+        pytest.skip('no ffmpeg on this box')
+    calls = []
+    real_run = subprocess.run
+
+    def spy_run(*a, **k):
+        calls.append(a)
+        return real_run(*a, **k)
+
+    monkeypatch.setattr(subprocess, 'run', spy_run)
+    p1 = mg.codec_test_clip()
+    assert p1 and os.path.isfile(p1) and os.path.getsize(p1) > 100
+    assert calls, 'ffmpeg never ran'
+    p2 = mg.codec_test_clip()
+    assert p2 == p1
+    assert len(calls) == 1, 'probe clip was encoded twice'
+
+
+def test_probe_route_is_registered():
+    """Source pin: the card hard-codes /api/media/gallery/codec-test.mp4."""
+    src = open(os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), 'app.py'), encoding='utf-8').read()
+    assert "@app.route('/api/media/gallery/codec-test.mp4')" in src
