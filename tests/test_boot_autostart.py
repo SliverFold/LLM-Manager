@@ -169,6 +169,24 @@ def test_a_host_without_systemd_cannot_answer_the_question(tmp_path, monkeypatch
     assert 'systemd' in st['message']
 
 
+def test_no_systemctl_binary_means_no_systemctl_call(tmp_path, monkeypatch):
+    """The guard, pinned: with no systemctl installed the settings read must not
+    ask it. Asking anyway raises FileNotFoundError out of the OS, so a container,
+    WSL1 or any non-systemd host gets a 500 where the toggle should have said
+    'no systemd here' — which is what the Windows runner hit at 0.5.630."""
+    monkeypatch.setattr(appmod.pc, 'IS_WINDOWS', False)
+    monkeypatch.setattr(appmod, '_unit_file_dir', lambda: tmp_path)
+    monkeypatch.setattr(appmod.shutil, 'which', lambda name: None)
+
+    def _never(argv, **kw):
+        raise AssertionError(f'asked a service manager that is not installed: {argv}')
+
+    monkeypatch.setattr(appmod.subprocess, 'run', _never)
+    monkeypatch.delenv('APPIMAGE', raising=False)
+    r = _client().get('/api/autostart')
+    assert r.status_code == 200 and r.get_json()['platform'] == 'none'
+
+
 # --------------------------------------------------------------- toggling ----
 
 def test_enable_targets_the_installed_family_and_never_disturbs_the_running_stack(
@@ -317,6 +335,10 @@ def test_two_installed_families_warn_about_the_port_fight(tmp_path, monkeypatch)
     letting it surface as a dashboard that comes up and dies after every
     reboot."""
     calls = []
+    # Pinned, not inherited: these two read systemd unit files, so on a Windows
+    # runner they were silently exercising the task-scheduler branch and reading
+    # 'no families installed' (the same red-and-green trap as 0.5.627's clock).
+    monkeypatch.setattr(appmod.pc, 'IS_WINDOWS', False)
     _systemd(monkeypatch, tmp_path, units=REPO_UNITS + APP_UNITS,
              enabled=('llm-manager', 'vllm-manager'), active=('vllm-manager',), record=calls)
     body = _client().get('/api/autostart').get_json()
@@ -331,6 +353,7 @@ def test_with_nothing_running_both_installs_arm_the_same_family(tmp_path, monkey
     answer. AppRun's installed_unit_family and this API must pick the same one,
     or a click enables one family while the next login starts the other."""
     calls = []
+    monkeypatch.setattr(appmod.pc, 'IS_WINDOWS', False)
     _systemd(monkeypatch, tmp_path, units=REPO_UNITS + APP_UNITS, record=calls)
     body = _post(_client(), {'enabled': True, 'target': 'service'}).get_json()
     assert body['state']['family'] == 'llm-manager'

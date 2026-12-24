@@ -15678,6 +15678,13 @@ def _autostart_units():
             out[u] = {'enabled': u in states and states[u] != 'Disabled',
                       'active': _port_in_use(ports[u])}
         return out
+    if not shutil.which('systemctl'):
+        # No service manager to ask. Answering with nothing lets
+        # manager_autostart_state() report platform 'none'; asking anyway raises
+        # FileNotFoundError out of a settings read on a container, WSL1 or any
+        # non-systemd host (measured on a Windows CI runner, where the systemd
+        # branch crashed with WinError 2 instead of saying 'no systemd here').
+        return out
     fam = _active_unit_family() or _installed_unit_family() or _UNIT_FAMILIES[0]
     for u in [f'{fam}-{c}' for c in ('backend', 'frontend')]:
         enabled = subprocess.run(['systemctl', '--user', 'is-enabled', f'{u}.service'],
