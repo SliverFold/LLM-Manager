@@ -2,6 +2,14 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.633] - 2026-12-24
+
+**The Manager was starting LM Studio on its own. A stopped card could not stay stopped.**
+
+Any `lms` command — even `lms ps --json`, the metrics probe — auto-starts LM Studio's daemon when it's down. And the polls were status-blind: the dashboard metrics endpoint, and the background work-timer that calls `_lmstudio_metrics()` for every lmstudio card regardless of state. So `lms daemon down` (or a Stop's cleanup) was undone about 20 seconds later by the backend itself: llmster reborn inside the backend's own cgroup, silently — no watchdog print, no `lmstudio.log` write, no journal line — ~1 GiB of daemon and node backends on a host where nobody had opened LM Studio in weeks.
+
+The gate: `_lmstudio_daemon_present()` asks psutil — llmster, or the GUI binary standing in for it — before any `lms` argv is built; a daemon that isn't there is never probed with the CLI. `_lmstudio_metrics` then falls back to the port check, which honestly says no. Windows keeps its existing probe untouched; if the process walk itself fails the gate falls open, so metrics go back to the old CLI probe rather than go dark. The card's own start script still brings the daemon up (`lms daemon up` → server → load), so on-demand launch is untouched.
+
 # [0.5.632] - 2026-12-24
 
 **A machine with no systemd got a 500 where the autostart toggle should have said "no systemd here". Two tests also stopped reading the host they ran on.**
