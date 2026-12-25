@@ -123,6 +123,24 @@ if [ ! -d "$REPO/frontend/.next/standalone/.next/static" ]; then
 fi
 mkdir -p "$APPDIR/payload/app/frontend/.next"
 cp -a "$REPO/frontend/.next/standalone" "$APPDIR/payload/app/frontend/.next/standalone"
+
+# Rust shell parts (gated at runtime by MANAGER_SHELL=1, see AppRun): the
+# unified binary rides in the runtime tree, the STATIC_EXPORT=1 out/ tree is
+# the shell's static dir (git archive skips it — out/ is ignored on purpose).
+if [ -d "$REPO/frontend/out" ]; then
+  cp -a "$REPO/frontend/out" "$APPDIR/payload/app/frontend/out"
+fi
+MGR_BIN="$REPO/target/release/manager"
+if [ ! -x "$MGR_BIN" ] && command -v cargo >/dev/null; then
+  ( cd "$REPO" && cargo build --release -p manager ) || true
+fi
+if [ -x "$MGR_BIN" ]; then
+  mkdir -p "$APPDIR/payload/runtime/manager"
+  cp "$MGR_BIN" "$APPDIR/payload/runtime/manager/manager"
+  say "bundled Rust shell ($(du -h "$MGR_BIN" | cut -f1))"
+else
+  echo "WARNING: no cargo and no target/release/manager — AppImage ships without the Rust shell (MANAGER_SHELL stays off)" >&2
+fi
 # NOTE: the standalone server never re-reads next.config at startup — the /api
 # rewrite is frozen into .next/routes-manifest.json. AppRun repoints that
 # manifest at each launch (scripts/appimage/AppRun).

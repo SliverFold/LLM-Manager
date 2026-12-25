@@ -32,6 +32,9 @@ pub mod proxy;
 pub struct Config {
     /// Public port this shell listens on (default 3000, the old Next port).
     pub port: u16,
+    /// Bind address (default 127.0.0.1; SHELL_HOST=0.0.0.0 for LAN, the
+    /// same switch the Next unit's HOSTNAME env gave).
+    pub host: String,
     /// Python backend origin to proxy /api/* to until endpoints move over.
     pub backend: String,
     /// Directory holding the baked frontend (STATIC_EXPORT=1 next build -> out/).
@@ -45,6 +48,8 @@ impl Config {
                 .ok()
                 .and_then(|p| p.parse().ok())
                 .unwrap_or(3000),
+            host: std::env::var("SHELL_HOST")
+                .unwrap_or_else(|_| "127.0.0.1".to_string()),
             backend: std::env::var("BACKEND_ORIGIN")
                 .unwrap_or_else(|_| "http://127.0.0.1:9000".to_string()),
             static_dir: std::env::var("STATIC_DIR")
@@ -133,10 +138,10 @@ pub async fn run() {
         .layer(axum::middleware::from_fn(cache_control))
         .layer(tower_http::trace::TraceLayer::new_for_http());
 
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", cfg.port))
+    let listener = tokio::net::TcpListener::bind((cfg.host.as_str(), cfg.port))
         .await
         .expect("bind shell port");
-    tracing::info!("listening on http://127.0.0.1:{}", cfg.port);
+    tracing::info!("listening on http://{}:{}", cfg.host, cfg.port);
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),

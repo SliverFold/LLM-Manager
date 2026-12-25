@@ -205,10 +205,24 @@ if changed:
     json.dump(d, open(path, "w"), indent=2)
 ' "$MANIFEST" "$API_URL" || echo "warning: could not repoint the frontend API proxy" >&2
   fi
+  # Rust shell opt-in (Phase A): MANAGER_SHELL=1 (env or security.env) and
+  # the shipped binary + static export present -> the Rust `manager shell`
+  # owns the dashboard port instead of Next standalone. Default stays Next
+  # so a rollback is one env line. The shell answers /api/autostart itself
+  # and repoints nothing — BACKEND_ORIGIN is live, not frozen in a manifest.
+  MGR_BIN="$HOME_DIR/runtime/manager/manager"
+  if [ "${MANAGER_SHELL:-0}" = 1 ] && [ -x "$MGR_BIN" ] && [ -d "$HOME_DIR/app/frontend/out" ]; then
+    ( cd "$HOME_DIR/app" && \
+      exec env SHELL_PORT="$FRONTEND_PORT" SHELL_HOST="$FRONTEND_HOST" \
+      BACKEND_ORIGIN="$API_URL" STATIC_DIR="$HOME_DIR/app/frontend/out" \
+      nohup "$MGR_BIN" shell ) >>"$LOGS/frontend.log" 2>&1 </dev/null &
+    echo $! >"$RUN/frontend.pid"
+  else
   ( cd "$HOME_DIR/app/frontend/.next/standalone" && \
     exec env NODE_ENV=production HOSTNAME="$FRONTEND_HOST" PORT="$FRONTEND_PORT" API_URL="$API_URL" \
     nohup "$NODE" server.js ) >>"$LOGS/frontend.log" 2>&1 </dev/null &
   echo $! >"$RUN/frontend.pid"
+  fi
   STARTED=1
   # Wait for the dashboard to answer (up to ~15s), then report.
   local i
@@ -444,6 +458,30 @@ TimeoutStopSec=45
 [Install]
 WantedBy=default.target
 EOF
+  if [ "${MANAGER_SHELL:-0}" = 1 ] && [ -x "$HOME_DIR/runtime/manager/manager" ] \
+     && [ -d "$HOME_DIR/app/frontend/out" ]; then
+    cat > "$UNIT_DIR/llm-manager-frontend.service" <<EOF
+[Unit]
+Description=LLM Model Manager Frontend (Rust shell, AppImage install)
+After=network.target llm-manager-backend.service
+Requires=llm-manager-backend.service
+
+[Service]
+Type=simple
+WorkingDirectory=$HOME_DIR/app
+Environment="SHELL_PORT=$FRONTEND_PORT"
+Environment="SHELL_HOST=$FRONTEND_HOST"
+Environment="BACKEND_ORIGIN=$API_URL"
+Environment="STATIC_DIR=$HOME_DIR/app/frontend/out"
+EnvironmentFile=-$CFG/security.env
+ExecStart=$HOME_DIR/runtime/manager/manager shell
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
+EOF
+  else
   cat > "$UNIT_DIR/llm-manager-frontend.service" <<EOF
 [Unit]
 Description=LLM Model Manager Frontend (AppImage install)
@@ -464,6 +502,7 @@ RestartSec=10
 [Install]
 WantedBy=default.target
 EOF
+  fi
   systemctl --user daemon-reload
   if [ "${1:-}" = 'enable-only' ]; then
     # The Settings start-at-boot toggle calls THIS form from inside the running

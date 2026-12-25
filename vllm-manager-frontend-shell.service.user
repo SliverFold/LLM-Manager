@@ -1,0 +1,22 @@
+[Unit]
+Description=LLM Model Manager Frontend (Rust shell :3000)
+After=network.target vllm-manager-backend.service
+Requires=vllm-manager-backend.service
+
+[Service]
+Type=simple
+WorkingDirectory=@REPO@
+# Same swap surface as the Next unit: MANAGER_SHELL=1 in setup.sh installs
+# THIS as vllm-manager-frontend.service. Rollback = re-run setup.sh without
+# the flag (or restore the node template) + daemon-reload.
+Environment="SHELL_PORT=3000"
+Environment="SHELL_HOST=127.0.0.1"
+Environment="BACKEND_ORIGIN=http://127.0.0.1:9000"
+Environment="STATIC_DIR=@REPO@/frontend/out"
+EnvironmentFile=-@REPO@/config/security.env
+ExecStart=@REPO@/target/release/manager shell
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

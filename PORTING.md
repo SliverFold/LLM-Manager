@@ -171,3 +171,14 @@ argv[0] containing shim/shell/server dispatches without a subcommand, so symlink
 SEPARATE PROCESSES (shim = chat hot path, restarts with every service change; shell =
 dashboard port; a crash/restart of one must never touch the other). Packaging ships
 one binary per platform. Standalone bins kept for dev/rehearsal.
+
+## Packaging gates (2026-12-26) — default OFF everywhere, one env line to flip
+- AppImage: build_appimage.sh bundles target/release/manager into payload/runtime/manager +
+  the STATIC_EXPORT out/ tree. AppRun do_start/do_install_service use the Rust shell only
+  when MANAGER_SHELL=1 AND binary+out/ present; else Next standalone exactly as before.
+- Classic install: setup.sh MANAGER_SHELL=1 writes vllm-manager-frontend-shell.service.user
+  AS vllm-manager-frontend.service (same unit name; enable/start logic unchanged).
+- frontend/build.sh: STATIC_EXPORT=1 exits after next build (no standalone copy, and
+  crucially no `systemctl restart` of the live unit — an export tree has no server.js).
+- appimage.yml builds cargo release + static export before packing.
+- Rollback everywhere: unset MANAGER_SHELL + daemon-reload. Live :3000 untouched until j flips it.

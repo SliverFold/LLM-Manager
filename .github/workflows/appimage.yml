@@ -37,6 +37,13 @@ jobs:
           npm ci
           npm run build
 
+      - name: Build Rust binaries
+        run: cargo build --release -p manager
+
+      - name: Build frontend (static export for the Rust shell)
+        working-directory: frontend
+        run: STATIC_EXPORT=1 bash build.sh || echo "static export skipped (shell stays off)"
+
       - name: Build AppImage
         run: bash scripts/build_appimage.sh
 

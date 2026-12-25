@@ -23,6 +23,15 @@ fi
 echo "==> next build"
 npx next build
 
+# STATIC_EXPORT=1 (Rust shell path): `output: "export"` wrote out/ — there is
+# NO .next/standalone to decorate and no service to restart. out/ is the
+# artifact; the shell serves it. Exiting here keeps a local export build from
+# restarting the live Next unit with an export tree (which has no server.js).
+if [ "${STATIC_EXPORT:-0}" = 1 ]; then
+  if [ -f out/index.html ]; then echo "OK (out/ ready for the Rust shell)"; else echo "FAILED: out/index.html missing" >&2; exit 1; fi
+  exit 0
+fi
+
 echo "==> copying static assets into the standalone tree"
 # rm first: `cp -r` into an existing dir nests inside it instead of replacing
 # (a nested/out-of-sync static dir = the white-screen bug, see README)
