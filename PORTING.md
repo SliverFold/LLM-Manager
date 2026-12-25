@@ -163,3 +163,11 @@ live shim_config.json at start, own pidfile under .rehearse/.
 `compare` structurally diffs live vs rehearsal /stats (keys+types;
 spot-check values). Verified 2026-12-25: 14/14 paths PASS against the
 live python shim, probe 502 body byte-identical, start/stop/guards OK.
+
+## Unified artifact (2026-12-26)
+`crates/manager` = one binary, busybox-style: `manager shell` / `manager shim --config …`.
+argv[0] containing shim/shell/server dispatches without a subcommand, so symlinks
+(manager-shim, manager-shell) behave exactly like the standalone bins. Modes stay
+SEPARATE PROCESSES (shim = chat hot path, restarts with every service change; shell =
+dashboard port; a crash/restart of one must never touch the other). Packaging ships
+one binary per platform. Standalone bins kept for dev/rehearsal.

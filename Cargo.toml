@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/manager-server", "crates/manager-shim"]
+members = ["crates/manager-server", "crates/manager-shim", "crates/manager"]
 
 [workspace.package]
 version = "0.1.0"
@@ -17,3 +17,4 @@ tower-http = { version = "0.6", features = ["fs", "trace"] }
 reqwest = { version = "0.12", default-features = false, features = ["stream", "json"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+anyhow = "1"

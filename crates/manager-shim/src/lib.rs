@@ -5,6 +5,7 @@
 //! dashboard card consumes.
 
 pub mod admin;
+pub mod cli;
 pub mod proxy;
 pub mod stats;
 pub mod usage;
