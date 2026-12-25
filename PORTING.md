@@ -65,9 +65,11 @@ Engines (llmster/vLLM, multi-GB) are out of scope — no Manager rewrite touches
 - middleware.ts / Next proxy convention is dead in the static build by
   design; the shell is the only stamper. (Next 16 prints a "middleware is
   deprecated, use proxy" warning during the export build — harmless, inert.)
-- Gate behavior parity check done from a LOCAL caller (allowed, like Next's).
-  Remote/paired flows (mk- token, token-catcher pairing URLs) ride the same
-  relay headers — needs a phone-on test through the shell before cutover.
+- Gate behavior parity check done from a LOCAL caller (allowed, like Next's)
+  AND a simulated REMOTE caller (XFF 100.64.x from loopback): no token →
+  403 through the shell's /api/authorize probe; valid X-Manager-Token →
+  200. The token-catcher is client-side JS on / and the header relays —
+  the phone pairing flow works through the shell unchanged.
 
 ## Running the shell
 
@@ -77,3 +79,42 @@ cargo build
 SHELL_PORT=3010 BACKEND_ORIGIN=http://127.0.0.1:9000 \
 STATIC_DIR=frontend/out ./target/debug/manager-server
 ```
+
+## Cutover rehearsal
+
+`./rehearse-shell.sh` (run manually): builds static UI + release shell,
+stops `vllm-manager-frontend`, runs the shell on :3000, prints the URL and
+its RSS, and restores the Next unit on Ctrl-C/Enter — Ctrl-C safe via trap.
+The real cutover (installer/AppImage wiring: shell binary replaces
+next-server in the unit + AppRun) waits for a rehearsal pass.
+
+## Phase C design — shim.py port (next big chunk, ~540 lines)
+
+A separate `manager-shim` crate. Invariants that MUST survive the port
+(all are deliberate fixes from live incidents, documented in shim.py):
+
+- Metrics come from REAL proxied traffic only; never fabricate numbers.
+  Usage is read from the backend's own usage object; a backend that never
+  NAMES a cache bucket reports cache_reported=False and is EXCLUDED from
+  cache averages (never a diluted 0%).
+- Prefill rate = FRESH prompt tokens (prompt − cached) / TTFT; cached
+  tokens excluded when named (the 52K-vs-2K prefix-cache bug).
+- Request nudges only: inject stream_options.include_usage for streaming
+  chat; a NON-streaming chat client is served streamed-to-engine then
+  REASSEMBLED into one JSON completion (shape: content, tool_calls,
+  finish_reason, usage). /v1/completions stays byte-passthrough.
+- Response headers: copy all except hop-by-hop; drop any header value
+  containing CR/LF (response-splitting guard).
+- Port bind: retry 4x/500 ms; a listener that never bound must be DROPPED
+  from /stats entirely — the manager's _ensure_shim compares
+  set(alive)==want, so a failed listener reporting healthy prevents the
+  restart that would fix it (Dec 7 incident).
+- /stats payload keys must match _vllm_metrics_payload so the card
+  consumes them unchanged; admin port default 9010; config = JSON list
+  {key, public_port, upstream_host, upstream_port}.
+- Rolling window: SAMPLE_CAP=500 samples, LIVE_WINDOW_S=60.
+
+Test approach: fake SSE upstream in the test (multi-chunk, final usage
+chunk), assert tok/s + TTFT + cache semantics AND byte-transparency for
+the passthrough path. Port ONLY after the shell cutover is decided —
+the shim is where live chat traffic flows.
