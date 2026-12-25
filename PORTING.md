@@ -155,3 +155,11 @@ NOT done yet (cutover items, deliberately not touching the live shim):
 - manager `_ensure_shim` still launches `python3 shim.py`; swap the
   command once j decides (add SHIM_BIN override or config key).
 - Windows parity: shim currently unix-only for signals (ctrl_c elsewhere).
+
+### Rehearsal harness (rehearse-shim.sh)
+Runs the Rust shim on SHADOW ports (public +1000, admin +100; collision
+guard refuses any overlap with live ports), config generated from the
+live shim_config.json at start, own pidfile under .rehearse/.
+`compare` structurally diffs live vs rehearsal /stats (keys+types;
+spot-check values). Verified 2026-12-25: 14/14 paths PASS against the
+live python shim, probe 502 body byte-identical, start/stop/guards OK.

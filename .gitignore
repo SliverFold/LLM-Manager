@@ -107,3 +107,4 @@ BUILD_STAMP
 target/
 frontend/out/
 frontend/static-shell/
+.rehearse/
