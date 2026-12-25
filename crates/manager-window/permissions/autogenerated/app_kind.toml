@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-app-kind"
+description = "Enables the app_kind command without any pre-configured scope."
+commands.allow = ["app_kind"]
+
+[[permission]]
+identifier = "deny-app-kind"
+description = "Denies the app_kind command without any pre-configured scope."
+commands.deny = ["app_kind"]

@@ -361,6 +361,32 @@ EOF
   echo "Added to the app menu and login autostart (opens a window at login from $APPIMAGE)."
 }
 
+do_gui_rust() {
+  # Phase B: the Tauri window (bundled as runtime/manager/manager-window)
+  # replaces pywebview+Qt — no ~300 MB of GUI wheels ever get installed.
+  # Same lifecycle as do_gui: start-if-down, stop-if-we-started.
+  local winbin="$1" started_by_gui=0 window_failed=0
+  is_up || { do_start; if [ "${STARTED:-0}" = 1 ]; then started_by_gui=1; fi; }
+  if [ ! -f "$HOME_DIR/.launched" ]; then
+    : > "$HOME_DIR/.launched"
+    case "$(first_run_choice)" in
+      11) if do_install_service; then return 0; fi
+          echo "Service install failed — staying in app-run mode." ;;
+      10) do_autostart ;;
+    esac
+  fi
+  echo "Opening the Rust dashboard window (closing it will exit) ..."
+  # --appimage keeps app_kind()='appimage' so the frontend hides the
+  # in-app updater exactly like the python window did.
+  "$winbin" --url "http://127.0.0.1:$FRONTEND_PORT/" --title LLM-Manager --appimage || window_failed=1
+  if [ "$window_failed" = 1 ]; then
+    echo "Window did not open — the Manager keeps running; open http://localhost:$FRONTEND_PORT in a browser." >&2
+  elif [ "$started_by_gui" = 1 ]; then
+    echo "Window closed — stopping LLM-Manager (it was started by this command; models stay loaded)."
+    do_stop
+  fi
+}
+
 do_gui() {
   # The dashboard in a real OS window (pywebview + Qt WebEngine, installed
   # on first use into the data home — the base image stays lean).
@@ -370,6 +396,12 @@ do_gui() {
   # (v0.5.429 pop-out report: tabs shipped in 0.5.429, the attached-launch
   # path kept launching the 0.5.428 extra-window code).
   sync_payload
+  # Phase B opt-in: MANAGER_WINDOW=1 uses the bundled Rust window instead
+  # of the pywebview+Qt engine. Falls back to python if not bundled.
+  if [ "${MANAGER_WINDOW:-0}" = 1 ] && [ -x "$HOME_DIR/runtime/manager/manager-window" ]; then
+    do_gui_rust "$HOME_DIR/runtime/manager/manager-window"
+    return $?
+  fi
   local started_by_gui=0
   is_up || { do_start; if [ "${STARTED:-0}" = 1 ]; then started_by_gui=1; fi; }
   local guidir="$HOME_DIR/gui"

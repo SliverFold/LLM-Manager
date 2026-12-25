@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"IPC for the dashboard window and in-app UI tabs (loopback only).","remote":{"urls":["http://127.0.0.1:*/*","http://localhost:*/*"]},"local":true,"windows":["main","ui-*"],"permissions":["core:default","allow-app-kind","allow-copy-text","allow-open-webui","allow-open-external","allow-set-theme"]}}

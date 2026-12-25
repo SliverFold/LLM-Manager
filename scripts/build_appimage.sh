@@ -141,6 +141,18 @@ if [ -x "$MGR_BIN" ]; then
 else
   echo "WARNING: no cargo and no target/release/manager — AppImage ships without the Rust shell (MANAGER_SHELL stays off)" >&2
 fi
+# Phase B window (MANAGER_WINDOW=1 at runtime). Optional: tauri needs
+# webkit2gtk dev headers on the builder; no binary just means the gate
+# never opens and the python GUI path stays.
+WIN_BIN="$REPO/target/release/manager-window"
+if [ ! -x "$WIN_BIN" ] && [ -x "$MGR_BIN" ] && command -v cargo >/dev/null; then
+  ( cd "$REPO" && cargo build --release -p manager-window ) >/dev/null 2>&1 || true
+fi
+if [ -x "$WIN_BIN" ]; then
+  mkdir -p "$APPDIR/payload/runtime/manager"
+  cp "$WIN_BIN" "$APPDIR/payload/runtime/manager/manager-window"
+  say "bundled Rust window ($(du -h "$WIN_BIN" | cut -f1))"
+fi
 # NOTE: the standalone server never re-reads next.config at startup — the /api
 # rewrite is frozen into .next/routes-manifest.json. AppRun repoints that
 # manifest at each launch (scripts/appimage/AppRun).

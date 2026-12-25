@@ -41,7 +41,19 @@ Engines (llmster/vLLM, multi-GB) are out of scope — no Manager rewrite touches
     e.g. `/api/health` genuinely 404s on Flask — the shell now faithfully
     proxies that instead of answering it).
 - **B — Tauri window shell** to replace pywebview+QtWebEngine (the GUI is the
-  single biggest RAM item when open: Qt ships its own Chromium).
+  single biggest RAM item when open: Qt ships its own Chromium). DONE as
+  `crates/manager-window` (crate builds + runs on Wayland): external-URL
+  window + init-script bridge shimming `pywebview`/`window.webkit.messageHandlers`
+  to Tauri commands (app_kind/copy_text/open_external/set_theme/open_webui),
+  backend host pinned to the window URL host. Remote-origin IPC needs the
+  commands declared in `build.rs` AppManifest + kebab `allow-*` entries in
+  `capabilities/default.json`. `--serve [--port N]` spawns the sibling
+  `manager shell` (SHELL_PORT env; PR_SET_PDEATHSIG so no orphan ever holds
+  the port) and a watcher closes the window if the backend dies.
+  Packaging: build_appimage bundles it when present; AppRun `gui` honors
+  `MANAGER_WINDOW=1` (falls back to python GUI). Verify: `bridge_e2e.py`.
+  Windows build needs MSVC + WebView2 — CI follow-up, not cross-buildable
+  from here.
 - **C — shim + metrics polling + static serving** as one small Rust binary.
 - **D — (optional) read-only endpoints** moved behind the shell, Flask keeps
   write paths. This needs locking discipline on `services.json` first.
