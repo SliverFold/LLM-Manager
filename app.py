@@ -12405,6 +12405,17 @@ def _ensure_shim():
         # LLM_MANAGER_NO_SHIM=1 when running another instance.
         return
     with SHIM_LOCK:
+        if os.environ.get('LLM_MANAGER_RUST_SHIM'):
+            # Phase-C swap: the Rust manager binary hosts the shim
+            # (manager-shim crate: same shim_config.json, same /stats, same
+            # listeners). Keep writing the targets file so card changes reach
+            # it, but never spawn shim.py or reap the ports it owns.
+            targets = _shim_targets()
+            if targets:
+                cfg_path = CONFIG_DIR / 'shim_config.json'
+                cfg_path.parent.mkdir(parents=True, exist_ok=True)
+                cfg_path.write_text(json.dumps(targets))
+            return
         targets = _shim_targets()
         pid = None
         pid_path = REPO_DIR / 'shim.pid'

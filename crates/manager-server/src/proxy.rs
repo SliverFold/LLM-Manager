@@ -10,7 +10,8 @@
 //! the browser's Host (:3000), exactly like the Next rewrites did.
 //! RESPONSES are streamed through (chunked/SSE/log-tail safe); REQUESTS stay
 //! buffered under the cap, which the app's JSON calls never approach.
-//! WebSocket upgrade is NOT handled yet.
+//! WebSocket upgrades are relayed too: the handshake is proxied with the same
+//! stamps, then the two connections are spliced byte-for-byte.
 
 use axum::body::Body;
 use axum::extract::Request;
@@ -33,6 +34,73 @@ fn is_hop_by_hop(name: &HeaderName) -> bool {
             | "transfer-encoding"
             | "upgrade"
     )
+}
+
+/// Bridges hyper's own rt traits (which its `Upgraded` speaks) onto tokio's
+/// traits, which `reqwest::Upgraded` and `tokio::io::copy_bidirectional` use.
+/// `tokio::io::ReadBuf::unfilled` yields zeroed, initialized memory, so
+/// wrapping it in a safe `hyper::rt::ReadBuf` is sound; after the read, the
+/// filled bytes are initialized by definition, so advancing is sound too.
+struct HyperAsTokio<T>(T);
+
+impl<T: hyper::rt::Read + Unpin> tokio::io::AsyncRead for HyperAsTokio<T> {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        // tokio's ReadBuf is always zeroed; initialize_unfilled marks the
+        // whole unfilled span initialized and hands it back as MaybeUninit —
+        // re-slicing it as &mut [u8] is sound and is what hyper's safe
+        // ReadBuf::new wants.
+        let unfilled = buf.initialize_unfilled();
+        let slice =
+            unsafe { std::slice::from_raw_parts_mut(unfilled.as_mut_ptr() as *mut u8, unfilled.len()) };
+        let mut hbuf = hyper::rt::ReadBuf::new(slice);
+        let r = std::pin::Pin::new(&mut self.get_mut().0).poll_read(cx, hbuf.unfilled());
+        let n = hbuf.filled().len();
+        drop(hbuf);
+        // Those n bytes were just written (or were already zeroed).
+        buf.advance(n);
+        r
+    }
+}
+
+impl<T: hyper::rt::Write + Unpin> tokio::io::AsyncWrite for HyperAsTokio<T> {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::pin::Pin::new(&mut self.get_mut().0).poll_write(cx, buf)
+    }
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.get_mut().0).poll_flush(cx)
+    }
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.get_mut().0).poll_shutdown(cx)
+    }
+}
+
+/// A client asking to switch protocols to WebSocket: `connection` lists
+/// `upgrade` and `upgrade` names `websocket`. Both are comma lists and the
+/// values are case-insensitive.
+fn wants_ws_upgrade(headers: &HeaderMap) -> bool {
+    let lists = |name: HeaderName, want: &str| {
+        headers
+            .get_all(name)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|v| v.split(','))
+            .any(|t| t.trim().eq_ignore_ascii_case(want))
+    };
+    lists(header::CONNECTION, "upgrade") && lists(header::UPGRADE, "websocket")
 }
 
 /// The stamp value for a request whose TCP peer is `peer` — same rule as the
@@ -101,7 +169,114 @@ impl Proxy {
         Ok((status, bytes, ctype))
     }
 
+    /// WebSocket relay: proxy the handshake like any request (same stamps,
+    /// Host preserved), then splice the two connections byte-for-byte. Once
+    /// upgraded, frames/masking/fragmentation are the endpoints' business.
+    async fn relay_upgrade(&self, req: Request, peer: SocketAddr) -> Response<Body> {
+        let path = req.uri().path();
+        let url = match req.uri().query() {
+            Some(q) => format!("{}{}?{}", self.backend, path, q),
+            None => format!("{}{}", self.backend, path),
+        };
+        let stamp = stamp_remote(peer, req.headers());
+        let original_host = req
+            .headers()
+            .get(header::HOST)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.to_string());
+        let method = reqwest::Method::from_bytes(req.method().as_str().as_bytes())
+            .unwrap_or(reqwest::Method::GET);
+
+        let mut builder = self.client.request(method, &url);
+        for (name, value) in req.headers().iter() {
+            if is_hop_by_hop(name)
+                || name == header::HOST
+                || name == header::CONTENT_LENGTH
+                || name.as_str() == X_MANAGER_REMOTE
+                || name.as_str() == X_MANAGER_PROXY
+            {
+                continue;
+            }
+            builder = builder.header(name.as_str(), value.as_bytes());
+        }
+        builder = builder
+            .header(header::UPGRADE, "websocket")
+            .header(header::CONNECTION, "upgrade")
+            .header(X_MANAGER_REMOTE, stamp)
+            .header(X_MANAGER_PROXY, "1");
+        if let Some(h) = original_host {
+            builder = builder.header(header::HOST, h);
+        }
+
+        let resp = match builder.send().await {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!(%url, error = %e, "ws handshake upstream unreachable");
+                return Response::builder()
+                    .status(StatusCode::BAD_GATEWAY)
+                    .body(Body::from("backend unreachable"))
+                    .unwrap();
+            }
+        };
+        if resp.status() != StatusCode::SWITCHING_PROTOCOLS {
+            // Backend refused the upgrade: relay the refusal as a normal response.
+            let status = StatusCode::from_u16(resp.status().as_u16())
+                .unwrap_or(StatusCode::BAD_GATEWAY);
+            let ctype = resp.headers().get(header::CONTENT_TYPE).cloned();
+            let bytes = resp.bytes().await.unwrap_or_default().to_vec();
+            let mut b = Response::builder().status(status);
+            if let Some(ct) = ctype {
+                b = b.header(header::CONTENT_TYPE, ct);
+            }
+            return b.body(Body::from(bytes)).unwrap();
+        }
+        // Capture what the browser must see BEFORE upgrade() consumes resp.
+        let handshake: Vec<(HeaderName, axum::http::HeaderValue)> = ["upgrade", "sec-websocket-accept", "sec-websocket-protocol", "sec-websocket-version"]
+            .iter()
+            .filter_map(|n| {
+                HeaderName::from_bytes(n.as_bytes())
+                    .ok()
+                    .and_then(|hn| resp.headers().get(&hn).map(|v| (hn, v.clone())))
+            })
+            .collect();
+        let upstream = match resp.upgrade().await {
+            Ok(io) => io,
+            Err(e) => {
+                tracing::warn!(%url, error = %e, "ws upgrade handshake failed");
+                return Response::builder()
+                    .status(StatusCode::BAD_GATEWAY)
+                    .body(Body::from("upgrade failed"))
+                    .unwrap();
+            }
+        };
+        let mut out = Response::new(Body::empty());
+        *out.status_mut() = StatusCode::SWITCHING_PROTOCOLS;
+        for (hn, v) in handshake {
+            out.headers_mut().insert(hn, v);
+        }
+        // hyper parked the raw client connection in the request's extensions;
+        // upgrade::on() claims it once this 101 has been written out.
+        tokio::spawn(async move {
+            match hyper::upgrade::on(req).await {
+                Ok(up) => {
+                    // hyper's Upgraded replays any read-ahead internally
+                    // (Rewind); HyperAsTokio re-exposes it under tokio's
+                    // traits so the standard bidirectional pump drives both
+                    // halves until one closes.
+                    let mut client = HyperAsTokio(up);
+                    let mut back = upstream;
+                    let _ = tokio::io::copy_bidirectional(&mut client, &mut back).await;
+                }
+                Err(e) => tracing::warn!(error = %e, "client ws upgrade did not complete"),
+            }
+        });
+        out
+    }
+
     pub async fn forward(&self, req: Request, peer: SocketAddr) -> Response<Body> {
+        if wants_ws_upgrade(req.headers()) {
+            return self.relay_upgrade(req, peer).await;
+        }
         let (parts, body) = req.into_parts();
         let path = parts.uri.path();
         let url = match parts.uri.query() {
@@ -212,6 +387,20 @@ mod tests {
         assert_eq!(stamp_remote(addr("[::1]:5555"), &h(Some("fd00::5, ::1"))), "fd00::5");
         // Empty first XFF entry falls through to the peer address.
         assert_eq!(stamp_remote(addr("127.0.0.1:5555"), &h(Some(" , 10.0.0.5"))), "127.0.0.1");
+    }
+
+    #[test]
+    fn ws_upgrade_detection() {
+        let mut h = HeaderMap::new();
+        assert!(!wants_ws_upgrade(&h));
+        h.insert(header::CONNECTION, "keep-alive, Upgrade".parse().unwrap());
+        assert!(!wants_ws_upgrade(&h)); // no Upgrade: websocket yet
+        h.insert(header::UPGRADE, "websocket".parse().unwrap());
+        assert!(wants_ws_upgrade(&h));
+        let mut h2 = HeaderMap::new();
+        h2.insert(header::CONNECTION, "upGrAdE".parse().unwrap());
+        h2.insert(header::UPGRADE, "WebSocket, chat".parse().unwrap());
+        assert!(wants_ws_upgrade(&h2));
     }
 
     #[test]

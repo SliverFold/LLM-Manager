@@ -52,9 +52,15 @@ Engines (llmster/vLLM, multi-GB) are out of scope — no Manager rewrite touches
   copied except hop-by-hop — the old whitelist silently dropped Location,
   which would have broken the pairing redirect). REQUESTS stay buffered
   under a 64 MB cap; the app's JSON calls never approach it.
-- **No WebSocket upgrade yet.** grep says the app has no WS/EventSource
-  surfaces today, so this blocks nothing yet; needed before any live-log
-  socket feature.
+- **WebSocket upgrade relay: done.** When a request asks to switch protocols
+  (Upgrade: websocket), the handshake is proxied to the backend, the 101
+  (with its Sec-WebSocket-Accept) is relayed back with the locality stamps,
+  then the sockets are spliced byte-for-byte. hyper's `Upgraded` speaks
+  hyper's own rt traits, so a small `HyperAsTokio` shim in `proxy.rs`
+  re-exposes it under tokio's traits and `tokio::io::copy_bidirectional`
+  pumps both directions. E2E-proven: raw WS client → Rust shell → WS echo
+  server on throwaway ports: handshake, echo round-trip, and the
+  X-Manager-Remote stamp arriving at the upstream all verified.
 - `cargo test` covers the security-critical core: stamp matrix (forged XFF,
   IPv6), hop-by-hop filter, autostart disabled-flag parsing, desktop-entry
   generation, window toggle round-trip (temp HOME).
@@ -152,8 +158,13 @@ shim.py (`loader:"shim"`, `sources`, nested `shim` block), 502 path,
 pidfile, SIGTERM exit 0. Release binary 4.9 MB.
 
 NOT done yet (cutover items, deliberately not touching the live shim):
-- manager `_ensure_shim` still launches `python3 shim.py`; swap the
-  command once j decides (add SHIM_BIN override or config key).
+- ~~manager `_ensure_shim` still launches `python3 shim.py`~~ — `app.py`
+  (clone) now honors `LLM_MANAGER_RUST_SHIM=1`: it keeps writing
+  `config/shim_config.json` so card changes reach the Rust shim, but skips
+  spawning `shim.py` and skips the port-reap (the Rust shim owns those
+  ports). The launcher/service must then start
+  `manager shim --config config/shim_config.json --admin 46987 --pidfile …`
+  itself. Actual cutover of the live unit still awaits j's go.
 - Windows parity: shim currently unix-only for signals (ctrl_c elsewhere).
 
 ### Rehearsal harness (rehearse-shim.sh)
