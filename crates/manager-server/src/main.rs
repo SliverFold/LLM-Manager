@@ -1,19 +1,30 @@
-//! Strangler shell skeleton (Phase A/C of the Rust port).
+//! Strangler shell (Phase A/C of the Rust port).
 //!
 //! Shape: this process owns the public port. It serves the baked Next.js
-//! frontend statically and proxies /api/* to the Python backend until the
-//! endpoint families move over one by one. For now it proves the shell:
-//! /api/health answers from Rust, everything else is proxied or served.
+//! frontend statically, answers /api/autostart itself (APPIMAGE lives in THIS
+//! process env, like the old Next server), and proxies everything else under
+//! /api/* to the Python backend. It stamps X-Manager-Remote / X-Manager-Proxy
+//! from the real socket (ConnectInfo) exactly like manager-server.js +
+//! middleware.ts did — clients cannot forge either.
+//!
+//! Shell introspection lives at /.shell/info so it never shadows a backend
+//! endpoint (the dashboard's /api/health must reach Flask untouched).
 
+use std::convert::Infallible;
+use std::net::SocketAddr;
 use std::path::PathBuf;
 
+use axum::extract::connect_info::ConnectInfo;
 use axum::extract::Request;
-use axum::http::StatusCode;
-use axum::response::IntoResponse;
+use axum::http::header::HeaderValue;
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
+use serde_json::json;
+use tower::ServiceExt;
 use tower_http::services::ServeDir;
 
+mod autostart;
 mod proxy;
 
 #[derive(Debug)]
@@ -22,7 +33,7 @@ struct Config {
     port: u16,
     /// Python backend origin to proxy /api/* to until endpoints move over.
     backend: String,
-    /// Directory holding the baked frontend (frontend/out or .next/static tree).
+    /// Directory holding the baked frontend (STATIC_EXPORT=1 next build -> out/).
     static_dir: PathBuf,
 }
 
@@ -37,20 +48,33 @@ impl Config {
                 .unwrap_or_else(|_| "http://127.0.0.1:9000".to_string()),
             static_dir: std::env::var("STATIC_DIR")
                 .map(PathBuf::from)
-                .unwrap_or_else(|_| PathBuf::from("frontend/static-shell")),
+                .unwrap_or_else(|_| PathBuf::from("frontend/out")),
         }
     }
 }
 
-async fn health() -> impl IntoResponse {
-    (
-        StatusCode::OK,
-        Json(serde_json::json!({
-            "ok": true,
-            "shell": "manager-server",
-            "phase": "A-skeleton",
-        })),
-    )
+async fn shell_info() -> impl IntoResponse {
+    Json(json!({
+        "ok": true,
+        "shell": "manager-server",
+        "phase": "A.1",
+        "answered_by_rust": ["GET /", "/_next/*", "/api/autostart", "/.shell/info"],
+    }))
+}
+
+/// Header parity with next.config headers(): no-cache on pages and API,
+/// one-year immutable on the content-hashed asset tree.
+async fn cache_control(req: Request, next: axum::middleware::Next) -> Response {
+    let immutable = req.uri().path().starts_with("/_next/static/");
+    let mut res = next.run(req).await;
+    let cc: &'static str = if immutable {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    };
+    res.headers_mut()
+        .insert(axum::http::header::CACHE_CONTROL, HeaderValue::from_static(cc));
+    res
 }
 
 #[tokio::main]
@@ -72,34 +96,54 @@ async fn main() {
 
     let proxy = proxy::Proxy::new(&cfg.backend);
 
-    // Static first; anything the baked frontend doesn't have goes to the backend.
-    let static_and_proxy = ServeDir::new(&cfg.static_dir).fallback(tower::service_fn(
+    // Static first; anything the baked frontend doesn't have goes to the
+    // backend with our socket stamp attached (ConnectInfo was added by the
+    // make-service below and survives into this chain).
+    let p2 = proxy.clone();
+    let static_dir = cfg.static_dir.clone();
+    let static_then_api = ServeDir::new(&static_dir).fallback(tower::service_fn(
         move |req: Request| {
-            let proxy = proxy.clone();
-            async move { Ok::<_, std::convert::Infallible>(proxy.forward(req).await) }
+            let proxy = p2.clone();
+            async move {
+                let peer = req
+                    .extensions()
+                    .get::<ConnectInfo<SocketAddr>>()
+                    .map(|ci| ci.0)
+                    .unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], 0)));
+                Ok::<_, Infallible>(proxy.forward(req, peer).await)
+            }
         },
     ));
 
     let app = Router::new()
-        .route("/api/health", get(health))
+        .route("/.shell/info", get(shell_info))
+        .route(
+            "/api/autostart",
+            get(autostart::handle_get).post(autostart::handle_post),
+        )
+        .with_state(proxy)
         .fallback(move |req: Request| {
-            let svc = static_and_proxy.clone();
+            let svc = static_then_api.clone();
             async move {
-                tower::ServiceExt::oneshot(svc, req)
+                svc.oneshot(req)
                     .await
                     .unwrap_or_else(|never| match never {})
             }
         })
+        .layer(axum::middleware::from_fn(cache_control))
         .layer(tower_http::trace::TraceLayer::new_for_http());
 
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", cfg.port))
         .await
         .expect("bind shell port");
     tracing::info!("listening on http://127.0.0.1:{}", cfg.port);
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .expect("server");
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await
+    .expect("server");
 }
 
 async fn shutdown_signal() {

@@ -9,53 +9,64 @@ The Python stack stays exactly where it is; we test the Rust pieces beside it.
 | Piece | Runtime | RSS |
 |---|---|---|
 | Backend `:9000` (app.py + loaders) | Flask/Python | 114 MB |
-| Frontend `:3000` (next-server) | Node | 78 MB |
+| Frontend `:3000` (next-server, prod) | Node | 72 MB |
 | shim.py metrics | Python | 11 MB |
-| **manager-server shell (this crate, debug)** | Rust | **10 MB** |
+| **manager-server shell (this crate, debug)** | Rust | **10–11 MB** |
 
 Engines (llmster/vLLM, multi-GB) are out of scope — no Manager rewrite touches them.
 
 ## Phases
 
 - **A — kill next-server.** `crates/manager-server` owns the public port:
-  serves the baked frontend statically, proxies everything else to the Python
-  backend. Done: static serve + proxy + graceful shutdown, verified against the
-  live `:9000` backend (shell on `:3010` during tests).
+  serves the baked frontend statically, answers `/api/autostart` itself,
+  proxies everything else to the Python backend.
+  **A.1 done (tested live, shell :3010 → backend :9000):**
+  - Real UI: `frontend/build-static.sh` bakes `frontend/out/` (Next
+    `output: 'export'`, gated by `STATIC_EXPORT=1`; the TS `/api/autostart`
+    route is moved aside during the build because the shell answers it, and
+    `next.config.ts` drops rewrites/headers in that mode — the shell does both).
+  - `/api/autostart` ported to Rust (`autostart.rs`): GET/POST, window half
+    (XDG autostart .desktop files, APPIMAGE env — only the shell process has
+    it, same as the old Next server) and service half (relayed to Flask).
+    Gate = the same `/api/authorize` probe the TS route used, failing closed.
+  - Header stamps ported (`proxy.rs` + ConnectInfo): `X-Manager-Remote` /
+    `X-Manager-Proxy` are written from the shell's own socket, ALWAYS
+    overwriting client values. XFF first-entry trusted only for loopback
+    peers (Tailscale Serve case) — matrix-tested against a header echo
+    backend: forged values dropped, `100.64.x` XFF carried, Host preserved.
+  - Cache-Control parity with `next.config headers()` via a from_fn layer
+    (no-cache pages/API, immutable `/_next/static/`). Verified by curl.
+  - Shell introspection moved to `/.shell/info` (never shadows an /api path;
+    e.g. `/api/health` genuinely 404s on Flask — the shell now faithfully
+    proxies that instead of answering it).
 - **B — Tauri window shell** to replace pywebview+QtWebEngine (the GUI is the
   single biggest RAM item when open: Qt ships its own Chromium).
 - **C — shim + metrics polling + static serving** as one small Rust binary.
 - **D — (optional) read-only endpoints** moved behind the shell, Flask keeps
   write paths. This needs locking discipline on `services.json` first.
 
-## Verified against the live stack (shell :3010 → backend :9000)
+## Known gaps before the shell can replace next-server for real
 
-- `/api/health` served by Rust. `/index.html` served from `STATIC_DIR`.
-- `/api/services` proxied: **200**, auth wall behaved correctly — the wall
-  takes locality from the backend's own socket, so a localhost proxy reads
-  as local exactly like the Next server did.
-- Debug-build RSS: 10 MB.
-
-## Known Phase-A gotcha (found during testing)
-
-`reqwest` rewrites `Host:` to the upstream (`127.0.0.1:9000`). The backend has
-host-based checks keyed on `DASHBOARD_PORT` (`:3000`) — e.g.
-`request.host.endswith(':3000')` in the wall helpers. They didn't fire for
-`/api/services` (socket locality carried it), but when the shell takes over
-`:3000` for real it must either **preserve the original Host header** in
-`proxy.rs` or launch the backend with `LLM_MANAGER_DASHBOARD_PORT` matching.
-Do this before anyone points a browser at the shell.
-
-Also not handled yet, by design: WebSocket/log-tail streaming upgrades (the
-proxy buffers whole bodies, 64 MB cap), and any non-localhost remote access —
-the mk- token wall and X-Manager-Remote stamping stay Python-side until D.
+- **No streaming yet**: bodies are buffered (64 MB cap), no SSE/chunked
+  passthrough, no WebSocket upgrade. Anything streaming (log tail) must
+  bypass the shell until this grows. (`/api/settings`-style request/response
+  calls all work.)
+- `reqwest` Host: the original Host header IS preserved now (explicit
+  `header::HOST` passthrough) — verified against the echo backend:
+  `host: 127.0.0.1:3011` arrived upstream. No `LLM_MANAGER_DASHBOARD_PORT`
+  workaround needed.
+- middleware.ts / Next proxy convention is dead in the static build by
+  design; the shell is the only stamper. (Next 16 prints a "middleware is
+  deprecated, use proxy" warning during the export build — harmless, inert.)
+- Gate behavior parity check done from a LOCAL caller (allowed, like Next's).
+  Remote/paired flows (mk- token, token-catcher pairing URLs) ride the same
+  relay headers — needs a phone-on test through the shell before cutover.
 
 ## Running the shell
 
 ```sh
+./frontend/build-static.sh          # bakes frontend/out (3.2 MB)
 cargo build
 SHELL_PORT=3010 BACKEND_ORIGIN=http://127.0.0.1:9000 \
-STATIC_DIR=frontend/static-shell ./target/debug/manager-server
+STATIC_DIR=frontend/out ./target/debug/manager-server
 ```
-
-`STATIC_DIR` will point at the baked Next export once Phase A bakes it
-(`frontend/out`); today it's a placeholder page.

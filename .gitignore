@@ -105,3 +105,5 @@ config/installer_status_snapshot.json
 # a build came from. Never a source file: it must not sneak into a release.
 BUILD_STAMP
 target/
+frontend/out/
+frontend/static-shell/

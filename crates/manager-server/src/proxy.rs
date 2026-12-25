@@ -1,13 +1,25 @@
-//! Reverse proxy to the Python backend. Skeleton: buffer the whole body
-//! (64 MB cap), copy headers except hop-by-hop. WebSocket upgrade and
-//! streaming responses are deliberately NOT handled yet — log-tail and any
-//! ws surfaces keep talking to the backend directly until this grows.
+//! Reverse proxy to the Python backend. Buffers the whole body (64 MB cap),
+//! copies headers except hop-by-hop, and reproduces the security stamps that
+//! frontend/manager-server.js + frontend/middleware.ts used to apply:
+//!   - X-Manager-Proxy: 1            (this process IS the dashboard proxy)
+//!   - X-Manager-Remote: <peer IP>   (first XFF entry only when OUR peer is
+//!                                     loopback — the Tailscale Serve case —
+//!                                     mirroring manager-server.js exactly)
+//! Both headers are always overwritten: a client-supplied value never passes.
+//! The original Host header is preserved so the backend's rebinding wall sees
+//! the browser's Host (:3000), exactly like the Next rewrites did.
+//! WebSocket upgrade and streaming responses are NOT handled yet — log-tail
+//! and ws surfaces must bypass the shell until this grows.
 
 use axum::body::Body;
 use axum::extract::Request;
-use axum::http::{header, HeaderName, Response, StatusCode};
+use axum::http::{header, HeaderMap, HeaderName, Response, StatusCode};
+use std::net::SocketAddr;
 
 const MAX_BODY: usize = 64 * 1024 * 1024;
+
+pub const X_MANAGER_PROXY: &str = "x-manager-proxy";
+pub const X_MANAGER_REMOTE: &str = "x-manager-remote";
 
 fn is_hop_by_hop(name: &HeaderName) -> bool {
     matches!(
@@ -20,6 +32,25 @@ fn is_hop_by_hop(name: &HeaderName) -> bool {
             | "transfer-encoding"
             | "upgrade"
     )
+}
+
+/// The stamp value for a request whose TCP peer is `peer` — same rule as the
+/// Node wrapper: trust the first X-Forwarded-For entry ONLY when the socket
+/// that connected to US is loopback (an upstream hop, e.g. Tailscale Serve,
+/// wrote it authoritatively); otherwise use the real peer address.
+pub fn stamp_remote(peer: SocketAddr, headers: &HeaderMap) -> String {
+    if peer.ip().is_loopback() {
+        if let Some(xff) = headers
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok())
+        {
+            let first = xff.split(',').next().unwrap_or("").trim();
+            if !first.is_empty() {
+                return first.to_string();
+            }
+        }
+    }
+    peer.ip().to_string()
 }
 
 #[derive(Clone)]
@@ -39,13 +70,51 @@ impl Proxy {
         }
     }
 
-    pub async fn forward(&self, req: Request) -> Response<Body> {
+    /// Relay a browser-facing call straight to the backend (autostart route
+    /// and the /api/authorize probe), carrying the gate headers explicitly.
+    pub async fn relay(
+        &self,
+        path_and_query: &str,
+        method: reqwest::Method,
+        headers: Vec<(&'static str, String)>,
+        body: Option<Vec<u8>>,
+    ) -> Result<(StatusCode, Vec<u8>, String), reqwest::Error> {
+        let url = format!("{}{}", self.backend, path_and_query);
+        let mut req = self.client.request(method, &url);
+        for (name, value) in headers {
+            req = req.header(name, value);
+        }
+        if let Some(b) = body {
+            req = req.body(b);
+        }
+        let resp = req.send().await?;
+        let status = StatusCode::from_u16(resp.status().as_u16())
+            .unwrap_or(StatusCode::BAD_GATEWAY);
+        let ctype = resp
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("application/json")
+            .to_string();
+        let bytes = resp.bytes().await?.to_vec();
+        Ok((status, bytes, ctype))
+    }
+
+    pub async fn forward(&self, req: Request, peer: SocketAddr) -> Response<Body> {
         let (parts, body) = req.into_parts();
         let path = parts.uri.path();
         let url = match parts.uri.query() {
             Some(q) => format!("{}{}?{}", self.backend, path, q),
             None => format!("{}{}", self.backend, path),
         };
+        let stamp = stamp_remote(peer, &parts.headers);
+        // Preserve the browser's Host so the backend's rebinding wall sees the
+        // dashboard port it was written for (Next rewrites did the same).
+        let original_host = parts
+            .headers
+            .get(header::HOST)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.to_string());
 
         let method = reqwest::Method::from_bytes(parts.method.as_str().as_bytes())
             .unwrap_or(reqwest::Method::GET);
@@ -61,11 +130,22 @@ impl Proxy {
 
         let mut builder = self.client.request(method, &url);
         for (name, value) in parts.headers.iter() {
-            // HOST is recomputed from the target URL by reqwest.
-            if is_hop_by_hop(name) || name == header::HOST || name == header::CONTENT_LENGTH {
+            if is_hop_by_hop(name)
+                || name == header::HOST
+                || name == header::CONTENT_LENGTH
+                // The stamped pair is ours to write; drop any client value.
+                || name.as_str() == X_MANAGER_REMOTE
+                || name.as_str() == X_MANAGER_PROXY
+            {
                 continue;
             }
             builder = builder.header(name.as_str(), value.as_bytes());
+        }
+        builder = builder
+            .header(X_MANAGER_REMOTE, stamp)
+            .header(X_MANAGER_PROXY, "1");
+        if let Some(h) = original_host {
+            builder = builder.header(header::HOST, h);
         }
         builder = builder.body(bytes);
 
