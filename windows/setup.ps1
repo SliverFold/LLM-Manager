@@ -111,6 +111,13 @@ if ($script:NATIVE_RC -ne 0) {
            'CreateFile, this machine needs LongPathsEnabled=1 - the note above has the command.')
 }
 & .\build.ps1 -NoRestart
+# MANAGER_SHELL=1 + shipped manager.exe: also bake the static export the Rust
+# shell serves (second next build; the standalone tree stays as fallback).
+if ($env:MANAGER_SHELL -eq '1' -and (Test-Path (Join-Path (Split-Path $PSScriptRoot -Parent) 'manager.exe'))) {
+    Write-Output '  + static export for the Rust shell (STATIC_EXPORT=1)'
+    $env:STATIC_EXPORT = '1'
+    try { & .\build.ps1 -NoRestart } finally { Remove-Item Env:STATIC_EXPORT -ErrorAction SilentlyContinue }
+}
 Pop-Location
 
 Write-Output '[3/4] Scheduled tasks (start at boot and at logon)'

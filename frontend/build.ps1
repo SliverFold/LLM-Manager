@@ -59,6 +59,14 @@ try {
     $env:API_URL = $previousApiUrl
 }
 
+# STATIC_EXPORT=1 (Rust shell path): 'output: export' wrote out\ - there is no
+# standalone tree to decorate and nothing to restart. Same guard as build.sh:
+# a local export build must never touch the live Next unit.
+if ($env:STATIC_EXPORT -eq '1') {
+    if (Test-Path 'out\index.html') { Write-Output 'OK (out/ ready for the Rust shell)'; exit 0 }
+    throw 'STATIC_EXPORT=1 but out\index.html missing - next did not produce the export'
+}
+
 Write-Output '==> copying static assets into the standalone tree'
 $sa = '.next\standalone'
 Remove-Item -Recurse -Force "$sa\.next\static", "$sa\public" -ErrorAction SilentlyContinue

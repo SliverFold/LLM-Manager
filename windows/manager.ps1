@@ -15,8 +15,14 @@ $repo = Split-Path $PSScriptRoot -Parent
 $launcher = Join-Path $PSScriptRoot 'launcher.ps1'
 $taskNames = @{ backend = 'LLM-Manager Backend'; frontend = 'LLM-Manager Frontend' }
 $targets = @{
-    backend  = Join-Path $repo 'app.py'
-    frontend = Join-Path $repo 'frontend\.next\standalone\server.js'
+    backend  = @( (Join-Path $repo 'app.py').ToLower() )
+    # frontend runs EITHER Next (server.js) or the Rust shell (manager.exe
+    # shell) - Get-ComponentProcess matches any candidate so stop/status
+    # works for both shapes.
+    frontend = @(
+        (Join-Path $repo 'frontend\.next\standalone\server.js').ToLower(),
+        ((Join-Path $repo 'manager.exe').ToLower() + ' shell')
+    )
 }
 . (Join-Path $PSScriptRoot 'ports.ps1')
 
@@ -25,12 +31,13 @@ function Get-Task($c) {
 }
 
 function Get-ComponentProcess($c) {
-    $target = $targets[$c].ToLower()
     $sup = "-component $c"
     Get-CimInstance Win32_Process | Where-Object {
         $cl = "$($_.CommandLine)".ToLower()
+        $hit = $false
+        foreach ($t in $targets[$c]) { if ($cl.Contains($t)) { $hit = $true; break } }
         $_.ProcessId -ne $PID -and (
-            $cl.Contains($target) -or ($cl.Contains('launcher.ps1') -and $cl.Contains($sup)))
+            $hit -or ($cl.Contains('launcher.ps1') -and $cl.Contains($sup)))
     }
 }
 

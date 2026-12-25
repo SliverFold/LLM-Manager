@@ -23,10 +23,33 @@ permissions:
   contents: write
 
 jobs:
+  rust-build:
+    # The unified Rust binary (backend :9000 / shim / shell dispatcher).
+    # Built ON the Windows runner: reqwest/hyper have no C deps here
+    # (no TLS features - every hop is loopback http), but an MSVC-built exe
+    # is what a Windows box can run, and cross-compiling from Linux has been
+    # the flakier road. setup.ps1/launcher.ps1 only USE it when
+    # MANAGER_SHELL=1; otherwise the archive behaves exactly as before.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build manager.exe
+        run: cargo build --release -p manager
+      - uses: actions/upload-artifact@v7
+        with:
+          name: manager-exe
+          path: target/release/manager.exe
+
   package:
+    needs: rust-build
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: manager-exe
+          path: dist/mgr
 
       - name: Build the package archive
         run: |
@@ -41,6 +64,9 @@ jobs:
           # AppImage has done the equivalent since it existed).
           echo "$(git rev-parse --short HEAD)-$(date -u +%Y%m%d%H%M)" > BUILD_STAMP
           zip -q dist/LLM-Manager-windows.zip BUILD_STAMP
+          # -j junk-paths: manager.exe must sit at the archive ROOT (that is
+          # where setup.ps1/launcher.ps1 look for it).
+          zip -j -q dist/LLM-Manager-windows.zip dist/mgr/manager.exe
 
       - name: Check the package shape before publishing
         run: |
@@ -58,6 +84,7 @@ jobs:
           # Without this the installed Manager answers 'build: unstamped' and the
           # first question in any report ('which build is this?') is unanswerable.
           grep -E '^BUILD_STAMP$' names.txt
+          grep -E '^manager\.exe$' names.txt
           grep -E '^scripts/windows/' names.txt
           ! grep -E '(^|/)(node_modules|\.venv|\.next)/' names.txt
           size=$(stat -c%s dist/LLM-Manager-windows.zip)

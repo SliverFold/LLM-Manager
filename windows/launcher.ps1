@@ -64,12 +64,30 @@ while ($true) {
         $target = Join-Path $repo 'app.py'
         $workDir = $repo
     } else {
-        $env:NODE_ENV = 'production'
-        $env:PORT = [string]$ports.frontend
-        $env:HOSTNAME = $bind
-        $exe = (Get-Command node).Source
-        $workDir = Join-Path $repo 'frontend\.next\standalone'
-        $target = Join-Path $workDir 'server.js'
+        # Rust shell gate (Phase A): MANAGER_SHELL=1 (env or config\security.env)
+        # plus the shipped manager.exe and the static export. Default stays the
+        # Next standalone server; rollback is one env line + task restart.
+        $shellExe = Join-Path $repo 'manager.exe'
+        $shellOn = ($env:MANAGER_SHELL -eq '1') -or ($sec['MANAGER_SHELL'] -eq '1')
+        if ($shellOn -and (Test-Path $shellExe) -and (Test-Path (Join-Path $repo 'frontend\out\index.html'))) {
+            $env:SHELL_PORT = [string]$ports.frontend
+            $env:SHELL_HOST = $bind
+            $env:BACKEND_ORIGIN = "http://127.0.0.1:$($ports.backend)"
+            $env:STATIC_DIR = Join-Path $repo 'frontend\out'
+            $exe = $shellExe
+            $workDir = $repo
+            # cmd line becomes: "manager.exe" "shell" - the subcommand takes
+            # the place server.js holds, which is also what Get-ComponentProcess
+            # in manager.ps1 matches on for stop/status.
+            $target = 'shell'
+        } else {
+            $env:NODE_ENV = 'production'
+            $env:PORT = [string]$ports.frontend
+            $env:HOSTNAME = $bind
+            $exe = (Get-Command node).Source
+            $workDir = Join-Path $repo 'frontend\.next\standalone'
+            $target = Join-Path $workDir 'server.js'
+        }
     }
     # cmd.exe does the redirect so stdout and stderr land in one file, in order.
     $cmdLine = "/d /s /c `"`"$exe`" `"$target`" >> `"$log`" 2>&1`""
