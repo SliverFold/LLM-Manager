@@ -8,8 +8,9 @@
 //! Both headers are always overwritten: a client-supplied value never passes.
 //! The original Host header is preserved so the backend's rebinding wall sees
 //! the browser's Host (:3000), exactly like the Next rewrites did.
-//! WebSocket upgrade and streaming responses are NOT handled yet — log-tail
-//! and ws surfaces must bypass the shell until this grows.
+//! RESPONSES are streamed through (chunked/SSE/log-tail safe); REQUESTS stay
+//! buffered under the cap, which the app's JSON calls never approach.
+//! WebSocket upgrade is NOT handled yet.
 
 use axum::body::Body;
 use axum::extract::Request;
@@ -162,34 +163,65 @@ impl Proxy {
 
         let status = StatusCode::from_u16(resp.status().as_u16())
             .unwrap_or(StatusCode::BAD_GATEWAY);
-        // Clone the headers out before bytes() consumes the response.
-        let headers = resp.headers().clone();
-        let content_type = headers
-            .get(header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("application/octet-stream")
-            .to_string();
-        let out = match resp.bytes().await {
-            Ok(bytes) => {
-                let mut b = Response::builder()
-                    .status(status)
-                    .header(header::CONTENT_TYPE, content_type)
-                    .header(header::CONTENT_LENGTH, bytes.len());
-                // Mirror a few operationally important headers the wall keys on.
-                for h in [header::SET_COOKIE, header::CACHE_CONTROL, header::RETRY_AFTER] {
-                    if let Some(v) = headers.get(h.clone()) {
-                        b = b.header(h, v.clone());
-                    }
-                }
-                b.body(Body::from(bytes))
+        // Copy ALL upstream headers except hop-by-hop ones — the whitelist
+        // version silently dropped Location (breaking redirects), ETag and
+        // Vary. Content-Length, when the backend sent one, stays valid:
+        // we stream the exact same bytes, just unbuffered.
+        let mut b = Response::builder().status(status);
+        for (name, value) in resp.headers().iter() {
+            if is_hop_by_hop(name) {
+                continue;
             }
-            Err(e) => {
-                tracing::warn!(%url, error = %e, "proxy upstream body read failed");
-                Response::builder()
-                    .status(StatusCode::BAD_GATEWAY)
-                    .body(Body::from("backend body read failed"))
-            }
-        };
-        out.expect("valid response")
+            b = b.header(name.as_str(), value.as_bytes());
+        }
+        b.body(Body::from_stream(resp.bytes_stream()))
+            .expect("valid response")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn h(xff: Option<&str>) -> HeaderMap {
+        let mut m = HeaderMap::new();
+        if let Some(v) = xff {
+            m.insert("x-forwarded-for", v.parse().unwrap());
+        }
+        m
+    }
+    fn addr(s: &str) -> SocketAddr {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn stamp_matrix() {
+        // Loopback peer + XFF: first entry trusted (Tailscale Serve case).
+        assert_eq!(
+            stamp_remote(addr("127.0.0.1:5555"), &h(Some("100.64.1.2, 10.0.0.5"))),
+            "100.64.1.2"
+        );
+        // Loopback peer, no XFF: own peer address.
+        assert_eq!(stamp_remote(addr("127.0.0.1:5555"), &h(None)), "127.0.0.1");
+        // Non-loopback peer: XFF ignored — a client cannot claim to be local.
+        assert_eq!(
+            stamp_remote(addr("192.168.1.9:5555"), &h(Some("127.0.0.1"))),
+            "192.168.1.9"
+        );
+        // IPv6 loopback + XFF.
+        assert_eq!(stamp_remote(addr("[::1]:5555"), &h(Some("fd00::5, ::1"))), "fd00::5");
+        // Empty first XFF entry falls through to the peer address.
+        assert_eq!(stamp_remote(addr("127.0.0.1:5555"), &h(Some(" , 10.0.0.5"))), "127.0.0.1");
+    }
+
+    #[test]
+    fn hop_by_hop_filter() {
+        assert!(is_hop_by_hop(&header::TRANSFER_ENCODING));
+        assert!(is_hop_by_hop(&header::CONNECTION));
+        assert!(is_hop_by_hop(&header::UPGRADE));
+        // These MUST pass through — the old whitelist dropped Location/ETag.
+        assert!(!is_hop_by_hop(&header::CONTENT_LENGTH));
+        assert!(!is_hop_by_hop(&header::CACHE_CONTROL));
+        assert!(!is_hop_by_hop(&header::SET_COOKIE));
     }
 }

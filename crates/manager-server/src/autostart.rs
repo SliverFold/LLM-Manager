@@ -64,6 +64,18 @@ fn desktop_entry(app: &str) -> String {
     .join("\n")
 }
 
+/// The window half of enable(): refresh the app-menu entry AND (re)write the
+/// autostart copy, always pointing at the CURRENT AppImage path. Split out of
+/// the POST handler so it is unit-testable.
+pub(crate) fn window_enable(app: &str) -> std::io::Result<()> {
+    std::fs::create_dir_all(menu_file().parent().unwrap())?;
+    std::fs::create_dir_all(autostart_file().parent().unwrap())?;
+    let entry = desktop_entry(app);
+    std::fs::write(menu_file(), &entry)?;
+    std::fs::write(autostart_file(), &entry)?;
+    Ok(())
+}
+
 fn read_enabled() -> bool {
     match std::fs::read_to_string(autostart_file()) {
         Ok(txt) => !autostart_disabled(&txt),
@@ -263,15 +275,7 @@ pub async fn handle_post(
     if want {
         // Mirror do_autostart(): refresh the app-menu entry AND (re)write
         // the autostart copy, always pointing at the CURRENT AppImage path.
-        let write = (|| -> std::io::Result<()> {
-            std::fs::create_dir_all(menu_file().parent().unwrap())?;
-            std::fs::create_dir_all(autostart_file().parent().unwrap())?;
-            let entry = desktop_entry(&app);
-            std::fs::write(menu_file(), &entry)?;
-            std::fs::write(autostart_file(), entry)?;
-            Ok(())
-        })();
-        if let Err(e) = write {
+        if let Err(e) = window_enable(&app) {
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({ "success": false, "message": format!("Autostart change failed: {e}") })),
@@ -305,6 +309,61 @@ pub async fn handle_post(
             "path": autostart_file().to_string_lossy(),
             "message": "Autostart off — the login entry was removed; the app-menu entry stays.",
         })),
-    )
-        .into_response()
+        )
+            .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disabled_flag_parsing() {
+        assert!(autostart_disabled("X-GNOME-Autostart-enabled=false"));
+        // DEs soft-disable by rewriting the key, any case/spacing.
+        assert!(autostart_disabled("x-gnome-autostart-enabled  =  FALSE"));
+        assert!(!autostart_disabled("X-GNOME-Autostart-enabled=true"));
+        assert!(!autostart_disabled("no key here at all"));
+    }
+
+    #[test]
+    fn desktop_entry_points_at_current_appimage() {
+        let e = desktop_entry("/some/dir/LLM Manager.AppImage");
+        assert!(e.contains("Exec=\"/some/dir/LLM Manager.AppImage\""));
+        assert!(e.contains("X-GNOME-Autostart-enabled=true"));
+    }
+
+    /// One test: HOME/APPIMAGE are process-global env, and cargo runs tests
+    /// in threads, so everything env-dependent lives here, serially.
+    #[test]
+    fn window_toggle_roundtrip() {
+        let base = std::env::var("TMPDIR").unwrap_or_else(|_| "/tmp".into());
+        let tmp = PathBuf::from(base).join(format!("mgr-autostart-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::env::set_var("HOME", &tmp);
+        let appimg = tmp.join("LLM Manager.AppImage");
+        std::env::set_var("APPIMAGE", &appimg);
+
+        // Without the AppImage existing: unsupported (mirrors the real guard).
+        assert!(appimage_path().is_empty());
+        std::fs::write(&appimg, b"#!/run/this\n").unwrap();
+        assert_eq!(appimage_path(), appimg.to_string_lossy());
+
+        assert!(!read_enabled());
+        window_enable(appimg.to_str().unwrap()).unwrap();
+        assert!(read_enabled());
+        let txt = std::fs::read_to_string(autostart_file()).unwrap();
+        assert!(txt.contains(&format!("Exec=\"{}\"", appimg.to_string_lossy())));
+
+        // Turning OFF removes only the login entry; the menu shortcut stays
+        // (same as handle_post's remove_file path).
+        std::fs::remove_file(autostart_file()).unwrap();
+        assert!(!read_enabled());
+        assert!(menu_file().exists());
+
+        std::env::remove_var("APPIMAGE");
+        std::env::remove_var("HOME");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

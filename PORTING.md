@@ -48,10 +48,16 @@ Engines (llmster/vLLM, multi-GB) are out of scope — no Manager rewrite touches
 
 ## Known gaps before the shell can replace next-server for real
 
-- **No streaming yet**: bodies are buffered (64 MB cap), no SSE/chunked
-  passthrough, no WebSocket upgrade. Anything streaming (log tail) must
-  bypass the shell until this grows. (`/api/settings`-style request/response
-  calls all work.)
+- **Responses stream through** (chunked/SSE/log-tail safe, all headers
+  copied except hop-by-hop — the old whitelist silently dropped Location,
+  which would have broken the pairing redirect). REQUESTS stay buffered
+  under a 64 MB cap; the app's JSON calls never approach it.
+- **No WebSocket upgrade yet.** grep says the app has no WS/EventSource
+  surfaces today, so this blocks nothing yet; needed before any live-log
+  socket feature.
+- `cargo test` covers the security-critical core: stamp matrix (forged XFF,
+  IPv6), hop-by-hop filter, autostart disabled-flag parsing, desktop-entry
+  generation, window toggle round-trip (temp HOME).
 - `reqwest` Host: the original Host header IS preserved now (explicit
   `header::HOST` passthrough) — verified against the echo backend:
   `host: 127.0.0.1:3011` arrived upstream. No `LLM_MANAGER_DASHBOARD_PORT`
