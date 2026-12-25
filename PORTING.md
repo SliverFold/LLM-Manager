@@ -12,6 +12,7 @@ The Python stack stays exactly where it is; we test the Rust pieces beside it.
 | Frontend `:3000` (next-server, prod) | Node | 72 MB |
 | shim.py metrics | Python | 11 MB |
 | **manager-server shell (this crate, debug)** | Rust | **10–11 MB** |
+| **manager-server shell (release, measured)** | Rust | **5 MB** (5.2 MB binary) |
 
 Engines (llmster/vLLM, multi-GB) are out of scope — no Manager rewrite touches them.
 
