@@ -118,3 +118,40 @@ Test approach: fake SSE upstream in the test (multi-chunk, final usage
 chunk), assert tok/s + TTFT + cache semantics AND byte-transparency for
 the passthrough path. Port ONLY after the shell cutover is decided —
 the shim is where live chat traffic flows.
+
+## Phase C as built (2026-12-25) — `crates/manager-shim`
+
+The shim port is DONE at crate level: `manager-shim` speaks the same CLI
+as shim.py (`--config X.json --admin PORT --pidfile PATH`), so the
+manager's `_ensure_shim` can swap `python3 shim.py` for the binary
+without touching its contract.
+
+Layout mirrors shim.py 1:1:
+- `usage.rs`   — `_usage_from_obj` ladder + `_scan_json_for_usage` DFS.
+  The details-dict 'or' chain picks WHICH dict is read but does NOT stop
+  the top-level `cached_tokens` fallback (an early test asserted the
+  opposite; shim.py's elif chain proves otherwise — see
+  `details_dict_chain_and_top_level_fallback`).
+- `stats.rs`   — windows, rates, cache-never-dilutes, silent-backend
+  absence, payload keys byte-compatible with `_vllm_metrics_payload`.
+- `proxy.rs`   — nudge (stream+include_usage), byte-transparent SSE pump
+  (stops at [DONE] like shim.py), reassembly for non-stream clients on
+  streaming engines, reassembled-branch response carries ONLY
+  content-type (upstream headers dropped there, same as shim.py).
+- `lib.rs`/`main.rs` — bind 4x/500 ms + FAILED-LISTENER-DROPPED rule,
+  all-ports-fail -> exit 1 no pidfile, admin /stats must answer within
+  7 s or give up public ports.
+
+Verification: 10 unit + 5 e2e tests green (`cargo test -p manager-shim`
+and `--workspace`); e2e uses a chunked fake SSE engine (one 'data:' line
+split across network chunks) asserting reassembly, byte-identical
+passthrough incl. non-hop-by-hop headers, usage/cache/timings stats,
+dead-upstream 502 with no leaked running count, and the Dec-7 listener
+drop rule. Binary smoke on throwaway ports: /stats payload shape matches
+shim.py (`loader:"shim"`, `sources`, nested `shim` block), 502 path,
+pidfile, SIGTERM exit 0. Release binary 4.9 MB.
+
+NOT done yet (cutover items, deliberately not touching the live shim):
+- manager `_ensure_shim` still launches `python3 shim.py`; swap the
+  command once j decides (add SHIM_BIN override or config key).
+- Windows parity: shim currently unix-only for signals (ctrl_c elsewhere).
