@@ -173,6 +173,8 @@ def test_rust_shim_spawns_survives_and_answers_stats(clean_env, monkeypatch, tmp
             except Exception:
                 time.sleep(0.25)
         assert stats and 'swap_test' in stats, f'no /stats from {argv}'
+        # Not just "an argv that names the binary" — the RUNNING process is it.
+        assert os.readlink(f'/proc/{proc.pid}/exe') == str(RUST_BIN)
         entry = stats['swap_test']
         assert entry['shim']['public_port'] == public
         assert set(entry['sources']) == {'cache', 'queue', 'throughput'}
