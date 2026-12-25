@@ -35,10 +35,16 @@ jobs:
       - uses: actions/checkout@v7
       - name: Build manager.exe
         run: cargo build --release -p manager
+      - name: Build manager-window.exe
+        # Phase B Tauri window. windows-latest has the WebView2 runtime and
+        # every Win10/11 target does too, so no vendored loader needed.
+        run: cargo build --release -p manager-window
       - uses: actions/upload-artifact@v7
         with:
           name: manager-exe
-          path: target/release/manager.exe
+          path: |
+            target/release/manager.exe
+            target/release/manager-window.exe
 
   package:
     needs: rust-build
@@ -67,6 +73,11 @@ jobs:
           # -j junk-paths: manager.exe must sit at the archive ROOT (that is
           # where setup.ps1/launcher.ps1 look for it).
           zip -j -q dist/LLM-Manager-windows.zip dist/mgr/manager.exe
+          # Phase B window (optional GUI; MANAGER_WINDOW story on Windows is
+          # just running it: manager-window.exe --url http://127.0.0.1:3000/).
+          if [ -f dist/mgr/manager-window.exe ]; then
+            zip -j -q dist/LLM-Manager-windows.zip dist/mgr/manager-window.exe
+          fi
 
       - name: Check the package shape before publishing
         run: |
@@ -85,6 +96,7 @@ jobs:
           # first question in any report ('which build is this?') is unanswerable.
           grep -E '^BUILD_STAMP$' names.txt
           grep -E '^manager\.exe$' names.txt
+          grep -E '^manager-window\.exe$' names.txt
           grep -E '^scripts/windows/' names.txt
           ! grep -E '(^|/)(node_modules|\.venv|\.next)/' names.txt
           size=$(stat -c%s dist/LLM-Manager-windows.zip)
