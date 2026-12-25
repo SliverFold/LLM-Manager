@@ -104,3 +104,4 @@ config/installer_status_snapshot.json
 # Written by the packaging jobs (AppImage and Windows zip) to record which commit
 # a build came from. Never a source file: it must not sneak into a release.
 BUILD_STAMP
+target/
