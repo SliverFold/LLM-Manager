@@ -171,13 +171,25 @@ pidfile, SIGTERM exit 0. Release binary 4.9 MB.
 
 NOT done yet (cutover items, deliberately not touching the live shim):
 - ~~manager `_ensure_shim` still launches `python3 shim.py`~~ — `app.py`
-  (clone) now honors `LLM_MANAGER_RUST_SHIM=1`: it keeps writing
-  `config/shim_config.json` so card changes reach the Rust shim, but skips
-  spawning `shim.py` and skips the port-reap (the Rust shim owns those
-  ports). The launcher/service must then start
-  `manager shim --config config/shim_config.json --admin 46987 --pidfile …`
-  itself. Actual cutover of the live unit still awaits j's go.
-- Windows parity: shim currently unix-only for signals (ctrl_c elsewhere).
+  (clone) now treats `LLM_MANAGER_RUST_SHIM` as a **binary choice, not an
+  off switch**: `_rust_shim_mode()` resolves it (unset/0 → shim.py; `1` →
+  find the shipped binary in the AppImage payload / install root /
+  `target/release`, or `$MANAGER_BIN`; `<path>` → that binary; `external` →
+  a unit/launcher owns it and app.py only writes the targets file), and
+  `_shim_spawn_argv()` launches `manager shim --config … --admin 9010
+  --pidfile …` through the SAME supervision that already works: detached
+  spawn, reap-by-PORT of stale holders, restart on card change, pidfile
+  re-adopt. If the flag is set and no binary is found it logs once and
+  stays on shim.py — a half-installed swap must never leave GGUF cards
+  without numbers. `_is_shim_cmdline()` is the reaper's identity test and
+  deliberately refuses `manager shell` (the shell owns the dashboard port).
+  Pinned by `tests/test_rust_shim_swap.py` (19 tests, incl. spawning the
+  real release binary on throwaway ports and proving the pidfile, the
+  port-holder lookup and clean port release). Live cutover still awaits
+  j's go; rollback is one env line either way.
+- Windows parity: shim signals handled (`ctrl_c` elsewhere); `manager.exe`
+  and `manager-window.exe` ship at the Windows package root (CI), so the
+  swap resolves there without configuration.
 
 ### Rehearsal harness (rehearse-shim.sh)
 Runs the Rust shim on SHADOW ports (public +1000, admin +100; collision
