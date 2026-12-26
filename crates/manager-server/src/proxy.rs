@@ -387,6 +387,45 @@ impl Proxy {
 
         let status = StatusCode::from_u16(resp.status().as_u16())
             .unwrap_or(StatusCode::BAD_GATEWAY);
+        // Phase D.10 tee: for the handful of routes whose payload only the
+        // Python backend can produce (Strata's catalog, the token/energy
+        // ledger), keep the last real answer so `stale::replay` can serve it
+        // if the port dies. Those routes are kilobytes of JSON, so buffering
+        // them costs nothing and changes nothing the browser sees; every other
+        // response keeps streaming untouched.
+        if crate::stale::allowlisted(path) && status == StatusCode::OK {
+            let ctype = resp
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_string();
+            let copied: Vec<(HeaderName, axum::http::HeaderValue)> = resp
+                .headers()
+                .iter()
+                .filter(|(name, _)| !is_hop_by_hop(name))
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect();
+            match resp.bytes().await {
+                Ok(bytes) => {
+                    crate::stale::remember(path, status.as_u16(), &ctype, &bytes);
+                    let mut b = Response::builder().status(status);
+                    for (name, value) in copied {
+                        b = b.header(name, value.as_bytes());
+                    }
+                    return b.body(Body::from(bytes.to_vec())).expect("valid response");
+                }
+                // Half a body is worse than none: it cannot be streamed and it
+                // must not be snapshotted, so this is a plain bad gateway.
+                Err(e) => {
+                    tracing::warn!(%url, error = %e, "snapshot route failed to buffer");
+                    return Response::builder()
+                        .status(StatusCode::BAD_GATEWAY)
+                        .body(Body::from("backend body unreadable"))
+                        .unwrap();
+                }
+            }
+        }
         // Copy ALL upstream headers except hop-by-hop ones — the whitelist
         // version silently dropped Location (breaking redirects), ETag and
         // Vary. Content-Length, when the backend sent one, stays valid:

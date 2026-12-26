@@ -36,6 +36,7 @@ pub mod home_logs;
 pub mod procs;
 pub mod proxy;
 pub mod services;
+pub mod stale;
 pub mod system_state;
 pub mod service_logs;
 
@@ -73,7 +74,7 @@ async fn shell_info() -> impl IntoResponse {
     Json(json!({
         "ok": true,
         "shell": "manager-server",
-        "phase": "A.1 + D.4 + D.5 + D.6 + D.8 + D.9",
+        "phase": "A.1 + D.4 + D.5 + D.6 + D.8 + D.9 + D.10",
         "answered_by_rust": [
             "GET /",
             "/_next/*",
@@ -98,6 +99,15 @@ async fn shell_info() -> impl IntoResponse {
             "GET /api/gpu (amdgpu sysfs)",
             "GET /api/services (services.json + our own process/port probes)",
             "GET /api/system (/proc + /sys: cpu, memory, drives, hardware)",
+        ],
+        // D.10: routes whose payload is Python's own data (a catalog, a
+        // ledger), which the shell must not duplicate. It keeps the last answer
+        // the backend really gave and replays it, marked stale, for up to 30
+        // minutes after the port stops answering.
+        "replays_last_backend_answer": [
+            "GET /api/models",
+            "GET /api/totals",
+            "GET /api/loaders",
         ],
     }))
 }
@@ -272,6 +282,13 @@ pub async fn run() {
             "/api/system",
             get(system_state::handle_relay_or_local),
         )
+        // Phase D.10: routes whose payload only Python can produce. Relayed
+        // byte-for-byte while the backend answers; when nothing is listening on
+        // its port, the shell replays the last answer that backend really gave
+        // (headers + body marked stale) instead of blanking the card.
+        .route("/api/models", get(stale::handle_relay_or_stale))
+        .route("/api/totals", get(stale::handle_relay_or_stale))
+        .route("/api/loaders", get(stale::handle_relay_or_stale))
         .route("/api/{*rest}", any(api_any))
         .with_state(proxy)
         .fallback(move |req: Request| {

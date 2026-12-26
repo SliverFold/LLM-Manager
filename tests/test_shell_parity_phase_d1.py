@@ -232,9 +232,10 @@ def test_migrated_gets_survive_a_dead_backend():
 
     The dead-proof route used to be /api/services. Since D.8 the shell answers
     that one itself (200 + "degraded": true) precisely so the cards keep
-    rendering, so it proves the opposite of what it used to. /api/totals is the
-    same shape of route with no local answer yet: the ledger lives in the
-    backend's memory, so a dead backend must still produce a 5xx."""
+    rendering, so it proves the opposite of what it used to. /api/peers is a
+    route with no shell answer of any kind: not answered from config, not
+    probed from the machine, not on the D.10 replay allowlist -- with nobody
+    listening upstream it can only be a 5xx."""
     s = Shell(backend=f"http://127.0.0.1:{free_port()}", require_live_backend=False)
     try:
         for path in ("/api/card-order", "/api/chat-order", "/api/settings",
@@ -243,7 +244,7 @@ def test_migrated_gets_survive_a_dead_backend():
             want = requests.get(f"{BACKEND}{path}", timeout=5)
             assert got.status_code == 200, (path, got.status_code, got.text[:120])
             assert got.json() == want.json(), path
-        rel = requests.get(f"http://127.0.0.1:{s.port}/api/totals", timeout=5)
+        rel = requests.get(f"http://127.0.0.1:{s.port}/api/peers", timeout=5)
         assert rel.status_code >= 500, rel.status_code  # proof the backend is dead
     finally:
         s.stop()

@@ -756,3 +756,51 @@ logs/home_logs/gpu/live_ctx/services/system. **Not cut over**: `cargo build
 unit is still running the pre-D.8 process — the :3000 cut-over stays batched per
 j's call.
 
+
+---
+
+# D.10 — the last good answer: replay, not reimplementation (clone, 2026-12-26)
+
+The three routes left on the cherry-pick list — `/api/models`, `/api/totals`,
+`/api/loaders` — are the ones the shell should **not** answer from the machine.
+Their payload is Python's own data: 42 of this host's 96 models come from
+Strata's catalog table (`loaders/strata.py:get_catalog`), 4 more from the
+`lms ls` CLI, and the token/energy ledger is in-process counters plus the power
+ledger. A Rust copy of that would be a second list that has to agree with the
+first — exactly the trap `docs/replacement-map.md` warns about.
+
+So the shell keeps what it already saw. `proxy::forward_or_async` tees the last
+200/JSON body of those three routes (cap 2 MiB) into a small map, and when
+nothing is listening on the backend's port, `stale::replay` serves those exact
+bytes. Same trigger as D.6/D.8/D.9 — **connect error only**; a backend that
+answered 500, hung or reset is reported as broken, never papered over.
+
+Every replay says so:
+
+* `X-Manager-Stale: <age seconds>` and `X-Manager-Stale-At: <iso>` always;
+* `"stale": true` + `"stale_age_s"` inside the body **when the body is a JSON
+  object**. `/api/models` is `jsonify(models)` — a top-level array
+  (app.py:14548) — where no key can be added without changing the shape the
+  frontend parses, so the headers are the only marker there;
+* 30-minute ceiling (`MAX_AGE_SECS`). Past that the machine has been offline
+  long enough that a stale model list is worse than a 502: it invites a 90 GB
+  download decision on data nobody has checked.
+* A cold shell that never relayed anything has nothing to replay and returns
+  the normal 502. The replay is a memory of a real answer, never something
+  invented at failure time.
+
+Parity (`tests/test_shell_parity_stale.py`, 8 green): the live relay is
+untouched — same bytes, no marker, and the stub backend records the hit; after
+the backend's port is closed, the array comes back **byte-identical** with the
+marker in the headers; the object gains the marker inside; a route that answered
+500 is never snapshotted; `/api/peers` (off-allowlist) is still a 5xx with the
+backend gone; two replays in a row come from the same snapshot with the age
+growing. Against the live :9000 the tee changes nothing: `/api/models` and
+`/api/loaders` are byte-identical through the shell, and `/api/totals` differs
+only in the four per-day/week/month rate fields that **Flask's own two back-to-back
+reads** disagree on (`avg_input_per_day` and friends recompute off a moving
+clock).
+
+Frontend follow-up, not done here: nothing renders the `X-Manager-Stale` header
+yet, so a replay currently looks like a fresh answer to the eye. The header is
+the hook.

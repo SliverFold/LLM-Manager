@@ -178,6 +178,14 @@ the backend keeps reading those files.
    backups, git/updater, firewall, Hermes integration). `app.py` alone is 19,548 lines.
    Total Python surface in the product: ~34k lines.
 
+3b. **Replay instead of reimplement (D.10, shipped).** For the payload that is
+   *Python's data* rather than machine state — Strata's catalog table, the token/energy
+   ledger, loader detect reports — the shell keeps the last 200/JSON answer it relayed
+   and serves those exact bytes when the port stops answering, marked `X-Manager-Stale`
+   (+ `stale`/`stale_age_s` in any object body), for 30 minutes. Costs ~40 lines in the
+   relay tee, no second copy of any table, and the card keeps showing facts the backend
+   actually asserted. A cold shell with nothing remembered still returns the 502.
+
 **Nothing about deployment argues for #3.** Linux runs it in a venv and `windows/prereqs.ps1`
 installs a real interpreter (and refuses the Store stub), so a Python runtime is already a
 requirement on both OSes. A single-binary story was never what the Rust port bought us: the
@@ -185,9 +193,11 @@ shell bought a **sub-second, 7.5 MB front door that survives the Python backend 
 plus a shim and a window.
 
 **Recommendation:** finish #2, then cherry-pick from #3 only where it makes the dashboard
-better on its own — the cards that should keep rendering when the backend is down
-(`/api/services`, `/api/gpu`, `/api/system`, `/api/totals`). Full replacement is a rewrite
-of the product's other half; it needs a reason stronger than language preference.
+better on its own — the cards that should keep rendering when the backend is down. That is
+now the set: `/api/services`, `/api/gpu` and `/api/system` answered from the machine
+(D.6/D.8/D.9), and `/api/models`, `/api/totals`, `/api/loaders` answered from the backend's
+own last word (D.10). Full replacement is a rewrite of the product's other half; it needs a
+reason stronger than language preference.
 
 ## D.6 — `proc_state` is not rewritten, it is *fallen back to*
 
