@@ -228,7 +228,13 @@ def test_trailing_slash_still_redirects_on_migrated_paths(shell):
 def test_migrated_gets_survive_a_dead_backend():
     """Hard proof the Rust leg is really answering: with BACKEND_ORIGIN
     pointing at a port nobody owns, the migrated GETs still return the live
-    config's JSON while /api/services (still relayed) fails."""
+    config's JSON while a still-pure-relay route fails.
+
+    The dead-proof route used to be /api/services. Since D.8 the shell answers
+    that one itself (200 + "degraded": true) precisely so the cards keep
+    rendering, so it proves the opposite of what it used to. /api/totals is the
+    same shape of route with no local answer yet: the ledger lives in the
+    backend's memory, so a dead backend must still produce a 5xx."""
     s = Shell(backend=f"http://127.0.0.1:{free_port()}", require_live_backend=False)
     try:
         for path in ("/api/card-order", "/api/chat-order", "/api/settings",
@@ -237,7 +243,7 @@ def test_migrated_gets_survive_a_dead_backend():
             want = requests.get(f"{BACKEND}{path}", timeout=5)
             assert got.status_code == 200, (path, got.status_code, got.text[:120])
             assert got.json() == want.json(), path
-        rel = requests.get(f"http://127.0.0.1:{s.port}/api/services", timeout=5)
+        rel = requests.get(f"http://127.0.0.1:{s.port}/api/totals", timeout=5)
         assert rel.status_code >= 500, rel.status_code  # proof the backend is dead
     finally:
         s.stop()
