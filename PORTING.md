@@ -280,3 +280,25 @@ one binary per platform. Standalone bins kept for dev/rehearsal.
   crucially no `systemctl restart` of the live unit — an export tree has no server.js).
 - appimage.yml builds cargo release + static export before packing.
 - Rollback everywhere: unset MANAGER_SHELL + daemon-reload. Live :3000 untouched until j flips it.
+
+## /api/autostart semantics (2026-12-26) — the one route the shell does NOT own
+`crates/manager-server/src/autostart.rs` handles the AppImage XDG entry itself and relays
+the backend's answer under `service`. So unit semantics live in app.py, and with the shell
+live they had to change (live 708e132 / clone f783873, tests/test_shell_unit_autostart.py):
+- Frontend-shaped units are `<family>-frontend` PLUS the shell units that a service install
+  really writes (`_SHELL_FRONTEND_UNITS = ('llm-manager-rust',)` + any `llm-manager-*-frontend`
+  whose unit file exists). AppRun writes no unit, so AppImages gain no phantom boot unit.
+- Read: the dashboard port belongs to `_boot_frontend_unit(units)` (running > armed > family
+  frontend); `enabled` = backend + that unit. A dead-but-disabled `<family>-frontend` no
+  longer holds the whole card OFF on a shell box.
+- Write: enable = backend + that one unit; disable = backend + EVERY armed frontend
+  (`_armed_frontend_units`), so 'off' really means nothing books the port at login.
+- Family comes from `_arm_family()` (installed unit FILES, active preferred). Asking the
+  port-answering family interrogates units that do not exist, and `is-enabled` on a missing
+  unit is a silent 'disabled' — that is how a working boot state read as off.
+- `_unit_property()` is the shared single systemctl probe ('' = unknown = off) and is
+  Windows/no-systemd armed itself; `_autostart_unit_targets()` is the single
+  read/write unit list.
+Verified on the box: GET :9000/:3000/:9443 -> enabled true, frontend_unit llm-manager-rust;
+POST {enabled:true,target:'service'} -> 'vllm-manager-backend.service, llm-manager-rust.service
+are now enabled' with vllm-manager-frontend left off (it used to arm Next onto the shell's :3000).
