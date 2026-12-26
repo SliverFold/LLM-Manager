@@ -64,7 +64,7 @@ fn bind_public(port: u16) -> std::io::Result<tokio::net::TcpListener> {
     )?;
     sock.set_reuse_address(true)?;
     #[cfg(windows)]
-    sock.set_exclusive_address_use(true)?;
+    sock.set_exclusive_address(true)?;
     sock.bind(&addr.into())?;
     sock.listen(128)?;
     sock.set_nonblocking(true)?;

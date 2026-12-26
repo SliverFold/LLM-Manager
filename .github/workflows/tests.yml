@@ -65,12 +65,13 @@ jobs:
       - name: Stub the frontend bundle for Tauri's codegen
         shell: bash
         run: |
-          # manager-window bakes the frontend in at compile time and errors out
-          # if frontendDist is missing. CI gates that the window COMPILES; it
+          # manager-window bakes the frontend in at compile time and its
+          # frontendDist path (relative to the crate) must exist, or
+          # generate_context! panics. CI gates that the window COMPILES; it
           # never serves these bytes, so the frontend job's real build output
           # does not have to be shipped into this job.
-          mkdir -p frontend/dist
-          printf '<!doctype html><title>ci stub</title>' > frontend/dist/index.html
+          mkdir -p crates/manager-window/dist
+          printf '<!doctype html><title>ci stub</title>' > crates/manager-window/dist/index.html
       - name: Tauri window compiles
         run: cargo build -p manager-window
       # The binary a box actually runs (`manager shell|shim|config|...`).
