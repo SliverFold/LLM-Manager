@@ -18,10 +18,16 @@ $targets = @{
     backend  = @( (Join-Path $repo 'app.py').ToLower() )
     # frontend runs EITHER Next (server.js) or the Rust shell (manager.exe
     # shell) - Get-ComponentProcess matches any candidate so stop/status
-    # works for both shapes.
+    # works for both shapes. launcher.ps1 starts the shell through cmd as
+    # ""<repo>\manager.exe" "shell"" and cmd keeps those quotes in
+    # Win32_Process.CommandLine, so the bare '<exe> shell' token can only match
+    # if the quotes were dropped: try both shapes. The subcommand must stay in
+    # the token either way - the chat shim is the SAME executable
+    # ('manager.exe shim') and must never be stopped as if it were the frontend.
     frontend = @(
         (Join-Path $repo 'frontend\.next\standalone\server.js').ToLower(),
-        ((Join-Path $repo 'manager.exe').ToLower() + ' shell')
+        ((Join-Path $repo 'manager.exe').ToLower() + ' shell'),
+        ((Join-Path $repo 'manager.exe').ToLower() + '" "shell"')
     )
 }
 . (Join-Path $PSScriptRoot 'ports.ps1')

@@ -26,6 +26,48 @@ def _bootstrap_asset_name():
     return m.group(1), src
 
 
+def test_stop_finds_the_rust_shell_the_launcher_starts():
+    """windows/manager.ps1 stops the frontend by substring-matching
+    Win32_Process.CommandLine (Get-ComponentProcess), and windows/launcher.ps1
+    is the thing that BUILDS that command line — through cmd.exe, which keeps
+    the quotes around both the exe and the subcommand. A token written as
+    '<exe> shell' can therefore never match the process the launcher starts:
+    `manager stop` reports success and the shell keeps holding the dashboard
+    port, and `status` shows it as an unrelated stray. The Next-era token was a
+    server.js path, which needs no such quoting, so this only bites on the Rust
+    shell path. Pinned as text because the two files meet only at runtime, on a
+    machine CI does not have."""
+    launcher = _read('windows', 'launcher.ps1')
+    mgr = _read('windows', 'manager.ps1')
+
+    # launcher.ps1: the shell's argv slot holds the bare subcommand, and the
+    # whole thing is wrapped in the cmd /c quoting that puts quotes back in.
+    assert re.search(r"^\s*\$target = 'shell'$", launcher, re.M), \
+        'launcher.ps1 no longer starts the shell as manager.exe "shell"'
+    assert re.search(r'`"\$exe`" `"\$target`"', launcher), \
+        'launcher.ps1 changed how it quotes exe/target — re-check the stop tokens'
+
+    # manager.ps1: every token it appends to the shell's own path.
+    lits = re.findall(
+        r"\(Join-Path \$repo 'manager\.exe'\)\.ToLower\(\) \+ ('(?:[^']|'')*')", mgr)
+    assert lits, 'manager.ps1 no longer matches manager.exe for the frontend'
+    tokens = []
+    for lit in lits:
+        inner = lit[1:-1]
+        assert "''" not in inner, 'unexpected PS quote escape; extend this test'
+        tokens.append('c:\\manager\\manager.exe' + inner)
+    assert len(tokens) >= 2, tokens
+
+    # Whatever quoting the process table ends up holding, one token hits it...
+    quoted = '"c:\\manager\\manager.exe" "shell"'
+    bare = 'c:\\manager\\manager.exe shell'
+    assert any(t in quoted for t in tokens), f'quotes: {tokens}'
+    assert any(t in bare for t in tokens), f'bare: {tokens}'
+    # ...and the chat shim (same executable, different subcommand) never does.
+    shim = '"c:\\manager\\manager.exe" "shim"'
+    assert not any(t in shim for t in tokens), f'stop would kill the shim: {tokens}'
+
+
 def test_archive_asset_name_matches_the_workflow():
     asset, _ = _bootstrap_asset_name()
     wf = _read('.github', 'workflows', 'windows-package.yml')
