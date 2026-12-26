@@ -1341,15 +1341,93 @@ def index():
         'frontend': 'http://{}:3000'.format(request.host.split(':')[0])
     })
 
-def save_services_config():
-    """Save the service config to file"""
-    with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
-        json.dump(SERVICES, f, indent=4, ensure_ascii=False)
-    # services.json holds every card's api_key — keep it owner-only.
+def _atomic_replace(tmp, path, dump):
+    """os.replace, except patient about the one way Windows differs.
+
+    A handle opened without FILE_SHARE_DELETE — which is what Python's open()
+    gets on Windows — makes the rename fail with WinError 5 for exactly as long
+    as that reader holds the file. Every reader of these config files (this
+    process, the Rust shell) reads and closes in well under a millisecond, so a
+    short wait wins. A handle that never lets go — an editor, an indexer, an
+    antivirus scan — must not turn a dashboard drag-reorder into a 500, so the
+    last resort is an in-place rewrite: that one save loses the read-atomicity
+    guarantee, but the data lands.
+    """
+    if os.name != 'nt':
+        os.replace(tmp, path)
+        return
+    deadline = time.monotonic() + 1.0
+    while True:
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                print('config: rename of {} blocked by an open handle, '
+                      'writing in place'.format(path))
+                with open(path, 'w', encoding='utf-8') as f:
+                    dump(f)
+                tmp.unlink(missing_ok=True)
+                return
+            time.sleep(0.02)
+
+
+def _write_json_atomic(path, payload, indent=4, ensure_ascii=True, private=False):
+    """Write a JSON config file so a reader in ANOTHER process can never see it
+    half-made (temp + fsync + rename, one temp per writer).
+
+    app.py used to have exactly one reader of its config files: itself. Phase D
+    of the Rust port added a second one — the shell answers the read-only card
+    endpoints by opening these files directly, and it knows nothing about
+    Flask's threads or locks. A plain open(path, 'w') truncates the file to zero
+    bytes before refilling it, so a read landing in that window gets an empty or
+    partial document; os.replace is atomic within a filesystem, so a reader sees
+    either the whole old file or the whole new one.
+
+    The temp name carries pid and thread id because writers overlap: dashboard
+    requests run on several Flask threads and the updater thread writes too. Two
+    writers on one shared temp name interleave their json.dump output into a
+    single garbage document, and whichever replace() lands last promotes it over
+    good data. private=True chmods the temp BEFORE the swap — services.json
+    holds every card's api_key and must never flash into the shared path at
+    umask permissions.
+    """
+    tmp = path.with_name('{}.{}.{}.tmp'.format(
+        path.name, os.getpid(), threading.get_ident()))
+
+    def _dump(f):
+        json.dump(payload, f, indent=indent, ensure_ascii=ensure_ascii)
+        f.flush()
+        os.fsync(f.fileno())
+
     try:
-        os.chmod(CONFIG_FILE, 0o600)
-    except OSError:
-        pass
+        with open(tmp, 'w', encoding='utf-8') as f:
+            _dump(f)
+        if private:
+            # Tolerant: the mode is a hardening step, not the point of the save,
+            # and a filesystem that has no chmod must not lose the config.
+            try:
+                os.chmod(tmp, 0o600)
+            except OSError:
+                pass
+        _atomic_replace(tmp, path, _dump)
+    except BaseException:
+        # A writer that dies (disk full, unserializable value, signal) leaves
+        # the good file in place and no litter behind: config/ is also the
+        # directory the stack export walks for *.json.
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def save_services_config():
+    """Save the service config to file. Owner-only (api_keys) and atomic: the
+    Rust shell reads this file from its own process, and this runs on several
+    Flask threads plus the updater thread — see _write_json_atomic."""
+    _write_json_atomic(CONFIG_FILE, SERVICES, indent=4, ensure_ascii=False,
+                       private=True)
 
 # Sidebar chat-button order. Lives server-side (NOT browser localStorage) so
 # the order survives a reboot/ephemeral profile and is identical from every
@@ -1398,8 +1476,7 @@ def set_chat_order():
             clean.append(k)
     try:
         CHAT_ORDER_FILE.parent.mkdir(parents=True, exist_ok=True)
-        with open(CHAT_ORDER_FILE, 'w', encoding='utf-8') as f:
-            json.dump(clean, f, indent=4, ensure_ascii=False)
+        _write_json_atomic(CHAT_ORDER_FILE, clean, indent=4, ensure_ascii=False)
     except Exception as e:
         return jsonify({'success': False, 'message': str(e)}), 500
     return jsonify({'success': True, 'order': clean})
@@ -1453,8 +1530,7 @@ def set_card_order():
     }
     try:
         CARD_ORDER_FILE.parent.mkdir(parents=True, exist_ok=True)
-        with open(CARD_ORDER_FILE, 'w', encoding='utf-8') as f:
-            json.dump(clean, f, indent=4, ensure_ascii=False)
+        _write_json_atomic(CARD_ORDER_FILE, clean, indent=4, ensure_ascii=False)
     except Exception as e:
         return jsonify({'success': False, 'message': str(e)}), 500
     return jsonify({'success': True, 'order': clean})
@@ -12351,6 +12427,9 @@ SHIM_ADMIN_PORT = 9010
 # get respawned once per status poll — each doomed spawn fought the previous
 # one for 9010 and the log filled with EADDRINUSE.
 _SHIM_LAST_SPAWN = 0.0
+# Whether the "Rust shim requested, binary missing" warning was already
+# printed (the ensure path runs on boot and on every metrics route).
+_SHIM_RUST_WARNED = False
 SHIM_LOCK = threading.Lock()
 
 
@@ -12394,6 +12473,88 @@ def _shim_stats():
         return None
 
 
+# --- Phase C: the same shim, in Rust -----------------------------------------
+# crates/manager-shim is a drop-in for shim.py (same shim_config.json, same
+# listeners, same /stats, same SIGTERM-then-flush), so the swap is a launch
+# decision, not a supervision change: _ensure_shim still spawns it detached,
+# reaps stale holders by PORT and restarts it when cards change. That is why
+# the flag picks a BINARY instead of turning the shim off — an env var that
+# silently left GGUF cards with no metrics would be the worst kind of default.
+#   LLM_MANAGER_RUST_SHIM   unset/0    shim.py (default)
+#                           1          find the shipped Rust binary, fall back
+#                                      to shim.py if it is not there
+#                           external   someone else runs `manager shim`
+#                                      (systemd/launcher): we only write the
+#                                      targets file and never touch the ports
+#                           <path>     run exactly this binary
+RUST_SHIM_BIN_ENV = 'MANAGER_BIN'
+
+
+def _rust_shim_candidates():
+    """Where a shipped Rust `manager` binary can be, in precedence order.
+    Mirrors the packaging paths: AppImage payload (runtime/manager/manager),
+    an installed tree (install root holds manager.exe on Windows), a dev
+    checkout (target/release/)."""
+    exe = 'manager.exe' if os.name == 'nt' else 'manager'
+    shim_exe = 'manager-shim.exe' if os.name == 'nt' else 'manager-shim'
+    home = os.path.expanduser('~')
+    state = (os.environ.get('LLM_MANAGER_STATE_DIR')
+             or os.path.join(home, '.local', 'share', 'llm-manager'))
+    cands = [os.environ.get(RUST_SHIM_BIN_ENV),
+             os.path.join(state, 'runtime', 'manager', exe),
+             str(REPO_DIR / 'runtime' / 'manager' / exe),
+             str(REPO_DIR / 'target' / 'release' / exe),
+             str(REPO_DIR / 'target' / 'release' / shim_exe),
+             str(REPO_DIR / exe)]
+    cands += [p for p in (shutil.which('manager'), shutil.which('manager-shim')) if p]
+    return cands
+
+
+def _rust_shim_mode():
+    """(mode, binary): 'off' | 'external' | 'binary' | 'missing'."""
+    val = (os.environ.get('LLM_MANAGER_RUST_SHIM') or '').strip()
+    if not val or val == '0':
+        return 'off', None
+    if val == 'external':
+        return 'external', None
+    if val == '1':
+        for cand in _rust_shim_candidates():
+            if cand and os.path.isfile(cand) and os.access(cand, os.X_OK):
+                return 'binary', cand
+        return 'missing', None
+    val = os.path.expanduser(val)
+    return ('binary', val) if (os.path.isfile(val) and os.access(val, os.X_OK)) else ('missing', val)
+
+
+def _shim_spawn_argv(cfg_path, pid_path):
+    """argv for the shim process — the Rust binary when the swap resolved to
+    one, shim.py otherwise. Same CLI both sides (shim_selftest proves it)."""
+    mode, binary = _rust_shim_mode()
+    if mode == 'binary':
+        return [binary, 'shim', '--config', str(cfg_path),
+                '--admin', str(SHIM_ADMIN_PORT), '--pidfile', str(pid_path)]
+    return [sys.executable, str(REPO_DIR / 'shim.py'), '--config', str(cfg_path),
+            '--admin', str(SHIM_ADMIN_PORT), '--pidfile', str(pid_path)]
+
+
+def _is_shim_cmdline(cmd):
+    """Does this command line belong to a metrics shim (so its ports may be
+    reaped / adopted)? Matches `python shim.py ...` and the Rust
+    `manager shim ...` / `manager-shim ...`. It must NEVER match the Rust
+    shell — `manager shell` owns the dashboard port and killing it would take
+    the UI down — and never an engine that legitimately owns its port."""
+    parts = [str(c) for c in cmd]
+    if any('shim.py' in p for p in parts):
+        return True
+    for i, part in enumerate(parts):
+        base = os.path.basename(part).lower()
+        if base in ('manager-shim', 'manager-shim.exe'):
+            return True
+        if base in ('manager', 'manager.exe'):
+            return any(a == 'shim' for a in parts[i + 1:])
+    return False
+
+
 def _ensure_shim():
     """(Re)start the shim so it matches current card config. Boot + lazy."""
     global _SHIM_LAST_SPAWN
@@ -12405,6 +12566,29 @@ def _ensure_shim():
         # LLM_MANAGER_NO_SHIM=1 when running another instance.
         return
     with SHIM_LOCK:
+        mode, rust_bin = _rust_shim_mode()
+        if mode == 'external':
+            # Someone outside this process (a systemd unit, the Windows
+            # launcher) runs `manager shim`. Keep writing the targets file so
+            # card changes reach it, but never spawn anything or reap the
+            # ports that shim owns.
+            targets = _shim_targets()
+            if targets:
+                cfg_path = CONFIG_DIR / 'shim_config.json'
+                cfg_path.parent.mkdir(parents=True, exist_ok=True)
+                cfg_path.write_text(json.dumps(targets))
+            return
+        if mode == 'missing':
+            # The swap was asked for but the binary is not in any shipped
+            # place. Fail toward the card still having numbers: log it loudly
+            # once and stay on shim.py instead of going dark. (Once, because
+            # _ensure_shim runs on boot AND inline on every metrics route.)
+            global _SHIM_RUST_WARNED
+            if not _SHIM_RUST_WARNED:
+                _SHIM_RUST_WARNED = True
+                print(f'[shim] LLM_MANAGER_RUST_SHIM is set but no Rust binary '
+                      f'was found{f" (looked for {rust_bin})" if rust_bin else ""}'
+                      f' — staying on shim.py', flush=True)
         targets = _shim_targets()
         pid = None
         pid_path = REPO_DIR / 'shim.pid'
@@ -12461,7 +12645,7 @@ def _ensure_shim():
                             cmd = psutil.Process(holder).cmdline()
                         except Exception:
                             continue
-                        if not any('shim.py' in str(c) for c in cmd):
+                        if not _is_shim_cmdline(cmd):
                             continue
                         try:
                             os.kill(holder, signal.SIGTERM)
@@ -12473,9 +12657,7 @@ def _ensure_shim():
                 os.makedirs(os.path.dirname(log), exist_ok=True)
                 try:
                     subprocess.Popen(
-                        [sys.executable, str(REPO_DIR / 'shim.py'),
-                         '--config', str(cfg_path), '--admin', str(SHIM_ADMIN_PORT),
-                         '--pidfile', str(REPO_DIR / 'shim.pid')],
+                        _shim_spawn_argv(cfg_path, REPO_DIR / 'shim.pid'),
                         stdout=open(log, 'a'), stderr=subprocess.STDOUT,
                         **pc.detached_kwargs())
                 except Exception as e:
@@ -12507,7 +12689,7 @@ def _ensure_shim():
                             cmd = psutil.Process(holder).cmdline()
                         except Exception:
                             continue
-                        if any('shim.py' in str(c) for c in cmd):
+                        if _is_shim_cmdline(cmd):
                             try:
                                 pid_path.write_text(str(holder))
                                 print(f'shim: pidfile was stale ({pid}), re-adopted the '
@@ -13638,10 +13820,10 @@ def _load_settings():
     return {}
 
 def _save_settings(settings):
-    tmp = SETTINGS_FILE.with_name(SETTINGS_FILE.name + '.tmp')
-    with open(tmp, 'w', encoding='utf-8') as f:
-        json.dump(settings, f, indent=2)
-    os.replace(tmp, SETTINGS_FILE)
+    # One temp per writer: dashboard settings are written from request threads
+    # and the updater thread, and a shared name lets two dumps interleave into
+    # one document before replace() promotes it.
+    _write_json_atomic(SETTINGS_FILE, settings, indent=2)
 
 @app.route('/api/settings')
 def get_settings():
