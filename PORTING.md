@@ -34,7 +34,8 @@ Engines (llmster/vLLM, multi-GB) are out of scope — no Manager rewrite touches
     `X-Manager-Proxy` are written from the shell's own socket, ALWAYS
     overwriting client values. XFF first-entry trusted only for loopback
     peers (Tailscale Serve case) — matrix-tested against a header echo
-    backend: forged values dropped, `100.64.x` XFF carried, Host preserved.
+    backend: forged values dropped, `100.64.x` XFF carried, Host replaced
+    with the backend authority.
   - Cache-Control parity with `next.config headers()` via a from_fn layer
     (no-cache pages/API, immutable `/_next/static/`). Verified by curl.
   - Shell introspection moved to `/.shell/info` (never shadows an /api path;
@@ -47,8 +48,9 @@ Engines (llmster/vLLM, multi-GB) are out of scope — no Manager rewrite touches
     byte-exact (9,265 lines); relay fidelity against a header/body echo
     backend — method, path+query verbatim (incl. `%20`), body sha-equal for
     POST/PUT/PATCH/DELETE, Content-Type and custom headers preserved, Host =
-    the shell's own port, both stamps attached, backend 404 passed through.
-  - **Two shell bugs only the live cut exposed** (both fixed here):
+    the backend authority (replacement, see below), both stamps attached,
+    backend 404 passed through.
+  - **Three shell bugs only the live cut exposed** (all fixed here):
     * POST/PUT/PATCH/DELETE under `/api/*` got the shell's own 405 — tower-http
       `ServeDir` rejects non-GET/HEAD *before* its `fallback` runs, so every
       write the dashboard makes (start/stop, settings, card edits) died at the
@@ -59,6 +61,18 @@ Engines (llmster/vLLM, multi-GB) are out of scope — no Manager rewrite touches
       its rewrite ran. Fix: `slash_redirect` layer — `/api/*` with a trailing
       slash → 308 to the no-slash path, query preserved. Safe because no Flask
       route is registered with a trailing slash (checked against app.py).
+    * Forwarded `Host` was the browser's, which the real Flask wall (0.5.626)
+      reads as a rebinding signal: with Tailscale Serve the socket peer is
+      loopback (Serve terminates on the box) so locality is True, and
+      `<box>.ts.net:9443` is neither a loopback name nor `:3000` → every Serve
+      request 403'd with "Host is not a local address", token or not. The
+      comment in `proxy.rs` claimed Next parity; Next actually REPLACES Host
+      with `API_URL`'s authority, so the client Host never reached Flask.
+      Fix: `backend_authority()` + explicit `header::HOST` (tested). Measured
+      with a realistic browser shape (`Origin: https://<box>.ts.net`,
+      `Sec-Fetch-Site: same-origin`, `X-Forwarded-For`): old binary 403 on all
+      four Serve variants; fixed binary 200 for a loopback peer, 403-without-
+      token / 200-with-token for a tailnet peer, LAN socket unchanged.
 - **B — Tauri window shell** to replace pywebview+QtWebEngine (the GUI is the
   single biggest RAM item when open: Qt ships its own Chromium). DONE as
   `crates/manager-window` (crate builds + runs on Wayland): external-URL
@@ -95,10 +109,11 @@ Engines (llmster/vLLM, multi-GB) are out of scope — no Manager rewrite touches
 - `cargo test` covers the security-critical core: stamp matrix (forged XFF,
   IPv6), hop-by-hop filter, autostart disabled-flag parsing, desktop-entry
   generation, window toggle round-trip (temp HOME).
-- `reqwest` Host: the original Host header IS preserved now (explicit
-  `header::HOST` passthrough) — verified against the echo backend:
-  `host: 127.0.0.1:3011` arrived upstream. No `LLM_MANAGER_DASHBOARD_PORT`
-  workaround needed.
+- `reqwest` Host: the forwarded Host is the BACKEND AUTHORITY
+  (`backend_authority(backend)` → e.g. `127.0.0.1:9000`), set explicitly with
+  `header::HOST` on both the request path and the WS handshake — never the
+  browser's. Locality lives in the socket peer + `X-Manager-Remote/-Proxy`;
+  Host is only a rebinding check for traffic that reaches Flask directly.
 - middleware.ts / Next proxy convention is dead in the static build by
   design; the shell is the only stamper. (Next 16 prints a "middleware is
   deprecated, use proxy" warning during the export build — harmless, inert.)
