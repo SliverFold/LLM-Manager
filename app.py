@@ -1342,14 +1342,29 @@ def index():
     })
 
 def save_services_config():
-    """Save the service config to file"""
-    with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
+    """Save the service config to file — atomically (temp + fsync + rename).
+
+    Phase D puts a SECOND process on the read side of this file: the Rust
+    shell answers the read-only card endpoints straight from services.json.
+    A plain open(...,'w') truncates the file first, so a reader landing in
+    that window gets a zero-length or half-written JSON — the shell would
+    answer the dashboard with an empty card list. os.replace is atomic
+    within a filesystem: a reader sees either the whole old file or the
+    whole new one. The chmod runs on the temp file BEFORE the swap, because
+    services.json holds every card's api_key and creating it at the shared
+    path first would flash it with umask permissions.
+    """
+    tmp = CONFIG_FILE.with_name(CONFIG_FILE.name + '.tmp')
+    with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(SERVICES, f, indent=4, ensure_ascii=False)
+        f.flush()
+        os.fsync(f.fileno())
     # services.json holds every card's api_key — keep it owner-only.
     try:
-        os.chmod(CONFIG_FILE, 0o600)
+        os.chmod(tmp, 0o600)
     except OSError:
         pass
+    os.replace(tmp, CONFIG_FILE)
 
 # Sidebar chat-button order. Lives server-side (NOT browser localStorage) so
 # the order survives a reboot/ephemeral profile and is identical from every
