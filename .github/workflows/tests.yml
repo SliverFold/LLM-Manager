@@ -62,6 +62,15 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libglib2.0-dev libgtk-3-dev pkg-config
       - name: Rust unit tests (shell proxy, config readers, shim)
         run: cargo test -p manager-server -p manager-shim -p manager
+      - name: Stub the frontend bundle for Tauri's codegen
+        shell: bash
+        run: |
+          # manager-window bakes the frontend in at compile time and errors out
+          # if frontendDist is missing. CI gates that the window COMPILES; it
+          # never serves these bytes, so the frontend job's real build output
+          # does not have to be shipped into this job.
+          mkdir -p frontend/dist
+          printf '<!doctype html><title>ci stub</title>' > frontend/dist/index.html
       - name: Tauri window compiles
         run: cargo build -p manager-window
       # The binary a box actually runs (`manager shell|shim|config|...`).

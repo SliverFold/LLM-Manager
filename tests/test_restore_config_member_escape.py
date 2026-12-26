@@ -171,11 +171,22 @@ def test_nested_config_members_still_restore(tmp_path, monkeypatch):
     # with 'is-active' first, and leaving that probe behind would mean the
     # restart call was still pending when the patch unwound.
     def _restart_calls():
-        return [a for a in RESTART_ARGV if a[:3] == ['systemctl', '--user', 'restart']]
+        # systemctl on Unix, a powershell manager.ps1 call on Windows: the
+        # property under test is "a restart was scheduled", not which service
+        # manager gets to spell it.
+        out = []
+        for a in RESTART_ARGV:
+            if a[:3] == ['systemctl', '--user', 'restart']:
+                out.append(a)
+            elif (any(str(x).lower() in ('powershell', 'powershell.exe') for x in a[:2])
+                  and 'restart' in [str(x).lower() for x in a]):
+                out.append(a)
+        return out
 
     deadline = time.monotonic() + 4.0
     while not _restart_calls() and time.monotonic() < deadline:
         time.sleep(0.05)
     restarts = _restart_calls()
     assert restarts, f'restore promised a restart it never scheduled: {RESTART_ARGV!r}'
-    assert any(u.endswith('-backend') for u in restarts[-1]), restarts[-1]
+    last = [str(x).lower() for x in restarts[-1]]
+    assert (any(u.endswith('-backend') for u in last) or 'backend' in last), restarts[-1]

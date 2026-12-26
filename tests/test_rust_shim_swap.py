@@ -106,8 +106,11 @@ def test_candidates_cover_every_packaging_shape(clean_env, monkeypatch, tmp_path
     the binary in all three without being told where it is."""
     monkeypatch.setenv('LLM_MANAGER_STATE_DIR', str(tmp_path))
     paths = [str(p) for p in appmod._rust_shim_candidates()]
-    assert str(tmp_path / 'runtime' / 'manager' / 'manager') in paths
-    assert str(appmod.REPO_DIR / 'target' / 'release' / 'manager') in paths
+    # The candidate list is built with the platform's executable name; a
+    # test that hardcodes the Unix spelling is only testing Linux.
+    exe = 'manager.exe' if os.name == 'nt' else 'manager'
+    assert str(tmp_path / 'runtime' / 'manager' / exe) in paths
+    assert str(appmod.REPO_DIR / 'target' / 'release' / exe) in paths
 
 
 # --- the reaper's identity test ----------------------------------------------

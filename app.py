@@ -1341,6 +1341,37 @@ def index():
         'frontend': 'http://{}:3000'.format(request.host.split(':')[0])
     })
 
+def _atomic_replace(tmp, path, dump):
+    """os.replace, except patient about the one way Windows differs.
+
+    A handle opened without FILE_SHARE_DELETE — which is what Python's open()
+    gets on Windows — makes the rename fail with WinError 5 for exactly as long
+    as that reader holds the file. Every reader of these config files (this
+    process, the Rust shell) reads and closes in well under a millisecond, so a
+    short wait wins. A handle that never lets go — an editor, an indexer, an
+    antivirus scan — must not turn a dashboard drag-reorder into a 500, so the
+    last resort is an in-place rewrite: that one save loses the read-atomicity
+    guarantee, but the data lands.
+    """
+    if os.name != 'nt':
+        os.replace(tmp, path)
+        return
+    deadline = time.monotonic() + 1.0
+    while True:
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                print('config: rename of {} blocked by an open handle, '
+                      'writing in place'.format(path))
+                with open(path, 'w', encoding='utf-8') as f:
+                    dump(f)
+                tmp.unlink(missing_ok=True)
+                return
+            time.sleep(0.02)
+
+
 def _write_json_atomic(path, payload, indent=4, ensure_ascii=True, private=False):
     """Write a JSON config file so a reader in ANOTHER process can never see it
     half-made (temp + fsync + rename, one temp per writer).
@@ -1363,11 +1394,15 @@ def _write_json_atomic(path, payload, indent=4, ensure_ascii=True, private=False
     """
     tmp = path.with_name('{}.{}.{}.tmp'.format(
         path.name, os.getpid(), threading.get_ident()))
+
+    def _dump(f):
+        json.dump(payload, f, indent=indent, ensure_ascii=ensure_ascii)
+        f.flush()
+        os.fsync(f.fileno())
+
     try:
         with open(tmp, 'w', encoding='utf-8') as f:
-            json.dump(payload, f, indent=indent, ensure_ascii=ensure_ascii)
-            f.flush()
-            os.fsync(f.fileno())
+            _dump(f)
         if private:
             # Tolerant: the mode is a hardening step, not the point of the save,
             # and a filesystem that has no chmod must not lose the config.
@@ -1375,7 +1410,7 @@ def _write_json_atomic(path, payload, indent=4, ensure_ascii=True, private=False
                 os.chmod(tmp, 0o600)
             except OSError:
                 pass
-        os.replace(tmp, path)
+        _atomic_replace(tmp, path, _dump)
     except BaseException:
         # A writer that dies (disk full, unserializable value, signal) leaves
         # the good file in place and no litter behind: config/ is also the

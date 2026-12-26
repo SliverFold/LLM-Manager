@@ -42,7 +42,11 @@ def test_save_round_trips_leaves_no_temp_and_is_owner_only(tmp_path, monkeypatch
     data = json.loads(cfg.read_text(encoding='utf-8'))
     assert data[_PROBE_KEY]['default_params']['port'] == 8123
     assert list(tmp_path.glob('*.tmp')) == []
-    assert cfg.stat().st_mode & 0o777 == 0o600, 'services.json holds api_keys'
+    if os.name != 'nt':
+        # st_mode is a POSIX concept; on Windows the same file is protected by
+        # an ACL the writer never sets, so asserting 0o600 there measures the
+        # platform, not the code.
+        assert cfg.stat().st_mode & 0o777 == 0o600, 'services.json holds api_keys'
 
 
 def test_a_second_reader_never_sees_a_torn_file(tmp_path, monkeypatch):

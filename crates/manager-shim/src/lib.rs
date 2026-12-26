@@ -44,6 +44,36 @@ pub struct Shim {
     pub services: HashMap<String, Arc<ShimStats>>,
 }
 
+/// Bind one public listener.
+///
+/// Windows needs SO_EXCLUSIVEADDRUSE here. A plain bind() on Windows happily
+/// succeeds on 0.0.0.0:port while another process already owns 127.0.0.1:port
+/// (Windows has no overlap rule between a wildcard and a specific address), so
+/// a fresh shim would "start fine" on top of a stale one, connections would be
+/// split unpredictably between them, and the manager's set(alive)==want check
+/// would report green. The first Windows CI run of this port hit exactly that:
+/// the failed-listener test's squatter was never rejected. Unix already refuses
+/// the overlap, so it keeps tokio's default (SO_REUSEADDR, matching shim.py's
+/// allow_reuse_address, which is about TIME_WAIT not about stealing ports).
+fn bind_public(port: u16) -> std::io::Result<tokio::net::TcpListener> {
+    let addr = std::net::SocketAddr::from(([0, 0, 0, 0], port));
+    let sock = socket2::Socket::new(
+        socket2::Domain::IPV4,
+        socket2::Type::STREAM,
+        None,
+    )?;
+    sock.set_reuse_address(true)?;
+    #[cfg(windows)]
+    sock.set_exclusive_address_use(true)?;
+    sock.bind(&addr.into())?;
+    sock.listen(128)?;
+    sock.set_nonblocking(true)?;
+    // socket2 hands the bound, listening socket to std and tokio adopts it
+    // (tokio's own builder would not let us set the Windows-only option).
+    let std_listener: std::net::TcpListener = sock.into();
+    tokio::net::TcpListener::from_std(std_listener)
+}
+
 /// Bind one public listener; on success the axum serve loop is spawned.
 /// Returns None if the port never bound after `retries` extra attempts
 /// (a restart overlap can hold a port for a few hundred ms).
@@ -64,7 +94,7 @@ pub async fn serve_service(
 
     let mut attempt = 0;
     loop {
-        match tokio::net::TcpListener::bind(("0.0.0.0", cfg.public_port)).await {
+        match bind_public(cfg.public_port) {
             Ok(listener) => {
                 let state = Arc::new(proxy::ProxyState::new(stats.clone()));
                 let router = axum::Router::new().fallback(proxy::proxy_handler).with_state(state);
