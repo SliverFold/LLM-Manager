@@ -27,8 +27,8 @@ tables, not counted below, and not touched by the shell today.
 
 | bucket | GET-only | write-capable |
 |---|---|---|
-| answered by the shell already | 9 | — |
-| `file_read` — reads a file the backend wrote | 11 | — |
+| answered by the shell already | 12 | — |
+| `file_read` — reads a file the backend wrote | 8 | — |
 | `static` — serves bytes off disk | 5 | 1 |
 | `cached_read` — needs an in-process cache or an `installer.*` probe | 30 | — |
 | `proc_state` — needs process / GPU / Docker / vendor-CLI state | 26 | — |
@@ -36,13 +36,13 @@ tables, not counted below, and not touched by the shell today.
 | `write_cfg` — a POST that only writes a state file | — | 27 |
 | `control` — starts/stops/installs/downloads/kills something | — | 107 |
 
-So: **the shell already answers 9, and 16 more GETs plus 27 writes are one small handler
-away** (file reads, static bytes, state-file writes). Everything past that — 56 GETs and
+So: **the shell answers 12 (9 from Phase D + the 3 D.5 routes below), and 8 more GETs
+plus 27 writes are one small handler away** (file reads, static bytes, state-file writes). Everything past that — 56 GETs and
 107 control routes — needs state the Rust side does not have yet.
 
 ## GETs that are replaceable now (no new state needed)
 
-### `file_read` (11)
+### `file_read` (8 — the three D.5 routes moved to `answered`)
 | route | handler | why |
 |---|---|---|
 | `/api/alerts` | `get_alerts` | read_text |
@@ -50,10 +50,7 @@ away** (file reads, static bytes, state-file writes). Everything past that — 5
 | `/api/benchmarks/livebench` | `benchmarks_livebench` | exists,is_file,open |
 | `/api/benchmarks/results` | `benchmarks_results` | exists,glob,is_dir |
 | `/api/benchmarks/scores` | `benchmarks_scores` | exists,glob,is_dir |
-| `/api/comfyui/logs` | `get_comfyui_logs` | exists |
 | `/api/installer/radiance/models` | `radiance_models` | exists |
-| `/api/media/backend/logs` | `media_backend_logs` | exists |
-| `/api/model-access/friends` | `model_access_friends_list` | read_text |
 | `/api/models/browse` | `browse_models` | listdir |
 | `/api/totals` | `get_totals` | exists,is_file,iterdir |
 
@@ -191,3 +188,22 @@ plus a shim and a window.
 better on its own — the cards that should keep rendering when the backend is down
 (`/api/services`, `/api/gpu`, `/api/system`, `/api/totals`). Full replacement is a rewrite
 of the product's other half; it needs a reason stronger than language preference.
+
+## D.5 — the three that moved out of `file_read`
+
+`GET /api/comfyui/logs`, `GET /api/media/backend/logs`, `GET
+/api/model-access/friends` are answered in the shell now
+(`crates/manager-server/src/home_logs.rs`, parity suite
+`tests/test_shell_parity_home_logs.py`). Two findings worth keeping, because
+both are the kind of thing a bulk rewrite flattens:
+
+* the two log routes **disagree on their default line count** (ComfyUI 200, media
+  backends 300) and on a missing file (ComfyUI: `success: false` with a launch
+  hint; media backend: `success: true` with empty logs);
+* `_friends_load` wraps its read in a bare `except`, so a missing store, an empty
+  file, `not json at all` and a top-level object are all `[]` — four cases that
+  look like errors and are not.
+
+`/api/media/backend/logs` also pins `installer.MEDIA_BACKENDS`'s 13 keys as Rust
+literals, with a test that fails if installer.py adds one — a whitelist that
+silently falls behind would 400 a card the dashboard can launch.

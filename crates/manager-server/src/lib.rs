@@ -28,6 +28,7 @@ use tower_http::services::ServeDir;
 pub mod autostart;
 pub mod config_read;
 pub mod flask_json;
+pub mod home_logs;
 pub mod proxy;
 pub mod service_logs;
 
@@ -65,7 +66,7 @@ async fn shell_info() -> impl IntoResponse {
     Json(json!({
         "ok": true,
         "shell": "manager-server",
-        "phase": "A.1 + D.4",
+        "phase": "A.1 + D.4 + D.5",
         "answered_by_rust": [
             "GET /",
             "/_next/*",
@@ -79,6 +80,9 @@ async fn shell_info() -> impl IntoResponse {
             "GET /api/updater/mode",
             "GET /api/backups",
             "GET /api/service/<key>/logs",
+            "GET /api/comfyui/logs",
+            "GET /api/media/backend/logs",
+            "GET /api/model-access/friends",
         ],
     }))
 }
@@ -214,6 +218,21 @@ pub async fn run() {
         .route(
             "/api/service/{key}/logs",
             get(service_logs::handle_service_logs).fallback(api_any),
+        )
+        // Phase D.5: the two ~/logs tails and the friends store. Same rule —
+        // GET only, everything else relays, so the backend stays the only
+        // writer of friends.json.
+        .route(
+            "/api/comfyui/logs",
+            get(home_logs::handle_comfyui_logs).fallback(api_any),
+        )
+        .route(
+            "/api/media/backend/logs",
+            get(home_logs::handle_media_backend_logs).fallback(api_any),
+        )
+        .route(
+            "/api/model-access/friends",
+            get(home_logs::handle_friends).fallback(api_any),
         )
         .route("/api/{*rest}", any(api_any))
         .with_state(proxy)

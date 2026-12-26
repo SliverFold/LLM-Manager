@@ -78,6 +78,11 @@ class StubBackend:
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
 
     @property
+    def seen(self):
+        """What the shell forwarded (the inner HTTPServer keeps the list)."""
+        return self.httpd.seen
+
+    @property
     def url(self) -> str:
         host, port = self.httpd.server_address
         return f"http://{host}:{port}"
@@ -95,7 +100,7 @@ class StubBackend:
 class Shell:
     """`manager shell` on a throwaway port (same wiring as the D.1 tests)."""
 
-    def __init__(self, backend_url: str, config_dir: str):
+    def __init__(self, backend_url: str, config_dir: str, extra_env=None, drop_env=()):
         if not os.access(BIN, os.X_OK):
             pytest.skip(f"no release binary ({BIN}); run cargo build --release")
         self.port = free_port()
@@ -109,6 +114,9 @@ class Shell:
             MANAGER_REPO_DIR=REPO,
             LLM_MANAGER_CONFIG_DIR=config_dir,
         )
+        for key in drop_env:
+            env.pop(key, None)
+        env.update(extra_env or {})
         self.log = open(os.devnull, "w")
         self.proc = subprocess.Popen(
             [BIN, "shell"], env=env, cwd=REPO, stdout=self.log, stderr=self.log

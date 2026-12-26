@@ -34,9 +34,13 @@ REPO_MODS = {"installer": "installer.py", "pc": "platform_compat.py",
              "mg": "media_gallery.py", "model_catalog": "model_catalog.py",
              "basalt": "basalt_tools.py", "get_loader": "loaders", "all_loaders": "loaders"}
 
+# what the SHELL answers today (keep in step with lib.rs's routes; /.shell/info
+# prints the live list)
 ANSWERED = {"/api/card-order", "/api/chat-order", "/api/manager/version",
             "/api/settings", "/api/updater/mode", "/api/backups",
-            "/api/service/<service_key>/logs", "/api/autostart", "/"}
+            "/api/service/<service_key>/logs", "/api/autostart", "/",
+            "/api/comfyui/logs", "/api/media/backend/logs",
+            "/api/model-access/friends"}
 
 PROC_CALLS = {"check_output", "run", "Popen", "call", "check_call", "kill",
               "terminate", "system", "cpu_percent", "net_connections",

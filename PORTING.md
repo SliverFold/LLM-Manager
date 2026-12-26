@@ -577,3 +577,37 @@ Two live facts recorded while proving it:
 
 **Rehearsal, not a cut-over:** every check above ran on throwaway ports in the clone
 (`rust-live.sh` was not run, `:3000` was not restarted, nothing was pushed).
+---
+
+# D.5 — the ~/logs tails and the friends store (clone, 2026-12-26)
+
+Three routes out of `file_read` and into `answered`: `GET /api/comfyui/logs`,
+`GET /api/media/backend/logs`, `GET /api/model-access/friends`. New module
+`crates/manager-server/src/home_logs.rs`; parity suite
+`tests/test_shell_parity_home_logs.py` (16 green: throwaway-HOME semantics against
+`loaders.base.tail_file` as the oracle, byte equality against the live :9000 for the
+real files, POST-relay guard, and a drift test that pins `installer.MEDIA_BACKENDS`).
+
+What the port actually had to learn (each one is a bug a bulk rewrite would ship):
+
+* **`lines` defaults differ per route** — 100 service logs, 200 ComfyUI, 300 media
+  backends. `lines_from_query` now takes the default instead of hardcoding 100.
+* **A missing log means opposite things** — ComfyUI answers `success: false` with the
+  launch hint (exact string, em-dash and both script names), a media backend answers
+  `success: true` with `logs: ""`.
+* **`tail_file` splits on every `str.splitlines` boundary**, so a progress bar's bare
+  `\r` is a line ending, and it reads backwards in 64 KiB chunks capped at 512 KiB.
+  Invalid UTF-8 becomes U+FFFD on both sides (`errors='replace'` vs `from_utf8_lossy`).
+* **`_friends_load`'s bare `except` is the contract** — missing store, empty file,
+  `not json`, and a top-level object are all `[]`. The first cut relayed on an empty
+  file; the parity test caught it.
+* **The media slug is checked before the filesystem**, so `?slug=../../etc/passwd` is a
+  400 without a path join, and the 13 `MEDIA_BACKENDS` keys are literals in Rust with a
+  test that fails if installer.py grows the dict.
+* **Only an unresolvable HOME relays.** `Path.home()` is `expanduser('~')`, so HOME /
+  USERPROFILE is the same source the backend uses; no HOME means the shell cannot know
+  which store it would read, so it forwards.
+
+Phase status: `/.shell/info` now reports `A.1 + D.4 + D.5` with 12 API reads answered.
+**Not cut over** — `:3000` still runs the D.3 build; the cut-over is batched with later
+work on j's call (`rust-live.sh on` restarts the live unit).

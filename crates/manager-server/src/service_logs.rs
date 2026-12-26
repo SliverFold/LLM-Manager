@@ -196,7 +196,9 @@ pub fn service_logs(services: &Value, key: &str, lines: usize, home: &Path) -> R
 
 /// `request.args.get('lines', 100, type=int)`: missing, empty or unparseable all
 /// mean 100; a parseable value is used as-is (tail_file clamps to >= 1).
-fn lines_from_query(query: Option<&str>) -> usize {
+/// `request.args.get('lines', DEFAULT, type=int)` — DEFAULT differs per route
+/// (100 for service logs, 200 for ComfyUI, 300 for media backends).
+pub(crate) fn lines_from_query(query: Option<&str>, default: usize) -> usize {
     query
         .unwrap_or("")
         .split('&')
@@ -213,7 +215,7 @@ fn lines_from_query(query: Option<&str>) -> usize {
                 .ok()
                 .map(|n| n.clamp(0, i64::MAX as i128) as usize)
         })
-        .unwrap_or(100)
+        .unwrap_or(default)
 }
 
 fn not_found_json() -> Response {
@@ -236,13 +238,10 @@ pub async fn handle_service_logs(
         .config_dir
         .as_ref()
         .and_then(|dir| read_services(dir));
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/"));
+    let home = crate::home_logs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
     let local = table.as_ref().map(|t| {
         if t.get(&key).is_some() {
-            service_logs(t, &key, lines_from_query(query.as_deref()), &home)
+            service_logs(t, &key, lines_from_query(query.as_deref(), 100), &home)
         } else {
             not_found_json()
         }
@@ -376,17 +375,20 @@ mod tests {
 
     #[test]
     fn lines_param_follows_flask_arg_semantics() {
-        assert_eq!(lines_from_query(None), 100);
-        assert_eq!(lines_from_query(Some("")), 100);
-        assert_eq!(lines_from_query(Some("lines=25")), 25);
-        assert_eq!(lines_from_query(Some("other=1&lines=7")), 7);
-        assert_eq!(lines_from_query(Some("lines=abc")), 100);
-        assert_eq!(lines_from_query(Some("lines=12.5")), 100);
-        assert_eq!(lines_from_query(Some("lines=")), 100);
+        assert_eq!(lines_from_query(None, 100), 100);
+        assert_eq!(lines_from_query(Some(""), 100), 100);
+        assert_eq!(lines_from_query(Some("lines=25"), 100), 25);
+        assert_eq!(lines_from_query(Some("other=1&lines=7"), 100), 7);
+        assert_eq!(lines_from_query(Some("lines=abc"), 100), 100);
+        assert_eq!(lines_from_query(Some("lines=12.5"), 100), 100);
+        assert_eq!(lines_from_query(Some("lines="), 100), 100);
         // Flask's int() has no width limit, so a silly-big count must not
         // silently become 100 lines; a negative one is clamped by tail_file.
-        assert_eq!(lines_from_query(Some("lines=99999999999")), 99_999_999_999);
-        assert_eq!(lines_from_query(Some("lines=-4")), 0);
+        assert_eq!(lines_from_query(Some("lines=99999999999"), 100), 99_999_999_999);
+        assert_eq!(lines_from_query(Some("lines=-4"), 100), 0);
+        // ...and the default is per route: ComfyUI 200, media backends 300.
+        assert_eq!(lines_from_query(None, 200), 200);
+        assert_eq!(lines_from_query(Some("lines=abc"), 300), 300);
     }
 
     #[test]
