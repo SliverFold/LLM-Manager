@@ -1341,47 +1341,58 @@ def index():
         'frontend': 'http://{}:3000'.format(request.host.split(':')[0])
     })
 
-def save_services_config():
-    """Save the service config to file — atomically (temp + fsync + rename).
+def _write_json_atomic(path, payload, indent=4, ensure_ascii=True, private=False):
+    """Write a JSON config file so a reader in ANOTHER process can never see it
+    half-made (temp + fsync + rename, one temp per writer).
 
-    Phase D puts a SECOND process on the read side of this file: the Rust
-    shell answers the read-only card endpoints straight from services.json.
-    A plain open(...,'w') truncates the file first, so a reader landing in
-    that window gets a zero-length or half-written JSON — the shell would
-    answer the dashboard with an empty card list. os.replace is atomic
-    within a filesystem: a reader sees either the whole old file or the
-    whole new one. The chmod runs on the temp file BEFORE the swap, because
-    services.json holds every card's api_key and creating it at the shared
-    path first would flash it with umask permissions.
+    app.py used to have exactly one reader of its config files: itself. Phase D
+    of the Rust port added a second one — the shell answers the read-only card
+    endpoints by opening these files directly, and it knows nothing about
+    Flask's threads or locks. A plain open(path, 'w') truncates the file to zero
+    bytes before refilling it, so a read landing in that window gets an empty or
+    partial document; os.replace is atomic within a filesystem, so a reader sees
+    either the whole old file or the whole new one.
 
-    The temp name carries the pid and thread id: dashboard requests run on
-    several Flask threads and the updater thread saves too, so two writers can
-    be in flight at once. On one shared temp name their json.dump output
-    interleaves into a single garbage document, and the last replace() promotes
-    that garbage over a good config.
+    The temp name carries pid and thread id because writers overlap: dashboard
+    requests run on several Flask threads and the updater thread writes too. Two
+    writers on one shared temp name interleave their json.dump output into a
+    single garbage document, and whichever replace() lands last promotes it over
+    good data. private=True chmods the temp BEFORE the swap — services.json
+    holds every card's api_key and must never flash into the shared path at
+    umask permissions.
     """
-    tmp = CONFIG_FILE.with_name('{}.{}.{}.tmp'.format(
-        CONFIG_FILE.name, os.getpid(), threading.get_ident()))
+    tmp = path.with_name('{}.{}.{}.tmp'.format(
+        path.name, os.getpid(), threading.get_ident()))
     try:
         with open(tmp, 'w', encoding='utf-8') as f:
-            json.dump(SERVICES, f, indent=4, ensure_ascii=False)
+            json.dump(payload, f, indent=indent, ensure_ascii=ensure_ascii)
             f.flush()
             os.fsync(f.fileno())
-        # services.json holds every card's api_key — keep it owner-only.
-        try:
-            os.chmod(tmp, 0o600)
-        except OSError:
-            pass
-        os.replace(tmp, CONFIG_FILE)
+        if private:
+            # Tolerant: the mode is a hardening step, not the point of the save,
+            # and a filesystem that has no chmod must not lose the config.
+            try:
+                os.chmod(tmp, 0o600)
+            except OSError:
+                pass
+        os.replace(tmp, path)
     except BaseException:
         # A writer that dies (disk full, unserializable value, signal) leaves
         # the good file in place and no litter behind: config/ is also the
         # directory the stack export walks for *.json.
         try:
-            os.unlink(tmp)
+            tmp.unlink()
         except OSError:
             pass
         raise
+
+
+def save_services_config():
+    """Save the service config to file. Owner-only (api_keys) and atomic: the
+    Rust shell reads this file from its own process, and this runs on several
+    Flask threads plus the updater thread — see _write_json_atomic."""
+    _write_json_atomic(CONFIG_FILE, SERVICES, indent=4, ensure_ascii=False,
+                       private=True)
 
 # Sidebar chat-button order. Lives server-side (NOT browser localStorage) so
 # the order survives a reboot/ephemeral profile and is identical from every
@@ -1430,8 +1441,9 @@ def set_chat_order():
             clean.append(k)
     try:
         CHAT_ORDER_FILE.parent.mkdir(parents=True, exist_ok=True)
-        with open(CHAT_ORDER_FILE, 'w', encoding='utf-8') as f:
-            json.dump(clean, f, indent=4, ensure_ascii=False)
+        # Atomic: the Rust shell answers GET /api/chat-order by reading this
+        # file from its own process while these POSTs run on Flask threads.
+        _write_json_atomic(CHAT_ORDER_FILE, clean, indent=4, ensure_ascii=False)
     except Exception as e:
         return jsonify({'success': False, 'message': str(e)}), 500
     return jsonify({'success': True, 'order': clean})
@@ -1485,8 +1497,9 @@ def set_card_order():
     }
     try:
         CARD_ORDER_FILE.parent.mkdir(parents=True, exist_ok=True)
-        with open(CARD_ORDER_FILE, 'w', encoding='utf-8') as f:
-            json.dump(clean, f, indent=4, ensure_ascii=False)
+        # Atomic: the Rust shell answers GET /api/card-order by reading this
+        # file from its own process while these POSTs run on Flask threads.
+        _write_json_atomic(CARD_ORDER_FILE, clean, indent=4, ensure_ascii=False)
     except Exception as e:
         return jsonify({'success': False, 'message': str(e)}), 500
     return jsonify({'success': True, 'order': clean})
@@ -13777,10 +13790,9 @@ def _load_settings():
     return {}
 
 def _save_settings(settings):
-    tmp = SETTINGS_FILE.with_name(SETTINGS_FILE.name + '.tmp')
-    with open(tmp, 'w', encoding='utf-8') as f:
-        json.dump(settings, f, indent=2)
-    os.replace(tmp, SETTINGS_FILE)
+    # Atomic + one temp per writer: the shell answers GET /api/settings by
+    # reading this file itself, and two dashboard tabs can save at once.
+    _write_json_atomic(SETTINGS_FILE, settings, indent=2)
 
 @app.route('/api/settings')
 def get_settings():
