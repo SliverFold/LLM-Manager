@@ -39,6 +39,32 @@ jobs:
         run: python tests/test_gpu_and_logs.py
       - run: python scripts/smoke_test.py
 
+  # The Rust side had no CI at all before this: the crates only compiled on a
+  # version TAG (windows-package.yml's rust-build job, appimage.yml), and their
+  # unit tests -- proxy stamp matrix, hop-by-hop strip, the Phase D config
+  # readers -- never ran anywhere. So a push could break the MSVC build of the
+  # shell or the shim for weeks before a release found out. This shard is the
+  # every-push check: tests for the server-side crates, and a compile of the
+  # Tauri window on both toolchains (its tests need a display, so it is
+  # built, not tested).
+  rust:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      # manager-window links against webkit2gtk on Linux (the AppImage builder
+      # gets it from the host; a runner needs the -dev packages). Windows has
+      # WebView2 in the image already.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libglib2.0-dev libgtk-3-dev pkg-config
+      - name: Rust unit tests (shell proxy, config readers, shim)
+        run: cargo test -p manager-server -p manager-shim -p manager
+      - name: Tauri window compiles
+        run: cargo build -p manager-window
+
   # The frontend has no runtime on these shards, but its build failures ARE the
   # release's failures: appimage.yml compiles it on a tag push and nothing else
   # ever has. Node 20 on purpose -- it mirrors appimage.yml, because npm's
