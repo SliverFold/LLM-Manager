@@ -84,7 +84,11 @@ Engines (llmster/vLLM, multi-GB) are out of scope — no Manager rewrite touches
   `manager shell` (SHELL_PORT env; PR_SET_PDEATHSIG so no orphan ever holds
   the port) and a watcher closes the window if the backend dies.
   Packaging: build_appimage bundles it when present; AppRun `gui` honors
-  `MANAGER_WINDOW=1` (falls back to python GUI). Verify: `bridge_e2e.py`.
+  `MANAGER_WINDOW=1` (falls back to python GUI). Verify: `bridge_e2e.py` —
+  PASS on the live Wayland session 2026-12-26 (shim injected, app_kind
+  rust-window, copy_text/set_theme True, open_webui ok + non-local rejected;
+  the page's own clipboard read is refused by WebKit, the Rust command still
+  returns True — expected).
   Windows build needs MSVC + WebView2 — CI follow-up, not cross-buildable
   from here.
 - **C — shim + metrics polling + static serving** as one small Rust binary.
@@ -147,6 +151,14 @@ the live install. `on` renders `packaging/llm-manager-rust.service` (template,
 both enablement and state, and `reset-failed`s the Next unit — next-server
 standalone ignores SIGTERM, so its stop times out at 90 s and leaves it failed.
 Whichever frontend was last chosen is the one enabled at boot.
+
+`./rust-live.sh verify` is read-only and safe at any moment: it re-runs the
+caller matrix against the live port — unit active/enabled, the public Serve URL
+resolved from the entry whose line reads `proxy http://127.0.0.1:3000` (not the
+first https line: a box can hold 19443/8443/9443), LAN socket unpaired (403) and
+with the token (200), Serve-shaped loopback (200) vs tailnet peer via XFF (403 /
+200 with token) — and exits with the number of failures. Run it after a reboot or
+a token rotation, or before trusting the phone path while away from home.
 
 Verified on the real port, not a shadow: UI 200, static chunk 200 (14 KB),
 `/api/services` body md5-identical to the backend's, POST forwarded (405 both),
