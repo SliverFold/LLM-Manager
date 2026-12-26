@@ -7,10 +7,10 @@
 //! (ConnectInfo — clients cannot forge it), and fails closed if the probe
 //! errors or the backend is unreachable.
 
+use crate::flask_json::ApiResponse as Json;
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use serde_json::{json, Value};
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -36,7 +36,11 @@ fn autostart_file() -> PathBuf {
 }
 
 fn menu_file() -> PathBuf {
-    home().join(".local").join("share").join("applications").join(ENTRY_NAME)
+    home()
+        .join(".local")
+        .join("share")
+        .join("applications")
+        .join(ENTRY_NAME)
 }
 
 /// Same entry do_autostart() in AppRun writes (plus an explicit enabled flag
@@ -232,7 +236,10 @@ pub async fn handle_post(
         )
             .into_response();
     }
-    let want = parsed.get("enabled").and_then(Value::as_bool).unwrap_or(false);
+    let want = parsed
+        .get("enabled")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let target = parsed
         .get("target")
         .and_then(Value::as_str)
@@ -278,7 +285,9 @@ pub async fn handle_post(
         if let Err(e) = window_enable(&app) {
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "success": false, "message": format!("Autostart change failed: {e}") })),
+                Json(
+                    json!({ "success": false, "message": format!("Autostart change failed: {e}") }),
+                ),
             )
                 .into_response();
         }
@@ -297,7 +306,9 @@ pub async fn handle_post(
         if e.kind() != std::io::ErrorKind::NotFound {
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "success": false, "message": format!("Autostart change failed: {e}") })),
+                Json(
+                    json!({ "success": false, "message": format!("Autostart change failed: {e}") }),
+                ),
             )
                 .into_response();
         }
@@ -309,8 +320,8 @@ pub async fn handle_post(
             "path": autostart_file().to_string_lossy(),
             "message": "Autostart off — the login entry was removed; the app-menu entry stays.",
         })),
-        )
-            .into_response()
+    )
+        .into_response()
 }
 
 #[cfg(test)]

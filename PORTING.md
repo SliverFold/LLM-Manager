@@ -523,3 +523,55 @@ that releasing the port makes it bindable again.
 
 
 
+
+---
+
+## D.4 — `/api/service/<key>/logs` (the card log tail), and the byte oracle (2026-12-26)
+
+The last read the shell was relaying. `crates/manager-server/src/service_logs.rs` mirrors
+`_read_log_tail` (app.py:2164) — whole-file read (under `TAIL_CAP_MAX`), **LF-only split**
+(`\r\n` leaves trailing `\r`), last N lines, capped at 512 KiB with a leading
+`… [truncated] …` joined to the first kept line, plus `max_bytes`-truncation. A card with
+`log_file` is answered locally whether or not the file exists (missing → `200
+{success: false, message: "Log file does not exist"}`); a card without one, or an unknown
+card, still relays, because only app.py knows how to synthesize a tail for a card whose log
+path was never recorded.
+
+`tests/test_shell_parity_logs.py` re-implements `_read_log_tail` in Python as the oracle,
+feeds both sides the same config dir, and asserts on **bytes, not parsed JSON**:
+
+```
+canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n"
+assert shell.content == canonical.encode()
+```
+
+That byte comparison earned its keep immediately: the shell's six pre-existing local GETs
+(card-order, chat-order, version, settings, updater/mode, backups) were each **exactly one
+byte long** — `json_response` serialized with `value.to_string()` and dropped Flask's
+trailing newline. The browser never noticed, the dashboard never noticed, and it is precisely
+the class of drift a cut-over is supposed to be immune from. Fixed at the source:
+
+- **`crates/manager-server/src/flask_json.rs`** is now the one place that serializes an API
+  response the way Flask does — `sort_keys=True`, compact separators, `ensure_ascii=True`
+  (non-ASCII comes back as `\uXXXX`, the browser cannot tell, the bytes can), trailing
+  newline. `ApiResponse` wraps a value so the existing call sites keep their
+  `(StatusCode::X, ApiResponse(v)).into_response()` shape; `config_read::json_response` and
+  the 404 helper use the same body function. `proxy.rs` deliberately does **not** reserialize
+  relayed bodies — the backend's bytes are already canonical.
+
+Counts after this step: **47 Rust tests** (29 manager-server, 10 manager-shim, 5 manager,
+3 manager-net), **908 Python tests pass** in the clone with 108 skipped, and the parity
+suite runs 19 shell-vs-oracle cases plus a live leg against `:9000` that compares raw bytes
+on every card whose log file is not being written this second.
+
+Two live facts recorded while proving it:
+
+- `GET /api/autostart` is **meant** to differ from the backend: the shell answers the
+  AppImage card's shape (`appimage`, `path`, and the backend's state nested under `service`),
+  the backend answers its own state flat. The clone's answer is byte-identical to what
+  `:3000` serves today — the probe marks it DIFF and that is correct.
+- The live shell (built before `flask_json`) emits raw em-dashes in `message`; Flask emits
+  `\u2014`. Same JSON, different bytes. `flask_json` closes that too.
+
+**Rehearsal, not a cut-over:** every check above ran on throwaway ports in the clone
+(`rust-live.sh` was not run, `:3000` was not restarted, nothing was pushed).

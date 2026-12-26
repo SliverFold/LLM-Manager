@@ -27,7 +27,9 @@ use tower_http::services::ServeDir;
 
 pub mod autostart;
 pub mod config_read;
+pub mod flask_json;
 pub mod proxy;
+pub mod service_logs;
 
 #[derive(Debug)]
 pub struct Config {
@@ -49,8 +51,7 @@ impl Config {
                 .ok()
                 .and_then(|p| p.parse().ok())
                 .unwrap_or(3000),
-            host: std::env::var("SHELL_HOST")
-                .unwrap_or_else(|_| "127.0.0.1".to_string()),
+            host: std::env::var("SHELL_HOST").unwrap_or_else(|_| "127.0.0.1".to_string()),
             backend: std::env::var("BACKEND_ORIGIN")
                 .unwrap_or_else(|_| "http://127.0.0.1:9000".to_string()),
             static_dir: std::env::var("STATIC_DIR")
@@ -64,7 +65,7 @@ async fn shell_info() -> impl IntoResponse {
     Json(json!({
         "ok": true,
         "shell": "manager-server",
-        "phase": "A.1 + D.3",
+        "phase": "A.1 + D.4",
         "answered_by_rust": [
             "GET /",
             "/_next/*",
@@ -77,6 +78,7 @@ async fn shell_info() -> impl IntoResponse {
             "GET /api/settings",
             "GET /api/updater/mode",
             "GET /api/backups",
+            "GET /api/service/<key>/logs",
         ],
     }))
 }
@@ -115,8 +117,10 @@ async fn cache_control(req: Request, next: axum::middleware::Next) -> Response {
     } else {
         "no-cache"
     };
-    res.headers_mut()
-        .insert(axum::http::header::CACHE_CONTROL, HeaderValue::from_static(cc));
+    res.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        HeaderValue::from_static(cc),
+    );
     res
 }
 
@@ -160,8 +164,8 @@ pub async fn run() {
     // make-service below and survives into this chain).
     let p2 = proxy.clone();
     let static_dir = cfg.static_dir.clone();
-    let static_then_api = ServeDir::new(&static_dir).fallback(tower::service_fn(
-        move |req: Request| {
+    let static_then_api =
+        ServeDir::new(&static_dir).fallback(tower::service_fn(move |req: Request| {
             let proxy = p2.clone();
             async move {
                 let peer = req
@@ -171,8 +175,7 @@ pub async fn run() {
                     .unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], 0)));
                 Ok::<_, Infallible>(proxy.forward(req, peer).await)
             }
-        },
-    ));
+        }));
 
     let app = Router::new()
         .route("/.shell/info", get(shell_info))
@@ -205,6 +208,12 @@ pub async fn run() {
         .route(
             "/api/backups",
             get(config_read::handle_backups).fallback(api_any),
+        )
+        // Phase D.4: the log tails. Same rule as above — GET only; any other
+        // method on the same path relays, so there is still exactly one writer.
+        .route(
+            "/api/service/{key}/logs",
+            get(service_logs::handle_service_logs).fallback(api_any),
         )
         .route("/api/{*rest}", any(api_any))
         .with_state(proxy)

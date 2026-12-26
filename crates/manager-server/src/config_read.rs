@@ -36,7 +36,9 @@ use crate::proxy;
 /// Card ids the Python side accepts in card_order.json (app.py:1427-1428).
 /// Kept as literals on purpose: they are the shipped sidebar's fixed cards,
 /// and the parity test fails loudly if app.py's lists ever drift.
-const CARD_ORDER_LEFT: [&str; 6] = ["comfy", "backend", "frontend", "training", "system", "media"];
+const CARD_ORDER_LEFT: [&str; 6] = [
+    "comfy", "backend", "frontend", "training", "system", "media",
+];
 const CARD_ORDER_RIGHT: [&str; 4] = ["totals", "throughput", "benchmark", "livebench"];
 
 pub struct ConfigPaths {
@@ -74,8 +76,16 @@ pub fn paths() -> &'static ConfigPaths {
     P.get_or_init(ConfigPaths::from_env)
 }
 
-fn json_response(value: Value) -> Response {
-    ([(header::CONTENT_TYPE, "application/json")], value.to_string()).into_response()
+pub(crate) fn json_response(value: Value) -> Response {
+    // Flask's jsonify ends EVERY body with a newline and serializes with
+    // sorted keys + ensure_ascii; flask_json does that byte-for-byte, which is
+    // what the parity tests check (tests/test_shell_parity_logs.py compares
+    // raw bytes, and that is how the one-byte difference was caught).
+    (
+        [(header::CONTENT_TYPE, "application/json")],
+        crate::flask_json::flask_json_body(&value),
+    )
+        .into_response()
 }
 
 /// Read a JSON file the same way app.py does: any error means "no data".
@@ -105,10 +115,7 @@ pub fn card_order() -> Option<Response> {
     let data = read_json(&dir.join("card_order.json"));
     let (left, right) = match data.as_ref().and_then(Value::as_object) {
         Some(map) => (
-            clean_card_list(
-                map.get("left").and_then(Value::as_array),
-                &CARD_ORDER_LEFT,
-            ),
+            clean_card_list(map.get("left").and_then(Value::as_array), &CARD_ORDER_LEFT),
             clean_card_list(
                 map.get("right").and_then(Value::as_array),
                 &CARD_ORDER_RIGHT,
@@ -117,7 +124,9 @@ pub fn card_order() -> Option<Response> {
         // app.py only trusts a dict; a list or garbage means "no saved order".
         _ => (Vec::new(), Vec::new()),
     };
-    Some(json_response(json!({ "order": { "left": left, "right": right } })))
+    Some(json_response(
+        json!({ "order": { "left": left, "right": right } }),
+    ))
 }
 
 /// app.py:1380 _CHAT_MEDIA_RE — ^(comfyui|radiance|paiton-[a-z0-9_.-]+|backend-[a-z0-9_.-]+)$, IGNORECASE.
@@ -130,9 +139,9 @@ fn is_chat_media_key(k: &str) -> bool {
     for prefix in ["paiton-", "backend-"] {
         if let Some(rest) = lower.strip_prefix(prefix) {
             if !rest.is_empty()
-                && rest
-                    .chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '.' | '-'))
+                && rest.chars().all(|c| {
+                    c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '.' | '-')
+                })
             {
                 return true;
             }
@@ -261,7 +270,10 @@ pub fn backups() -> Option<Response> {
             }));
         }
         items.sort_by(|a, b| {
-            b["name"].as_str().unwrap_or("").cmp(a["name"].as_str().unwrap_or(""))
+            b["name"]
+                .as_str()
+                .unwrap_or("")
+                .cmp(a["name"].as_str().unwrap_or(""))
         });
     }
     Some(json_response(json!({ "success": true, "backups": items })))
@@ -270,7 +282,7 @@ pub fn backups() -> Option<Response> {
 /// Route glue: answer locally when the data was located, otherwise relay the
 /// original request to the backend untouched (same stamps as every other
 /// /api/* call, so the backend's locality wall sees the same thing).
-async fn serve_local(
+pub(crate) async fn serve_local(
     local: Option<Response>,
     proxy: proxy::Proxy,
     req: Request,
@@ -288,45 +300,27 @@ async fn serve_local(
     }
 }
 
-pub async fn handle_card_order(
-    State(proxy): State<proxy::Proxy>,
-    req: Request,
-) -> Response {
+pub async fn handle_card_order(State(proxy): State<proxy::Proxy>, req: Request) -> Response {
     serve_local(card_order(), proxy, req).await
 }
 
-pub async fn handle_chat_order(
-    State(proxy): State<proxy::Proxy>,
-    req: Request,
-) -> Response {
+pub async fn handle_chat_order(State(proxy): State<proxy::Proxy>, req: Request) -> Response {
     serve_local(chat_order(), proxy, req).await
 }
 
-pub async fn handle_manager_version(
-    State(proxy): State<proxy::Proxy>,
-    req: Request,
-) -> Response {
+pub async fn handle_manager_version(State(proxy): State<proxy::Proxy>, req: Request) -> Response {
     serve_local(manager_version(), proxy, req).await
 }
 
-pub async fn handle_settings(
-    State(proxy): State<proxy::Proxy>,
-    req: Request,
-) -> Response {
+pub async fn handle_settings(State(proxy): State<proxy::Proxy>, req: Request) -> Response {
     serve_local(settings(), proxy, req).await
 }
 
-pub async fn handle_updater_mode(
-    State(proxy): State<proxy::Proxy>,
-    req: Request,
-) -> Response {
+pub async fn handle_updater_mode(State(proxy): State<proxy::Proxy>, req: Request) -> Response {
     serve_local(updater_mode(), proxy, req).await
 }
 
-pub async fn handle_backups(
-    State(proxy): State<proxy::Proxy>,
-    req: Request,
-) -> Response {
+pub async fn handle_backups(State(proxy): State<proxy::Proxy>, req: Request) -> Response {
     serve_local(backups(), proxy, req).await
 }
 
@@ -543,6 +537,9 @@ mod tests {
         let _g = lock();
         dir();
         fs::remove_dir_all(dir().join("backups")).ok();
-        assert_eq!(body(backups().unwrap()), json!({"success": true, "backups": []}));
+        assert_eq!(
+            body(backups().unwrap()),
+            json!({"success": true, "backups": []})
+        );
     }
 }
