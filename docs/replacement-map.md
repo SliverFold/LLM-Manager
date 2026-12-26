@@ -189,6 +189,15 @@ better on its own — the cards that should keep rendering when the backend is d
 (`/api/services`, `/api/gpu`, `/api/system`, `/api/totals`). Full replacement is a rewrite
 of the product's other half; it needs a reason stronger than language preference.
 
+## D.6 — `proc_state` is not rewritten, it is *fallen back to*
+
+`GET /api/gpu` stays a relay while the backend answers; the shell answers it from amdgpu
+sysfs **only when the relay hits a connection error** (`proxy::forward_or` + `e.is_connect()`).
+That is the rule the `proc_state` bucket needs: a live-state route rewritten to answer
+always would silently disagree with the backend (its 1 h name cache, its 2 s poll caching,
+rocm-smi's card names), and a fallback that also fires on a *bad* answer would hide a dying
+manager. Names degrade to `AMD GPU <idx>`; numbers are live sysfs.
+
 ## D.5 — the three that moved out of `file_read`
 
 `GET /api/comfyui/logs`, `GET /api/media/backend/logs`, `GET

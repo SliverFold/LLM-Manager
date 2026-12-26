@@ -143,7 +143,7 @@ class Shell:
             self.proc.kill()
 
 
-def envelope(payload: dict) -> bytes:
+def envelope(payload) -> bytes:  # dict OR list — Flask jsonify's either
     """The exact bytes Flask's `jsonify` sends for this payload: compact
     separators, sorted keys, ensure_ascii, trailing newline. The shell is
     compared against THAT, not against a parsed-JSON equality, because a

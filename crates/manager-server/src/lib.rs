@@ -27,6 +27,7 @@ use tower_http::services::ServeDir;
 
 pub mod autostart;
 pub mod config_read;
+mod gpu_state;
 pub mod flask_json;
 pub mod home_logs;
 pub mod proxy;
@@ -66,7 +67,7 @@ async fn shell_info() -> impl IntoResponse {
     Json(json!({
         "ok": true,
         "shell": "manager-server",
-        "phase": "A.1 + D.4 + D.5",
+        "phase": "A.1 + D.4 + D.5 + D.6",
         "answered_by_rust": [
             "GET /",
             "/_next/*",
@@ -84,6 +85,10 @@ async fn shell_info() -> impl IntoResponse {
             "GET /api/media/backend/logs",
             "GET /api/model-access/friends",
         ],
+        // Relay-first routes the shell answers for itself ONLY if the backend
+        // is not listening at all (crashed / restarting). A backend that
+        // answers badly keeps its own error.
+        "fallback_when_backend_unreachable": ["GET /api/gpu (amdgpu sysfs)"],
     }))
 }
 
@@ -233,6 +238,14 @@ pub async fn run() {
         .route(
             "/api/model-access/friends",
             get(home_logs::handle_friends).fallback(api_any),
+        )
+        // Phase D.6: a live-state route the shell answers ONLY when the backend
+        // is not listening at all (crashed/restarting), so the GPU panel keeps
+        // reporting real sysfs numbers over a 502 wall. While the backend is up
+        // this is relayed byte-for-byte, names and caching included.
+        .route(
+            "/api/gpu",
+            get(gpu_state::handle_relay_or_sysfs),
         )
         .route("/api/{*rest}", any(api_any))
         .with_state(proxy)

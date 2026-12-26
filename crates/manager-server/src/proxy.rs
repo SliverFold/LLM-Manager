@@ -288,6 +288,21 @@ impl Proxy {
     }
 
     pub async fn forward(&self, req: Request, peer: SocketAddr) -> Response<Body> {
+        self.forward_or(req, peer, |_| None).await
+    }
+
+    /// `forward`, plus one chance to answer for ourselves when the relay could
+    /// not happen. The closure gets the reqwest error and returns `None` to
+    /// keep the 502 — a timeout, a reset mid-body or a protocol error is the
+    /// backend's business; only `is_connect()` ("nothing listening on that
+    /// port") means the backend is not there at all. That distinction is what
+    /// keeps a broken backend visible instead of papered over.
+    pub async fn forward_or(
+        &self,
+        req: Request,
+        peer: SocketAddr,
+        fallback: impl FnOnce(&reqwest::Error) -> Option<Response<Body>>,
+    ) -> Response<Body> {
         if wants_ws_upgrade(req.headers()) {
             return self.relay_upgrade(req, peer).await;
         }
@@ -338,6 +353,9 @@ impl Proxy {
             Ok(r) => r,
             Err(e) => {
                 tracing::warn!(%url, error = %e, "proxy upstream unreachable");
+                if let Some(local) = fallback(&e) {
+                    return local;
+                }
                 return Response::builder()
                     .status(StatusCode::BAD_GATEWAY)
                     .body(Body::from("backend unreachable"))

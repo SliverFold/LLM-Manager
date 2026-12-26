@@ -611,3 +611,32 @@ What the port actually had to learn (each one is a bug a bulk rewrite would ship
 Phase status: `/.shell/info` now reports `A.1 + D.4 + D.5` with 12 API reads answered.
 **Not cut over** — `:3000` still runs the D.3 build; the cut-over is batched with later
 work on j's call (`rust-live.sh on` restarts the live unit).
+
+---
+
+# D.6 — `/api/gpu` answered ONLY when the backend is not listening (clone, 2026-12-26)
+
+A different shape from D.1-D.5, and worth its own phase: live-state routes cannot be
+byte-parity rewrites while the backend is up. `proxy::forward_or` gives a route one chance
+to answer for itself, and the handler restricts that to `e.is_connect()` — "nothing
+listening on the backend port". A backend that answers 500 keeps its 500 (test:
+`test_a_broken_backend_keeps_its_500`), so a failing manager never becomes invisible.
+
+`crates/manager-server/src/gpu_state.rs` mirrors `app.py:_gpu_amd_sysfs` + `_hwmon_sensors`
++ `_amd_power_avg` (amdgpu sysfs, no subprocess). `MANAGER_DRM_DIR` redirects the card dir
+so the fixture is testable.
+
+Verification, since there is no live byte-comparison to win:
+* `tests/test_shell_parity_gpu.py` lifts those three functions **out of app.py by AST**,
+  rewrites their `'/sys/class/drm'` literal to a fabricated two-card tree, and compares the
+  shell's fallback answer **byte for byte** against Flask's bytes of that answer. (Rewriting
+  the literal rather than subclassing `Path`: 3.13 rewrote pathlib and a custom `__new__` is
+  no longer a reliable seam — the first attempt silently read the real sysfs on 3.14.)
+* relay-untouched (stub answers 418, shell relays it) and a 500 stays a 500;
+* real machine: card count / index / vendor / total VRAM agree with live `:9000`;
+  utilisation, power and temperature are live reads and are not byte-stable.
+
+Degradation kept honest: card **names** come from rocm-smi in Python, so the fallback uses
+`AMD GPU <idx>` — the same string Python falls back to when rocm-smi has no `Card Series`.
+`cargo test -p manager-server` 35 green; 58 shell parity tests green. Still not cut over.
+
