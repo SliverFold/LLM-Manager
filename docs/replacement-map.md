@@ -198,6 +198,16 @@ always would silently disagree with the backend (its 1 h name cache, its 2 s pol
 rocm-smi's card names), and a fallback that also fires on a *bad* answer would hide a dying
 manager. Names degrade to `AMD GPU <idx>`; numbers are live sysfs.
 
+## D.7 groundwork — the probe comes before the assembly
+
+`GET /api/services` needs one answer no file holds: the context window the engine
+*actually runs*. `crates/manager-server/src/live_ctx.rs` mirrors `app.py:live_context`
+(`/props` `n_ctx` → `/v1/models` `max_model_len` / `max_context_length` → configured
+launch value; 1.2 s probes, 10 s per-key cache) and `installer._port_listening`
+(listener-table snapshot → per-port cache → 0.35 s connect only if the table cannot be
+read). The gate matters: without it a stopped card costs two timeouts instead of one
+table read. D.8 assembles the payload on top of it.
+
 ## D.5 — the three that moved out of `file_read`
 
 `GET /api/comfyui/logs`, `GET /api/media/backend/logs`, `GET

@@ -640,3 +640,38 @@ Degradation kept honest: card **names** come from rocm-smi in Python, so the fal
 `AMD GPU <idx>` — the same string Python falls back to when rocm-smi has no `Card Series`.
 `cargo test -p manager-server` 35 green; 58 shell parity tests green. Still not cut over.
 
+---
+
+# D.7 groundwork — the engine probe, mirrored before the route that needs it (clone, 2026-12-26)
+
+`/api/services` is the deepest read left: per card it wants
+`name/port/gpus/default_params/loader/chat_harness/model/full_name` (files),
+`check_service_status` (port + PID), `_shim_enabled_for`, `_watchdog_view`,
+`prepare_phase` (log parse) and `live_context` — the last one answerable only by
+**asking the engine**. So the probe is mirrored first, on its own, in
+`crates/manager-server/src/live_ctx.rs`:
+
+* `/props` → `n_ctx` (llama.cpp/LM Studio), else `/v1/models` →
+  `max_model_len` / `max_context_length` (vLLM/Paiton/Radiance), else the
+  configured launch value. 1.2 s per probe, 10 s per-key answer cache.
+* Gated by `installer._port_listening` semantics: listener-table snapshot (3 s)
+  → per-port answer cache → real connect (0.35 s) only if the table cannot be
+  read. That gate is why a stopped card costs a table read instead of two
+  timeouts, and it is the part a naive port would drop.
+* Python's odd corners preserved: `int(n_ctx or 0) or None` (0 means "nothing
+  learned" → still ask `/v1/models`), `int("12.5")` raising (→ configured value),
+  the configured-key order with its `break` inside `if v:` (a present but
+  unparseable value stops the search rather than falling through), and no number
+  at all instead of an invented one.
+
+Two test files, same case names: `live_ctx.rs::tests` drives a canned HTTP server
+with per-path hit counters (so "cached" means *no probe was paid for*, not just
+the same answer), and `tests/test_shell_parity_live_ctx.py` lifts the real
+`live_context` + installer's port helpers out of the repo by AST and drives them
+against the same stubs. Either side's rules drifting fails a test that names the
+case. `cargo test -p manager-server` 42 green; `tests/test_shell_*.py` 66 green;
+full clone suite 937 passed / 108 skipped. No route changed, so nothing to cut over.
+
+Next: D.8 assembles `/api/services` (needs `check_service_status`, `_shim_enabled_for`,
+`_watchdog_view`, `prepare_phase` on top of this probe).
+

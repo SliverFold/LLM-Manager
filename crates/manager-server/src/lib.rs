@@ -29,6 +29,9 @@ pub mod autostart;
 pub mod config_read;
 mod gpu_state;
 pub mod flask_json;
+/// The engine context probe (`app.py:live_context`) — D.7 groundwork, not yet
+/// wired into a route; see the module docs.
+pub mod live_ctx;
 pub mod home_logs;
 pub mod proxy;
 pub mod service_logs;
