@@ -26,6 +26,7 @@ use tower::ServiceExt;
 use tower_http::services::ServeDir;
 
 pub mod autostart;
+pub mod config_read;
 pub mod proxy;
 
 #[derive(Debug)]
@@ -63,8 +64,18 @@ async fn shell_info() -> impl IntoResponse {
     Json(json!({
         "ok": true,
         "shell": "manager-server",
-        "phase": "A.1",
-        "answered_by_rust": ["GET /", "/_next/*", "/api/autostart", "/.shell/info", "308 /api/* -> no-slash"],
+        "phase": "A.1 + D.2",
+        "answered_by_rust": [
+            "GET /",
+            "/_next/*",
+            "/api/autostart",
+            "/.shell/info",
+            "308 /api/* -> no-slash",
+            "GET /api/card-order",
+            "GET /api/chat-order",
+            "GET /api/manager/version",
+            "GET /api/settings",
+        ],
     }))
 }
 
@@ -166,6 +177,24 @@ pub async fn run() {
         .route(
             "/api/autostart",
             get(autostart::handle_get).post(autostart::handle_post),
+        )
+        // Phase D.1: read-only GETs the shell answers from the shared config
+        // tree. Other methods on the same paths (the writes) still relay.
+        .route(
+            "/api/card-order",
+            get(config_read::handle_card_order).fallback(api_any),
+        )
+        .route(
+            "/api/chat-order",
+            get(config_read::handle_chat_order).fallback(api_any),
+        )
+        .route(
+            "/api/manager/version",
+            get(config_read::handle_manager_version).fallback(api_any),
+        )
+        .route(
+            "/api/settings",
+            get(config_read::handle_settings).fallback(api_any),
         )
         .route("/api/{*rest}", any(api_any))
         .with_state(proxy)

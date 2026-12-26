@@ -1,0 +1,240 @@
+"""Phase D parity: the Rust shell's own answers vs app.py's.
+
+Four GETs (/api/card-order, /api/chat-order, /api/manager/version,
+/api/settings) are now answered by the shell from the shared config tree, so
+the only thing that matters is that the JSON is IDENTICAL to what the Python
+backend answers for the same files on this box. Those are checked against the
+live backend (:9000) with a shell on a THROWAWAY PORT — the dashboard's :3000
+is never touched, and nothing here writes: POST /api/card-order rewrites
+card_order.json wholesale, so the relay leg is proven against an in-test
+stub backend instead of the live one.
+"""
+
+import json
+import os
+import socket
+import subprocess
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+
+requests = pytest.importorskip("requests")
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BIN = os.path.join(REPO, "target", "release", "manager")
+BACKEND = os.environ.get("PARITY_BACKEND", "http://127.0.0.1:9000")
+CONFIG_DIR = os.environ.get(
+    "PARITY_CONFIG_DIR", os.path.expanduser("~/.local/share/llm-manager/config")
+)
+
+PATHS = [
+    "/api/card-order",
+    "/api/chat-order",
+    "/api/manager/version",
+    "/api/settings",
+]
+
+
+def free_port() -> int:
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+class _StubHandler(BaseHTTPRequestHandler):
+    """Echoes what the shell forwarded, and never writes anything."""
+
+    def _answer(self):
+        length = int(self.headers.get("content-length") or 0)
+        if length:
+            self.rfile.read(length)
+        self.server.seen.append(
+            {
+                "method": self.command,
+                "path": self.path,
+                "proxy": self.headers.get("x-manager-proxy"),
+                "remote": self.headers.get("x-manager-remote"),
+                "host": self.headers.get("host"),
+            }
+        )
+        body = json.dumps({"stub": True, **self.server.seen[-1]}).encode()
+        self.send_response(418)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    do_GET = do_POST = do_PUT = do_DELETE = _answer
+
+    def log_message(self, *a):  # keep pytest output clean
+        pass
+
+
+class StubBackend:
+    def __init__(self):
+        self.port = free_port()
+        self.srv = HTTPServer(("127.0.0.1", self.port), _StubHandler)
+        self.srv.seen = []
+        self.thread = threading.Thread(target=self.srv.serve_forever, daemon=True)
+        self.thread.start()
+
+    @property
+    def origin(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    def stop(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+
+class Shell:
+    """`manager shell` on a throwaway port."""
+
+    def __init__(self, backend: str | None = None, require_live_backend: bool = True, **env_extra):
+        if not os.access(BIN, os.X_OK):
+            pytest.skip(f"no release binary ({BIN}); run cargo build --release")
+        backend = backend or BACKEND
+        if require_live_backend:
+            try:
+                requests.get(f"{BACKEND}/api/card-order", timeout=2).raise_for_status()
+            except Exception as e:  # the control arm of the parity legs
+                pytest.skip(f"backend not answering at {BACKEND}: {e}")
+        self.port = free_port()
+        env = dict(os.environ)
+        env.update(
+            {
+                "SHELL_PORT": str(self.port),
+                "SHELL_HOST": "127.0.0.1",
+                "BACKEND_ORIGIN": backend,
+                "STATIC_DIR": os.path.join(REPO, "frontend", "out"),
+                "MANAGER_REPO_DIR": REPO,
+                "LLM_MANAGER_CONFIG_DIR": CONFIG_DIR,
+            }
+        )
+        env.update(env_extra)
+        self.log = open(os.devnull, "w")
+        self.p = subprocess.Popen(
+            [BIN, "shell"], env=env, cwd=REPO, stdout=self.log, stderr=self.log
+        )
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if self.p.poll() is not None:
+                pytest.fail(f"shell exited early (rc={self.p.returncode})")
+            try:
+                if requests.get(f"http://127.0.0.1:{self.port}/.shell/info", timeout=1).ok:
+                    return
+            except Exception:
+                time.sleep(0.15)
+        self.stop()
+        pytest.fail("shell did not come up on its port")
+
+    def stop(self):
+        self.p.terminate()
+        try:
+            self.p.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.p.kill()
+        self.log.close()
+
+
+@pytest.fixture(scope="module")
+def shell():
+    s = Shell()
+    yield s
+    s.stop()
+
+
+@pytest.mark.parametrize("path", PATHS)
+def test_shell_answer_matches_backend_json(shell, path):
+    got = requests.get(f"http://127.0.0.1:{shell.port}{path}", timeout=5)
+    want = requests.get(f"{BACKEND}{path}", timeout=5)
+    assert got.status_code == want.status_code, path
+    assert got.headers.get("content-type", "").startswith("application/json"), path
+    # Parse before comparing: key order is not the contract, the data is.
+    assert got.json() == want.json(), path
+
+
+def test_rust_leg_actually_answers_live_config(shell):
+    """Guard against a silent fallthrough: the migrated GET must be served by
+    the shell, and it must name the same card set the backend sees."""
+    info = requests.get(f"http://127.0.0.1:{shell.port}/.shell/info", timeout=5).json()
+    assert "GET /api/card-order" in info["answered_by_rust"]
+    order = requests.get(f"http://127.0.0.1:{shell.port}/api/card-order", timeout=5).json()
+    assert set(order) == {"order"} and set(order["order"]) == {"left", "right"}, order
+
+
+def test_write_methods_relay_with_the_stamps_on_migrated_paths():
+    """POST /api/card-order is app.py's to answer (it rewrites the file
+    wholesale, so probing the live one would reorder the user's sidebar).
+    Against a stub the relay leg is proven exactly, stamps included."""
+    stub = StubBackend()
+    s = Shell(backend=stub.origin, require_live_backend=False)
+    try:
+        r = requests.post(
+            f"http://127.0.0.1:{s.port}/api/card-order",
+            json={"left": [], "right": []},
+            timeout=5,
+        )
+        assert r.status_code == 418, r.status_code
+        echo = r.json()
+        assert echo["method"] == "POST" and echo["path"] == "/api/card-order", echo
+        assert echo["proxy"] == "1", echo  # X-Manager-Proxy stamp survived
+        assert echo["remote"], echo  # socket-peer stamp was attached
+    finally:
+        s.stop()
+        stub.stop()
+
+
+def test_missing_config_dir_relays_instead_of_guessing():
+    """The Phase D safety rule: with no config tree in its env the shell must
+    hand the GET to the backend rather than answer {'left': [], 'right': []}
+    from a directory it invented — the failure mode of a misconfigured unit."""
+    stub = StubBackend()
+    s = Shell(
+        backend=stub.origin,
+        require_live_backend=False,
+        LLM_MANAGER_CONFIG_DIR="",
+        MANAGER_REPO_DIR="",
+    )
+    try:
+        for path in ("/api/card-order", "/api/chat-order", "/api/manager/version",
+                 "/api/settings"):
+            r = requests.get(f"http://127.0.0.1:{s.port}{path}", timeout=5)
+            assert r.status_code == 418, (path, r.status_code, r.text[:120])
+            assert r.json()["stub"] is True, path
+    finally:
+        s.stop()
+        stub.stop()
+
+
+def test_trailing_slash_still_redirects_on_migrated_paths(shell):
+    """The 308 middleware has to win before the migrated GETs, exactly as it
+    did under Next for /api/peers/."""
+    r = requests.get(
+        f"http://127.0.0.1:{shell.port}/api/card-order/",
+        timeout=5,
+        allow_redirects=False,
+    )
+    assert r.status_code == 308, r.status_code
+    assert r.headers["location"] == "/api/card-order", r.headers.get("location")
+    assert (r.text or "").strip() == "", r.text
+
+def test_migrated_gets_survive_a_dead_backend():
+    """Hard proof the Rust leg is really answering: with BACKEND_ORIGIN
+    pointing at a port nobody owns, the migrated GETs still return the live
+    config's JSON while /api/services (still relayed) fails."""
+    s = Shell(backend=f"http://127.0.0.1:{free_port()}", require_live_backend=False)
+    try:
+        for path in ("/api/card-order", "/api/chat-order", "/api/settings"):
+            got = requests.get(f"http://127.0.0.1:{s.port}{path}", timeout=5)
+            want = requests.get(f"{BACKEND}{path}", timeout=5)
+            assert got.status_code == 200, (path, got.status_code, got.text[:120])
+            assert got.json() == want.json(), path
+        rel = requests.get(f"http://127.0.0.1:{s.port}/api/services", timeout=5)
+        assert rel.status_code >= 500, rel.status_code  # proof the backend is dead
+    finally:
+        s.stop()
