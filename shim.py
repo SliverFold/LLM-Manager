@@ -30,6 +30,7 @@ import http.client
 import json
 import os
 import signal
+import socket
 import sys
 import threading
 import time
@@ -178,6 +179,33 @@ class ShimStats:
         out['shim'] = {'public_port': self.public_port,
                        'upstream': f'{self.upstream_port}'}
         return out
+
+
+class _Server(ThreadingHTTPServer):
+    """A listener that OWNS its port, the way the Rust shim's does.
+
+    http.server sets SO_REUSEADDR, which on Windows is the permissive flag: a
+    second socket may then bind a port someone already holds (Windows has no
+    wildcard/specific overlap rule either), so two shims can end up
+    split-serving one public port while /stats reports both as healthy.
+    SO_EXCLUSIVEADDRUSE is the flag that means "this listener owns the port",
+    and SO_REUSEADDR must not be set alongside it — setting that one cancels
+    exclusivity. POSIX keeps the stock behaviour: SO_REUSEADDR there is about
+    TIME_WAIT, and the kernel refuses the overlap by itself.
+    """
+
+    if os.name == 'nt':
+        allow_reuse_address = False
+
+        def server_bind(self):
+            try:
+                self.socket.setsockopt(socket.SOL_SOCKET,
+                                       socket.SO_EXCLUSIVEADDRUSE, 1)
+            except OSError:
+                # A stack that refuses the option keeps the stock bind rather
+                # than losing the listener outright.
+                pass
+            super().server_bind()
 
 
 class Shim:
@@ -444,7 +472,7 @@ class Shim:
 
             do_GET = do_POST = do_PUT = do_DELETE = do_OPTIONS = _proxy
 
-        srv = ThreadingHTTPServer(('0.0.0.0', stats.public_port), Handler)
+        srv = _Server(('0.0.0.0', stats.public_port), Handler)
         srv.daemon_threads = True
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         self.servers.append(srv)
@@ -501,7 +529,7 @@ def main():
     def _admin_serve():
         for _ in range(20):  # old shim may still hold the admin port briefly
             try:
-                srv = ThreadingHTTPServer(('127.0.0.1', args.admin), Admin)
+                srv = _Server(('127.0.0.1', args.admin), Admin)
             except OSError:
                 time.sleep(0.3)
                 continue
