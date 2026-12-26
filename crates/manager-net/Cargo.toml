@@ -1,0 +1,9 @@
+[package]
+name = "manager-net"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tokio = { workspace = true, features = ["net"] }
+socket2 = { version = "0.6", features = ["all"] }

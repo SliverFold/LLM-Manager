@@ -75,7 +75,7 @@ pub async fn run_cli_from<I: Iterator<Item = String>>(args: I) -> anyhow::Result
     let admin_listener = {
         let mut bound = None;
         for _ in 0..20 {
-            match tokio::net::TcpListener::bind(("127.0.0.1", admin_port)).await {
+            match manager_net::bind_owned("127.0.0.1", admin_port) {
                 Ok(l) => {
                     bound = Some(l);
                     break;

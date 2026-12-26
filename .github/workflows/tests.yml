@@ -61,7 +61,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libglib2.0-dev libgtk-3-dev pkg-config
       - name: Rust unit tests (shell proxy, config readers, shim)
-        run: cargo test -p manager-server -p manager-shim -p manager
+        run: cargo test -p manager-server -p manager-shim -p manager -p manager-net
       - name: Stub the frontend bundle for Tauri's codegen
         shell: bash
         run: |

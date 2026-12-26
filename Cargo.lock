@@ -1863,12 +1863,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "manager-net"
+version = "0.1.0"
+dependencies = [
+ "socket2",
+ "tokio",
+]
+
+[[package]]
 name = "manager-server"
 version = "0.1.0"
 dependencies = [
  "axum",
  "hyper",
  "hyper-util",
+ "manager-net",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -1888,10 +1897,10 @@ dependencies = [
  "axum",
  "futures-util",
  "http-body-util",
+ "manager-net",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
- "socket2",
  "tokio",
  "tracing",
  "tracing-subscriber",

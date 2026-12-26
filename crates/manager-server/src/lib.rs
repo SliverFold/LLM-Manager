@@ -220,9 +220,12 @@ pub async fn run() {
         .layer(axum::middleware::from_fn(cache_control))
         .layer(tower_http::trace::TraceLayer::new_for_http());
 
-    let listener = tokio::net::TcpListener::bind((cfg.host.as_str(), cfg.port))
-        .await
-        .expect("bind shell port");
+    let listener = manager_net::bind_owned(&cfg.host, cfg.port).unwrap_or_else(|e| {
+        panic!(
+            "bind shell port {}:{}: {e} — another instance still owns it?",
+            cfg.host, cfg.port
+        )
+    });
     tracing::info!("listening on http://{}:{}", cfg.host, cfg.port);
     axum::serve(
         listener,

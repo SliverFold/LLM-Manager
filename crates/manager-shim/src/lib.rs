@@ -44,34 +44,18 @@ pub struct Shim {
     pub services: HashMap<String, Arc<ShimStats>>,
 }
 
-/// Bind one public listener.
+/// Bind one public listener (0.0.0.0:port).
 ///
-/// Windows needs SO_EXCLUSIVEADDRUSE here. A plain bind() on Windows happily
-/// succeeds on 0.0.0.0:port while another process already owns 127.0.0.1:port
-/// (Windows has no overlap rule between a wildcard and a specific address), so
-/// a fresh shim would "start fine" on top of a stale one, connections would be
-/// split unpredictably between them, and the manager's set(alive)==want check
-/// would report green. The first Windows CI run of this port hit exactly that:
-/// the failed-listener test's squatter was never rejected. Unix already refuses
-/// the overlap, so it keeps tokio's default (SO_REUSEADDR, matching shim.py's
-/// allow_reuse_address, which is about TIME_WAIT not about stealing ports).
-fn bind_public(port: u16) -> std::io::Result<tokio::net::TcpListener> {
-    let addr = std::net::SocketAddr::from(([0, 0, 0, 0], port));
-    let sock = socket2::Socket::new(
-        socket2::Domain::IPV4,
-        socket2::Type::STREAM,
-        None,
-    )?;
-    sock.set_reuse_address(true)?;
-    #[cfg(windows)]
-    sock.set_exclusive_address(true)?;
-    sock.bind(&addr.into())?;
-    sock.listen(128)?;
-    sock.set_nonblocking(true)?;
-    // socket2 hands the bound, listening socket to std and tokio adopts it
-    // (tokio's own builder would not let us set the Windows-only option).
-    let std_listener: std::net::TcpListener = sock.into();
-    tokio::net::TcpListener::from_std(std_listener)
+/// The port-ownership options (SO_EXCLUSIVEADDRUSE on Windows, SO_REUSEADDR on
+/// POSIX) live in manager_net, which refuses a second bind of a port our own
+/// listener still holds — the Windows CI run of this port is what forced that,
+/// because a plain bind happily stacked over a live squatter there and the
+/// Dec 7 "failed listener must not be reported" rule never fired.
+///
+/// pub for the port tests, which need to compete with the real bind rather
+/// than a paraphrase of it (see failed_listener_is_dropped_from_the_reported_set).
+pub fn bind_public(port: u16) -> std::io::Result<tokio::net::TcpListener> {
+    manager_net::bind_owned("0.0.0.0", port)
 }
 
 /// Bind one public listener; on success the axum serve loop is spawned.

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/manager-server", "crates/manager-shim", "crates/manager", "crates/manager-window"]
+members = ["crates/manager-server", "crates/manager-shim", "crates/manager", "crates/manager-window", "crates/manager-net"]
 
 [workspace.package]
 version = "0.1.0"

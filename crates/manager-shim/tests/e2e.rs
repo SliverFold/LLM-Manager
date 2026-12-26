@@ -258,11 +258,24 @@ async fn dead_upstream_yields_502_without_leaking_running_count() {
 
 // --- 5. the Dec 7 rule: a listener that never binds is NOT reported -----
 
+/// A port held by another shim instance: squatted with the shim's OWN bind,
+/// because that is the competitor that exists in production (the previous
+/// instance has not let go of the port yet) and it is the one the socket
+/// options can actually refuse on both OSes. A foreign listener is a Windows
+/// hole no option on the later bind closes — see bind_public's note.
+async fn held_by_another_shim() -> (u16, tokio::net::TcpListener) {
+    let probe = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = probe.local_addr().unwrap().port();
+    drop(probe);
+    let held = manager_shim::bind_public(port)
+        .unwrap_or_else(|e| panic!("could not squat port {port}: {e}"));
+    (port, held)
+}
+
 #[tokio::test]
 async fn failed_listener_is_dropped_from_the_reported_set() {
     // occupy a port, then ask the shim to serve it (retries=0 keeps it fast)
-    let squatter = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = squatter.local_addr().unwrap().port();
+    let (port, _held) = held_by_another_shim().await;
     let free = {
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         l.local_addr().unwrap().port()
@@ -281,5 +294,4 @@ async fn failed_listener_is_dropped_from_the_reported_set() {
     let mut keys: Vec<&String> = shim.services.keys().collect();
     keys.sort();
     assert_eq!(keys, vec!["ok"]); // 'held' dropped -> manager sees mismatch and restarts
-    drop(squatter);
 }
