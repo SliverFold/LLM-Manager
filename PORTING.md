@@ -528,7 +528,9 @@ that releasing the port makes it bindable again.
 
 ## D.4 — `/api/service/<key>/logs` (the card log tail), and the byte oracle (2026-12-26)
 
-The last read the shell was relaying. `crates/manager-server/src/service_logs.rs` mirrors
+The last **pure-file-read** GET the sampling turned up — not the last read overall (of 89
+GET-only routes, the rest read live process state, an in-process registry or a subprocess and
+need `live_context` parity in Rust). `crates/manager-server/src/service_logs.rs` mirrors
 `_read_log_tail` (app.py:2164) — whole-file read (under `TAIL_CAP_MAX`), **LF-only split**
 (`\r\n` leaves trailing `\r`), last N lines, capped at 512 KiB with a leading
 `… [truncated] …` joined to the first kept line, plus `max_bytes`-truncation. A card with
