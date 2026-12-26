@@ -60,7 +60,11 @@ case "${1:-status}" in
     ensure_unit
     systemctl --user disable --now "$NEXT"
     systemctl --user enable "$RUST"
-    systemctl --user start "$RUST"
+    # restart, not start: the unit is usually ALREADY running from a previous
+    # `on`, and `start` is then a no-op — the freshly built binary and the
+    # re-rendered env (LLM_MANAGER_CONFIG_DIR etc.) would sit on disk while the
+    # old process kept answering. `restart` starts it if it was down.
+    systemctl --user restart "$RUST"
     sleep 1.5
     echo "Rust shell (from ~/LLM-Manager-rs):"
     probe
