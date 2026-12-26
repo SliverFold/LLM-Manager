@@ -64,6 +64,19 @@ jobs:
         run: cargo test -p manager-server -p manager-shim -p manager
       - name: Tauri window compiles
         run: cargo build -p manager-window
+      # The binary a box actually runs (`manager shell|shim|config|...`).
+      # Uploaded as a plain build artifact, not a release: the point is to be
+      # able to drive the busybox on a real Windows machine, where the launcher
+      # gate, `manager stop` matching the real command line, and the shim's
+      # signal handling cannot be proven from a Linux dev box.
+      - name: Release build of the busybox
+        run: cargo build --release -p manager
+      - name: Upload manager binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: manager-${{ matrix.os }}
+          path: target/release/manager${{ runner.os == 'Windows' && '.exe' || '' }}
+          if-no-files-found: error
 
   # The frontend has no runtime on these shards, but its build failures ARE the
   # release's failures: appimage.yml compiles it on a tag push and nothing else
