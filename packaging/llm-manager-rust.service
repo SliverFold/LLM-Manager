@@ -1,0 +1,33 @@
+# Trial unit: the Rust shell running out of the clone (@REPO@).
+# It replaces ONLY the frontend leg (next-server on :3000). The Flask backend
+# stays the live vllm-manager-backend.service; this shell serves the static
+# export and relays /api (+ WS) to it.
+#
+# Installed by rust-live.sh (renders @REPO@ -> the clone path). Both directions:
+#   ./rust-live.sh on     ./rust-live.sh off
+#
+# Nothing is copied into the live install: binary and static UI are read
+# straight from the clone, so `git pull && cargo build --release` + restart is
+# the update path. It IS enabled at boot while the trial runs — `rust-live.sh
+# off` re-enables the shipped Next unit and disables this one, so whichever
+# frontend was last chosen is also what comes back after a reboot.
+
+[Unit]
+Description=LLM Model Manager - Rust shell (trial, from @REPO@)
+After=network-online.target vllm-manager-backend.service
+Wants=vllm-manager-backend.service
+
+[Service]
+Type=simple
+WorkingDirectory=@REPO@
+Environment=SHELL_PORT=3000
+Environment=SHELL_HOST=0.0.0.0
+Environment=BACKEND_ORIGIN=http://127.0.0.1:9000
+Environment=STATIC_DIR=@REPO@/frontend/out
+EnvironmentFile=-@LIVE@/config/security.env
+ExecStart=@REPO@/target/release/manager shell
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

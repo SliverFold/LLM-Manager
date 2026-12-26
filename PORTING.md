@@ -103,8 +103,25 @@ STATIC_DIR=frontend/out ./target/debug/manager-server
 `./rehearse-shell.sh` (run manually): builds static UI + release shell,
 stops `vllm-manager-frontend`, runs the shell on :3000, prints the URL and
 its RSS, and restores the Next unit on Ctrl-C/Enter — Ctrl-C safe via trap.
-The real cutover (installer/AppImage wiring: shell binary replaces
-next-server in the unit + AppRun) waits for a rehearsal pass.
+
+## LIVE trial on :3000 (2026-12-25, running now)
+
+`./rust-live.sh on|off|status` — one command each way, no files copied into
+the live install. `on` renders `packaging/llm-manager-rust.service` (template,
+`@REPO@`/`@LIVE@` substituted) into `~/.config/systemd/user/`, disables + stops
+`vllm-manager-frontend`, enables + starts `llm-manager-rust`. `off` reverses
+both enablement and state, and `reset-failed`s the Next unit — next-server
+standalone ignores SIGTERM, so its stop times out at 90 s and leaves it failed.
+Whichever frontend was last chosen is the one enabled at boot.
+
+Verified on the real port, not a shadow: UI 200, static chunk 200 (14 KB),
+`/api/services` body md5-identical to the backend's, POST forwarded (405 both),
+dashboard fully rendered through the shell (service cards, GPU monitor, logs,
+version). Shell RSS 7.8 MB vs next-server's 183 MB peak. Security parity via
+the Tailscale IP (non-loopback peer): :3000 and :9000 both 403 without token,
+200 with `X-Manager-Token`, loopback 200 — phone access unchanged.
+Update path: `git pull && cargo build --release` + `systemctl --user restart
+llm-manager-rust`.
 
 ## Phase C design — shim.py port (next big chunk, ~540 lines)
 
