@@ -18,3 +18,5 @@ tracing-subscriber = { workspace = true }
 hyper = { workspace = true }
 hyper-util = { workspace = true }
 manager-net = { path = "../manager-net" }
+regex = { workspace = true }
+libc = { workspace = true }

@@ -107,6 +107,20 @@ fn clean_card_list(order: Option<&Vec<Value>>, allowed: &[&str]) -> Vec<String> 
     clean
 }
 
+/// app.py:570 `SERVICES = load_services_config()` — the whole services.json
+/// object, key order included. Python keeps an in-memory copy that its own
+/// writers refresh; the shell reads the file per answer, which is fresher and
+/// the only honest option for a second process. Any read/parse error means
+/// "no data" (Python raises at import in that case and the backend never
+/// starts, so there is nothing to mirror).
+pub fn services() -> Option<Value> {
+    paths()
+        .config_dir
+        .as_ref()
+        .map(|d| d.join("services.json"))
+        .and_then(|p| read_json(&p))
+}
+
 /// GET /api/card-order (app.py:1458 + load_card_order:1442).
 /// Missing/corrupt file answers {'order': {'left': [], 'right': []}}, which is
 /// app.py's own fallback, so it is a fact here too.

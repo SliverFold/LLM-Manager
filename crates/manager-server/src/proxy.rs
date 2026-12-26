@@ -303,6 +303,28 @@ impl Proxy {
         peer: SocketAddr,
         fallback: impl FnOnce(&reqwest::Error) -> Option<Response<Body>>,
     ) -> Response<Body> {
+        // The sync form, on top of the async one: computing the answer eagerly
+        // is exactly what the sync closure did before (sysfs reads, no awaits).
+        self.forward_or_async(req, peer, |e| {
+            let answered = fallback(&e);
+            async move { answered }
+        })
+        .await
+    }
+
+    /// Same, for answers that need the network themselves — `/api/services`
+    /// probes engines and containers before it can reply, so its fallback is
+    /// an async closure.
+    pub async fn forward_or_async<F, Fut>(
+        &self,
+        req: Request,
+        peer: SocketAddr,
+        fallback: F,
+    ) -> Response<Body>
+    where
+        F: FnOnce(reqwest::Error) -> Fut,
+        Fut: std::future::Future<Output = Option<Response<Body>>>,
+    {
         if wants_ws_upgrade(req.headers()) {
             return self.relay_upgrade(req, peer).await;
         }
@@ -353,7 +375,7 @@ impl Proxy {
             Ok(r) => r,
             Err(e) => {
                 tracing::warn!(%url, error = %e, "proxy upstream unreachable");
-                if let Some(local) = fallback(&e) {
+                if let Some(local) = fallback(e).await {
                     return local;
                 }
                 return Response::builder()

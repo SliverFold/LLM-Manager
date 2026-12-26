@@ -140,7 +140,9 @@ impl LiveCtx {
     }
 
     /// Is anything listening on this port right now (cached for `ttl`)?
-    async fn port_listening(&self, port: u16, ttl: Duration) -> bool {
+    /// Shared with the D.8 status probe: `_port_health` asks the same table
+    /// before connecting, so both routes pay one table read per cycle.
+    pub(crate) async fn port_listening(&self, port: u16, ttl: Duration) -> bool {
         let now = Instant::now();
         if let Some((answer, at)) = self.port_cache.lock().unwrap().get(&port) {
             if now.duration_since(*at) < ttl {

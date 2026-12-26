@@ -33,7 +33,9 @@ pub mod flask_json;
 /// wired into a route; see the module docs.
 pub mod live_ctx;
 pub mod home_logs;
+pub mod procs;
 pub mod proxy;
+pub mod services;
 pub mod service_logs;
 
 #[derive(Debug)]
@@ -249,6 +251,13 @@ pub async fn run() {
         .route(
             "/api/gpu",
             get(gpu_state::handle_relay_or_sysfs),
+        )
+        // Phase D.8: the dashboard poll. Relay while the backend is up; answer
+        // it ourselves from services.json + our own probes only when nothing is
+        // listening on the backend port at all.
+        .route(
+            "/api/services",
+            get(services::handle_relay_or_local),
         )
         .route("/api/{*rest}", any(api_any))
         .with_state(proxy)
