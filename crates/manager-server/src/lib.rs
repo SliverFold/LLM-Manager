@@ -36,6 +36,7 @@ pub mod home_logs;
 pub mod procs;
 pub mod proxy;
 pub mod services;
+pub mod system_state;
 pub mod service_logs;
 
 #[derive(Debug)]
@@ -72,7 +73,7 @@ async fn shell_info() -> impl IntoResponse {
     Json(json!({
         "ok": true,
         "shell": "manager-server",
-        "phase": "A.1 + D.4 + D.5 + D.6",
+        "phase": "A.1 + D.4 + D.5 + D.6 + D.8 + D.9",
         "answered_by_rust": [
             "GET /",
             "/_next/*",
@@ -93,7 +94,11 @@ async fn shell_info() -> impl IntoResponse {
         // Relay-first routes the shell answers for itself ONLY if the backend
         // is not listening at all (crashed / restarting). A backend that
         // answers badly keeps its own error.
-        "fallback_when_backend_unreachable": ["GET /api/gpu (amdgpu sysfs)"],
+        "fallback_when_backend_unreachable": [
+            "GET /api/gpu (amdgpu sysfs)",
+            "GET /api/services (services.json + our own process/port probes)",
+            "GET /api/system (/proc + /sys: cpu, memory, drives, hardware)",
+        ],
     }))
 }
 
@@ -258,6 +263,14 @@ pub async fn run() {
         .route(
             "/api/services",
             get(services::handle_relay_or_local),
+        )
+        // Phase D.9: the stat bar. Same rule as D.6/D.8 — relayed while the
+        // backend listens; only when nothing answers on its port does the
+        // shell read /proc and /sys itself, so the CPU/RAM/drive numbers and
+        // the RAM+VRAM capacity stay real over a dead backend.
+        .route(
+            "/api/system",
+            get(system_state::handle_relay_or_local),
         )
         .route("/api/{*rest}", any(api_any))
         .with_state(proxy)

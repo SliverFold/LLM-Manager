@@ -675,3 +675,84 @@ full clone suite 937 passed / 108 skipped. No route changed, so nothing to cut o
 Next: D.8 assembles `/api/services` (needs `check_service_status`, `_shim_enabled_for`,
 `_watchdog_view`, `prepare_phase` on top of this probe).
 
+---
+
+# D.8 — the dashboard poll, answered by the shell when Python is gone (clone, 2026-12-26)
+
+`GET /api/services` is the route the UI polls every few seconds. Relayed
+byte-for-byte while the backend listens; only a **connect error** to its port
+(crashed, restarting, still booting) makes the shell build the payload, and it
+says so with `"degraded": true` rather than app.py's `"error"` key — the
+frontend reads that as "Manager is down" and goes dark exactly when the cards
+matter most.
+
+Two new modules: `procs.rs` (a `/proc` snapshot — pid, ppid, pgid, cmdline,
+comm, rss, starttime — with platform_compat's pattern/word/case matching) and
+`services.rs` (`get_services`, `check_service_status`, `get_service_config`,
+`_shim_enabled_for`, `_watchdog_view`, and `prepare_phase`, the log-tail state
+machine from `loaders/strata.py`). The in-memory watchdog state stays the
+backend's: the shell reads `services.json`'s watchdog block instead of
+inventing counters.
+
+Parity, three ways (`tests/test_shell_parity_services.py`): identical key sets
+per card **including the fields a status stops carrying** (a stopped card
+reports no `models_served`/`cpu`/`memory` at all); real-machine — a fake engine
+on a loopback port plus a process whose argv matches a card, both sides
+probing the same machine, every field identical; and byte-identical against
+Flask's own bytes.
+
+---
+
+# D.9 — the stat bar: `/api/system` from /proc + /sys (clone, 2026-12-26)
+
+Same trigger as D.6/D.8 — relayed while the port answers, self-answered only on
+a connect error — because every number on the stat bar describes the **machine**,
+not the manager's state, so a dead backend is no reason to lose it.
+`crates/manager-server/src/system_state.rs` mirrors `app.py:get_system_info`,
+`app.py:_system_disks` and `loaders/hardware.py:host_profile`, including what
+psutil hides behind its calls:
+
+* `memory.used = MemTotal − MemAvailable` (not total−free−buffers);
+* a drive's `used = (f_blocks − f_bfree) × frsize`, but `percent = used /
+  (used + f_bavail)` — root's reserved blocks are excluded from the denominator,
+  which is why raw 85.2% is displayed as 85.6%;
+* `cpu_percent` is a **delta since the previous call** and reads `0.0` on the
+  first one (app.py's note: a blocking 1 s sample made every poll feel like 3 s),
+  and `cpu MHz` is the **last** `cpu MHz` line in `/proc/cpuinfo`, i.e. a live
+  core clock, not a rated one;
+* drives: whole devices only (`loop/ram/zram/dm-/md` skipped, anything with a
+  `partition` file, mmc-style `pN` children), size `sectors × 512 / 1024³`
+  rounded to 1 dp, NVMe `eui.` junk stripped before the 48-char label cap,
+  partition→parent via `re.sub(r'(p)?\d+$', …)` — a rule that only ever sees
+  partition names (on `nvme1n1` itself it eats a digit, and Python does that
+  too), mounts where `/` beats every other mountpoint and the largest
+  filesystem wins otherwise, then sorted mounted-first and biggest-first;
+* `hardware`: `_nominal_gib` (a 31.86 GiB read reports 32, a 34.5 read stays
+  34.5), the rocm-smi → nvidia-smi → PCI fallback chain with the same `errors`
+  strings, `render_gid` from the render nodes under `/dev/dri`, and the same
+  `PATH` augmentation `loaders/base._extra_path` uses, because a systemd user
+  service cannot see `/opt/rocm/bin` otherwise. `host_profile` keeps the 300 s
+  TTL.
+
+Parity (`tests/test_shell_parity_system.py`, 7 green against the live :9000):
+the `hardware` block is **byte-identical** (cached on both sides, so any probe
+drift fails), the disk list matches entry-for-entry (device, model, mount,
+fstype, label, size), summary counters agree within drift, and a shell pointed
+at the live backend relays Flask's answer untouched. It caught one bug: the
+render-node glob filtered to regular files, and the render node is a character
+device, so `render_gid` came back `null`.
+
+Honest difference, by construction: `cpu_percent` is per-process state, so a
+shell that just started reports `0.0` once and afterwards measures only the
+window between *its own* polls. Two live processes measuring the same CPU over
+different windows can show different loads; both readings are real, neither is
+the shell guessing.
+
+69 `cargo test -p manager-server` unit tests (fixture `/proc` + `/sys` trees, so
+the temperature-priority, mmc-child, partition-mount and nominal-GiB rules are
+pinned without a real machine), 123 shell parity tests green across
+logs/home_logs/gpu/live_ctx/services/system. **Not cut over**: `cargo build
+--release` stages the binary the live `llm-manager-rust` unit points at, and the
+unit is still running the pre-D.8 process — the :3000 cut-over stays batched per
+j's call.
+
