@@ -16,10 +16,10 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use axum::extract::connect_info::ConnectInfo;
-use axum::extract::Request;
+use axum::extract::{Request, State};
 use axum::http::header::HeaderValue;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{any, get};
 use axum::{Json, Router};
 use serde_json::json;
 use tower::ServiceExt;
@@ -64,8 +64,32 @@ async fn shell_info() -> impl IntoResponse {
         "ok": true,
         "shell": "manager-server",
         "phase": "A.1",
-        "answered_by_rust": ["GET /", "/_next/*", "/api/autostart", "/.shell/info"],
+        "answered_by_rust": ["GET /", "/_next/*", "/api/autostart", "/.shell/info", "308 /api/* -> no-slash"],
     }))
+}
+
+/// Trailing-slash parity with the Next router, which answers `/api/peers/`
+/// with `308 -> /api/peers?qs` BEFORE the proxy rewrite runs. The UI calls a
+/// handful of endpoints with the slash while Flask registers none with one
+/// (verified against app.py), so without this the same call that worked under
+/// Next 404s straight through the shell. Scoped to /api/ so static directory
+/// semantics (ServeDir's index.html) stay untouched.
+async fn slash_redirect(req: Request, next: axum::middleware::Next) -> Response {
+    let uri = req.uri();
+    let path = uri.path();
+    if path.len() > 1 && path.starts_with("/api/") && path.ends_with('/') {
+        let target = path.trim_end_matches('/');
+        let loc = match uri.query() {
+            Some(q) => format!("{target}?{q}"),
+            None => target.to_string(),
+        };
+        return axum::http::Response::builder()
+            .status(axum::http::StatusCode::PERMANENT_REDIRECT)
+            .header(axum::http::header::LOCATION, loc)
+            .body(axum::body::Body::empty())
+            .unwrap_or_else(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response());
+    }
+    next.run(req).await
 }
 
 /// Header parity with next.config headers(): no-cache on pages and API,
@@ -81,6 +105,23 @@ async fn cache_control(req: Request, next: axum::middleware::Next) -> Response {
     res.headers_mut()
         .insert(axum::http::header::CACHE_CONTROL, HeaderValue::from_static(cc));
     res
+}
+
+/// Every /api/* request, for EVERY method, goes to the backend here — before
+/// the static service ever sees it. tower-http's ServeDir answers
+/// 405 Method Not Allowed for non-GET/HEAD on its own (its `fallback` only
+/// runs on not-found), so leaving POST/PUT/PATCH/DELETE to the fallback chain
+/// silently breaks every write the dashboard makes (start/stop, settings,
+/// card edits). The Next shell had no such problem: its rewrites matched
+/// /api/* for all methods.
+// FromRequestParts extractors first, the consuming Request last (axum's rule).
+async fn api_any(State(proxy): State<proxy::Proxy>, req: Request) -> Response {
+    let peer = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ci| ci.0)
+        .unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], 0)));
+    proxy.forward(req, peer).await
 }
 
 pub async fn run() {
@@ -126,6 +167,7 @@ pub async fn run() {
             "/api/autostart",
             get(autostart::handle_get).post(autostart::handle_post),
         )
+        .route("/api/{*rest}", any(api_any))
         .with_state(proxy)
         .fallback(move |req: Request| {
             let svc = static_then_api.clone();
@@ -135,6 +177,7 @@ pub async fn run() {
                     .unwrap_or_else(|never| match never {})
             }
         })
+        .layer(axum::middleware::from_fn(slash_redirect))
         .layer(axum::middleware::from_fn(cache_control))
         .layer(tower_http::trace::TraceLayer::new_for_http());
 

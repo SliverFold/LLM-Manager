@@ -40,6 +40,25 @@ Engines (llmster/vLLM, multi-GB) are out of scope — no Manager rewrite touches
   - Shell introspection moved to `/.shell/info` (never shadows an /api path;
     e.g. `/api/health` genuinely 404s on Flask — the shell now faithfully
     proxies that instead of answering it).
+  - **Live cut verified** (real browser on the shell's :3000, backend :9000):
+    an 18-endpoint GET sweep through the Rust shell against the Next shell run
+    on a throwaway :3110 of the same build — identical status/keys/bytes (md5
+    only differs on endpoints carrying live timestamps); log tail relay
+    byte-exact (9,265 lines); relay fidelity against a header/body echo
+    backend — method, path+query verbatim (incl. `%20`), body sha-equal for
+    POST/PUT/PATCH/DELETE, Content-Type and custom headers preserved, Host =
+    the shell's own port, both stamps attached, backend 404 passed through.
+  - **Two shell bugs only the live cut exposed** (both fixed here):
+    * POST/PUT/PATCH/DELETE under `/api/*` got the shell's own 405 — tower-http
+      `ServeDir` rejects non-GET/HEAD *before* its `fallback` runs, so every
+      write the dashboard makes (start/stop, settings, card edits) died at the
+      shell. Fix: explicit `/api/{*rest}` route with `any()` → proxy; static
+      stays the fallback for non-API paths.
+    * `/api/peers/` (the UI calls it WITH the trailing slash) 404'd: Flask
+      registers `/api/peers`, and the Next router 308'd the slash away before
+      its rewrite ran. Fix: `slash_redirect` layer — `/api/*` with a trailing
+      slash → 308 to the no-slash path, query preserved. Safe because no Flask
+      route is registered with a trailing slash (checked against app.py).
 - **B — Tauri window shell** to replace pywebview+QtWebEngine (the GUI is the
   single biggest RAM item when open: Qt ships its own Chromium). DONE as
   `crates/manager-window` (crate builds + runs on Wayland): external-URL
