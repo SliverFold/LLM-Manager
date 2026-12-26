@@ -70,9 +70,51 @@ case "${1:-status}" in
     probe
     ;;
   status)
-    printf 'rust=%s next=%s\n' "$(systemctl --user is-active "$RUST")" "$(systemctl --user is-active "$NEXT")"
-    printf 'next enabled=%s\n' "$(systemctl --user is-enabled "$NEXT")"
+    for u in "$RUST" "$NEXT" vllm-manager-backend; do
+      printf '%-22s active=%-8s enabled=%s\n' "$u" \
+        "$(systemctl --user is-active "$u" 2>/dev/null)" "$(systemctl --user is-enabled "$u" 2>/dev/null)"
+    done
     probe
+    printf 'serve: %s\n' "$(tailscale serve status 2>/dev/null | grep -E "https://|127.0.0.1:$PORT" | tr '\n' ' ')"
     ;;
-  *) echo "usage: $0 on|off|status"; exit 2 ;;
+  verify)
+    # Read-only: is the phone's path (Tailscale Serve -> shell -> backend) armed
+    # and working? Never restarts or writes anything. Safe to run any time.
+    fails=0
+    tok=$(sed -n 's/^MANAGER_TOKEN=//p' "$LIVE/config/security.env" 2>/dev/null | head -1 | tr -d '"')
+    # The Serve entry that actually proxies to OUR port (a box may serve 19443/8443/9443).
+    pub=$(tailscale serve status 2>/dev/null | awk -v p="127.0.0.1:$PORT" \
+          '/^https:\/\//{u=$1} $0 ~ ("proxy http://" p) {print u; exit}')
+    pubhost=${pub#https://}; pubhost=${pubhost%% *}      # host:port
+    puborigin="https://${pubhost%%:*}"                   # Origin has no port
+    want() { # label expected actual
+      if [ "$2" = "$3" ]; then printf '  ok    %-46s %s\n' "$1" "$3"
+      else printf '  FAIL  %-46s %s (want %s)\n' "$1" "$3" "$2"; fails=$((fails+1)); fi; }
+    for u in "$RUST" vllm-manager-backend; do
+      want "$u active" active "$(systemctl --user is-active "$u" 2>/dev/null)"
+    done
+    want "$RUST enabled-at-boot" enabled "$(systemctl --user is-enabled "$RUST" 2>/dev/null)"
+    code=$(curl -s -o /dev/null -w '%{http_code}' -m 8 "$pub/api/auth/status" 2>/dev/null)
+    want "serve $pub/api/auth/status" 200 "$code"
+    # LAN socket, unpaired then paired
+    lan=$(ip -4 -o addr show scope global 2>/dev/null | awk '$2!~/^(tailscale|proton|wg|tun|docker|br)/{print $4}' | cut -d/ -f1 | head -1)
+    if [ -n "$lan" ]; then
+      want "LAN :$PORT unpaired" 403 "$(curl -s -o /dev/null -w '%{http_code}' -m 8 "http://$lan:$PORT/api/services")"
+      want "LAN :$PORT +token" 200 "$(curl -s -o /dev/null -w '%{http_code}' -m 8 -H "X-Manager-Token: $tok" "http://$lan:$PORT/api/services")"
+    fi
+    # Serve-shaped calls: loopback peer (owner browser) and a tailnet peer
+    if [ -z "$pub" ]; then echo "  FAIL  no Tailscale Serve entry proxies 127.0.0.1:$PORT"; fails=$((fails+1));
+    else
+    shape=(-H "Host: $pubhost" -H "Origin: $puborigin" -H "Sec-Fetch-Mode: navigate" -H "Sec-Fetch-Site: same-origin")
+    want "serve shape, loopback peer" 200 "$(curl -s -o /dev/null -w '%{http_code}' -m 8 "${shape[@]}" "http://127.0.0.1:$PORT/api/services")"
+    want "serve shape, tailnet peer unpaired" 403 "$(curl -s -o /dev/null -w '%{http_code}' -m 8 "${shape[@]}" -H "X-Forwarded-For: 100.64.9.9" "http://127.0.0.1:$PORT/api/services")"
+    want "serve shape, tailnet peer +token" 200 "$(curl -s -o /dev/null -w '%{http_code}' -m 8 "${shape[@]}" -H "X-Forwarded-For: 100.64.9.9" -H "X-Manager-Token: $tok" "http://127.0.0.1:$PORT/api/services")"
+    fi
+    # static build and binary are not older than the running unit's expectations
+    [ -f "$DIR/frontend/out/index.html" ] && printf '  ok    static build: %s\n' "$(date -r "$DIR/frontend/out/index.html" '+%F %T')"
+    printf '  shell binary: %s (%s)\n' "$DIR/target/release/manager" "$(date -r "$DIR/target/release/manager" '+%F %T' 2>/dev/null)"
+    if [ "$fails" = 0 ]; then echo "VERIFY: PASS — the phone path is armed and answering"; else echo "VERIFY: $fails FAIL — see above"; fi
+    exit "$fails"
+    ;;
+  *) echo "usage: $0 on|off|status|verify"; exit 2 ;;
 esac
