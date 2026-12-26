@@ -106,5 +106,4 @@ config/installer_status_snapshot.json
 BUILD_STAMP
 target/
 frontend/out/
-frontend/static-shell/
 .rehearse/
