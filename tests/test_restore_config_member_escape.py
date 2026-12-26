@@ -13,6 +13,7 @@ remainder ('config/C:/...'), which resets Path joining on Windows the same way.
 import io
 import json
 import tarfile
+import time
 from pathlib import Path
 
 import app
@@ -35,6 +36,17 @@ def _archive(abs_escape):
     return buf
 
 
+# What the restore route's detached restart thread actually asked for.
+# The route spawns a daemon thread that sleeps 1.0s and only THEN Popen's, so a
+# monkeypatched Popen held just for the test body races it: the thread woke after
+# teardown had put the real subprocess.Popen back and restarted the LIVE Manager
+# (journal: 'Stopping LLM Model Manager Backend (Flask :9000)' at 19:21:54 and
+# 19:58:03 during full-suite runs, which is also why an unrelated parity test
+# failed with a ConnectionError to :9000). Hold the patch until the thread has
+# fired, and assert on the argv instead of dropping it on the floor.
+RESTART_ARGV: list = []
+
+
 def _env(monkeypatch, tmp_path):
     cfg = tmp_path / 'config'
     cfg.mkdir()
@@ -43,7 +55,11 @@ def _env(monkeypatch, tmp_path):
     monkeypatch.setattr(app, 'make_stack_backup',
                         lambda tag: (tmp_path / f'guard-{tag}.tar.gz'))
     # The route restarts the backend after restoring; never let a test do that.
-    monkeypatch.setattr(app.subprocess, 'Popen', lambda *a, **k: None)
+    RESTART_ARGV.clear()
+    monkeypatch.setattr(
+        app.subprocess, 'Popen',
+        lambda *a, **k: RESTART_ARGV.append(
+            list(a[0]) if a and isinstance(a[0], (list, tuple)) else list(a)))
     return cfg
 
 
@@ -148,3 +164,18 @@ def test_nested_config_members_still_restore(tmp_path, monkeypatch):
     assert r.status_code == 200 and body.get('success'), body
     assert (cfg / 'nested' / 'deep' / 'settings.json').is_file()
     assert (cfg / 'services.json').is_file()
+
+    # Stay inside the patched window: the restart thread sleeps ~1s, and letting
+    # it reach a real systemctl would restart the Manager on this machine. Wait
+    # for the restart itself, not just any systemctl call — _unit_names() probes
+    # with 'is-active' first, and leaving that probe behind would mean the
+    # restart call was still pending when the patch unwound.
+    def _restart_calls():
+        return [a for a in RESTART_ARGV if a[:3] == ['systemctl', '--user', 'restart']]
+
+    deadline = time.monotonic() + 4.0
+    while not _restart_calls() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    restarts = _restart_calls()
+    assert restarts, f'restore promised a restart it never scheduled: {RESTART_ARGV!r}'
+    assert any(u.endswith('-backend') for u in restarts[-1]), restarts[-1]
