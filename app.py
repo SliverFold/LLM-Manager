@@ -15799,8 +15799,110 @@ def _arm_family():
     return active if active in fams else fams[0]
 
 
+def _unit_property(unit, prop):
+    """One `systemctl --user is-<prop>` answer, '' when it cannot be read (unit
+    missing, systemctl errored, timeout): an unreadable unit is never counted as
+    enabled or active, so a broken read degrades to 'off' instead of a false 'on'.
+
+    The Windows / no-systemd arm lives here rather than only in the callers
+    because this is a shared primitive: on a box with no systemd the honest
+    answer is '' (unknown = off), not a FileNotFoundError out of a settings read.
+    """
+    if pc.IS_WINDOWS or not shutil.which('systemctl'):
+        return ''
+    try:
+        r = subprocess.run(['systemctl', '--user', f'is-{prop}', f'{unit}.service'],
+                           capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return ''
+    return (r.stdout or '').strip()
+
+
+def _unit_enabled(unit):
+    return _unit_property(unit, 'enabled') == 'enabled'
+
+
+def _unit_active(unit):
+    return _unit_property(unit, 'active') == 'active'
+
+
+# A shell unit is a frontend that serves the dashboard port BY ITSELF: the Rust
+# port's `manager shell` (rust-live.sh on Linux, packaging/llm-manager-rust.service)
+# replaces `<family>-frontend`, so a box can hold its dashboard port with no Next
+# unit anywhere. If the toggle only ever names the Next unit it both misreads the
+# boot state (a box that DOES come back reads 'off' because the Next unit is
+# deliberately disabled) and arms a frontend that can only crash-loop onto the
+# port the shell already holds.
+_SHELL_FRONTEND_UNITS = ('llm-manager-rust',)
+
+
+def _shell_unit_names():
+    """Shell units on this box, by unit-FILE presence — the same test
+    _installed_unit_families() uses, so the read and the write agree."""
+    if pc.IS_WINDOWS:
+        return []
+    unit_dir = _unit_file_dir()
+    return [u for u in _SHELL_FRONTEND_UNITS if (unit_dir / f'{u}.service').exists()]
+
+
+def _boot_frontend_unit(units):
+    """The ONE unit that owns the dashboard port, chosen from the units already
+    read (not by probing again, so the read and the write cannot disagree): the
+    one running now, then the one already armed, then the family's own
+    `<...>-frontend` (the historical answer, so a box with no shell unit behaves
+    as it always did), then any frontend-shaped unit."""
+    fe = [u for u in units if not u.endswith('-backend')]
+    if not fe:
+        return ''
+    for key in ('active', 'enabled'):
+        for u in fe:
+            if units[u][key]:
+                return u
+    for u in fe:
+        if u.endswith('-frontend'):
+            return u
+    return fe[0]
+
+
+def _armed_frontend_units(units):
+    """Every frontend-shaped unit currently armed — the set a 'disable' has to
+    clear so 'off' really means nothing takes the dashboard port at login."""
+    return [u for u in units if not u.endswith('-backend') and units[u]['enabled']]
+
+
+def _autostart_unit_targets(family, units, enable=True):
+    """Exactly which units a toggle writes.
+
+    Enable: the backend plus the one frontend that owns the port
+    (_boot_frontend_unit), so arming a Rust-shell box enables
+    llm-manager-rust.service and leaves the deliberately-disabled Next unit
+    alone — enabling THAT would book a second frontend onto the port the shell
+    already holds (bind failure, restart-loop) while the unit that answers at
+    boot stayed unarmed.
+    Disable: the backend plus every armed frontend.
+    """
+    backends = ([f'{family}-backend'] if family
+                else [u for u in units if u.endswith('-backend')])
+    if not enable:
+        armed = _armed_frontend_units(units)
+        frontends = armed or [u for u in units if not u.endswith('-backend')] or \
+                    ([f'{family}-frontend'] if family else [])
+        return backends + frontends
+    fe = _boot_frontend_unit(units) or (f'{family}-frontend' if family else '')
+    return backends + [u for u in [fe] if u]
+
+
 def _autostart_units():
-    """Per-unit {enabled, active}, read from systemd / the task scheduler."""
+    """Per-unit {enabled, active}, read from systemd / the task scheduler.
+
+    The family comes from `_arm_family()` — the family whose unit FILES exist
+    (preferring the one whose ports answer when both are installed), which is
+    also what the POST writes. The old order asked the port-answering family
+    first even when only the other family's unit files existed: `is-enabled` for
+    a unit that does not exist is a silent 'disabled', so a box whose dashboard
+    port is held by the AppImage or the Rust shell reported a working boot state
+    as off, and a click then wrote units that were never installed.
+    """
     out = {}
     if pc.IS_WINDOWS:
         states = pc.win_task_states()
@@ -15818,16 +15920,9 @@ def _autostart_units():
         # non-systemd host (measured on a Windows CI runner, where the systemd
         # branch crashed with WinError 2 instead of saying 'no systemd here').
         return out
-    fam = _active_unit_family() or _installed_unit_family() or _UNIT_FAMILIES[0]
-    for u in [f'{fam}-{c}' for c in ('backend', 'frontend')]:
-        enabled = subprocess.run(['systemctl', '--user', 'is-enabled', f'{u}.service'],
-                                capture_output=True, text=True, timeout=10)
-        active = subprocess.run(['systemctl', '--user', 'is-active', f'{u}.service'],
-                               capture_output=True, text=True, timeout=10)
-        out[u] = {
-            'enabled': (enabled.stdout or '').strip() == 'enabled',
-            'active': (active.stdout or '').strip() == 'active',
-        }
+    fam = _arm_family() or _UNIT_FAMILIES[0]
+    for u in [f'{fam}-{c}' for c in ('backend', 'frontend')] + _shell_unit_names():
+        out[u] = {'enabled': _unit_enabled(u), 'active': _unit_active(u)}
     return out
 
 
@@ -15856,8 +15951,16 @@ def manager_autostart_state():
     # the reboot question is asked about most often, and the one that used to be
     # invisible.
     mode = 'service' if running else ('app-run' if appimage else 'adhoc')
-    enabled = bool(units) and all(v['enabled'] for v in units.values())
-    active = bool(units) and any(v['active'] for v in units.values())
+    # The boot answer is the backend plus ONE frontend. Where a shell unit (the
+    # Rust `manager shell`) owns the dashboard port, the family's frontend unit
+    # is disabled ON PURPOSE — averaging it in would call a stack that does come
+    # back at boot 'off', and the toggle would arm a crash-loop. Windows answers
+    # from its task list, which has no shell unit yet.
+    boot_fe = _boot_frontend_unit(units) if platform == 'systemd' else ''
+    boot = ({k: v for k, v in units.items() if k == boot_fe or k.endswith('-backend')}
+            if platform == 'systemd' else units)
+    enabled = bool(boot) and all(v['enabled'] for v in boot.values())
+    active = bool(boot) and any(v['active'] for v in boot.values())
     if platform == 'none':
         message = ('No systemd here, so this Manager cannot start itself at boot '
                    '(run it yourself, or install it with setup.sh on a systemd host).')
@@ -15873,9 +15976,22 @@ def manager_autostart_state():
         message = 'Off — the Manager answers only while it is running.'
     if platform == 'systemd':
         message += _family_conflict_note(families, family)
+        # Two frontends armed for one dashboard port is a real boot failure
+        # (the loser restart-loops), and a shell frontend is invisible unless the
+        # message names the unit that actually owns the port.
+        armed_fe = _armed_frontend_units(units)
+        if len(armed_fe) > 1:
+            losers = ' '.join(f'{u}.service' for u in armed_fe if u != boot_fe)
+            message += (f' Note: {", ".join(armed_fe)} are all armed for the dashboard port. '
+                        f'Only one can hold it at login — {boot_fe} wins, the other will '
+                        f'restart-loop. Remove the other with: systemctl --user disable --now {losers}')
+        elif boot_fe and boot_fe != f'{family}-frontend':
+            message += (f' The dashboard port belongs to {boot_fe}.service (shell frontend); '
+                        f'{family}-frontend.service stays off so nothing else books the port.')
     return {'success': True, 'platform': platform, 'installed': installed,
             'enabled': enabled, 'active': active, 'family': family, 'mode': mode,
-            'families': families,
+            'families': families, 'frontend_unit': boot_fe,
+            'shell_units': _shell_unit_names(),
             'appimage': bool(appimage), 'can_install': bool(appimage) and platform == 'systemd',
             'units': units, 'message': message}
 
@@ -15953,15 +16069,21 @@ def set_autostart():
                                    else (r.stdout + r.stderr).strip()[:400],
                         'state': state})
     verb = 'enable' if enabled else 'disable'
+    # Backend plus the frontend that actually owns the dashboard port — the same
+    # precedence the state read used, so the toast names the units systemctl was
+    # really asked about (on a Rust-shell box that is llm-manager-rust.service,
+    # not a Next unit that would crash-loop onto a busy port).
+    targets = _autostart_unit_targets(family, _autostart_units(), enable=enabled)
     r = subprocess.run(['systemctl', '--user', verb] +
-                       [f'{family}-{c}.service' for c in ('backend', 'frontend')],
+                       [f'{u}.service' for u in targets],
                        capture_output=True, text=True, timeout=15)
     ok = r.returncode == 0
+    named = ', '.join(f'{u}.service' for u in targets)
     # The click's own answer carries the same two-installs warning the panel
     # shows, so a user who only reads the toast still learns the other family
     # will fight for the port at login.
-    done = (f'Start at boot {"on" if enabled else "off"} — '
-            f'{family}-backend.service and {family}-frontend.service are now {verb}d.'
+    done = (f'Start at boot {"on" if enabled else "off"} — {named} '
+            f'{"are" if len(targets) > 1 else "is"} now {verb}d.'
             ) + _family_conflict_note(_installed_unit_families(), family)
     return jsonify({'success': ok,
                     'message': done if ok else (r.stdout + r.stderr).strip()[:400],
