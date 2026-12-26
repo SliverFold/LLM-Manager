@@ -24,6 +24,16 @@ Environment=SHELL_PORT=3000
 Environment=SHELL_HOST=0.0.0.0
 Environment=BACKEND_ORIGIN=http://127.0.0.1:9000
 Environment=STATIC_DIR=@REPO@/frontend/out
+# Phase D read-only GETs (crates/manager-server/src/config_read.rs) answer from
+# the SAME config tree the backend writes. rust-live.sh renders @CONFIG_DIR@
+# out of the live backend unit's own Environment=, so the two processes cannot
+# drift apart. If the lookup finds nothing the value renders empty, which
+# config_read treats as "not configured" — those GETs then relay to Flask
+# instead of answering an empty card list from a tree nobody configured.
+Environment=LLM_MANAGER_CONFIG_DIR=@CONFIG_DIR@
+# VERSION / BUILD_STAMP for GET /api/manager/version: the same repo the binary
+# and static UI come from, so the footer matches what the page was built from.
+Environment=MANAGER_REPO_DIR=@REPO@
 EnvironmentFile=-@LIVE@/config/security.env
 ExecStart=@REPO@/target/release/manager shell
 Restart=on-failure

@@ -302,3 +302,37 @@ live they had to change (live 708e132 / clone f783873, tests/test_shell_unit_aut
 Verified on the box: GET :9000/:3000/:9443 -> enabled true, frontend_unit llm-manager-rust;
 POST {enabled:true,target:'service'} -> 'vllm-manager-backend.service, llm-manager-rust.service
 are now enabled' with vllm-manager-frontend left off (it used to arm Next onto the shell's :3000).
+
+
+## Phase D.1 + D.2 (2026-12-26) — the shell answers four read-only GETs
+`crates/manager-server/src/config_read.rs`. Two rules keep this safe while app.py is still
+the only writer:
+
+1. **Writes stay in Python.** Only GETs whose whole answer is a plain config file moved;
+   the POSTs on the same paths relay unchanged (`get(..).fallback(api_any)`), so there is
+   still exactly one writer and one lock discipline.
+2. **Answer only if the source is located.** Every handler returns `Option`; if
+   `LLM_MANAGER_CONFIG_DIR` (or `MANAGER_REPO_DIR` for VERSION) is unset, the router relays
+   instead of inventing app.py's fallbacks from the wrong directory. A shell pointed at the
+   wrong config tree answering an empty card list is the one failure mode worse than a relay,
+   so there is deliberately no argv[0]-based guess.
+
+Migrated: `GET /api/card-order`, `GET /api/chat-order` (needs services.json for the
+live-card filter), `GET /api/manager/version`, `GET /api/settings` (dashboard-settings.json —
+safe as a second reader because `_save_settings` writes tmp + `os.replace`, so a reader in
+another process can only see a complete old or new file).
+
+Config dir resolution mirrors app.py:558 (`LLM_MANAGER_CONFIG_DIR`, else `<repo>/config`);
+the trial unit now carries `LLM_MANAGER_CONFIG_DIR` rendered out of the live backend unit's
+own `Environment=` (rust-live.sh `ensure_unit`, re-rendered if that tree moves) plus
+`MANAGER_REPO_DIR`, and `rust-live.sh verify` fails if the two trees ever differ. Rehearsed
+on a throwaway port with exactly the rendered unit env: all four GETs match live :9000 and
+keep answering with the backend origin pointed at a dead port (`/api/services` 502s), i.e.
+the dashboard's config reads no longer depend on Flask being up.
+
+Verified: `cargo test -p manager-server` (8 config_read unit tests) and
+`tests/test_shell_parity_phase_d1.py` — shell JSON == live :9000 JSON on a throwaway port
+(:3000 untouched), relay stamps (X-Manager-Proxy / X-Manager-Remote) preserved on the write
+paths against a stub backend, 308-on-trailing-slash still wins before the migrated routes,
+and with the backend origin pointed at a dead port the migrated GETs keep answering while
+`/api/services` 502s.

@@ -15,16 +15,27 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 LIVE="${LIVE_REPO:-$HOME/LLM-Manager}"
 UDIR="$HOME/.config/systemd/user"
 
+# The config tree the live backend actually writes. The shell's Phase D
+# read-only GETs answer out of it, so a shell pointed at a different tree would
+# show an empty card list — a wrong answer, which is worse than a relay.
+backend_config_dir() {
+  systemctl --user show vllm-manager-backend -p Environment --value 2>/dev/null \
+    | tr ' ' '\n' | sed -n 's/^LLM_MANAGER_CONFIG_DIR=//p' | head -1
+}
+
 # The trial unit is a template in the repo; render it against this checkout so
-# the same script works on any machine. Re-rendered whenever it is missing or
-# older than the template.
+# the same script works on any machine. Re-rendered whenever it is missing,
+# older than the template, or the backend's config tree moved since.
 ensure_unit() {
   local t="$DIR/packaging/$RUST.service" u="$UDIR/$RUST.service"
-  if [ -f "$t" ] && { [ ! -f "$u" ] || [ "$t" -nt "$u" ]; }; then
+  local cfg installed
+  cfg="$(backend_config_dir)"
+  installed=$(sed -n 's/^Environment=LLM_MANAGER_CONFIG_DIR=//p' "$u" 2>/dev/null | head -1)
+  if [ -f "$t" ] && { [ ! -f "$u" ] || [ "$t" -nt "$u" ] || [ "$installed" != "$cfg" ]; }; then
     mkdir -p "$UDIR"
-    sed -e "s|@REPO@|$DIR|g" -e "s|@LIVE@|$LIVE|g" "$t" > "$u"
+    sed -e "s|@REPO@|$DIR|g" -e "s|@LIVE@|$LIVE|g" -e "s|@CONFIG_DIR@|$cfg|g" "$t" > "$u"
     systemctl --user daemon-reload
-    echo "  installed trial unit: $u"
+    echo "  installed trial unit: $u (config tree: ${cfg:-<none — read-only GETs relay>})"
   fi
 }
 
@@ -94,6 +105,15 @@ case "${1:-status}" in
       want "$u active" active "$(systemctl --user is-active "$u" 2>/dev/null)"
     done
     want "$RUST enabled-at-boot" enabled "$(systemctl --user is-enabled "$RUST" 2>/dev/null)"
+    # Phase D: the shell answers read-only GETs from the backend's config tree.
+    # If the trial unit's LLM_MANAGER_CONFIG_DIR drifted from the backend's (or
+    # is missing because the unit predates Phase D), those answers are wrong —
+    # re-render with `$0 on` (a restart of the shell only).
+    bcfg=$(backend_config_dir)
+    scfg=$(sed -n 's/^Environment=LLM_MANAGER_CONFIG_DIR=//p' "$UDIR/$RUST.service" 2>/dev/null | head -1)
+    want "shell config tree == backend's" "${bcfg:-<none>}" "${scfg:-<none>}"
+    printf '  shell answers locally: %s\n' \
+      "$(curl -s -m 5 "http://127.0.0.1:$PORT/.shell/info" 2>/dev/null | sed -n 's/.*"answered_by_rust":\[\(.*\)\].*/\1/p' | tr -d '"' | tr ',' ' ')"
     code=$(curl -s -o /dev/null -w '%{http_code}' -m 8 "$pub/api/auth/status" 2>/dev/null)
     want "serve $pub/api/auth/status" 200 "$code"
     # LAN socket, unpaired then paired
