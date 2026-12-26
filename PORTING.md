@@ -169,7 +169,7 @@ the Tailscale IP (non-loopback peer): :3000 and :9000 both 403 without token,
 Update path: `git pull && cargo build --release` + `systemctl --user restart
 llm-manager-rust`.
 
-## Phase C design — shim.py port (next big chunk, ~540 lines)
+## Phase C design — shim.py port (design record; built as the next section)
 
 A separate `manager-shim` crate. Invariants that MUST survive the port
 (all are deliberate fixes from live incidents, documented in shim.py):
@@ -358,3 +358,62 @@ grew to 11 tests (both paths added to the parametrized diff, the no-config-dir r
 and the dead-backend arm), and the rendered-unit rehearsal (scratch script) reports
 `phase: A.1 + D.3` with all six GETs equal to live :9000 and still answering with the
 backend origin dead. Live :3000 still runs the pre-Phase-D binary — cut-over stays j's go.
+
+## Cut-over checklist — live :3000 onto the shell (j's go, nothing here is automatic)
+
+`rust-live.sh on|off|status|verify` is the whole lever. It swaps only the frontend
+service; `vllm-manager-backend.service` (:9000) is never restarted, so the worst case of
+a bad flip is a page reload, and the models keep serving.
+
+Gates to re-run immediately before the flip (all green as of `233c4cf`):
+
+1. `cargo test -p manager-server -p manager-shim -p manager` — 34 Rust tests.
+2. `.venv/bin/python -m pytest tests -q` — 884 passed / 108 skipped (Python side unchanged
+   by Phase D; run it anyway because `rust-live.sh` renders a unit from the repo).
+3. `cargo build --release -p manager` **and** a fresh static export
+   (`cd frontend && STATIC_EXPORT=1 npx next build`) — `on` refuses to start without
+   `target/release/manager` and `frontend/out/index.html`, and the page must match HEAD.
+4. Optional rehearsal first: `scripts/rehearse-shim.sh` (shim on shadow ports, compare
+   14/14) and `tests/test_shell_parity_phase_d1.py` (six GETs vs a live-shaped stub).
+
+Then:
+
+```
+./rust-live.sh on       # renders packaging/llm-manager-rust.service (@REPO@,
+                        # @CONFIG_DIR@ from the backend unit, @LIVE@, @MANAGER_REPO_DIR@),
+                        # disables+stops Next, enables+starts llm-manager-rust,
+                        # probes :/ and /api/services, and re-starts Next itself if the
+                        # shell did not come up active
+./rust-live.sh verify   # read-only: units active/enabled, the shell's config tree ==
+                        # the backend's (drift => FAIL, so a stale unit can't answer the
+                        # card list from a tree nobody configured), which GETs the shell
+                        # answers, and the phone matrix: Serve entry 200, LAN unpaired
+                        # 403 / +token 200, Serve-shaped loopback 200, tailnet XFF
+                        # unpaired 403 / +token 200
+curl -s 127.0.0.1:3000/.shell/info    # phase should read A.1 + D.3
+```
+
+Roll back with `./rust-live.sh off` (Next re-enabled, `reset-failed` first because
+next-server ignores SIGTERM). The trial unit is **enabled at boot while the trial runs**,
+so whichever frontend was chosen last is what returns after a reboot. Update path during
+the trial: `git pull && cargo build --release && systemctl --user restart llm-manager-rust`.
+
+Still open after the flip (each is its own decision):
+
+- **Shim swap** — the chat hot path. `LLM_MANAGER_RUST_SHIM` picks the binary
+  (`_rust_shim_mode()` in app.py), `scripts/rehearse-shim.sh compare` says live Python and
+  Rust `/stats` agree. Flip it only after the shell is stable for a day.
+- **Remaining GETs** — route inventory says 89 GETs; the six now answered are the ones
+  that turned out to be pure filesystem facts. Handlers read in detail so far
+  (`/api/watchdog`, `/api/peers`, `/api/hermes/desktop`, `/api/models/map/system`,
+  `/api/installer/*`, `/api/services`, `/api/config`, `/api/audit`, `/api/update-state`,
+  `/api/log-events`, the bench/installer catalogs) all touch live process state, an
+  in-process registry or a subprocess, so they need `live_context` parity in Rust rather
+  than a copy. The rest have not been individually read yet — that sweep is the next
+  porting work, not a cut-over blocker.
+- **Windows** — CI now compiles the crates on both toolchains per push
+  (`tests.yml` rust shard); a Windows *box* trial (WebView2 window + the shell unit
+  equivalent) has not been done.
+- **Promotion** — this clone has its own history and pushes nothing to GitHub until we
+  deliberately promote it (remote `manager-main` is the local Python repo).
+
