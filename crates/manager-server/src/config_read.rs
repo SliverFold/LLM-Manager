@@ -207,6 +207,66 @@ pub fn settings() -> Option<Response> {
     Some(json_response(obj))
 }
 
+/// GET /api/updater/mode (app.py:10182) — pure facts about the install: is this
+/// a git checkout, is this a read-only AppImage payload. Needs MANAGER_REPO_DIR
+/// (same source as /api/manager/version); unset => relay rather than asserting
+/// "no git checkout" about a directory we never saw.
+pub fn updater_mode() -> Option<Response> {
+    let repo = paths().repo_dir.as_ref()?;
+    // app.py: bool(os.environ.get('APPIMAGE')) — an empty value is False.
+    let appimage_env = std::env::var("APPIMAGE").ok().filter(|s| !s.is_empty());
+    // Path(REPO_DIR).resolve() is non-strict: an inexisting path still comes
+    // back resolved, so fall back to the raw value when canonicalize fails.
+    let resolved = std::fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf());
+    let appimage = appimage_env.is_some() || resolved.to_string_lossy().contains("/.mount_");
+    let git_checkout = resolved.join(".git").exists();
+    Some(json_response(json!({
+        "success": true,
+        "self_update": git_checkout && !appimage,
+        "appimage": appimage,
+        "git_checkout": git_checkout,
+    })))
+}
+
+/// GET /api/backups (app.py:8118) — the Settings dialog's restore list. The
+/// Python side writes these archives; listing a file mid-write shows a short
+/// size there too, so there is no torn-read class to worry about (unlike a
+/// half-written JSON config). Sorted by name, newest first, exactly like
+/// `sorted(glob('stack-*.tar.gz'), reverse=True)`.
+pub fn backups() -> Option<Response> {
+    let dir = paths().config_dir.as_ref()?.join("backups");
+    let mut items: Vec<Value> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        for entry in rd.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with("stack-") || !name.ends_with(".tar.gz") {
+                continue;
+            }
+            // Python stats through symlinks (Path.stat), and read_dir's
+            // metadata() does not — so ask the path, not the entry. A name we
+            // cannot stat (dangling link, permission) is skipped; app.py would
+            // raise there, and answering without the bad row beats a 500.
+            let Ok(md) = std::fs::metadata(entry.path()) else {
+                continue;
+            };
+            items.push(json!({
+                "name": name,
+                "size": md.len(),
+                "created": md
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0),
+            }));
+        }
+        items.sort_by(|a, b| {
+            b["name"].as_str().unwrap_or("").cmp(a["name"].as_str().unwrap_or(""))
+        });
+    }
+    Some(json_response(json!({ "success": true, "backups": items })))
+}
+
 /// Route glue: answer locally when the data was located, otherwise relay the
 /// original request to the backend untouched (same stamps as every other
 /// /api/* call, so the backend's locality wall sees the same thing).
@@ -254,6 +314,20 @@ pub async fn handle_settings(
     req: Request,
 ) -> Response {
     serve_local(settings(), proxy, req).await
+}
+
+pub async fn handle_updater_mode(
+    State(proxy): State<proxy::Proxy>,
+    req: Request,
+) -> Response {
+    serve_local(updater_mode(), proxy, req).await
+}
+
+pub async fn handle_backups(
+    State(proxy): State<proxy::Proxy>,
+    req: Request,
+) -> Response {
+    serve_local(backups(), proxy, req).await
 }
 
 #[cfg(test)]
@@ -401,5 +475,74 @@ mod tests {
         fs::write(&f, "[1,2]").unwrap();
         assert_eq!(body(settings().unwrap()), json!({}));
         fs::remove_file(&f).ok();
+    }
+
+    #[test]
+    fn updater_mode_reports_a_plain_repo_checkout() {
+        let _g = lock();
+        dir();
+        fs::create_dir_all(dir().join(".git")).unwrap();
+        std::env::remove_var("APPIMAGE");
+        assert_eq!(
+            body(updater_mode().unwrap()),
+            json!({"success": true, "self_update": true, "appimage": false, "git_checkout": true})
+        );
+    }
+
+    #[test]
+    fn updater_mode_knows_an_appimage_payload_cannot_self_update() {
+        let _g = lock();
+        dir();
+        fs::remove_dir_all(dir().join(".git")).ok();
+        std::env::set_var("APPIMAGE", "/nope/LLM-Manager.AppImage");
+        assert_eq!(
+            body(updater_mode().unwrap()),
+            json!({"success": true, "self_update": false, "appimage": true, "git_checkout": false})
+        );
+        std::env::set_var("APPIMAGE", ""); // bool('') is False in app.py
+        assert_eq!(body(updater_mode().unwrap())["appimage"], json!(false));
+        std::env::remove_var("APPIMAGE");
+    }
+
+    #[test]
+    fn backups_lists_archives_newest_first_and_ignores_the_rest() {
+        let _g = lock();
+        dir();
+        let b = dir().join("backups");
+        fs::create_dir_all(&b).unwrap();
+        for n in [
+            "stack-20260101-000000.tar.gz",
+            "stack-20260103-000000.tar.gz",
+            "stack-20260102-000000.tar.gz",
+            "not-a-backup.tar.gz",
+            "stack-keep.zip",
+        ] {
+            fs::write(b.join(n), n).unwrap();
+        }
+        let got = body(backups().unwrap());
+        let names: Vec<&str> = got["backups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "stack-20260103-000000.tar.gz",
+                "stack-20260102-000000.tar.gz",
+                "stack-20260101-000000.tar.gz"
+            ]
+        );
+        assert_eq!(got["backups"][0]["size"], json!(28)); // len of its own name
+        assert!(got["backups"][0]["created"].as_i64().unwrap() > 0);
+    }
+
+    #[test]
+    fn backups_answers_an_empty_list_when_the_dir_does_not_exist() {
+        let _g = lock();
+        dir();
+        fs::remove_dir_all(dir().join("backups")).ok();
+        assert_eq!(body(backups().unwrap()), json!({"success": true, "backups": []}));
     }
 }

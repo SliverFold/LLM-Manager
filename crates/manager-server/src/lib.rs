@@ -64,7 +64,7 @@ async fn shell_info() -> impl IntoResponse {
     Json(json!({
         "ok": true,
         "shell": "manager-server",
-        "phase": "A.1 + D.2",
+        "phase": "A.1 + D.3",
         "answered_by_rust": [
             "GET /",
             "/_next/*",
@@ -75,6 +75,8 @@ async fn shell_info() -> impl IntoResponse {
             "GET /api/chat-order",
             "GET /api/manager/version",
             "GET /api/settings",
+            "GET /api/updater/mode",
+            "GET /api/backups",
         ],
     }))
 }
@@ -195,6 +197,14 @@ pub async fn run() {
         .route(
             "/api/settings",
             get(config_read::handle_settings).fallback(api_any),
+        )
+        .route(
+            "/api/updater/mode",
+            get(config_read::handle_updater_mode).fallback(api_any),
+        )
+        .route(
+            "/api/backups",
+            get(config_read::handle_backups).fallback(api_any),
         )
         .route("/api/{*rest}", any(api_any))
         .with_state(proxy)

@@ -336,3 +336,25 @@ Verified: `cargo test -p manager-server` (8 config_read unit tests) and
 paths against a stub backend, 308-on-trailing-slash still wins before the migrated routes,
 and with the backend origin pointed at a dead port the migrated GETs keep answering while
 `/api/services` 502s.
+
+## Phase D.3 (2026-12-26) — two more, chosen from the route inventory
+
+Picked by reading the handlers, not the URL: `/api/watchdog`, `/api/peers`,
+`/api/hermes/desktop`, `/api/models/map/system` and the `/api/installer/*` catalogs all
+reach live process state, an in-process registry or a subprocess, so they stay relayed.
+Two are pure filesystem facts:
+
+- `GET /api/updater/mode` (app.py:10182) — git checkout / AppImage payload, from
+  `MANAGER_REPO_DIR` + `APPIMAGE`. No `MANAGER_REPO_DIR` => relay, same rule as the
+  version footer: never assert "no git checkout" about a directory we never saw.
+- `GET /api/backups` (app.py:8118) — `CONFIG_DIR/backups/stack-*.tar.gz` by name, newest
+  first, with size + mtime. The archives are written by Python; a row captured mid-write
+  shows a short size there too, so there is no torn-read class (unlike a half-written
+  JSON config). `fs::metadata(path)` not `entry.metadata()` so symlinks are followed like
+  `Path.stat()`; a name that cannot be stat'ed is skipped instead of 500-ing.
+
+Verified: `cargo test -p manager-server` (12 config_read unit tests), the parity file
+grew to 11 tests (both paths added to the parametrized diff, the no-config-dir relay arm
+and the dead-backend arm), and the rendered-unit rehearsal (scratch script) reports
+`phase: A.1 + D.3` with all six GETs equal to live :9000 and still answering with the
+backend origin dead. Live :3000 still runs the pre-Phase-D binary — cut-over stays j's go.

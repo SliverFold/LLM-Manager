@@ -34,6 +34,8 @@ PATHS = [
     "/api/chat-order",
     "/api/manager/version",
     "/api/settings",
+    "/api/updater/mode",
+    "/api/backups",
 ]
 
 
@@ -202,7 +204,7 @@ def test_missing_config_dir_relays_instead_of_guessing():
     )
     try:
         for path in ("/api/card-order", "/api/chat-order", "/api/manager/version",
-                 "/api/settings"):
+                 "/api/settings", "/api/updater/mode", "/api/backups"):
             r = requests.get(f"http://127.0.0.1:{s.port}{path}", timeout=5)
             assert r.status_code == 418, (path, r.status_code, r.text[:120])
             assert r.json()["stub"] is True, path
@@ -229,7 +231,8 @@ def test_migrated_gets_survive_a_dead_backend():
     config's JSON while /api/services (still relayed) fails."""
     s = Shell(backend=f"http://127.0.0.1:{free_port()}", require_live_backend=False)
     try:
-        for path in ("/api/card-order", "/api/chat-order", "/api/settings"):
+        for path in ("/api/card-order", "/api/chat-order", "/api/settings",
+                     "/api/updater/mode", "/api/backups"):
             got = requests.get(f"http://127.0.0.1:{s.port}{path}", timeout=5)
             want = requests.get(f"{BACKEND}{path}", timeout=5)
             assert got.status_code == 200, (path, got.status_code, got.text[:120])
