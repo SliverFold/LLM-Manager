@@ -477,14 +477,49 @@ that parity is not an empty-list coincidence.
 **Left on the list on purpose:** the same truncation pattern still exists in seven savers the
 shell does *not* read (`SECURITY_ENV_FILE`, `TOTALS_STATE`, three `MODEL_*` registries,
 `PLATFORM_CONFIG`, `POWER_STATE`) — pre-existing, no Phase D reader, worth a mechanical
-sweep onto `_write_json_atomic` later. And the live Python repo still has the non-atomic
-writers: its `save_services_config` is a plain `open(CONFIG_FILE, 'w')`, so these fixes reach
-this box only at promotion/cut-over.
+sweep onto `_write_json_atomic` later. The live Python repo now has the writers that matter:
+`app.py` carries `_write_json_atomic` + `_atomic_replace`, `tests/test_services_config_atomic.py`
+and `tests/test_config_writes_atomic.py` cover them there (13 tests), and its
+`windows/manager.ps1` got the same `manager.exe "shell"` / `manager.exe shim` stop-matcher fix.
 
-**Push target, before anyone pushes:** the clone's only remote is `manager-main` →
-`/home/j/LLM-Manager` (the live Python repo), and `main` is 36 ahead of it. `git push
-manager-main main` moves the branch the running backend tracks — that is a cut-over, not a
-backup. A GitHub remote does not exist here yet; the first push should be to a branch
-(`rust-port`) somewhere that is not the live repo's `main`.
+**Push target:** `github` → `https://github.com/SliverFold/LLM-Manager.git`, and the port lives
+on the `rust-port` branch there — deliberately **not** `main`. The other remote is `manager-main`
+→ `/home/j/LLM-Manager` (the live Python repo) and `main` is ~37 ahead of it: `git push
+manager-main main` moves the branch the running backend tracks, which is a cut-over, not a
+backup. Nothing has been merged or pushed to `main` anywhere.
+
+## Windows port ownership (2026-12-26) — new crate `manager-net`
+
+The first `cargo test` run on `windows-latest` found a real bug in code written for this port,
+and it was a *behavioural* one, not a compile error: `failed_listener_is_dropped_from_the_reported_set`
+(the Dec 7 rule, ported to Rust) failed because the shim's bind over a live squatter **just
+succeeded**. On Windows there is no wildcard/specific overlap rule (a bind on `0.0.0.0:port`
+stacks over someone else's `127.0.0.1:port`), and `SO_REUSEADDR` — which `http.server` and tokio
+both set by default — is the flag that lets another socket take over an already-bound port. Two
+shims can split-serve one public port while `/stats` reports both healthy, i.e. the exact
+half-dead state the Dec 7 change was written to make impossible.
+
+The fix is one place that owns the socket options: `crates/manager-net::bind_owned(host, port)`
+sets `SO_REUSEADDR` on POSIX and `SO_EXCLUSIVEADDRUSE` **before** `bind()` on Windows — never
+both, because setting reuse cancels exclusivity (socket2: the option only counts if set before
+bind). Every listener goes through it: the shim's public ports, the shim's admin port, the
+shell's frontend port. `shim.py` mirrors the decision in `_Server` (`allow_reuse_address` on
+POSIX, exclusive on Windows) so a Rust shim and a Python shim cannot out-bind each other;
+`tests/test_shim_selftest.py` passes on both repos after the change.
+
+What exclusivity actually buys is ownership among **our** sockets: the instance that bound first
+owns the port, so a second one (a restart that raced a shutdown, two cards sharing a
+`public_port`) is refused and falls into the existing retry-then-drop path instead of stacking.
+A third-party socket that never asked for exclusivity can still shadow a port on Windows — no
+option on the *later* bind prevents that — so the e2e test now squats with the shim's own
+`bind_public` rather than a foreign tokio listener: same competitor as production, and the one
+the options can refuse on both OSes. `manager-net`'s own tests assert the second bind fails and
+that releasing the port makes it bindable again.
+
+**Windows CI, second pass (same day):** the socket2 method is `set_exclusive_address`, not
+`set_only_unique_address`; `manager-window` needs a stubbed `crates/manager-window/dist/index.html`
+(Tauri embeds `frontendDist` at codegen, and the bundle is built by other workflows). With those,
+`rust (ubuntu-latest)` is green and `rust (windows-latest)` is the shard still being walked.
+
 
 
