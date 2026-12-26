@@ -6,8 +6,10 @@
 //!                                     loopback — the Tailscale Serve case —
 //!                                     mirroring manager-server.js exactly)
 //! Both headers are always overwritten: a client-supplied value never passes.
-//! The original Host header is preserved so the backend's rebinding wall sees
-//! the browser's Host (:3000), exactly like the Next rewrites did.
+//! The Host header is REPLACED with the backend authority, exactly like Next's
+//! rewrites did (they proxy to API_URL and the client Host disappears). The
+//! backend's rebinding wall then always sees a loopback name — locality is
+//! decided by the socket peer plus these stamps, never by Host.
 //! RESPONSES are streamed through (chunked/SSE/log-tail safe); REQUESTS stay
 //! buffered under the cap, which the app's JSON calls never approach.
 //! WebSocket upgrades are relayed too: the handshake is proxied with the same
@@ -122,20 +124,38 @@ pub fn stamp_remote(peer: SocketAddr, headers: &HeaderMap) -> String {
     peer.ip().to_string()
 }
 
+/// host:port of the backend URL — the value the forwarded `Host` header must
+/// carry, replacing whatever the browser sent (Next rewrite parity).
+pub fn backend_authority(backend: &str) -> String {
+    let rest = backend
+        .split_once("://")
+        .map(|(_, r)| r)
+        .unwrap_or(backend);
+    rest.trim_end_matches('/')
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .to_string()
+}
+
 #[derive(Clone)]
 pub struct Proxy {
     client: reqwest::Client,
     backend: String,
+    authority: String,
 }
 
 impl Proxy {
     pub fn new(backend: &str) -> Self {
+        let backend = backend.trim_end_matches('/').to_string();
+        let authority = backend_authority(&backend);
         Self {
             client: reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .expect("reqwest client"),
-            backend: backend.trim_end_matches('/').to_string(),
+            authority,
+            backend,
         }
     }
 
@@ -170,8 +190,9 @@ impl Proxy {
     }
 
     /// WebSocket relay: proxy the handshake like any request (same stamps,
-    /// Host preserved), then splice the two connections byte-for-byte. Once
-    /// upgraded, frames/masking/fragmentation are the endpoints' business.
+    /// Host replaced with the backend authority), then splice the two
+    /// connections byte-for-byte. Once upgraded, frames/masking/fragmentation
+    /// are the endpoints' business.
     async fn relay_upgrade(&self, req: Request, peer: SocketAddr) -> Response<Body> {
         let path = req.uri().path();
         let url = match req.uri().query() {
@@ -179,11 +200,6 @@ impl Proxy {
             None => format!("{}{}", self.backend, path),
         };
         let stamp = stamp_remote(peer, req.headers());
-        let original_host = req
-            .headers()
-            .get(header::HOST)
-            .and_then(|v| v.to_str().ok())
-            .map(|s| s.to_string());
         let method = reqwest::Method::from_bytes(req.method().as_str().as_bytes())
             .unwrap_or(reqwest::Method::GET);
 
@@ -203,10 +219,8 @@ impl Proxy {
             .header(header::UPGRADE, "websocket")
             .header(header::CONNECTION, "upgrade")
             .header(X_MANAGER_REMOTE, stamp)
-            .header(X_MANAGER_PROXY, "1");
-        if let Some(h) = original_host {
-            builder = builder.header(header::HOST, h);
-        }
+            .header(X_MANAGER_PROXY, "1")
+            .header(header::HOST, self.authority.as_str());
 
         let resp = match builder.send().await {
             Ok(r) => r,
@@ -284,13 +298,10 @@ impl Proxy {
             None => format!("{}{}", self.backend, path),
         };
         let stamp = stamp_remote(peer, &parts.headers);
-        // Preserve the browser's Host so the backend's rebinding wall sees the
-        // dashboard port it was written for (Next rewrites did the same).
-        let original_host = parts
-            .headers
-            .get(header::HOST)
-            .and_then(|v| v.to_str().ok())
-            .map(|s| s.to_string());
+        // Host is REPLACED with the backend authority (Next rewrite parity):
+        // the wall reads locality from the socket peer + our stamps, and the
+        // browser's Host would otherwise trip the rebinding check on a
+        // Tailscale-Serve hop (Host = <box>.ts.net:9443, socket = loopback).
 
         let method = reqwest::Method::from_bytes(parts.method.as_str().as_bytes())
             .unwrap_or(reqwest::Method::GET);
@@ -319,10 +330,8 @@ impl Proxy {
         }
         builder = builder
             .header(X_MANAGER_REMOTE, stamp)
-            .header(X_MANAGER_PROXY, "1");
-        if let Some(h) = original_host {
-            builder = builder.header(header::HOST, h);
-        }
+            .header(X_MANAGER_PROXY, "1")
+            .header(header::HOST, self.authority.as_str());
         builder = builder.body(bytes);
 
         let resp = match builder.send().await {
@@ -401,6 +410,18 @@ mod tests {
         h2.insert(header::CONNECTION, "upGrAdE".parse().unwrap());
         h2.insert(header::UPGRADE, "WebSocket, chat".parse().unwrap());
         assert!(wants_ws_upgrade(&h2));
+    }
+
+    #[test]
+    fn authority_extraction() {
+        // The forwarded Host must be the backend's own host:port, never the
+        // browser's (Next rewrites behaved this way; the wall depends on it).
+        assert_eq!(backend_authority("http://127.0.0.1:9000"), "127.0.0.1:9000");
+        assert_eq!(backend_authority("http://127.0.0.1:9000/"), "127.0.0.1:9000");
+        assert_eq!(backend_authority("http://localhost:9000"), "localhost:9000");
+        assert_eq!(backend_authority("https://box.example:8443"), "box.example:8443");
+        assert_eq!(backend_authority("127.0.0.1:9000"), "127.0.0.1:9000");
+        assert_eq!(backend_authority("http://127.0.0.1:9000/api"), "127.0.0.1:9000");
     }
 
     #[test]
