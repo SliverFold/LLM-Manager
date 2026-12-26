@@ -85,7 +85,7 @@ Engines (llmster/vLLM, multi-GB) are out of scope — no Manager rewrite touches
   the port) and a watcher closes the window if the backend dies.
   Packaging: build_appimage bundles it when present; AppRun `gui` honors
   `MANAGER_WINDOW=1` (falls back to python GUI). Verify: `bridge_e2e.py` —
-  PASS on the live Wayland session 2026-12-26 (shim injected, app_kind
+  PASS on the live Wayland session 2026-12-25 (shim injected, app_kind
   rust-window, copy_text/set_theme True, open_webui ok + non-local rejected;
   the page's own clipboard read is refused by WebKit, the Rust command still
   returns True — expected).
@@ -262,7 +262,7 @@ live shim_config.json at start, own pidfile under .rehearse/.
 spot-check values). Verified 2026-12-25: 14/14 paths PASS against the
 live python shim, probe 502 body byte-identical, start/stop/guards OK.
 
-## Unified artifact (2026-12-26)
+## Unified artifact (2026-12-25)
 `crates/manager` = one binary, busybox-style: `manager shell` / `manager shim --config …`.
 argv[0] containing shim/shell/server dispatches without a subcommand, so symlinks
 (manager-shim, manager-shell) behave exactly like the standalone bins. Modes stay
@@ -270,7 +270,7 @@ SEPARATE PROCESSES (shim = chat hot path, restarts with every service change; sh
 dashboard port; a crash/restart of one must never touch the other). Packaging ships
 one binary per platform. Standalone bins kept for dev/rehearsal.
 
-## Packaging gates (2026-12-26) — default OFF everywhere, one env line to flip
+## Packaging gates (2026-12-25) — default OFF everywhere, one env line to flip
 - AppImage: build_appimage.sh bundles target/release/manager into payload/runtime/manager +
   the STATIC_EXPORT out/ tree. AppRun do_start/do_install_service use the Rust shell only
   when MANAGER_SHELL=1 AND binary+out/ present; else Next standalone exactly as before.
@@ -279,9 +279,11 @@ one binary per platform. Standalone bins kept for dev/rehearsal.
 - frontend/build.sh: STATIC_EXPORT=1 exits after next build (no standalone copy, and
   crucially no `systemctl restart` of the live unit — an export tree has no server.js).
 - appimage.yml builds cargo release + static export before packing.
-- Rollback everywhere: unset MANAGER_SHELL + daemon-reload. Live :3000 untouched until j flips it.
+- Rollback everywhere: unset MANAGER_SHELL + daemon-reload. On Compute2 the live :3000 is
+  the trial unit instead (`rust-live.sh on`, 2026-12-25) — no flag involved; `off` puts
+  Next back. Other installs keep the flag until a release ships the shell by default.
 
-## /api/autostart semantics (2026-12-26) — the one route the shell does NOT own
+## /api/autostart semantics (2026-12-25) — the one route the shell does NOT own
 `crates/manager-server/src/autostart.rs` handles the AppImage XDG entry itself and relays
 the backend's answer under `service`. So unit semantics live in app.py, and with the shell
 live they had to change (live 708e132 / clone f783873, tests/test_shell_unit_autostart.py):
@@ -304,7 +306,7 @@ POST {enabled:true,target:'service'} -> 'vllm-manager-backend.service, llm-manag
 are now enabled' with vllm-manager-frontend left off (it used to arm Next onto the shell's :3000).
 
 
-## Phase D.1 + D.2 (2026-12-26) — the shell answers four read-only GETs
+## Phase D.1 + D.2 (2026-12-25) — the shell answers four read-only GETs
 `crates/manager-server/src/config_read.rs`. Two rules keep this safe while app.py is still
 the only writer:
 
@@ -337,7 +339,7 @@ paths against a stub backend, 308-on-trailing-slash still wins before the migrat
 and with the backend origin pointed at a dead port the migrated GETs keep answering while
 `/api/services` 502s.
 
-## Phase D.3 (2026-12-26) — two more, chosen from the route inventory
+## Phase D.3 (2026-12-25) — two more, chosen from the route inventory
 
 Picked by reading the handlers, not the URL: `/api/watchdog`, `/api/peers`,
 `/api/hermes/desktop`, `/api/models/map/system` and the `/api/installer/*` catalogs all
@@ -357,9 +359,10 @@ Verified: `cargo test -p manager-server` (12 config_read unit tests), the parity
 grew to 11 tests (both paths added to the parametrized diff, the no-config-dir relay arm
 and the dead-backend arm), and the rendered-unit rehearsal (scratch script) reports
 `phase: A.1 + D.3` with all six GETs equal to live :9000 and still answering with the
-backend origin dead. Live :3000 still runs the pre-Phase-D binary — cut-over stays j's go.
+backend origin dead. DONE 2026-12-25 20:40: `rust-live.sh on` restarted the trial unit, so
+live :3000 now reads `phase: A.1 + D.3` and all six GETs are byte-identical to :9000.
 
-## Cut-over checklist — live :3000 onto the shell (j's go, nothing here is automatic)
+## Cut-over checklist — live :3000 onto the shell (done on Compute2; procedure for any box)
 
 `rust-live.sh on|off|status|verify` is the whole lever. It swaps only the frontend
 service; `vllm-manager-backend.service` (:9000) is never restarted, so the worst case of
