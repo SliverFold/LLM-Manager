@@ -420,3 +420,71 @@ Still open after the flip (each is its own decision):
 - **Promotion** — this clone has its own history and pushes nothing to GitHub until we
   deliberately promote it (remote `manager-main` is the local Python repo).
 
+## Pre-push bug sweep (2026-12-25)
+
+Read the whole thing a push would carry — 36 commits, 64 files, 16213 insertions — looking
+for what breaks a box that is NOT this one.
+
+**Nothing is live unless switched on.** `MANAGER_SHELL` gates `setup.sh`, `launcher.ps1`
+and `AppRun` (flag + binary + `frontend/out` all three required, else the Next path runs);
+`LLM_MANAGER_RUST_SHIM` still means `shim.py` unless set; `next.config.ts`'s default branch
+(standalone + rewrites + headers) is untouched; `STATIC_EXPORT=1` returns before the
+standalone copy and before any frontend-unit restart; `build_appimage.sh` bundles the
+shell/window behind `[ -x ]` + `|| true`, so a builder with no cargo and no webkit headers
+ships the same AppImage as before. `tests/test_shell_parity_phase_d1.py` skips without a
+release binary or a live backend, so the CI shards do not need this machine.
+
+The one always-on change with reach is the autostart card's unit selection
+(`_arm_family` / `_boot_frontend_unit` / `_autostart_unit_targets`). With no shell unit
+installed it resolves to exactly `<family>-backend` + `<family>-frontend`, as it did before,
+and the Windows path keeps `boot = units`.
+
+**Four bugs found and fixed:**
+
+- `f95d35b` — `manager stop` could not stop the Rust shell on Windows. The launcher quotes
+  exe and subcommand separately through cmd, and `manager.ps1` matched a command-line token
+  that shape can never produce. Now matched both ways, pinned by
+  `tests/test_windows_package_contract.py`.
+- `73ecafb` + `50cec15` — config writers. Two separate faults: several savers shared one
+  `.tmp` name (two writers in flight interleave into one garbage document and the last
+  `replace()` promotes it), and `card_order.json`, `chat_order.json` and
+  `dashboard-settings.json` were written with `open(path, 'w')`, which truncates the file to
+  zero bytes before refilling it. Phase D made that window reachable from another *process*:
+  the shell opens those files to answer GETs. Measured — with the pre-fix writer, 155 of 169
+  concurrent reads of a saving settings file failed to parse; with temp + fsync + rename, none
+  did. `_write_json_atomic()` is now the single writer (per-writer temp name, tolerant chmod
+  for the api_key file).
+- `f453a5f` — a generated static-shell stub was committed even though `.gitignore` said it
+  was ignored; that is how a stale stub survives a port.
+
+**Caps are compatible**, which was worth checking because every POST now crosses the shell:
+`proxy.rs` `MAX_BODY` is 64 MB, `app.py`'s `MAX_CONTENT_LENGTH` is 32 MB, so the shell's cap
+never binds before Flask's. Real stack backups here are ~17 KB.
+
+**CI after this sweep:** `tests.yml` rust shard installs `libwebkit2gtk-4.1-dev` et al. on
+Linux, runs `cargo test -p manager-server -p manager-shim -p manager` and compiles
+`manager-window` on both toolchains. One first-run unknown: `window_toggle_roundtrip` builds
+its sandbox from `TMPDIR` and falls back to `/tmp`, which on a Windows runner becomes a
+drive-root path. It uses `env::var("HOME")` directly (not `dirs::home_dir`), so it should
+hold; if it doesn't, gate that one test `#[cfg(unix)]` rather than trusting the guess.
+
+**Verified after the fixes:** 889 python tests pass (108 skipped: Windows-only and
+display-gated), `cargo test -p manager-server -p manager-shim -p manager` exits 0 with 34
+tests, `./rust-live.sh verify` PASS, and the six shell-answered GETs are byte-identical
+between `:3000` and `:9000` — including `/api/backups` at 1134 B with real archive entries, so
+that parity is not an empty-list coincidence.
+
+**Left on the list on purpose:** the same truncation pattern still exists in seven savers the
+shell does *not* read (`SECURITY_ENV_FILE`, `TOTALS_STATE`, three `MODEL_*` registries,
+`PLATFORM_CONFIG`, `POWER_STATE`) — pre-existing, no Phase D reader, worth a mechanical
+sweep onto `_write_json_atomic` later. And the live Python repo still has the non-atomic
+writers: its `save_services_config` is a plain `open(CONFIG_FILE, 'w')`, so these fixes reach
+this box only at promotion/cut-over.
+
+**Push target, before anyone pushes:** the clone's only remote is `manager-main` →
+`/home/j/LLM-Manager` (the live Python repo), and `main` is 36 ahead of it. `git push
+manager-main main` moves the branch the running backend tracks — that is a cut-over, not a
+backup. A GitHub remote does not exist here yet; the first push should be to a branch
+(`rust-port`) somewhere that is not the live repo's `main`.
+
+
