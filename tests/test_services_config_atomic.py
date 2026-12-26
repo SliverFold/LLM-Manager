@@ -11,7 +11,11 @@ So: every save is temp + fsync + os.replace, the file that lands is owner-only
 (it holds every card's api_key), and no temp file is left behind.
 """
 import json
+import os
+import sys
 import threading
+
+import pytest
 
 import app as A
 
@@ -105,3 +109,45 @@ def test_a_failed_save_leaves_the_old_file_intact(tmp_path, monkeypatch):
         raised = True
     assert raised, 'json.dump should have surfaced the write failure'
     assert cfg.read_bytes() == good, 'a failed save overwrote a good config'
+    assert list(tmp_path.glob('*.tmp')) == [], 'the dead writer littered config/'
+
+
+def test_two_savers_in_flight_get_their_own_temp(tmp_path, monkeypatch):
+    """Dashboard request threads and the updater thread both save, and they can
+    be in flight at the same instant. Two writers on ONE temp name interleave
+    their json.dump output into a single garbage document, and whichever
+    replace() lands last promotes that garbage over a good config - which the
+    Rust shell then reads straight off disk and answers the dashboard with.
+
+    Asserted by name, not by stress: both writers are held inside their temp
+    file (fsync is the rendezvous) and the paths they hold must differ. With a
+    shared temp name this fails every time instead of sometimes.
+    """
+    if not sys.platform.startswith('linux'):
+        pytest.skip('/proc/self/fd is how the in-flight temp path is read back')
+    cfg = _isolate(tmp_path, monkeypatch, blob_chars=20000)
+
+    seen = []
+    both_inside = threading.Barrier(2, timeout=15)
+    real_fsync = os.fsync
+
+    def spy_fsync(fd):
+        try:
+            seen.append(os.readlink(f'/proc/self/fd/{fd}'))
+        except OSError:
+            pass
+        both_inside.wait()
+        return real_fsync(fd)
+
+    monkeypatch.setattr(A.os, 'fsync', spy_fsync)
+    threads = [threading.Thread(target=A.save_services_config) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+
+    assert [t.name for t in threads if t.is_alive()] == [], 'a saver never finished'
+    assert len(seen) == 2, seen
+    assert len(set(seen)) == 2, f'both savers shared one temp file: {seen}'
+    assert list(tmp_path.glob('*.tmp')) == []
+    assert json.loads(cfg.read_text(encoding='utf-8'))[_PROBE_KEY]['name'] == 'atomic probe'

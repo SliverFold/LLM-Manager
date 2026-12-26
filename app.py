@@ -1353,18 +1353,35 @@ def save_services_config():
     whole new one. The chmod runs on the temp file BEFORE the swap, because
     services.json holds every card's api_key and creating it at the shared
     path first would flash it with umask permissions.
+
+    The temp name carries the pid and thread id: dashboard requests run on
+    several Flask threads and the updater thread saves too, so two writers can
+    be in flight at once. On one shared temp name their json.dump output
+    interleaves into a single garbage document, and the last replace() promotes
+    that garbage over a good config.
     """
-    tmp = CONFIG_FILE.with_name(CONFIG_FILE.name + '.tmp')
-    with open(tmp, 'w', encoding='utf-8') as f:
-        json.dump(SERVICES, f, indent=4, ensure_ascii=False)
-        f.flush()
-        os.fsync(f.fileno())
-    # services.json holds every card's api_key — keep it owner-only.
+    tmp = CONFIG_FILE.with_name('{}.{}.{}.tmp'.format(
+        CONFIG_FILE.name, os.getpid(), threading.get_ident()))
     try:
-        os.chmod(tmp, 0o600)
-    except OSError:
-        pass
-    os.replace(tmp, CONFIG_FILE)
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(SERVICES, f, indent=4, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        # services.json holds every card's api_key — keep it owner-only.
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp, CONFIG_FILE)
+    except BaseException:
+        # A writer that dies (disk full, unserializable value, signal) leaves
+        # the good file in place and no litter behind: config/ is also the
+        # directory the stack export walks for *.json.
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 # Sidebar chat-button order. Lives server-side (NOT browser localStorage) so
 # the order survives a reboot/ephemeral profile and is identical from every
