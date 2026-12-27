@@ -39,6 +39,7 @@ pub mod services;
 pub mod stale;
 pub mod system_state;
 pub mod service_logs;
+pub mod wall;
 
 #[derive(Debug)]
 pub struct Config {

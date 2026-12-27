@@ -973,3 +973,49 @@ is now `6b474fa1f0328615d864091df81c56c2`, so a `systemctl --user restart
 llm-manager-rust` deploys these two defaults.
 
 AppImage rebuilt at `1ce3bd5` (stamp `1ce3bd5-202612270113`, 134,244,856 B, `dist/LLM-Manager-x86_64.AppImage`): its bundled `payload/runtime/manager/manager` is md5 `6b474fa1…` = the repo build. Extracted and run with an empty config dir + dead backend: `/` 200 from the bundled UI, `/api/services 200 {}`, `/api/chat-order 200 {"order":[]}`, `/api/settings 200 {}`, `/api/manager/version 200` with the bundle stamp, `/api/models` 502. So a first run on a new machine renders instead of erroring.
+
+## Phase D.13 (2026-12-27) — the shell grew its own front door
+
+While auditing D.11 on the live box we measured the hole: a plain LAN curl of
+`/api/backups` and `/api/settings` on `:3000` returned full data with no
+token, and a cross-site browser fetch passed straight through. Phases D.2–D.12
+moved those routes INTO the shell — and app.py's `_security_gate` only runs
+inside the Flask process. A route the shell answers locally had NO wall.
+
+`crates/manager-server/src/wall.rs` now mirrors `_security_gate` at every
+choke point that answers or decides locally:
+
+* `serve_local_gated` (config_read) — all 10 always-answer GETs: front-deny
+  (Sec-Fetch-Site / Origin / Host-rebinding, the three walls the gate applies
+  regardless of locality), then a `GET /api/authorize` probe carrying the
+  caller's own token + `x-manager-remote` stamp + browser hints; the gate's
+  verdict decides. Denied → the gate's own body passes through byte-for-byte.
+* gpu / system / services / stale — same front-deny before the port probe, so
+  a wall-rejecting caller gets the gate's text instead of raw /sys, and the
+  local-machine answers only serve when the caller is loopback-clean (XFF
+  marking it remote ⇒ gate's no-key/password text, exact flask_json bytes).
+* autostart `GET /api/autostart` — probe-gated like the other GETs.
+
+Probe down ⇒ the shell decides alone: loopback callers keep getting the local
+answers (the reason they exist); XFF-marked remote callers get the gate's
+wall text. When the backend answers, ITS verdict rules — parity by
+construction.
+
+Three mismatches the parity matrix caught (and the Rust side now fixed to the
+clone's app.py, not to my guess of it): the rebinding body is "blocked:
+request Host is not a local address (DNS-rebinding protection)"; the password
+prompt is STATIC ("http://<host>:<dashboard-port>/?token=<password>", literal
+placeholders — the shell must not interpolate its own address); and XFF is
+only compared on the proxied path (the direct-to-backend probe is a different
+trust context — the relay's x-manager-proxy/x-manager-remote stamps are what
+make "XFF marks remote" fire). Also: this box's gitignored
+`config/security.env` holds a real token, so tests that pin the NO-key wording
+must point MANAGER_REPO_DIR at a temp dir.
+
+Tests: `tests/test_shell_parity_wall.py` (13) — live-gate matrix (plain /
+cross-site / evil Origin / rebinding Host × /api/backups /api/settings, status
++ body bytes shell==gate), plain-loopback allows untouched, and the
+backend-down matrix (local served, XFF remote denied with BOTH key wordings
+byte-exact, cross-site denied byte-exact). Unit tests in wall.rs: loopback
+matrix (incl. the `::ffff:::1` lstrip bug app.py shares), origin allowlist,
+host_ok_local, XFF one-way rule.

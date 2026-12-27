@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
-use crate::proxy::{self, Proxy};
+use crate::proxy::Proxy;
 
 const ENTRY_NAME: &str = "llm-manager.desktop";
 const NOT_APPIMAGE: &str = "Autostart is AppImage-only — a service install starts at boot via systemctl --user enable instead.";
@@ -111,17 +111,12 @@ fn autostart_disabled(txt: &str) -> bool {
     false
 }
 
-/// Gate headers for the probe and the relay: proxy marker, the browser's
-/// stored pairing token, and OUR socket stamp (never a client header).
+/// Gate headers for the probe and the relay: see wall::gate_headers — the
+/// probe must carry every header the gate itself reads (token, Origin,
+/// Sec-Fetch, XFF, Cookie), or the probe passes where the real relayed
+/// request would have been blocked.
 fn gate_headers(headers: &HeaderMap, peer: SocketAddr) -> Vec<(&'static str, String)> {
-    let mut hs: Vec<(&'static str, String)> = vec![
-        ("x-manager-proxy", "1".to_string()),
-        ("x-manager-remote", proxy::stamp_remote(peer, headers)),
-    ];
-    if let Some(tk) = headers.get("x-manager-token").and_then(|v| v.to_str().ok()) {
-        hs.push(("x-manager-token", tk.to_string()));
-    }
-    hs
+    crate::wall::gate_headers(headers, peer)
 }
 
 /// '' = allowed; anything else is the refusal message shown to the browser.

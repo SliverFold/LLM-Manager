@@ -854,8 +854,14 @@ pub async fn handle_relay_or_local(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     req: Request,
 ) -> Response {
+    // Phase D.13: front door parity — see gpu_state.rs. The relayed path is
+    // guarded by app.py's gate; the /proc+/sys fallback is guarded here.
+    let headers = req.headers().clone();
+    if let Some(deny) = crate::wall::front_deny(peer, &headers) {
+        return deny;
+    }
     proxy
-        .forward_or(req, peer, |e| {
+        .forward_or(req, peer, move |e| {
             if !e.is_connect() {
                 return None;
             }
@@ -863,6 +869,9 @@ pub async fn handle_relay_or_local(
             // zeros on another OS would report free memory and no disks.
             if !live_ctx::machine_probeable() {
                 return None;
+            }
+            if let Some(deny) = crate::wall::deny_when_backend_down(peer, &headers) {
+                return Some(deny);
             }
             let payload = system_payload();
             tracing::warn!(

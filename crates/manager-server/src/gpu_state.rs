@@ -227,8 +227,16 @@ pub async fn handle_relay_or_sysfs(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     req: Request,
 ) -> Response {
+    // Phase D.13: while the backend listens the gate in app.py guards this
+    // route; when the shell answers from sysfs IT must run the same front
+    // door, or the dead-backend window would leak GPU telemetry to any LAN
+    // caller that never paid the password wall.
+    let headers = req.headers().clone();
+    if let Some(deny) = crate::wall::front_deny(peer, &headers) {
+        return deny;
+    }
     proxy
-        .forward_or(req, peer, |e| {
+        .forward_or(req, peer, move |e| {
             if !e.is_connect() {
                 return None;
             }
@@ -236,6 +244,9 @@ pub async fn handle_relay_or_sysfs(
             // relay's 502, not an empty GPU list).
             if !live_ctx::machine_probeable() {
                 return None;
+            }
+            if let Some(deny) = crate::wall::deny_when_backend_down(peer, &headers) {
+                return Some(deny);
             }
             let gpus = amd_sysfs(&drm_dir(), &fallback_name);
             tracing::warn!(

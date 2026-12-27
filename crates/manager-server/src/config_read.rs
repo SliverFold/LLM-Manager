@@ -316,25 +316,18 @@ pub fn backups() -> Option<Response> {
     Some(json_response(json!({ "success": true, "backups": items })))
 }
 
-/// Route glue: answer locally when the data was located, otherwise relay the
-/// original request to the backend untouched (same stamps as every other
-/// /api/* call, so the backend's locality wall sees the same thing).
+/// Route glue: run the front door first (Phase D.13 — these answers never
+/// reach app.py's gate, so the shell re-runs it here and lets the backend's
+/// own gate decide the caller via the /api/authorize probe), then answer
+/// locally when the data was located, otherwise relay the original request
+/// to the backend untouched (same stamps as every other /api/* call, so the
+/// backend's locality wall sees the same thing).
 pub(crate) async fn serve_local(
     local: Option<Response>,
     proxy: proxy::Proxy,
     req: Request,
 ) -> Response {
-    match local {
-        Some(r) => r,
-        None => {
-            let peer = req
-                .extensions()
-                .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
-                .map(|ci| ci.0)
-                .unwrap_or(std::net::SocketAddr::from(([127, 0, 0, 1], 0)));
-            proxy.forward(req, peer).await
-        }
-    }
+    crate::wall::serve_local_gated(local, proxy, req).await
 }
 
 pub async fn handle_card_order(State(proxy): State<proxy::Proxy>, req: Request) -> Response {

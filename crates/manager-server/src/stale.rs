@@ -181,12 +181,22 @@ pub async fn handle_relay_or_stale(
     req: Request,
 ) -> Response<Body> {
     let path = req.uri().path().to_string();
+    // Phase D.13: front door parity — see gpu_state.rs. A replayed model
+    // list is still model data: remote callers pay the wall even while the
+    // backend is down.
+    let headers = req.headers().clone();
+    if let Some(deny) = crate::wall::front_deny(peer, &headers) {
+        return deny;
+    }
     proxy
         .forward_or_async(req, peer, move |e| async move {
             // Same gate as D.6/D.8/D.9: only "nothing listening". Anything the
             // backend managed to break with stays reported as broken.
             if !e.is_connect() {
                 return None;
+            }
+            if let Some(deny) = crate::wall::deny_when_backend_down(peer, &headers) {
+                return Some(deny);
             }
             match replay(&path) {
                 Some(resp) => {

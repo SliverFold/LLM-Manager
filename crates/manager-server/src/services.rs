@@ -894,9 +894,16 @@ pub async fn handle_relay_or_local(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     req: Request,
 ) -> Response {
+    // Phase D.13: front door parity — see gpu_state.rs. /api/services is the
+    // dashboard poll; when the shell answers it itself, it runs the wall.
+    let headers = req.headers().clone();
+    if let Some(deny) = crate::wall::front_deny(peer, &headers) {
+        return deny;
+    }
     proxy
-        .forward_or_async(req, peer, |e| {
+        .forward_or_async(req, peer, move |e| {
             let probe = probe();
+            let headers = headers.clone();
             async move {
                 // Only "nothing listening on the backend port" (D.6 rule), and
                 // only with a services answer we can make faithful — including
@@ -910,6 +917,9 @@ pub async fn handle_relay_or_local(
                 // where they may all be running.
                 if !crate::live_ctx::machine_probeable() {
                     return None;
+                }
+                if let Some(deny) = crate::wall::deny_when_backend_down(peer, &headers) {
+                    return Some(deny);
                 }
                 let services = config_read::services_or_fresh_default()?;
                 let payload = probe.payload(&services).await?;

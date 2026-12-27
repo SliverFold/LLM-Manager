@@ -57,6 +57,18 @@ class _StubHandler(BaseHTTPRequestHandler):
         length = int(self.headers.get("content-length") or 0)
         if length:
             self.rfile.read(length)
+        if self.path == "/api/authorize":
+            # D.13: the shell probes the gate before answering locally. The
+            # stub models a backend WHOSE GATE ALLOWS — answering 200 without
+            # recording keeps "the backend was not consulted" assertions
+            # meaningful (the probe never supplies the response body).
+            body = json.dumps({"success": True}).encode()
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         self.server.seen.append({"method": self.command, "path": self.path})
         body = json.dumps({"stub": True, "path": self.path}).encode()
         self.send_response(418)
