@@ -899,3 +899,43 @@ markdown only.
 The `dist/` AppImage bundles the same bytes (`md5sum` of
 `payload/runtime/manager/manager` = `adec7916…`), so the artifact other machines
 install and this rig's live dashboard are the same code.
+
+---
+
+# W.4 — housekeeping found while getting GitHub-ready (2026-12-26, evening)
+
+**The D.6 rollback binary left the repo tree.** `target-pin-d6/` was committed by
+mistake during W.2 and un-tracked again in the fixup, but the `git rebase` that
+applied that fixup *deleted it from disk*: rebase checks out the base commit first,
+and a path tracked by the old HEAD is removed as part of that checkout. So the
+one-`mv` rollback recipe in W.3 pointed at a file that had quietly vanished.
+
+Rebuilt from a worktree at `8d51f69` into scratch (`CARGO_TARGET_DIR`), installed at
+`~/.local/share/llm-manager/rollback/manager-d6`, md5 `ab94f5a507a576607b9746c9b9ebe6e1`.
+Fingerprint checked by running it on a spare port with a dead upstream:
+`/api/services` and `/api/system` → `502 backend unreachable` (still pure relays, i.e.
+pre-D.8), `/.shell/info` answers and has **no** `replays_last_backend_answer` key. That
+is the D.6 level, as expected. The disabled drop-in now `ExecStart=` that out-of-repo
+path, with the rebuild recipe in its comments.
+
+Rule taken from this: **never keep a build artifact tracked inside a repo tree** — a
+rebase or a `cargo clean` eats it, and the thing it exists to protect (a rollback
+target) is exactly what must survive.
+
+**Fresh-config parity run.** Empty `LLM_MANAGER_CONFIG_DIR`, backend booted on a spare
+port, parity suites against that tree: **56 passed, 1 failed, 1 skipped**. The failure is
+`dead_backend_still_serves_config_routes`: with an empty config tree the shell returns
+`502 backend unreachable` for `GET /api/chat-order`, where a fresh Flask install returns
+`200`. So on a first run (AppImage on a new machine) that route has no answer until the
+backend has written the file — a real, small Phase-D gap, not a test artifact. Open.
+
+**Rig hazard, recorded in the skill:** starting a second `app.py` on this machine — even
+from the clone, with `PORT=9123`, a scratch `LLM_MANAGER_CONFIG_DIR` and
+`LLM_MANAGER_NO_SHIM=1` — was followed within ~20 s by the live backend (`:9000`,
+PID 1023) receiving **signal 15** and systemd restarting it. Nothing else was running at
+that moment. The temp instance's log shows no takeover action and the shim-reap paths in
+`app.py` only kill processes whose cmdline is `shim.py`, so the sender is not proven —
+but the correlation is enough: **do not boot a second backend on this host.** Parity
+simulations use the stub harness or CI. No cards were lost: after the restart
+`strata_qwen3_8_flash_next_iq3_s` was still running (pid 11803), the other cards read
+`stopped` as they had before, and `llmster`/`litellm` were left running outside the unit.
