@@ -267,6 +267,7 @@ fn memory(proc_root: &Path) -> Option<Mem> {
 
 /// psutil.disk_usage(): total from f_blocks, used from f_bfree, percent
 /// against used+f_bavail (root's reserved blocks do not count as usable).
+#[cfg(unix)]
 fn disk_usage(path: &Path) -> Option<(f64, f64, f64)> {
     let c = std::ffi::CString::new(path.to_string_lossy().as_bytes()).ok()?;
     let mut st = unsafe { std::mem::zeroed::<libc::statvfs>() };
@@ -288,6 +289,15 @@ fn disk_usage(path: &Path) -> Option<(f64, f64, f64)> {
     };
     let gb = |b: u64| b as f64 / 1024f64.powi(3);
     Some((percent, gb(used), gb(total)))
+}
+
+/// statvfs is a libc call. `None` means "this drive has nothing to report",
+/// which every caller already handles, and `live_ctx::machine_probeable()`
+/// keeps the whole `/api/system` fallback off the wire on those OSes -- the
+/// honest answer there is the relay's 502, not a drive list of ones and zeros.
+#[cfg(not(unix))]
+fn disk_usage(_path: &Path) -> Option<(f64, f64, f64)> {
+    None
 }
 
 // ---------------------------------------------------------------------------
@@ -800,7 +810,10 @@ fn boot_time(proc_root: &Path) -> f64 {
                     let fields: Vec<&str> = rest.split_whitespace().collect();
                     // fields[0] is state (field 3); starttime is field 22 -> index 19
                     if let Some(ticks) = fields.get(19).and_then(|v| v.parse::<f64>().ok()) {
-                        let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+                        // Same CLK_TCK the process probes ask for; procs.rs
+                        // owns the one call, and answers 100 where sysconf
+                        // does not exist (no /proc there either).
+                        let hz = crate::procs::clock_ticks();
                         if hz > 0 {
                             return btime + ticks / hz as f64;
                         }

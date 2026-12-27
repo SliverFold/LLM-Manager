@@ -51,7 +51,8 @@ fn now_epoch() -> f64 {
 }
 
 /// CLK_TCK (`sysconf(_SC_CLK_TCK)`); 100 on every Linux we run on, but ask.
-fn clock_ticks() -> u64 {
+#[cfg(unix)]
+pub(crate) fn clock_ticks() -> u64 {
     static T: OnceLock<u64> = OnceLock::new();
     *T.get_or_init(|| {
         let v = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
@@ -59,12 +60,25 @@ fn clock_ticks() -> u64 {
     })
 }
 
+/// No `/proc`, no tick counts. The value only ever serves as a divisor for
+/// numbers that cannot be read here, so a safe non-zero constant is honest.
+#[cfg(not(unix))]
+pub(crate) fn clock_ticks() -> u64 {
+    100
+}
+
+#[cfg(unix)]
 fn page_size() -> u64 {
     static P: OnceLock<u64> = OnceLock::new();
     *P.get_or_init(|| {
         let v = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
         if v > 0 { v as u64 } else { 4096 }
     })
+}
+
+#[cfg(not(unix))]
+fn page_size() -> u64 {
+    4096
 }
 
 /// `/proc/stat` btime — psutil's boot_time source, cached because it does not
@@ -144,7 +158,8 @@ pub fn find_pid(pattern: &str) -> Option<u32> {
 fn build_regex(pattern: &str) -> Option<regex::Regex> {
     // platform_compat.process_regex: case-insensitive on Windows only, where
     // `llama-server.EXE` must still answer to `llama-server(?:\.exe)?`.
-    let b = regex::RegexBuilder::new(pattern);
+    #[allow(unused_mut)]
+    let mut b = regex::RegexBuilder::new(pattern);
     #[cfg(windows)]
     b.case_insensitive(true);
     b.build().ok()
@@ -216,6 +231,7 @@ pub fn cpu_percent(pid: u32) -> Option<f64> {
 
 /// Python: `datetime.fromtimestamp(create_time()).strftime('%Y-%m-%d %H:%M:%S')`
 /// — local time, no fractional part.
+#[cfg(unix)]
 pub fn uptime_string(start_epoch: f64) -> String {
     let secs = start_epoch as libc::time_t;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
@@ -229,8 +245,17 @@ pub fn uptime_string(start_epoch: f64) -> String {
         tm.tm_mday,
         tm.tm_hour,
         tm.tm_min,
-        tm.tm_sec
+        tm.tm_sec,
     )
+}
+
+/// Local time needs a libc localtime_r. This is the same empty string the unix
+/// path already returns when the conversion fails, which callers render as "no
+/// uptime to show" -- and `live_ctx::machine_probeable()` keeps the whole
+/// /proc-derived card off the wire on those OSes anyway.
+#[cfg(not(unix))]
+pub fn uptime_string(_start_epoch: f64) -> String {
+    String::new()
 }
 
 /// `int(time.time() - create_time())` — note Python truncates toward zero with
