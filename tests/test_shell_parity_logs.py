@@ -179,7 +179,12 @@ def tree(tmp_path_factory):
     uni = root / "unicode.log"
     # ensure_ascii is part of jsonify's bytes: a log with non-ASCII must come
     # back as \uXXXX escapes, not raw UTF-8, or the two servers differ in bytes.
-    uni.write_text("café 中 — ok\n🙂 emoji\n")
+    # encoding is explicit on purpose: Path.write_text() without it uses the
+    # LOCALE codec, which on Windows is cp1252 and dies on '中' before the test
+    # even starts. The fixture must be UTF-8 bytes on disk — that is the whole
+    # point of the case (the shell and app.py both read bytes and re-encode with
+    # ensure_ascii, so the two servers must be fed the same bytes).
+    uni.write_text("café 中 — ok\n🙂 emoji\n", encoding="utf-8")
     services = {
         "tailcard": {"name": "Tail", "log_file": str(log)},
         "crlfcard": {"name": "CRLF", "log_file": str(crlf)},
@@ -187,7 +192,7 @@ def tree(tmp_path_factory):
         "unicard": {"name": "Unicode", "log_file": str(uni)},
         "nolog": {"name": "NoLog", "loader": "vllm", "log_file": str(root / "gone.log")},
     }
-    (cfg / "services.json").write_text(json.dumps(services))
+    (cfg / "services.json").write_text(json.dumps(services), encoding="utf-8")
     return {"root": root, "cfg": str(cfg), "services": services, "log": str(log)}
 
 
