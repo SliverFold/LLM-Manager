@@ -265,14 +265,24 @@ pub fn uptime_seconds(start_epoch: f64) -> i64 {
 mod tests {
     use super::*;
 
+    // The process-owning half of this suite reads /proc and execs POSIX tools,
+    // and the not(unix) `proc_snapshot` is honestly empty — the same reason
+    // `live_ctx::machine_probeable()` keeps the /proc-derived card off the wire
+    // on those OSes. Gating these tests to unix is what lets
+    // `cargo test -p manager-server` pass on a Windows box instead of panicking
+    // in `spawn("sleep")`; `a_pattern_that_cannot_compile...` (a stub answer) and
+    // `procs_match_psutil` (self-skips without PROC_CHECK) stay portable.
     /// A process we own, with a cmdline no other process on the box has.
+    #[cfg(unix)]
     struct Spawned(std::process::Child);
+    #[cfg(unix)]
     impl Drop for Spawned {
         fn drop(&mut self) {
             let _ = self.0.kill();
             let _ = self.0.wait();
         }
     }
+    #[cfg(unix)]
     fn spawn(tag: &str, args: &[&str]) -> Spawned {
         Spawned(
             std::process::Command::new(args[0])
@@ -283,12 +293,21 @@ mod tests {
         )
     }
 
+    #[cfg(unix)]
     #[test]
     fn snapshot_skips_kernel_threads_and_owns_real_ones() {
         let s = spawn("t1", &["sleep", "31"]);
         let pid = s.0.id();
-        std::thread::sleep(std::time::Duration::from_millis(150));
-        let found = proc_snapshot().into_iter().find(|(p, _)| *p == pid);
+        // /proc is written as the child execs, and a loaded runner can sit past
+        // a fixed 150 ms — poll instead of sleeping, and fail on the timeout.
+        let mut found = None;
+        for _ in 0..40 {
+            found = proc_snapshot().into_iter().find(|(p, _)| *p == pid);
+            if found.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
         let (_, cmd) = found.expect("the sleep we started is in the snapshot");
         assert_eq!(cmd, "sleep 31", "cmdline is argv joined by single spaces");
     }
@@ -300,6 +319,7 @@ mod tests {
         assert!(find_pid("vllm serve ([").is_none());
     }
 
+    #[cfg(unix)]
     #[test]
     fn lowest_pid_wins_and_our_own_pid_never_does() {
         let a = spawn("t2a", &["sleep", "32"]);
@@ -322,6 +342,7 @@ mod tests {
         assert!(find_pid(&regex::escape(&self_cmd)).is_none_or(|p| p != std::process::id()));
     }
 
+    #[cfg(unix)]
     #[test]
     fn cpu_percent_measures_the_window_between_calls_not_since_boot() {
         let busy = spawn("t3", &["/bin/sh", "-c", "while :; do :; done"]);
@@ -357,6 +378,7 @@ mod tests {
         assert!(cpu_percent(gone).is_none(), "gone is not 0, it is nothing");
     }
 
+    #[cfg(unix)]
     #[test]
     fn rss_is_bytes_and_start_time_is_from_boot_not_from_wall_clock() {
         let s = spawn("t6", &["sleep", "34"]);
