@@ -939,3 +939,35 @@ but the correlation is enough: **do not boot a second backend on this host.** Pa
 simulations use the stub harness or CI. No cards were lost: after the restart
 `strata_qwen3_8_flash_next_iq3_s` was still running (pid 11803), the other cards read
 `stopped` as they had before, and `llmster`/`litellm` were left running outside the unit.
+
+---
+
+# W.5 — fresh-install defaults (2026-12-26, 18:12 MST)
+
+The empty-config-tree run in W.4 was not only a fixture artifact: two routes really
+did differ from a fresh Flask install, and both are the routes the dashboard needs
+first.
+
+- `GET /api/chat-order` — `chat_order()` bailed to relay when `services.json` was
+  missing. `load_chat_order` on that same tree prunes against an empty `SERVICES`
+  and answers `{"order": []}` (with a saved order, only the chat-media keys survive).
+  Now the shell prunes identically; only an **unset** config dir relays.
+- `GET /api/services` — the D.8 fallback required a readable `services.json`, so a
+  first run with the backend down gave `502`, while `get_services` gives `{}`. Added
+  `config_read::services_or_fresh_default()`: absent file ⇒ `{}`; a file that exists
+  but will not parse still stays `None`, because that is a real problem and the
+  proxy's error is the honest answer.
+
+Verified both ways, not just one:
+* unit tests — 77 passed, incl. the two new ones (`chat_order_prunes_to_media_only…`,
+  `services_or_fresh_default_answers_empty_on_first_run_not_when_corrupt`);
+* real binary, empty config dir, `BACKEND_ORIGIN` on a dead port: `/api/services`
+  `200 {}` (with the D.8 WARN in the log), `/api/chat-order 200 {"order":[]}`,
+  `/api/card-order 200`, `/api/settings 200`, `/api/system` + `/api/gpu` `200` from
+  the machine, `/api/models` + `/api/peers` `502` (correctly backend-only);
+* nothing regressed on the **populated** tree: the 58 parity tests against the live
+  `:9000` and the real config dir passed with the rebuilt binary.
+
+`:3000` is still running the pre-W.5 binary (`md5 adec7916…`); `target/release/manager`
+is now `6b474fa1f0328615d864091df81c56c2`, so a `systemctl --user restart
+llm-manager-rust` deploys these two defaults.

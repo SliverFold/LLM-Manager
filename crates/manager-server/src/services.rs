@@ -904,7 +904,9 @@ pub async fn handle_relay_or_local(
             let probe = probe();
             async move {
                 // Only "nothing listening on the backend port" (D.6 rule), and
-                // only with services.json readable.
+                // only with a services answer we can make faithful — including
+                // the first-run case, where there is no services.json and
+                // app.py answers `{}` (services_or_fresh_default).
                 if !e.is_connect() {
                     return None;
                 }
@@ -914,7 +916,7 @@ pub async fn handle_relay_or_local(
                 if !crate::live_ctx::machine_probeable() {
                     return None;
                 }
-                let services = config_read::services()?;
+                let services = config_read::services_or_fresh_default()?;
                 let payload = probe.payload(&services).await?;
                 // The payload has no room for a "I am the fallback" flag -- its
                 // top-level keys ARE the service ids, so an extra one would read

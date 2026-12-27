@@ -121,6 +121,23 @@ pub fn services() -> Option<Value> {
         .and_then(|p| read_json(&p))
 }
 
+/// `services()` with the first-run default filled in. A config dir that IS set
+/// but has no `services.json` at all is a fresh install, and app.py's
+/// `get_services` answers `{}` there — so the shell must answer `{}` too rather
+/// than leave the relay's 502 (W.4: caught by the empty-tree parity run; the
+/// sibling `card_order` already behaved this way). A file that exists but will
+/// not parse stays `None`: that is a real problem, and the proxy's error is the
+/// honest answer.
+pub fn services_or_fresh_default() -> Option<Value> {
+    let dir = paths().config_dir.as_ref()?;
+    let path = dir.join("services.json");
+    match read_json(&path) {
+        Some(v) => Some(v),
+        None if !path.exists() => Some(json!({})),
+        None => None,
+    }
+}
+
 /// GET /api/card-order (app.py:1458 + load_card_order:1442).
 /// Missing/corrupt file answers {'order': {'left': [], 'right': []}}, which is
 /// app.py's own fallback, so it is a fact here too.
@@ -166,10 +183,16 @@ fn is_chat_media_key(k: &str) -> bool {
 
 /// GET /api/chat-order (app.py:1398 + load_chat_order:1385). A key survives if
 /// it names a current service card or a chat media card, so services.json is
-/// part of this answer's source set.
+/// part of this answer's source set — but a MISSING services.json is not a
+/// reason to relay. On a fresh install `load_chat_order` prunes against an
+/// empty `SERVICES` and returns `[]` (or just the media keys), so the shell
+/// prunes the same way and keeps answering; only an unset config dir relays.
+/// (W.4: a parity run against an empty config tree caught this — the shell 502'd
+/// where a fresh Flask install answers 200, while its sibling `card_order`
+/// already defaulted. Same family, two different freshness behaviours.)
 pub fn chat_order() -> Option<Response> {
     let dir = paths().config_dir.as_ref()?;
-    let services = read_json(&dir.join("services.json"))?;
+    let services = read_json(&dir.join("services.json")).unwrap_or(Value::Null);
     let order = read_json(&dir.join("chat_order.json"));
     let keep = match order.as_ref() {
         Some(Value::Array(list)) => list,
@@ -426,11 +449,41 @@ mod tests {
     }
 
     #[test]
-    fn chat_order_refuses_to_guess_when_services_json_is_missing() {
+    fn chat_order_prunes_to_media_only_when_services_json_is_missing() {
+        // W.4: this used to assert `is_none()` (relay). app.py on a fresh tree
+        // prunes against an empty SERVICES and answers 200, so the shell must
+        // answer too — otherwise a first-run install with the backend down has
+        // no chat-order answer at all.
         let _g = lock();
         dir();
         fs::remove_file(dir().join("services.json")).ok();
-        assert!(chat_order().is_none(), "no services.json => relay");
+        fs::write(
+            dir().join("chat_order.json"),
+            r#"["strata_qwen3_8","paiton-MXFP4","radiance","nope"]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            body(chat_order().unwrap()),
+            json!({"order": ["paiton-MXFP4", "radiance"]})
+        );
+        fs::remove_file(dir().join("chat_order.json")).ok();
+        assert_eq!(body(chat_order().unwrap()), json!({"order": []}));
+    }
+
+    #[test]
+    fn services_or_fresh_default_answers_empty_on_first_run_not_when_corrupt() {
+        let _g = lock();
+        dir();
+        let path = dir().join("services.json");
+        let saved = std::fs::read(&path).ok();
+        fs::remove_file(&path).ok();
+        assert_eq!(services_or_fresh_default().unwrap(), json!({}));
+        fs::write(&path, "{ not json").unwrap();
+        assert!(services_or_fresh_default().is_none(), "corrupt file => relay");
+        fs::remove_file(&path).ok();
+        if let Some(b) = saved {
+            fs::write(&path, b).unwrap();
+        }
     }
 
     #[test]
