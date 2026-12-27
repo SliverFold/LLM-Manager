@@ -24,7 +24,7 @@
 //! live backend unit). A shell pointed at the wrong directory would answer
 //! with an empty card list, which is the one failure mode worse than a relay.
 
-use axum::extract::{Request, State};
+use axum::extract::{Path as AxPath, Request, State};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use serde_json::{json, Value};
@@ -136,6 +136,46 @@ pub fn services_or_fresh_default() -> Option<Value> {
         None if !path.exists() => Some(json!({})),
         None => None,
     }
+}
+
+/// GET /api/service/<key>/config (D.14; app.py:get_service_config).
+/// SERVICES is load_services_config's in-memory copy of services.json — the
+/// shell re-reads the file per answer, same argument as services(). The
+/// default_params fallback only applies when the KEY IS MISSING: a stored
+/// null comes back as null (Python's .get default is not an `or`), and the
+/// fallback itself reads gpus/port off the same entry, [0]/8000 defaults.
+/// A non-object entry would raise AttributeError in Flask (500) -> relay.
+pub fn service_config(key: &str) -> Option<Response> {
+    let services = services_or_fresh_default()?;
+    let svc = services.get(key)?;
+    if !svc.is_object() {
+        return None;
+    }
+    let config = match svc.get("default_params") {
+        Some(v) => v.clone(),
+        None => json!({
+            "gpus": svc.get("gpus").cloned().unwrap_or(json!([0])),
+            "port": svc.get("port").cloned().unwrap_or(json!(8000)),
+            "tensor_parallel_size": 1,
+            "gpu_memory_utilization": 0.97,
+            "max_model_len": 102400,
+            "dtype": "auto",
+        }),
+    };
+    Some(json_response(json!({
+        "success": true,
+        "config": config,
+        "model_path": svc.get("model_path").cloned().unwrap_or(json!("")),
+        "extra_args": svc.get("extra_args").cloned().unwrap_or(json!("")),
+    })))
+}
+
+pub async fn handle_service_config(
+    State(proxy): State<proxy::Proxy>,
+    AxPath(key): AxPath<String>,
+    req: Request,
+) -> Response {
+    serve_local(service_config(&key), proxy, req).await
 }
 
 /// GET /api/card-order (app.py:1458 + load_card_order:1442).

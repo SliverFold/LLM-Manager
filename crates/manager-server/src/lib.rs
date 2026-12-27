@@ -26,13 +26,15 @@ use tower::ServiceExt;
 use tower_http::services::ServeDir;
 
 pub mod autostart;
+pub mod benchmarks;
 pub mod config_read;
 mod gpu_state;
 pub mod flask_json;
+pub mod home_logs;
+pub mod installer_logs;
 /// The engine context probe (`app.py:live_context`) — D.7 groundwork, not yet
 /// wired into a route; see the module docs.
 pub mod live_ctx;
-pub mod home_logs;
 pub mod procs;
 pub mod proxy;
 pub mod services;
@@ -92,6 +94,9 @@ async fn shell_info() -> impl IntoResponse {
             "GET /api/comfyui/logs",
             "GET /api/media/backend/logs",
             "GET /api/model-access/friends",
+            "GET /api/service/<key>/config",
+            "GET /api/installer/last-logs",
+            "GET /api/benchmarks/results",
         ],
         // Relay-first routes the shell answers for itself ONLY if the backend
         // is not listening at all (crashed / restarting). A backend that
@@ -259,6 +264,25 @@ pub async fn run() {
         .route(
             "/api/model-access/friends",
             get(home_logs::handle_friends).fallback(api_any),
+        )
+        // Phase D.14: three more pure-file GETs — a service card's config
+        // dialog (services.json), the installer "last run" map (~/logs), and
+        // the benchmark history (~/logs/benchmarks). The installer LOG
+        // DIALOG endpoint (/api/installer/logs/<kind>) deliberately stays
+        // relayed: both of its branches include list_installer_logs, which
+        // flags the job currently running in the backend's memory
+        // (installer_logs.rs docs).
+        .route(
+            "/api/service/{key}/config",
+            get(config_read::handle_service_config).fallback(api_any),
+        )
+        .route(
+            "/api/installer/last-logs",
+            get(installer_logs::handle_last_logs),
+        )
+        .route(
+            "/api/benchmarks/results",
+            get(benchmarks::handle_results),
         )
         // Phase D.6: a live-state route the shell answers ONLY when the backend
         // is not listening at all (crashed/restarting), so the GPU panel keeps
