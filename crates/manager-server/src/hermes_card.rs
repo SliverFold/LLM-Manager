@@ -1196,6 +1196,11 @@ mod tests {
             // never the symlinked dir's contents (big/ = 1000 bytes).
             assert_eq!(total, 5 + 3 + 9 + link);
         }
+        #[cfg(not(unix))]
+        // Nothing symlinked could be built on this target, so the tree is the two
+        // real files only — asserted rather than underscored, so the Windows job
+        // proves the walk instead of compiling it and checking nothing.
+        assert_eq!(total, 5 + 3, "plain walk: a.txt + sub/b.bin, dirs free");
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&outside);
     }
