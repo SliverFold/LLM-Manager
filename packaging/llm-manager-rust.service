@@ -31,9 +31,13 @@ Environment=STATIC_DIR=@REPO@/frontend/out
 # config_read treats as "not configured" — those GETs then relay to Flask
 # instead of answering an empty card list from a tree nobody configured.
 Environment=LLM_MANAGER_CONFIG_DIR=@CONFIG_DIR@
-# VERSION / BUILD_STAMP for GET /api/manager/version: the same repo the binary
-# and static UI come from, so the footer matches what the page was built from.
-Environment=MANAGER_REPO_DIR=@REPO@
+# VERSION / BUILD_STAMP for GET /api/manager/version (and the updater's git
+# probes): the repo the BACKEND runs from, because that is the install the
+# footer describes. Pointing this at the port clone instead made the shell
+# answer its own source version — the clone sat at 0.5.633 while the live
+# install had already released 0.5.634, and the dashboard footer drifted from
+# the page beside it. Same reason security.env below is pinned to the live tree.
+Environment=MANAGER_REPO_DIR=@LIVE@
 EnvironmentFile=-@LIVE@/config/security.env
 # The shell runs from the PORT CLONE, so its repo_dir/config/security.env is a
 # different file than the live backend's. Everything that reads security.env

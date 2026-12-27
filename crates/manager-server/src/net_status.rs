@@ -19,6 +19,11 @@
 //! is answered behind the front-door headers only, never behind the token
 //! probe — and it carries booleans only, no hashes, no secrets.
 
+// On the Windows target the firewall/is-active probes and the interface table
+// are not ported yet — every route here relays — so those helpers are
+// legitimately unused until the .exe ships.
+#![cfg_attr(windows, allow(dead_code))]
+
 use crate::config_read::json_response;
 use crate::home_logs::home_dir;
 use crate::wall;
@@ -132,8 +137,7 @@ fn has_chat_pw(text: &str) -> bool {
                 continue;
             }
             let ba_indent = indent(l);
-            for k in j + 1..lines.len() {
-                let m = lines[k];
+            for m in lines.iter().skip(j + 1) {
                 if m.trim().is_empty() {
                     continue;
                 }
@@ -142,7 +146,7 @@ fn has_chat_pw(text: &str) -> bool {
                 }
                 let mt = m.trim();
                 let rest = match mt.split_once(':') {
-                    Some((k2, rest)) if k2 == "password_hash" => rest,
+                    Some(("password_hash", rest)) => rest,
                     _ => continue,
                 };
                 let val = rest.trim();
@@ -254,7 +258,13 @@ pub async fn handle_phone_access(
 /// (iface, ip, prefix_len, has_broadcast, up). getifaddrs straight, like
 /// wall::local_addrs, but keeping the flags _lan_ip() chooses with.
 fn iface_v4_rows() -> Vec<(String, String, Option<u8>, bool, bool)> {
+    // `mut` is only used by the Unix arm below.
+    #[cfg_attr(windows, allow(unused_mut))]
     let mut rows = Vec::new();
+    // getifaddrs is a POSIX CRT call; the Windows shell relays this route
+    // (D.15), so this arm only has to keep the crate compiling for that
+    // target — wall::iface_v4 is the one that grows a Windows answer.
+    #[cfg(not(windows))]
     unsafe {
         let mut ifaddrs: *mut libc::ifaddrs = std::ptr::null_mut();
         if libc::getifaddrs(&mut ifaddrs) != 0 {
@@ -264,7 +274,7 @@ fn iface_v4_rows() -> Vec<(String, String, Option<u8>, bool, bool)> {
         while !p.is_null() {
             let sa = (*p).ifa_addr;
             if !sa.is_null() && (*sa).sa_family as i32 == libc::AF_INET {
-                let name = unsafe { std::ffi::CStr::from_ptr((*p).ifa_name) }
+                let name = std::ffi::CStr::from_ptr((*p).ifa_name)
                     .to_string_lossy()
                     .to_string();
                 let sin = &*(sa as *const libc::sockaddr_in);

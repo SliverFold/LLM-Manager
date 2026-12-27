@@ -30,6 +30,7 @@ pub mod benchmarks;
 pub mod config_read;
 mod gpu_state;
 pub mod flask_json;
+pub mod hermes_card;
 pub mod home_logs;
 pub mod installer_logs;
 /// The engine context probe (`app.py:live_context`) — D.7 groundwork, not yet
@@ -78,7 +79,10 @@ async fn shell_info() -> impl IntoResponse {
     Json(json!({
         "ok": true,
         "shell": "manager-server",
-        "phase": "A.1 + D.4 + D.5 + D.6 + D.8 + D.9 + D.10",
+        // The label lags the work (it still read 'D.10' three phases later);
+        // the honest source of truth is answered_by_rust below, so name the
+        // range and say so rather than maintaining a second list.
+        "phase": "A.1 + D.1-D.16 (see answered_by_rust)",
         "answered_by_rust": [
             "GET /",
             "/_next/*",
@@ -101,6 +105,9 @@ async fn shell_info() -> impl IntoResponse {
             "GET /api/auth/status (gate-exempt like app.py: header walls only)",
             "GET /api/phone-access",
             "GET /api/network-info",
+            "GET /api/hermes/profiles",
+            "GET /api/theme/hermes",
+            "GET /api/hermes/desktop",
         ],
         // Relay-first routes the shell answers for itself ONLY if the backend
         // is not listening at all (crashed / restarting). A backend that
@@ -302,6 +309,25 @@ pub async fn run() {
         .route(
             "/api/network-info",
             get(net_status::handle_network_info).fallback(api_any),
+        )
+        // Phase D.16: the Hermes card. Its three GETs read this box's
+        // ~/.hermes trees, the .desktop launcher, the process table and two
+        // local CLIs (`hermes skin list`, `lms ls --json`) — the same inputs
+        // installer.py / app.py read, so the shell answers them directly.
+        // The VCC control's POSTs (/api/hermes/profiles/vcc, which rewrites
+        // context: across profiles) stay relayed: one writer, and that write
+        // path runs jobs the backend owns.
+        .route(
+            "/api/hermes/profiles",
+            get(hermes_card::handle_profiles).fallback(api_any),
+        )
+        .route(
+            "/api/theme/hermes",
+            get(hermes_card::handle_theme).fallback(api_any),
+        )
+        .route(
+            "/api/hermes/desktop",
+            get(hermes_card::handle_desktop).fallback(api_any),
         )
         // Phase D.6: a live-state route the shell answers ONLY when the backend
         // is not listening at all (crashed/restarting), so the GPU panel keeps

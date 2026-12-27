@@ -20,3 +20,9 @@ hyper-util = { workspace = true }
 manager-net = { path = "../manager-net" }
 regex = { workspace = true }
 libc = { workspace = true }
+
+# D.16: the Hermes card's session counts read each profile's state.db
+# read-only. Bundled SQLite so the shell needs nothing from the host; gated
+# off Windows because the .exe relays those routes (hermes_card.rs docs).
+[target.'cfg(not(windows))'.dependencies]
+rusqlite = { version = "0.44.0", features = ["bundled"] }

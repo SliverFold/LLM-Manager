@@ -253,7 +253,7 @@ pub fn origin_ok(origin: &str) -> bool {
     if !ts.is_empty() && host == ts {
         return true; // tailnet-served dashboard (Tailscale Serve https route)
     }
-    port == Some(dashboard_port()) && local_addrs().iter().any(|a| *a == host)
+    port == Some(dashboard_port()) && local_addrs().contains(&host)
 }
 
 /// app.py _RFC1918 (fullmatch).

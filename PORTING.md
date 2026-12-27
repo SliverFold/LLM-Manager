@@ -1019,3 +1019,90 @@ backend-down matrix (local served, XFF remote denied with BOTH key wordings
 byte-exact, cross-site denied byte-exact). Unit tests in wall.rs: loopback
 matrix (incl. the `::ffff:::1` lstrip bug app.py shares), origin allowlist,
 host_ok_local, XFF one-way rule.
+
+## Phase D.16 (2026-12-27) — the Hermes card: profiles, skins, desktop
+
+The card that shows every Hermes profile (size, sessions, orphan flags, VCC
+engine), the skin picker, and the Hermes Desktop install state. Its three GETs
+are the most machine-bound ones yet — `~/.hermes` trees, SQLite `state.db` per
+profile, the `.desktop` launcher, the process table, and two local CLIs
+(`hermes skin list`, `lms ls --json`) — so the module is `hermes_card.rs`
+(rusqlite bundled, behind `cfg(unix)`; the Windows arms return None and relay
+until the .exe is deployed).
+
+Ported rules worth remembering:
+
+* Profile rows: `installer.detect_orphan_profiles` — root profile first
+  (`is_default`, `size: null` on purpose: `~/.hermes` holds caches/backups),
+  then non-dot dirs, sorted. `live` comes from `_hermes_profile_for_service`
+  across service cards + cloud endpoints; the slugging rules (`strata_`,
+  `paiton_`, `vllm_`, `radiance_`, `llama_cpp_`, lmstudio via `lms ls --json`
+  then the slug fallback) are ported line-for-line, dots-vs-underscores and
+  all: `_profile_slug` KEEPS underscores.
+* `sessions`: `SELECT COUNT(*) FROM sessions` on each profile's `state.db`,
+  read-only URI, 0 when absent/unreadable — same as installer.py.
+* `engine`: `context.engine` in config.yaml, absent ⇒ `compressor`. Python
+  parses YAML; the shell scans the `context:` block for its `engine:` scalar.
+* The route caches 30 s in Flask (`_HPROF_CACHE`); the shell keeps a fingerprint
+  cache (dir mtimes + card counts) so both sides can answer a burst cheaply and
+  both can be a few seconds stale. Sizes/sessions are the only fields allowed to
+  move between a backend read and a shell read in the parity legs.
+* Skins: `hermes skin list` (built-ins, in CLI order) then custom `*.yml` from
+  every profile's `skins/` dir — glob is `*.y*ml`, POSIX-case-sensitive, never
+  matching a leading dot; hour cache, only on a non-empty list. Active skin per
+  home = `skin:` in config.yaml else `default`, and `_hermes_profile_homes` has
+  NO dot filter (the `config.yaml` gate is what excludes `profiles/.deleted`).
+* Desktop: `installer.detect_hermes_desktop` (POSIX arm) — packaged binary at
+  `~/.hermes/hermes-agent/apps/desktop/release/linux-unpacked/Hermes` (that one
+  is `Path.home()`, not `hermes_root()`), `XDG_DATA_HOME/hermes/bundles`
+  non-empty ⇒ `built`, first `Exec=` line of `com.nousresearch.hermes.desktop`
+  (user dir shadows `/usr/share/applications`), running = `_DESKTOP_RUN_RE`
+  over the process table (read from `/proc`, so no `ps -eo args` spawn). The
+  route wraps it with `success: true` — easy to miss, the payload has no other
+  flag-shaped field to hide it behind.
+
+Harness finding (cost an hour of false failures): a Hermes chat session exports
+`HERMES_HOME=<its own profile home>` and a PATH whose first entry is
+`~/.hermes/hermes-agent/.hermes/bin`. The parity harness copies `os.environ`
+into the throwaway shell, so the shell honestly described a DIFFERENT box than
+`:9000` (wrong profile root) and resolved a different `hermes` launcher
+(`shutil.which` order). Neither the backend nor the deployed shell unit has
+`HERMES_HOME`, and both units' PATH begins with `~/.local/bin`.
+`tests/test_shell_parity_phase_d16.py` therefore spawns its shells with
+`HERMES_HOME` stripped and the live processes' PATH read out of `/proc` — the
+environment the answer is actually produced in — and its oracles use
+`~/.hermes` explicitly while asserting that this really is the tree the backend
+is describing.
+
+Verified: 12 unit tests in `hermes_card.rs` (slug table, orphan/live partition,
+`is_default` only on the root row, glob case rules, `.desktop` Exec parse, the
+running-cmdline regex incl. the `ps -eo` self-match exclusion, size walk that
+never follows a symlinked subtree, split(None, 2) skin lines, engine scanner);
+`tests/test_shell_parity_phase_d16.py` — 10 legs green against live `:9000`
+(all three GETs equal, the same three answering with the backend origin pointed
+at a dead port, rows == directories on disk, session counts == stdlib sqlite3
+counts, active skins == config.yaml lines, desktop block == this machine's
+`.desktop` Exec + `/proc` scan); `cargo test --workspace` 126 passed;
+clippy 0 warnings on `manager-server` (the five leftovers from D.14/D.15 fixed
+in passing).
+
+## Deployment bug caught by the D.1 suite (2026-12-27) — MANAGER_REPO_DIR
+
+The trial unit rendered `MANAGER_REPO_DIR=@REPO@` (the port clone), on the
+reasoning that the footer should match the build the UI came from. It is the
+wrong tree: `VERSION`/`BUILD_STAMP` describe the **install the user is running**,
+which is the repo the Flask backend lives in. The clone stayed at 0.5.633 while
+the live install released 0.5.634, so `:3000/api/manager/version` answered a
+different version than `:9000` beside it, and `/api/updater/check` was reporting
+the clone's git state — an update check about a directory the user never runs.
+The template now renders `MANAGER_REPO_DIR=@LIVE@`, the same tree the
+`security.env` pin already points at, and
+`tests/test_shell_parity_phase_d1.py` resolves the shell's `MANAGER_REPO_DIR`
+the same way the deployment must (process holding `:9000` → its cwd → else the
+backend unit's `ExecStart`) instead of assuming the clone is the answer.
+
+Why the suite had not caught it earlier: until today both trees carried the same
+VERSION line, so the version leg was passing on coincidence, not on correctness.
+Lesson for the next phase: a parity leg that compares two processes must pin its
+inputs to the SAME tree the other process reads, never to "where this test lives"
+— otherwise the test only fails when someone happens to bump a file.
