@@ -35,6 +35,7 @@ pub mod installer_logs;
 /// The engine context probe (`app.py:live_context`) — D.7 groundwork, not yet
 /// wired into a route; see the module docs.
 pub mod live_ctx;
+pub mod net_status;
 pub mod procs;
 pub mod proxy;
 pub mod services;
@@ -97,6 +98,9 @@ async fn shell_info() -> impl IntoResponse {
             "GET /api/service/<key>/config",
             "GET /api/installer/last-logs",
             "GET /api/benchmarks/results",
+            "GET /api/auth/status (gate-exempt like app.py: header walls only)",
+            "GET /api/phone-access",
+            "GET /api/network-info",
         ],
         // Relay-first routes the shell answers for itself ONLY if the backend
         // is not listening at all (crashed / restarting). A backend that
@@ -283,6 +287,21 @@ pub async fn run() {
         .route(
             "/api/benchmarks/results",
             get(benchmarks::handle_results),
+        )
+        // Phase D.15: the Networking card reads this box's own files and
+        // sockets (security.env, getifaddrs, ufw/firewalld, ~/.hermes configs),
+        // so the shell answers it from the same inputs Python reads.
+        // auth/status is gate-EXEMPT in app.py: booleans only, answered
+        // behind the header walls without the token probe. phone-access POST
+        // and the Windows firewall branches stay relayed.
+        .route("/api/auth/status", get(net_status::handle_auth_status))
+        .route(
+            "/api/phone-access",
+            get(net_status::handle_phone_access).fallback(api_any),
+        )
+        .route(
+            "/api/network-info",
+            get(net_status::handle_network_info).fallback(api_any),
         )
         // Phase D.6: a live-state route the shell answers ONLY when the backend
         // is not listening at all (crashed/restarting), so the GPU panel keeps

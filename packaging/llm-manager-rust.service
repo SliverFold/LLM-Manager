@@ -35,6 +35,12 @@ Environment=LLM_MANAGER_CONFIG_DIR=@CONFIG_DIR@
 # and static UI come from, so the footer matches what the page was built from.
 Environment=MANAGER_REPO_DIR=@REPO@
 EnvironmentFile=-@LIVE@/config/security.env
+# The shell runs from the PORT CLONE, so its repo_dir/config/security.env is a
+# different file than the live backend's. Everything that reads security.env
+# BY PATH (phone-access/network-info token + pairing URL, wall net-key check)
+# must read the backend's file — pin it. The env vars above still come from
+# the EnvironmentFile line; this only fixes path reads.
+Environment=LLM_MANAGER_SECURITY_ENV=@LIVE@/config/security.env
 ExecStart=@REPO@/target/release/manager shell
 Restart=on-failure
 RestartSec=3

@@ -329,16 +329,27 @@ pub fn net_pw_message() -> &'static str {
      Networking \u{2192} Tailscale)"
 }
 
-/// security.env lives at repo/config/security.env on BOTH sides (app.py's
-/// SECURITY_ENV_FILE is __file__-relative, not the state tree).
-fn security_env_text() -> String {
+/// security.env lives at repo/config/security.env (app.py's SECURITY_ENV_FILE
+/// is __file__-relative, not the state tree). During the Rust transition the
+/// shell runs from the port clone while the live backend runs from the Python
+/// repo, so the LIVE unit pins LLM_MANAGER_SECURITY_ENV to the file the
+/// backend actually reads — without that pin the shell would answer phone
+/// state from the clone's copy and silently disagree after any Settings
+/// toggle. Env override wins, then repo_dir/config/security.env.
+pub(crate) fn security_env_text() -> String {
+    if let Some(p) = std::env::var("LLM_MANAGER_SECURITY_ENV")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+    {
+        return std::fs::read_to_string(p.trim()).unwrap_or_default();
+    }
     match paths().repo_dir.as_ref() {
         Some(repo) => std::fs::read_to_string(repo.join("config").join("security.env")).unwrap_or_default(),
         None => String::new(),
     }
 }
 
-fn security_env_value(key: &str) -> String {
+pub(crate) fn security_env_value(key: &str) -> String {
     for line in security_env_text().lines() {
         if let Some(v) = line.trim().strip_prefix(&format!("{key}=")) {
             return v.trim().to_string();
