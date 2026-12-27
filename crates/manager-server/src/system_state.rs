@@ -251,9 +251,9 @@ fn memory(proc_root: &Path) -> Option<Mem> {
     let mut avail = 0u64;
     for line in text.lines() {
         if let Some(rest) = line.strip_prefix("MemTotal:") {
-            total = rest.trim().split_whitespace().next()?.parse().unwrap_or(0) * 1024;
+            total = rest.split_whitespace().next()?.parse().unwrap_or(0) * 1024;
         } else if let Some(rest) = line.strip_prefix("MemAvailable:") {
-            avail = rest.trim().split_whitespace().next()?.parse().unwrap_or(0) * 1024;
+            avail = rest.split_whitespace().next()?.parse().unwrap_or(0) * 1024;
         }
     }
     if total == 0 {
@@ -424,7 +424,8 @@ fn system_disks(sys_root: &Path, proc_root: &Path) -> Vec<Value> {
     // psutil.disk_partitions(all=False) on Linux is /proc/mounts minus the
     // pseudo filesystems; btrfs subvolume mounts carry their subvol in
     // brackets, which app strips before taking the basename.
-    let mut chosen: Vec<Option<(String, String, f64, f64, f64)>> = vec![None; drives.len()];
+    type DriveMount = (String, String, f64, f64, f64);
+    let mut chosen: Vec<Option<DriveMount>> = vec![None; drives.len()];
     if let Some(text) = read_to_string(&proc_root.join("mounts")) {
         for line in text.lines() {
             let f: Vec<&str> = line.split_whitespace().collect();
@@ -454,13 +455,8 @@ fn system_disks(sys_root: &Path, proc_root: &Path) -> Vec<Value> {
             let keep = match &chosen[idx] {
                 None => true,
                 Some((cur, _, _, cur_total, _)) => {
-                    if mountpoint == "/" && cur != "/" {
-                        true
-                    } else if cur != "/" && mountpoint != "/" && total_gb > *cur_total {
-                        true
-                    } else {
-                        false
-                    }
+                    (mountpoint == "/" && cur != "/")
+                        || (cur != "/" && mountpoint != "/" && total_gb > *cur_total)
                 }
             };
             if keep {
@@ -685,9 +681,9 @@ fn cpu_info(proc_root: &Path) -> Value {
     if let Some(text) = read_to_string(&proc_root.join("cpuinfo")) {
         for line in text.lines() {
             if line.starts_with("model name") && info["model"].as_str().unwrap().is_empty() {
-                info["model"] = json!(line.splitn(2, ':').nth(1).unwrap_or("").trim());
+                info["model"] = json!(line.split_once(':').map(|(_, v)| v).unwrap_or("").trim());
             } else if line.starts_with("flags") {
-                let flags = line.splitn(2, ':').nth(1).unwrap_or("");
+                let flags = line.split_once(':').map(|(_, v)| v).unwrap_or("");
                 info["avx2"] = json!(flags.split_whitespace().any(|f| f == "avx2"));
                 break;
             }
@@ -708,7 +704,7 @@ fn render_gid(dri: &Path) -> Option<u32> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        return Some(md.gid());
+        Some(md.gid())
     }
     #[cfg(not(unix))]
     {
@@ -806,7 +802,7 @@ fn boot_time(proc_root: &Path) -> f64 {
             if let Some(stat) = read_to_string(&proc_root.join(&pid)) {
                 // field 22 (starttime, clock ticks since boot); comm can hold
                 // spaces, so count from the closing paren.
-                if let Some(rest) = stat.rsplit(')').nth(0) {
+                if let Some(rest) = stat.rsplit(')').next() {
                     let fields: Vec<&str> = rest.split_whitespace().collect();
                     // fields[0] is state (field 3); starttime is field 22 -> index 19
                     if let Some(ticks) = fields.get(19).and_then(|v| v.parse::<f64>().ok()) {

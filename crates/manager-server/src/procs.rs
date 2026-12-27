@@ -212,10 +212,7 @@ fn cpu_windows() -> &'static Mutex<HashMap<u32, (f64, f64)>> {
 pub fn cpu_percent(pid: u32) -> Option<f64> {
     let st = proc_stat(pid)?;
     let now = now_epoch();
-    let prev = cpu_windows().lock().ok().and_then(|mut m| {
-        let old = m.insert(pid, (st.cpu_secs, now));
-        old
-    });
+    let prev = cpu_windows().lock().ok().and_then(|mut m| m.insert(pid, (st.cpu_secs, now)));
     let (from_secs, from_time) = match prev {
         Some(p) if st.cpu_secs >= p.0 && now > p.1 => p,
         // First call for this pid (or a counter that went backwards, i.e. the
@@ -322,7 +319,7 @@ mod tests {
         // Our own cmdline must never be the match, even though it is in the
         // snapshot (the manager must not adopt itself as a service process).
         let self_cmd = std::env::current_exe().unwrap().display().to_string();
-        assert!(find_pid(&regex::escape(&self_cmd)).map_or(true, |p| p != std::process::id()));
+        assert!(find_pid(&regex::escape(&self_cmd)).is_none_or(|p| p != std::process::id()));
     }
 
     #[test]

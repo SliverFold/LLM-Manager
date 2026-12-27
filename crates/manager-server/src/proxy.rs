@@ -1,10 +1,11 @@
 //! Reverse proxy to the Python backend. Buffers the whole body (64 MB cap),
 //! copies headers except hop-by-hop, and reproduces the security stamps that
 //! frontend/manager-server.js + frontend/middleware.ts used to apply:
-//!   - X-Manager-Proxy: 1            (this process IS the dashboard proxy)
-//!   - X-Manager-Remote: <peer IP>   (first XFF entry only when OUR peer is
-//!                                     loopback — the Tailscale Serve case —
-//!                                     mirroring manager-server.js exactly)
+//!
+//!   - X-Manager-Proxy: 1 (this process IS the dashboard proxy)
+//!   - X-Manager-Remote: <peer IP> (first XFF entry only when OUR peer is
+//!     loopback — the Tailscale Serve case — mirroring manager-server.js exactly)
+//!
 //! Both headers are always overwritten: a client-supplied value never passes.
 //! The Host header is REPLACED with the backend authority, exactly like Next's
 //! rewrites did (they proxy to API_URL and the client Host disappears). The
@@ -56,12 +57,13 @@ impl<T: hyper::rt::Read + Unpin> tokio::io::AsyncRead for HyperAsTokio<T> {
         // re-slicing it as &mut [u8] is sound and is what hyper's safe
         // ReadBuf::new wants.
         let unfilled = buf.initialize_unfilled();
-        let slice =
-            unsafe { std::slice::from_raw_parts_mut(unfilled.as_mut_ptr() as *mut u8, unfilled.len()) };
-        let mut hbuf = hyper::rt::ReadBuf::new(slice);
-        let r = std::pin::Pin::new(&mut self.get_mut().0).poll_read(cx, hbuf.unfilled());
-        let n = hbuf.filled().len();
-        drop(hbuf);
+        let slice = unsafe { std::slice::from_raw_parts_mut(unfilled.as_mut_ptr(), unfilled.len()) };
+        // Scoped so the borrow of `buf` ends before advance().
+        let (r, n) = {
+            let mut hbuf = hyper::rt::ReadBuf::new(slice);
+            let r = std::pin::Pin::new(&mut self.get_mut().0).poll_read(cx, hbuf.unfilled());
+            (r, hbuf.filled().len())
+        };
         // Those n bytes were just written (or were already zeroed).
         buf.advance(n);
         r

@@ -60,11 +60,12 @@ fn splitlines_keepends(text: &str) -> Vec<&str> {
         }
         let mut boundary_end = i + ch.len_utf8();
         // "\r\n" is ONE boundary in Python, not two line breaks.
-        if ch == '\r' && bytes.get(i + 1) == Some(&b'\n') {
-            if it.peek().map(|(j, _)| *j == i + 1).unwrap_or(false) {
-                it.next();
-                boundary_end = i + 2;
-            }
+        if ch == '\r'
+            && bytes.get(i + 1) == Some(&b'\n')
+            && it.peek().map(|(j, _)| *j == i + 1).unwrap_or(false)
+        {
+            it.next();
+            boundary_end = i + 2;
         }
         out.push(&text[start..boundary_end]);
         start = boundary_end;

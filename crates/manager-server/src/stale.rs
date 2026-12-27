@@ -135,7 +135,7 @@ fn replay_parts(path: &str) -> Option<(Vec<u8>, String, i64)> {
         (snap.body.clone(), snap.content_type.clone(), snap.at_unix)
     };
     let age = now_unix() - at_unix;
-    if age < 0 || age > MAX_AGE_SECS {
+    if !(0..=MAX_AGE_SECS).contains(&age) {
         return None;
     }
     let served = match serde_json::from_slice::<serde_json::Value>(&body) {

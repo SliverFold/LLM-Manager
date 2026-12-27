@@ -172,6 +172,12 @@ pub struct ServicesProbe {
     http: reqwest::Client,
 }
 
+impl Default for ServicesProbe {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ServicesProbe {
     pub fn new() -> Self {
         Self {
@@ -189,11 +195,6 @@ impl ServicesProbe {
         }
     }
 
-    #[cfg(test)]
-    fn with_ttl(mut self, ttl: Duration) -> Self {
-        self.status_ttl = ttl;
-        self
-    }
 
     /// app.py:1221 `check_service_status` — the 1 s cache in front of the probe.
     pub async fn status(&self, key: &str, svc: &Value) -> Value {
@@ -309,11 +310,11 @@ impl ServicesProbe {
             // memory_info().rss / 1024 / 1024 — a float, same value.
             "memory_mb": (st.rss_bytes as f64) / 1024.0 / 1024.0,
             "port_accessible": port_accessible,
-            "models_served": served.map(|n| n as u64).map(Value::from).unwrap_or(Value::Null),
+            "models_served": served.map(Value::from).unwrap_or(Value::Null),
             "model_loaded": model_loaded,
             "gpu_memory_mb": gpu_mb.map(Value::from).unwrap_or(Value::Null),
             "uptime": up_st,
-            "uptime_seconds": up_s as i64,
+            "uptime_seconds": up_s,
         })
     }
 
@@ -357,18 +358,12 @@ impl ServicesProbe {
         let models = data.get("models")?.as_array()?;
         let mut ids = Vec::new();
         for model in models {
-            if let Some(inst) = model.get("loaded_instances").and_then(Value::as_array) {
-                for instance in inst {
-                    if let Some(id) = instance.get("id").and_then(Value::as_str) {
-                        ids.push(id.to_string());
-                    } else {
-                        // Python reads instance['id'] -> KeyError -> None for the
-                        // whole call. Same outcome here.
-                        return None;
-                    }
-                }
-            } else {
-                return None;
+            let inst = model.get("loaded_instances").and_then(Value::as_array)?;
+            for instance in inst {
+                // Python reads instance['id'] -> KeyError -> None for the whole
+                // call. Same outcome here.
+                let id = instance.get("id").and_then(Value::as_str)?;
+                ids.push(id.to_string());
             }
         }
         Some(ids)
@@ -721,7 +716,7 @@ impl ServicesProbe {
         }
         for line in out.1.lines() {
             let parts: Vec<&str> = line.split(',').map(|p| p.trim()).collect();
-            if parts.get(0).map(|s| s.to_string()) == Some(pid.to_string()) && parts.len() >= 2 {
+            if parts.first().map(|s| s.to_string()) == Some(pid.to_string()) && parts.len() >= 2 {
                 if let Ok(v) = parts[1].parse::<f64>() {
                     return Some(v);
                 }
