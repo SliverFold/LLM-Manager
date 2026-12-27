@@ -840,3 +840,29 @@ Not done: an actual `manager.exe`. The GUI crate is the blocker on this box for 
 tool reason, not a code reason — `tauri-winres` panics with
 `NotAttempted("x86_64-w64-mingw32-windres")`, so a cross-build needs mingw-w64
 (windres + linker) installed, or it gets built on the Windows guest.
+
+---
+
+# W.2 — the staged binary must not be able to cut itself over (2026-12-26)
+
+`cargo build --release` writes to `target/release/manager`, and that is exactly
+what the live `llm-manager-rust` unit execs. So every release build during the port
+silently pre-arms a cut-over: a crash, a `systemctl --user restart`, or a reboot
+would have put D.8-D.10 in front of the dashboard without the go-ahead.
+
+What is deployed now is pinned by a drop-in,
+`~/.config/systemd/user/llm-manager-rust.service.d/pin-running-phase.conf`, whose
+`ExecStart=` points at `target-pin-d6/release/manager` — a release build of
+`8d51f69` (phase `A.1 + D.4 + D.5 + D.6`, the code that was actually serving before
+this session's builds), built from a throwaway worktree with
+`CARGO_TARGET_DIR=/home/j/LLM-Manager-rs/target-pin-d6` so `cargo clean` in the main
+tree cannot take the running binary with it.
+
+Verified after the restart: unit active, `/.shell/info` still reports the D.6 phase
+(it has no `replays_last_backend_answer` key, unlike the staged build), and `/`,
+`/api/services`, `/api/system` all answer 200. Deploying the staged Phase-D build is
+a deliberate act: delete the drop-in, `daemon-reload`, `restart`.
+
+Kept separately on purpose: the AppImage in `dist/` carries the **staged** build
+(stamp `89114e9`), which is the right thing for an artifact someone else installs,
+and wrong for this rig's live dashboard.

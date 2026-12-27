@@ -107,3 +107,7 @@ BUILD_STAMP
 target/
 frontend/out/
 .rehearse/
+
+# rollback binary for the :3000 unit (build of 8d51f69, see PORTING.md W.2/W.3) - a
+# cargo target dir kept out of the repo on purpose: it is a 7.5 MB binary, not source.
+/target-pin-d6/
