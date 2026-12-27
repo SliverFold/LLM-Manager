@@ -916,6 +916,14 @@ pub async fn handle_relay_or_local(
                 }
                 let services = config_read::services()?;
                 let payload = probe.payload(&services).await?;
+                // The payload has no room for a "I am the fallback" flag -- its
+                // top-level keys ARE the service ids, so an extra one would read
+                // as a card named after the flag. D.6 and D.9 log the same fact;
+                // this route was the one that stayed silent.
+                tracing::warn!(
+                    cards = payload.as_object().map(|m| m.len()).unwrap_or(0),
+                    "backend unreachable: answering /api/services from services.json + our own probes"
+                );
                 Some(ApiResponse(payload).into_response())
             }
         })

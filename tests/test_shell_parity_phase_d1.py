@@ -231,8 +231,9 @@ def test_migrated_gets_survive_a_dead_backend():
     config's JSON while a still-pure-relay route fails.
 
     The dead-proof route used to be /api/services. Since D.8 the shell answers
-    that one itself (200 + "degraded": true) precisely so the cards keep
-    rendering, so it proves the opposite of what it used to. /api/peers is a
+    that one itself (200, the same shape the backend gives) precisely so the
+    cards keep rendering, so it proves the opposite of what it used to.
+    /api/peers is a
     route with no shell answer of any kind: not answered from config, not
     probed from the machine, not on the D.10 replay allowlist -- with nobody
     listening upstream it can only be a 5xx."""

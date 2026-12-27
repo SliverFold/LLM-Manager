@@ -681,10 +681,12 @@ Next: D.8 assembles `/api/services` (needs `check_service_status`, `_shim_enable
 
 `GET /api/services` is the route the UI polls every few seconds. Relayed
 byte-for-byte while the backend listens; only a **connect error** to its port
-(crashed, restarting, still booting) makes the shell build the payload, and it
-says so with `"degraded": true` rather than app.py's `"error"` key — the
-frontend reads that as "Manager is down" and goes dark exactly when the cards
-matter most.
+(crashed, restarting, still booting) makes the shell build the payload. That
+payload has no marker on it: its top-level keys **are** the service ids, so an
+extra key would render as a card named after the flag. The fact that the shell
+answered the poll itself goes to the log at WARN, the way D.6 and D.9 already
+log it. (An earlier draft of this section promised a `"degraded": true` field;
+the code never had one and the shape cannot carry one.)
 
 Two new modules: `procs.rs` (a `/proc` snapshot — pid, ppid, pgid, cmdline,
 comm, rss, starttime — with platform_compat's pattern/word/case matching) and
