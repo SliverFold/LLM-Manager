@@ -971,3 +971,5 @@ Verified both ways, not just one:
 `:3000` is still running the pre-W.5 binary (`md5 adec7916…`); `target/release/manager`
 is now `6b474fa1f0328615d864091df81c56c2`, so a `systemctl --user restart
 llm-manager-rust` deploys these two defaults.
+
+AppImage rebuilt at `1ce3bd5` (stamp `1ce3bd5-202612270113`, 134,244,856 B, `dist/LLM-Manager-x86_64.AppImage`): its bundled `payload/runtime/manager/manager` is md5 `6b474fa1…` = the repo build. Extracted and run with an empty config dir + dead backend: `/` 200 from the bundled UI, `/api/services 200 {}`, `/api/chat-order 200 {"order":[]}`, `/api/settings 200 {}`, `/api/manager/version 200` with the bundle stamp, `/api/models` 502. So a first run on a new machine renders instead of erroring.
