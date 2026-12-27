@@ -149,7 +149,13 @@ fn py_str(v: &Value) -> String {
 fn local_ymdhm(t: &std::time::SystemTime) -> Option<String> {
     let secs = t.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as libc::time_t;
     let mut tm = unsafe { std::mem::zeroed::<libc::tm>() };
+    #[cfg(not(windows))]
     if unsafe { libc::localtime_r(&secs, &mut tm) }.is_null() {
+        return None;
+    }
+    // The CRT's reentrant variant returns an errno, not a pointer.
+    #[cfg(windows)]
+    if unsafe { libc::localtime_s(&mut tm, &secs) } != 0 {
         return None;
     }
     Some(format!(
@@ -605,7 +611,7 @@ mod tests {
         let r = results(Some("service=svc"), &h).unwrap();
         let b = body(r);
         // reverse name order: _2 first
-        assert_eq!(b["runs"][0]["file"].as_str().unwrap().ends_with("svc_c_2.json"), true);
+        assert!(b["runs"][0]["file"].as_str().unwrap().ends_with("svc_c_2.json"));
         assert_eq!(b["runs"][0]["perf_preset"], "plain text stamp");
         assert_eq!(b["runs"][1]["perf_preset"], "mlock + bmm");
         assert_eq!(b["runs"][1]["run_ctx"]["gpu"], "amd");

@@ -116,6 +116,15 @@ case "${1:-status}" in
     bcfg=$(backend_config_dir)
     scfg=$(sed -n 's/^Environment=LLM_MANAGER_CONFIG_DIR=//p' "$UDIR/$RUST.service" 2>/dev/null | head -1)
     want "shell config tree == backend's" "${bcfg:-<none>}" "${scfg:-<none>}"
+    # Same rule for the version footer and the updater's git probes: the shell
+    # must read VERSION/BUILD_STAMP from the repo the BACKEND runs from, or it
+    # answers about the port clone (which is how :3000 came to report 0.5.633
+    # while the install beside it was 0.5.634).
+    brepo=$(systemctl --user show vllm-manager-backend -p ExecStart --value 2>/dev/null \
+      | tr ' ' '\n' | sed -n 's|^\(/.*\)/app\.py$|\1|p' | head -1)
+    [ -z "$brepo" ] && brepo=$(readlink -f "$(dirname "$(systemctl --user show vllm-manager-backend -p EXEC_STARTPATHS --value 2>/dev/null | tr ' ' '\n' | grep -m1 'app\.py$')")" 2>/dev/null)
+    srepo=$(sed -n 's/^Environment=MANAGER_REPO_DIR=//p' "$UDIR/$RUST.service" 2>/dev/null | head -1)
+    want "shell repo dir == backend's repo" "${brepo:-<unknown>}" "${srepo:-<none>}"
     printf '  shell answers locally: %s\n' \
       "$(curl -s -m 5 "http://127.0.0.1:$PORT/.shell/info" 2>/dev/null | sed -n 's/.*"answered_by_rust":\[\(.*\)\].*/\1/p' | tr -d '"' | tr ',' ' ')"
     code=$(curl -s -o /dev/null -w '%{http_code}' -m 8 "$pub/api/auth/status" 2>/dev/null)

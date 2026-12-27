@@ -29,6 +29,46 @@ CONFIG_DIR = os.environ.get(
     "PARITY_CONFIG_DIR", os.path.expanduser("~/.local/share/llm-manager/config")
 )
 
+
+def backend_repo_dir() -> str:
+    """The repo the BACKEND on :9000 runs from — the tree /api/manager/version
+    and the updater's git probes describe. The shell must read VERSION from THAT
+    directory: an earlier draft pointed MANAGER_REPO_DIR at the port clone, and
+    the footer answered the clone's source version (0.5.633) while the live
+    install had released 0.5.634. Found via the process holding :9000 (cwd),
+    else the backend unit's ExecStart; only then as a last resort the clone."""
+    env = os.environ.get("PARITY_BACKEND_REPO")
+    if env:
+        return env
+    try:
+        out = subprocess.run(
+            ["ss", "-ltnp"], capture_output=True, text=True, timeout=5
+        ).stdout
+        port = BACKEND.rsplit(":", 1)[-1]
+        for line in out.splitlines():
+            if f":{port} " in line:
+                pid = line.split("pid=", 1)[1].split(",", 1)[0]
+                cwd = os.readlink(f"/proc/{pid}/cwd")
+                if os.path.isfile(os.path.join(cwd, "app.py")):
+                    return cwd
+    except Exception:
+        pass
+    try:
+        out = subprocess.run(
+            ["systemctl", "--user", "show", "vllm-manager-backend",
+             "-p", "ExecStart", "--value"],
+            capture_output=True, text=True, timeout=5,
+        ).stdout.strip()
+        for tok in out.split():
+            if tok.endswith("app.py"):
+                return os.path.dirname(os.path.realpath(tok))
+    except Exception:
+        pass
+    return REPO
+
+
+BACKEND_REPO = backend_repo_dir()
+
 PATHS = [
     "/api/card-order",
     "/api/chat-order",
@@ -113,7 +153,7 @@ class Shell:
                 "SHELL_HOST": "127.0.0.1",
                 "BACKEND_ORIGIN": backend,
                 "STATIC_DIR": os.path.join(REPO, "frontend", "out"),
-                "MANAGER_REPO_DIR": REPO,
+                "MANAGER_REPO_DIR": BACKEND_REPO,
                 "LLM_MANAGER_CONFIG_DIR": CONFIG_DIR,
             }
         )
