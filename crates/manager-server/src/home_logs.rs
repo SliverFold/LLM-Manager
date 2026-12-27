@@ -166,7 +166,10 @@ pub fn friends(home: &Path) -> Option<Response> {
     Some(json_response(json!({ "success": true, "friends": out })))
 }
 
-fn query_pairs(req: &Request) -> Vec<(String, String)> {
+/// Query pairs in wire order. Shared with `model_browse` (D.17): the raw URI
+/// is what we have before the proxy forwards it, and the order matters when a
+/// parameter is repeated (`?service=a&service=b` keeps the first).
+pub(crate) fn query_pairs(req: &Request) -> Vec<(String, String)> {
     req.uri()
         .query()
         .map(|q| {

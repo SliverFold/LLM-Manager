@@ -33,6 +33,9 @@ pub mod flask_json;
 pub mod hermes_card;
 pub mod home_logs;
 pub mod installer_logs;
+// Phase D.17: the model picker’s directory listing (/api/models/browse) —
+// read what is on disk and answer now, so the picker works mid-restart.
+pub mod model_browse;
 /// The engine context probe (`app.py:live_context`) — D.7 groundwork, not yet
 /// wired into a route; see the module docs.
 pub mod live_ctx;
@@ -82,7 +85,7 @@ async fn shell_info() -> impl IntoResponse {
         // The label lags the work (it still read 'D.10' three phases later);
         // the honest source of truth is answered_by_rust below, so name the
         // range and say so rather than maintaining a second list.
-        "phase": "A.1 + D.1-D.16 (see answered_by_rust)",
+        "phase": "A.1 + D.1-D.17 (see answered_by_rust)",
         "answered_by_rust": [
             "GET /",
             "/_next/*",
@@ -102,6 +105,7 @@ async fn shell_info() -> impl IntoResponse {
             "GET /api/service/<key>/config",
             "GET /api/installer/last-logs",
             "GET /api/benchmarks/results",
+            "GET /api/models/browse",
             "GET /api/auth/status (gate-exempt like app.py: header walls only)",
             "GET /api/phone-access",
             "GET /api/network-info",
@@ -295,6 +299,11 @@ pub async fn run() {
             "/api/benchmarks/results",
             get(benchmarks::handle_results),
         )
+        // Phase D.17: the manual model picker walks one directory and stats the
+        // model files in it. app.py deliberately has no path containment here, so
+        // neither does the shell; the relay fallback covers what it cannot know
+        // (a ~user home, or a filesystem it cannot read).
+        .route("/api/models/browse", get(model_browse::handle))
         // Phase D.15: the Networking card reads this box's own files and
         // sockets (security.env, getifaddrs, ufw/firewalld, ~/.hermes configs),
         // so the shell answers it from the same inputs Python reads.
