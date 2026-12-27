@@ -255,6 +255,20 @@ fn as_int(v: &Value) -> Option<u64> {
     }
 }
 
+/// Can this OS's machine probes actually see the machine?
+///
+/// The D.6/D.8/D.9 fallbacks read Linux surfaces: `/sys/class/drm`,
+/// `/proc/meminfo`, `/sys/block`, and a `/proc/<pid>` command-line scan. On any
+/// other OS those reads come back **empty rather than failing** — an empty pid
+/// set would make every service card report stopped, a missing meminfo would
+/// make memory look free, an empty block list would report a machine with no
+/// disks. That is confidently wrong in the worst direction, so a fallback asks
+/// this before answering. The relay, the config-file reads and the D.10 replay
+/// stay OS-neutral: they never claim to have measured anything.
+pub fn machine_probeable() -> bool {
+    cfg!(target_os = "linux")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -426,6 +440,19 @@ mod tests {
         thread::sleep(Duration::from_millis(300));
         assert_eq!(rt(ctx.context("a", port, &serde_json::json!({}))), Some(4096));
         assert_eq!(count(&hits.lock().unwrap(), "/props"), 3);
+    }
+
+    #[test]
+    fn machine_probes_are_claimed_only_where_they_can_read() {
+        // This suite runs on Linux, so the machine-state fallbacks must be armed
+        // here...
+        assert!(machine_probeable());
+        // ...and the claim is a compile-time fact about the target, not a runtime
+        // hope: on Linux the surfaces those fallbacks read are actually present.
+        if cfg!(target_os = "linux") {
+            assert!(std::path::Path::new("/proc/meminfo").exists());
+            assert!(std::path::Path::new("/sys/block").exists());
+        }
     }
 
     #[test]

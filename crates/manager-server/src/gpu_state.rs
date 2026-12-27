@@ -34,6 +34,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use crate::flask_json::ApiResponse;
+use crate::live_ctx;
 use crate::proxy::Proxy;
 
 /// Where the drm cards live. Overridable so the parity test can fabricate a
@@ -229,6 +230,11 @@ pub async fn handle_relay_or_sysfs(
     proxy
         .forward_or(req, peer, |e| {
             if !e.is_connect() {
+                return None;
+            }
+            // sysfs only means something where sysfs exists (Windows box: the
+            // relay's 502, not an empty GPU list).
+            if !live_ctx::machine_probeable() {
                 return None;
             }
             let gpus = amd_sysfs(&drm_dir(), &fallback_name);

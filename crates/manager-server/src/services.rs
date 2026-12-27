@@ -908,6 +908,12 @@ pub async fn handle_relay_or_local(
                 if !e.is_connect() {
                     return None;
                 }
+                // The engine probes walk /proc/<pid>. With no /proc the pid set
+                // is empty and every card would report stopped -- on a machine
+                // where they may all be running.
+                if !crate::live_ctx::machine_probeable() {
+                    return None;
+                }
                 let services = config_read::services()?;
                 let payload = probe.payload(&services).await?;
                 Some(ApiResponse(payload).into_response())

@@ -32,6 +32,7 @@ use std::process::Command;
 use std::sync::Mutex;
 
 use crate::flask_json::ApiResponse;
+use crate::live_ctx;
 use crate::proxy::Proxy;
 
 // ---------------------------------------------------------------------------
@@ -847,6 +848,11 @@ pub async fn handle_relay_or_local(
     proxy
         .forward_or(req, peer, |e| {
             if !e.is_connect() {
+                return None;
+            }
+            // /proc and /sys only mean something where they exist. Answering
+            // zeros on another OS would report free memory and no disks.
+            if !live_ctx::machine_probeable() {
                 return None;
             }
             let payload = system_payload();
