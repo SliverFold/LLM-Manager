@@ -866,3 +866,36 @@ a deliberate act: delete the drop-in, `daemon-reload`, `restart`.
 Kept separately on purpose: the AppImage in `dist/` carries the **staged** build
 (stamp `89114e9`), which is the right thing for an artifact someone else installs,
 and wrong for this rig's live dashboard.
+
+---
+
+# W.3 — the Phase-D cut-over was executed (2026-12-26, 17:43 MST)
+
+j gave the go. `pin-running-phase.conf` was renamed to `.conf.disabled` (kept, so
+rollback is one `mv`), `daemon-reload`, `restart`. `:3000` now runs
+`target/release/manager` — md5 `adec7916cfb91a64f2aa14e1638f7e69`, phase
+`A.1 + D.4 + D.5 + D.6 + D.8 + D.9 + D.10`. The D.6 rollback binary stays at
+`target-pin-d6/release/manager` (build of `8d51f69`); restoring the drop-in and
+restarting returns to it.
+
+**Rehearsed before switching**, not after: the staged binary was run on a throwaway
+port with the unit's exact env (copied from `systemctl --user cat`), then compared
+route-by-route against the live `:3000` still running the D.6 build — same box, same
+config tree, same backend. 21 GETs: identical statuses; 18 byte-identical bodies;
+`/api/system`, `/api/gpu`, `/api/totals` differed only in live values with identical
+shape; `/.shell/info` phase is the intended change. Script:
+`scratch/cutover_rehearsal.py`.
+
+**After:** sweep all 200; the one 400 (`/api/media/backend/logs` with no `?slug=`) is
+the D.5 whitelist behaving exactly like Flask — `?slug=invokeai` gives 200 on both
+builds, and `comfyui` is not a media-backend slug. Journal shows no self-answer WARNs
+while `:9000` is up, i.e. the D.8/D.9/D.10 arms stayed dormant and everything still
+relayed. The parity suites were re-run **against the deployed file** (`BIN` in
+`tests/test_shell_parity_phase_d1.py` is literally `target/release/manager`):
+33 passed. `cargo build --release` re-run at HEAD was a 0.20 s no-op, which is how we
+know the staged binary already equalled HEAD's code — the intervening commits were
+markdown only.
+
+The `dist/` AppImage bundles the same bytes (`md5sum` of
+`payload/runtime/manager/manager` = `adec7916…`), so the artifact other machines
+install and this rig's live dashboard are the same code.
