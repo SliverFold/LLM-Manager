@@ -804,3 +804,37 @@ clock).
 Frontend follow-up, not done here: nothing renders the `X-Manager-Stale` header
 yet, so a replay currently looks like a fresh answer to the eye. The header is
 the hook.
+
+---
+
+# W.1 — the Windows leg, as far as it goes from this box (clone, 2026-12-26)
+
+`cargo check` for `x86_64-pc-windows-gnu` is clean for the whole non-GUI stack
+(`manager-server`, `manager-shim`, `manager`, `manager-net`). Three things had to
+change, and none of them is a Windows feature — they are the places where a Linux
+assumption had been compiled in as if it were a fact:
+
+* `procs.rs`: `clock_ticks`/`page_size` called `libc::sysconf`. Under
+  `#[cfg(not(unix))]` they return 100 and 4096: those constants only ever divide
+  numbers that cannot be read without `/proc`, so a safe divisor is honest and a
+  panic would not be.
+* `procs.rs`: `uptime_string` formatted local time through `libc::localtime_r`.
+  The non-unix arm returns `""`, which is already what the unix arm returns when
+  the conversion fails and what the callers render as "no uptime to show".
+* `system_state.rs`: `disk_usage` wrapped `libc::statvfs`; the non-unix arm returns
+  `None`, the same "nothing to report" its callers already handle. Its `clk_tck`
+  read also stopped duplicating `sysconf` and now asks `procs::clock_ticks()`.
+* `procs.rs::build_regex` mutated the `RegexBuilder` only under `#[cfg(windows)]`
+  (case-insensitive matching, per `platform_compat.process_regex`), so the binding
+  needed `mut` — the first time anyone compiled that arm it failed.
+
+Compiling is not the same as being correct, which is why `machine_probeable()`
+(`db280e6`) sits in front of the machine-state fallbacks: on Windows they would
+have answered with empty pids ("every service stopped"), no meminfo ("memory free")
+and an empty `/sys/block` ("no disks"). The OS-neutral parts stay armed everywhere:
+the relay, the config-file reads, and the D.10 replay.
+
+Not done: an actual `manager.exe`. The GUI crate is the blocker on this box for a
+tool reason, not a code reason — `tauri-winres` panics with
+`NotAttempted("x86_64-w64-mingw32-windres")`, so a cross-build needs mingw-w64
+(windres + linker) installed, or it gets built on the Windows guest.
