@@ -575,6 +575,16 @@ mod tests {
 
     #[test]
     fn iface_rows_are_sane() {
+        if cfg!(windows) {
+            // getifaddrs is POSIX: iface_v4_rows() compiles to an empty vec on
+            // the Windows target and network_info()/phone_access() return None
+            // so the routes relay to the backend (D.15). Pinned so a future
+            // Windows implementation has to change this on purpose.
+            assert!(iface_v4_rows().is_empty());
+            assert!(network_info().is_none());
+            assert!(phone_access().is_none());
+            return;
+        }
         // this box has at least loopback
         let rows = iface_v4_rows();
         assert!(rows.iter().any(|(n, ip, _, _, _)| n == "lo" && ip == "127.0.0.1"), "{rows:?}");

@@ -316,7 +316,17 @@ mod tests {
             for ((name, text), want) in cases.iter().zip(expected.iter()) {
                 let p = fixture(&dir, name, text);
                 let got = tail_file(&p, *lines);
-                assert_eq!(got.as_str(), *want, "tail({name}, lines={lines})");
+                // The table is the Linux oracle run. app.py reads the log in
+                // binary but then does `if IS_WINDOWS: text = text.replace(
+                // '\r\n', '\n')` before splitlines, so the same bytes tail
+                // differently per OS — CRLF endings collapse there and only
+                // there. A bare \r is a line break on both.
+                let want = if cfg!(windows) {
+                    want.replace("\r\n", "\n")
+                } else {
+                    want.to_string()
+                };
+                assert_eq!(got.as_str(), want.as_str(), "tail({name}, lines={lines})");
             }
         }
     }

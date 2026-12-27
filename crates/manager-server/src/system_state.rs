@@ -1009,6 +1009,13 @@ mod tests {
 
     #[test]
     fn a_partition_mount_is_attributed_to_its_whole_drive() {
+        if !cfg!(target_os = "linux") {
+            // The fake mount table below is a Linux table, and attributing a
+            // mount runs statvfs on the mountpoint: "/" and "/home" are not
+            // paths a Windows runner can stat. The whole probe is disarmed on
+            // that target anyway (machine_probeable() is Linux-only).
+            return;
+        }
         let dir = std::env::temp_dir().join(format!("mgr-sys-mnt-{}", std::process::id()));
         std::fs::remove_dir_all(&dir).ok();
         w(&dir, "class/block/nvme1n1/size", "3907029168\n");

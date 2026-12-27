@@ -444,11 +444,11 @@ mod tests {
 
     #[test]
     fn machine_probes_are_claimed_only_where_they_can_read() {
-        // This suite runs on Linux, so the machine-state fallbacks must be armed
-        // here...
-        assert!(machine_probeable());
-        // ...and the claim is a compile-time fact about the target, not a runtime
-        // hope: on Linux the surfaces those fallbacks read are actually present.
+        // The claim is a compile-time fact about the target, not a runtime hope:
+        // the machine-state fallbacks are armed exactly where the surfaces they
+        // read (/proc, /sys) exist, which today means Linux. On the Windows
+        // target they must stay disarmed so those cards relay instead.
+        assert_eq!(machine_probeable(), cfg!(target_os = "linux"));
         if cfg!(target_os = "linux") {
             assert!(std::path::Path::new("/proc/meminfo").exists());
             assert!(std::path::Path::new("/sys/block").exists());

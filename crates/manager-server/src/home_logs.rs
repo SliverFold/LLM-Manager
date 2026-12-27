@@ -260,8 +260,11 @@ mod tests {
         assert!(!slug_allowed(None));
         let ok = body(media_backend_logs(&dir, "invokeai", 300));
         // tail_file keeps \r as its own line boundary (splitlines), so "a\r" and
-        // "\nb\n" survive exactly as Python returns them.
-        assert_eq!(ok, "{\"logs\":\"a\\r\\nb\\nc\\n\",\"success\":true}\n");
+        // "\nb\n" survive exactly as Python returns them — except that
+        // app.py's tail_file collapses "\r\n" to "\n" when IS_WINDOWS, so on
+        // Windows this same fixture tails as three plain lines.
+        let tail = if cfg!(windows) { "a\\nb\\nc\\n" } else { "a\\r\\nb\\nc\\n" };
+        assert_eq!(ok, format!("{{\"logs\":\"{tail}\",\"success\":true}}\n"));
         let empty = body(media_backend_logs(&dir, "wangp", 300));
         assert_eq!(empty, "{\"logs\":\"\",\"success\":true}\n");
         let bad = unknown_backend();
