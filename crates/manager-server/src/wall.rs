@@ -304,6 +304,35 @@ pub fn host_ok_local(host: &str) -> bool {
     host.ends_with(&format!(":{}", dashboard_port()))
 }
 
+/// The Tailscale Serve shape from the box itself.
+///
+/// A browser ON this machine opening `https://<box>.<tailnet>.ts.net:9443`
+/// reaches us through Serve's own loopback hop: the socket peer is loopback
+/// while `Host` carries the Serve name and its 9443 port. `host_ok_local`
+/// rejects that (not a loopback name, not `:3000`), but the layer this shell
+/// replaced never saw that Host at all — Next's rewrite proxy set it to
+/// `localhost:9000` before Flask's wall ran, so the same visit used to pass by
+/// construction. Accepting this box's own Serve name restores that behaviour
+/// without opening anything: the arm needs OUR socket peer to be loopback
+/// (a remote caller cannot forge that), and the name must equal this machine's
+/// own tailnet DNS name from `ts_host()` — any other `.ts.net`, and any other
+/// machine's, still fails.
+fn ts_serve_host_ok(host: &str, peer: SocketAddr) -> bool {
+    if !peer.ip().is_loopback() {
+        return false;
+    }
+    let ts = ts_host();
+    if ts.is_empty() {
+        return false; // no tailnet here: the arm is inert
+    }
+    let (name, _port) = match host.rsplit_once(':') {
+        Some((h, p)) if p.parse::<u16>().is_ok() => (h, p),
+        _ => (host, ""),
+    };
+    let name = name.trim_matches(|c| c == '[' || c == ']').to_ascii_lowercase();
+    name == ts.to_ascii_lowercase()
+}
+
 // ---------------------------------------------------------------------------
 // the gate's 403 bodies (flask_json keeps them byte-identical to jsonify)
 // ---------------------------------------------------------------------------
@@ -421,7 +450,7 @@ pub fn front_deny(peer: SocketAddr, headers: &HeaderMap) -> Option<Response> {
             .get(header::HOST)
             .and_then(|v| v.to_str().ok())
             .unwrap_or("");
-        if !host_ok_local(host) {
+        if !host_ok_local(host) && !ts_serve_host_ok(host, peer) {
             return Some(flask_forbidden_json(
                 "blocked: request Host is not a local address (DNS-rebinding protection)",
             ));
@@ -678,6 +707,45 @@ mod tests {
         // domain + dashboard port passes exactly like app.py (the :3000 proxy
         // forwards the browser's Host; rebinding is caught by Origin instead)
         assert!(host_ok_local("evil.example:3000"));
+    }
+
+    #[test]
+    fn serve_host_from_the_box_itself_is_not_rebinding() {
+        let ts = ts_host();
+        if ts.is_empty() {
+            // No tailnet on this machine (CI): the arm must stay inert, and the
+            // Serve name must not be special-cased into a pass.
+            assert!(!ts_serve_host_ok("some-box.ts.net:9443", peer("127.0.0.1:5555")));
+            return;
+        }
+        // The owner's browser on this box, arriving through Serve's loopback hop.
+        assert!(ts_serve_host_ok(
+            &format!("{}:9443", ts),
+            peer("127.0.0.1:5555")
+        ));
+        assert!(ts_serve_host_ok(&ts, peer("127.0.0.1:5555")));
+        // Another tailnet machine's name, or any other domain, is still rebinding.
+        assert!(!ts_serve_host_ok("other-box.ts.net:9443", peer("127.0.0.1:5555")));
+        assert!(!ts_serve_host_ok("evil.example:9443", peer("127.0.0.1:5555")));
+        // Only the Serve hop's own loopback socket qualifies; a LAN socket with
+        // the same Host header does not.
+        assert!(!ts_serve_host_ok(
+            &format!("{}:9443", ts),
+            peer("192.168.1.40:5555")
+        ));
+        // End to end: the same shape rust-live.sh verify probes must not deny.
+        let mut h = HeaderMap::new();
+        h.insert(
+            header::HOST,
+            HeaderValue::from_str(&format!("{}:9443", ts)).unwrap(),
+        );
+        h.insert(header::ORIGIN, HeaderValue::from_str(&format!("https://{ts}")).unwrap());
+        h.insert("sec-fetch-mode", HeaderValue::from_static("navigate"));
+        h.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
+        assert!(
+            front_deny(peer("127.0.0.1:5555"), &h).is_none(),
+            "Serve-shaped call from this box must reach the route, not the wall"
+        );
     }
 
     #[test]
