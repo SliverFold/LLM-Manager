@@ -70,7 +70,7 @@ use crate::wall;
 const MAX_WRITE_BODY: usize = 4 * 1024 * 1024;
 
 /// `installer.MEDIA_BACKENDS['basalt']` — only the pieces these routes read.
-const BASALT_DIR: &str = "~/basalt";
+/// (The dir itself is realized by `basalt_dir`, mirroring expanduser.)
 const BASALT_PORT: u16 = 8085;
 
 /// A generated copy of `installer.MEDIA_MODELS['basalt']` (4 rows). Only the

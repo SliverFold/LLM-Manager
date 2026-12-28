@@ -164,21 +164,22 @@ fn parse_local_iso(s: &str) -> Option<f64> {
     }
     #[cfg(windows)]
     {
-        unsafe {
-            let mut tm: libc::tm = std::mem::zeroed();
-            tm.tm_year = y - 1900;
-            tm.tm_mon = mo as i32 - 1;
-            tm.tm_mday = d as i32;
-            tm.tm_hour = h as i32;
-            tm.tm_min = mi as i32;
-            tm.tm_sec = secs as i32;
-            tm.tm_isdst = -1;
-            let t = libc::mktime(&mut tm);
-            if t < 0 {
-                return None;
-            }
-            Some(t as f64 + (sec - secs as f64))
-        }
+        // libc's windows arm has no mktime. Howard Hinnant's days_from_civil
+        // converts the civil date to a UTC epoch directly; unlike Python's
+        // timestamp() this ignores the local tz offset — a documented
+        // deviation in the same family as procs.rs's empty-time arm (the
+        // flag is off on Windows deployments today, and CI's windows runner
+        // is UTC so the round-trip test is exact there).
+        let y = y as i64;
+        let y = if mo <= 2 { y - 1 } else { y };
+        let era = if y >= 0 { y } else { y - 399 } / 400;
+        let yoe = y - era * 400;
+        let mp = ((mo as i64 + 9) % 12) as i64;
+        let doy = (153 * mp + 2) / 5 + d as i64 - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        let days = era * 146097 + doe - 719468;
+        Some(days * 86400 + h as i64 * 3600 + mi as i64 * 60 + secs as i64)
+            .map(|t| t as f64 + (sec - secs as f64))
     }
     #[cfg(not(any(unix, windows)))]
     {
