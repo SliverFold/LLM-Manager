@@ -58,6 +58,7 @@ pub mod media_track;
 pub mod net_status;
 pub mod procs;
 pub mod poller;
+pub mod peers;
 pub mod proxy;
 pub mod services;
 pub mod stale;
@@ -148,6 +149,7 @@ async fn shell_info() -> impl IntoResponse {
             "POST /api/hermes/profiles/remove + POST /api/hermes/context + POST /api/hermes/switch + POST /api/theme/hermes set (E.8: the `hermes` CLI subprocess family — guarded profile delete, model.context_length with read-back verify, model.base_url + systemctl gateway restart, per-profile display.skin; spawn/timeout failures reproduce Python's exception text byte for byte)",
             "POST /api/service/<key>/gpus (E.8: the GPU picker — sorted-set, Strata's biggest-card-first order read from the same amdgpu sysfs scan as GET /api/gpu; no probeable cards means the whole request relays)",
             "GET /api/totals, POST /api/totals/reset, DELETE /api/totals/archives[/<i>] (F.1: ONLY when MANAGER_LEDGER_OWNER=shell — the shell owns totals.json/power_usage.json and answers from its own loaded ledger; flag unset => exactly the old behavior (GET = D.10 stale-replay, rest relay). F.1b: with the flag on, the shell's ACCUMULATOR poller samples every 5s and grows the ledger; the backend runs as data source only. F.1d: the same poller also diffs ComfyUI history (comfyui.*) and media-backend output (mb.*) on Linux; Windows keeps those frozen behind the machine_probeable gate)",
+            "GET /api/peers + POST /api/peers/pair, /api/peers/add, /api/peers/<id>/forget, /api/peers/<id>/retry (P1: ONLY when MANAGER_PEERS_OWNER=shell — the shell owns config/peers.json and runs the outbound probe loop (paired: services every 5s, hello every 30s; others probed every 20s); flag unset => all five relay. Serving (/api/peer/hello, /api/peer/services) stays backend-side by design; mDNS announce/browse is P2, so snapshot reports mdns:false until it lands)",
         ],
         // Relay-first routes the shell answers for itself ONLY if the backend
         // is not listening at all (crashed / restarting). A backend that
@@ -438,6 +440,31 @@ pub async fn run() {
             "/api/totals/archives/{index}",
             axum::routing::delete(totals_ledger::handle_archive_delete).fallback(api_any),
         )
+        // Phase P1: peer Managers. With MANAGER_PEERS_OWNER=shell the shell
+        // owns config/peers.json + the outbound probe loop (app.py stood its
+        // peers module down via the P0 gate) and answers these five routes
+        // itself; with the flag off every one relays, byte-identical to
+        // before. The SERVING pair (/api/peer/hello, /api/peer/services)
+        // deliberately stays on the backend: inbound probes land on the API
+        // port and answer from that process's live identity + service rows.
+        // mDNS announce/browse is P2.
+        .route("/api/peers", get(peers::handle_peers).fallback(api_any))
+        .route(
+            "/api/peers/pair",
+            axum::routing::post(peers::handle_pair).fallback(api_any),
+        )
+        .route(
+            "/api/peers/add",
+            axum::routing::post(peers::handle_add).fallback(api_any),
+        )
+        .route(
+            "/api/peers/{pid}/forget",
+            axum::routing::post(peers::handle_forget).fallback(api_any),
+        )
+        .route(
+            "/api/peers/{pid}/retry",
+            axum::routing::post(peers::handle_retry).fallback(api_any),
+        )
         // Phase D.17: the manual model picker walks one directory and stats the
         // model files in it. app.py deliberately has no path containment here, so
         // neither does the shell; the relay fallback covers what it cannot know
@@ -576,6 +603,9 @@ pub async fn run() {
     // also owns the 5-s accumulator — the backend's poller is switched off
     // by the same flag. No-op otherwise.
     poller::spawn_if_owner();
+    // P1: same ownership model for the peers store + probe loop. No-op
+    // unless MANAGER_PEERS_OWNER=shell (and MANAGER_REPO_DIR is set).
+    peers::spawn_if_owner();
 
     let listener = manager_net::bind_owned(&cfg.host, cfg.port).unwrap_or_else(|e| {
         panic!(

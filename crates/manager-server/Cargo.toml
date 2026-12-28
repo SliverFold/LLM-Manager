@@ -20,6 +20,8 @@ hyper-util = { workspace = true }
 manager-net = { path = "../manager-net" }
 regex = { workspace = true }
 libc = { workspace = true }
+sha1 = "0.11.0"
+getrandom = "0.3"
 
 # D.16: the Hermes card's session counts read each profile's state.db
 # read-only. Bundled SQLite so the shell needs nothing from the host; gated
