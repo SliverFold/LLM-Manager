@@ -763,6 +763,213 @@ fn is_auto(v: &Value) -> bool {
 // keeps the same `.fallback(api_any)` convention: only the POST is answered
 // here, any other method on the same path relays.
 
+/// POST /api/service/<key>/gpus (app.py:set_service_gpus, E.8). The
+/// GPU-aware branches (Strata's biggest-card-first ordering, LM Studio's
+/// CUDA gating) read the same amdgpu sysfs data as GET /api/gpu. Where that
+/// cannot produce a card list — non-Linux, a kernel without sysfs, or a
+/// vendor the shell does not probe — the whole request is relayed rather
+/// than risk misordering cards or wrongly gating tensor.
+pub async fn gpus(
+    State(proxy): State<proxy::Proxy>,
+    AxPath(key): AxPath<String>,
+    req: axum::extract::Request,
+) -> Response {
+    let peer = req
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|ci| ci.0)
+        .unwrap_or_else(|| std::net::SocketAddr::from(([127, 0, 0, 1], 0)));
+    if !crate::live_ctx::machine_probeable() {
+        return proxy.forward(req, peer).await;
+    }
+    let cards = match tokio::task::spawn_blocking(crate::gpu_state::local_cards).await {
+        Ok(c) => c,
+        Err(_) => Vec::new(),
+    };
+    if cards.is_empty() {
+        // app.py's get_gpu_info has rocm-smi/nvidia-smi CLI paths the shell
+        // does not replicate; its answer relays.
+        return proxy.forward(req, peer).await;
+    }
+    route_write(proxy, key, req, move |data, card| edit_gpus(data, card, &cards)).await
+}
+
+/// `app.py:_strata_gpu_order` as a pure function (testable without sysfs):
+/// biggest card first by `memory_total`, ties broken by host index; an
+/// all-zero/empty size map leaves the order untouched (Python's
+/// `if not any(sizes.values())` and its except path).
+pub(crate) fn strata_gpu_order(gpus: &[i64], cards: &[Value]) -> Vec<i64> {
+    let mut sizes: Vec<(i64, f64)> = Vec::new();
+    for c in cards {
+        if let Some(idx) = c.get("index").and_then(Value::as_i64) {
+            // `g.get('memory_total') or 0`: null/0/missing all become 0.
+            let mt = c.get("memory_total").and_then(Value::as_f64).unwrap_or(0.0);
+            sizes.push((idx, mt));
+        }
+    }
+    if sizes.iter().all(|(_, m)| *m == 0.0) {
+        return gpus.to_vec();
+    }
+    let size_of = |i: i64| sizes.iter().find(|(k, _)| *k == i).map(|(_, m)| *m).unwrap_or(0.0);
+    let mut out = gpus.to_vec();
+    out.sort_by_key(|i| (-(size_of(*i) * 1e9) as i64, *i));
+    out
+}
+
+/// The edit for /gpus. `cards` is the sysfs scan from the async wrapper.
+fn edit_gpus(
+    data: &Value,
+    card: &mut Card,
+    cards: &[Value],
+) -> Result<(Value, bool), (StatusCode, Value)> {
+    card.keep_params();
+    // `not isinstance(gpus, list) or not gpus or len(gpus) > 8
+//  or not all(isinstance(g, int) and 0 <= g < 16 for g in gpus)`
+    // `as_i64` mirrors isinstance(g, int): JSON floats (3.0) are rejected,
+    // matching Python. `true` would pass Python's isinstance as 1; the shell
+    // rejects it — recorded deviation for a value no UI sends.
+    let Some(list) = data.get("gpus").and_then(Value::as_array) else {
+        return Err(flask_err(
+            StatusCode::BAD_REQUEST,
+            "gpus must be a list of 1-8 card indices (0-15)",
+        ));
+    };
+    let mut gpus: Vec<i64> = Vec::new();
+    if list.is_empty() || list.len() > 8 {
+        return Err(flask_err(
+            StatusCode::BAD_REQUEST,
+            "gpus must be a list of 1-8 card indices (0-15)",
+        ));
+    }
+    for g in list {
+        match g.as_i64() {
+            Some(v) if (0..16).contains(&v) => gpus.push(v),
+            _ => {
+                return Err(flask_err(
+                    StatusCode::BAD_REQUEST,
+                    "gpus must be a list of 1-8 card indices (0-15)",
+                ))
+            }
+        }
+    }
+    // NOTE: this route reads `SERVICES[key].get('loader')` WITHOUT the
+    // `or 'vllm'` default the neighbours use — None matches no loader.
+    let loader = card.card.get("loader").and_then(Value::as_str).map(String::from);
+    gpus.sort_unstable();
+    gpus.dedup();
+    if loader.as_deref() == Some("strata") {
+        gpus = strata_gpu_order(&gpus, cards);
+    }
+    // tp: default 'auto' for one card, str(N) for N; then str/strip/lower,
+    // and unless 'auto' it must parse as an int, clamped to the card count.
+    let tp_raw = data.get("tp");
+    let tp = match tp_raw {
+        None | Some(Value::Null) => {
+            if gpus.len() == 1 { "auto".to_string() } else { gpus.len().to_string() }
+        }
+        Some(v) => {
+            let s = match v {
+                Value::String(s) => s.clone(),
+                Value::Bool(b) => if *b { "True".into() } else { "False".into() },
+                Value::Number(n) => n.to_string(),
+                other => other.to_string(),
+            };
+            let s = s.trim().to_lowercase();
+            if s == "auto" {
+                s
+            } else {
+                match crate::hermes_cli_write::py_int(&Value::String(s)) {
+                    Some(n) => {
+                        let clamped = n.min(gpus.len() as i64);
+                        if !(1..=8).contains(&clamped) {
+                            return Err(flask_err(StatusCode::BAD_REQUEST, "tp out of range (1-8)"));
+                        }
+                        clamped.to_string()
+                    }
+                    None => {
+                        return Err(flask_err(StatusCode::BAD_REQUEST, "tp must be 'auto' or a number"))
+                    }
+                }
+            }
+        }
+    };
+    card.params.insert("gpus".into(), json!(gpus));
+    match loader.as_deref() {
+        Some("radiance") => {
+            card.params.insert("tp".into(), json!(tp)); // vLLM uses tensor_parallel_size, not tp
+        }
+        Some("vllm") => {
+            // 'auto' = all selected cards; a number = the clamped ranks.
+            let tpn = tp.parse::<i64>().unwrap_or(gpus.len() as i64);
+            card.params.insert("tensor_parallel_size".into(), json!(tpn));
+        }
+        Some("paiton") => {
+            // One GPU per server: only the card selection persists.
+        }
+        Some("lmstudio") => {
+            // `str(data.get('strategy') or 'evenly')`
+            let sraw = match data.get("strategy") {
+                None | Some(Value::Null) => "evenly".to_string(),
+                Some(Value::String(s)) => s.clone(),
+                Some(Value::Bool(false)) => "evenly".to_string(),
+                Some(Value::Number(n)) => n.to_string(),
+                Some(other) => other.to_string(),
+            };
+            let lowered = sraw.trim().to_lowercase();
+            let strategy = match lowered.as_str() {
+                "evenly" => "evenly",
+                "priorityorder" => "priorityOrder",
+                "tensor" => "tensor",
+                _ => {
+                    return Err(flask_err(
+                        StatusCode::BAD_REQUEST,
+                        "strategy must be 'evenly', 'priorityorder' or 'tensor'",
+                    ))
+                }
+            };
+            let mut strategy = strategy.to_string();
+            if gpus.len() == 1 {
+                strategy = "evenly".into(); // nothing to split on one card
+            }
+            if strategy == "tensor" {
+                if !cards.iter().any(|c| c.get("vendor").and_then(Value::as_str) == Some("nvidia")) {
+                    return Err(flask_err(
+                        StatusCode::BAD_REQUEST,
+                        "Tensor parallelism is only available on NVIDIA (CUDA) hardware — LM Studio gates it to CUDA runtimes.",
+                    ));
+                }
+            }
+            if strategy == "priorityOrder" {
+                // `isinstance(prio, list) and prio and all ints and
+                //  sorted(prio) == gpus`
+                let prio: Option<Vec<i64>> = data
+                    .get("priority")
+                    .and_then(Value::as_array)
+                    .and_then(|a| a.iter().map(|p| p.as_i64()).collect::<Option<Vec<_>>>());
+                match prio {
+                    Some(p) if !p.is_empty() && { let mut s = p.clone(); s.sort(); s == gpus } => {
+                        card.params.insert("lmstudio_gpu_priority".into(), json!(p));
+                    }
+                    _ => {
+                        return Err(flask_err(
+                            StatusCode::BAD_REQUEST,
+                            "priority must be an ordering of the selected cards",
+                        ))
+                    }
+                }
+            } else {
+                card.params.remove("lmstudio_gpu_priority");
+            }
+            card.params.insert("lmstudio_gpu_strategy".into(), json!(strategy));
+        }
+        _ => {}
+    }
+    Ok((
+        json!({"success": true, "message": "GPU selection saved", "gpus": gpus, "tp": tp}),
+        false,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

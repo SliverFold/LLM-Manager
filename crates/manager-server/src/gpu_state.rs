@@ -295,6 +295,13 @@ fn cached_names() -> std::collections::BTreeMap<String, String> {
     guard.1.clone()
 }
 
+/// The same sysfs scan GET /api/gpu answers from, as plain data for other
+/// routes (E.8: the services GPU picker needs card sizes and vendors).
+/// Blocking (rocm-smi on a cold name cache), so callers spawn_blocking it.
+pub(crate) fn local_cards() -> Vec<Value> {
+    amd_sysfs(&drm_dir(), &|idx| name_from(&cached_names(), idx))
+}
+
 /// The name rule at app.py:735: `names.get(f'card{idx}')['Card Series']`, else
 /// `AMD GPU <idx>`. Split from the cache so it is testable without rocm-smi.
 fn name_from(names: &std::collections::BTreeMap<String, String>, idx: usize) -> String {

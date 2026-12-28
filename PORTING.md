@@ -1351,3 +1351,58 @@ Ledger after E.7: 135 non-GET routes, **SHELL 20 / RELAY 115** — the
 remainder is process control (19), installer jobs (48), and the small
 config writes that own backend-side state (gateway/LiteLLM minting,
 totals archives, peers, updater).
+
+## 2026-12-28 — E.8: the Hermes controls + the GPU picker — portable writes run out
+
+Five more writers cross, finishing the non-installer writes that hold no
+backend-process state: `hermes_cli_write.rs` (POST `/api/theme/hermes` set,
+`/api/hermes/profiles/remove`, `/api/hermes/context`, `/api/hermes/switch`)
+and `service_cfg::gpus` (POST `/api/service/<key>/gpus`).
+
+The four Hermes routes are the E.7 CLI-subprocess class taken to its edge
+cases — a CLI that CANNOT spawn or that TIMES OUT raises in Python, and its
+`str()` lands in the JSON body. The port reproduces both texts byte for byte
+(`[Errno 2] No such file or directory: 'hermes'`, `Command '['hermes',
+'config', 'get', 'x']' timed out after 10 seconds`, CPython repr quoting
+included), which also means the shell must KILL a timed-out child exactly
+like `subprocess.run(timeout=)` does — leaving it running would keep the
+config.yaml write alive after the response.
+
+Grounding caught four details the summaries gloss over:
+
+- **`switch_hermes_port` restart failure answers 200, not 502** — the route
+  has no status argument, and its `err = result.stderr` is RAW on POSIX
+  (stripped on the Windows branch). The context route's `except Exception`
+  answers `str(e)` at 200 too, with `f'...{result.stderr}'` unstripped.
+- **set_theme_hermes prints the reject name with `%r`** — a name with `'`
+  and no `"` flips to double quotes. `py_repr_str` reproduces CPython's
+  quote choice, not just its escapes.
+- **remove ignores the CLI's exit code** — only a spawn/timeout exception
+  answers early; rc != 0 falls through to the still-on-disk check, which is
+  what the stub-CLI test pins (exit 0 without deleting → 500 'still on
+  disk'). Python's guard order (`not name or '/' in name or name ==
+  'default'` …) runs BEFORE `safe_token`, and the profile home is
+  confined by `_path_safe` resolve — the port keeps both, answering 400 for
+  a hostile token where Python raises a 500 (recorded deviation).
+- **`/gpus` reads `SERVICES[key].get('loader')` WITHOUT the `or 'vllm'`**
+  default its neighbours use, and it answers `tp` as a STRING — 'auto' for
+  one card, `str(N)` otherwise, clamped `min(int(tp), len(gpus))`. Strata's
+  `_strata_gpu_order` reorders biggest-VRAM-first from `get_gpu_info`; the
+  shell reads its own amdgpu sysfs scan (same source as GET /api/gpu) and
+  where that yields no cards the WHOLE request relays, so a vendor the
+  shell cannot probe never gets a guessed order or a wrongly-gated
+  'tensor'. The test fixture reverses card sizes specifically to prove the
+  reorder is not a sorted-set coincidence.
+
+`systemctl --user restart hermes-gateway` is real in the fixture host's
+session, so the E.8 fixture puts a stub `systemctl` first on PATH — same
+lesson as E.7's stub-CLI-on-PATH, one class over: any PATH-resolved binary
+a route may run must be stubbed, not just the ones named in the test.
+
+Ledger after E.8: 135 non-GET routes, **SHELL 25 / RELAY 110**. What is
+left is what should stay relay: process control (start/stop/restart,
+installer jobs, updater, stop_all), gateway/LiteLLM minting, peers, phone
+access (mutates the backend's MANAGER_TOKEN global + restarts two
+services), totals archives (owns the backend's in-process ledger), and
+scans that own backend-side job state. There is no portable-write left in
+that list — the file/CLI/config surface is now the shell's.

@@ -34,6 +34,7 @@ pub mod config_write;
 mod gpu_state;
 pub mod flask_json;
 pub mod hermes_card;
+pub mod hermes_cli_write;
 pub mod hermes_write;
 pub mod home_logs;
 pub mod installer_logs;
@@ -108,7 +109,7 @@ async fn shell_info() -> impl IntoResponse {
             "GET /api/card-order",
             "GET /api/chat-order",
             "POST /api/card-order + POST /api/chat-order (validated, written through app.py's atomic rule)",
-            "POST /api/service/<key>/{config,settings,vram,max-model-len,kv-cache,cpu-offload,strata-params,reset-params} (services.json rewritten with app.py's merge rules; the gate runs before the disk)",
+            "POST /api/service/<key>/{config,settings,vram,gpus,max-model-len,kv-cache,cpu-offload,strata-params,reset-params} (services.json rewritten with app.py's merge rules; the gate runs before the disk)",
             "GET /api/manager/version",
             "GET /api settings + POST /api/settings (five known dashboard keys merged into dashboard-settings.json with app.py coercion rules and its indent=2 dump; a file holding NaN/Infinity relays)",
             "POST /api/models/map/ignore + POST /api/models/scan-roots (model-ignore.json indent=2 and platform.json indent=4 written with app.py's merge/create rules; scan-roots validates paths against the same /proc/mounts drive discovery the backend scan uses)",
@@ -137,6 +138,8 @@ async fn shell_info() -> impl IntoResponse {
             "GET /api/hermes/desktop",
             "POST /api/frontends/compaction (hermes/vcc setters only — same `hermes config set/unset` subprocesses, frontends.py env pinning (pops HERMES_HOME for default); other targets relay whole)",
             "POST /api/hermes/profiles/vcc (installer.py semantics: VCC plugin copy between profile trees + `hermes config set context.engine`; platform.json vcc_auto_engine written as json.dump(indent=4) with no trailing newline)",
+            "POST /api/hermes/profiles/remove + POST /api/hermes/context + POST /api/hermes/switch + POST /api/theme/hermes set (E.8: the `hermes` CLI subprocess family — guarded profile delete, model.context_length with read-back verify, model.base_url + systemctl gateway restart, per-profile display.skin; spawn/timeout failures reproduce Python's exception text byte for byte)",
+            "POST /api/service/<key>/gpus (E.8: the GPU picker — sorted-set, Strata's biggest-card-first order read from the same amdgpu sysfs scan as GET /api/gpu; no probeable cards means the whole request relays)",
         ],
         // Relay-first routes the shell answers for itself ONLY if the backend
         // is not listening at all (crashed / restarting). A backend that
@@ -352,6 +355,10 @@ pub async fn run() {
             axum::routing::post(service_cfg::vram).fallback(api_any),
         )
         .route(
+            "/api/service/{key}/gpus",
+            axum::routing::post(service_cfg::gpus).fallback(api_any),
+        )
+        .route(
             "/api/service/{key}/max-model-len",
             axum::routing::post(service_cfg::max_model_len).fallback(api_any),
         )
@@ -449,7 +456,24 @@ pub async fn run() {
         )
         .route(
             "/api/theme/hermes",
-            get(hermes_card::handle_theme).fallback(api_any),
+            get(hermes_card::handle_theme)
+                .post(hermes_cli_write::handle_theme_set)
+                .fallback(api_any),
+        )
+        // Phase E.8: the rest of the Hermes controls whose work is a `hermes`
+        // CLI subprocess — profile delete, context-length slider, port switch.
+        // No in-process backend state, so the shell runs the same commands.
+        .route(
+            "/api/hermes/profiles/remove",
+            post(hermes_cli_write::handle_profiles_remove).fallback(api_any),
+        )
+        .route(
+            "/api/hermes/context",
+            post(hermes_cli_write::handle_context).fallback(api_any),
+        )
+        .route(
+            "/api/hermes/switch",
+            post(hermes_cli_write::handle_switch).fallback(api_any),
         )
         .route(
             "/api/hermes/desktop",

@@ -94,7 +94,7 @@ pub fn hermes_root() -> Option<PathBuf> {
 
 /// app.py:_hermes_profile_homes — the root home plus EVERY dir under
 /// profiles/ (no dot filter; the callers that want one apply it themselves).
-fn profile_homes(root: &Path) -> Vec<PathBuf> {
+pub(crate) fn profile_homes(root: &Path) -> Vec<PathBuf> {
     let mut homes = vec![root.to_path_buf()];
     let pdir = root.join("profiles");
     if let Ok(rd) = std::fs::read_dir(&pdir) {
@@ -508,7 +508,7 @@ fn json_bool(b: bool) -> Value {
 /// app.py:_hermes_skins — built-in skins from `hermes skin list`, then the
 /// custom skins from every profile's skins/ dir. Hour cache, only when the
 /// list is non-empty (Python caches nothing on an empty result).
-fn skin_list() -> Vec<Value> {
+pub(crate) fn skin_list() -> Vec<Value> {
     static CACHE: OnceLock<Mutex<(Instant, Vec<Value>)>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new((Instant::now() - Duration::from_secs(7200), Vec::new())));
     if let Ok(guard) = cache.lock() {
