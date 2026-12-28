@@ -583,12 +583,36 @@ pub async fn serve_local_write(
     body_limit: usize,
     write: impl FnOnce(axum::body::Bytes) -> Response,
 ) -> Response {
+    serve_local_write_choice(proxy, req, body_limit, |b| {
+        WriteChoice::Local(write(b))
+    })
+    .await
+}
+
+/// Either answer from the shell's own state or hand the SAME request to the
+/// backend after it has been read once. Routes like `/api/alerts` write a
+/// plain config file but also have flags (`test`, `clear_history`) whose
+/// effects live in the backend's memory: the flags are peeked, and a request
+/// carrying them relays untouched instead of being half-applied by two
+/// writers.
+pub enum WriteChoice {
+    Local(Response),
+    Relay,
+}
+
+pub async fn serve_local_write_choice(
+    proxy: Proxy,
+    req: axum::extract::Request,
+    body_limit: usize,
+    decide: impl FnOnce(axum::body::Bytes) -> WriteChoice,
+) -> Response {
     let peer = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ci| ci.0)
         .unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], 0)));
-    let headers = req.headers().clone();
+    let (parts, body) = req.into_parts();
+    let headers = parts.headers.clone();
     if let Some(deny) = front_deny(peer, &headers) {
         return deny;
     }
@@ -605,8 +629,17 @@ pub async fn serve_local_write(
         return deny_when_backend_down(peer, &headers)
             .unwrap_or_else(|| (StatusCode::FORBIDDEN).into_response());
     }
-    match axum::body::to_bytes(req.into_body(), body_limit).await {
-        Ok(bytes) => write(bytes),
+    match axum::body::to_bytes(body, body_limit).await {
+        Ok(bytes) => match decide(bytes.clone()) {
+            WriteChoice::Local(r) => r,
+            WriteChoice::Relay => {
+                // The gate already allowed this caller; the backend runs its
+                // own gate on the forwarded copy, exactly as on any relayed
+                // request. Rebuild the request from the untouched parts.
+                let req = axum::http::Request::from_parts(parts, Body::from(bytes));
+                proxy.forward(req, peer).await
+            }
+        },
         Err(_) => (
             StatusCode::PAYLOAD_TOO_LARGE,
             [(header::CONTENT_TYPE, "application/json")],

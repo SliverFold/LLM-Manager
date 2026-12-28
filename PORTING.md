@@ -1259,3 +1259,48 @@ the whole request. Deviation kept knowingly: `/api/system`'s `boot_time` is the
 kernel's btime here, while app.py reports `BOOT_TIME = time.time()` taken at
 backend start (app.py:8077) — so the shell's uptime is ~8 s longer than the
 Python one was, and is the one that matches what the machine actually did.
+
+## 2026-12-28 — E.6: the Model Card and alert card saves, and a suite that had gone red
+
+Three more writers cross (`model_write.rs`, `alerts_write.rs`):
+`POST /api/models/map/ignore`, `POST /api/models/scan-roots`,
+`POST /api/alerts`. All three are flat-file saves the dashboard makes from a
+card that already renders from shell-served GETs, so the degraded box could
+show a model ignore list and then fail to add to it.
+
+The batch's point is that "small config write" is never one shape:
+
+- `model-ignore.json` dumps `json.dumps(..., indent=2)` **with no trailing
+  newline**, and the write path starts with `set(...)` — a file whose `ignored`
+  key holds a *string* would scatter it into single characters, and a top-level
+  list crashes app.py uncaught (500 HTML); the port answers empty-set where
+  Python dies, the usual JSON-500-class deviation.
+- `platform.json` is `indent=4` and `load_platform_config` has a **write
+  side effect before validation**: a scan-roots POST that is rejected ("not a
+  discovered drive mount") still leaves a created-with-defaults file behind.
+  The port reproduces that ordering, and `discovered_drive_roots` reproduces
+  app.py's comparison bug — the tie-breaker at equal path length compares the
+  new mount's raw *bytes* against the stored `size_gb` (GB), so the *later*
+  mount always wins; byte-parity means copying the bug, not fixing it.
+- `alerts.json` is `indent=2` **plus** a trailing newline and mode 0600 — and
+  its route is not purely config: `test`/`clear_history` reach the in-process
+  watchdog, so those bodies relay **whole**, never half-applied. The E.6 test
+  pins exactly that: with no backend, a `{"test": true}` POST must fail as a
+  relay AND leave no `alerts.json` at all.
+
+`strip()` trims whitespace only — `/data/models/private/` keeps its trailing
+slash in the ignore set. Pinned because the natural Rust port (`trim_end_matches('/')`)
+would not.
+
+Found while running the full suite for this batch: **two GPU parity tests have
+been red since 4d0cdc8 (E.5)** — they still asserted the pre-E.5 contract
+(`_gpu_names_cached` stubbed to {}, "the shell does not run rocm-smi", a stub
+backend's 418 expected to come back from `/api/gpu`). The suite had not been
+run whole since that commit. Both now encode E.5's actual rule: the name chain
+is lifted from app.py by AST like the rest of the GPU oracle (both sides pay
+the rocm-smi call, names stable since reboot), and the relay test became
+`test_answered_locally_even_while_the_backend_answers`, asserting the stub is
+*not* seen. Green at HEAD before this batch's deploy.
+
+Ledger after E.6: 135 non-GET routes, **SHELL 18 / RELAY 117** — 19
+process-control, 48 installer, 54 small config writes left.

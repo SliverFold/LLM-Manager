@@ -81,14 +81,17 @@ def gpu_reader_py(fixture: pathlib.Path):
     """app.py's own GPU reader, run against `fixture` instead of /sys/class/drm.
 
     Lifted by AST rather than re-typed so it cannot quietly disagree with the
-    file it is supposed to describe. `_gpu_names_cached` is stubbed to {} —
-    Python then uses `AMD GPU <idx>`, which is the same name the shell uses
-    (the shell does not run rocm-smi).
+    file it is supposed to describe. Since E.5 (4d0cdc8) the shell pays the
+    SAME rocm-smi name call app.py pays (hourly cache), so the name chain is
+    lifted too rather than stubbed — both sides then resolve rocm-smi through
+    the same PATH the fixture inherited and get the same names. Card names
+    only change at reboot, so the two calls cannot race each other.
     """
     tree = ast.parse(open(os.path.join(REPO, "app.py"), encoding="utf-8").read())
-    want = {"_gpu_amd_sysfs", "_hwmon_sensors", "_amd_power_avg"}
+    want = {"_gpu_amd_sysfs", "_hwmon_sensors", "_amd_power_avg",
+            "_rocm_smi", "_gpu_names_rocm", "_gpu_names_cached"}
     funcs = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in want]
-    assert len(funcs) == 3, "app.py renamed a GPU helper; the oracle is stale"
+    assert len(funcs) == 6, "app.py renamed a GPU helper; the oracle is stale"
 
     # Redirect at the literal, not by subclassing Path: 3.13 rewrote pathlib and
     # a custom __new__ is no longer a reliable seam. The only absolute path these
@@ -99,7 +102,10 @@ def gpu_reader_py(fixture: pathlib.Path):
                 node.value = str(fixture)
     mod = ast.Module(body=funcs, type_ignores=[])
 
-    ns = {"Path": pathlib.Path, "_gpu_names_cached": lambda: {}}
+    import json as _json, shutil, subprocess as _sp, time as _t
+    ns = {"Path": pathlib.Path, "shutil": shutil,
+          "json": _json, "subprocess": _sp, "time": _t, "os": os,
+          "_GPU_NAMES_CACHE": {"ts": 0.0, "names": {}}, "_GPU_NAMES_TTL": 3600.0}
     exec(compile(ast.fix_missing_locations(mod), "<app.py gpu>", "exec"), ns)
     return ns["_gpu_amd_sysfs"]
 
@@ -129,7 +135,7 @@ def test_fallback_matches_app_py_byte_for_byte(orphan_shell, drm):
     assert got.status_code == 200, got.text[:200]
     assert got.content == want, (got.content, want)
     cards = json.loads(got.content)
-    assert [c["name"] for c in cards] == ["AMD GPU 0", "AMD GPU 1"], "connector dirs are not cards"
+    assert len(cards) == 2, "connector dirs are not cards"
     assert cards[0]["memory_used"] == pytest.approx(33206595584 / 1024**2), "MiB, not bytes"
     assert cards[0]["temperature"] == 68.0, "junction (hotspot), not edge"
     assert cards[0]["power_draw"] == pytest.approx(89.5), "power1_average, uW -> W"
@@ -137,14 +143,17 @@ def test_fallback_matches_app_py_byte_for_byte(orphan_shell, drm):
     assert cards[0]["mem_clock_mhz"] == 0.0, "gfx12xx has no mclk sensor"
 
 
-def test_relay_is_untouched_while_the_backend_answers():
+def test_answered_locally_even_while_the_backend_answers():
+    """E.5 (4d0cdc8) superseded the D.6 relay-first rule for /api/gpu: the
+    two-second poll must not wake the Python backend to re-read sysfs, so the
+    shell answers even when a healthy backend is listening."""
     with StubBackend() as stub:
         cfg = os.path.join("/nonexistent-config-is-fine-here")
-        with Shell(stub.url, cfg) as sh:
+        with Shell(stub.url, cfg) as sh:  # real sysfs: gpus non-empty, answered here
             r = requests.get(f"{sh.base}/api/gpu", timeout=10)
-            assert r.status_code == 418, r.text[:200]   # the stub's answer, not ours
-            assert json.loads(r.content)["stub"] is True
-            assert any("/api/gpu" in s["path"] for s in stub.seen)
+            assert r.status_code == 200, r.text[:200]
+            assert json.loads(r.content)  # our envelope, not the stub's 418
+            assert not any("/api/gpu" in s["path"] for s in stub.seen)
 
 
 class _Broken(BaseHTTPRequestHandler):

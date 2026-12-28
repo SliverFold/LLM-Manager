@@ -19,12 +19,13 @@ use axum::extract::connect_info::ConnectInfo;
 use axum::extract::{Request, State};
 use axum::http::header::HeaderValue;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, get};
+use axum::routing::{any, get, post};
 use axum::{Json, Router};
 use serde_json::json;
 use tower::ServiceExt;
 use tower_http::services::ServeDir;
 
+pub mod alerts_write;
 pub mod autostart;
 pub mod auth_write;
 pub mod benchmarks;
@@ -38,6 +39,7 @@ pub mod installer_logs;
 // Phase D.17: the model picker’s directory listing (/api/models/browse) —
 // read what is on disk and answer now, so the picker works mid-restart.
 pub mod model_browse;
+pub mod model_write;
 // Phase D.18: the Radiance card's model list (/api/installer/radiance/models) —
 // a generated copy of installer.RADIANCE_MODELS plus one exists() per model, so
 // the selector fills in without a backend.
@@ -108,6 +110,8 @@ async fn shell_info() -> impl IntoResponse {
             "POST /api/service/<key>/{config,settings,vram,max-model-len,kv-cache,cpu-offload,strata-params,reset-params} (services.json rewritten with app.py's merge rules; the gate runs before the disk)",
             "GET /api/manager/version",
             "GET /api settings + POST /api/settings (five known dashboard keys merged into dashboard-settings.json with app.py coercion rules and its indent=2 dump; a file holding NaN/Infinity relays)",
+            "POST /api/models/map/ignore + POST /api/models/scan-roots (model-ignore.json indent=2 and platform.json indent=4 written with app.py's merge/create rules; scan-roots validates paths against the same /proc/mounts drive discovery the backend scan uses)",
+            "POST /api/alerts (alerts.json four-key save normalized like _alerts_cfg, indent=2+newline mode 0600; test/clear_history requests relay whole so the watchdog history has one owner)",
             "GET /api/updater/mode",
             "GET /api/backups",
             "GET /api/service/<key>/logs",
@@ -274,6 +278,21 @@ pub async fn run() {
                 .post(settings_write::handle_update)
                 .fallback(api_any),
         )
+        // Phase E.6: the Model Card's and alert card's plain-file writes.
+        // POST-only — every other method keeps relaying, and an alerts
+        // request carrying test/clear_history relays whole (WriteChoice).
+        .route(
+            "/api/models/map/ignore",
+            post(model_write::handle_map_ignore).fallback(api_any),
+        )
+        .route(
+            "/api/models/scan-roots",
+            post(model_write::handle_scan_roots).fallback(api_any),
+        )
+        .route(
+            "/api/alerts",
+            post(alerts_write::handle_set).fallback(api_any),
+        )
         .route(
             "/api/updater/mode",
             get(config_read::handle_updater_mode).fallback(api_any),
@@ -422,7 +441,7 @@ pub async fn run() {
             "/api/hermes/desktop",
             get(hermes_card::handle_desktop).fallback(api_any),
         )
-        // Phase D.6 built this as the dead-backend answer; Phase E.5 promoted
+        // Phase D.6 built this as the dead-backend answer; Phase E.6 promoted
         // it: the shell reads amdgpu sysfs itself on EVERY poll, because the
         // dashboard asks every 2 s and the backend spent ~5 ms of CPU per poll
         // producing the same numbers. It still relays where sysfs has no answers
@@ -438,7 +457,7 @@ pub async fn run() {
             "/api/services",
             get(services::handle_relay_or_local),
         )
-        // Phase D.9 built this as the dead-backend answer; Phase E.5 promoted
+        // Phase D.9 built this as the dead-backend answer; Phase E.6 promoted
         // it for the same reason as /api/gpu — the stat bar polls it, and
         // /proc + /sys already hold the numbers.
         .route(
