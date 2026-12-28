@@ -1141,6 +1141,7 @@ mod tests {
         unsafe { libc::utimensat(libc::AT_FDCWD, c.as_ptr(), ts.as_ptr(), 0) };
     }
 
+    #[cfg(unix)]
     fn perf_report(tps: f64) -> String {
         format!(
             r#"{{"config":{{"spec":{{"backend":{{"model":"GL"}}}}}},
@@ -1152,6 +1153,7 @@ mod tests {
         )
     }
 
+    #[cfg(unix)]
     fn bc_write(d: &Path, id: &str, body: &str) {
         fs::write(d.join(format!("{id}.json")), body).unwrap();
     }
