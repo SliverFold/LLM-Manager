@@ -311,13 +311,13 @@ mod tests {
                 "[\n    \"a\\\"b\",\n    \"a\\\\b\",\n    \"a\\nb\",\n    \"a\\tb\",\n    \"a\\bb\\fb\"\n]",
             ),
             (
-                // serde_json's map is a BTreeMap, so a parsed/inline object is
-                // already in sorted-key order by the time it reaches the dump.
-                // That matches app.py's files here (card_order: left/right) but
-                // it is a real difference from Python's insertion order, and
-                // the reason these files must be checked key by key.
+                // serde_json is built with `preserve_order`, so its map is an
+                // insertion-ordered map like a Python dict: the key order a
+                // file had when it was read comes back out the same. Without
+                // that feature every rewrite would reshuffle the file (a
+                // services.json edit touching one card would reorder all ten).
                 json!({"note": null, "n": 3, "f": 1.5, "t": true}),
-                "{\n    \"f\": 1.5,\n    \"n\": 3,\n    \"note\": null,\n    \"t\": true\n}",
+                "{\n    \"note\": null,\n    \"n\": 3,\n    \"f\": 1.5,\n    \"t\": true\n}",
             ),
         ];
         for (obj, want) in cases {

@@ -136,12 +136,14 @@ mod tests {
         assert_eq!(list.len(), RADIANCE_MODELS.len());
         for (row, m) in list.iter().zip(RADIANCE_MODELS.iter()) {
             let keys: Vec<&str> = row.as_object().unwrap().keys().map(String::as_str).collect();
-            // serde_json's Map is sorted, which is what flask_json emits; the
-            // real check is that nothing is missing or extra.
+            // Insertion order, which is the order Python builds the entry in
+            // (`preserve_order`); `flask_json` sorts keys on the wire, so the
+            // response stays byte-identical either way. The real check is that
+            // nothing is missing or extra.
             assert_eq!(
                 keys,
                 [
-                    "downloaded", "family", "file", "kind", "name", "repo", "size", "tp", "url"
+                    "name", "repo", "url", "file", "size", "tp", "kind", "family", "downloaded"
                 ],
                 "{}",
                 m.name

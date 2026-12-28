@@ -1,0 +1,1010 @@
+//! Phase E.2 — the eight per-card config writes.
+//!
+//! All eight follow the same shape in app.py: 404 if the key is not a card,
+//! then edit one card inside `SERVICES`, then `save_services_config()`
+//! (app.py:1425) which rewrites the WHOLE `services.json` atomically and
+//! owner-only (it holds every card's api_key). The routes differ only in what
+//! they change and what they say back:
+//!
+//!   POST /api/service/<key>/settings          restart_on_crash           (app.py:9951)
+//!   POST /api/service/<key>/vram              gpu_memory_utilization     (app.py:1688)
+//!   POST /api/service/<key>/max-model-len     max_model_len              (app.py:1755)
+//!   POST /api/service/<key>/kv-cache          loader-specific KV param   (app.py:1979)
+//!   POST /api/service/<key>/cpu-offload       cpu_offload_gb (vLLM)      (app.py:2009)
+//!   POST /api/service/<key>/strata-params     the Strata knobs           (app.py:2297)
+//!   POST /api/service/<key>/reset-params      clear RESET_PARAM_KEYS     (app.py:2119)
+//!   POST /api/service/<key>/config            replace default_params     (app.py:1666)
+//!
+//! Three things this has to get right, because a second process (Flask) owns
+//! the same file:
+//!
+//! * **Everything not touched survives.** The write rewrites the file, so a
+//!   field the shell does not model (api_key, gpus, a future key) must come
+//!   back out byte-equivalent. The edit is therefore done *in place on the
+//!   parsed file*, not by rebuilding a card from the fields we know about.
+//! * **Key order survives too.** Python dumps dict insertion order; if the
+//!   shell's map sorted, every write would reshuffle the whole file (and the
+//!   diff of the next backup with it). `serde_json`'s `preserve_order` feature
+//!   makes its map an insertion-ordered map, so the file keeps the order Flask
+//!   wrote. Response bytes are unaffected: `flask_json` sorts keys explicitly,
+//!   the way `jsonify` does.
+//! * **Python's coercion, not Rust's.** `int(mml)` accepts `"4096"`, `True`
+//!   and `4096.7` (truncating the float) and rejects `"4096.5"`; `float("1e3")`
+//!   is fine. Validation branches that get this wrong answer 400 where app.py
+//!   answers 200, which is the kind of break that only shows up when someone
+//!   types a value into the card.
+//!
+//! Writes go through `wall::serve_local_write`, so the gate runs before the
+//! disk is touched. There is no lock: app.py has none either (its own writes
+//! race the same way), and last-writer-wins on a whole-file rename is the
+//! behavior both sides already have.
+
+use axum::extract::{Path as AxPath, State};
+use axum::http::StatusCode;
+use axum::response::Response;
+use serde_json::{json, Map, Value};
+use std::path::Path;
+
+use crate::config_read;
+use crate::config_write::write_json_atomic;
+use crate::proxy;
+use crate::wall;
+
+const MAX_WRITE_BODY: usize = 4 * 1024 * 1024;
+
+/// app.py:1964 KV_QUANT_MAP / app.py:1976 KV_QUANT_PARAM. The order of the
+/// allowed list is part of the 400 message, and the loader's own vocabulary is
+/// what lands in the file.
+const KV_QUANT: &[(&str, &[(&str, &str)], &str)] = &[
+    ("vllm", &[("fp8", "fp8"), ("fp4", "fp4")], "kv_cache"),
+    ("paiton", &[("fp8", "fp8"), ("fp4", "kv4")], "kv_cache"),
+    (
+        "lmstudio",
+        &[("fp8", "q8_0"), ("fp4", "q4_0"), ("auto", "auto")],
+        "kv_cache_quant",
+    ),
+    (
+        "llama_cpp",
+        &[
+            ("f16", "f16"),
+            ("q8_0", "q8_0"),
+            ("q5_0", "q5_0"),
+            ("q4_0", "q4_0"),
+        ],
+        "kv_cache_type",
+    ),
+    (
+        "strata",
+        &[("int8", "int8"), ("q4_0", "q4_0"), ("k8v4", "k8v4"), ("fp16", "fp16")],
+        "kv",
+    ),
+];
+
+/// app.py:2051 RESET_PARAM_KEYS — what the card's 'Defaults' button clears.
+const RESET_PARAM_KEYS: &[&str] = &[
+    "gpu_memory_utilization",
+    "max_model_len",
+    "context_length",
+    "kv_cache",
+    "kv_cache_quant",
+    "kv_cache_type",
+    "kv",
+    "dtype",
+    "cpu_offload_gb",
+    "max_num_seqs",
+    "perf_preset",
+    "ram_budget_gib",
+    "ram_keep_gib",
+    "kv_resident_cells",
+    "pool_workers",
+    "vram_reserve_mib",
+    "vram_reserve_cards",
+    "vision",
+    "drafting",
+    "tune",
+    "parallel",
+];
+
+/// app.py:2282 STRATA_NUMBER_PARAMS (name -> min, max).
+const STRATA_NUMBER: &[(&str, i64, i64)] = &[
+    ("ram_budget_gib", 1, 512),
+    ("ram_keep_gib", 1, 128),
+    ("kv_resident_cells", 1024, 1048576),
+    ("pool_workers", 1, 64),
+    ("vram_reserve_mib", 1, 16384),
+];
+
+/// app.py:2290 STRATA_SELECT_PARAMS (allowed tuples, in the order they are
+/// listed in the 400 message).
+const STRATA_SELECT: &[(&str, &[&str])] = &[
+    ("vision", &["on", "off", "gpu", "cpu"]),
+    ("drafting", &["auto", "mtp", "dflash2", "off"]),
+    ("tune", &["auto", "quick", "thorough", "skip"]),
+];
+
+// ---------------------------------------------------------------------------
+// python coercion
+// ---------------------------------------------------------------------------
+
+/// `int(x)`: bools count, floats truncate, strings must be bare integers
+/// (`int("4096")` yes, `int("4096.5")` no), anything else raises.
+fn py_int(v: &Value) -> Option<i64> {
+    match v {
+        Value::Bool(b) => Some(if *b { 1 } else { 0 }),
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Some(i)
+            } else {
+                n.as_f64().map(|f| f.trunc() as i64)
+            }
+        }
+        Value::String(s) => {
+            let t = s.trim();
+            if t.parse::<i64>().is_ok() {
+                t.parse::<i64>().ok()
+            } else {
+                // Python's int() rejects a decimal string outright.
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// `float(x)`: bools count, numbers pass, strings may be decimal or exponent.
+fn py_float(v: &Value) -> Option<f64> {
+    match v {
+        Value::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => s.trim().parse::<f64>().ok(),
+        _ => None,
+    }
+}
+
+/// `bool(x)`: null, false, 0, 0.0, "", [] and {} are false; everything else
+/// is true. Empty list and empty object matter -- the card posts those for
+/// 'no selection' and Python stores False, not True.
+fn py_truth(v: &Value) -> bool {
+    match v {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64() != Some(0.0),
+        Value::String(s) => !s.is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(o) => !o.is_empty(),
+    }
+}
+
+/// `str(x)` exactly: no strip, no lower. The kv-cache route compares this
+/// against its allowed list without normalizing, so 'FP8' is a 400 there even
+/// though 'fp8' is accepted.
+fn py_str_exact(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Bool(b) => (if *b { "true" } else { "false" }).to_string(),
+        Value::Number(n) => n.to_string(),
+        Value::Null => "None".to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// `str(x).strip().lower()` for the scalar types a card can post.
+fn py_str_lower(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.trim().to_lowercase(),
+        Value::Bool(b) => (if *b { "true" } else { "false" }).to_string(),
+        Value::Number(n) => n.to_string(),
+        Value::Null => "none".to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn flask_err(status: StatusCode, message: &str) -> (StatusCode, Value) {
+    (status, json!({"success": false, "message": message}))
+}
+
+// ---------------------------------------------------------------------------
+// read the file, edit one card, write the file back
+// ---------------------------------------------------------------------------
+
+/// The card being edited plus the file it came from. `params` is the card's
+/// `default_params` object (a fresh empty map when the card has none, matching
+/// `service.get('default_params', {}) or {}`); the caller mutates it and it is
+/// written back under that key.
+struct Card<'a> {
+    card: &'a mut Map<String, Value>,
+    params: Map<String, Value>,
+    /// Whether this route writes `default_params` back at all. Seven of the
+    /// eight do — `SERVICES[key]['default_params'] = default_params` on their
+    /// success path, even when the set comes out empty (a card that never had
+    /// one gains `"default_params": {}`, which is what app.py writes). The
+    /// eighth, /settings, never touches it: adding an empty one there would be
+    /// a field the backend does not write.
+    keep_params: bool,
+}
+
+impl Card<'_> {
+    fn loader(&self) -> String {
+        // `SERVICES[key].get('loader') or 'vllm'`
+        self.card
+            .get("loader")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("vllm")
+            .to_string()
+    }
+    fn keep_params(&mut self) {
+        self.keep_params = true;
+    }
+    fn set_params(self) {
+        self.card.insert("default_params".into(), Value::Object(self.params));
+    }
+}
+
+/// `data = request.get_json(silent=True) or {}`
+fn posted(body: &[u8]) -> Value {
+    serde_json::from_slice(body).unwrap_or_else(|_| Value::Object(Map::new()))
+}
+
+/// Load services.json, find the card, run `edit`, write the whole file back
+/// owner-only. `skip_write` in the Ok payload means app.py answered 200
+/// without calling save_services_config() (the 'nothing to do' paths).
+///
+/// The file is re-read for every write on purpose: the shell does not keep a
+/// copy of SERVICES, so it cannot serve a stale one after Flask has written.
+fn edit_card(
+    services_path: &Path,
+    key: &str,
+    body: &[u8],
+    edit: impl FnOnce(&Value, &mut Card) -> Result<(Value, bool), (StatusCode, Value)>,
+) -> Response {
+    let text = match std::fs::read_to_string(services_path) {
+        Ok(t) => t,
+        // No services.json: app.py's SERVICES is empty at startup, so every
+        // card lookup 404s. Reading a missing file is not a 500.
+        Err(_) => {
+            return config_read::json_status(
+                StatusCode::NOT_FOUND,
+                json!({"success": false, "message": "Service not found"}),
+            )
+        }
+    };
+    let mut services: Value = match serde_json::from_str(&text) {
+        Ok(v) => v,
+        Err(e) => {
+            return config_read::json_status(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"success": false, "message": format!("services.json: {e}")}),
+            )
+        }
+    };
+    let data = posted(body);
+    let top = match services.as_object_mut() {
+        Some(top) => top,
+        None => {
+            return config_read::json_status(
+                StatusCode::NOT_FOUND,
+                json!({"success": false, "message": "Service not found"}),
+            )
+        }
+    };
+    let card = match top.get_mut(key).and_then(|v| v.as_object_mut()) {
+        Some(c) => c,
+        None => {
+            return config_read::json_status(
+                StatusCode::NOT_FOUND,
+                json!({"success": false, "message": "Service not found"}),
+            )
+        }
+    };
+    let params = card
+        .get("default_params")
+        .and_then(|v| v.as_object())
+        .cloned()
+        .unwrap_or_default();
+    let mut cardref = Card { card, params, keep_params: false };
+    let (payload, skip_write) = match edit(&data, &mut cardref) {
+        Ok(v) => v,
+        Err((status, body)) => return config_read::json_status(status, body),
+    };
+    if !skip_write {
+        if cardref.keep_params {
+            cardref.set_params();
+        }
+        if let Err(msg) = write_json_atomic(services_path, &services, true) {
+            return config_read::json_status(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"success": false, "message": msg}),
+            );
+        }
+    }
+    config_read::json_response(payload)
+}
+
+/// Every route here starts the same way: config tree, then the gate, then the
+/// write against `services.json`. With no config tree of our own the backend
+/// owns the write and the request goes through untouched.
+async fn route_write(
+    proxy: proxy::Proxy,
+    key: String,
+    req: axum::extract::Request,
+    edit: impl FnOnce(&Value, &mut Card) -> Result<(Value, bool), (StatusCode, Value)>,
+) -> Response {
+    let Some(dir) = config_read::paths().config_dir.clone() else {
+        let peer = req
+            .extensions()
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .map(|ci| ci.0)
+            .unwrap_or_else(|| std::net::SocketAddr::from(([127, 0, 0, 1], 0)));
+        return proxy.forward(req, peer).await;
+    };
+    let path = dir.join("services.json");
+    wall::serve_local_write(proxy, req, MAX_WRITE_BODY, move |b| {
+        edit_card(&path, &key, &b, edit)
+    })
+    .await
+}
+
+// ---------------------------------------------------------------------------
+// the eight routes
+// ---------------------------------------------------------------------------
+
+/// POST /api/service/<key>/settings (app.py:9951).
+pub async fn settings(
+    State(proxy): State<proxy::Proxy>,
+    AxPath(key): AxPath<String>,
+    req: axum::extract::Request,
+) -> Response {
+    route_write(proxy, key, req, |data, card| {
+        if let Some(v) = data.get("restart_on_crash") {
+            // `bool(...)`: [] and {} are false too, not just 0 and "".
+            let on = py_truth(v);
+            card.card.insert("restart_on_crash".into(), json!(on));
+        }
+        // `bool(SERVICES[key].get('restart_on_crash', True))` -- the file may
+        // hold anything a previous version wrote, and it is truth-tested.
+        let shown = py_truth(card.card.get("restart_on_crash").unwrap_or(&Value::Bool(true)));
+        Ok((json!({"success": true, "restart_on_crash": shown}), false))
+    })
+    .await
+}
+
+/// POST /api/service/<key>/vram (app.py:1688). The value is stored as a
+/// fraction capped at 0.97 and echoed back as a percentage.
+pub async fn vram(
+    State(proxy): State<proxy::Proxy>,
+    AxPath(key): AxPath<String>,
+    req: axum::extract::Request,
+) -> Response {
+    route_write(proxy, key, req, |data, card| {
+        card.keep_params();
+        let Some(pct) = data.get("vram_pct") else {
+            return Err(flask_err(
+                StatusCode::BAD_REQUEST,
+                "vram_pct is required",
+            ));
+        };
+        let Some(pct) = py_float(pct) else {
+            return Err(flask_err(StatusCode::BAD_REQUEST, "vram_pct must be a number"));
+        };
+        if !(0.0..=100.0).contains(&pct) {
+            return Err(flask_err(StatusCode::BAD_REQUEST, "vram_pct out of range (0-100)"));
+        }
+        let gmu = (pct / 100.0).min(0.97);
+        card.params
+            .insert("gpu_memory_utilization".into(), json!(gmu));
+        Ok((
+            json!({"success": true, "message": "VRAM utilization set", "vram_pct": gmu * 100.0}),
+            false,
+        ))
+    })
+    .await
+}
+
+/// POST /api/service/<key>/max-model-len (app.py:1755). Radiance may stretch
+/// past the model's native window (static YaRN), so its bound is 1M.
+pub async fn max_model_len(
+    State(proxy): State<proxy::Proxy>,
+    AxPath(key): AxPath<String>,
+    req: axum::extract::Request,
+) -> Response {
+    route_write(proxy, key, req, |data, card| {
+        card.keep_params();
+        let Some(raw) = data.get("max_model_len") else {
+            return Err(flask_err(
+                StatusCode::BAD_REQUEST,
+                "max_model_len is required",
+            ));
+        };
+        if raw.is_null() {
+            return Err(flask_err(
+                StatusCode::BAD_REQUEST,
+                "max_model_len is required",
+            ));
+        }
+        let Some(mml) = py_int(raw) else {
+            return Err(flask_err(
+                StatusCode::BAD_REQUEST,
+                "max_model_len must be a number",
+            ));
+        };
+        let upper = if card.loader() == "radiance" { 1_048_576 } else { 262_144 };
+        if !(2048..=upper).contains(&mml) {
+            return Err(flask_err(
+                StatusCode::BAD_REQUEST,
+                &format!("max_model_len out of range (2048-{upper})"),
+            ));
+        }
+        card.params.insert("max_model_len".into(), json!(mml));
+        Ok((
+            json!({"success": true, "message": "Max model length set", "max_model_len": mml}),
+            false,
+        ))
+    })
+    .await
+}
+
+/// POST /api/service/<key>/kv-cache (app.py:1979). The file stores the
+/// loader's own value, not the UI's.
+pub async fn kv_cache(
+    State(proxy): State<proxy::Proxy>,
+    AxPath(key): AxPath<String>,
+    req: axum::extract::Request,
+) -> Response {
+    route_write(proxy, key, req, |data, card| {
+        card.keep_params();
+        let loader = card.loader();
+        let Some((_, allowed, param)) = KV_QUANT.iter().find(|(l, _, _)| *l == loader) else {
+            return Err(flask_err(
+                StatusCode::BAD_REQUEST,
+                &format!("{loader} services have no KV cache quantization setting"),
+            ));
+        };
+        // `str(quant) if quant is not None else ''` -- compared as-is, so
+        // 'FP8 ' is a 400 while 'fp8' is not.
+        let quant = match data.get("kv_cache") {
+            None | Some(Value::Null) => String::new(),
+            Some(v) => py_str_exact(v),
+        };
+        let Some((_, value)) = allowed.iter().find(|(q, _)| *q == quant.as_str()) else {
+            let list = allowed
+                .iter()
+                .map(|(q, _)| q.to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(flask_err(
+                StatusCode::BAD_REQUEST,
+                &format!("kv_cache must be one of: {list}"),
+            ));
+        };
+        let value = (*value).to_string();
+        card.params
+            .insert((*param).into(), json!(value.clone()));
+        Ok((
+            json!({"success": true, "message": "KV cache quantization set", "kv_cache": quant, "loader_value": value}),
+            false,
+        ))
+    })
+    .await
+}
+
+/// POST /api/service/<key>/cpu-offload (app.py:2009). Zero removes the key:
+/// absent means the engine default, which keeps the file clean.
+pub async fn cpu_offload(
+    State(proxy): State<proxy::Proxy>,
+    AxPath(key): AxPath<String>,
+    req: axum::extract::Request,
+) -> Response {
+    route_write(proxy, key, req, |data, card| {
+        card.keep_params();
+        if card.loader() != "vllm" {
+            return Err(flask_err(
+                StatusCode::BAD_REQUEST,
+                "Only vLLM services have a CPU offload setting",
+            ));
+        }
+        // `data.get('cpu_offload_gb', 0)`: a missing key is zero, and zero means
+        // "remove the override" below.
+        let zero = Value::from(0);
+        let raw = data.get("cpu_offload_gb").unwrap_or(&zero);
+        let Some(gb) = py_int(raw) else {
+            return Err(flask_err(
+                StatusCode::BAD_REQUEST,
+                "cpu_offload_gb must be a whole number of GB",
+            ));
+        };
+        if !(0..=512).contains(&gb) {
+            return Err(flask_err(
+                StatusCode::BAD_REQUEST,
+                "cpu_offload_gb out of range (0-512)",
+            ));
+        }
+        if gb > 0 {
+            card.params.insert("cpu_offload_gb".into(), json!(gb));
+        } else {
+            card.params.remove("cpu_offload_gb");
+        }
+        Ok((
+            json!({"success": true, "message": "CPU offload set (applies on next start)", "cpu_offload_gb": gb}),
+            false,
+        ))
+    })
+    .await
+}
+
+/// POST /api/service/<key>/reset-params (app.py:2119). The button's whole
+/// point: the card's launch overrides go, the card itself stays.
+pub async fn reset_params(
+    State(proxy): State<proxy::Proxy>,
+    AxPath(key): AxPath<String>,
+    req: axum::extract::Request,
+) -> Response {
+    route_write(proxy, key, req, |_data, card| {
+        card.keep_params();
+        let mut cleared: Vec<String> = Vec::new();
+        for k in RESET_PARAM_KEYS {
+            // `pop(k, None) is not None`: a key saved as null was never set.
+            if matches!(card.params.remove(*k), Some(v) if !v.is_null()) {
+                cleared.push((*k).to_string());
+            }
+        }
+        Ok((
+            json!({"success": true, "message": "Options cleared — engine defaults on next start", "cleared": cleared}),
+            false,
+        ))
+    })
+    .await
+}
+
+/// POST /api/service/<key>/config (app.py:1666). The one route that REPLACES
+/// default_params, and that answers 200 without writing when `params` is
+/// empty.
+pub async fn card_config(
+    State(proxy): State<proxy::Proxy>,
+    AxPath(key): AxPath<String>,
+    req: axum::extract::Request,
+) -> Response {
+    route_write(proxy, key, req, |data, card| {
+        card.keep_params();
+        let params = data.get("params").cloned().unwrap_or(Value::Object(Map::new()));
+        let params = params.as_object().cloned().unwrap_or_default();
+        if params.is_empty() {
+            return Ok((json!({"success": true, "message": "Configuration saved"}), true));
+        }
+        // `params.get('gpus', [0])` -- a key present with null is a hit, so a
+        // card that posts "gpus": null saves null, not [0].
+        let get = |names: &[&str], dflt: Value| -> Value {
+            for n in names {
+                if let Some(v) = params.get(*n) {
+                    return v.clone();
+                }
+            }
+            dflt
+        };
+        // The camelCase form is what the web UI posts; the snake_case form is
+        // what a script posts. app.py accepts either.
+        card.params = json!({
+            "gpus": get(&["gpus"], json!([0])),
+            "port": get(&["port"], json!(8000)),
+            "tensor_parallel_size": get(
+                &["tensorParallelSize", "tensor_parallel_size"],
+                json!(1)
+            ),
+            "gpu_memory_utilization": get(&["gpuUtil", "gpu_memory_utilization"], json!(0.97)),
+            "max_model_len": get(&["maxModelLen", "max_model_len"], json!(102400)),
+            "dtype": get(&["dtype"], json!("auto")),
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+        Ok((json!({"success": true, "message": "Configuration saved"}), false))
+    })
+    .await
+}
+
+/// POST /api/service/<key>/strata-params (app.py:2297). The wide one: five
+/// numbers, three selects, a per-card VRAM floor list and a parallel choice.
+pub async fn strata_params(
+    State(proxy): State<proxy::Proxy>,
+    AxPath(key): AxPath<String>,
+    req: axum::extract::Request,
+) -> Response {
+    route_write(proxy, key, req, |data, card| {
+        if card.loader() != "strata" {
+            return Err(flask_err(StatusCode::BAD_REQUEST, "Not a Strata service"));
+        }
+        let mut changed = false;
+
+        for (name, lo, hi) in STRATA_NUMBER {
+            let Some(raw) = data.get(*name) else { continue };
+            if is_auto(raw) {
+                card.params.insert((*name).into(), Value::Null);
+                changed = true;
+                continue;
+            }
+            let Some(val) = py_int(raw) else {
+                return Err(flask_err(
+                    StatusCode::BAD_REQUEST,
+                    &format!("{name} must be a number (0 = auto)"),
+                ));
+            };
+            if !(*lo..=*hi).contains(&val) {
+                return Err(flask_err(
+                    StatusCode::BAD_REQUEST,
+                    &format!("{name} out of range ({lo}-{hi}, or 0 for auto)"),
+                ));
+            }
+            card.params.insert((*name).into(), json!(val));
+            changed = true;
+        }
+
+        for (name, allowed) in STRATA_SELECT {
+            let Some(raw) = data.get(*name) else { continue };
+            let val = py_str_lower(raw);
+            if !allowed.contains(&val.as_str()) {
+                return Err(flask_err(
+                    StatusCode::BAD_REQUEST,
+                    &format!("{} must be one of: {}", name, allowed.join(", ")),
+                ));
+            }
+            card.params.insert((*name).into(), json!(val));
+            changed = true;
+        }
+
+        if let Some(raw) = data.get("vram_reserve_cards") {
+            if raw.is_null() || matches!(raw, Value::String(s) if s.is_empty()) || matches!(raw, Value::Array(a) if a.is_empty()) {
+                card.params.remove("vram_reserve_cards");
+                changed = true;
+            } else {
+                let Some(items) = raw.as_array() else {
+                    return Err(flask_err(
+                        StatusCode::BAD_REQUEST,
+                        "vram_reserve_cards needs a list of up to 4 entries",
+                    ));
+                };
+                if items.len() > 4 {
+                    return Err(flask_err(
+                        StatusCode::BAD_REQUEST,
+                        "vram_reserve_cards needs a list of up to 4 entries",
+                    ));
+                }
+                let mut vals: Vec<Value> = Vec::new();
+                for (i, item) in items.iter().enumerate() {
+                    if item.is_null() || matches!(item, Value::String(s) if s.is_empty() || s == "auto") {
+                        vals.push(Value::Null);
+                        continue;
+                    }
+                    let Some(v) = py_int(item) else {
+                        return Err(flask_err(
+                            StatusCode::BAD_REQUEST,
+                            &format!("card {i} reserve must be a number (1-16384, empty = base value)"),
+                        ));
+                    };
+                    if !(1..=16384).contains(&v) {
+                        return Err(flask_err(
+                            StatusCode::BAD_REQUEST,
+                            &format!("card {i} reserve out of range (1-16384)"),
+                        ));
+                    }
+                    vals.push(json!(v));
+                }
+                card.params
+                    .insert("vram_reserve_cards".into(), Value::Array(vals));
+                changed = true;
+            }
+        }
+
+        if let Some(raw) = data.get("parallel") {
+            if is_auto(raw) {
+                card.params.insert("parallel".into(), json!("auto"));
+            } else {
+                let Some(val) = py_int(raw) else {
+                    return Err(flask_err(
+                        StatusCode::BAD_REQUEST,
+                        "parallel must be 'auto' or a number",
+                    ));
+                };
+                if !(1..=8).contains(&val) {
+                    return Err(flask_err(
+                        StatusCode::BAD_REQUEST,
+                        "parallel out of range (1-8)",
+                    ));
+                }
+                card.params.insert("parallel".into(), json!(val));
+            }
+            changed = true;
+        }
+
+        // app.py only reassigns (and only saves) when something changed.
+        if changed {
+            card.keep_params();
+        }
+        let mut echo = Map::new();
+        for (name, _, _) in STRATA_NUMBER {
+            echo.insert((*name).into(), card.params.get(*name).cloned().unwrap_or(Value::Null));
+        }
+        for (name, _) in STRATA_SELECT {
+            echo.insert((*name).into(), card.params.get(*name).cloned().unwrap_or(Value::Null));
+        }
+        echo.insert("parallel".into(), card.params.get("parallel").cloned().unwrap_or(Value::Null));
+        echo.insert(
+            "vram_reserve_cards".into(),
+            card.params
+                .get("vram_reserve_cards")
+                .cloned()
+                .unwrap_or(Value::Null),
+        );
+        Ok((
+            json!({"success": true, "message": "Strata settings saved (they apply on the next start)", "params": echo}),
+            !changed,
+        ))
+    })
+    .await
+}
+
+/// `raw in (None, '', 0, '0', 'auto')` -- the 'let the engine size it' set.
+/// Python compares with ==, and False == 0 there, so a posted false is 'auto'
+/// while a posted true goes on to become the number 1.
+fn is_auto(v: &Value) -> bool {
+    match v {
+        Value::Null => true,
+        Value::Bool(false) => true,
+        Value::String(s) => matches!(s.as_str(), "" | "0" | "auto"),
+        Value::Number(n) => n.as_f64() == Some(0.0),
+        _ => false,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// registration
+// ---------------------------------------------------------------------------
+
+// The routes are registered in lib.rs next to the rest, so every one of them
+// keeps the same `.fallback(api_any)` convention: only the POST is answered
+// here, any other method on the same path relays.
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "manager-svc-{}-{}",
+            tag,
+            std::process::id()
+        ));
+        let _ = std::fs::create_dir_all(&d);
+        d
+    }
+
+    fn seeded(tag: &str) -> std::path::PathBuf {
+        let dir = scratch(tag);
+        std::fs::write(
+            dir.join("services.json"),
+            r#"{
+    "strata_qwen3_8": {
+        "name": "Strata",
+        "loader": "strata",
+        "api_key": "secret-keep-me",
+        "default_params": {
+            "gpus": [0, 1],
+            "port": 45987,
+            "max_model_len": 131072,
+            "ram_budget_gib": 24
+        }
+    },
+    "comfyui": {"name": "ComfyUI", "loader": "comfyui"}
+}"#,
+        )
+        .unwrap();
+        dir
+    }
+
+    fn params_of(dir: &std::path::Path, key: &str) -> Value {
+        let svc: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("services.json")).unwrap())
+                .unwrap();
+        svc[key]
+            .get("default_params")
+            .cloned()
+            .unwrap_or(Value::Null)
+    }
+
+    #[test]
+    fn coercion_matches_python_not_rust() {
+        assert_eq!(py_int(&json!("4096")), Some(4096));
+        assert_eq!(py_int(&json!("4096.5")), None); // int("4096.5") raises
+        assert_eq!(py_int(&json!(4096.7)), Some(4096)); // int(4096.7) truncates
+        assert_eq!(py_int(&json!(true)), Some(1));
+        assert_eq!(py_int(&json!(" 42 ")), Some(42));
+        assert_eq!(py_int(&json!(null)), None);
+        assert_eq!(py_float(&json!("1e3")), Some(1000.0));
+        assert_eq!(py_float(&json!("abc")), None);
+        assert_eq!(py_str_lower(&json!("  FP8 ")), "fp8");
+    }
+
+    #[tokio::test]
+    async fn unknown_service_is_404_like_app_py() {
+        let dir = seeded("404");
+        let r = edit_card(
+            &dir.join("services.json"),
+            "nope",
+            br#"{"vram_pct": 90}"#,
+            |_, _| Ok((json!({"success": true}), false)),
+        );
+        assert_eq!(r.status(), StatusCode::NOT_FOUND);
+        let bytes = axum::body::to_bytes(r.into_body(), 4096).await.unwrap();
+        let body: Value = serde_json::from_slice(bytes.as_ref()).unwrap();
+        assert_eq!(body, json!({"success": false, "message": "Service not found"}));
+    }
+
+    #[tokio::test]
+    async fn a_card_write_keeps_every_field_it_does_not_touch() {
+        // The whole reason the edit happens in place: services.json holds
+        // api_keys and card fields the shell has no handlers for.
+        let dir = seeded("keep");
+        let r = edit_card(&dir.join("services.json"), "strata_qwen3_8", br#"{"vram_pct": 90}"#, |data, card| {
+            card.params
+                .insert("gpu_memory_utilization".into(), json!(0.9));
+            Ok((json!({"success": true, "vram_pct": data["vram_pct"]}), false))
+        });
+        assert_eq!(r.status(), StatusCode::OK);
+        let raw = std::fs::read_to_string(&dir.join("services.json")).unwrap();
+        let svc: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(svc["strata_qwen3_8"]["api_key"], json!("secret-keep-me"));
+        assert_eq!(svc["strata_qwen3_8"]["name"], json!("Strata"));
+        assert_eq!(svc["comfyui"]["loader"], json!("comfyui"));
+        assert_eq!(params_of(&dir, "strata_qwen3_8")["gpus"], json!([0, 1]));
+        assert_eq!(params_of(&dir, "strata_qwen3_8")["port"], json!(45987));
+        // services.json stays owner-only (api_key).
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&dir.join("services.json"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+    }
+
+    #[test]
+    fn key_order_survives_the_rewrite() {
+        // Python dumps insertion order; a sorted rewrite would reshuffle the
+        // whole file (every backup diff with it).
+        let dir = seeded("order");
+        let r = edit_card(
+            &dir.join("services.json"),
+            "strata_qwen3_8",
+            br#"{"restart_on_crash": false}"#,
+            |_, _| Ok((json!({"success": true}), false)),
+        );
+        assert_eq!(r.status(), StatusCode::OK);
+        let raw = std::fs::read_to_string(&dir.join("services.json")).unwrap();
+        let order: Vec<String> = serde_json::from_str::<Value>(&raw)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        assert_eq!(order, vec!["strata_qwen3_8", "comfyui"]);
+        // Key ORDER, not just the set: `reset` writes the file back and a
+        // sorted map would reshuffle j's services.json (serde_json is built
+        // with `preserve_order` so a read/modify/write keeps a dict's order,
+        // exactly like Python).
+        let keys: Vec<String> = params_of(&dir, "strata_qwen3_8")
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        assert_eq!(
+            keys,
+            vec!["gpus", "port", "max_model_len", "ram_budget_gib"]
+        );
+    }
+
+    #[test]
+    fn reset_clears_only_the_launch_overrides() {
+        let dir = seeded("reset");
+        let r = edit_card(&dir.join("services.json"), "strata_qwen3_8", b"{}", |_d, card| {
+            card.keep_params();
+            let mut cleared: Vec<String> = Vec::new();
+            for k in RESET_PARAM_KEYS {
+                if matches!(card.params.remove(*k), Some(v) if !v.is_null()) {
+                    cleared.push((*k).to_string());
+                }
+            }
+            Ok((json!({"success": true, "cleared": cleared}), false))
+        });
+        assert_eq!(r.status(), StatusCode::OK);
+        let left = params_of(&dir, "strata_qwen3_8");
+        assert_eq!(left["gpus"], json!([0, 1])); // card selection survives
+        assert_eq!(left["port"], json!(45987));
+        assert!(left.get("max_model_len").is_none());
+        assert!(left.get("ram_budget_gib").is_none());
+    }
+
+    /// `SERVICES[key]['default_params'] = default_params` is on seven routes'
+    /// success path and absent from the eighth. On a card that never had the
+    /// key, that is the difference between the file gaining an empty block and
+    /// the card keeping its shape — the reason `edit_card` asks the route
+    /// rather than always writing the map back.
+    #[test]
+    fn only_the_routes_that_reassign_create_default_params() {
+        let dir = scratch("keep-params");
+        let file = dir.join("services.json");
+
+        // /settings stores a card-level field and never creates default_params.
+        std::fs::write(&file, r#"{"c": {"loader": "vllm"}}"#).unwrap();
+        let r = edit_card(
+            &file,
+            "c",
+            br#"{"restart_on_crash": false}"#,
+            |data, card| {
+                if let Some(v) = data.get("restart_on_crash") {
+                    let on = py_truth(v);
+                    card.card.insert("restart_on_crash".into(), json!(on));
+                }
+                Ok((json!({"success": true}), false))
+            },
+        );
+        assert_eq!(r.status(), StatusCode::OK);
+        let svc: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(svc["c"], json!({"loader": "vllm", "restart_on_crash": false}));
+
+        // /cpu-offload 0 on the same card assigns the (empty) set, so the file
+        // gains `"default_params": {}` even though nothing was removed.
+        std::fs::write(&file, r#"{"c": {"loader": "vllm"}}"#).unwrap();
+        let r = edit_card(
+            &file,
+            "c",
+            br#"{"cpu_offload_gb": 0}"#,
+            |_data, card| {
+                card.params.remove("cpu_offload_gb");
+                card.keep_params();
+                Ok((json!({"success": true, "message": "CPU offload cleared"}), false))
+            },
+        );
+        assert_eq!(r.status(), StatusCode::OK);
+        let svc: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(svc["c"], json!({"loader": "vllm", "default_params": {}}));
+    }
+
+    #[test]
+    fn kv_cache_writes_the_loaders_own_word() {
+        // paiton's fp4 is kv4 in the file; strata's knob is named kv.
+        for (loader, posted, want_param, want_value) in [
+            ("strata", "k8v4", "kv", "k8v4"),
+            ("llama_cpp", "q4_0", "kv_cache_type", "q4_0"),
+            // The UI's 4-bit means 'kv4' to Paiton, not 'fp4'.
+            ("paiton", "fp4", "kv_cache", "kv4"),
+        ] {
+            let d = scratch(&format!("kv-{loader}"));
+            std::fs::write(
+                d.join("services.json"),
+                json!({"c": {"loader": loader}}).to_string(),
+            )
+            .unwrap();
+            let body = format!(r#"{{"kv_cache": "{posted}"}}"#);
+            let r = edit_card(&d.join("services.json"), "c", body.as_bytes(), |data, card| {
+                card.keep_params();
+                let loader = card.loader();
+                let Some((_, allowed, param)) = KV_QUANT.iter().find(|(l, _, _)| *l == loader) else {
+                    return Err(flask_err(StatusCode::BAD_REQUEST, "no kv"));
+                };
+                let quant = py_str_lower(data.get("kv_cache").unwrap());
+                let Some((_, v)) = allowed.iter().find(|(q, _)| *q == quant.as_str()) else {
+                    return Err(flask_err(StatusCode::BAD_REQUEST, "bad kv"));
+                };
+                card.params.insert((*param).into(), json!(*v));
+                Ok((json!({"success": true}), false))
+            });
+            assert_eq!(r.status(), StatusCode::OK, "{loader}");
+            let p = params_of(&d, "c");
+            assert_eq!(p[want_param], json!(want_value), "{loader}: {p}");
+        }
+    }
+}

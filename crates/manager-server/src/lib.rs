@@ -51,6 +51,7 @@ pub mod proxy;
 pub mod services;
 pub mod stale;
 pub mod system_state;
+pub mod service_cfg;
 pub mod service_logs;
 pub mod wall;
 
@@ -91,7 +92,7 @@ async fn shell_info() -> impl IntoResponse {
         // The label lags the work (it still read 'D.10' three phases later);
         // the honest source of truth is answered_by_rust below, so name the
         // range and say so rather than maintaining a second list.
-        "phase": "A.1 + D.1-E.1 (see answered_by_rust)",
+        "phase": "A.1 + D.1-E.2 (see answered_by_rust)",
         "answered_by_rust": [
             "GET /",
             "/_next/*",
@@ -101,6 +102,7 @@ async fn shell_info() -> impl IntoResponse {
             "GET /api/card-order",
             "GET /api/chat-order",
             "POST /api/card-order + POST /api/chat-order (validated, written through app.py's atomic rule)",
+            "POST /api/service/<key>/{config,settings,vram,max-model-len,kv-cache,cpu-offload,strata-params,reset-params} (services.json rewritten with app.py's merge rules; the gate runs before the disk)",
             "GET /api/manager/version",
             "GET /api/settings",
             "GET /api/updater/mode",
@@ -303,7 +305,42 @@ pub async fn run() {
         // (installer_logs.rs docs).
         .route(
             "/api/service/{key}/config",
-            get(config_read::handle_service_config).fallback(api_any),
+            get(config_read::handle_service_config)
+                // Phase E.2: the card's 'Save' writes default_params here.
+                .post(service_cfg::card_config)
+                .fallback(api_any),
+        )
+        // Phase E.2: the rest of the card's config writes. All eight edit one
+        // card inside services.json and rewrite the file through app.py's
+        // atomic rule (0600 — the file holds every card's api_key); the gate
+        // runs before the disk is touched, and every other method still relays.
+        .route(
+            "/api/service/{key}/settings",
+            axum::routing::post(service_cfg::settings).fallback(api_any),
+        )
+        .route(
+            "/api/service/{key}/vram",
+            axum::routing::post(service_cfg::vram).fallback(api_any),
+        )
+        .route(
+            "/api/service/{key}/max-model-len",
+            axum::routing::post(service_cfg::max_model_len).fallback(api_any),
+        )
+        .route(
+            "/api/service/{key}/kv-cache",
+            axum::routing::post(service_cfg::kv_cache).fallback(api_any),
+        )
+        .route(
+            "/api/service/{key}/cpu-offload",
+            axum::routing::post(service_cfg::cpu_offload).fallback(api_any),
+        )
+        .route(
+            "/api/service/{key}/strata-params",
+            axum::routing::post(service_cfg::strata_params).fallback(api_any),
+        )
+        .route(
+            "/api/service/{key}/reset-params",
+            axum::routing::post(service_cfg::reset_params).fallback(api_any),
         )
         .route(
             "/api/installer/last-logs",
