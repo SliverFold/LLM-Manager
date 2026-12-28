@@ -36,6 +36,11 @@ pub mod installer_logs;
 // Phase D.17: the model picker’s directory listing (/api/models/browse) —
 // read what is on disk and answer now, so the picker works mid-restart.
 pub mod model_browse;
+// Phase D.18: the Radiance card's model list (/api/installer/radiance/models) —
+// a generated copy of installer.RADIANCE_MODELS plus one exists() per model, so
+// the selector fills in without a backend.
+pub mod radiance;
+pub mod radiance_catalog;
 /// The engine context probe (`app.py:live_context`) — D.7 groundwork, not yet
 /// wired into a route; see the module docs.
 pub mod live_ctx;
@@ -85,7 +90,7 @@ async fn shell_info() -> impl IntoResponse {
         // The label lags the work (it still read 'D.10' three phases later);
         // the honest source of truth is answered_by_rust below, so name the
         // range and say so rather than maintaining a second list.
-        "phase": "A.1 + D.1-D.17 (see answered_by_rust)",
+        "phase": "A.1 + D.1-D.18 (see answered_by_rust)",
         "answered_by_rust": [
             "GET /",
             "/_next/*",
@@ -106,6 +111,7 @@ async fn shell_info() -> impl IntoResponse {
             "GET /api/installer/last-logs",
             "GET /api/benchmarks/results",
             "GET /api/models/browse",
+            "GET /api/installer/radiance/models",
             "GET /api/auth/status (gate-exempt like app.py: header walls only)",
             "GET /api/phone-access",
             "GET /api/network-info",
@@ -304,6 +310,11 @@ pub async fn run() {
         // neither does the shell; the relay fallback covers what it cannot know
         // (a ~user home, or a filesystem it cannot read).
         .route("/api/models/browse", get(model_browse::handle))
+        // Phase D.18: the Radiance selector. The catalog is a generated copy of
+        // installer.RADIANCE_MODELS (tools/gen_radiance_catalog.py) and the
+        // parity test diffs the shell's answer against the live Python dict, so
+        // the copy cannot go stale unnoticed.
+        .route("/api/installer/radiance/models", get(radiance::handle))
         // Phase D.15: the Networking card reads this box's own files and
         // sockets (security.env, getifaddrs, ufw/firewalld, ~/.hermes configs),
         // so the shell answers it from the same inputs Python reads.
