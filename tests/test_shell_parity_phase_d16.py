@@ -145,13 +145,18 @@ def test_d16_shell_answers_like_backend(shell, path):
     assert sh.headers.get("content-type", "").startswith("application/json"), path
     if sh.json() == be.json():
         return
+    # The retry pair must agree ONCE the moving fields are dropped — and exact
+    # agreement cannot be demanded of them. /api/hermes/profiles walks
+    # ~/.hermes/profiles/*, and the session running this test is one of the
+    # profiles: its directory grew 18 GB between two fetches 400 ms apart.
+    # Exactness is required only if the first pair happened to be stable.
     be2 = requests.get(f"{BACKEND}{path}", timeout=30)
     sh2 = requests.get(f"http://127.0.0.1:{shell.port}{path}", timeout=30)
-    assert sh2.json() == be2.json(), (
-        f"{path} differs even ignoring nothing:\n{sh2.text}\n--- backend ---\n{be2.text}"
-    )
-    assert _soften(sh2.json()) == _soften(be2.json()) or _soften(sh.json()) == _soften(be.json()), (
+    assert _soften(sh2.json()) == _soften(be2.json()), (
         f"{path} differs outside the moving fields:\n{sh2.text}\n--- backend ---\n{be2.text}"
+    )
+    assert sh2.json() == be2.json() or _soften(sh.json()) == _soften(be.json()), (
+        f"{path} differs outside the moving fields on the stable pair too:\n{sh.text}\n--- backend ---\n{be.text}"
     )
 
 
