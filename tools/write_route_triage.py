@@ -106,5 +106,8 @@ for r in sorted(pure, key=lambda r: r["path"]):
 print("\n--- HEAVY (tag = why) ---")
 for r in sorted(heavy, key=lambda r: r["path"]):
     print(f"  {'|'.join(r['methods']):7} {r['path']:48} {r['handler']:34} {','.join(r['tags'])}")
-out = APP.rsplit("/", 1)[0]
-json.dump({"pure": pure, "heavy": heavy}, open(f"{out}/write_classes.json", "w"), indent=1)
+# The snapshot lives with the ledger, not in the repo root: it is generated
+# output, and `docs/route_ledger.md` is the file a person reads next to it.
+import os
+out = os.path.join(APP.rsplit("/", 1)[0], "docs")
+json.dump({"pure": pure, "heavy": heavy}, open(os.path.join(out, "write_classes.json"), "w"), indent=1)

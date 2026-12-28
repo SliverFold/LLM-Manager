@@ -1144,3 +1144,33 @@ config/JSON writes, in batches the size of E.1/E.2; `tools/write_route_triage.py
 ranks them by what the handler's closure touches (first filter, not a verdict —
 `/api/models/scan` and `/api/installer/vllm` read as "pure" because their
 subprocess work sits behind names the tagger does not know).
+
+## 2026-12-27 — E.3: the settings save, and one writer assumption corrected
+
+`POST /api/settings` (app.py:13839) is now the shell's (`settings_write.rs`), so
+the settings card saves with the backend stopped. Live: `rust-port` = `4d029a6`,
+`:3000` rebuilt onto it, `rust-live.sh verify` PASS, and a real POST against the
+live box left `dashboard-settings.json` byte-identical (sha256 `e885de48…` before
+and after) — the proof that the Rust write reproduces Python's file shape.
+
+The part worth remembering: `config_write`'s JSON dumper and atomic writer were
+hard-coded to `indent=4, ensure_ascii=False`, which is exactly right for
+`services.json`, `card_order.json` and `chat_order.json` (app.py:1429/1481/1537)
+and **wrong** for `dashboard-settings.json`, which app.py dumps with `indent=2`
+and `ensure_ascii=True` (app.py:13830). Both now take the two options per call
+site. A unit test pins the settings bytes to real CPython output — including the
+surrogate-pair escaping of astral characters — and caught a first attempt that
+escaped plain ASCII as `\u006d\u006f…`: still valid JSON, still a completely
+different file. Rule: when porting a writer, read the **call site's** dump
+options, not the writer's defaults.
+
+Two deliberate deviations, both so the shell never leaves a worse file than
+Python's: a non-finite `cost_per_kwh` gets the ordinary 400 instead of writing
+bare `NaN` (json.dump emits it; no other JSON reader accepts it), and a settings
+file already holding `NaN`/`Infinity` relays rather than being re-read as `{}` —
+which is app.py's own fallback and here would have deleted settings the shell
+cannot see.
+
+Also: the generated write-route classification moved to
+`docs/write_classes.json` (it had landed in the repo root). Ledger after E.3:
+135 non-GET routes, **SHELL 12 / RELAY 123**.
