@@ -210,9 +210,10 @@ plus a shim and a window.
 
 **Recommendation:** finish #2, then cherry-pick from #3 only where it makes the dashboard
 better on its own — the cards that should keep rendering when the backend is down. That is
-now the set: `/api/services`, `/api/gpu` and `/api/system` answered from the machine
-(D.6/D.8/D.9), and `/api/models`, `/api/totals`, `/api/loaders` answered from the backend's
-own last word (D.10). Full replacement is a rewrite of the product's other half; it needs a
+now the set: `/api/services` answered from the machine when the backend is down (D.8),
+`/api/gpu` and `/api/system` answered from the machine **always** (D.6/D.9 built them as
+fallbacks; E.5 promoted them), and `/api/models`, `/api/totals`, `/api/loaders` answered
+from the backend's own last word (D.10). Full replacement is a rewrite of the product's other half; it needs a
 reason stronger than language preference.
 
 ## D.6 — `proc_state` is not rewritten, it is *fallen back to*
@@ -223,6 +224,26 @@ That is the rule the `proc_state` bucket needs: a live-state route rewritten to 
 always would silently disagree with the backend (its 1 h name cache, its 2 s poll caching,
 rocm-smi's card names), and a fallback that also fires on a *bad* answer would hide a dying
 manager. Names degrade to `AMD GPU <idx>`; numbers are live sysfs.
+
+## E.5 — the D.6 rule reversed, on measurement
+
+The D.6 rule above (live-state routes relay, and the rewrite only catches the dead backend)
+was right about *why* it was risky — a second producer of live state can silently disagree
+with the first — and the disagreement it feared was real and is now closed: the shell's
+answer named cards `AMD GPU 0` where the backend named them `AMD Radeon AI PRO R9700`.
+The shell now pays the same `rocm-smi --showproductname` call, on the same hourly cache, and
+`tools/hot_poll_probe.py` compares the two answers field by field on the live box.
+
+What changed the decision is the cost of keeping it. On this machine the dashboard's 2 s
+polls cost the Python backend 4.17 ms of CPU per `/api/gpu` and 1.83 ms per `/api/system`,
+to re-read kernel files and re-serialize the same dozen numbers. A route that is a
+byte-comparable read of `/sys` is not really live state; it is a file read with a clock in
+it. So both are answered locally on every request, and the relay is kept only for the case
+the rewrite genuinely cannot serve (no amdgpu sysfs, or no `/proc`).
+
+`GET /api/services` keeps the D.6 rule for the reason D.6 predicted: `watchdog` is
+supervisor state in the backend's memory (restart timestamps, gave-up flags), not a file.
+There the rewrite really would disagree, so the card keeps its history and pays 0.67 ms.
 
 ## D.7 groundwork — the probe comes before the assembly
 
