@@ -49,6 +49,45 @@ probe() {
   printf '  :%s UI=%s  /api/services=%s  holder=%s\n' "$PORT" "$ui" "$api" "$(holder)"
 }
 
+# F.1c ledger ownership: with the Rust shell on, the shell's own poller grows
+# totals.json/power_usage.json and the backend's poller must stand down; the
+# shared security.env carries the flag for BOTH units. add/drop flips it and
+# restarts the backend ONLY when the file actually changed (a backend restart
+# can interrupt an install/training job). 'drop' removes any value, marked or
+# not: without the shell running, a shell-owned flag would freeze the ledger.
+LIVE_SEC="$LIVE/config/security.env"
+LIVE_MARK='# rust-live: the Rust shell owns the totals ledger'
+set_ledger_flag() {
+  local mode="$1" f="$LIVE_SEC" tmp changed=0
+  if [ "$mode" = add ]; then
+    if [ -f "$f" ] && grep -q '^MANAGER_LEDGER_OWNER=' "$f"; then return 0; fi
+    tmp="$f.tmp.$$"
+    { [ -f "$f" ] && cat "$f"
+      echo "$LIVE_MARK"
+      echo 'MANAGER_LEDGER_OWNER=shell'; } >"$tmp"
+    chmod 600 "$tmp" 2>/dev/null || true
+    mv "$tmp" "$f"
+    changed=1
+  else
+    [ -f "$f" ] || return 0
+    grep -q '^MANAGER_LEDGER_OWNER=' "$f" || return 0
+    tmp="$f.tmp.$$"
+    grep -v -e '^MANAGER_LEDGER_OWNER=' -e "^$LIVE_MARK\$" "$f" >"$tmp" || true
+    chmod 600 "$tmp" 2>/dev/null || true
+    mv "$tmp" "$f"
+    changed=1
+  fi
+  if [ "$changed" = 1 ]; then
+    if [ "$mode" = add ]; then
+      echo "  ledger flag added (shell owns totals) — restarting the backend so its poller stands down."
+    else
+      echo "  ledger flag dropped (Python owns totals) — restarting the backend so its poller resumes."
+    fi
+    systemctl --user restart vllm-manager-backend || true
+  fi
+  return 0
+}
+
 case "${1:-status}" in
   on)
     if [ ! -x "$DIR/target/release/manager" ]; then
@@ -58,6 +97,7 @@ case "${1:-status}" in
       echo "no static UI — run: (cd $DIR/frontend && STATIC_EXPORT=1 npx next build)"; exit 1
     fi
     ensure_unit
+    set_ledger_flag add
     systemctl --user disable --now "$NEXT"
     systemctl --user enable "$RUST"
     # restart, not start: the unit is usually ALREADY running from a previous
@@ -76,6 +116,7 @@ case "${1:-status}" in
     ;;
   off)
     systemctl --user disable --now "$RUST" 2>/dev/null
+    set_ledger_flag drop
     # next-server standalone ignores SIGTERM (stop-sigterm times out at 90s),
     # so the unit is usually left in "failed" — clear the badge before restart.
     systemctl --user reset-failed "$NEXT" 2>/dev/null
