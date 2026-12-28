@@ -61,6 +61,7 @@ pub mod service_cfg;
 pub mod settings_write;
 pub mod sha256;
 pub mod service_logs;
+pub mod totals_ledger;
 pub mod wall;
 
 #[derive(Debug)]
@@ -141,6 +142,7 @@ async fn shell_info() -> impl IntoResponse {
             "POST /api/hermes/profiles/vcc (installer.py semantics: VCC plugin copy between profile trees + `hermes config set context.engine`; platform.json vcc_auto_engine written as json.dump(indent=4) with no trailing newline)",
             "POST /api/hermes/profiles/remove + POST /api/hermes/context + POST /api/hermes/switch + POST /api/theme/hermes set (E.8: the `hermes` CLI subprocess family — guarded profile delete, model.context_length with read-back verify, model.base_url + systemctl gateway restart, per-profile display.skin; spawn/timeout failures reproduce Python's exception text byte for byte)",
             "POST /api/service/<key>/gpus (E.8: the GPU picker — sorted-set, Strata's biggest-card-first order read from the same amdgpu sysfs scan as GET /api/gpu; no probeable cards means the whole request relays)",
+            "GET /api/totals, POST /api/totals/reset, DELETE /api/totals/archives[/<i>] (F.1: ONLY when MANAGER_LEDGER_OWNER=shell — the shell owns totals.json/power_usage.json and answers from its own loaded ledger; flag unset => exactly the old behavior (GET = D.10 stale-replay, rest relay). The shell's ACCUMULATOR poller is F.1b: until it lands, flag-on freezes the ledger rather than migrating its growth)",
         ],
         // Relay-first routes the shell answers for itself ONLY if the backend
         // is not listening at all (crashed / restarting). A backend that
@@ -154,7 +156,7 @@ async fn shell_info() -> impl IntoResponse {
         // minutes after the port stops answering.
         "replays_last_backend_answer": [
             "GET /api/models",
-            "GET /api/totals",
+            "GET /api/totals (only while MANAGER_LEDGER_OWNER is unset — F.1 makes it a local ledger answer when the flag is on)",
             "GET /api/loaders",
         ],
     }))
@@ -410,6 +412,27 @@ pub async fn run() {
         // shell cannot know is bench_reference.json, which is why the route
         // relays when the config tree is not pinned.
         .route("/api/benchmarks/scores", get(benchmarks::handle_scores))
+        // Phase F.1: the usage ledger. With MANAGER_LEDGER_OWNER=shell the
+        // shell is the sole writer of totals.json / power_usage.json (app.py
+        // stood down via its F.1a guards) and answers these four routes from
+        // its own store + poller; with the flag off every one of them relays,
+        // and the D.10 replay wrapper still covers the GET.
+        .route(
+            "/api/totals",
+            get(totals_ledger::handle_get).fallback(api_any),
+        )
+        .route(
+            "/api/totals/reset",
+            axum::routing::post(totals_ledger::handle_reset).fallback(api_any),
+        )
+        .route(
+            "/api/totals/archives",
+            axum::routing::delete(totals_ledger::handle_archives_clear).fallback(api_any),
+        )
+        .route(
+            "/api/totals/archives/{index}",
+            axum::routing::delete(totals_ledger::handle_archive_delete).fallback(api_any),
+        )
         // Phase D.17: the manual model picker walks one directory and stats the
         // model files in it. app.py deliberately has no path containment here, so
         // neither does the shell; the relay fallback covers what it cannot know
@@ -526,7 +549,9 @@ pub async fn run() {
         // its port, the shell replays the last answer that backend really gave
         // (headers + body marked stale) instead of blanking the card.
         .route("/api/models", get(stale::handle_relay_or_stale))
-        .route("/api/totals", get(stale::handle_relay_or_stale))
+        // F.1: GET /api/totals moved to totals_ledger::handle_get, which is
+        // stale::handle_relay_or_stale while the ledger flag is off and the
+        // shell's own ledger when the flag says so.
         .route("/api/loaders", get(stale::handle_relay_or_stale))
         .route("/api/{*rest}", any(api_any))
         .with_state(proxy)

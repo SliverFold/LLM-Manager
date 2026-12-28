@@ -1458,3 +1458,49 @@ totals ledger, watchdog (each needs a Python-side switch-off so two owners
 never run), then G = installer jobs + start/stop/restart + updater, then
 H = relay-optional packaging (AppImage/exe-only). The Basalt trio was the
 last route group portable without touching two-sided state.
+
+## Phase F.1 — the totals ledger, flag-gated (MANAGER_LEDGER_OWNER=shell)
+
+The first slice of the two-owner phase. F.1a (commit 19b3a53) put the
+off-switch in app.py: with the flag set, the backend's power/totals pollers
+skip their ledger writes. F.1 puts the whole ledger in the shell:
+
+- `totals_ledger.rs` loads totals.json + power_usage.json into RAM exactly
+  like `_load_totals`/`_load_power_state` (setdefault semantics, backfilled
+  `cached`, zero-defaults for comfyui/mb including the `seen` maps), flushes
+  on the same 5-minute dirty rule, and writes both files with
+  `json.dump(..., indent=2)` semantics — serde runs with `preserve_order`,
+  so at-rest file text matches Python's byte for byte.
+- GET /api/totals replays `get_totals`' payload; POST /api/totals/reset and
+  DELETE /api/totals/archives[/<i>] answer through `wall::serve_local_write_choice`
+  (gate before disk), and the GET through `serve_local_gated` (same front
+  door as every other shell-local data route). GET /api/totals was a D.10
+  stale-replay route; with the flag OFF it still is — `handle_get` hands the
+  request to `stale::handle_relay_or_stale` untouched.
+- Reset copies the Python exactly: snapshot pair via copy2 semantics into
+  `backups/<stem>-<stamp>.json` (content + source mtime), prune to the 20
+  oldest-exempt rule (the `startswith('stack-')` guard is a Python no-op —
+  names start `totals.json.` — ported as the same no-op), archive entry with
+  `ci/cv/ca` = comfyui+mb sums, `wh` round(,2), `aw` = round(active), power
+  banks zeroed (`prev_running` back to int 0).
+- `active_work_seconds` gates `live_secs` on services.json keys exactly like
+  Python gates on SERVICES (banked_secs always counts).
+
+Grounding caught real drift before it shipped: the payload first ported from
+the relay-era sample was wrong against app.py itself — no `success`,
+no `total_tokens`, `cache_hit_pct` 0.0 where Python says None, archives
+remapped with keys the response never has (`cached`/`ica`/`aw`), and the
+per-ACTIVE averages dividing seconds as if they were days. Rewritten from
+app.py:13603-13706 and pinned by tests/test_shell_parity_phase_f1.py: the
+GET is byte-exact, reset checks response + file + backups (mtimes pinned via
+os.utime) + zeroing, and an owner-off control proves the flag really is the
+only switch (no flag => 502 relay like every non-owned route, no files
+touched).
+
+Honest state with the flag ON: routes are live, but the shell does not
+ACCUMULATE yet — the poller that fetches metrics/power/media and feeds the
+ledger is F.1b; until it lands, enabling the flag freezes the ledger rather
+than migrating its growth. The live :3000 unit does not set the flag, so
+production is unchanged.
+
+Ledger after F.1: 135 non-GET routes, **SHELL 31 / RELAY 104**.

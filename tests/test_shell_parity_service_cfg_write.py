@@ -475,7 +475,7 @@ def test_the_manifest_claims_exactly_the_routes_this_file_drives(cfg):
     try:
         info = requests.get(f"http://127.0.0.1:{shell.port}/.shell/info", timeout=10).json()
         claimed = " ".join(info["answered_by_rust"])
-        group = "/api/service/<key>/{config,settings,vram,max-model-len,kv-cache," "cpu-offload,strata-params,reset-params}"
+        group = "/api/service/<key>/{config,settings,vram,gpus,max-model-len,kv-cache," "cpu-offload,strata-params,reset-params}"
         assert group in claimed, claimed
         # Each of the eight is named, so a probe table can still find its row.
         for route in (

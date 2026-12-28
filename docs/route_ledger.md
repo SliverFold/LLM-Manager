@@ -7,7 +7,7 @@ layer does not carry — so a route counts as SHELL when the shell registers its
 method, and as RELAY when it falls through to `/api/{*rest} -> any(api_any)`.
 Regenerate with `tools/gen_route_ledger.py`._
 
-**28 answered by the shell · 107 relayed to the Python backend · 135 non-GET routes**
+**31 answered by the shell · 104 relayed to the Python backend · 135 non-GET routes**
 
 | route | app.py handler | body | answers | why |
 |---|---|---|---|---|
@@ -140,9 +140,9 @@ Regenerate with `tools/gen_route_ledger.py`._
 | `/api/stop_all` POST | `stop_all` | 10 ln | RELAY | not registered — the generic relay answers |
 | `/api/tailscale/serve` POST | `tailscale_serve_post` | 72 ln | RELAY | not registered — the generic relay answers |
 | `/api/theme/hermes` POST | `theme_hermes_set` | 28 ln | SHELL | `hermes_cli_write::handle_theme_set` answers in the shell |
-| `/api/totals/archives` DELETE | `clear_totals_archives` | 12 ln | RELAY | not registered — the generic relay answers |
-| `/api/totals/archives/<int:index>` DELETE | `delete_totals_archive` | 14 ln | RELAY | not registered — the generic relay answers |
-| `/api/totals/reset` POST | `reset_totals` | 88 ln | RELAY | not registered — the generic relay answers |
+| `/api/totals/archives` DELETE | `clear_totals_archives` | 12 ln | SHELL | `totals_ledger::handle_archives_clear` answers in the shell |
+| `/api/totals/archives/<int:index>` DELETE | `delete_totals_archive` | 14 ln | SHELL | `totals_ledger::handle_archive_delete` answers in the shell |
+| `/api/totals/reset` POST | `reset_totals` | 88 ln | SHELL | `totals_ledger::handle_reset` answers in the shell |
 | `/api/updater/apply` POST | `updater_apply` | 53 ln | RELAY | not registered — the generic relay answers |
 | `/api/updater/rollback` POST | `updater_rollback` | 66 ln | RELAY | not registered — the generic relay answers |
 | `/api/vllm/estimate-max-context` POST | `estimate_max_context` | 601 ln | RELAY | not registered — the generic relay answers |
@@ -168,7 +168,7 @@ Regenerate with `tools/gen_route_ledger.py`._
   builds, venv creation, download threads with progress state, post-install model
   registration — plus a job table the UI polls. Their read sides (last-logs, the
   Radiance model catalog) are already answered by the shell.
-- **40 small config/JSON writes**: this is the portable backlog — the same class
+- **37 small config/JSON writes**: this is the portable backlog — the same class
   as card order, chat order and the eight per-card writes (Phases E.1-E.2), each one a
   validated body plus an atomic file rewrite. `tools/write_route_triage.py` ranks them
   by what the handler's call closure touches; its `pure` column is a first filter, not
