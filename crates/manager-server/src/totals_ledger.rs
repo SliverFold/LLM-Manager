@@ -60,7 +60,7 @@ fn backups_dir(dir: &Path) -> PathBuf {
 // time helpers (POSIX time.h via libc; same arms as benchmarks.rs)
 // ---------------------------------------------------------------------------
 
-fn now_epoch() -> f64 {
+pub(crate) fn now_epoch() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs_f64())
@@ -242,7 +242,7 @@ fn py_round_n(x: f64, n: usize) -> f64 {
 // JSON field readers
 // ---------------------------------------------------------------------------
 
-fn jint(v: Option<&Value>) -> i64 {
+pub(crate) fn jint(v: Option<&Value>) -> i64 {
     match v {
         Some(Value::Number(n)) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)).unwrap_or(0),
         _ => 0,
@@ -401,13 +401,13 @@ pub fn flush_now() {
 
 /// _accumulate_tokens. `cached` is None for llama.cpp/vLLM feeds (the key
 /// itself is the signal). Returns the delta total for logging parity.
-pub fn accumulate_tokens(key: &str, p: i64, g: i64, cached: Option<i64>) {
+pub fn accumulate_tokens(key: &str, p: i64, g: i64, cached: Option<i64>) -> i64 {
     let mut led = match ledger().lock() {
         Ok(g) => g,
-        Err(_) => return,
+        Err(_) => return 0,
     };
     if !ensure_loaded(&mut led) {
-        return;
+        return 0;
     }
     // Clone the base row so the read phase doesn't hold a borrow across the
     // mutation phase (Rust-forbids-what-Python-does-freely tax).
@@ -420,13 +420,12 @@ pub fn accumulate_tokens(key: &str, p: i64, g: i64, cached: Option<i64>) {
     let mut new_base = Map::new();
     new_base.insert("input".into(), json!(p));
     new_base.insert("output".into(), json!(g));
-    let cached_new = match cached {
-        Some(c) => Some(c),
-        None => match base.as_ref().and_then(|b| b.get("cached")) {
-            Some(Value::Number(n)) => Some(n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)).unwrap_or(0)),
-            _ => None,
-        },
-    };
+    // Python: cached_new = int(cached_tokens) if cached_tokens is not None else
+    // None — it NEVER inherits the base's cached here; only the new_base row
+    // falls back to base.get('cached') (F.1b: the earlier version inherited,
+    // which made input_ca fold on polls where the engine stopped reporting
+    // cached — Python skips those).
+    let cached_new = cached;
     new_base.insert(
         "cached".into(),
         match cached {
@@ -446,7 +445,7 @@ pub fn accumulate_tokens(key: &str, p: i64, g: i64, cached: Option<i64>) {
             obj(root.entry("baselines").or_insert(Value::Null)).insert(key.into(), Value::Object(new_base));
             led.dirty = true;
             maybe_flush_locked(&mut led);
-            return;
+            return 0;
         }
     };
     let base_in = jint(base.get("input"));
@@ -458,7 +457,7 @@ pub fn accumulate_tokens(key: &str, p: i64, g: i64, cached: Option<i64>) {
     let d_in = p - base_in;
     let d_out = g - base_out;
     let d_cached = match cached_new {
-        Some(c) => Some(c - base_cached.unwrap_or(0)),
+        Some(c) => base_cached.map(|b| c - b),
         None => None,
     };
     let restart = d_in < 0
@@ -470,8 +469,9 @@ pub fn accumulate_tokens(key: &str, p: i64, g: i64, cached: Option<i64>) {
         obj(root.entry("baselines").or_insert(Value::Null)).insert(key.into(), Value::Object(new_base));
         led.dirty = true;
         maybe_flush_locked(&mut led);
-        return;
+        return 0;
     }
+    let delta = d_in + d_out;
     // Fold. (Python's `or base_cached or 0` is dead for int d_cached != None;
     // the d_cached == 0 case folds 0 and touches nothing, so the branches below
     // only add when d_cached is Some and non-zero.)
@@ -505,6 +505,7 @@ pub fn accumulate_tokens(key: &str, p: i64, g: i64, cached: Option<i64>) {
     }
     led.dirty = true;
     maybe_flush_locked(&mut led);
+    delta
 }
 
 /// _accumulate_energy. Shared watts_ts lives in the SAME baselines row as the
@@ -521,15 +522,23 @@ pub fn accumulate_energy(key: &str, watts: f64) {
     let root = obj(&mut led.ram);
     let baselines = obj(root.entry("baselines").or_insert(Value::Null));
     let base = baselines.get(key).cloned().unwrap_or(Value::Null);
+    // Python: `now - base['watts_ts'] if base.get('watts_ts') else 0.0` — the
+    // check is TRUTHY, so a stored 0.0 reads as "no sample yet"; and the
+    // wh fold is guarded by `if gap > 0` (clock skew backwards adds nothing).
     let last_ts = match base.get("watts_ts") {
-        Some(Value::Number(n)) => Some(n.as_f64().unwrap_or(0.0)),
+        Some(Value::Number(n)) => match n.as_f64() {
+            Some(v) if v != 0.0 => Some(v),
+            _ => None,
+        },
         _ => None,
     };
     if let Some(lt) = last_ts {
-        let gap = (now - lt).min(6.0 * 3600.0);
-        let totals = obj(root.entry("totals").or_insert(Value::Null));
-        let wh = jfloat(totals.get("wh")) + watts * gap / 3600.0;
-        totals.insert("wh".into(), json!(wh));
+        let gap = now - lt;
+        if gap > 0.0 {
+            let totals = obj(root.entry("totals").or_insert(Value::Null));
+            let wh = jfloat(totals.get("wh")) + watts * gap.min(6.0 * 3600.0) / 3600.0;
+            totals.insert("wh".into(), json!(wh));
+        }
     }
     let mut merged = match base {
         Value::Object(m) => m,
@@ -1095,6 +1104,36 @@ Some(    ApiResponse(json!({"success": true})).into_response())
 // backend keeps READING these files, so shape drift breaks a running system,
 // not a test.
 // ---------------------------------------------------------------------------
+
+/// F.1b: the poller's handle on the ledger dir (None until the config
+/// resolver has an LLM_MANAGER_CONFIG_DIR).
+pub fn owner_cfg_dir() -> Option<std::path::PathBuf> {
+    cfg_dir()
+}
+
+/// _ledger_snapshot's file work (the 30-min cadence lives in the poller).
+/// copy2 semantics: content + source mtime; prune keeps 20 and never deletes
+/// a 'stack-' backup — same '*-*' filter as prune_backups().
+pub fn snapshot_pair(dir: &Path) {
+    let bd = backups_dir(dir);
+    let _ = std::fs::create_dir_all(&bd);
+    let stamp = match local_tm(now_epoch()) {
+        Some((y, mo, d, h, mi, _)) => format!("{y:04}{mo:02}{d:02}T{h:02}{mi:02}"),
+        None => local_stamp(now_epoch(), true),
+    };
+    for name in ["totals.json", "power_usage.json"] {
+        let src = dir.join(name);
+        let Ok(md) = std::fs::metadata(&src) else { continue };
+        let mtime = md.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+        let dst = bd.join(format!("{name}-{stamp}"));
+        if std::fs::copy(&src, &dst).is_ok() {
+            if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&dst) {
+                let _ = f.set_modified(mtime);
+            }
+        }
+    }
+    prune_backups(dir);
+}
 
 #[cfg(test)]
 mod tests {

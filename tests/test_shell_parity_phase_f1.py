@@ -222,10 +222,15 @@ def test_f1_reset_archives_and_power(tmp_path):
         assert pwr["ghost"]["wh"] == 9.0  # wh itself is not zeroed
 
         # snapshot pair via shutil.copy2 semantics: '<stem>-<stamp>.json',
-        # bytes and mtime of the PRE-reset source
+        # bytes and mtime of the PRE-reset source.
+        # (F.1b: a flag-on shell also snapshots the pair on its FIRST poller
+        # cycle — '<name>-<minute>' names, source mtime copied — so the exact
+        # count is not the invariant; the reset pair is.)
         bdir = cfg / "backups"
         names = sorted(os.listdir(bdir))
-        assert len(names) == 2, names
+        resets = [n for n in names
+                  if re.match(r"(totals|power_usage)-\d{8}T\d{6}\.json$", n)]
+        assert len(resets) == 2, names
         tb = [n for n in names if n.startswith("totals-")][0]
         pb = [n for n in names if n.startswith("power_usage-")][0]
         for n in names:

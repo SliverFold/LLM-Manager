@@ -53,6 +53,7 @@ pub mod radiance_catalog;
 pub mod live_ctx;
 pub mod net_status;
 pub mod procs;
+pub mod poller;
 pub mod proxy;
 pub mod services;
 pub mod stale;
@@ -567,6 +568,11 @@ pub async fn run() {
         .layer(axum::middleware::from_fn(cache_control))
         .layer(tower_http::trace::TraceLayer::new_for_http());
 
+    // F.1b: when the shell owns the ledger (MANAGER_LEDGER_OWNER=shell), it
+    // also owns the 5-s accumulator — the backend's poller is switched off
+    // by the same flag. No-op otherwise.
+    poller::spawn_if_owner();
+
     let listener = manager_net::bind_owned(&cfg.host, cfg.port).unwrap_or_else(|e| {
         panic!(
             "bind shell port {}:{}: {e} — another instance still owns it?",
@@ -584,5 +590,25 @@ pub async fn run() {
 }
 
 async fn shutdown_signal() {
-    let _ = tokio::signal::ctrl_c().await;
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut s) => {
+                s.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        _ = ctrl_c => {}
+        _ = terminate => {}
+    }
+    // F.1b: the ledger is RAM-first — put the last (<= flush budget) of
+    // accumulation on disk before exiting, like Python's atexit flush.
+    totals_ledger::flush_now();
 }

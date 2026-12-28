@@ -1497,10 +1497,37 @@ os.utime) + zeroing, and an owner-off control proves the flag really is the
 only switch (no flag => 502 relay like every non-owned route, no files
 touched).
 
-Honest state with the flag ON: routes are live, but the shell does not
-ACCUMULATE yet — the poller that fetches metrics/power/media and feeds the
-ledger is F.1b; until it lands, enabling the flag freezes the ledger rather
-than migrating its growth. The live :3000 unit does not set the flag, so
-production is unchanged.
+Honest state with the flag ON: routes are live, and as of F.1b the shell
+ACCUMULATES too (see below) — before F.1b, enabling the flag froze the
+ledger rather than migrating its growth. The live :3000 unit still does not
+set the flag, so production is unchanged; a full cutover also needs the
+backend off-switch in the live Python repo, then the flag on both sides.
 
-Ledger after F.1: 135 non-GET routes, **SHELL 31 / RELAY 104**.
+## Phase F.1b — the shell accumulator (poller.rs)
+
+The 5-s background poller from app.py's `_totals_background_poller` now runs
+in the shell when the flag is on: fetch each service's /power (transport
+error -> skip, never bank on a relay failure — Python had no such failure),
+loader-branch per service (vllm/llamacpp/vllm-rs/smxm/chatui tokens, sglang,
+lm_studio, openclaw sessions), fold token deltas through the F.1 ledger
+primitives, integrate power, bank stopped services, note work, then the
+media/comfy tail and the 30-min snapshot (first cycle immediate). Journal
+stays change-only ("sampling N running service(s)" on N change). Two
+additions to the shutdown path: the graceful handler flushes the RAM ledger
+like Python's atexit, and `spawn_if_owner()` wires the loop into the shell
+serve path.
+
+Primitives fixed en route: `accumulate_tokens` now returns the output delta
+and inherits `cached_new` like Python (F.1's version reset it), and three
+helpers (note_work/bank_stopped/integrate_power family) became crate-visible.
+
+Parity: `tests/test_shell_parity_phase_f1b.py` runs the real binary against
+a scripted fake backend (three service classes: folding vllm, running-then-
+stopped vllm, unbranched ollama) and asserts exact token totals (first-poll
+baseline semantics), live/banked power cards, first-cycle snapshot pair,
+change-only journal lines, and the SIGTERM flush. A control run without the
+flag proves the poller never starts. F.1's reset test was updated: the
+first-cycle snapshot pair is now an expected extra under backups/.
+
+Ledger after F.1: 135 non-GET routes, **SHELL 31 / RELAY 104** (F.1b adds
+no routes — it adds the loop that grows the data those routes serve).
