@@ -22,7 +22,7 @@
 
 use regex::Regex;
 use serde_json::{json, Map, Value};
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -709,4 +709,1727 @@ pub(crate) fn iso_mtime(p: &Path) -> Value {
         },
         None => Value::Null,
     }
+}
+
+// ---------------------------------------------------------------------------
+// venv probes (installer.detect_vllm / detect_paiton / detect_qwen)
+// ---------------------------------------------------------------------------
+
+/// Python str[:n] truncation (code points, not bytes).
+pub(crate) fn py_trunc(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
+}
+
+/// The site-packages dirs of a venv: lib/python*/site-packages on POSIX,
+/// Lib/site-packages on Windows (no version dir). The _rocm_sdk glob and the
+/// dist-info readers share this.
+pub(crate) fn site_packages(venv: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(venv.join("lib")) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            if n.starts_with("python") {
+                let sp = e.path().join("site-packages");
+                if sp.is_dir() {
+                    out.push(sp);
+                }
+            }
+        }
+    }
+    let w = venv.join("Lib").join("site-packages");
+    if w.is_dir() {
+        out.push(w);
+    }
+    out
+}
+
+/// sorted(glob('<prefix>-*.dist-info'), key=mtime) across the venv's
+/// site-packages dirs — oldest first, callers take the last entry (the
+/// package was last installed/updated there).
+pub(crate) fn dist_infos(venv: &Path, prefixes: &[&str]) -> Vec<PathBuf> {
+    let mut hits = Vec::new();
+    for sp in site_packages(venv) {
+        if let Ok(rd) = std::fs::read_dir(&sp) {
+            for e in rd.flatten() {
+                let n = e.file_name().to_string_lossy().to_string();
+                if prefixes.iter().any(|p| n.starts_with(p)) && n.ends_with(".dist-info") {
+                    hits.push(e.path());
+                }
+            }
+        }
+    }
+    hits.sort_by_key(|p| p.metadata().and_then(|m| m.modified()).ok());
+    hits
+}
+
+pub(crate) fn detect_vllm(venv: &str) -> Value {
+    // CodeQL path-injection bound: 'venv' is the request's venv dropdown —
+    // bounded before it becomes the python binary this probe executes.
+    let venv_path = PathBuf::from(bounded_path(venv, &expanduser("~/vllm-venv"), "venv"));
+    let mut out = Map::new();
+    out.insert("installed".into(), json!(false));
+    out.insert("venv".into(), json!(venv_path.display().to_string()));
+    out.insert("version".into(), Value::Null);
+    out.insert("rocm_version".into(), Value::Null);
+    out.insert("cuda_version".into(), Value::Null);
+    out.insert("installed_at".into(), Value::Null);
+    out.insert("detail".into(), json!(""));
+    let py = venv_python(&venv_path);
+    if py.exists() {
+        // Read the pip metadata, do NOT import: `import vllm, torch` costs
+        // ~5 CPU-seconds and dies on librocm_sysdeps_numa.so.1 anyway; pip
+        // records the full PEP 440 version including the +rocm local tag.
+        let probe = "from importlib.metadata import version\nprint(version('vllm'))\nprint(version('torch'))";
+        let mut env: Vec<(&str, String)> = Vec::new();
+        let mut sysdirs: Vec<String> = Vec::new();
+        for sp in site_packages(&venv_path) {
+            if let Ok(rd) = std::fs::read_dir(&sp) {
+                for e in rd.flatten() {
+                    let n = e.file_name().to_string_lossy().to_string();
+                    if n.starts_with("_rocm_sdk_") {
+                        let d = e.path().join("lib").join("rocm_sysdeps").join("lib");
+                        if d.is_dir() {
+                            sysdirs.push(d.to_string_lossy().into_owned());
+                        }
+                    }
+                }
+            }
+        }
+        if !sysdirs.is_empty() {
+            // ':'.join(sysdirs + [LD_LIBRARY_PATH or '']).rstrip(':')
+            let cur = std::env::var("LD_LIBRARY_PATH").unwrap_or_default();
+            let joined = sysdirs.iter().chain(std::iter::once(&cur)).cloned().collect::<Vec<_>>().join(":");
+            env.push(("LD_LIBRARY_PATH", joined.trim_end_matches(':').to_string()));
+        }
+        let pys = py.to_string_lossy().into_owned();
+        let (rc, txt) = run_cmd_env(&[&pys, "-c", probe], 20, &env);
+        let lines: Vec<String> = txt.trim().lines().filter(|l| !l.trim().is_empty()).map(String::from).collect();
+        if rc == 0 && !lines.is_empty() {
+            out.insert("installed".into(), json!(true));
+            out.insert("version".into(), json!(lines[0]));
+            if lines.len() >= 2 {
+                if let Some(c) = re(r"\+rocm(\d+\.\d+)").captures(&lines[1]) {
+                    out.insert("rocm_version".into(), json!(&c[1]));
+                }
+                if let Some(c) = re(r"\+cu(\d+)").captures(&lines[1]) {
+                    out.insert("cuda_version".into(), json!(&c[1]));
+                }
+            }
+            // When vLLM was last installed/updated in this venv.
+            if let Some(last) = dist_infos(&venv_path, &["vllm-"]).pop() {
+                out.insert("installed_at".into(), iso_mtime(&last));
+            }
+        } else {
+            out.insert("detail".into(), json!("venv exists but vLLM is not installed in it"));
+        }
+    } else {
+        out.insert("detail".into(), json!(format!("no venv at {}", venv_path.display())));
+    }
+    if out["installed"] != json!(true) {
+        let (rc, txt) = run_cmd(&["vllm", "--version"], 5);
+        let t = txt.trim();
+        if rc == 0 && !t.is_empty() {
+            out.insert("installed".into(), json!(true));
+            out.insert("version".into(), json!(t));
+            out.insert("detail".into(), json!("found on PATH (system)"));
+        }
+    }
+    Value::Object(out)
+}
+
+pub(crate) fn detect_paiton(venv: &str) -> Value {
+    let venv_path = PathBuf::from(bounded_path(venv, &expanduser("~/vllm-venv"), "venv"));
+    let mut out = Map::new();
+    out.insert("installed".into(), json!(false));
+    out.insert("version".into(), Value::Null);
+    out.insert("detail".into(), json!(""));
+    let py = venv_python(&venv_path);
+    if py.exists() {
+        let pys = py.to_string_lossy().into_owned();
+        let (rc, txt) = run_cmd(&[&pys, "-m", "pip", "show", "paiton-vllm-plugin"], 10);
+        if rc == 0 && txt.contains("paiton-vllm-plugin") {
+            out.insert("installed".into(), json!(true));
+            out.insert(
+                "version".into(),
+                re(r"Version:\s*(\S+)").captures(&txt).map(|c| json!(&c[1])).unwrap_or(Value::Null),
+            );
+        } else {
+            out.insert("detail".into(), json!("paiton-vllm-plugin not in venv"));
+        }
+    } else {
+        out.insert("detail".into(), json!(format!("no venv at {}", venv_path.display())));
+    }
+    Value::Object(out)
+}
+
+pub(crate) fn detect_qwen(venv: &str) -> Value {
+    let venv_path = PathBuf::from(bounded_path(venv, &expanduser("~/vllm-venv"), "venv"));
+    let mut out = Map::new();
+    out.insert("installed".into(), json!(false));
+    out.insert("agent".into(), json!(false));
+    out.insert("code".into(), json!(false));
+    out.insert("version".into(), Value::Null);
+    out.insert("installed_at".into(), Value::Null);
+    out.insert("detail".into(), json!(""));
+    out.insert("connected_to".into(), tool_connected_to("qwen"));
+    let py = venv_python(&venv_path);
+    if py.exists() {
+        let pys = py.to_string_lossy().into_owned();
+        let (rc, txt) = run_cmd(&[&pys, "-m", "pip", "show", "qwen-agent"], 10);
+        if rc == 0 && txt.contains("qwen-agent") {
+            out.insert("agent".into(), json!(true));
+            for line in txt.lines() {
+                if line.starts_with("Version:") {
+                    out.insert("version".into(), json!(line.splitn(2, ':').nth(1).unwrap_or("").trim()));
+                    break;
+                }
+            }
+        }
+        // When the agent package was last installed/updated (its dist-info,
+        // either spelling of the package name).
+        if let Some(last) = dist_infos(&venv_path, &["qwen_agent-", "qwen-agent-"]).pop() {
+            out.insert("installed_at".into(), iso_mtime(&last));
+        }
+    }
+    // qwen-code is a global npm CLI (not in the venv); its launcher can live
+    // in the user-local npm prefix when the default prefix isn't writable.
+    out.insert("code".into(), json!(npm_cli_path("qwen").is_some()));
+    out.insert(
+        "installed".into(),
+        json!(out["agent"] == json!(true) || out["code"] == json!(true)),
+    );
+    Value::Object(out)
+}
+
+// ---------------------------------------------------------------------------
+// CLI harnesses (codex / aider / opencode / openclaw / agent-canvas)
+// ---------------------------------------------------------------------------
+
+pub(crate) fn detect_codex() -> Value {
+    let mut out = Map::new();
+    out.insert("installed".into(), json!(false));
+    out.insert("version".into(), Value::Null);
+    out.insert("detail".into(), json!(""));
+    out.insert("connected_to".into(), tool_connected_to("codex"));
+    if let Some(exe) = npm_cli_path("codex") {
+        let (rc, txt) = run_cmd(&[&exe, "--version"], 10);
+        let t = txt.trim();
+        if rc == 0 && !t.is_empty() {
+            out.insert("installed".into(), json!(true));
+            out.insert(
+                "version".into(),
+                re(r"(\d+\.\d+\.\d+)").captures(&txt).map(|c| json!(&c[1])).unwrap_or_else(|| json!(py_trunc(t, 40))),
+            );
+        } else {
+            out.insert("detail".into(), json!(py_trunc(t, 120)));
+        }
+    } else {
+        out.insert("detail".into(), json!("codex CLI not found on PATH"));
+    }
+    Value::Object(out)
+}
+
+pub(crate) fn detect_aider() -> Value {
+    let mut out = Map::new();
+    out.insert("installed".into(), json!(false));
+    out.insert("version".into(), Value::Null);
+    out.insert("detail".into(), json!(""));
+    out.insert("connected_to".into(), tool_connected_to("aider"));
+    let mut exe = which("aider").map(|p| p.to_string_lossy().into_owned());
+    if exe.is_none() {
+        let local = home().join(".local").join("bin").join("aider");
+        if local.exists() {
+            exe = Some(local.to_string_lossy().into_owned());
+        }
+    }
+    if let Some(exe) = exe {
+        let (rc, txt) = run_cmd(&[&exe, "--version"], 15);
+        let t = txt.trim();
+        if rc == 0 && !t.is_empty() {
+            out.insert("installed".into(), json!(true));
+            out.insert(
+                "version".into(),
+                re(r"(\d+\.\d+\.\d+)").captures(&txt).map(|c| json!(&c[1])).unwrap_or_else(|| json!(py_trunc(t, 40))),
+            );
+        } else {
+            out.insert("detail".into(), json!(py_trunc(t, 120)));
+        }
+    } else {
+        out.insert("detail".into(), json!("aider not found on PATH"));
+    }
+    Value::Object(out)
+}
+
+/// Shared detection for the npm-installed chat harnesses: installed = npm
+/// lists it OR its bin resolves; version best-effort from --version then npm.
+pub(crate) fn detect_npm_harness(pkg: &str, bin_name: &str) -> Value {
+    let mut out = Map::new();
+    out.insert("installed".into(), json!(false));
+    out.insert("version".into(), Value::Null);
+    out.insert("detail".into(), json!(""));
+    let exe = npm_cli_path(bin_name);
+    let mut ver: Option<String> = None;
+    if let Some(exe) = &exe {
+        let (rc, txt) = run_cmd(&[exe, "--version"], 20);
+        let t = txt.trim();
+        if rc == 0 && !t.is_empty() {
+            ver = Some(py_trunc(t.lines().last().unwrap_or(""), 40));
+        }
+    }
+    let npm_ver = npm_global_version(pkg);
+    out.insert("installed".into(), json!(exe.is_some() || npm_ver.is_some()));
+    out.insert("version".into(), ver.or(npm_ver).map(|v| json!(v)).unwrap_or(Value::Null));
+    if exe.is_none() && out["installed"] != json!(true) {
+        out.insert("detail".into(), json!(format!("{} not installed", bin_name)));
+    } else if exe.is_none() {
+        let dirs = npm_bin_dirs().iter().map(|d| d.display().to_string()).collect::<Vec<_>>().join(", ");
+        let dirs = if dirs.is_empty() { "the npm global bin".to_string() } else { dirs };
+        out.insert("detail".into(), json!(format!("installed but no launcher on PATH or in {}", dirs)));
+    }
+    Value::Object(out)
+}
+
+pub(crate) fn detect_opencode() -> Value {
+    detect_npm_harness("opencode-ai", "opencode")
+}
+pub(crate) fn detect_openclaw() -> Value {
+    detect_npm_harness("openclaw", "openclaw")
+}
+pub(crate) fn detect_openhands() -> Value {
+    detect_npm_harness("@openhands/agent-canvas", "agent-canvas")
+}
+
+// ---------------------------------------------------------------------------
+// docker probes (docker / paiton_docker / strata / radiance)
+// ---------------------------------------------------------------------------
+
+/// platform_compat.docker_cli_path: PATH first, then the Docker Desktop
+/// folders. docker_bin_dirs() is empty by design on POSIX.
+pub(crate) fn docker_cli_path() -> Option<String> {
+    if let Some(p) = which("docker") {
+        return Some(p.to_string_lossy().into_owned());
+    }
+    #[cfg(windows)]
+    {
+        for env in ["PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"] {
+            if let Some(base) = std::env::var_os(env) {
+                let dir = PathBuf::from(base).join("Docker").join("Docker").join("resources").join("bin");
+                for cand in ["docker.exe", "docker"] {
+                    let p = dir.join(cand);
+                    if p.is_file() {
+                        return Some(p.to_string_lossy().into_owned());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn detect_docker() -> Value {
+    // Four states, four sentences — see the installer docstring: each one has
+    // a different fix and the cards block on this probe.
+    let mut out = Map::new();
+    out.insert("installed".into(), json!(false));
+    out.insert("running".into(), json!(false));
+    out.insert("detail".into(), json!(""));
+    out.insert("cli".into(), json!(""));
+    let cli = docker_cli_path().unwrap_or_default();
+    out.insert("cli".into(), json!(&cli));
+    if cli.is_empty() {
+        out.insert(
+            "detail".into(),
+            json!(if cfg!(windows) { "Docker Desktop is not installed" } else { "docker not found" }),
+        );
+        return Value::Object(out);
+    }
+    // A CLI found outside PATH is worth naming: the fix is PATH/restart, not install.
+    let off_path = if which("docker").is_none() {
+        format!(" ({} is not on PATH)", cli)
+    } else {
+        String::new()
+    };
+    let (rc, txt) = run_cmd(&[&cli, "version", "--format", "{{.Server.Version}}"], 10);
+    if rc == 0 && !txt.trim().is_empty() {
+        out.insert("installed".into(), json!(true));
+        out.insert("running".into(), json!(true));
+        out.insert("detail".into(), json!(format!("server {}{}", txt.trim(), off_path)));
+        return Value::Object(out);
+    }
+    out.insert("installed".into(), json!(true));
+    let low = txt.to_lowercase();
+    if low.contains("permission denied") {
+        // The daemon is up and this account may not talk to it — docker group
+        // membership on Linux, and the Manager runs as that account.
+        out.insert(
+            "detail".into(),
+            json!("daemon socket not writable by this user - add it to the docker group (sudo usermod -aG docker <user>), then sign back in"),
+        );
+    } else if rc == 124 {
+        out.insert(
+            "detail".into(),
+            json!(format!("docker client present, the daemon did not answer within 10s{}", off_path)),
+        );
+    } else {
+        out.insert(
+            "detail".into(),
+            json!(format!(
+                "{}{}",
+                if cfg!(windows) {
+                    "docker client present, no daemon answering - start Docker Desktop"
+                } else {
+                    "docker client present, no daemon answering - is the docker service running?"
+                },
+                off_path
+            )),
+        );
+    }
+    Value::Object(out)
+}
+
+/// installer._paiton_repo — platform.json 'paiton_repo' (expanduser'd),
+/// default ~/paiton-vllm-plugin.
+pub(crate) fn paiton_repo() -> PathBuf {
+    let cfg_dir = std::env::var_os("LLM_MANAGER_CONFIG_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("config"));
+    let default = "~/paiton-vllm-plugin".to_string();
+    let mut tmpl = default;
+    if let Some(text) = std::fs::read_to_string(cfg_dir.join("platform.json")).ok() {
+        if let Ok(v) = serde_json::from_str::<Value>(&text) {
+            if let Some(t) = v.get("paiton_repo").and_then(|x| x.as_str()) {
+                if !t.is_empty() {
+                    tmpl = t.to_string();
+                }
+            }
+        }
+    }
+    PathBuf::from(expanduser(&tmpl))
+}
+
+pub(crate) fn detect_paiton_docker() -> Value {
+    let mut out = Map::new();
+    out.insert("installed".into(), json!(false));
+    out.insert("running".into(), json!(false));
+    out.insert("image".into(), Value::Null);
+    out.insert("version".into(), Value::Null);
+    out.insert("detail".into(), json!(""));
+    out.insert("models".into(), json!([]));
+    out.insert("images".into(), json!([]));
+    out.insert("weights".into(), json!([]));
+    out.insert("installed_at".into(), Value::Null);
+    if which("docker").is_none() {
+        out.insert("detail".into(), json!("docker not found"));
+        return Value::Object(out);
+    }
+    // Containers (running or stopped): the container name is paiton_<slug>
+    // (underscore), so the filter matches "paiton" without the hyphen.
+    let (_, txt) = run_cmd(
+        &["docker", "ps", "-a", "--filter", "name=paiton", "--format", "{{.Names}}\t{{.Image}}\t{{.Status}}"],
+        10,
+    );
+    // Only tab-separated container rows: docker can emit warning lines
+    // without tabs, and those used to 500 the whole media status.
+    let lines: Vec<String> = txt.trim().lines().filter(|l| l.contains('\t')).map(String::from).collect();
+    let mut models: Vec<Value> = Vec::new();
+    if !lines.is_empty() {
+        out.insert("installed".into(), json!(true));
+        for line in &lines {
+            let mut parts: Vec<String> = line.split('\t').map(String::from).collect();
+            while parts.len() < 3 {
+                parts.push(String::new());
+            }
+            let (name, image, status) = (&parts[0], &parts[1], &parts[2]);
+            let img = image.split(':').next().unwrap_or(image).to_string();
+            models.push(json!({
+                "name": name,
+                "image": img,
+                "running": status.contains("Up"),
+                "status": status.trim(),
+            }));
+        }
+        let running = models.iter().any(|m| m["running"] == json!(true));
+        out.insert("running".into(), json!(running));
+        out.insert("image".into(), models[0]["image"].clone());
+        out.insert(
+            "detail".into(),
+            json!(if models.len() > 1 {
+                format!("{} container(s)", models.len())
+            } else {
+                models[0]["status"].as_str().unwrap_or("").to_string()
+            }),
+        );
+    }
+    out.insert("models".into(), Value::Array(models.clone()));
+    // The image itself is the real "installed" signal — each downloaded model
+    // ships in its own tagged image (newest first).
+    let (_, txt) = run_cmd(
+        &["docker", "images", "ghcr.io/eliovp/paiton-vllm-plugin", "--format", "{{.Tag}}\t{{.CreatedAt}}"],
+        10,
+    );
+    let mut imgs: Vec<Value> = Vec::new();
+    for line in txt.trim().lines() {
+        let mut parts: Vec<String> = line.split('\t').map(String::from).collect();
+        while parts.len() < 2 {
+            parts.push(String::new());
+        }
+        let tag = parts[0].trim().to_string();
+        if !tag.is_empty() && tag != "<none>" {
+            imgs.push(json!({"tag": tag, "created": iso_docker_created(parts[1].trim())}));
+        }
+    }
+    imgs.sort_by(|a, b| created_key(b).cmp(&created_key(a)));
+    out.insert("images".into(), Value::Array(imgs.clone()));
+    if !imgs.is_empty() {
+        out.insert("installed".into(), json!(true));
+        if out["image"] == Value::Null {
+            out.insert("image".into(), json!("ghcr.io/eliovp/paiton-vllm-plugin"));
+            out.insert("version".into(), imgs[0]["tag"].clone());
+        }
+        out.insert("installed_at".into(), imgs[0]["created"].clone());
+        if lines.is_empty() {
+            out.insert(
+                "detail".into(),
+                json!(format!("image present ({}), no containers", imgs[0]["tag"].as_str().unwrap_or(""))),
+            );
+        }
+    }
+    // Model weights on disk: the paiton-download job puts them in the repo's
+    // model-cache — these show which models are actually usable.
+    let cache = paiton_repo().join("model-cache");
+    if cache.is_dir() {
+        let mut weights: Vec<String> = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(&cache) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    let has_file = std::fs::read_dir(&p).map(|it| it.flatten().any(|f| f.path().is_file())).unwrap_or(false);
+                    if has_file {
+                        weights.push(e.file_name().to_string_lossy().into_owned());
+                    }
+                }
+            }
+        }
+        weights.sort();
+        out.insert("weights".into(), json!(weights));
+    }
+    if out["installed"] != json!(true) {
+        out.insert("detail".into(), json!("no paiton image or containers"));
+    }
+    Value::Object(out)
+}
+
+/// sort key: i['created'] or '' (Value::Null -> '').
+fn created_key(i: &Value) -> String {
+    i.get("created").and_then(|c| c.as_str()).unwrap_or("").to_string()
+}
+
+// ---------------------------------------------------------------------------
+// Strata (loaders/strata.py family rules are part of the probe answer)
+// ---------------------------------------------------------------------------
+
+const IMAGE_FAMILIES: [&str; 6] = ["cuda13", "cuda12", "rocm-gfx120x", "rocm-gfx110x", "rocm-gfx1151", "sycl"];
+
+/// '0.2.24-cuda12' -> 'cuda12', '0.2.24-rocm-gfx110x' -> 'rocm-gfx110x'.
+/// Searched by SUFFIX, not split on '-': the ROCm families carry a dash of
+/// their own, so a split would return 'gfx110x'.
+pub(crate) fn strata_family_of_tag(tag: &str) -> &'static str {
+    for fam in IMAGE_FAMILIES {
+        if tag == fam || tag.ends_with(&format!("-{}", fam)) {
+            return fam;
+        }
+    }
+    ""
+}
+
+/// Which vendor's stack a family runs on.
+pub(crate) fn strata_family_backend(fam: &str) -> &'static str {
+    if fam.starts_with("cuda") {
+        "nvidia"
+    } else if fam.starts_with("rocm") {
+        "amd"
+    } else if fam == "sycl" {
+        "intel"
+    } else {
+        ""
+    }
+}
+
+/// 'amd' | 'nvidia' | None — AMD first, same order as detect_system: a box
+/// with both cards runs the ROCm build here, and /dev/kfd decides the
+/// container flags.
+pub(crate) fn strata_host_backend() -> Option<&'static str> {
+    if which("rocm-smi").is_some() || which("rocminfo").is_some() || Path::new("/dev/kfd").exists() {
+        return Some("amd");
+    }
+    if which("nvidia-smi").is_some() {
+        return Some("nvidia");
+    }
+    None
+}
+
+/// This host's AMD gfx target ('1201'), or None. rocminfo is the only
+/// portable source.
+pub(crate) fn strata_gfx_target() -> Option<String> {
+    for exe in ["rocminfo", "/opt/rocm/bin/rocminfo"] {
+        if which(exe).is_none() && !Path::new(exe).exists() {
+            continue;
+        }
+        let (_, txt) = run_cmd(&[exe], 30);
+        if let Some(c) = re(r"gfx([0-9a-f]{3,4})").captures(&txt) {
+            return Some(c[1].to_string());
+        }
+    }
+    None
+}
+
+/// NVIDIA driver major version (580+ = the cuda13 image), or 0 if unknown.
+pub(crate) fn strata_driver_major() -> u32 {
+    let (_, txt) = run_cmd(&["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"], 10);
+    re(r"^\s*(\d+)")
+        .captures(&txt)
+        .and_then(|c| c[1].parse::<u32>().ok())
+        .unwrap_or(0)
+}
+
+/// The image family for this computer, or None when it cannot be told.
+pub(crate) fn strata_host_family() -> Option<String> {
+    let over = std::env::var("STRATA_IMAGE_FAMILY").unwrap_or_default().trim().to_string();
+    if !over.is_empty() {
+        return Some(over);
+    }
+    match strata_host_backend() {
+        Some("amd") => {
+            // Family names follow upstream's tags: 120x = RDNA4, 110x =
+            // RDNA3, 1151 = the Ryzen AI APUs. Anything else has no
+            // published image.
+            let gfx = strata_gfx_target().unwrap_or_default();
+            let prefix: String = gfx.chars().take(3).collect();
+            match prefix.as_str() {
+                "120" => Some("rocm-gfx120x".into()),
+                "115" => Some("rocm-gfx1151".into()),
+                "110" => Some("rocm-gfx110x".into()),
+                _ => None,
+            }
+        }
+        Some("nvidia") => {
+            // An unreadable driver version falls back to cuda12 (the older,
+            // wider build), never to an image the driver might reject.
+            Some(if strata_driver_major() >= 580 { "cuda13".into() } else { "cuda12".into() })
+        }
+        _ => None,
+    }
+}
+
+pub(crate) fn detect_strata() -> Value {
+    let mut out = Map::new();
+    out.insert("installed".into(), json!(false));
+    out.insert("image".into(), Value::Null);
+    out.insert("version".into(), Value::Null);
+    out.insert("cli".into(), json!(false));
+    out.insert("detail".into(), json!(""));
+    out.insert("containers".into(), json!([]));
+    out.insert("installed_at".into(), Value::Null);
+    out.insert("family".into(), json!(""));
+    out.insert("family_backend".into(), json!(""));
+    out.insert("family_unsupported".into(), json!(false));
+    out.insert("family_note".into(), json!(""));
+    if which("docker").is_none() {
+        out.insert("detail".into(), json!("docker not found"));
+        return Value::Object(out);
+    }
+    let want = strata_host_family();
+    let backend = strata_host_backend();
+    out.insert("family".into(), json!(want.clone().unwrap_or_default()));
+    out.insert(
+        "family_backend".into(),
+        json!(match (&want, backend) {
+            (Some(w), _) => strata_family_backend(w),
+            (None, Some(b)) => b,
+            _ => "",
+        }),
+    );
+    out.insert("family_unsupported".into(), json!(backend.is_some() && want.is_none()));
+    let (_, txt) = run_cmd(&["docker", "images", "ghcr.io/niko1221/strata", "--format", "{{.Tag}}\t{{.CreatedAt}}"], 10);
+    let mut imgs: Vec<Value> = Vec::new();
+    for line in txt.trim().lines() {
+        let mut parts: Vec<String> = line.split('\t').map(String::from).collect();
+        while parts.len() < 2 {
+            parts.push(String::new());
+        }
+        let tag = parts[0].trim().to_string();
+        if !tag.is_empty() && tag != "<none>" {
+            imgs.push(json!({"tag": tag, "created": iso_docker_created(parts[1].trim())}));
+        }
+    }
+    imgs.sort_by(|a, b| created_key(b).cmp(&created_key(a)));
+    if !imgs.is_empty() {
+        out.insert("installed".into(), json!(true));
+        // Several card families can be pulled side by side; the one built
+        // for this computer is what the services would actually run.
+        let chosen = imgs
+            .iter()
+            .find(|i| {
+                want.as_deref()
+                    .map(|w| strata_family_of_tag(i["tag"].as_str().unwrap_or("")) == w)
+                    .unwrap_or(false)
+            })
+            .unwrap_or(&imgs[0]);
+        out.insert("image".into(), json!("ghcr.io/niko1221/strata"));
+        out.insert("version".into(), chosen["tag"].clone());
+        out.insert("installed_at".into(), chosen["created"].clone());
+        let chosen_fam = strata_family_of_tag(chosen["tag"].as_str().unwrap_or(""));
+        let note = match &want {
+            Some(w) if chosen_fam != "" && chosen_fam != *w => {
+                format!("built for {}, this card wants {}", chosen_fam, w)
+            }
+            _ => String::new(),
+        };
+        out.insert("family_note".into(), json!(note));
+    }
+    // terminal CLI (strata launch/monitor/connect)
+    let mut cli = which("strata").map(|p| p.to_string_lossy().into_owned());
+    if cli.is_none() {
+        for cand in [
+            home().join(".local").join("bin").join("strata"),
+            home().join("Applications").join("strata"),
+            home().join(".strata").join("bin").join("strata"),
+        ] {
+            if cand.exists() {
+                cli = Some(cand.to_string_lossy().into_owned());
+                break;
+            }
+        }
+    }
+    out.insert("cli".into(), json!(cli.is_some()));
+    out.insert("cli_version".into(), Value::Null);
+    if let Some(cli) = &cli {
+        let (_, vtxt) = run_cmd(&[cli, "--version"], 10);
+        if let Some(c) = re(r"strata ([\d.]+)").captures(&vtxt) {
+            out.insert("cli_version".into(), json!(&c[1]));
+        }
+    }
+    // containers (running or stopped)
+    let (_, txt) = run_cmd(&["docker", "ps", "-a", "--filter", "name=strata", "--format", "{{.Names}}\t{{.Status}}"], 10);
+    let mut containers: Vec<Value> = Vec::new();
+    for line in txt.trim().lines().filter(|l| !l.trim().is_empty()) {
+        let mut parts: Vec<String> = line.split('\t').map(String::from).collect();
+        while parts.len() < 2 {
+            parts.push(String::new());
+        }
+        containers.push(json!({
+            "name": parts[0],
+            "running": parts[1].contains("Up"),
+            "status": parts[1].trim(),
+        }));
+    }
+    out.insert("containers".into(), Value::Array(containers));
+    if out["installed"] == json!(true) {
+        let note = out["family_note"].as_str().unwrap_or("");
+        out.insert(
+            "detail".into(),
+            json!(format!(
+                "image {}{}{}",
+                out["version"].as_str().unwrap_or(""),
+                if note.is_empty() { String::new() } else { format!(" — {}", note) },
+                if out["cli"] == json!(true) { " + CLI" } else { " (no terminal CLI)" }
+            )),
+        );
+    } else if out["cli"] == json!(true) {
+        out.insert("detail".into(), json!("terminal CLI only, no Docker image"));
+    } else {
+        out.insert("detail".into(), json!("not installed"));
+    }
+    Value::Object(out)
+}
+
+pub(crate) fn detect_radiance() -> Value {
+    let mut out = Map::new();
+    out.insert("installed".into(), json!(false));
+    out.insert("image".into(), Value::Null);
+    out.insert("version".into(), Value::Null);
+    out.insert("detail".into(), json!(""));
+    out.insert("containers".into(), json!([]));
+    out.insert("installed_at".into(), Value::Null);
+    if which("docker").is_none() {
+        out.insert("detail".into(), json!("docker not found"));
+        return Value::Object(out);
+    }
+    let (_, txt) = run_cmd(&["docker", "images", "stilldeadcode/radiance", "--format", "{{.Tag}}"], 10);
+    let tags: Vec<String> = txt.trim().lines().filter(|l| !l.trim().is_empty()).map(String::from).collect();
+    if !tags.is_empty() {
+        out.insert("installed".into(), json!(true));
+        out.insert("image".into(), json!("stilldeadcode/radiance"));
+        // The image ID identifies the actually-pulled build — the tag is
+        // 'latest', but the ID changes when Update pulls a newer build.
+        let (_, txt) = run_cmd(&["docker", "images", "stilldeadcode/radiance", "--format", "{{.ID}}"], 10);
+        let first = txt.trim().lines().next().map(str::to_string);
+        let version = match &first {
+            Some(id) => id.chars().take(8).collect::<String>(),
+            None => tags[0].clone(),
+        };
+        out.insert("version".into(), json!(version));
+        // The build this tag currently points at.
+        let (_, txt) = run_cmd(&["docker", "images", "stilldeadcode/radiance", "--format", "{{.CreatedAt}}"], 10);
+        let t = txt.trim();
+        if !t.is_empty() {
+            out.insert("installed_at".into(), iso_docker_created(t));
+        }
+    }
+    let (_, txt) = run_cmd(&["docker", "ps", "-a", "--filter", "name=radiance", "--format", "{{.Names}}\t{{.Status}}"], 10);
+    let mut containers: Vec<Value> = Vec::new();
+    for line in txt.trim().lines().filter(|l| !l.trim().is_empty()) {
+        let mut parts: Vec<String> = line.split('\t').map(String::from).collect();
+        while parts.len() < 2 {
+            parts.push(String::new());
+        }
+        containers.push(json!({
+            "name": parts[0],
+            "running": parts[1].contains("Up"),
+            "status": parts[1].trim(),
+        }));
+    }
+    out.insert("containers".into(), Value::Array(containers));
+    if out["installed"] == json!(true) {
+        out.insert("detail".into(), json!(format!("image {}", out["version"].as_str().unwrap_or(""))));
+    } else {
+        out.insert("detail".into(), json!("not installed"));
+    }
+    Value::Object(out)
+}
+
+// ---------------------------------------------------------------------------
+// HTTP reachability (urllib.urlopen(...).status == 200)
+// ---------------------------------------------------------------------------
+
+/// GET http://127.0.0.1:<port><path> with a 3 s budget; true only on HTTP
+/// 200. urllib raises on connect/timeout and on non-2xx alike, so callers
+/// only ever learn 'reachable' vs not — a raw GET + status line is all the
+/// probe needs (reqwest::blocking is not a feature we enable).
+pub(crate) fn http_local_ok(port: u16, path: &str) -> bool {
+    use std::io::{Read, Write};
+    use std::net::{SocketAddr, TcpStream};
+    use std::time::Duration;
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_secs(3)) else {
+        return false;
+    };
+    let _ = s.set_read_timeout(Some(Duration::from_secs(3)));
+    let _ = s.set_write_timeout(Some(Duration::from_secs(3)));
+    let req = format!(
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: Python-urllib/3.13\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
+    );
+    if s.write_all(req.as_bytes()).is_err() {
+        return false;
+    }
+    let mut buf = [0u8; 64];
+    let n = s.read(&mut buf).unwrap_or(0);
+    let head = String::from_utf8_lossy(&buf[..n]);
+    head.split_whitespace().nth(1) == Some("200")
+}
+
+// ---------------------------------------------------------------------------
+// hermes / comfyui / lmstudio / unsloth / llamafactory / llamacpp / ollama
+// ---------------------------------------------------------------------------
+
+pub(crate) fn detect_hermes() -> Value {
+    let mut out = Map::new();
+    out.insert("installed".into(), json!(false));
+    out.insert("version".into(), Value::Null);
+    out.insert("webapp_enabled".into(), Value::Null);
+    out.insert("webapp_reachable".into(), json!(false));
+    out.insert("installed_at".into(), Value::Null);
+    out.insert("detail".into(), json!(""));
+    let Some(hermes) = hermes_bin() else { return Value::Object(out) };
+    out.insert("installed".into(), json!(true));
+    out.insert("installed_at".into(), iso_mtime(Path::new(&hermes)));
+    let (_, txt) = run_cmd(&[&hermes, "--version"], 15);
+    out.insert(
+        "version".into(),
+        re(r"Hermes Agent v([\d.]+)").captures(&txt).map(|c| json!(&c[1])).unwrap_or(Value::Null),
+    );
+    // webapp enabled in config.yaml?
+    let cfg = hermes_root().join("config.yaml");
+    if cfg.exists() {
+        if let Ok(text) = std::fs::read_to_string(&cfg) {
+            if let Some(c) = re(r"(?m)^\s*webapp:\s*\n\s*enabled:\s*(true|false)").captures(&text) {
+                out.insert("webapp_enabled".into(), json!(&c[1] == "true"));
+            }
+        }
+    }
+    // webapp reachable?
+    out.insert("webapp_reachable".into(), json!(http_local_ok(9120, "/")));
+    Value::Object(out)
+}
+
+pub(crate) fn detect_comfyui(comfy_dir: &str) -> Value {
+    // Bounded request path: this arg (the card's comfy_dir) decides which
+    // checkout is probed and which .venv python later feeds git probes.
+    let comfy_dir = PathBuf::from(bounded_path(comfy_dir, &expanduser("~/ComfyUI-plain"), "comfy_dir"));
+    let mut out = Map::new();
+    out.insert("installed".into(), json!(false));
+    out.insert("dir".into(), json!(comfy_dir.display().to_string()));
+    out.insert("version".into(), Value::Null);
+    out.insert("installed_at".into(), Value::Null);
+    out.insert("detail".into(), json!(""));
+    if comfy_dir.exists() && comfy_dir.join("main.py").exists() {
+        out.insert("installed".into(), json!(true));
+        out.insert(
+            "detail".into(),
+            json!(if venv_python(&comfy_dir.join(".venv")).exists() { "venv ready" } else { "checkout present, no venv yet" }),
+        );
+        // Checkout version (changes on Update — git pull)
+        if comfy_dir.join(".git").exists() {
+            let dir = comfy_dir.display().to_string();
+            let (_, vtxt) = run_cmd(&["git", "-C", &dir, "describe", "--tags", "--always"], 10);
+            let v = vtxt.trim().to_string();
+            if !v.is_empty() {
+                out.insert("version".into(), json!(v));
+            }
+            // Last update = committer date of HEAD (moves on each git pull)
+            let (_, cdt) = run_cmd(&["git", "-C", &dir, "log", "-1", "--format=%cI"], 10);
+            let cdt = cdt.trim().to_string();
+            if !cdt.is_empty() {
+                out.insert("installed_at".into(), json!(cdt));
+            }
+        }
+    } else {
+        out.insert("detail".into(), json!(format!("no ComfyUI at {}", comfy_dir.display())));
+    }
+    Value::Object(out)
+}
+
+pub(crate) fn detect_lmstudio() -> Value {
+    let home = home();
+    let mut out = Map::new();
+    out.insert("installed".into(), json!(false));
+    out.insert("lms".into(), Value::Null);
+    out.insert("version".into(), Value::Null);
+    out.insert("detail".into(), json!(""));
+    // lms CLI: PATH, then the official curl|bash location, then common AppImage / .deb spots
+    let mut lms: Option<String> = which("lms").map(|p| p.to_string_lossy().into_owned());
+    for cand in [
+        home.join(".lmstudio").join("bin").join("lms"),
+        home.join(".lmstudio").join("bin").join("lms.exe"),
+        home.join("Applications").join("LM-Studio.AppImage"),
+        home.join("Downloads").join("LM-Studio.AppImage"),
+        home.join("LM-Studio.AppImage"),
+    ] {
+        if lms.is_none() && cand.exists() {
+            lms = Some(cand.to_string_lossy().into_owned());
+        }
+    }
+    if lms.is_none() && Path::new("/opt/LM Studio").is_dir() {
+        lms = Some("/opt/LM Studio".into());
+    }
+    if let Some(lms) = lms {
+        out.insert("installed".into(), json!(true));
+        out.insert("lms".into(), json!(&lms));
+        out.insert("installed_at".into(), iso_mtime(Path::new(&lms)));
+        let is_cli = lms.ends_with("/lms") || lms == "lms" || lms.to_lowercase().ends_with("lms.exe");
+        out.insert("detail".into(), json!(if is_cli { "lms CLI" } else { "AppImage / app dir" }));
+        // CLI commit (changes with each app update). Only run it when lms is
+        // actually a CLI — an AppImage path would launch the app, not print a version.
+        if is_cli {
+            let (_, vtxt) = run_cmd(&[&lms, "--version"], 10);
+            let lmver = match re(r"(?i)commit:\s*([0-9a-f]{6,})").captures(&vtxt) {
+                Some(c) => json!(&c[1]),
+                None => {
+                    let first = vtxt.trim().lines().next().map(str::to_string);
+                    first.map(|f| json!(py_trunc(&f, 40))).unwrap_or(Value::Null)
+                }
+            };
+            out.insert("version".into(), lmver);
+        }
+    } else {
+        out.insert("detail".into(), json!("no LM Studio found (lms CLI, AppImage, /opt/LM Studio)"));
+    }
+    Value::Object(out)
+}
+
+/// Shared shape of the two Training Center engine probes (filesystem-only —
+/// version from the dist-info dir name, installed_at from its mtime).
+fn engine_venv_probe(
+    dir: PathBuf,
+    venv: PathBuf,
+    cli_names: &[&str],
+    pkg_prefix: &str,
+) -> Value {
+    // Literal venv/bin/<name> — traincenter installs this layout on every
+    // platform (it is NOT pc.venv_bin, which would switch to Scripts\.exe).
+    let mut cli: Option<PathBuf> = None;
+    for name in cli_names {
+        let c = venv.join("bin").join(*name);
+        if c.exists() {
+            cli = Some(c);
+            break;
+        }
+    }
+    let mut version: Value = Value::Null;
+    let mut installed_at: Value = Value::Null;
+    // dist-info of the package: version straight off the dir name.
+    let infos: Vec<PathBuf> = site_packages(&venv)
+        .into_iter()
+        .flat_map(|sp| {
+            std::fs::read_dir(&sp).map(|rd| rd.flatten().map(|e| e.path()).collect::<Vec<_>>()).unwrap_or_default()
+        })
+        .filter(|p| {
+            p.file_name()
+                .map(|n| n.to_string_lossy().starts_with(&format!("{pkg_prefix}-")) && n.to_string_lossy().ends_with(".dist-info"))
+                .unwrap_or(false)
+        })
+        .collect();
+    if let Some(first) = infos.first() {
+        let name = first.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        version = json!(&name[pkg_prefix.len() + 1..name.len() - ".dist-info".len()]);
+        installed_at = iso_mtime(first);
+    }
+    let py = venv_python(&venv);
+    let has_py = py.exists();
+    let mut out = Map::new();
+    out.insert("installed".into(), json!(has_py && cli.is_some()));
+    out.insert("version".into(), version);
+    out.insert("installed_at".into(), installed_at);
+    out.insert("dir".into(), json!(dir.display().to_string()));
+    out.insert("venv".into(), if has_py { json!(venv.display().to_string()) } else { Value::Null });
+    out.insert(
+        "detail".into(),
+        json!(match cli {
+            Some(c) => c.display().to_string(),
+            None => format!("no venv at {}", venv.display()),
+        }),
+    );
+    Value::Object(out)
+}
+
+fn env_path_or(name: &str, fallback: PathBuf) -> PathBuf {
+    match std::env::var_os(name) {
+        Some(v) if !v.is_empty() => PathBuf::from(expanduser(&v.to_string_lossy())),
+        _ => fallback,
+    }
+}
+
+pub(crate) fn detect_unsloth() -> Value {
+    let unsloth_dir = env_path_or("UNSLOTH_CHECKOUT", home().join("unsloth"));
+    let studio_home = env_path_or("UNSLOTH_STUDIO_HOME", unsloth_dir.join("studio"));
+    engine_venv_probe(unsloth_dir, studio_home.join("unsloth_studio"), &["unsloth", "unsloth-studio"], "unsloth")
+}
+
+pub(crate) fn detect_llamafactory() -> Value {
+    let lf_dir = env_path_or("LLAMAFACTORY_CHECKOUT", home().join("llama-factory"));
+    engine_venv_probe(lf_dir.clone(), lf_dir.join(".venv"), &["llamafactory-cli"], "llamafactory")
+}
+
+pub(crate) fn detect_llamacpp() -> Value {
+    let home = home();
+    let cands = [
+        home.join(".local").join("bin").join("llama-server"),
+        home.join("llama.cpp").join("install").join("bin").join("llama-server"),
+        home.join("llama.cpp").join("build").join("bin").join("llama-server"),
+        PathBuf::from("/usr/local/bin/llama-server"),
+        home.join("llama.cpp").join("bin").join("llama-server.exe"), // Windows installer
+    ];
+    let mut binary = cands.iter().find(|c| c.exists()).map(|c| c.display().to_string());
+    if binary.is_none() {
+        binary = which("llama-server").map(|p| p.to_string_lossy().into_owned());
+    }
+    let mut out = Map::new();
+    out.insert("installed".into(), json!(false));
+    out.insert("version".into(), Value::Null);
+    out.insert("installed_at".into(), Value::Null);
+    out.insert("detail".into(), json!(""));
+    if let Some(binary) = binary {
+        out.insert("installed".into(), json!(true));
+        out.insert("detail".into(), json!(&binary));
+        out.insert("installed_at".into(), iso_mtime(Path::new(&binary)));
+        // The stamp sits in the install dir, and that dir is a parameter, not a
+        // constant: install_llamacpp.ps1 writes .llama_cpp_version into -Dir and
+        // the binary into Dir\bin, so an install pointed anywhere other than the
+        // default had a version file the status path never looked at. Derive the
+        // candidates from the binary we actually found, default location first.
+        let b = PathBuf::from(&binary);
+        let mut markers = vec![home.join("llama.cpp").join(".llama_cpp_version")];
+        markers.push(b.parent().map(|p| p.to_path_buf()).unwrap_or_default().join(".llama_cpp_version"));
+        markers.push(
+            b.parent()
+                .and_then(|p| p.parent())
+                .map(|p| p.to_path_buf())
+                .unwrap_or_default()
+                .join(".llama_cpp_version"),
+        );
+        for marker in markers {
+            if marker.exists() {
+                // Python: read + first line; OSError/IndexError (empty file)
+                // falls through to the next marker — the break sits inside the try.
+                if let Some(first) = read_lossy(&marker).and_then(|t| t.trim().lines().next().map(str::to_string)) {
+                    out.insert("version".into(), json!(py_trunc(&first, 60)));
+                    break;
+                }
+            }
+        }
+        if cfg!(windows) {
+            if out["version"] == Value::Null {
+                // release zips unpack as llama-bNNNN-bin-win-<backend>-x64
+                if let Some(c) = re(r"(?i)llama-(b\d+)-bin-win-").captures(&binary) {
+                    out.insert("version".into(), json!(&c[1]));
+                }
+            }
+            let warning = llamacpp_cuda_runtime_missing(&binary);
+            if !warning.is_empty() {
+                let d = out["detail"].as_str().unwrap_or("").to_string();
+                out.insert("detail".into(), json!(format!("{d} — {warning}")));
+            }
+        }
+    } else {
+        out.insert("detail".into(), json!("no llama-server binary (native build or docker image)"));
+    }
+    Value::Object(out)
+}
+
+/// Windows: a CUDA build of llama.cpp ships the CUDA runtime as a separate
+/// cudart-llama-bin-win-cuda-*.zip. Without cudart64_*.dll next to the exe
+/// (or on PATH) ggml-cuda.dll does not load and llama-server silently runs
+/// on the CPU ("Available devices: (none)"). Returns a warning or ''.
+fn llamacpp_cuda_runtime_missing(binary: &str) -> String {
+    let bin_dir = PathBuf::from(binary).parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    if !bin_dir.join("ggml-cuda.dll").exists() {
+        return String::new();
+    }
+    // The DLL needs the runtime of ITS CUDA major (a cuda-12.4 build loads
+    // cudart64_12.dll; a CUDA 13 toolkit on PATH does not help). The release
+    // folder names it; the manager's own install dir does not, so any major.
+    let major = re(r"(?i)cuda-(\d+)").captures(bin_dir.to_str().unwrap_or("")).map(|c| c[1].to_string()).unwrap_or_else(|| "*".into());
+    let needed = [format!("cudart64_{major}.dll"), format!("cublas64_{major}.dll")];
+    let mut dirs = vec![bin_dir];
+    dirs.extend(
+        std::env::var("PATH")
+            .unwrap_or_default()
+            .split(if cfg!(windows) { ';' } else { ':' })
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from),
+    );
+    let has = |name: &str| -> bool {
+        dirs.iter().any(|d| {
+            let Ok(rd) = std::fs::read_dir(d) else { return false };
+            rd.flatten().any(|e| {
+                let n = e.file_name().to_string_lossy().to_lowercase();
+                if let Some((pre, post)) = name.split_once('*') {
+                    n.starts_with(pre) && n.ends_with(post)
+                } else {
+                    n == name.to_lowercase()
+                }
+            })
+        })
+    };
+    let missing: Vec<String> = needed.iter().filter(|n| !has(n)).cloned().collect();
+    if missing.is_empty() {
+        return String::new();
+    }
+    format!(
+        "CUDA build without the CUDA runtime ({}): llama-server runs on the CPU. Update reinstalls it with the runtime.",
+        missing.join(", ")
+    )
+}
+
+pub(crate) fn detect_ollama() -> Value {
+    let home = home();
+    let localapp = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|| home.clone());
+    let cands = [
+        home.join(".local").join("bin").join("ollama"),
+        home.join("ollama").join("bin").join("ollama"),
+        PathBuf::from("/usr/local/bin/ollama"),
+        // Windows (winget / OllamaSetup.exe): a per-user install, visible
+        // before the backend's PATH picks it up
+        localapp.join("Programs").join("Ollama").join("ollama.exe"),
+    ];
+    let mut binary = cands.iter().find(|c| c.exists()).map(|c| c.display().to_string());
+    if binary.is_none() {
+        binary = which("ollama").map(|p| p.to_string_lossy().into_owned());
+    }
+    let mut out = Map::new();
+    out.insert("installed".into(), json!(false));
+    out.insert("version".into(), Value::Null);
+    out.insert("installed_at".into(), Value::Null);
+    out.insert("detail".into(), json!(""));
+    if let Some(binary) = binary {
+        out.insert("installed".into(), json!(true));
+        out.insert("detail".into(), json!(&binary));
+        out.insert("installed_at".into(), iso_mtime(Path::new(&binary)));
+        let mut markers = vec![home.join("ollama").join(".version")];
+        if let Ok(resolved) = PathBuf::from(&binary).canonicalize() {
+            markers.push(resolved.parent().map(|p| p.to_path_buf()).unwrap_or_default().parent().map(|p| p.to_path_buf()).unwrap_or_default().join(".version"));
+        }
+        for marker in markers {
+            if marker.exists() {
+                // Python sets version then breaks unconditionally — the FIRST
+                // existing marker wins even when it reads empty.
+                if let Some(text) = read_lossy(&marker) {
+                    let first = text.trim().lines().next().unwrap_or("");
+                    out.insert("version".into(), json!(py_trunc(first, 60)));
+                }
+                break;
+            }
+        }
+    } else {
+        out.insert("detail".into(), json!("no ollama binary or docker image"));
+    }
+    Value::Object(out)
+}
+
+// ---------------------------------------------------------------------------
+// media backend cards (localai / litellm in the status sweep; the whole
+// slug set is served so the media poller tail can reuse it)
+// ---------------------------------------------------------------------------
+
+/// installer.py read-side lossy text (bytes -> String, invalid UTF-8 U+FFFD).
+pub(crate) fn read_lossy(p: &Path) -> Option<String> {
+    std::fs::read(p).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
+fn media_dir(slug: &str) -> PathBuf {
+    let raw = MEDIA_BACKENDS
+        .iter()
+        .find(|(s, _)| *s == slug)
+        .map(|(_, d)| if d.is_empty() { format!("~/{}", slug) } else { d.to_string() })
+        .unwrap_or_else(|| format!("~/{}", slug));
+    PathBuf::from(expanduser(&raw))
+}
+
+pub(crate) fn localai_binary() -> PathBuf {
+    // The LocalAI CLI for this platform. One name rule, used by the installer
+    // card's detection AND the gallery 'models install' path.
+    media_dir("localai").join(exe_name("local-ai"))
+}
+
+// ---------------------------------------------------------------------------
+// version memo (installer._MEDIA_VER_MEMO + _LITELLM_PROXY_MEMO)
+//
+// Heavyweight Python CLIs (litellm imports the world: ~6s cold) make every
+// status recompute crawl, and the version only changes when the launcher
+// itself changes. Memo keyed by launcher path + mtime, disk-backed beside the
+// other runtime state (config/cli_versions.json) so restarts don't repay the
+// cold start. Same file, same shape as the Python side — both writers keep
+// the other's keys.
+// ---------------------------------------------------------------------------
+
+fn ver_memo_file() -> PathBuf {
+    let cfg_dir = std::env::var_os("LLM_MANAGER_CONFIG_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("config"));
+    cfg_dir.join("cli_versions.json")
+}
+
+#[derive(Default)]
+struct VerMemo {
+    loaded: bool,
+    // str(tell) -> (launcher mtime, parsed version)
+    versions: HashMap<String, (f64, String)>,
+    // str(exe) -> has-proxy
+    proxy: HashMap<String, bool>,
+}
+
+fn ver_memo() -> &'static Mutex<VerMemo> {
+    static M: OnceLock<Mutex<VerMemo>> = OnceLock::new();
+    M.get_or_init(|| {
+        let mut m = VerMemo::default();
+        // _ver_memo_load + _proxy_memo_load (missing/garbled file = empty memo)
+        if let Some(text) = read_lossy(&ver_memo_file()) {
+            if let Ok(raw) = serde_json::from_str::<Value>(&text) {
+                if let Some(vs) = raw.get("versions").and_then(|v| v.as_object()) {
+                    for (k, v) in vs {
+                        if let (Some(mt), Some(ver)) = (
+                            v.get("mtime").and_then(|x| x.as_f64()),
+                            v.get("version").and_then(|x| x.as_str()),
+                        ) {
+                            m.versions.entry(k.clone()).or_insert((mt, ver.to_string()));
+                        }
+                    }
+                }
+                if let Some(ps) = raw.get("proxy").and_then(|v| v.as_object()) {
+                    for (k, ok) in ps {
+                        if let Some(ok) = ok.as_bool() {
+                            m.proxy.entry(k.clone()).or_insert(ok);
+                        }
+                    }
+                }
+            }
+        }
+        m.loaded = true;
+        Mutex::new(m)
+    })
+}
+
+fn ver_memo_save_locked(m: &VerMemo) {
+    // One file, one writer shape: read the existing doc first so a concurrent
+    // Python-side writer's keys are not dropped.
+    let mut doc = read_lossy(&ver_memo_file())
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .unwrap_or_else(|| json!({}));
+    if !doc.is_object() {
+        doc = json!({});
+    }
+    let mut versions = Map::new();
+    for (k, (mt, ver)) in &m.versions {
+        versions.insert(k.clone(), json!({"mtime": mt, "version": ver}));
+    }
+    let mut proxy = Map::new();
+    for (k, ok) in &m.proxy {
+        proxy.insert(k.clone(), json!(ok));
+    }
+    doc["versions"] = Value::Object(versions);
+    doc["proxy"] = Value::Object(proxy);
+    let f = ver_memo_file();
+    if let Some(parent) = f.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp = f.with_extension("tmp");
+    if let Ok(text) = serde_json::to_string(&doc) {
+        if std::fs::write(&tmp, text).is_ok() {
+            let _ = std::fs::rename(&tmp, &f);
+        }
+    }
+}
+
+pub(crate) fn cli_version(tell: &Path, timeout_s: u64) -> Option<String> {
+    let mt = tell.metadata().and_then(|m| m.modified()).ok().map(|t| {
+        t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
+    }).unwrap_or(0.0);
+    let key = tell.display().to_string();
+    {
+        let guard = ver_memo().lock().unwrap();
+        if let Some((h, ver)) = guard.versions.get(&key) {
+            if *h == mt {
+                return Some(ver.clone());
+            }
+        }
+    }
+    let mut ver: Option<String> = None;
+    let ts = tell.display().to_string();
+    let (rc, vtxt) = run_cmd(&[&ts, "--version"], timeout_s);
+    let _ = rc; // the parse below is the judge, as in Python
+    if let Some(c) = re(r"(\d+(?:\.\d+)+)").captures(&vtxt) {
+        ver = Some(c[1].to_string());
+    }
+    if let Some(v) = &ver {
+        // never cache a failed probe — a transient timeout must retry next time
+        let mut guard = ver_memo().lock().unwrap();
+        guard.versions.insert(key, (mt, v.clone()));
+        ver_memo_save_locked(&guard);
+    }
+    ver
+}
+
+/// Whether a discovered launcher's interpreter can import litellm.proxy —
+/// the proxy needs the [proxy] extras, bare `pip install litellm` cannot serve.
+/// Checked once per path (the import is slow, like --version).
+fn litellm_has_proxy(exe: &Path) -> bool {
+    let key = exe.display().to_string();
+    {
+        let guard = ver_memo().lock().unwrap();
+        if let Some(ok) = guard.proxy.get(&key) {
+            return *ok;
+        }
+    }
+    let mut ok = false;
+    if cfg!(windows) {
+        // Windows launchers are PE stubs, not shebang scripts, so the
+        // interpreter is the Scripts-dir sibling.
+        let py = exe.parent().map(|p| p.join("python.exe")).unwrap_or_default();
+        if py.is_file() {
+            let pys = py.display().to_string();
+            ok = run_cmd(&[&pys, "-c", "import litellm.proxy"], 30).0 == 0;
+        }
+    } else {
+        // absolute-shebang only: pip/venv launchers are, env-style ones we
+        // cannot resolve reliably here.
+        if let Some(text) = read_lossy(exe) {
+            let shebang = text.lines().next().unwrap_or("").to_string();
+            if let Some(rest) = shebang.strip_prefix("#!") {
+                let parts: Vec<&str> = rest.trim().split_whitespace().collect();
+                if parts.len() == 1 {
+                    let py = parts[0];
+                    if !py.is_empty() && Path::new(py).is_file() {
+                        ok = run_cmd(&[py, "-c", "import litellm.proxy"], 30).0 == 0;
+                    }
+                }
+            }
+        }
+    }
+    let mut guard = ver_memo().lock().unwrap();
+    guard.proxy.insert(key, ok);
+    ver_memo_save_locked(&guard);
+    ok
+}
+
+pub(crate) fn litellm_binary(d: &Path) -> Option<PathBuf> {
+    // (launcher, vendored) for the LiteLLM gateway: vendored venv first, else
+    // a verified system proxy. Vendored-ness is not part of the probe answer.
+    let vendored = if cfg!(windows) {
+        d.join("venv").join("Scripts").join("litellm.exe")
+    } else {
+        d.join("venv").join("bin").join("litellm")
+    };
+    if vendored.exists() {
+        return Some(vendored);
+    }
+    let mut cands: Vec<PathBuf> = Vec::new();
+    if let Some(w) = which("litellm") {
+        cands.push(w);
+    }
+    if cfg!(windows) {
+        // pip --user and python.org installs land in a versioned Scripts dir.
+        for base in ["~/AppData/Local/Programs/Python", "~/AppData/Roaming/Python"] {
+            let b = PathBuf::from(expanduser(base));
+            if b.is_dir() {
+                let mut hits: Vec<PathBuf> = std::fs::read_dir(&b)
+                        .map(|rd| {
+                            rd.flatten()
+                                .filter_map(|e| {
+                                    let p = e.path().join("Scripts").join("litellm.exe");
+                                    p.is_file().then_some(p)
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                hits.sort();
+                cands.extend(hits);
+            }
+        }
+    } else {
+        for extra in ["~/.local/bin/litellm", "~/.pyenv/shims/litellm"] {
+            let p = PathBuf::from(expanduser(extra));
+            if p.exists() {
+                cands.push(p);
+            }
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    for c in cands {
+        let rp = c.canonicalize().unwrap_or_else(|_| c.clone());
+        if !seen.insert(rp) {
+            continue;
+        }
+        if litellm_has_proxy(&c) {
+            return Some(c);
+        }
+    }
+    None
+}
+
+pub(crate) fn detect_media_backend(slug: &str) -> Value {
+    let d = media_dir(slug);
+    let mut out = Map::new();
+    out.insert("installed".into(), json!(false));
+    out.insert("dir".into(), json!(d.display().to_string()));
+    out.insert("version".into(), Value::Null);
+    out.insert("detail".into(), json!(""));
+    // Installed? per backend — each has its own tell.
+    let mut tell: Option<PathBuf> = match slug {
+        "invokeai" => Some(venv_bin(&d.join(".venv"), "invokeai-web")),
+        "wangp" => Some(d.join("wgp.py")),
+        "acestep" => Some(d.join(".venv").join("bin").join("acestep")),
+        "diffrhythm" => Some(d.join("infer").join("infer.py")),
+        "localai" => Some(localai_binary()),
+        "litellm" => Some(d.join("venv").join("bin").join("litellm")), // replaced below
+        "musicgpt" => Some(d.join("musicgpt")),
+        "sglang" => Some(d.join(".venv").join("bin").join("sglang")),
+        "tensorrt" => Some(d.join(".venv").join("bin").join("trtllm-serve")),
+        "llamafile" => Some(d.join(exe_name("llamafile"))),
+        _ => None,
+    };
+    if slug == "litellm" {
+        // vendored venv OR a discovered system proxy (see litellm_binary)
+        tell = litellm_binary(&d);
+    }
+    if slug == "koboldcpp" {
+        // One .exe tells the whole story; only its name changes per platform.
+        let names = [exe_name("koboldcpp"), exe_name("koboldcpp-nocuda")];
+        tell = Some(
+            names.iter().map(|n| d.join(n)).find(|p| p.exists()).unwrap_or_else(|| d.join(&names[0])),
+        );
+    }
+    if slug == "basalt" {
+        let exe = exe_name("basalt");
+        let cand = d.join("bin").join(&exe);
+        tell = Some(if cand.exists() { cand } else { d.join(&exe) });
+    }
+    if slug == "fugue" {
+        let cand = d.join("fugue");
+        tell = Some(if cand.exists() {
+            cand
+        } else {
+            let mut imgs: Vec<PathBuf> = std::fs::read_dir(&d)
+                .map(|rd| {
+                    rd.flatten()
+                        .map(|e| e.path())
+                        .filter(|p| {
+                            p.file_name()
+                                .map(|n| {
+                                    let n = n.to_string_lossy();
+                                    n.starts_with("Fugue") && n.ends_with(".AppImage")
+                                })
+                                .unwrap_or(false)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            imgs.sort();
+            imgs.pop().unwrap_or_default() // None when empty -> .exists() is false
+        });
+    }
+    let Some(tell) = tell.filter(|t| !t.as_os_str().is_empty() && t.exists()) else {
+        return Value::Object(out);
+    };
+    out.insert("installed".into(), json!(true));
+    out.insert("detail".into(), json!(tell.display().to_string()));
+    if slug == "litellm" {
+        // version comes from the CLI itself (pip install, no git checkout);
+        // memoized because litellm --version cold-starts ~6s
+        out.insert("version".into(), cli_version(&tell, 25).map(|v| json!(v)).unwrap_or(Value::Null));
+    }
+    if cfg!(windows) {
+        // Our installers record the release tag they downloaded, and the card
+        // reads that instead of running the binary (koboldcpp.exe --help opens
+        // its GUI; local-ai.exe / llamafile.exe are hundreds of MB per spawn).
+        const WIN_VERSION_STAMPS: [(&str, &str); 3] = [
+            ("koboldcpp", "koboldcpp.version"),
+            ("localai", "local-ai.version"),
+            ("llamafile", "llamafile.version"),
+        ];
+        if let Some((_, stamp)) = WIN_VERSION_STAMPS.iter().find(|(s, _)| *s == slug) {
+            // .strip() or None — an empty stamp answers null, not a skip.
+            let t = read_lossy(&d.join(stamp)).map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+            out.insert("version".into(), t.map(|t| json!(t)).unwrap_or(Value::Null));
+        }
+    }
+    if d.join(".git").exists() {
+        let dir = d.display().to_string();
+        let (_, vtxt) = run_cmd(&["git", "-C", &dir, "describe", "--tags", "--always"], 10);
+        let v = vtxt.trim().to_string();
+        out.insert("version".into(), if v.is_empty() { Value::Null } else { json!(v) });
+    }
+    Value::Object(out)
+}
+
+/// platform_compat.venv_bin: <venv>\Scripts\base.exe on Windows, <venv>/bin/base here.
+fn venv_bin(venv_dir: &Path, base: &str) -> PathBuf {
+    if cfg!(windows) {
+        venv_dir.join("Scripts").join(format!("{base}.exe"))
+    } else {
+        venv_dir.join("bin").join(base)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Vendor support + 'in use' detection for ALL installer cards.
+//
+// MAIN_GPU_SUPPORT mirrors each project's hardware docs (Dec 2026), same
+// yes/partial/no language as MEDIA_BACKENDS gpus. 'active' answers "which
+// vendor stack is this install actually built/runs on" — detected from
+// install artifacts only (torch wheel tag, CMake flags, bundled runtime dirs,
+// binary names), with the host GPU vendor as fallback for installs that
+// bundle every runtime (Ollama, LM Studio). Never guesses when unsure:
+// active=None keeps the plain support chips.
+// ---------------------------------------------------------------------------
+
+const MAIN_GPU_SUPPORT: [(&str, [(&str, &str); 4]); 9] = [
+    ("vllm", [("nvidia", "yes"), ("amd", "yes"), ("intel", "partial"), ("cpu", "partial")]),
+    ("paiton", [("nvidia", "no"), ("amd", "yes"), ("intel", "no"), ("cpu", "no")]),
+    ("paiton_docker", [("nvidia", "no"), ("amd", "yes"), ("intel", "no"), ("cpu", "no")]),
+    ("radiance", [("nvidia", "no"), ("amd", "yes"), ("intel", "no"), ("cpu", "no")]),
+    ("lmstudio", [("nvidia", "yes"), ("amd", "yes"), ("intel", "partial"), ("cpu", "partial")]),
+    ("llamacpp", [("nvidia", "yes"), ("amd", "yes"), ("intel", "yes"), ("cpu", "yes")]),
+    ("ollama", [("nvidia", "yes"), ("amd", "yes"), ("intel", "partial"), ("cpu", "partial")]),
+    ("strata", [("nvidia", "yes"), ("amd", "yes"), ("intel", "yes"), ("cpu", "no")]),
+    ("comfyui", [("nvidia", "yes"), ("amd", "yes"), ("intel", "yes"), ("cpu", "partial")]),
+];
+
+/// Host GPU vendor ('amd'|'nvidia'|'intel'|'unknown'), cached 60 s so the
+/// 4 s status polls do not spawn rocm-smi/nvidia-smi every time.
+pub(crate) fn host_gpu_vendor() -> String {
+    static CACHE: OnceLock<Mutex<(f64, String)>> = OnceLock::new();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    let mut c = CACHE.get_or_init(|| Mutex::new((0.0, "unknown".into()))).lock().unwrap();
+    if now - c.0 > 60.0 {
+        c.0 = now;
+        c.1 = detect_system()
+            .get("vendor")
+            .and_then(|v| v.as_str())
+            .unwrap_or("unknown")
+            .to_string();
+    }
+    c.1.clone()
+}
+
+/// Vendor + stack version from a venv's torch/version.py (file read only,
+/// no python spawn): __version__ carries +rocm6.4 / +cu128 / +xpu tags.
+pub(crate) fn torch_stack(venv_path: &Path) -> Option<Value> {
+    // POSIX venvs: lib/python3.12/site-packages. Windows venvs:
+    // Lib\site-packages (no version dir).
+    let mut paths: Vec<PathBuf> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(venv_path.join("lib")) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            if n.starts_with("python") {
+                paths.push(e.path().join("site-packages").join("torch").join("version.py"));
+            }
+        }
+    }
+    paths.push(venv_path.join("Lib").join("site-packages").join("torch").join("version.py"));
+    for vf in paths {
+        let Some(txt) = read_lossy(&vf) else { continue };
+        let Some(m) = re(r#"__version__\s*=\s*['"]([^'"]+)"#).captures(&txt) else { continue };
+        let v = m[1].to_string();
+        if let Some(mr) = re(r"\+rocm(\d+\.\d+)").captures(&v) {
+            return Some(json!({"vendor": "amd", "stack": format!("ROCm {}", &mr[1])}));
+        }
+        if let Some(mc) = re(r"\+cu(\d{2,3})\b").captures(&v) {
+            let c = &mc[1];
+            return Some(json!({"vendor": "nvidia", "stack": format!("CUDA {}.{c}", &c[..c.len() - 1])}));
+        }
+        if v.contains("+xpu") {
+            return Some(json!({"vendor": "intel", "stack": "XPU/IPEX"}));
+        }
+        return Some(json!({"vendor": "cpu", "stack": "CPU build"}));
+    }
+    None
+}
+
+/// Which GGML backend the llama.cpp build tree was compiled with.
+fn llamacpp_stack() -> Option<Value> {
+    let home = home();
+    for cache in [
+        home.join("llama.cpp").join("build").join("CMakeCache.txt"),
+        home.join("llama.cpp").join("build").join("cuda").join("CMakeCache.txt"),
+    ] {
+        let Some(txt) = read_lossy(&cache) else { continue };
+        let on = |flag: &str| txt.contains(&format!("{flag}:BOOL=ON"));
+        if on("GGML_HIP") {
+            return Some(json!({"vendor": "amd", "stack": "ROCm (HIP)"}));
+        }
+        if on("GGML_CUDA") {
+            return Some(json!({"vendor": "nvidia", "stack": "CUDA (ggml)"}));
+        }
+        if on("GGML_VULKAN") {
+            let v = host_gpu_vendor();
+            let v = if ["amd", "intel", "nvidia"].contains(&v.as_str()) { v } else { "amd".into() };
+            return Some(json!({"vendor": v, "stack": "Vulkan"}));
+        }
+        if on("GGML_SYCL") {
+            return Some(json!({"vendor": "intel", "stack": "SYCL"}));
+        }
+        // First readable cache decides: no accelerator flag = CPU build.
+        return Some(json!({"vendor": "cpu", "stack": "CPU build"}));
+    }
+    None
+}
+
+/// Ollama bundles runtimes as subdirs (rocm, cuda_v12, cuda_v13, ggml-cpu*).
+/// Installed runtimes + the host GPU vendor decide which one is in use.
+fn ollama_stack() -> Option<Value> {
+    let home = home();
+    let mut runtimes: Vec<&'static str> = Vec::new();
+    macro_rules! add {
+        ($v:expr) => {
+            if !runtimes.contains(&$v) {
+                runtimes.push($v);
+            }
+        };
+    }
+    for root in [
+        home.join(".ollama").join("lib").join("ollama"),
+        home.join("ollama").join("lib").join("ollama"),
+        PathBuf::from("/usr/local/lib/ollama"),
+        PathBuf::from("/usr/lib/ollama"),
+    ] {
+        let Ok(rd) = std::fs::read_dir(&root) else { continue };
+        let names: Vec<String> = rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        if names.iter().any(|n| n.starts_with("rocm")) {
+            add!("amd");
+        }
+        if names.iter().any(|n| n.starts_with("cuda_v")) {
+            add!("nvidia");
+        }
+        if names.iter().any(|n| n.starts_with("ggml-cpu")) {
+            add!("cpu");
+        }
+    }
+    if runtimes.is_empty() {
+        return None;
+    }
+    let v = host_gpu_vendor();
+    // Python's fallback is next(iter(runtimes)) over a set — the tie order is
+    // hash-dependent there; fixed (amd, nvidia, cpu) order is the stable
+    // reading of the same rule.
+    let pick = if runtimes.contains(&v.as_str()) && v != "cpu" {
+        v.clone()
+    } else if runtimes.contains(&"cpu") {
+        "cpu".to_string()
+    } else {
+        ["amd", "nvidia", "cpu"].iter().find(|r| runtimes.contains(r)).unwrap_or(&"amd").to_string()
+    };
+    let label = match pick.as_str() {
+        "amd" => "ROCm runtime",
+        "nvidia" => "CUDA runtime",
+        _ => "CPU runtime",
+    };
+    Some(json!({"vendor": pick, "stack": label}))
+}
+
+/// {'gpus': ..., 'active': {'vendor','stack'} | None} for a main tool.
+/// det = that tool's detect_* output (used for version-derived stacks).
+pub(crate) fn main_gpu_info(slug: &str, det: Option<&Value>) -> Option<Value> {
+    let (_, chips) = MAIN_GPU_SUPPORT.iter().find(|(s, _)| *s == slug)?;
+    let gpus = {
+        let mut m = Map::new();
+        for (k, v) in chips {
+            m.insert((*k).to_string(), json!(*v));
+        }
+        Value::Object(m)
+    };
+    let mut active: Option<Value> = None;
+    let detd = det.cloned().unwrap_or(Value::Null);
+    let installed = detd.get("installed").and_then(|v| v.as_bool()).unwrap_or(false);
+    if installed {
+        let host = host_gpu_vendor();
+        match slug {
+            "vllm" => {
+                if let Some(rv) = detd.get("rocm_version").and_then(|v| v.as_str()) {
+                    active = Some(json!({"vendor": "amd", "stack": format!("ROCm {rv}")}));
+                } else if let Some(cv) = detd.get("cuda_version").and_then(|v| v.as_str()) {
+                    active = Some(json!({"vendor": "nvidia", "stack": format!("CUDA {cv}")}));
+                }
+            }
+            "comfyui" => {
+                let dir = detd.get("dir").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("~/ComfyUI-plain").to_string();
+                active = torch_stack(&PathBuf::from(expanduser(&dir)).join(".venv"));
+            }
+            "llamacpp" => active = llamacpp_stack(),
+            "ollama" => active = ollama_stack(),
+            "paiton" => {
+                let v = torch_stack(&PathBuf::from(expanduser("~/vllm-venv")));
+                active = Some(v.unwrap_or_else(|| json!({"vendor": "amd", "stack": "ROCm kernels"})));
+            }
+            "paiton_docker" | "radiance" => {
+                active = Some(json!({"vendor": "amd", "stack": "ROCm (docker image)"}));
+            }
+            "strata" => {
+                let fam = detd.get("family_backend").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let vmap = [("rocm", "amd"), ("sycl", "intel"), ("cuda", "nvidia")];
+                let vendor = vmap.iter().find(|(k, _)| *k == fam).map(|(_, v)| *v).unwrap_or("amd");
+                let family = detd.get("family").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("ROCm").to_string();
+                active = Some(json!({"vendor": vendor, "stack": format!("{family} (docker image)")}));
+            }
+            "lmstudio" => {
+                if ["amd", "nvidia", "intel"].contains(&host.as_str()) {
+                    active = Some(json!({"vendor": &host, "stack": "bundled runtime"}));
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(json!({"gpus": gpus, "active": active.unwrap_or(Value::Null)}))
 }
