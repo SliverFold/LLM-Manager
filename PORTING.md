@@ -1624,13 +1624,40 @@ Peers splits like the ledger: MANAGER_PEERS_OWNER=shell gates BOTH sides.
   hello 30 s; others probed every 20 s; fails>=3 => unreachable). The
   shared token is re-read from security.env each tick — Python's
   configure(token=...) had no shell equivalent, polling the file matches.
-- Deliberately NOT ported yet (P2): mDNS announce/browse (zeroconf) —
-  while that is true the snapshot says mdns:false. The SERVING pair
-  (/api/peer/hello, /api/peer/services) stays backend-side by design:
-  probes land on the API port with that process's live identity, and both
-  processes read the same instance.id file, so identity cannot fork.
-- Live state: flag UNSET — the flag-off arms (all five routes relay)
-  are production; enabling is one security.env line + restart both units.
+- Live state (updated 2026-12-28): flag SET in live security.env —
+  peers is fully Rust (store, poller, mDNS). Verified both sides' boot
+  logs, /api/peers mdns:true, and a zeroconf browser seeing exactly one
+  announce (server llm-<id>.local., TXT id/name/ver/api_port, api_port
+  9000). The SERVING pair (/api/peer/hello, /api/peer/services) stays
+  backend-side by design: probes land on the API port with that
+  process's live identity, and both processes read the same
+  instance.id file, so identity cannot fork.
+
+Phase P2: mDNS in the shell (2026-12-28, 53cc0951 on rust-port)
+- crates/manager-server/src/peers.rs: mdns-sd daemon = python's
+  zeroconf singleton: one announce+browse per process, re-armed by the
+  poller when HOST flips to 0.0.0.0, taken down when it flips away
+  (browse stop + cache expiry -> 'found' rows drop, manual/paired stay).
+- net_status::lan_ip() (route-probe src, cached 30 s) mirrors peers.py's
+  _lan_ip; /api/peers gained 'mdns' (peers.py's _zc is not None),
+  .shell/info gained 'mdns' (app.py's is_running stand-in).
+- CRITICAL: the announcement hostname must be llm-<id>.local. (what
+  zeroconf defaults server= to). Two instances announcing the same
+  hostname on one LAN silently kill each other's registration —
+  mdns-sd's proactive probing drops the duplicate and register() still
+  returns Ok. That bug cost a whole debug session: the symptom is
+  browse works, announce is invisible to everyone.
+- Tests: tests/test_shell_parity_phase_p2.py (Linux-only): two flag-on
+  shells discover each other (never themselves, state 'found',
+  api_base = LAN ip + api_port), a paired peer that re-appears keeps
+  name/token and only re-aims api_base, HOST flip-off tears mdns down
+  and prunes found rows, and the interop driver imports the REAL
+  peers.py with zeroconf in the backend venv and proves both
+  directions: zeroconf sees the mdns-sd announce and vice versa.
+- Live units: vllm-manager-backend + llm-manager-rust restarted; the
+  shell's store lives at LLM_MANAGER_CONFIG_DIR (/home/j/.local/share/
+  llm-manager/config/peers.json), not the backend's config dir — the
+  two share security.env, not the store path.
 
 Parity: tests/test_shell_parity_phase_p1.py — fake backend serves the
 SERVING pair + a byte-exact /api/peers relay stand-in: flag-off relay is
