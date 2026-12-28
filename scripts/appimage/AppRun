@@ -106,6 +106,41 @@ load_security_env() {
     if [ -f "$f" ]; then set -a; . "$f"; set +a; break; fi
   done
 }
+ensure_ledger_owner_default() {
+  # F.1c: when the AppImage runs BOTH ends (own backend + Rust shell), the
+  # shell owns totals.json/power_usage.json — the product default that the
+  # live cutover proved. Explicit settings always win (any value of
+  # MANAGER_LEDGER_OWNER in security.env is left alone), attach mode never
+  # touches it, and a line we injected is removed again when shell mode
+  # turns off — a backend flagged shell-owned with no shell running would
+  # freeze the ledger forever.
+  local f="$CFG/security.env" tmp
+  if [ "${MANAGER_SHELL:-0}" = 1 ] && [ "${1:-}" = own ]; then
+    if [ -n "${MANAGER_LEDGER_OWNER:-}" ] \
+       || { [ -f "$f" ] && grep -q '^MANAGER_LEDGER_OWNER=' "$f"; }; then
+      return 0
+    fi
+    MANAGER_LEDGER_OWNER=shell; export MANAGER_LEDGER_OWNER
+    tmp="$f.tmp.$$"
+    { [ -f "$f" ] && cat "$f"
+      echo '# AppImage default: the Rust shell owns the totals ledger'
+      echo 'MANAGER_LEDGER_OWNER=shell'; } >"$tmp"
+    chmod 600 "$tmp" 2>/dev/null || true
+    mv "$tmp" "$f"
+    return 0
+  fi
+  # shell mode off (or attach): retire OUR marker pair only.
+  [ -f "$f" ] || return 0
+  grep -qF '# AppImage default: the Rust shell owns the totals ledger' "$f" || return 0
+  tmp="$f.tmp.$$"
+  grep -vF -e '# AppImage default: the Rust shell owns the totals ledger' \
+          -e 'MANAGER_LEDGER_OWNER=shell' "$f" >"$tmp" || true
+  chmod 600 "$tmp" 2>/dev/null || true
+  mv "$tmp" "$f"
+  [ "${MANAGER_LEDGER_OWNER:-}" = shell ] && unset MANAGER_LEDGER_OWNER
+  return 0
+}
+
 
 # Resolve which API the frontend proxies: explicit API_URL (ports.env) wins;
 # otherwise ATTACH to a Manager that is ALREADY RUNNING (the systemd install,
@@ -158,6 +193,7 @@ do_start() {
   # Deciding a fresh start: attach to an already-running Manager if one
   # answers, otherwise this AppImage runs (and owns) its own backend.
   resolve_api
+  ensure_ledger_owner_default "$([ "$EXT_API" -eq 0 ] && echo own || echo attach)"
   # A running Next proxies the manifest frozen when IT spawned; if the API
   # resolution changed, restart it so the repoint below takes effect.
   local i
@@ -457,6 +493,8 @@ UNIT_DIR="$HOME/.config/systemd/user"
 
 do_install_service() {
   sync_payload
+  load_security_env
+  ensure_ledger_owner_default own
   # Service mode must be self-contained (starts at login): the units always
   # run their own backend, so an attach resolution from this shell must not
   # leak into the frontend unit's API_URL.
