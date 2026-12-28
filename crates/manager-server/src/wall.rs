@@ -365,16 +365,27 @@ pub fn net_pw_message() -> &'static str {
 /// state from the clone's copy and silently disagree after any Settings
 /// toggle. Env override wins, then repo_dir/config/security.env.
 pub(crate) fn security_env_text() -> String {
+    match security_env_path() {
+        Some(p) => std::fs::read_to_string(p).unwrap_or_default(),
+        None => String::new(),
+    }
+}
+
+/// The same resolution as a function, so a writer can target exactly the file
+/// the gate reads (`POST /api/auth/wall-local` in auth_write.rs). One place
+/// decides, or the gate and the writer can disagree about WHICH security.env
+/// they are arguing over.
+pub fn security_env_path() -> Option<std::path::PathBuf> {
     if let Some(p) = std::env::var("LLM_MANAGER_SECURITY_ENV")
         .ok()
         .filter(|s| !s.trim().is_empty())
     {
-        return std::fs::read_to_string(p.trim()).unwrap_or_default();
+        return Some(std::path::PathBuf::from(p.trim()));
     }
-    match paths().repo_dir.as_ref() {
-        Some(repo) => std::fs::read_to_string(repo.join("config").join("security.env")).unwrap_or_default(),
-        None => String::new(),
-    }
+    paths()
+        .repo_dir
+        .as_ref()
+        .map(|repo| repo.join("config").join("security.env"))
 }
 
 pub(crate) fn security_env_value(key: &str) -> String {
@@ -401,6 +412,20 @@ pub fn wall_local_browser() -> bool {
 /// and a token can never be *verified* while the backend is down anyway —
 /// remote callers get denied either way, and the probe path (backend up)
 /// checks every key through the real gate.
+/// `AUTH_FILE` (app.py:80): `~/.local/share/llm-manager/auth.json`, overridable
+/// for tests the way the other stores are (`LLM_MANAGER_CONFIG_DIR`,
+/// `LLM_MANAGER_SECURITY_ENV`). One path for reader and writer, or the shell can
+/// save a password into one file and knock on another.
+pub fn auth_json_path() -> Option<std::path::PathBuf> {
+    if let Some(p) = std::env::var("LLM_MANAGER_AUTH_FILE")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+    {
+        return Some(std::path::PathBuf::from(p.trim()));
+    }
+    crate::home_logs::home_dir().map(|h| h.join(".local/share/llm-manager/auth.json"))
+}
+
 pub fn net_key_active() -> bool {
     if !std::env::var("MANAGER_TOKEN").unwrap_or_default().trim().is_empty() {
         return true;
@@ -410,11 +435,10 @@ pub fn net_key_active() -> bool {
     }
     // One home rule for the whole shell: ntpath ignores HOME, so reading HOME
     // first here would look for auth.json in a folder the backend never uses.
-    if let Some(home) = crate::home_logs::home_dir() {
-        let auth = home.join(".local/share/llm-manager/auth.json");
+    if let Some(auth) = auth_json_path() {
         if let Ok(txt) = std::fs::read_to_string(auth) {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
-                if v.get("hash").and_then(|h| h.as_str()).map(|h| !h.is_empty()).unwrap_or(false) {
+                if v.get("token_hash").and_then(|h| h.as_str()).map(|h| !h.is_empty()).unwrap_or(false) {
                     return true;
                 }
             }

@@ -64,6 +64,47 @@ pub fn py_dump_opts(payload: &Value, indent: usize, ensure_ascii: bool) -> Strin
     out
 }
 
+/// `json.dumps(payload)` with no `indent` — the flat form, whose separators are
+/// `, ` and `: ` (Python changes its separators only when `indent` is set).
+/// `~/.local/share/llm-manager/auth.json` is written exactly this way by
+/// `_auth_set` (app.py:90), and its keys are in call order, not sorted.
+pub fn py_dump_flat(payload: &Value) -> String {
+    let mut out = String::new();
+    dump_flat_into(payload, &mut out);
+    out
+}
+
+fn dump_flat_into(v: &Value, out: &mut String) {
+    match v {
+        Value::Object(map) if map.is_empty() => out.push_str("{}"),
+        Value::Object(map) => {
+            out.push('{');
+            for (i, (k, val)) in map.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                out.push_str(&py_str(k, true));
+                out.push_str(": ");
+                dump_flat_into(val, out);
+            }
+            out.push('}');
+        }
+        Value::Array(items) if items.is_empty() => out.push_str("[]"),
+        Value::Array(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                dump_flat_into(item, out);
+            }
+            out.push(']');
+        }
+        Value::String(s) => out.push_str(&py_str(s, true)),
+        other => dump_into(other, 0, 0, true, out),
+    }
+}
+
 fn dump_into(v: &Value, level: usize, indent: usize, ensure_ascii: bool, out: &mut String) {
     match v {
         Value::Object(map) if map.is_empty() => out.push_str("{}"),

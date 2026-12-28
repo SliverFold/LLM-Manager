@@ -1174,3 +1174,51 @@ cannot see.
 Also: the generated write-route classification moved to
 `docs/write_classes.json` (it had landed in the repo root). Ledger after E.3:
 135 non-GET routes, **SHELL 12 / RELAY 123**.
+
+## 2026-12-27 — E.4: the wall's own writes, and the key the gate was reading
+
+The three password routes are now the shell's (`auth_write.rs`):
+`POST /api/auth/set-token`, `POST /api/auth/clear-token`,
+`POST /api/auth/wall-local`. The shell had been *reading* both stores for its
+gate since D.13 (`wall::net_key_active`, `wall::wall_local_browser`) and serving
+the GET sides (`/api/auth/status`, `/api/phone-access`), so the Networking card
+could tell you a password existed and then fail to set one whenever the backend
+was down — the exact state a degraded shell exists for.
+
+Found while wiring it: `net_key_active` looked for the JSON key **`hash`**, but
+app.py's `_auth_set` (app.py:88) has always written **`token_hash`**. The shell
+therefore believed no password existed while a real one sat in the file — and
+that flag picks the denial *message*, so a locked-out phone got "this Manager has
+no network password set" next to a Manager that does. The bug was invisible
+because verification itself goes through the backend's gate, which reads the
+right key. A test now writes through the writer and reads through the gate
+(`the_store_key_the_gate_reads_is_the_key_this_writes`), so the two halves cannot
+drift apart again; `wall::auth_json_path()` is the single place that path is
+decided, with the usual `LLM_MANAGER_AUTH_FILE` override for tests.
+
+`auth.json` is the first file in this port that a *foreign* process must read
+byte-for-byte: the backend hashes the incoming password and compares it to what
+this file holds. So `sha256.rs` is a from-definition SHA-256 (no new dependency)
+pinned to CPython's `hashlib` on seven vectors — empty, ASCII, 55/56/64-byte
+block boundaries, 119-byte two-block, unicode — and the acceptance test asserts
+the stored digest equals `hashlib.sha256(token)`. The file shape is
+`json.dumps(...)` **with no indent**, which is the third dump style in this repo
+(services 4/sort, settings 2/no-sort, auth flat/no-sort) — `py_dump_flat` now
+covers it. `security.env` follows `_read_security_env`/`_write_security_env`
+exactly, including the quirk that a rewrite drops comments and bare lines
+because the parser never saw them, and it writes through the same
+`<name>.tmp` + `chmod 600` + rename dance.
+
+Deliberate deviations, both recorded in the module header: the shell can set
+`MANAGER_WALL_LOCAL_BROWSER` in *its own* environment but cannot reach the
+backend's, which loads that file through `EnvironmentFile=` — so the switch lands
+on this process at once and on the backend at its next start (the wall that is
+actually felt is the one on the dashboard port, which is this process). And a
+write error returns the port's usual JSON 500 where Flask would have emitted its
+HTML error page; the status is what any client branches on.
+
+The `wall-local` test also pins the line app.py draws (app.py:367): with the
+switch on, a local **browser** — `Sec-Fetch-Mode` is what makes a caller
+tellable — is stopped, a local script is not.
+
+Ledger after E.4: 135 non-GET routes, **SHELL 15 / RELAY 120**.

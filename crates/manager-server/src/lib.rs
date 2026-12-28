@@ -26,6 +26,7 @@ use tower::ServiceExt;
 use tower_http::services::ServeDir;
 
 pub mod autostart;
+pub mod auth_write;
 pub mod benchmarks;
 pub mod config_read;
 pub mod config_write;
@@ -53,6 +54,7 @@ pub mod stale;
 pub mod system_state;
 pub mod service_cfg;
 pub mod settings_write;
+pub mod sha256;
 pub mod service_logs;
 pub mod wall;
 
@@ -119,6 +121,8 @@ async fn shell_info() -> impl IntoResponse {
             "GET /api/models/browse",
             "GET /api/installer/radiance/models",
             "GET /api/auth/status (gate-exempt like app.py: header walls only)",
+            "POST /api/auth/{set-token,clear-token} (auth.json rewritten as app.py's _auth_set dumps it: flat separators, call-order keys, 0600, only sha256(token) on disk; 8\u{2013}128 printable characters, 409 while MANAGER_TOKEN owns the password)",
+            "POST /api/auth/wall-local (config/security.env rewritten in _read/_write_security_env's order, comments and bare lines dropped like Python drops them; refused with a 409 until a password exists)", 
             "GET /api/phone-access",
             "GET /api/network-info",
             "GET /api/hermes/profiles",
@@ -375,6 +379,22 @@ pub async fn run() {
         // behind the header walls without the token probe. phone-access POST
         // and the Windows firewall branches stay relayed.
         .route("/api/auth/status", get(net_status::handle_auth_status))
+        // Phase E.4: the three writes on that same wall. The shell has read
+        // auth.json and security.env for its gate since D.13; these are the
+        // writes that make the Networking card work with the backend stopped.
+        // Local callers only (wall::serve_local_write), like app.py.
+        .route(
+            "/api/auth/set-token",
+            axum::routing::post(auth_write::handle_set_token).fallback(api_any),
+        )
+        .route(
+            "/api/auth/clear-token",
+            axum::routing::post(auth_write::handle_clear_token).fallback(api_any),
+        )
+        .route(
+            "/api/auth/wall-local",
+            axum::routing::post(auth_write::handle_wall_local).fallback(api_any),
+        )
         .route(
             "/api/phone-access",
             get(net_status::handle_phone_access).fallback(api_any),
