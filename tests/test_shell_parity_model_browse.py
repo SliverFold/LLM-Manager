@@ -42,9 +42,15 @@ from test_shell_parity_logs import (  # noqa: E402
     Shell,
     StubBackend,
     envelope,
+    home_env,
 )
 
 GIB = 1024**3
+
+# Filled in by the `tree` fixture: which POSIX conveniences this runner allows.
+# Collection-time guards use the OS facts directly; this is for assertions inside
+# a test, where the fixture has already run.
+CAPS = {"symlinks": True, "deny": True}
 
 
 def browse_oracle(home, dir_param):
@@ -108,16 +114,28 @@ def tree(tmp_path_factory):
     (root / "notes.txt").write_text("not a model", encoding="utf-8")
     (root / "archive.gguf.zip").write_bytes(b"z" * 10)
     (root / "café.gguf").write_bytes(b"c" * 10)  # ensure_ascii escapes in the bytes
-    os.symlink(root / "models", root / "linked-dir.gguf")  # a directory with a model suffix
-    os.symlink(root / "gone.gguf", root / "broken.gguf")   # dangling -> size 0, not an error
-    os.chmod(root / "locked", 0)
+    # What this OS will actually let us build. Windows runners without developer
+    # mode refuse os.symlink, and chmod(0) on a directory is not a denial there
+    # (it toggles the read-only bit, not traversal) — so the fixture records what
+    # it managed to create and the two dependent assertions say so too, instead of
+    # the whole file erroring at collection like it did on the first CI run.
+    try:
+        os.symlink(root / "models", root / "linked-dir.gguf")  # dir with a model suffix
+        os.symlink(root / "gone.gguf", root / "broken.gguf")   # dangling -> size 0
+    except (OSError, AttributeError):
+        CAPS["symlinks"] = False
+    if hasattr(os, "geteuid") and os.geteuid() != 0:
+        os.chmod(root / "locked", 0)
+    else:
+        CAPS["deny"] = False
     yield root
-    os.chmod(root / "locked", 0o755)
+    if CAPS["deny"]:
+        os.chmod(root / "locked", 0o755)
 
 
 @pytest.fixture(scope="module")
 def shell(tree):
-    with StubBackend() as stub, Shell(stub.url, str(tree), extra_env={"HOME": str(tree)}) as sh:
+    with StubBackend() as stub, Shell(stub.url, str(tree), extra_env=home_env(tree)) as sh:
         sh.stub = stub
         yield sh
 
@@ -138,14 +156,22 @@ def test_the_whole_listing_is_app_py_s_bytes(tree, shell):
     names = [f["name"] for f in got["files"]]
     assert names == sorted(names)
     assert "notes.txt" not in names and "archive.gguf.zip" not in names
-    assert "broken.gguf" in names, "app.py never calls isfile, so a dangling link is listed"
     sizes = {f["name"]: f["size_gb"] for f in got["files"]}
+    if not CAPS["symlinks"]:  # a runner that refused os.symlink has nothing to check
+        assert "broken.gguf" not in names and "linked-dir.gguf" not in [d["name"] for d in got["dirs"]]
+    # app.py never calls isfile, so a dangling link is listed with size 0 rather
+    # than dropping out of the picker.
+    assert ("broken.gguf" in names) is CAPS["symlinks"]
     assert sizes["tie.gguf"] == 0.12, "Python's round() is banker's, not half-up"
     assert sizes["half.gguf"] == 1.5
     assert sizes["empty.gguf"] == 0.0
-    assert sizes["broken.gguf"] == 0
+    if CAPS["symlinks"]:
+        assert sizes["broken.gguf"] == 0
+    # The backslash has to be spelled in the literal: app.py's jsonify emitted the
+    # eleven ASCII characters of caf\u00e9.gguf for a non-ASCII name, and a bytes
+    # literal's bare \u escape is deprecated (SyntaxWarning now, error later).
     assert b"caf\\u00e9.gguf" in r.content, "ensure_ascii is part of the bytes"
-    assert any(d["name"] == "linked-dir.gguf" for d in got["dirs"]), \
+    assert any(d["name"] == "linked-dir.gguf" for d in got["dirs"]) is CAPS["symlinks"], \
         "a symlinked directory is a directory, even with a model suffix"
 
 
@@ -211,7 +237,10 @@ def test_a_missing_directory_says_so(tree, shell):
     assert r.content == envelope({"success": False, "message": "Not a directory: /nope/not-here"})
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory modes")
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs POSIX directory modes as a non-root user",
+)
 def test_an_unreadable_directory_returns_pythons_oserror_text(tree, shell):
     """app.py's `except Exception as e: jsonify(...str(e)...), 400` shows the
     browser the OSError line. The shell has to produce the same characters —

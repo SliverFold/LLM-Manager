@@ -417,6 +417,16 @@ mod tests {
         serde_json::from_str(&body(r)).unwrap()
     }
 
+    /// How a JSON string literal escapes the path. On Linux this is a no-op and
+    /// the byte test below looks like it proves nothing about separators; on
+    /// Windows it is the whole difference: json.dumps turns C:\Users\x into
+    /// "C:\\Users\\x", and the shell must write the same bytes or the two
+    /// answers are not interchangeable (they decode to the same string, but the
+    /// Phase-D promise is the bytes).
+    fn jstr(path: &str) -> String {
+        path.replace('\\', "\\\\")
+    }
+
     fn fixture_tree() -> std::path::PathBuf {
         // Unique per test: these run in parallel in one process and each one
         // deletes its tree at the end.
@@ -451,14 +461,14 @@ mod tests {
              {{\"name\":\"model.gguf\",\"path\":\"{}\",\"size_gb\":0.0}},\
              {{\"name\":\"weights.bin\",\"path\":\"{}\",\"size_gb\":0.0}}],\
              \"parent\":\"{}\",\"success\":true}}\n",
-            r,
-            py_join(r, "models"),
-            py_join(r, "not.a.model.dir"),
-            py_join(r, "big.gguf"),
-            py_join(r, "empty.gguf"),
-            py_join(r, "model.gguf"),
-            py_join(r, "weights.bin"),
-            py_dirname(r),
+            &jstr(r),
+            &jstr(&py_join(r, "models")),
+            &jstr(&py_join(r, "not.a.model.dir")),
+            &jstr(&py_join(r, "big.gguf")),
+            &jstr(&py_join(r, "empty.gguf")),
+            &jstr(&py_join(r, "model.gguf")),
+            &jstr(&py_join(r, "weights.bin")),
+            &jstr(&py_dirname(r)),
         );
         assert_eq!(got, want);
         let _ = fs::remove_dir_all(&root);
