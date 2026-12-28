@@ -1607,3 +1607,34 @@ The cutover flag is no longer a hand-edit in shipped flows:
   off drops even an unmarked hand-set flag — that IS the F.1c rollback.
 Tests: test_appimage_ledger_default.py, test_rust_live_ledger_flag.py
 (extract-the-function-and-run, no live units touched).
+
+## Phase P0/P1: peers ownership (2026-12-28)
+
+Peers splits like the ledger: MANAGER_PEERS_OWNER=shell gates BOTH sides.
+- P0 (5ce29de2, pushed to main; cherry-picked 33303aed here): app.py boot
+  wiring + phone_access_set respect the flag — Python's announce/browse/
+  poller stand down, its /api/peers* handlers stay (they answer nothing;
+  the shell answers first at :3000). Contract test: test_peers_owner_gate.py.
+- P1 (f3588478): crates/manager-server/src/peers.rs — the store
+  (config/peers.json, json.dumps sorted-by-id indent=1 0600 tmp+rename),
+  instance.id, pairing URL parse (urlsplit/parse_qs shapes), the urllib
+  failure taxonomy (_http code / _err reason[:120]), pair/add/retry/forget,
+  the snapshot (token/fails never leave the box; sorted
+  (state != paired, name)), and the 5-s poller (paired: services 5 s,
+  hello 30 s; others probed every 20 s; fails>=3 => unreachable). The
+  shared token is re-read from security.env each tick — Python's
+  configure(token=...) had no shell equivalent, polling the file matches.
+- Deliberately NOT ported yet (P2): mDNS announce/browse (zeroconf) —
+  while that is true the snapshot says mdns:false. The SERVING pair
+  (/api/peer/hello, /api/peer/services) stays backend-side by design:
+  probes land on the API port with that process's live identity, and both
+  processes read the same instance.id file, so identity cannot fork.
+- Live state: flag UNSET — the flag-off arms (all five routes relay)
+  are production; enabling is one security.env line + restart both units.
+
+Parity: tests/test_shell_parity_phase_p1.py — fake backend serves the
+SERVING pair + a byte-exact /api/peers relay stand-in: flag-off relay is
+byte-identical AND peers.json untouched; flag-on store CRUD pins file
+bytes (indent=1, insertion-order keys, 0600), retry flips found->paired,
+403 flips ->needs_pairing, the 5-s poller tick probes a stale found peer,
+and pairing at your own instance.id is refused.
