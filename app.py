@@ -6569,8 +6569,12 @@ def phone_access_set():
         MANAGER_TOKEN = tok
     else:
         MANAGER_TOKEN = ''
-        _peers_mod.configure(token='')   # shared-token probes stop
-        _peers_mod.stop()                # silent: no announce/browse offline
+        if not _peers_owner_is_shell():
+            _peers_mod.configure(token='')   # shared-token probes stop
+            _peers_mod.stop()                # silent: no announce/browse offline
+        # shell-owned flag: nothing to stop here — the shell re-reads
+        # security.env each poll tick and its probes/announcements die with
+        # the token on its own.
     _write_security_env(kv, order)
     fw_note = _lan_fw_note(want)
     if pc.IS_WINDOWS:
@@ -13306,6 +13310,19 @@ TOTALS_FLUSH_EVERY = 300   # seconds between disk writes (5 min)
 
 def _ledger_owner_is_shell():
     return (os.environ.get('MANAGER_LEDGER_OWNER') or '').strip().lower() == 'shell'
+
+# Peer discovery/pairing ownership (Rust shell port, phase P): with
+# MANAGER_PEERS_OWNER=shell the Rust shell runs the peers module — it owns
+# config/peers.json, the outbound probe loop and mDNS — so this backend must
+# not also poll or write that store. The SERVING side (/api/peer/hello,
+# /api/peer/services) deliberately stays here: inbound probes arrive on the
+# API port directly, and they answer from this process's live identity +
+# service rows, which no shell could know better than we can. instance.id is
+# the one shared file; both sides respect an existing line, so the identity
+# cannot fork. Unset/anything else = today's behaviour (Windows, no-flag
+# Linux: this module keeps doing everything).
+def _peers_owner_is_shell():
+    return (os.environ.get('MANAGER_PEERS_OWNER') or '').strip().lower() == 'shell'
 # ComfyUI history diffing (_comfyui_track_history): scan the newest N
 # prompts per cycle; cap the persisted seen-id set (oldest dropped first).
 COMFYUI_HISTORY_MAX_ITEMS = 200
@@ -19445,21 +19462,25 @@ if __name__ == '__main__':
     # Peer Managers: when Phone/LAN access is on we're reachable anyway —
     # announce on mDNS, browse for peers and poll paired peers' redacted
     # service views. Loopback-only installs stay silent (configure only).
-    try:
-        _pkv, _porder, _ptok, _penabled = _phone_state()
-        _peers_mod.configure(api_port=port, token=_ptok,
-                             lan_ip=(_lan_ip() or ''),
-                             # line 1 of VERSION only: the file's second line is
-                             # the release date, and a peer that put it on the
-                             # wire announced ver="0.5.581\n2026-12-18", so two
-                             # Managers of the same build never matched.
-                             version=_manager_version(),
-                             machine=socket.gethostname(),
-                             gpu_fn=get_gpu_info)
-        if _penabled:
-            _peers_mod.start()
-    except Exception as e:
-        log_issue('peers', f'boot wiring failed: {e}')
+    if _peers_owner_is_shell():
+        print('[boot] peer discovery + pairing owned by the Rust shell '
+              '(MANAGER_PEERS_OWNER=shell) — not started', flush=True)
+    else:
+        try:
+            _pkv, _porder, _ptok, _penabled = _phone_state()
+            _peers_mod.configure(api_port=port, token=_ptok,
+                                 lan_ip=(_lan_ip() or ''),
+                                 # line 1 of VERSION only: the file's second line is
+                                 # the release date, and a peer that put it on the
+                                 # wire announced ver="0.5.581\n2026-12-18", so two
+                                 # Managers of the same build never matched.
+                                 version=_manager_version(),
+                                 machine=socket.gethostname(),
+                                 gpu_fn=get_gpu_info)
+            if _penabled:
+                _peers_mod.start()
+        except Exception as e:
+            log_issue('peers', f'boot wiring failed: {e}')
 
     # Refresh the ~/media-models symlink hub on boot (catalog links + the
     # machine-wide model index): GGUFs added while the manager was down
