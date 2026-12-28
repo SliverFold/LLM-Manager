@@ -517,7 +517,14 @@ fn nominal_gib(x: f64) -> f64 {
 /// /opt/rocm/bin, lms in ~/.lmstudio/bin) need the same augmentation here.
 fn tool_path() -> String {
     let base = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_string());
-    let home = std::env::var("HOME").unwrap_or_default();
+    // expanduser('~'): the workspace rule, so a Windows manager probes
+    // %USERPROFILE%\.lmstudio\bin like the backend does instead of a $HOME that
+    // is usually absent there. With no home, Python leaves the literal '~' in
+    // the path — same here, which keeps the probe list pointing at nothing real
+    // rather than at '/'.
+    let home = manager_net::home::home_dir()
+        .map(|h| h.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "~".to_string());
     let extras = [
         "/usr/local/bin".to_string(),
         format!("{home}/.lmstudio/bin"),

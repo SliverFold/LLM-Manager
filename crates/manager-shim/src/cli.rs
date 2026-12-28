@@ -19,13 +19,12 @@ fn usage() -> ! {
     std::process::exit(2);
 }
 
+/// shim.py's `default=os.path.expanduser('~/LLM-Manager/shim.pid')`. The rule is
+/// `manager_net::home` — on Windows that is %USERPROFILE%, never $HOME, and the
+/// pidfile is what `manager stop` matches, so an expansion the backend would not
+/// make means a shim the stopper cannot find.
 fn expand_home(p: &str) -> String {
-    if let Some(rest) = p.strip_prefix("~/") {
-        if let Ok(home) = std::env::var("HOME") {
-            return format!("{home}/{rest}");
-        }
-    }
-    p.to_string()
+    manager_net::home::expand_user(p)
 }
 
 /// Run the shim; `args` is argv *after* the program (and any subcommand).

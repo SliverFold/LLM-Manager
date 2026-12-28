@@ -39,6 +39,11 @@ use tokio::net::TcpListener;
 ///
 /// `host` may be an IP literal or a name; an IPv4 answer is preferred so the
 /// listener shape matches what the Python backend and the cards expect.
+// ...and one more thing that has to agree across crates: where `~` is
+// (`mod home`). The shell, the shim's pidfile default and the backend all
+// expand it, and on Windows `$HOME` is NOT the answer — see that module.
+pub mod home;
+
 pub fn bind_owned(host: &str, port: u16) -> io::Result<TcpListener> {
     let addr = resolve(host, port)?;
     let domain = if addr.is_ipv4() {

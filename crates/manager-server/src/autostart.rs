@@ -27,8 +27,12 @@ fn appimage_path() -> String {
     }
 }
 
+/// The route answers from `frontend/app/api/autostart/route.ts`, which uses Node's
+/// `os.homedir()` — `$HOME` on Linux, `%USERPROFILE%` on Windows. `$HOME` is NOT
+/// the Windows answer (git-bash boxes put one in the environment and the entry
+/// would then be read from a folder that does not exist).
 fn home() -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()))
+    manager_net::home::home_dir().unwrap_or_else(|| PathBuf::from("."))
 }
 
 fn autostart_file() -> PathBuf {
