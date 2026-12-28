@@ -7,11 +7,11 @@ layer does not carry — so a route counts as SHELL when the shell registers its
 method, and as RELAY when it falls through to `/api/{*rest} -> any(api_any)`.
 Regenerate with `tools/gen_route_ledger.py`._
 
-**15 answered by the shell · 120 relayed to the Python backend · 135 non-GET routes**
+**20 answered by the shell · 115 relayed to the Python backend · 135 non-GET routes**
 
 | route | app.py handler | body | answers | why |
 |---|---|---|---|---|
-| `/api/alerts` POST | `set_alerts` | 39 ln | RELAY | not registered — the generic relay answers |
+| `/api/alerts` POST | `set_alerts` | 39 ln | SHELL | `alerts_write::handle_set` answers in the shell |
 | `/api/auth/clear-token` POST | `auth_clear_token_post` | 6 ln | SHELL | `auth_write::handle_clear_token` answers in the shell |
 | `/api/auth/set-token` POST | `auth_set_token_post` | 11 ln | SHELL | `auth_write::handle_set_token` answers in the shell |
 | `/api/auth/wall-local` POST | `auth_wall_local_post` | 45 ln | SHELL | `auth_write::handle_wall_local` answers in the shell |
@@ -31,12 +31,12 @@ Regenerate with `tools/gen_route_ledger.py`._
 | `/api/comfyui/start` POST | `start_comfyui` | 150 ln | RELAY | not registered — the generic relay answers |
 | `/api/comfyui/stop` POST | `stop_comfyui` | 34 ln | RELAY | not registered — the generic relay answers |
 | `/api/diagnostics/bundle` POST | `diagnostics_bundle` | 117 ln | RELAY | not registered — the generic relay answers |
-| `/api/frontends/compaction` POST | `set_frontends_compaction` | 35 ln | RELAY | not registered — the generic relay answers |
+| `/api/frontends/compaction` POST | `set_frontends_compaction` | 35 ln | SHELL | `hermes_write::handle_compaction` answers in the shell |
 | `/api/gateway/name` POST | `gateway_name_set` | 38 ln | RELAY | not registered — the generic relay answers |
 | `/api/hermes/context` POST | `set_hermes_context` | 46 ln | RELAY | not registered — the generic relay answers |
 | `/api/hermes/desktop/launch` POST | `hermes_desktop_launch` | 5 ln | RELAY | not registered — the generic relay answers |
 | `/api/hermes/profiles/remove` POST | `hermes_profiles_remove` | 24 ln | RELAY | not registered — the generic relay answers |
-| `/api/hermes/profiles/vcc` POST | `hermes_profiles_vcc` | 40 ln | RELAY | not registered — the generic relay answers |
+| `/api/hermes/profiles/vcc` POST | `hermes_profiles_vcc` | 40 ln | SHELL | `hermes_write::handle_profiles_vcc` answers in the shell |
 | `/api/hermes/switch` POST | `switch_hermes_port` | 66 ln | RELAY | not registered — the generic relay answers |
 | `/api/hermes/webapp-access` POST | `set_webapp_access` | 155 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/aider` POST | `install_aider_cli` | 6 ln | RELAY | not registered — the generic relay answers |
@@ -109,10 +109,10 @@ Regenerate with `tools/gen_route_ledger.py`._
 | `/api/model-access/key/delete` POST | `model_access_key_delete` | 10 ln | RELAY | not registered — the generic relay answers |
 | `/api/model-tools/<tool>/connect` POST | `connect_model_tool` | 13 ln | RELAY | not registered — the generic relay answers |
 | `/api/models/map/delete` POST | `model_map_delete` | 60 ln | RELAY | not registered — the generic relay answers |
-| `/api/models/map/ignore` POST | `model_map_ignore` | 12 ln | RELAY | not registered — the generic relay answers |
+| `/api/models/map/ignore` POST | `model_map_ignore` | 12 ln | SHELL | `model_write::handle_map_ignore` answers in the shell |
 | `/api/models/map/reveal` POST | `models_map_reveal` | 6 ln | RELAY | not registered — the generic relay answers |
 | `/api/models/scan` POST | `start_model_scan` | 6 ln | RELAY | not registered — the generic relay answers |
-| `/api/models/scan-roots` POST | `model_scan_roots_update` | 25 ln | RELAY | not registered — the generic relay answers |
+| `/api/models/scan-roots` POST | `model_scan_roots_update` | 25 ln | SHELL | `model_write::handle_scan_roots` answers in the shell |
 | `/api/peers/<pid>/forget` POST | `peers_forget` | 1 ln | RELAY | not registered — the generic relay answers |
 | `/api/peers/<pid>/retry` POST | `peers_retry` | 2 ln | RELAY | not registered — the generic relay answers |
 | `/api/peers/add` POST | `peers_add` | 3 ln | RELAY | not registered — the generic relay answers |
@@ -168,7 +168,7 @@ Regenerate with `tools/gen_route_ledger.py`._
   builds, venv creation, download threads with progress state, post-install model
   registration — plus a job table the UI polls. Their read sides (last-logs, the
   Radiance model catalog) are already answered by the shell.
-- **53 small config/JSON writes**: this is the portable backlog — the same class
+- **48 small config/JSON writes**: this is the portable backlog — the same class
   as card order, chat order and the eight per-card writes (Phases E.1-E.2), each one a
   validated body plus an atomic file rewrite. `tools/write_route_triage.py` ranks them
   by what the handler's call closure touches; its `pure` column is a first filter, not

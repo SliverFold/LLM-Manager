@@ -34,6 +34,7 @@ pub mod config_write;
 mod gpu_state;
 pub mod flask_json;
 pub mod hermes_card;
+pub mod hermes_write;
 pub mod home_logs;
 pub mod installer_logs;
 // Phase D.17: the model picker’s directory listing (/api/models/browse) —
@@ -134,6 +135,8 @@ async fn shell_info() -> impl IntoResponse {
             "GET /api/hermes/profiles",
             "GET /api/theme/hermes",
             "GET /api/hermes/desktop",
+            "POST /api/frontends/compaction (hermes/vcc setters only — same `hermes config set/unset` subprocesses, frontends.py env pinning (pops HERMES_HOME for default); other targets relay whole)",
+            "POST /api/hermes/profiles/vcc (installer.py semantics: VCC plugin copy between profile trees + `hermes config set context.engine`; platform.json vcc_auto_engine written as json.dump(indent=4) with no trailing newline)",
         ],
         // Relay-first routes the shell answers for itself ONLY if the backend
         // is not listening at all (crashed / restarting). A backend that
@@ -426,12 +429,23 @@ pub async fn run() {
         // ~/.hermes trees, the .desktop launcher, the process table and two
         // local CLIs (`hermes skin list`, `lms ls --json`) — the same inputs
         // installer.py / app.py read, so the shell answers them directly.
-        // The VCC control's POSTs (/api/hermes/profiles/vcc, which rewrites
-        // context: across profiles) stay relayed: one writer, and that write
-        // path runs jobs the backend owns.
+        // Phase E.7 promoted the VCC control's POST: /api/hermes/profiles/vcc
+        // drives the `hermes config set` CLI and a plugin-tree copy — no
+        // in-process backend state — so the shell runs the same subprocesses.
         .route(
             "/api/hermes/profiles",
             get(hermes_card::handle_profiles).fallback(api_any),
+        )
+        .route(
+            "/api/hermes/profiles/vcc",
+            post(hermes_write::handle_profiles_vcc).fallback(api_any),
+        )
+        // Phase E.7: the compaction card's save. The shell ports the two
+        // setters the card sends (hermes, vcc); a payload naming any other
+        // target relays WHOLE so one writer owns the request.
+        .route(
+            "/api/frontends/compaction",
+            post(hermes_write::handle_compaction).fallback(api_any),
         )
         .route(
             "/api/theme/hermes",

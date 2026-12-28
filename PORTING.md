@@ -1304,3 +1304,50 @@ the rocm-smi call, names stable since reboot), and the relay test became
 
 Ledger after E.6: 135 non-GET routes, **SHELL 18 / RELAY 117** — 19
 process-control, 48 installer, 54 small config writes left.
+
+## 2026-12-28 — E.7: the compaction card's writers — the CLI-subprocess class
+
+Two more writers cross (`hermes_write.rs`): `POST /api/frontends/compaction`
+and `POST /api/hermes/profiles/vcc`. A new class: neither touches a JSON
+file the shell owns — they orchestrate the `hermes` **CLI as a subprocess**
+plus one plugin-tree copy. The ported code pays the same argv, the same
+order, and the same env, so the config.yaml on disk is written by the same
+CLI either way and only the orchestration is what must be byte-faithful.
+
+The parity tests for this class pin the CALL LOG, not file bytes: a bash
+stub logs every invocation (argv + whether HERMES_HOME was pinned/popped),
+and the expected lines are transcribed from frontends.py / installer.py.
+That caught two traps worth remembering:
+
+- **Two different root/CLI resolutions that must NOT be unified.**
+  frontends.py pins `HERMES_ROOT = expanduser('~/.hermes')` (HOME only,
+  HERMES_HOME ignored) and `HERMES_BIN = $HERMES_BIN or <root>/hermes-agent/
+  .hermes/bin/hermes` — a FIXED path with no existence check. installer.py
+  resolves `hermes_root()` with HERMES_HOME winning and finds the CLI via
+  `which('hermes')` + fallback candidates. The env families differ too:
+  frontends POPS HERMES_HOME for 'default'; the vcc path PINS the profile
+  home (active_profile for ''). The fixture initially set only HERMES_BIN
+  and the tests ran the REAL CLI — the installer family ignores HERMES_BIN.
+- **apply_all filters dots, the dir list does not.** `F.hermes_profiles()`
+  lists every dir under profiles() including dot-dirs; the route's
+  apply_all drops them (`if not p.startswith('.')`). One profile too many
+  made `success` flip false — the filter belongs to the route.
+
+`float(threshold)` raises BEFORE the first CLI call, so an unconvertible
+value means ZERO writes; the port answers the per-profile error instead of
+a 500 (the standing JSON-instead-of-HTML deviation) and the test pins that
+the CLI log stays empty. Mixed `targets` relay WHOLE: the shell ports only
+hermes/vcc and a half-applied `aider` list is exactly what one-writer is
+for. The platform.json `vcc_auto_engine` write keeps Python's insertion
+order (serde_json `preserve_order` — BTreeMap would have sorted keys and
+broken byte parity with a file that scan-roots wrote first), `indent=4`,
+no trailing newline, and the outer `except OSError: pass` semantics:
+FileNotFoundError/JSONDecodeError start from `{}`, any OTHER read error
+skips the policy write silently.
+`_HPROF_CACHE` invalidation needs no port: the shell's profile table is
+fingerprint-keyed on the exact files these writes touch.
+
+Ledger after E.7: 135 non-GET routes, **SHELL 20 / RELAY 115** — the
+remainder is process control (19), installer jobs (48), and the small
+config writes that own backend-side state (gateway/LiteLLM minting,
+totals archives, peers, updater).

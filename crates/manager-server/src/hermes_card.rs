@@ -141,7 +141,7 @@ fn profile_slug(name: &str) -> String {
 /// app.py:_hermes_profile_for_service — one Hermes profile per service card.
 /// '' means "the active/default profile" and contributes nothing to the live
 /// set (app.py only adds non-empty names).
-fn hermes_profile_for_service(key: &str, svc: &Value) -> String {
+pub(crate) fn hermes_profile_for_service(key: &str, svc: &Value) -> String {
     if key == "big" || key == "paiton_qwen3_8_27b_big_brain" {
         return String::new();
     }
@@ -221,7 +221,7 @@ fn lms_model_full_filename(model: &str) -> Option<String> {
 
 /// installer._hermes_bin — `which hermes`, then the POSIX install layouts,
 /// then (Windows) %LOCALAPPDATA%/hermes/bin.
-fn hermes_bin() -> Option<PathBuf> {
+pub(crate) fn hermes_bin() -> Option<PathBuf> {
     if let Some(p) = which_path("hermes") {
         return Some(p);
     }
@@ -711,7 +711,7 @@ fn cloud_load() -> Map<String, Value> {
 /// app.py:_live_profile_names — profiles claimed by service cards AND by
 /// cloud endpoints (a cloud chat profile lives in cloud.json, not in the card
 /// list, and looking only at cards made it read as orphaned after every chat).
-fn live_profile_names() -> HashSet<String> {
+pub(crate) fn live_profile_names() -> HashSet<String> {
     let mut live = HashSet::new();
     if let Some(svc) = services() {
         if let Some(obj) = svc.as_object() {
