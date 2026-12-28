@@ -79,6 +79,7 @@ fn searxng_dir() -> PathBuf {
 fn which(cmd: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path) {
+        #[allow(unused_mut)] // mut only on the Windows .exe probe
         let mut cand = dir.join(cmd);
         if !cand.is_file() {
             #[cfg(windows)]

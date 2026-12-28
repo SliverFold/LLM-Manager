@@ -69,6 +69,7 @@ pub mod settings_write;
 pub mod sha256;
 pub mod service_logs;
 pub mod totals_ledger;
+pub mod updater;
 pub mod wall;
 
 #[derive(Debug)]
@@ -124,6 +125,7 @@ async fn shell_info() -> impl IntoResponse {
             "POST /api/models/map/ignore + POST /api/models/scan-roots (model-ignore.json indent=2 and platform.json indent=4 written with app.py's merge/create rules; scan-roots validates paths against the same /proc/mounts drive discovery the backend scan uses)",
             "POST /api/alerts (alerts.json four-key save normalized like _alerts_cfg, indent=2+newline mode 0600; test/clear_history requests relay whole so the watchdog history has one owner)",
             "GET /api/updater/mode",
+            "GET /api/updater/check + GET /api/updater/rollback-info (git-shape comparison in MANAGER_REPO_DIR or the GitHub release feed, 6 h cache + ?force; the apply/rollback POSTs still relay — they restart their own process)",
             "GET /api/backups",
             "GET /api/service/<key>/logs",
             "GET /api/comfyui/logs",
@@ -313,6 +315,16 @@ pub async fn run() {
         .route(
             "/api/updater/mode",
             get(config_read::handle_updater_mode).fallback(api_any),
+        )
+        // Phase G.2: the updater read-side (see updater.rs). apply/rollback
+        // POSTs deliberately stay on the relay.
+        .route(
+            "/api/updater/check",
+            get(updater::handle_check).fallback(api_any),
+        )
+        .route(
+            "/api/updater/rollback-info",
+            get(updater::handle_rollback_info).fallback(api_any),
         )
         .route(
             "/api/backups",

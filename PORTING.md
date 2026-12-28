@@ -1696,5 +1696,37 @@ compares that file's bytes).
   smoke answered the REAL container's engine list (360search first row).
 - Remaining G: the installer POST jobs (JOBS threads + /api/installer/status
   sweep), the openviking toggle/autostart (its mode='manager' children are
-  supervised by the watchdog — that half is F2 territory), updater/*, and
-  the launcher stop/start surfaces.
+  supervised by the watchdog — that half is F2 territory), the updater
+  apply/rollback POSTs, and the launcher stop/start surfaces.
+
+## Phase G.2 — the updater read-side (2026-12-28)
+
+  GET /api/updater/check           git-shape comparison or release feed
+  GET /api/updater/rollback-info   newest pre-update commit != HEAD
+
+updater/mode has been local since Phase D; these two complete the read
+side. The apply/rollback POSTs DELIBERATELY STAY RELAYED — they restart
+their own process, and "what restarts" is an H question, not a backend one.
+
+- updater.rs mirrors app.py: _git (l.9972, combined output trimmed, spawn
+  failure = (false, str(e)) so "git fetch failed: <OSError text>" is a real
+  answer), the two-step release fetch (api.github.com can 403 from
+  residential IPs, so the auth-free redirect fallback names the tag from
+  the final URL), the 6 h in-process cache + ?force, _version_tuple (an
+  unparseable tag parses to () and never nags), cap_update_list at 200 +
+  the '… N more' trailer, and _rollback_target walking update_history.json
+  REVERSED, first sha != HEAD.
+- Both gate through serve_local_gated (the pairing wall answers before the
+  shell does) and relay when MANAGER_REPO_DIR / LLM_MANAGER_CONFIG_DIR are
+  unset — the shell never asserts a version from a directory it can't see.
+- Divergences documented in the module header: transport error TEXT inside
+  'GitHub is not reachable (…)' is urllib's vs reqwest's (wrapper prefixes
+  identical); non-dict history rows make Python raise, the shell skips.
+- Tests (test_shell_parity_phase_g2.py): the oracle is the REAL Flask route
+  via app.test_client() with REPO_DIR + VERSION_FILE + UPDATE_HISTORY_FILE
+  monkeypatched onto a throwaway git fixture (bare origin + checkout +
+  side clone). git-shape up-to-date and behind-2 compared BYTE-EXACT,
+  rollback-info with and without history byte-exact, release failure shape
+  parity vs an unreachable slug (message text is transport-specific).
+  Fixture pitfall found the hard way: VERSION_FILE is bound at import time,
+  patching REPO_DIR alone makes the oracle answer the CLONE's version.
