@@ -856,38 +856,28 @@ pub fn system_payload() -> Value {
     })
 }
 
-pub async fn handle_relay_or_local(
+/// `GET /api/system`: answered by the shell from /proc + /sys (E.5), relayed
+/// only where those do not exist — on another OS the payload would report free
+/// memory and no disks, so the backend's answer is better than our zeros.
+///
+/// Phase D.9 built this as the dead-backend answer; E.5 promoted it to the
+/// normal path for the same reason as /api/gpu: the stat bar polls it on every
+/// refresh and the numbers are already sitting in kernel files. The gate runs
+/// either way — `serve_local_gated` asks the backend `/api/authorize` first.
+pub async fn handle_local_or_relay(
     State(proxy): State<Proxy>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     req: Request,
 ) -> Response {
-    // Phase D.13: front door parity — see gpu_state.rs. The relayed path is
-    // guarded by app.py's gate; the /proc+/sys fallback is guarded here.
-    let headers = req.headers().clone();
-    if let Some(deny) = crate::wall::front_deny(peer, &headers) {
-        return deny;
+    if !live_ctx::machine_probeable() {
+        return proxy.forward(req, peer).await;
     }
-    proxy
-        .forward_or(req, peer, move |e| {
-            if !e.is_connect() {
-                return None;
-            }
-            // /proc and /sys only mean something where they exist. Answering
-            // zeros on another OS would report free memory and no disks.
-            if !live_ctx::machine_probeable() {
-                return None;
-            }
-            if let Some(deny) = crate::wall::deny_when_backend_down(peer, &headers) {
-                return Some(deny);
-            }
-            let payload = system_payload();
-            tracing::warn!(
-                disks = payload["disks"].as_array().map(|a| a.len()).unwrap_or(0),
-                "backend unreachable: answering /api/system from /proc + /sys"
-            );
-            Some(ApiResponse(payload).into_response())
-        })
-        .await
+    crate::wall::serve_local_gated(
+        Some(ApiResponse(system_payload()).into_response()),
+        proxy,
+        req,
+    )
+    .await
 }
 
 #[cfg(test)]

@@ -1222,3 +1222,40 @@ switch on, a local **browser** — `Sec-Fetch-Mode` is what makes a caller
 tellable — is stopped, a local script is not.
 
 Ledger after E.4: 135 non-GET routes, **SHELL 15 / RELAY 120**.
+
+## 2026-12-27 — E.5: the two hot polls stop going through Python
+
+D.6 and D.9 built `/api/gpu` and `/api/system` as the *dead-backend* answer:
+relay while Flask listens, read sysfs only when nothing is listening. Measured
+on this box, that relay is the most expensive thing the dashboard does
+(`tools/hot_poll_probe.py`): the stat bar and GPU panel poll every ~2 s and each
+poll cost the Python backend **4.17 ms** of CPU for `/api/gpu` and **1.83 ms**
+for `/api/system` to build arrays of numbers the kernel already exposes as files.
+Both routes are now answered by the shell on every request; they relay only
+where the shell cannot produce the numbers (no amdgpu sysfs entries, or a
+non-Linux box — the same condition app.py itself falls back on).
+
+The one thing the shell could not produce was the card *name*: Python asks
+`rocm-smi --showproductname --json` and reads `Card Series` (app.py:735), so the
+fallback used to say `AMD GPU 0` where the panel used to say
+`AMD Radeon AI PRO R9700`. The shell now pays that call the same way app.py does
+— resolved through `_rocm_smi`'s PATH dance because a systemd user service has no
+`/opt/rocm/bin`, once an hour because names change only at reboot, off the async
+workers via `spawn_blocking` because the call costs ~0.3 s. The keying quirk is
+pinned by test: Python keys by the *position* the UI sees (`card{idx}`), not the
+sysfs `cardN`, so on a box whose only card is `card1`, rocm's `card0` entry is
+what names it.
+
+Deliberately NOT promoted: `GET /api/services`. Measured parity showed the
+shell's local version carries `"watchdog": null` where the backend has a dict —
+`_watchdog_view` (app.py:8354 `WATCHDOG`) is supervisor state in the backend's
+memory (restart timestamps, gave-up flags), not something on disk. The card
+would lose its crash history to save 0.67 ms, so services stays relay-first.
+
+Also measured, not guessed: after promotion the backend still pays one
+`/api/authorize` probe per gated local answer (the gate is not cached — caching
+an auth decision is a new kind of bug), so the saving is the payload build, not
+the whole request. Deviation kept knowingly: `/api/system`'s `boot_time` is the
+kernel's btime here, while app.py reports `BOOT_TIME = time.time()` taken at
+backend start (app.py:8077) — so the shell's uptime is ~8 s longer than the
+Python one was, and is the one that matches what the machine actually did.

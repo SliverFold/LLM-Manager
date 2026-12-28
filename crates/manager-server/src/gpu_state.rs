@@ -21,11 +21,16 @@
 //! `_gpu_amd_sysfs`, extracted and run against a fixture), and the live-backend
 //! comparison is limited to fields that cannot move between two reads.
 //!
-//! Known degradation, on purpose: card *names* come from rocm-smi in Python, so
-//! the fallback names cards `AMD GPU <idx>` (the same string Python falls back
-//! to when rocm-smi has no `Card Series`). Utilisation, power and temperature
-//! are live reads and therefore real; they are just not filtered or averaged by
-//! the backend's own caching.
+//! Phase E.5 moved this route the other way: the shell now answers `GET
+//! /api/gpu` **always**, and relays only where sysfs cannot answer (no amdgpu
+//! files, or a non-Linux box). The reason is cost, not survival: the dashboard
+//! polls this every 2 s, and each poll costs the Python backend ~5 ms of CPU
+//! building the same array of numbers the kernel already exposes in files.
+//! Card *names* were the one thing the shell could not produce, so it now pays
+//! the same `rocm-smi --showproductname` call Python pays — once an hour, not
+//! once per poll — and the panel says "AMD Radeon AI PRO R9700" either way.
+//! Utilisation, power and temperature are live reads and therefore real; they
+//! are just not filtered or averaged by the backend's own caching.
 
 use axum::extract::{ConnectInfo, Request, State};
 use axum::response::{IntoResponse, Response};
@@ -219,43 +224,119 @@ fn fallback_name(idx: usize) -> String {
     format!("AMD GPU {idx}")
 }
 
-/// `GET /api/gpu`: relay, and only answer from sysfs if the relay could not
-/// reach the backend at all. A backend that answers with a 500 of its own stays
-/// a 500 — masking a real bug is not what this is for.
-pub async fn handle_relay_or_sysfs(
+/// `rocm-smi` resolved the way app.py resolves it (app.py:608 `_rocm_smi`): a
+/// systemd user service gets a PATH without `/opt/rocm/bin`, so the bare name
+/// is a last resort, not the first try.
+fn rocm_smi_path() -> String {
+    if let Ok(p) = std::env::var("PATH") {
+        for dir in p.split(':') {
+            let cand = std::path::Path::new(dir).join("rocm-smi");
+            if cand.is_file() {
+                return cand.to_string_lossy().into_owned();
+            }
+        }
+    }
+    for cand in ["/opt/rocm/bin/rocm-smi", "/usr/bin/rocm-smi", "/usr/local/bin/rocm-smi"] {
+        if std::path::Path::new(cand).exists() {
+            return cand.to_string();
+        }
+    }
+    "rocm-smi".to_string()
+}
+
+/// app.py:_gpu_names_rocm — `rocm-smi --showproductname --json`, keyed by the
+/// card name the JSON uses (`card0`, ...). Only `Card Series` is read, because
+/// that is the only field app.py:735 reads. ROCm's deprecation notice goes to
+/// stderr, so stdout stays parseable; timeout, missing binary, non-zero rc or
+/// unparseable output is the empty map Python falls back to.
+fn rocm_names_fresh() -> std::collections::BTreeMap<String, String> {
+    let out = std::process::Command::new(rocm_smi_path())
+        .arg("--showproductname")
+        .arg("--json")
+        .output();
+    match out {
+        Ok(o) if o.status.success() => {
+            let text = String::from_utf8_lossy(&o.stdout).to_string();
+            match serde_json::from_str::<Value>(&text) {
+                Ok(Value::Object(cards)) => cards
+                    .into_iter()
+                    .filter_map(|(card, v)| {
+                        v.get("Card Series")
+                            .and_then(|s| s.as_str())
+                            .map(|s| (card, s.to_string()))
+                    })
+                    .collect(),
+                _ => std::collections::BTreeMap::new(),
+            }
+        }
+        _ => std::collections::BTreeMap::new(),
+    }
+}
+
+/// app.py:_gpu_names_cached (app.py:675): product names change only at reboot,
+/// so the ~0.3 s rocm-smi cost is paid once an hour instead of once per 2 s
+/// poll. Blocks, so call it through spawn_blocking from an async handler.
+fn cached_names() -> std::collections::BTreeMap<String, String> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<(Option<std::time::Instant>, std::collections::BTreeMap<String, String>)>,
+    > = std::sync::OnceLock::new();
+    let slot = CACHE.get_or_init(|| std::sync::Mutex::new((None, Default::default())));
+    let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+    let stale = match guard.0 {
+        None => true,
+        Some(t) => t.elapsed() >= std::time::Duration::from_secs(3600),
+    };
+    if stale || guard.1.is_empty() {
+        // Python keeps the old names when the call fails mid-flight? No: it
+        // reassigns whatever comes back, empty included. Same here.
+        guard.1 = rocm_names_fresh();
+        guard.0 = Some(std::time::Instant::now());
+    }
+    guard.1.clone()
+}
+
+/// The name rule at app.py:735: `names.get(f'card{idx}')['Card Series']`, else
+/// `AMD GPU <idx>`. Split from the cache so it is testable without rocm-smi.
+fn name_from(names: &std::collections::BTreeMap<String, String>, idx: usize) -> String {
+    names
+        .get(&format!("card{idx}"))
+        .cloned()
+        .unwrap_or_else(|| fallback_name(idx))
+}
+
+/// `GET /api/gpu`: answered by the shell from amdgpu sysfs (E.5), relayed only
+/// where that cannot produce anything — a non-Linux box, or a kernel that does
+/// not expose the files, which is exactly where app.py itself falls back to the
+/// rocm-smi CLI. The gate runs either way: `serve_local_gated` asks the backend
+/// `/api/authorize` before a local answer, so promoting this route cannot leak
+/// telemetry past the password wall.
+pub async fn handle_sysfs_or_relay(
     State(proxy): State<Proxy>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     req: Request,
 ) -> Response {
-    // Phase D.13: while the backend listens the gate in app.py guards this
-    // route; when the shell answers from sysfs IT must run the same front
-    // door, or the dead-backend window would leak GPU telemetry to any LAN
-    // caller that never paid the password wall.
-    let headers = req.headers().clone();
-    if let Some(deny) = crate::wall::front_deny(peer, &headers) {
-        return deny;
+    // sysfs only means something where sysfs exists (Windows box: the relay's
+    // answer, not an empty GPU list).
+    if !live_ctx::machine_probeable() {
+        return proxy.forward(req, peer).await;
     }
-    proxy
-        .forward_or(req, peer, move |e| {
-            if !e.is_connect() {
-                return None;
-            }
-            // sysfs only means something where sysfs exists (Windows box: the
-            // relay's 502, not an empty GPU list).
-            if !live_ctx::machine_probeable() {
-                return None;
-            }
-            if let Some(deny) = crate::wall::deny_when_backend_down(peer, &headers) {
-                return Some(deny);
-            }
-            let gpus = amd_sysfs(&drm_dir(), &fallback_name);
-            tracing::warn!(
-                cards = gpus.len(),
-                "backend unreachable: answering /api/gpu from sysfs"
-            );
-            Some(ApiResponse(Value::Array(gpus)).into_response())
-        })
-        .await
+    // The names cost ~0.3 s when the hour-old cache is cold; sysfs reads are
+    // microseconds. Keep the blocking call off the runtime's worker threads.
+    let names = match tokio::task::spawn_blocking(cached_names).await {
+        Ok(n) => n,
+        Err(_) => std::collections::BTreeMap::new(),
+    };
+    let gpus = amd_sysfs(&drm_dir(), &|idx| name_from(&names, idx));
+    if gpus.is_empty() {
+        // Nothing to read: let the backend's own path (rocm-smi CLI) answer.
+        return proxy.forward(req, peer).await;
+    }
+    crate::wall::serve_local_gated(
+        Some(ApiResponse(Value::Array(gpus)).into_response()),
+        proxy,
+        req,
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -317,6 +398,22 @@ mod tests {
         assert_eq!(gpus[1]["index"], json!(1));
         assert_eq!(gpus[1]["power_draw"], json!(4.99));
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn card_names_follow_app_py_card_series_lookup() {
+        // app.py:735: names.get(f'card{idx}')['Card Series'] — keyed by the
+        // POSITION the UI sees (idx = len(gpus) at append time), not the sysfs
+        // cardN. So on a box whose only card is card1, rocm's 'card0' entry is
+        // what names it. Pinned because it is a quirk, not an accident.
+        let mut names = std::collections::BTreeMap::new();
+        names.insert("card0".to_string(), "AMD Radeon AI PRO R9700".to_string());
+        names.insert("card1".to_string(), "AMD Radeon RX 9070".to_string());
+        assert_eq!(name_from(&names, 0), "AMD Radeon AI PRO R9700");
+        assert_eq!(name_from(&names, 1), "AMD Radeon RX 9070");
+        // No entry: the same string Python falls back to.
+        assert_eq!(name_from(&names, 2), "AMD GPU 2");
+        assert_eq!(name_from(&std::collections::BTreeMap::new(), 0), "AMD GPU 0");
     }
 
     #[test]

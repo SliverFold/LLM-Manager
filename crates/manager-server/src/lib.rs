@@ -125,6 +125,8 @@ async fn shell_info() -> impl IntoResponse {
             "POST /api/auth/wall-local (config/security.env rewritten in _read/_write_security_env's order, comments and bare lines dropped like Python drops them; refused with a 409 until a password exists)", 
             "GET /api/phone-access",
             "GET /api/network-info",
+            "GET /api/gpu (amdgpu sysfs + rocm-smi card names, hourly cache — E.5 answered always, not just when the backend is down)",
+            "GET /api/system (/proc + /sys: cpu, memory, drives, hardware — E.5 answered always)",
             "GET /api/hermes/profiles",
             "GET /api/theme/hermes",
             "GET /api/hermes/desktop",
@@ -133,9 +135,7 @@ async fn shell_info() -> impl IntoResponse {
         // is not listening at all (crashed / restarting). A backend that
         // answers badly keeps its own error.
         "fallback_when_backend_unreachable": [
-            "GET /api/gpu (amdgpu sysfs)",
-            "GET /api/services (services.json + our own process/port probes)",
-            "GET /api/system (/proc + /sys: cpu, memory, drives, hardware)",
+            "GET /api/services (services.json + our own process/port probes; stays relay-first because app.py's watchdog view is in-process state the shell cannot rebuild)",
         ],
         // D.10: routes whose payload is Python's own data (a catalog, a
         // ledger), which the shell must not duplicate. It keeps the last answer
@@ -422,13 +422,14 @@ pub async fn run() {
             "/api/hermes/desktop",
             get(hermes_card::handle_desktop).fallback(api_any),
         )
-        // Phase D.6: a live-state route the shell answers ONLY when the backend
-        // is not listening at all (crashed/restarting), so the GPU panel keeps
-        // reporting real sysfs numbers over a 502 wall. While the backend is up
-        // this is relayed byte-for-byte, names and caching included.
+        // Phase D.6 built this as the dead-backend answer; Phase E.5 promoted
+        // it: the shell reads amdgpu sysfs itself on EVERY poll, because the
+        // dashboard asks every 2 s and the backend spent ~5 ms of CPU per poll
+        // producing the same numbers. It still relays where sysfs has no answers
+        // (no amdgpu files, or a non-Linux box), and the gate runs either way.
         .route(
             "/api/gpu",
-            get(gpu_state::handle_relay_or_sysfs),
+            get(gpu_state::handle_sysfs_or_relay),
         )
         // Phase D.8: the dashboard poll. Relay while the backend is up; answer
         // it ourselves from services.json + our own probes only when nothing is
@@ -437,13 +438,12 @@ pub async fn run() {
             "/api/services",
             get(services::handle_relay_or_local),
         )
-        // Phase D.9: the stat bar. Same rule as D.6/D.8 — relayed while the
-        // backend listens; only when nothing answers on its port does the
-        // shell read /proc and /sys itself, so the CPU/RAM/drive numbers and
-        // the RAM+VRAM capacity stay real over a dead backend.
+        // Phase D.9 built this as the dead-backend answer; Phase E.5 promoted
+        // it for the same reason as /api/gpu — the stat bar polls it, and
+        // /proc + /sys already hold the numbers.
         .route(
             "/api/system",
-            get(system_state::handle_relay_or_local),
+            get(system_state::handle_local_or_relay),
         )
         // Phase D.10: routes whose payload only Python can produce. Relayed
         // byte-for-byte while the backend answers; when nothing is listening on
