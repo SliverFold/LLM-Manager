@@ -1665,3 +1665,36 @@ byte-identical AND peers.json untouched; flag-on store CRUD pins file
 bytes (indent=1, insertion-order keys, 0600), retry flips found->paired,
 403 flips ->needs_pairing, the 5-s poller tick probes a stale found peer,
 and pairing at your own instance.id is refused.
+
+## Phase G.1 — the SearXNG card cluster (2026-12-28)
+
+First slice of the G epic (launcher/jobs/installer). Chosen because it is
+the ONE installer cluster with no in-memory state: installer.py's searxng_*
+functions touch only the docker CLI, ~/.llm-manager/searxng, and one cache
+file. So unlike F/P, no stand-down flag: the shell answers outright and
+Python keeps its route (both would write the same settings.yml; nobody
+compares that file's bytes).
+
+- Routes now answered by the shell:
+    POST /api/installer/searxng/toggle
+    GET  /api/installer/searxng/engines
+    POST /api/installer/searxng/engines
+  (searxng.rs). /api/installer/status and the JOBS threads stay relayed —
+  that's the in-memory half.
+- YAML: added serde_yaml 0.9; safe_load+safe_dump(sort_keys=False) mirrors
+  as an order-preserving round-trip. Quote style may differ between the
+  serializers; every reader re-parses, so only semantics are pinned.
+- Parity oracle is installer.py ITSELF: tests/test_shell_parity_phase_g1.py
+  imports the clone's installer, points SEARXNG_DIR at the same temp HOME,
+  and prepends a fake docker shim to PATH for BOTH processes. Expectations
+  are what Python computes, compared as raw bytes; settings.yml writes are
+  compared with yaml.safe_load (same keys, same order, same engine rows).
+  Guards covered: action whitelist, empty/missing/malformed updates, missing
+  settings.yml, and the stopped-container cache fallback (the first read
+  seeds engines_cache.json; the panel still works while stopped).
+- Live on :3000 today (cargo build --release + llm-manager-rust restart);
+  smoke answered the REAL container's engine list (360search first row).
+- Remaining G: the installer POST jobs (JOBS threads + /api/installer/status
+  sweep), the openviking toggle/autostart (its mode='manager' children are
+  supervised by the watchdog — that half is F2 territory), updater/*, and
+  the launcher stop/start surfaces.

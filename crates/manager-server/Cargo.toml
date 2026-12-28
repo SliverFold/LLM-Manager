@@ -23,6 +23,9 @@ libc = { workspace = true }
 sha1 = "0.11.0"
 getrandom = "0.3"
 mdns-sd = "0.23.1"
+# G.1: the SearXNG card reads/rewrites settings.yml (order-preserving
+# round-trip like PyYAML safe_load/safe_dump(sort_keys=False)).
+serde_yaml = "0.9"
 
 # D.16: the Hermes card's session counts read each profile's state.db
 # read-only. Bundled SQLite so the shell needs nothing from the host; gated

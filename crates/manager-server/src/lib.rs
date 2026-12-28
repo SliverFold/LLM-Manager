@@ -48,6 +48,7 @@ pub mod model_write;
 // the selector fills in without a backend.
 pub mod radiance;
 pub mod radiance_catalog;
+pub mod searxng;
 /// The engine context probe (`app.py:live_context`) — D.7 groundwork, not yet
 /// wired into a route; see the module docs.
 pub mod live_ctx;
@@ -409,6 +410,20 @@ pub async fn run() {
         .route(
             "/api/installer/last-logs",
             get(installer_logs::handle_last_logs),
+        )
+        // Phase G.1: the SearXNG card. The one installer cluster with no
+        // in-memory state — docker CLI, ~/.llm-manager/searxng, one cache
+        // file — so the shell answers it outright, no stand-down flag. The
+        // install JOBS threads and /api/installer/status stay relayed.
+        .route(
+            "/api/installer/searxng/engines",
+            get(searxng::handle_engines_get)
+                .post(searxng::handle_engines_post)
+                .fallback(api_any),
+        )
+        .route(
+            "/api/installer/searxng/toggle",
+            axum::routing::post(searxng::handle_toggle).fallback(api_any),
         )
         .route(
             "/api/benchmarks/results",
