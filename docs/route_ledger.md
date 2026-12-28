@@ -7,7 +7,7 @@ layer does not carry — so a route counts as SHELL when the shell registers its
 method, and as RELAY when it falls through to `/api/{*rest} -> any(api_any)`.
 Regenerate with `tools/gen_route_ledger.py`._
 
-**31 answered by the shell · 104 relayed to the Python backend · 135 non-GET routes**
+**35 answered by the shell · 100 relayed to the Python backend · 135 non-GET routes**
 
 | route | app.py handler | body | answers | why |
 |---|---|---|---|---|
@@ -113,11 +113,11 @@ Regenerate with `tools/gen_route_ledger.py`._
 | `/api/models/map/reveal` POST | `models_map_reveal` | 6 ln | RELAY | not registered — the generic relay answers |
 | `/api/models/scan` POST | `start_model_scan` | 6 ln | RELAY | not registered — the generic relay answers |
 | `/api/models/scan-roots` POST | `model_scan_roots_update` | 25 ln | SHELL | `model_write::handle_scan_roots` answers in the shell |
-| `/api/peers/<pid>/forget` POST | `peers_forget` | 1 ln | RELAY | not registered — the generic relay answers |
-| `/api/peers/<pid>/retry` POST | `peers_retry` | 2 ln | RELAY | not registered — the generic relay answers |
-| `/api/peers/add` POST | `peers_add` | 3 ln | RELAY | not registered — the generic relay answers |
-| `/api/peers/pair` POST | `peers_pair` | 3 ln | RELAY | not registered — the generic relay answers |
-| `/api/phone-access` POST | `phone_access_set` | 65 ln | RELAY | not registered — the generic relay answers |
+| `/api/peers/<pid>/forget` POST | `peers_forget` | 1 ln | SHELL | `peers::handle_forget` answers in the shell |
+| `/api/peers/<pid>/retry` POST | `peers_retry` | 2 ln | SHELL | `peers::handle_retry` answers in the shell |
+| `/api/peers/add` POST | `peers_add` | 3 ln | SHELL | `peers::handle_add` answers in the shell |
+| `/api/peers/pair` POST | `peers_pair` | 3 ln | SHELL | `peers::handle_pair` answers in the shell |
+| `/api/phone-access` POST | `phone_access_set` | 69 ln | RELAY | not registered — the generic relay answers |
 | `/api/phone-access/rotate` POST | `phone_access_rotate` | 15 ln | RELAY | not registered — the generic relay answers |
 | `/api/service/<service_key>/config` POST | `save_service_config` | 19 ln | SHELL | `service_cfg::card_config` answers in the shell |
 | `/api/service/<service_key>/context` POST | `set_service_context` | 32 ln | RELAY | not registered — the generic relay answers |
@@ -168,7 +168,7 @@ Regenerate with `tools/gen_route_ledger.py`._
   builds, venv creation, download threads with progress state, post-install model
   registration — plus a job table the UI polls. Their read sides (last-logs, the
   Radiance model catalog) are already answered by the shell.
-- **37 small config/JSON writes**: this is the portable backlog — the same class
+- **33 small config/JSON writes**: this is the portable backlog — the same class
   as card order, chat order and the eight per-card writes (Phases E.1-E.2), each one a
   validated body plus an atomic file rewrite. `tools/write_route_triage.py` ranks them
   by what the handler's call closure touches; its `pure` column is a first filter, not
