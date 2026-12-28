@@ -28,6 +28,7 @@ use tower_http::services::ServeDir;
 pub mod alerts_write;
 pub mod autostart;
 pub mod auth_write;
+pub mod basalt;
 pub mod benchmarks;
 pub mod config_read;
 pub mod config_write;
@@ -307,6 +308,24 @@ pub async fn run() {
             "/api/backups",
             get(config_read::handle_backups).fallback(api_any),
         )
+        // Phase E.9: the Basalt card. Options store, benchmark list/apply and
+        // the Windows-only OpenCode registration are pure filesystem work on
+        // ~/basalt + ~/logs/basalt-bench, so the shell answers them; the bench
+        // RUN (spawns basalt-bench through installer's job engine) stays
+        // relayed, and home-unresolvable relays like every D-phase route.
+        .route(
+            "/api/basalt/options",
+            get(basalt::handle_options_get).post(basalt::handle_options_post),
+        )
+        .route(
+            "/api/basalt/bench/results",
+            get(basalt::handle_bench_results),
+        )
+        .route(
+            "/api/basalt/bench/apply",
+            post(basalt::handle_bench_apply),
+        )
+        .route("/api/basalt/opencode", post(basalt::handle_opencode_post))
         // Phase D.4: the log tails. Same rule as above — GET only; any other
         // method on the same path relays, so there is still exactly one writer.
         .route(

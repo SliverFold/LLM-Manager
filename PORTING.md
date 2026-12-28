@@ -1406,3 +1406,55 @@ access (mutates the backend's MANAGER_TOKEN global + restarts two
 services), totals archives (owns the backend's in-process ledger), and
 scans that own backend-side job state. There is no portable-write left in
 that list — the file/CLI/config surface is now the shell's.
+
+## Phase E.9 — the Basalt card (basalt_tools port)
+
+Re-scoping after E.8: the remaining RELAY list is NOT portable writes —
+every candidate leans on a Python module or backend-memory state. The
+triage's "pure" tag (shallow AST) proved misleading: e.g. `stop` also
+hooks the watchdog's in-memory `stop_ts` (stop it from the shell and the
+backend's watchdog restarts the model as a "crash"), the gallery routes
+own an in-process scan index, and the installer family owns job state.
+Those are subsystem ports (phase F), not route ports. One real module IS
+route-complete without backend state, so E.9 ports it: **basalt_tools**.
+
+Answered now: GET+POST `/api/basalt/options`, GET `/api/basalt/bench/results`,
+POST `/api/basalt/bench/apply`, POST `/api/basalt/opencode` (Windows-only;
+the non-Windows 400 branch is answered outright). The bench RUN
+(`/api/basalt/bench`) stays relayed — it spawns basalt-bench through
+installer's job engine.
+
+Grounding copies, all drift-guarded by tests/test_shell_parity_phase_e9.py:
+`MEDIA_BACKENDS['basalt']` (dir/port), the four-row `MEDIA_MODELS['basalt']`
+catalog (slug -> files[-1][2] compared live against installer.py's AST),
+and the OPTION_SCHEMA echoed in the GET — the expected bytes in that test
+come from importing basalt_tools.py itself, so the Rust copy can't drift.
+
+Parity decisions worth remembering:
+- `clean_options` semantics pin the weird corners: `int(2.9)` truncates,
+  `str(True)`='True' can never satisfy a select, `None`/`''` are dropped,
+  and range errors read `key: must be MIN..MAX` (not the offending value —
+  the first unit-test run caught my wrong expectation there).
+- The options store is written `json.dumps(data, indent=2)` — ensure_ascii
+  default TRUE, no trailing newline, insertion order (NOT sorted): that's
+  `config_write::py_dump_opts(data, 2, true)`, and the test compares the
+  at-rest file text, not just the response.
+- `bench_dir()` mkdirs ~/logs/basalt-bench as a side effect of the LIST
+  (Python's does) — ported, because the next Python write assumes it exists.
+- Two Python crash paths (non-object result file; `rec['model']` KeyError)
+  answer 404 'unknown benchmark run' in the shell — documented JSON-only
+  deviations, same class as every earlier phase.
+- `register_opencode` stages `py_dump_opts(data, 2, false)` — ensure_ascii
+  FALSE there, the opposite of the options store, easy to flip by accident.
+
+Fixture lesson from this phase: the test imported basalt_tools to build the
+expected schema, but `platform_compat` isn't importable from tests/ until
+REPO goes on sys.path — cheap to hit, cheap to fix, now standard in any
+test that imports a repo module rather than AST-reading it.
+
+Ledger after E.9: 135 non-GET routes, **SHELL 28 / RELAY 107**. Remaining
+relay = subsystem classes in honest order: F = media_gallery index, peers,
+totals ledger, watchdog (each needs a Python-side switch-off so two owners
+never run), then G = installer jobs + start/stop/restart + updater, then
+H = relay-optional packaging (AppImage/exe-only). The Basalt trio was the
+last route group portable without touching two-sided state.

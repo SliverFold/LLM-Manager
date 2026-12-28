@@ -7,7 +7,7 @@ layer does not carry — so a route counts as SHELL when the shell registers its
 method, and as RELAY when it falls through to `/api/{*rest} -> any(api_any)`.
 Regenerate with `tools/gen_route_ledger.py`._
 
-**25 answered by the shell · 110 relayed to the Python backend · 135 non-GET routes**
+**28 answered by the shell · 107 relayed to the Python backend · 135 non-GET routes**
 
 | route | app.py handler | body | answers | why |
 |---|---|---|---|---|
@@ -18,9 +18,9 @@ Regenerate with `tools/gen_route_ledger.py`._
 | `/api/autostart` POST | `set_autostart` | 87 ln | SHELL | `autostart::handle_post` answers in the shell |
 | `/api/backup/restore` POST | `restore_stack_backup` | 91 ln | RELAY | not registered — the generic relay answers |
 | `/api/basalt/bench` POST | `basalt_bench_start` | 5 ln | RELAY | not registered — the generic relay answers |
-| `/api/basalt/bench/apply` POST | `basalt_bench_apply` | 11 ln | RELAY | not registered — the generic relay answers |
-| `/api/basalt/opencode` POST | `basalt_opencode_register` | 18 ln | RELAY | not registered — the generic relay answers |
-| `/api/basalt/options` POST | `basalt_options_set` | 10 ln | RELAY | not registered — the generic relay answers |
+| `/api/basalt/bench/apply` POST | `basalt_bench_apply` | 11 ln | SHELL | `basalt::handle_bench_apply` answers in the shell |
+| `/api/basalt/opencode` POST | `basalt_opencode_register` | 18 ln | SHELL | `basalt::handle_opencode_post` answers in the shell |
+| `/api/basalt/options` POST | `basalt_options_set` | 10 ln | SHELL | `basalt::handle_options_post` answers in the shell |
 | `/api/benchmarks/run` POST | `benchmarks_run` | 80 ln | RELAY | not registered — the generic relay answers |
 | `/api/card-order` POST | `set_card_order` | 13 ln | SHELL | `config_write::handle_set_card_order` answers in the shell |
 | `/api/chat-order` POST | `set_chat_order` | 19 ln | SHELL | `config_write::handle_set_chat_order` answers in the shell |
@@ -168,7 +168,7 @@ Regenerate with `tools/gen_route_ledger.py`._
   builds, venv creation, download threads with progress state, post-install model
   registration — plus a job table the UI polls. Their read sides (last-logs, the
   Radiance model catalog) are already answered by the shell.
-- **43 small config/JSON writes**: this is the portable backlog — the same class
+- **40 small config/JSON writes**: this is the portable backlog — the same class
   as card order, chat order and the eight per-card writes (Phases E.1-E.2), each one a
   validated body plus an atomic file rewrite. `tools/write_route_triage.py` ranks them
   by what the handler's call closure touches; its `pure` column is a first filter, not
