@@ -31,6 +31,12 @@ import pytest
 
 requests = pytest.importorskip("requests")
 
+
+def home_keys(path):
+    """HOME on POSIX, USERPROFILE on Windows — the variable the OS's expanduser
+    actually reads (ntpath never consults HOME)."""
+    return {"USERPROFILE": str(path)} if os.name == "nt" else {"HOME": str(path)}
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(REPO, "target", "release", "manager")
 BACKEND = os.environ.get("PARITY_BACKEND", "http://127.0.0.1:9000")
@@ -181,7 +187,9 @@ def test_backend_down_xff_remote_denied_no_key():
         # HOME=tmp: no auth.json. MANAGER_REPO_DIR=tmp: the real repo's
         # config/security.env (gitignored, holds this box's live token) must
         # not make a key look active in a test that pins the NO-key wording.
-        env = {"HOME": tmp, "MANAGER_REPO_DIR": tmp}
+        # HOME on POSIX, USERPROFILE on Windows: the key the shell's home rule
+        # actually reads (ntpath.expanduser never looks at HOME).
+        env = dict(home_keys(tmp), MANAGER_REPO_DIR=tmp)
         with Shell(
             f"http://127.0.0.1:{closed_port()}",
             tmp,

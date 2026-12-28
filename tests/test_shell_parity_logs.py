@@ -155,6 +155,18 @@ class Shell:
             self.proc.kill()
 
 
+def home_env(path):
+    """The environment variable this OS's path module actually consults.
+
+    posixpath.expanduser reads HOME (then falls back to pwd); ntpath.expanduser
+    reads USERPROFILE, then HOMEDRIVE+HOMEPATH, and NEVER HOME. Overriding the
+    wrong key on a Windows runner puts the shell and the Python oracle in two
+    different homes, and every ~-based assertion then fails for a reason that has
+    nothing to do with the route under test.
+    """
+    return {"USERPROFILE": str(path)} if os.name == "nt" else {"HOME": str(path)}
+
+
 def envelope(payload) -> bytes:  # dict OR list — Flask jsonify's either
     """The exact bytes Flask's `jsonify` sends for this payload: compact
     separators, sorted keys, ensure_ascii, trailing newline. The shell is

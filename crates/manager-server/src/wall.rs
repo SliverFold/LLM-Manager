@@ -26,7 +26,6 @@
 //! ``_wall_local_browser``/``_net_key_active`` and the gate's own 403 bodies.
 
 use std::net::{IpAddr, SocketAddr};
-use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -380,8 +379,10 @@ pub fn net_key_active() -> bool {
     if !security_env_value("MANAGER_TOKEN").is_empty() {
         return true;
     }
-    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
-        let auth = PathBuf::from(home).join(".local/share/llm-manager/auth.json");
+    // One home rule for the whole shell: ntpath ignores HOME, so reading HOME
+    // first here would look for auth.json in a folder the backend never uses.
+    if let Some(home) = crate::home_logs::home_dir() {
+        let auth = home.join(".local/share/llm-manager/auth.json");
         if let Ok(txt) = std::fs::read_to_string(auth) {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
                 if v.get("hash").and_then(|h| h.as_str()).map(|h| !h.is_empty()).unwrap_or(false) {

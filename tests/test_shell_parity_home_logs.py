@@ -40,6 +40,7 @@ from test_shell_parity_logs import (  # noqa: E402
     Shell,
     StubBackend,
     envelope,
+    home_env,
 )
 
 # app.py:get_comfyui_logs — byte-for-byte, em-dash included; it is the text the
@@ -105,7 +106,7 @@ def bare_home(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def shell(home):
-    with StubBackend() as stub, Shell(stub.url, str(home), extra_env={"HOME": str(home)}) as sh:
+    with StubBackend() as stub, Shell(stub.url, str(home), extra_env=home_env(home)) as sh:
         sh.stub = stub
         yield sh
 
@@ -113,7 +114,7 @@ def shell(home):
 @pytest.fixture(scope="module")
 def bare_shell(bare_home):
     with StubBackend() as stub, Shell(
-        stub.url, str(bare_home), extra_env={"HOME": str(bare_home)}
+        stub.url, str(bare_home), extra_env=home_env(bare_home)
     ) as sh:
         sh.stub = stub
         yield sh
@@ -192,7 +193,7 @@ def test_friends_broken_store_is_an_empty_list(tmp_path):
     store.mkdir(parents=True)
     for content in ("", "not json at all", '{"friends": []}', "[]"):
         (store / "friends.json").write_text(content, encoding="utf-8")
-        with StubBackend() as stub, Shell(stub.url, str(h), extra_env={"HOME": str(h)}) as sh:
+        with StubBackend() as stub, Shell(stub.url, str(h), extra_env=home_env(h)) as sh:
             r = requests.get(f"{sh.base}/api/model-access/friends", timeout=5)
             assert r.content == envelope({"success": True, "friends": []}), content
 
@@ -202,7 +203,7 @@ def test_friends_missing_store_is_an_empty_list(tmp_path):
     broken one. The shell must not turn it into a relay or an error."""
     h = tmp_path / "no-store-home"
     (h / "logs").mkdir(parents=True)
-    with StubBackend() as stub, Shell(stub.url, str(h), extra_env={"HOME": str(h)}) as sh:
+    with StubBackend() as stub, Shell(stub.url, str(h), extra_env=home_env(h)) as sh:
         r = requests.get(f"{sh.base}/api/model-access/friends", timeout=5)
         assert r.content == envelope({"success": True, "friends": []}), r.content
 

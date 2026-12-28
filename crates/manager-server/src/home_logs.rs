@@ -55,15 +55,60 @@ const COMFYUI_MISSING: &str = "No log file yet — launch ComfyUI via the Start 
                                ComfyUI card (or ~/Desktop/AI/comfyui-9070.sh / -9700.sh); \
                                output is captured there";
 
-/// app.py expands `~` from the OS environment, not from `passwd`, so the shell
-/// uses the same two variables the backend's `expanduser` does. Unresolvable
-/// home means the shell must NOT guess: relay and let the backend answer.
+/// The home every `~/...` route resolves against. app.py reaches it through
+/// `os.path.expanduser`, which reads DIFFERENT variables per OS, so the order is
+/// Python's and not ours:
+///
+/// * posixpath.expanduser: `$HOME`, else `pwd.getpwuid(os.getuid()).pw_dir`.
+///   The passwd lookup is deliberately not replicated — a home the shell cannot
+///   see makes it relay instead of guessing, and the backend answers.
+/// * ntpath.expanduser: `%USERPROFILE%`, else `%HOMEDRIVE%`+`%HOMEPATH%`, else no
+///   expansion at all. **HOME is not part of the Windows rule.** A Windows box
+///   with `HOME` in the environment (git-bash leftovers are common) must not have
+///   the shell reading logs from a different folder than the backend does — which
+///   is what the old HOME-first order did.
+///
+/// Empty values count as absent, which is a deliberate divergence: Python treats
+/// a present-but-empty `USERPROFILE` as an empty string and glues the rest of the
+/// path onto it ("/radiance/models"); the shell would rather relay than reproduce
+/// that. Nothing real sets it empty.
 pub(crate) fn home_dir() -> Option<PathBuf> {
-    ["HOME", "USERPROFILE"]
-        .iter()
-        .filter_map(std::env::var_os)
-        .map(PathBuf::from)
-        .find(|p| !p.as_os_str().is_empty())
+    let rule = if cfg!(windows) { HomeRule::Nt } else { HomeRule::Posix };
+    home_from_env(rule, |k| std::env::var_os(k))
+}
+
+/// Which expanduser's rules to follow. A parameter rather than a cfg block so
+/// both rules are unit-testable on either OS — the divergence IS the bug.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(crate) enum HomeRule {
+    Posix,
+    Nt,
+}
+
+fn home_from_env(
+    rule: HomeRule,
+    get: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    let non_empty = |k: &str| get(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    match rule {
+        HomeRule::Posix => non_empty("HOME"),
+        HomeRule::Nt => {
+            if let Some(p) = non_empty("USERPROFILE") {
+                return Some(p);
+            }
+            // ntpath.join(HOMEDRIVE, HOMEPATH). HOMEPATH always begins with a
+            // separator, so the join is a concatenation, and it has to be built
+            // with OsString: PathBuf::join uses the HOST's separator rules, which
+            // on Linux would insert a '/' in front of '\Users\j'.
+            let homepath = non_empty("HOMEPATH")?;
+            let mut s = std::ffi::OsString::new();
+            if let Some(drive) = get("HOMEDRIVE") {
+                s.push(drive); // missing OR empty HOMEDRIVE is '' in Python
+            }
+            s.push(homepath);
+            Some(PathBuf::from(s))
+        }
+    }
 }
 
 fn logs_dir(home: &Path) -> PathBuf {
@@ -217,6 +262,61 @@ pub async fn handle_friends(State(proxy): State<proxy::Proxy>, req: Request) -> 
 mod tests {
     use super::*;
     use std::fs;
+
+    // ---- the home rule is Python's, per OS --------------------------------
+    // A table instead of set_var: the real functions read the process
+    // environment, which cargo's tests share in one process and mutate in
+    // parallel.
+    fn table(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<std::ffi::OsString> {
+        let owned: Vec<(String, String)> =
+            pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        move |k: &str| {
+            owned
+                .iter()
+                .find(|(name, _)| name == k)
+                .map(|(_, v)| std::ffi::OsString::from(v))
+        }
+    }
+
+    #[test]
+    fn posix_takes_home_and_never_userprofile() {
+        assert_eq!(
+            home_from_env(HomeRule::Posix, table(&[("HOME", "/home/j"), ("USERPROFILE", "C:\\Users\\j")])),
+            Some(PathBuf::from("/home/j"))
+        );
+        // posixpath falls back to pwd.getpwuid, which the shell does not read.
+        // No answer means relay, not a guess — and no USERPROFILE substitute.
+        assert_eq!(
+            home_from_env(HomeRule::Posix, table(&[("USERPROFILE", "/elsewhere")])),
+            None
+        );
+        assert_eq!(
+            home_from_env(HomeRule::Posix, table(&[("HOME", ""), ("USERPROFILE", "/elsewhere")])),
+            None,
+            "an empty HOME is falsy in Python's os.environ check"
+        );
+    }
+
+    #[test]
+    fn nt_takes_userprofile_and_ignores_home() {
+        // The bug this change exists for: a Windows box with HOME in the
+        // environment (git-bash leftovers) must not send the shell somewhere the
+        // backend never looks.
+        assert_eq!(
+            home_from_env(HomeRule::Nt, table(&[("HOME", "/c/Users/j"), ("USERPROFILE", "C:\\Users\\j")])),
+            Some(PathBuf::from("C:\\Users\\j"))
+        );
+        assert_eq!(
+            home_from_env(HomeRule::Nt, table(&[("HOMEDRIVE", "C:"), ("HOMEPATH", "\\Users\\j")])),
+            Some(PathBuf::from("C:\\Users\\j"))
+        );
+        assert_eq!(
+            home_from_env(HomeRule::Nt, table(&[("HOMEDRIVE", ""), ("HOMEPATH", "\\Users\\j")])),
+            Some(PathBuf::from("\\Users\\j")),
+            "join('', x) is x in ntpath"
+        );
+        assert_eq!(home_from_env(HomeRule::Nt, table(&[("HOME", "/c/Users/j")])), None);
+    }
 
     /// Byte-exact, not parsed: the whole point of Phase D is that the browser
     /// receives the same bytes Flask would have sent (config_read::tests::body
