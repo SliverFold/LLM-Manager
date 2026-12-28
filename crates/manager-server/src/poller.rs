@@ -13,11 +13,12 @@
 //! reads once the off-switch is on. Everything that WRITES the ledger
 //! (accumulate/integrate/bank/snapshot) is the shell's totals_ledger module.
 //!
-//! Not ported here (flag-on keeps them frozen, see PORTING.md F.1b): the
-//! ComfyUI history diff and the media-backend output diff. They ride the
-//! same loop and land next.
+//! Not ported here: nothing left — F.1c added the ComfyUI history diff and
+//! the media-backend output diff (media_track) on top of the service loop.
 
 use crate::config_read;
+#[cfg(unix)]
+use crate::media_track;
 use crate::totals_ledger::{self, now_epoch};
 use serde_json::Value;
 use std::time::Duration;
@@ -86,7 +87,29 @@ async fn poll_once(client: &reqwest::Client, base: &str) -> Result<i64, String> 
             n += 1;
         }
     }
-    // Python also diffs ComfyUI history + media-backend output here (F.1c).
+    // Python diffs ComfyUI history + media-backend output here (F.1c).
+    // Both need /proc discovery, so on Windows they stay frozen (the
+    // machine_probeable gate pattern; the cutover flag is Linux-only too).
+    #[cfg(unix)]
+    {
+        let servers = tokio::task::spawn_blocking(media_track::find_comfyui_servers)
+            .await
+            .unwrap_or_default();
+        if !servers.is_empty() {
+            let hist = media_track::fetch_history(client, &servers).await;
+            if !hist.is_empty() {
+                if let Err(e) = totals_ledger::track_comfyui(&hist) {
+                    eprintln!("totals poller: comfyui track failed: {e}");
+                }
+            }
+        }
+        let stats = tokio::task::spawn_blocking(media_track::output_totals)
+            .await
+            .unwrap_or_default();
+        if let Err(e) = totals_ledger::track_mb(&stats) {
+            eprintln!("totals poller: media track failed: {e}");
+        }
+    }
     ledger_snapshot();
     Ok(n)
 }

@@ -1105,6 +1105,203 @@ Some(    ApiResponse(json!({"success": true})).into_response())
 // not a test.
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// F.1c poller tails: comfyui history + media-backend output diffs
+// ---------------------------------------------------------------------------
+
+/// Python truth() for ledger-fed values (bool / number / non-empty string).
+fn truthy(v: Option<&Value>) -> bool {
+    match v {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Number(n)) => n.as_f64().map(|f| f != 0.0).unwrap_or(true),
+        Some(Value::String(s)) => !s.is_empty(),
+        Some(_) => true,
+    }
+}
+
+/// str(x) for a 'filename' entry: numbers stringify Python-style, falsy
+/// (null/0/"") becomes "", objects/arrays are not str-able in practice here
+/// so they fall through to their JSON text — never seen in the wild.
+fn py_str_entry(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        Value::Bool(b) => (if *b { "True" } else { "False" }).into(),
+        Value::Number(n) => n.to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// _comfyui_track_history()'s ledger half (F.1c). `history` is the merged
+/// /api/history payload, insertion order preserved. Ok(true) = new pids were
+/// seen (Python's `changed`); Err mirrors a raised exception the caller logs
+/// as 'comfyui track failed: {e}'.
+pub fn track_comfyui(history: &Map<String, Value>) -> Result<bool, String> {
+    let mut led = match ledger().lock() {
+        Ok(g) => g,
+        Err(_) => return Err("ledger lock poisoned".into()),
+    };
+    if !ensure_loaded(&mut led) {
+        return Ok(false);
+    }
+    let root = obj(&mut led.ram);
+    let cu = obj(root.entry("comfyui").or_insert(Value::Null));
+    let baselined = truthy(cu.get("baselined"));
+    let mut di = 0i64;
+    let mut dv = 0i64;
+    let mut da = 0i64;
+    let mut added = 0usize;
+    {
+        let seen = obj(cu.entry("seen").or_insert(Value::Null));
+        for (pid, entry) in history {
+            if seen.contains_key(pid) {
+                continue;
+            }
+            seen.insert(pid.clone(), json!(1));
+            added += 1;
+            if !baselined {
+                continue; // first sighting: baseline, do not count
+            }
+            let outputs = match entry {
+                Value::Object(o) => match o.get("outputs") {
+                    Some(Value::Object(m)) if !m.is_empty() => Some(m.clone()),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let outputs = outputs.unwrap_or_default();
+            for node_out in outputs.values() {
+                let node_out = match node_out {
+                    Value::Object(m) => m,
+                    _ => continue, // not a dict: skip
+                };
+                for key in ["images", "videos", "audio"] {
+                    let arr = match node_out.get(key) {
+                        Some(Value::Array(a)) => a.clone(),
+                        _ => vec![], // `or []`
+                    };
+                    for e in arr {
+                        let (fname, vflag) = match &e {
+                            Value::Object(m) => {
+                                let f = py_str_entry(m.get("filename").unwrap_or(&Value::Null));
+                                (f.to_lowercase(), truthy(m.get("video")))
+                            }
+                            Value::String(s) => (s.to_lowercase(), false),
+                            // any other entry type: fn='' vflag=False -> an image
+                            _ => (String::new(), false),
+                        };
+                        let ext = match fname.rfind('.') {
+                            Some(i) => &fname[i..],
+                            None => "",
+                        };
+                        if vflag
+                            || matches!(
+                                ext,
+                                ".mp4" | ".webm" | ".mkv" | ".mov" | ".avi" | ".m4v"
+                            )
+                        {
+                            dv += 1;
+                        } else if matches!(
+                            ext,
+                            ".wav" | ".mp3" | ".flac" | ".ogg" | ".m4a" | ".opus" | ".aac"
+                        ) {
+                            da += 1;
+                        } else {
+                            di += 1;
+                        }
+                    }
+                }
+            }
+        }
+        // The seen map rides the whole device history; cap it at the newest.
+        while seen.len() > 4096 {
+            let first = match seen.keys().next() {
+                Some(k) => k.clone(),
+                None => break,
+            };
+            seen.remove(&first);
+        }
+    }
+    if added == 0 {
+        return Ok(false);
+    }
+    cu.insert("baselined".into(), json!(true));
+    let base_i = jint(cu.get("images"));
+    let base_v = jint(cu.get("videos"));
+    let base_a = jint(cu.get("audio"));
+    cu.insert("images".into(), json!(base_i + di));
+    cu.insert("videos".into(), json!(base_v + dv));
+    cu.insert("audio".into(), json!(base_a + da));
+    led.dirty = true;
+    maybe_flush_locked(&mut led);
+    Ok(true)
+}
+
+/// _media_backends_track_totals()'s ledger half (F.1c). `stats` is the fresh
+/// per-slug snapshots in MEDIA_BACKENDS order. Ok(()) mirrors a clean pass;
+/// Err mirrors the except-log (a seen entry the int() conversion rejects).
+pub fn track_mb(stats: &[(String, Map<String, Value>)]) -> Result<(), String> {
+    if stats.is_empty() {
+        return Ok(()); // nothing installed: don't touch the block
+    }
+    let mut led = match ledger().lock() {
+        Ok(g) => g,
+        Err(_) => return Err("ledger lock poisoned".into()),
+    };
+    if !ensure_loaded(&mut led) {
+        return Ok(());
+    }
+    let root = obj(&mut led.ram);
+    let mb = obj(root.entry("mb").or_insert(Value::Null));
+    let mut counted = false;
+    for (slug, s) in stats {
+        let prev;
+        {
+            let seen = obj(mb.entry("seen").or_insert(Value::Null));
+            prev = seen.insert(slug.clone(), Value::Object(s.clone()));
+        }
+        let prev = match prev {
+            Some(Value::Object(o)) => o,
+            Some(_) => return Err(format!("{slug}: seen entry is not a dict")),
+            None => continue, // first sample: baseline, no counting
+        };
+        for k in ["images", "videos", "audio"] {
+            let cur = match s.get(k) {
+                Some(v) => jint_strict(v, slug, k)?,
+                None => 0,
+            };
+            let old = match prev.get(k) {
+                Some(v) => jint_strict(v, slug, k)?,
+                None => 0,
+            };
+            if cur > old {
+                let base = jint(mb.get(k));
+                mb.insert(k.into(), json!(base + (cur - old)));
+                counted = true;
+            }
+        }
+    }
+    if counted {
+        led.dirty = true;
+        maybe_flush_locked(&mut led);
+    }
+    Ok(())
+}
+
+/// int(x) with Python's TypeError surfaced (jint's silent-0 would hide a
+/// corrupt seen entry; the caller logs either way, so surface it).
+fn jint_strict(v: &Value, slug: &str, key: &str) -> Result<i64, String> {
+    match v {
+        Value::Number(n) => Ok(n
+            .as_i64()
+            .or_else(|| n.as_f64().map(|f| f as i64))
+            .unwrap_or(0)),
+        Value::String(s) => s.trim().parse::<i64>().map_err(|_| format!("{slug}: int({key}) failed")),
+        other => Err(format!("{slug}: int() on {other}")),
+    }
+}
+
 /// F.1b: the poller's handle on the ledger dir (None until the config
 /// resolver has an LLM_MANAGER_CONFIG_DIR).
 pub fn owner_cfg_dir() -> Option<std::path::PathBuf> {

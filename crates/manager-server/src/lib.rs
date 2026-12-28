@@ -51,6 +51,10 @@ pub mod radiance_catalog;
 /// The engine context probe (`app.py:live_context`) — D.7 groundwork, not yet
 /// wired into a route; see the module docs.
 pub mod live_ctx;
+#[cfg(unix)]
+pub mod media_backends_gen;
+#[cfg(unix)]
+pub mod media_track;
 pub mod net_status;
 pub mod procs;
 pub mod poller;
@@ -143,7 +147,7 @@ async fn shell_info() -> impl IntoResponse {
             "POST /api/hermes/profiles/vcc (installer.py semantics: VCC plugin copy between profile trees + `hermes config set context.engine`; platform.json vcc_auto_engine written as json.dump(indent=4) with no trailing newline)",
             "POST /api/hermes/profiles/remove + POST /api/hermes/context + POST /api/hermes/switch + POST /api/theme/hermes set (E.8: the `hermes` CLI subprocess family — guarded profile delete, model.context_length with read-back verify, model.base_url + systemctl gateway restart, per-profile display.skin; spawn/timeout failures reproduce Python's exception text byte for byte)",
             "POST /api/service/<key>/gpus (E.8: the GPU picker — sorted-set, Strata's biggest-card-first order read from the same amdgpu sysfs scan as GET /api/gpu; no probeable cards means the whole request relays)",
-            "GET /api/totals, POST /api/totals/reset, DELETE /api/totals/archives[/<i>] (F.1: ONLY when MANAGER_LEDGER_OWNER=shell — the shell owns totals.json/power_usage.json and answers from its own loaded ledger; flag unset => exactly the old behavior (GET = D.10 stale-replay, rest relay). F.1b: with the flag on, the shell's ACCUMULATOR poller samples every 5s and grows the ledger; the backend runs as data source only)",
+            "GET /api/totals, POST /api/totals/reset, DELETE /api/totals/archives[/<i>] (F.1: ONLY when MANAGER_LEDGER_OWNER=shell — the shell owns totals.json/power_usage.json and answers from its own loaded ledger; flag unset => exactly the old behavior (GET = D.10 stale-replay, rest relay). F.1b: with the flag on, the shell's ACCUMULATOR poller samples every 5s and grows the ledger; the backend runs as data source only. F.1d: the same poller also diffs ComfyUI history (comfyui.*) and media-backend output (mb.*) on Linux; Windows keeps those frozen behind the machine_probeable gate)",
         ],
         // Relay-first routes the shell answers for itself ONLY if the backend
         // is not listening at all (crashed / restarting). A backend that

@@ -1557,3 +1557,37 @@ carries no D.10 stale header — the answer is the shell's, not a replay.
 ROLLBACK = remove the flag line from security.env and restart BOTH units:
 Python cold-loads the current files and resumes writing; the shell's
 poller goes dormant again. No file surgery needed either direction.
+
+## Phase F.1d — poller media tails (ComfyUI history + media backends)
+
+The last two riders of Python's 5-s `_totals_poll_once` now run in the
+shell (flag ON, Linux only — `cfg(unix)` + the machine_probeable gate):
+
+- media_track.rs: ComfyUI server DISCOVERY exactly like app.py —
+  /proc/net/tcp{,6} LISTEN inodes matched against /proc/<pid>/fd of every
+  cmdline matching `_comfyui_cmdline_match`; fallback process scan ->
+  default port 8188. GET /api/history?max_items=200 per server (5 s).
+- media_track.rs: media-backend installed-detection + output walk
+  (installer.detect_media_backend fs tells + media_output_stats: 10 s
+  cache, <=8-deep skip-listed walk, per-slug `_proc_started` baseline from
+  /proc start times, tell_matches ported exactly incl. multi-word tells
+  and _argv_has_named_arg).
+- totals_ledger.rs: track_comfyui (pid-seen diff, first-sighting baseline,
+  video-flag/ext buckets, 4096 seen cap) and track_mb (per-slug prev diff,
+  monotonic counters) — the ledger halves of both folds.
+- litellm detection shares the backend's cli_versions.json 'proxy' memo
+  (MANAGER_REPO_DIR resolves the repo); 'versions' entries are never
+  touched by the shell's memo write.
+- Tables from tools/gen_media_backends.py (ast-extract of the installer
+  literals) -> media_backends_gen.rs. Re-run the generator after any
+  installer table change.
+
+Windows: both tails stay compiled-out; on a Windows install the backend
+keeps owning the whole ledger (the flag is only ever set on Linux).
+
+Parity: tests/test_shell_parity_phase_f1c.py — REAL fake-ComfyUI process
+(discovered via its own LISTEN socket), exec -a fake 'koboldcpp' process
+baseline, fake HOME with koboldcpp+llamafile installed, two.png mid-window
+diff through the 10-s cache, and a restart leg proving both seen maps
+reload (no recount). F.1's strict mb.seen equality now pins HOME so the
+box's real localai/litellm installs can't join the seeded ledger.

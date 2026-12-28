@@ -19,6 +19,7 @@ import socket
 import subprocess
 import time
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
@@ -56,6 +57,10 @@ class Shell:
                 "BACKEND_ORIGIN": f"http://127.0.0.1:{self.port + 1}",
                 "LLM_MANAGER_CONFIG_DIR": str(config_dir),
                 "MANAGER_REPO_DIR": str(config_dir),
+                # Empty HOME: the F.1c media tails must not add this box's
+                # real installed backends (localai/litellm) to the seeded
+                # mb.seen map this test asserts exactly.
+                "HOME": str(Path(config_dir).parent / "home"),
             }
         )
         if owner:
