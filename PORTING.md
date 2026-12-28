@@ -1531,3 +1531,29 @@ first-cycle snapshot pair is now an expected extra under backups/.
 
 Ledger after F.1: 135 non-GET routes, **SHELL 31 / RELAY 104** (F.1b adds
 no routes — it adds the loop that grows the data those routes serve).
+
+## Phase F.1c — LIVE LEDGER CUTOVER (2026-12-28 08:29 MST)
+
+The flag went on for real. Steps, in the order that keeps exactly one
+writer at every instant:
+
+1. `git cherry-pick 19b3a53` into the LIVE Python repo (`main` @ 49467c0 =
+   0.5.634) — landed clean as `d039c2b`, pushed to GitHub main (a Python
+   commit on the Python line; not the rust cut-over).
+2. `MANAGER_LEDGER_OWNER=shell` appended to `/home/j/LLM-Manager/config/
+   security.env` (mode 0600 kept; both units load it via EnvironmentFile=).
+3. Restart `vllm-manager-backend` FIRST (its atexit flush lands the final
+   Python-era write, then it prints "ledger: ... poller not started" and
+   acts as data source only), then `llm-manager-rust` (poller starts).
+
+Verified on real data: power card kept the SAME session_start_ts across the
+handoff (no restart detection), live_secs/wh continued from Python values,
+all 12 service cards intact; totals.json grew from the Python atexit value
+(445.6M -> 446.1M at takeover), shell's first change-flush at +2s
+(LAST_FLUSH=0.0 — Python's own startup semantics), next flush exactly
++300 s, `GET /api/totals` last_updated equals the shell's flush stamp and
+carries no D.10 stale header — the answer is the shell's, not a replay.
+
+ROLLBACK = remove the flag line from security.env and restart BOTH units:
+Python cold-loads the current files and resumes writing; the shell's
+poller goes dormant again. No file surgery needed either direction.
