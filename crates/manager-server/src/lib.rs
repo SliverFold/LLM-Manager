@@ -28,6 +28,7 @@ use tower_http::services::ServeDir;
 pub mod autostart;
 pub mod benchmarks;
 pub mod config_read;
+pub mod config_write;
 mod gpu_state;
 pub mod flask_json;
 pub mod hermes_card;
@@ -90,7 +91,7 @@ async fn shell_info() -> impl IntoResponse {
         // The label lags the work (it still read 'D.10' three phases later);
         // the honest source of truth is answered_by_rust below, so name the
         // range and say so rather than maintaining a second list.
-        "phase": "A.1 + D.1-D.18 (see answered_by_rust)",
+        "phase": "A.1 + D.1-E.1 (see answered_by_rust)",
         "answered_by_rust": [
             "GET /",
             "/_next/*",
@@ -99,6 +100,7 @@ async fn shell_info() -> impl IntoResponse {
             "308 /api/* -> no-slash",
             "GET /api/card-order",
             "GET /api/chat-order",
+            "POST /api/card-order + POST /api/chat-order (validated, written through app.py's atomic rule)",
             "GET /api/manager/version",
             "GET /api/settings",
             "GET /api/updater/mode",
@@ -241,14 +243,19 @@ pub async fn run() {
             get(autostart::handle_get).post(autostart::handle_post),
         )
         // Phase D.1: read-only GETs the shell answers from the shared config
-        // tree. Other methods on the same paths (the writes) still relay.
+        // tree. Phase E.1: so are their two POSTs — a validated write through
+        // the same atomic rule app.py uses. Any other method still relays.
         .route(
             "/api/card-order",
-            get(config_read::handle_card_order).fallback(api_any),
+            get(config_read::handle_card_order)
+                .post(config_write::handle_set_card_order)
+                .fallback(api_any),
         )
         .route(
             "/api/chat-order",
-            get(config_read::handle_chat_order).fallback(api_any),
+            get(config_read::handle_chat_order)
+                .post(config_write::handle_set_chat_order)
+                .fallback(api_any),
         )
         .route(
             "/api/manager/version",

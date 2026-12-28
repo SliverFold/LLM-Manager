@@ -25,7 +25,7 @@
 //! with an empty card list, which is the one failure mode worse than a relay.
 
 use axum::extract::{Path as AxPath, Request, State};
-use axum::http::header;
+use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -36,10 +36,10 @@ use crate::proxy;
 /// Card ids the Python side accepts in card_order.json (app.py:1427-1428).
 /// Kept as literals on purpose: they are the shipped sidebar's fixed cards,
 /// and the parity test fails loudly if app.py's lists ever drift.
-const CARD_ORDER_LEFT: [&str; 6] = [
+pub(crate) const CARD_ORDER_LEFT: [&str; 6] = [
     "comfy", "backend", "frontend", "training", "system", "media",
 ];
-const CARD_ORDER_RIGHT: [&str; 4] = ["totals", "throughput", "benchmark", "livebench"];
+pub(crate) const CARD_ORDER_RIGHT: [&str; 4] = ["totals", "throughput", "benchmark", "livebench"];
 
 pub struct ConfigPaths {
     /// Shared config tree (services.json, card_order.json, chat_order.json).
@@ -76,12 +76,16 @@ pub fn paths() -> &'static ConfigPaths {
     P.get_or_init(ConfigPaths::from_env)
 }
 
-pub(crate) fn json_response(value: Value) -> Response {
-    // Flask's jsonify ends EVERY body with a newline and serializes with
-    // sorted keys + ensure_ascii; flask_json does that byte-for-byte, which is
-    // what the parity tests check (tests/test_shell_parity_logs.py compares
-    // raw bytes, and that is how the one-byte difference was caught).
+pub fn json_response(value: Value) -> Response {
+    json_status(StatusCode::OK, value)
+}
+
+/// `json_response` with an explicit status. Flask's error branches
+/// (`jsonify({...}), 400`) keep the same body rules — sorted keys,
+/// ensure_ascii, trailing newline — only the status differs.
+pub fn json_status(status: StatusCode, value: Value) -> Response {
     (
+        status,
         [(header::CONTENT_TYPE, "application/json")],
         crate::flask_json::flask_json_body(&value),
     )
@@ -95,7 +99,7 @@ fn read_json(path: &Path) -> Option<Value> {
 }
 
 /// app.py:1431 _clean_card_list — keep known ids, first occurrence wins.
-fn clean_card_list(order: Option<&Vec<Value>>, allowed: &[&str]) -> Vec<String> {
+pub(crate) fn clean_card_list(order: Option<&Vec<Value>>, allowed: &[&str]) -> Vec<String> {
     let mut clean: Vec<String> = Vec::new();
     for v in order.into_iter().flatten() {
         if let Some(s) = v.as_str() {
@@ -202,7 +206,7 @@ pub fn card_order() -> Option<Response> {
 
 /// app.py:1380 _CHAT_MEDIA_RE — ^(comfyui|radiance|paiton-[a-z0-9_.-]+|backend-[a-z0-9_.-]+)$, IGNORECASE.
 /// Hand-rolled to keep the shell regex-free.
-fn is_chat_media_key(k: &str) -> bool {
+pub(crate) fn is_chat_media_key(k: &str) -> bool {
     let lower = k.to_ascii_lowercase();
     if lower == "comfyui" || lower == "radiance" {
         return true;

@@ -518,6 +518,54 @@ pub fn deny_when_backend_down(peer: SocketAddr, headers: &HeaderMap) -> Option<R
 /// Wrap a locally-computed answer: run the front door, let the backend's own
 /// gate decide the caller (probe), then serve `local` — or relay when there
 /// is no local answer (HOME unresolvable etc.), exactly like before.
+/// `serve_local_gated` for answers with a side effect. The difference is the
+/// order: the write closure runs only after the front door and the backend's
+/// own gate have let the caller through, so a caller the gate would refuse
+/// never touches the file. When the backend is unreachable the degraded wall
+/// decides (`deny_when_backend_down`) and, if it passes, the shell writes —
+/// the config card still saving with the engine down is the whole point.
+pub async fn serve_local_write(
+    proxy: Proxy,
+    req: axum::extract::Request,
+    body_limit: usize,
+    write: impl FnOnce(axum::body::Bytes) -> Response,
+) -> Response {
+    let peer = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ci| ci.0)
+        .unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], 0)));
+    let headers = req.headers().clone();
+    if let Some(deny) = front_deny(peer, &headers) {
+        return deny;
+    }
+    let allowed = match probe(&proxy, &headers, peer).await {
+        Probe::Allowed => true,
+        Probe::Denied(status, bytes, ctype) => {
+            return (status, [(header::CONTENT_TYPE, ctype)], bytes).into_response()
+        }
+        Probe::Down => deny_when_backend_down(peer, &headers).is_none(),
+    };
+    if !allowed {
+        // probe Denied already returned; this is the Down-and-refused case, and
+        // the body the caller sent is dropped unread.
+        return deny_when_backend_down(peer, &headers)
+            .unwrap_or_else(|| (StatusCode::FORBIDDEN).into_response());
+    }
+    match axum::body::to_bytes(req.into_body(), body_limit).await {
+        Ok(bytes) => write(bytes),
+        Err(_) => (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            [(header::CONTENT_TYPE, "application/json")],
+            flask_json_body(&serde_json::json!({
+                "success": false,
+                "message": "request body too large"
+            })),
+        )
+            .into_response(),
+    }
+}
+
 pub async fn serve_local_gated(local: Option<Response>, proxy: Proxy, req: axum::extract::Request) -> Response {
     let peer = req
         .extensions()

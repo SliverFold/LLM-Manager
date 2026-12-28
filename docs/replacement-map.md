@@ -37,7 +37,7 @@ tables, not counted below, and not touched by the shell today.
 | `control` — starts/stops/installs/downloads/kills something | — | 107 |
 
 So: **the shell answers 12 (9 from Phase D + the 3 D.5 routes below), and 8 more GETs
-plus 27 writes are one small handler away** (file reads, static bytes, state-file writes). Everything past that — 56 GETs and
+plus 27 writes are one small handler away** (file reads, static bytes, state-file writes) — **2 of those writes have moved** (E.1), leaving 25. Everything past that — 56 GETs and
 107 control routes — needs state the Rust side does not have yet.
 
 ## GETs that are replaceable now (no new state needed)
@@ -66,8 +66,8 @@ plus 27 writes are one small handler away** (file reads, static bytes, state-fil
 | `/api/auth/clear-token` | `auth_clear_token_post` | AUTH_FILE.write_text; write_text |
 | `/api/auth/set-token` | `auth_set_token_post` | AUTH_FILE.write_text,mkdir; write_text |
 | `/api/auth/wall-local` | `auth_wall_local_post` | mkdir,os.replace,tmp.write_text; read_text,stat,write_text |
-| `/api/card-order` | `set_card_order` | _write_json_atomic,mkdir,os.replace; open |
-| `/api/chat-order` | `set_chat_order` | _write_json_atomic,mkdir,os.replace; open |
+| ~~`/api/card-order`~~ | `set_card_order` | **answered by the shell since E.1** (`config_write.rs`) |
+| ~~`/api/chat-order`~~ | `set_chat_order` | **answered by the shell since E.1** (`config_write.rs`) |
 | `/api/cloud/chat` | `cloud_chat` | read_text |
 | `/api/frontends/compaction` | `set_frontends_compaction` | replace |
 | `/api/models/map/ignore` | `model_map_ignore` | os.replace; open |
@@ -90,10 +90,26 @@ plus 27 writes are one small handler away** (file reads, static bytes, state-fil
 | `/api/totals/archives/<int:index>` | `delete_totals_archive` | os.replace,replace; exists,is_file,iterdir |
 | `/api/totals/reset` | `reset_totals` | bdir.mkdir,old.unlink,os.replace; exists,glob,is_file |
 
-Two rules before any of those moves: the shell must write with the **same atomicity** the
-backend uses (`_write_json_atomic`: temp + `os.replace`) — the live repo's savers are not
-all atomic, which is a known TODO — and it must reproduce the handler's validation, because
-the backend keeps reading those files.
+The two moves that have happened (E.1) set the rules the other 25 follow:
+
+* **The atomic write exists in Rust** (`config_write::write_json_atomic`): one temp per
+  writer in the target's own directory, fsync, `rename`, temp cleaned on failure. Two
+  processes now write and read these files, so a truncate-and-write is a corrupted-config
+  race, not a style choice.
+* **The file bytes are Python's bytes** (`config_write::py_dump`, indent 4,
+  `ensure_ascii=False`, no trailing newline), asserted against strings `json.dumps`
+  produced. `serde_json`'s map is a BTreeMap, so key order is sorted on the way in — equal
+  to app.py here only because `card_order`'s keys are (`left`, `right`); a write whose key
+  order matters needs an ordered payload.
+* **The gate runs before the disk** (`wall::serve_local_write`): front door, then the
+  backend's own gate via the probe; on a dead backend the degraded wall decides. A refused
+  caller leaves no file, which is asserted rather than assumed.
+* Validation is the handler's, not a simplification: unknown ids and repeats drop, a
+  non-list is empty, a missing `services.json` is a fresh install (`SERVICES == {}`).
+
+Remaining `write_cfg` routes need the same treatment plus whatever the specific handler
+reads back (settings merges an existing dict; the per-service writes unlink a temp and edit
+one card inside `services.json` with `private=True`).
 
 ## What is NOT replaceable without new state
 

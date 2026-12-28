@@ -1,0 +1,436 @@
+//! Phase E.1 — the first two writes the shell answers itself.
+//!
+//! POST /api/card-order (app.py:1525) and POST /api/chat-order (app.py:1465).
+//! Both are pure config writes: validate the posted list, then write it through
+//! `_write_json_atomic` (app.py:1375) into the shared config tree. No process,
+//! network or registry side effect — the right place to establish the rules
+//! every remaining `write_cfg` route will share.
+//!
+//! Three things are load-bearing, not style:
+//!
+//! * **File bytes.** The file has to be what `json.dump(payload, indent=4,
+//!   ensure_ascii=False)` writes, because the backend reads these same files
+//!   and so does the shell (`config_read` answers their GETs). Python's layout
+//!   with an indent is `,\n` between items, `": "` after keys, four spaces per
+//!   level, no trailing newline. serde's pretty printer uses two spaces, so the
+//!   dump is written out here rather than translated afterwards — the fixtures
+//!   in `tests_py_dump_matches_python` were produced by Python itself.
+//! * **Temp + fsync + rename.** Two processes now write these files (Flask and
+//!   the shell) and both read them. A truncate-and-write lets a reader in the
+//!   other process see an empty or half-made document; a rename is atomic
+//!   within a filesystem. One temp name per writer, because two writers
+//!   sharing a temp name interleave their output into one garbage document.
+//! * **The gate runs before the file is touched.** `wall::serve_local_write`
+//!   hands the handler the body only after the caller is allowed.
+
+use axum::extract::{ConnectInfo, State};
+use axum::http::StatusCode;
+use axum::response::Response;
+use serde_json::{json, Map, Value};
+use std::io::Write;
+use std::net::SocketAddr;
+use std::path::Path;
+
+use crate::config_read;
+use crate::proxy;
+use crate::wall;
+
+/// Writes are small by construction (a list of ids); this only stops a hostile
+/// or broken client from pinning memory.
+const MAX_WRITE_BODY: usize = 4 * 1024 * 1024;
+
+// ---------------------------------------------------------------------------
+// python's json text
+// ---------------------------------------------------------------------------
+
+/// `json.dump(payload, indent=4, ensure_ascii=False)` — the exact bytes.
+pub fn py_dump(payload: &Value) -> String {
+    let mut out = String::new();
+    dump_into(payload, 0, &mut out);
+    out
+}
+
+fn dump_into(v: &Value, level: usize, out: &mut String) {
+    match v {
+        Value::Object(map) if map.is_empty() => out.push_str("{}"),
+        Value::Object(map) => {
+            out.push_str("{\n");
+            for (i, (k, val)) in map.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(",\n");
+                }
+                out.push_str(&" ".repeat(4 * (level + 1)));
+                out.push_str(&py_str(k));
+                out.push_str(": ");
+                dump_into(val, level + 1, out);
+            }
+            out.push('\n');
+            out.push_str(&" ".repeat(4 * level));
+            out.push('}');
+        }
+        Value::Array(items) if items.is_empty() => out.push_str("[]"),
+        Value::Array(items) => {
+            out.push_str("[\n");
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(",\n");
+                }
+                out.push_str(&" ".repeat(4 * (level + 1)));
+                dump_into(item, level + 1, out);
+            }
+            out.push('\n');
+            out.push_str(&" ".repeat(4 * level));
+            out.push(']');
+        }
+        Value::String(s) => out.push_str(&py_str(s)),
+        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Value::Null => out.push_str("null"),
+        Value::Number(n) => out.push_str(&n.to_string()),
+    }
+}
+
+/// Python's escaping with `ensure_ascii=False`: the JSON control escapes, and
+/// everything >= U+0020 written as raw UTF-8.
+fn py_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0c}' => out.push_str("\\f"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+// ---------------------------------------------------------------------------
+// the atomic write
+// ---------------------------------------------------------------------------
+
+/// `_write_json_atomic` (app.py:1375): one temp per writer in the target's own
+/// directory, fsync, rename. `Err(String)` is the message Flask would put in
+/// its 500 body.
+pub fn write_json_atomic(path: &Path, payload: &Value, private: bool) -> Result<(), String> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        return Err(format!("[Errno {}] {}", raw_os(e.raw_os_error()), e));
+    }
+    let name = path
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "config.json".to_string());
+    // pid + counter: the pid matches Python's temp naming so a stray temp from
+    // either process is recognizable; the counter covers axum's worker threads,
+    // which all share one pid.
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = dir.join(format!("{name}.{}.{}.tmp", std::process::id(), seq));
+
+    let text = py_dump(payload);
+    let done = (|| -> std::io::Result<()> {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(text.as_bytes())?;
+        f.flush()?;
+        f.sync_all()?;
+        if private {
+            // Hardening, not the point of the save: a filesystem that refuses
+            // chmod must not lose the config (Python's try/except OSError).
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+            }
+        }
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    })();
+    match done {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            // No litter: config/ is also the directory the stack export walks.
+            let _ = std::fs::remove_file(&tmp);
+            Err(format!("[Errno {}] {}", raw_os(e.raw_os_error()), e))
+        }
+    }
+}
+
+fn raw_os(code: Option<i32>) -> u32 {
+    code.unwrap_or(0) as u32
+}
+
+// ---------------------------------------------------------------------------
+// the two routes
+// ---------------------------------------------------------------------------
+
+/// The GET side's rule, reused rather than rewritten: `_clean_card_list`
+/// (app.py:1493) -- a non-list is [], unknown ids and repeats are dropped, and
+/// the survivors keep their posted order.
+fn clean_card_list(v: Option<&Value>, allowed: &[&str]) -> Vec<String> {
+    match v {
+        Some(Value::Array(items)) => config_read::clean_card_list(Some(items), allowed),
+        _ => Vec::new(),
+    }
+}
+
+/// `set_card_order` (app.py:1525) after the gate. `request.get_json(silent=True)
+/// or {}` means a garbage body is the empty object: not an error, an empty order.
+fn set_card_order(body: &[u8], path: &Path) -> Response {
+    let data: Value = serde_json::from_slice(body).unwrap_or_else(|_| Value::Object(Map::new()));
+    let left = clean_card_list(data.get("left"), &config_read::CARD_ORDER_LEFT);
+    let right = clean_card_list(data.get("right"), &config_read::CARD_ORDER_RIGHT);
+    let clean = json!({ "left": left, "right": right });
+    match write_json_atomic(path, &clean, false) {
+        Ok(()) => config_read::json_response(json!({"success": true, "order": clean})),
+        Err(msg) => config_read::json_status(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"success": false, "message": msg}),
+        ),
+    }
+}
+
+pub async fn handle_set_card_order(State(proxy): State<proxy::Proxy>, req: axum::extract::Request) -> Response {
+    let Some(dir) = config_read::paths().config_dir.clone() else {
+        // No config tree of our own: the backend owns this write.
+        return relay_untouched(proxy, req).await;
+    };
+    let path = dir.join("card_order.json");
+    wall::serve_local_write(proxy, req, MAX_WRITE_BODY, move |b| set_card_order(&b, &path)).await
+}
+
+/// `set_chat_order` (app.py:1465): `order` must be a list (400 otherwise), then
+/// `_valid_chat_key` (app.py:1445) — a key in services.json, or a chat media
+/// row accepted by shape. Unknown keys (a card removed mid-edit) drop silently,
+/// repeats collapse to the first.
+fn set_chat_order(body: &[u8], path: &Path, services: &Value) -> Response {
+    let data: Value = serde_json::from_slice(body).unwrap_or_else(|_| Value::Object(Map::new()));
+    let posted = match data.get("order") {
+        Some(Value::Array(items)) => items.clone(),
+        _ => {
+            return config_read::json_status(
+                StatusCode::BAD_REQUEST,
+                json!({"success": false, "message": "order must be a list"}),
+            )
+        }
+    };
+    // `services` is the caller's read of services.json (a second process
+    // cannot share app.py's in-memory SERVICES). A missing file is a fresh
+    // install, where app.py's SERVICES is {} and only media shapes survive.
+    let mut clean: Vec<String> = Vec::new();
+    for item in posted {
+        if let Value::String(s) = item {
+            let s = s.as_str();
+            let known = services
+                .as_object()
+                .map(|m| m.contains_key(s))
+                .unwrap_or(false);
+            if (known || config_read::is_chat_media_key(s)) && !clean.contains(&s.to_string()) {
+                clean.push(s.to_string());
+            }
+        }
+    }
+    match write_json_atomic(path, &json!(clean), false) {
+        Ok(()) => config_read::json_response(json!({"success": true, "order": clean})),
+        Err(msg) => config_read::json_status(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"success": false, "message": msg}),
+        ),
+    }
+}
+
+pub async fn handle_set_chat_order(State(proxy): State<proxy::Proxy>, req: axum::extract::Request) -> Response {
+    let Some(dir) = config_read::paths().config_dir.clone() else {
+        return relay_untouched(proxy, req).await;
+    };
+    let path = dir.join("chat_order.json");
+    wall::serve_local_write(proxy, req, MAX_WRITE_BODY, move |b| {
+        // Read per answer, like app.py re-reads SERVICES after a card change.
+        let services = config_read::services().unwrap_or(Value::Null);
+        set_chat_order(&b, &path, &services)
+    })
+    .await
+}
+
+/// No config tree of our own means the backend owns this write: forward the
+/// request exactly as the catch-all would, body and all.
+async fn relay_untouched(proxy: proxy::Proxy, req: axum::extract::Request) -> Response {
+    let peer = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ci| ci.0)
+        .unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], 0)));
+    proxy.forward(req, peer).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "manager-write-{}-{}",
+            tag,
+            std::process::id()
+        ));
+        let _ = std::fs::create_dir_all(&d);
+        d
+    }
+
+    #[test]
+    fn py_dump_matches_python_byte_for_byte() {
+        // Every string here was produced by Python's
+        // json.dumps(obj, indent=4, ensure_ascii=False) — see
+        // tools/pydump_fixtures.py. Nothing about this is stylistic: the
+        // backend reads these files.
+        let cases: Vec<(Value, &str)> = vec![
+            (
+                json!({"left": ["comfy", "backend", "system"], "right": ["totals", "benchmark"]}),
+                "{\n    \"left\": [\n        \"comfy\",\n        \"backend\",\n        \"system\"\n    ],\n    \"right\": [\n        \"totals\",\n        \"benchmark\"\n    ]\n}",
+            ),
+            (
+                json!({"left": [], "right": []}),
+                "{\n    \"left\": [],\n    \"right\": []\n}",
+            ),
+            (json!(["comfyui"]), "[\n    \"comfyui\"\n]"),
+            (json!([]), "[]"),
+            (json!({}), "{}"),
+            (
+                json!(["café-média", "日本語-svc"]),
+                "[\n    \"café-média\",\n    \"日本語-svc\"\n]",
+            ),
+            (
+                json!(["a\"b", "a\\b", "a\nb", "a\tb", "a\u{08}b\u{0c}b"]),
+                "[\n    \"a\\\"b\",\n    \"a\\\\b\",\n    \"a\\nb\",\n    \"a\\tb\",\n    \"a\\bb\\fb\"\n]",
+            ),
+            (
+                // serde_json's map is a BTreeMap, so a parsed/inline object is
+                // already in sorted-key order by the time it reaches the dump.
+                // That matches app.py's files here (card_order: left/right) but
+                // it is a real difference from Python's insertion order, and
+                // the reason these files must be checked key by key.
+                json!({"note": null, "n": 3, "f": 1.5, "t": true}),
+                "{\n    \"f\": 1.5,\n    \"n\": 3,\n    \"note\": null,\n    \"t\": true\n}",
+            ),
+        ];
+        for (obj, want) in cases {
+            assert_eq!(py_dump(&obj), want, "for {obj}");
+        }
+    }
+
+    #[test]
+    fn atomic_write_leaves_the_named_file_and_no_temp() {
+        let dir = scratch("atomic");
+        let path = dir.join("card_order.json");
+        std::fs::write(&path, "OLD").unwrap();
+        write_json_atomic(&path, &json!({"left": ["comfy"], "right": []}), false).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "{\n    \"left\": [\n        \"comfy\"\n    ],\n    \"right\": []\n}"
+        );
+        let leftovers: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "temp litter left behind: {leftovers:?}");
+    }
+
+    #[test]
+    fn atomic_write_private_600_on_unix() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = scratch("private");
+            let path = dir.join("services.json");
+            write_json_atomic(&path, &json!({"a": 1}), true).unwrap();
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+    }
+
+    #[test]
+    fn card_list_drops_unknown_repeats_and_non_lists() {
+        assert_eq!(
+            clean_card_list(Some(&json!(["system", "comfy", "comfy", "nope", 7])), &config_read::CARD_ORDER_LEFT),
+            vec!["system".to_string(), "comfy".to_string()]
+        );
+        assert!(clean_card_list(Some(&json!("comfy")), &config_read::CARD_ORDER_LEFT).is_empty());
+        assert!(clean_card_list(None, &config_read::CARD_ORDER_LEFT).is_empty());
+    }
+
+    #[test]
+    fn set_chat_order_400s_on_a_non_list_and_prunes_unknown_keys() {
+        // Path and services are arguments, not process state: the config dir
+        // is a OnceLock in the shell, and a test that set an env var would
+        // depend on which test happened to run first.
+        let dir = scratch("chat");
+        let path = dir.join("chat_order.json");
+        let services = json!({"strata_qwen3_8": {"name": "x"}});
+
+        let r = set_chat_order(br#"{"order": "not-a-list"}"#, &path, &services);
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+        assert!(!path.exists(), "the 400 must not create the file");
+
+        let r = set_chat_order(
+            br#"{"order": ["strata_qwen3_8", "comfyui", "paiton-a.b", "gone", "comfyui", 5]}"#,
+            &path,
+            &services,
+        );
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "[\n    \"strata_qwen3_8\",\n    \"comfyui\",\n    \"paiton-a.b\"\n]"
+        );
+
+        // A garbage body is `get_json(silent=True) or {}`: no 'order' key -> 400.
+        let r = set_chat_order(b"this is not json", &path, &services);
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+
+        // A missing services.json is a fresh install: app.py's SERVICES is {}
+        // there, so only media shapes survive.
+        let r = set_chat_order(
+            br#"{"order": ["strata_qwen3_8", "paiton-a.b"]}"#,
+            &path,
+            &Value::Null,
+        );
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "[\n    \"paiton-a.b\"\n]");
+    }
+
+    #[test]
+    fn set_card_order_accepts_a_garbage_body_as_empty() {
+        let dir = scratch("card");
+        let r = set_card_order(b"<html>not json</html>", &dir.join("card_order.json"));
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("card_order.json")).unwrap(),
+            "{\n    \"left\": [],\n    \"right\": []\n}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_write_reports_500_like_flask_not_a_silent_ok() {
+        // The parent path cannot exist as a directory: ENOTDIR (or ENOENT on
+        // some systems) must come back as Flask's 500 shape, never success.
+        let dir = scratch("fail");
+        std::fs::write(dir.join("afile"), b"x").unwrap();
+        let r = set_card_order(
+            br#"{"left": ["comfy"], "right": []}"#,
+            &dir.join("afile/nested/card_order.json"),
+        );
+        assert_eq!(r.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let bytes = axum::body::to_bytes(r.into_body(), 4096).await.unwrap();
+        let body: Value = serde_json::from_slice(bytes.as_ref()).unwrap();
+        assert_eq!(body["success"], json!(false));
+        assert!(body["message"].as_str().unwrap().starts_with("[Errno "), "{body}");
+    }
+}
