@@ -1722,6 +1722,14 @@ their own process, and "what restarts" is an H question, not a backend one.
 - Divergences documented in the module header: transport error TEXT inside
   'GitHub is not reachable (…)' is urllib's vs reqwest's (wrapper prefixes
   identical); non-dict history rows make Python raise, the shell skips.
+- LIVE pitfall this caught (fixed): the workspace reqwest is
+  default-features=false and had NO TLS backend — every prior shell HTTP
+  was plain-HTTP peers/poller traffic, so HTTPS had never been exercised,
+  and the first live release-shape smoke answered "not reachable" while
+  :9000 succeeded. rustls-tls is now enabled ONLY for
+  cfg(not(windows)) targets: rustls pulls ring's C build, which cannot
+  cross-compile to windows-gnu from this box, and the Windows install has
+  no MANAGER_REPO_DIR — check relays there, so the case never arises.
 - Tests (test_shell_parity_phase_g2.py): the oracle is the REAL Flask route
   via app.test_client() with REPO_DIR + VERSION_FILE + UPDATE_HISTORY_FILE
   monkeypatched onto a throwaway git fixture (bare origin + checkout +

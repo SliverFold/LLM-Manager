@@ -32,3 +32,9 @@ serde_yaml = "0.9"
 # off Windows because the .exe relays those routes (hermes_card.rs docs).
 [target.'cfg(not(windows))'.dependencies]
 rusqlite = { version = "0.44.0", features = ["bundled"] }
+# G.2: the release feed needs HTTPS — but ONLY here. rustls pulls ring's C
+# build, which cannot cross-compile to windows-gnu from this box (no
+# clang), and the case never arises there: a Windows install has no
+# MANAGER_REPO_DIR, so /api/updater/check relays to the Python backend,
+# which does the GitHub fetch itself. Same code; TLS only where exercised.
+reqwest = { workspace = true, features = ["rustls-tls"] }
