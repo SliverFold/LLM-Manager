@@ -39,6 +39,9 @@ pub mod hermes_cli_write;
 pub mod hermes_write;
 pub mod home_logs;
 pub mod installer_logs;
+// Phase G.3a: the installer-status sweep (helpers + detect_system); see the
+// module docs. installer_status.rs builds on it for the route itself.
+pub mod inst_probe;
 // Phase D.17: the model picker’s directory listing (/api/models/browse) —
 // read what is on disk and answer now, so the picker works mid-restart.
 pub mod model_browse;
