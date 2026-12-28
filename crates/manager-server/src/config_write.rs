@@ -44,13 +44,27 @@ const MAX_WRITE_BODY: usize = 4 * 1024 * 1024;
 // ---------------------------------------------------------------------------
 
 /// `json.dump(payload, indent=4, ensure_ascii=False)` — the exact bytes.
+/// services.json, card_order.json and chat_order.json are the files app.py
+/// dumps that way (app.py:1429/1481/1537); other files it writes use other
+/// options, so use `py_dump_opts` and match the call site.
 pub fn py_dump(payload: &Value) -> String {
+    py_dump_opts(payload, 4, false)
+}
+
+/// `json.dump(payload, indent=N, ensure_ascii=B)` — the exact bytes. Python's
+/// two settings are independent, and app.py's call sites disagree about both:
+/// the order/services files are `indent=4, ensure_ascii=False`, while
+/// `_save_settings` (app.py:13830) uses the writer's default `ensure_ascii=True`
+/// with `indent=2`. Writing a file with the wrong pair doesn't corrupt it for
+/// Python (it re-parses either way) — it silently rewrites the file's shape on
+/// every save, which is exactly the churn a second writer must not cause.
+pub fn py_dump_opts(payload: &Value, indent: usize, ensure_ascii: bool) -> String {
     let mut out = String::new();
-    dump_into(payload, 0, &mut out);
+    dump_into(payload, 0, indent, ensure_ascii, &mut out);
     out
 }
 
-fn dump_into(v: &Value, level: usize, out: &mut String) {
+fn dump_into(v: &Value, level: usize, indent: usize, ensure_ascii: bool, out: &mut String) {
     match v {
         Value::Object(map) if map.is_empty() => out.push_str("{}"),
         Value::Object(map) => {
@@ -59,13 +73,13 @@ fn dump_into(v: &Value, level: usize, out: &mut String) {
                 if i > 0 {
                     out.push_str(",\n");
                 }
-                out.push_str(&" ".repeat(4 * (level + 1)));
-                out.push_str(&py_str(k));
+                out.push_str(&" ".repeat(indent * (level + 1)));
+                out.push_str(&py_str(k, ensure_ascii));
                 out.push_str(": ");
-                dump_into(val, level + 1, out);
+                dump_into(val, level + 1, indent, ensure_ascii, out);
             }
             out.push('\n');
-            out.push_str(&" ".repeat(4 * level));
+            out.push_str(&" ".repeat(indent * level));
             out.push('}');
         }
         Value::Array(items) if items.is_empty() => out.push_str("[]"),
@@ -75,23 +89,26 @@ fn dump_into(v: &Value, level: usize, out: &mut String) {
                 if i > 0 {
                     out.push_str(",\n");
                 }
-                out.push_str(&" ".repeat(4 * (level + 1)));
-                dump_into(item, level + 1, out);
+                out.push_str(&" ".repeat(indent * (level + 1)));
+                dump_into(item, level + 1, indent, ensure_ascii, out);
             }
             out.push('\n');
-            out.push_str(&" ".repeat(4 * level));
+            out.push_str(&" ".repeat(indent * level));
             out.push(']');
         }
-        Value::String(s) => out.push_str(&py_str(s)),
+        Value::String(s) => out.push_str(&py_str(s, ensure_ascii)),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         Value::Null => out.push_str("null"),
         Value::Number(n) => out.push_str(&n.to_string()),
     }
 }
 
-/// Python's escaping with `ensure_ascii=False`: the JSON control escapes, and
-/// everything >= U+0020 written as raw UTF-8.
-fn py_str(s: &str) -> String {
+/// Python's escaping. With `ensure_ascii=False`: the JSON control escapes, and
+/// everything >= U+0020 written as raw UTF-8. With `ensure_ascii=True`
+/// (json.dump's default, which `_save_settings` inherits) anything above
+/// U+007F becomes `\uXXXX`, surrogate-paired for astral code points exactly the
+/// way CPython emits it.
+fn py_str(s: &str, ensure_ascii: bool) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
     for c in s.chars() {
@@ -104,7 +121,27 @@ fn py_str(s: &str) -> String {
             '\u{08}' => out.push_str("\\b"),
             '\u{0c}' => out.push_str("\\f"),
             c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
+            c if !ensure_ascii => out.push(c),
+            // ensure_ascii escapes only what is not ASCII — U+0080 and above.
+            // (Escaping plain ASCII, as the first version of this arm did, is
+            // what json.dump does NOT do: it wrote "model_map_expanded" as
+            // "\u006d\u006f...", still valid JSON but a completely different
+            // file from the one Python keeps rewriting.)
+            c if (c as u32) <= 0x7F => out.push(c),
+            c => {
+                let cp = c as u32;
+                if cp <= 0xFFFF {
+                    out.push_str(&format!("\\u{:04x}", cp));
+                } else {
+                    // CPython splits astral characters into a surrogate pair.
+                    let v = cp - 0x1_0000;
+                    out.push_str(&format!(
+                        "\\u{:04x}\\u{:04x}",
+                        0xD800 + (v >> 10),
+                        0xDC00 + (v & 0x3FF)
+                    ));
+                }
+            }
         }
     }
     out.push('"');
@@ -119,6 +156,18 @@ fn py_str(s: &str) -> String {
 /// directory, fsync, rename. `Err(String)` is the message Flask would put in
 /// its 500 body.
 pub fn write_json_atomic(path: &Path, payload: &Value, private: bool) -> Result<(), String> {
+    write_json_atomic_style(path, payload, private, 4, false)
+}
+
+/// The same atomic write with the dump options the target file's Python writer
+/// uses (see `py_dump_opts`).
+pub fn write_json_atomic_style(
+    path: &Path,
+    payload: &Value,
+    private: bool,
+    indent: usize,
+    ensure_ascii: bool,
+) -> Result<(), String> {
     let dir = path.parent().unwrap_or(Path::new("."));
     if let Err(e) = std::fs::create_dir_all(dir) {
         return Err(format!("[Errno {}] {}", raw_os(e.raw_os_error()), e));
@@ -134,7 +183,7 @@ pub fn write_json_atomic(path: &Path, payload: &Value, private: bool) -> Result<
     let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = dir.join(format!("{name}.{}.{}.tmp", std::process::id(), seq));
 
-    let text = py_dump(payload);
+    let text = py_dump_opts(payload, indent, ensure_ascii);
     let done = (|| -> std::io::Result<()> {
         let mut f = std::fs::File::create(&tmp)?;
         f.write_all(text.as_bytes())?;
@@ -260,7 +309,7 @@ pub async fn handle_set_chat_order(State(proxy): State<proxy::Proxy>, req: axum:
 
 /// No config tree of our own means the backend owns this write: forward the
 /// request exactly as the catch-all would, body and all.
-async fn relay_untouched(proxy: proxy::Proxy, req: axum::extract::Request) -> Response {
+pub(crate) async fn relay_untouched(proxy: proxy::Proxy, req: axum::extract::Request) -> Response {
     let peer = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()

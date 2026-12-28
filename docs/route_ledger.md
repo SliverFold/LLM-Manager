@@ -7,7 +7,7 @@ layer does not carry — so a route counts as SHELL when the shell registers its
 method, and as RELAY when it falls through to `/api/{*rest} -> any(api_any)`.
 Regenerate with `tools/gen_route_ledger.py`._
 
-**11 answered by the shell · 124 relayed to the Python backend · 135 non-GET routes**
+**12 answered by the shell · 123 relayed to the Python backend · 135 non-GET routes**
 
 | route | app.py handler | body | answers | why |
 |---|---|---|---|---|
@@ -136,7 +136,7 @@ Regenerate with `tools/gen_route_ledger.py`._
 | `/api/service/<service_key>/vram` POST | `set_service_vram` | 29 ln | SHELL | `service_cfg::vram` answers in the shell |
 | `/api/services/<service_key>/chat-harness` POST | `set_chat_harness` | 15 ln | RELAY | not registered — the generic relay answers |
 | `/api/services/generate` POST | `generate_service` | 87 ln | RELAY | not registered — the generic relay answers |
-| `/api/settings` POST | `update_settings` | 37 ln | RELAY | not registered — the generic relay answers |
+| `/api/settings` POST | `update_settings` | 37 ln | SHELL | `settings_write::handle_update` answers in the shell |
 | `/api/stop_all` POST | `stop_all` | 10 ln | RELAY | not registered — the generic relay answers |
 | `/api/tailscale/serve` POST | `tailscale_serve_post` | 72 ln | RELAY | not registered — the generic relay answers |
 | `/api/theme/hermes` POST | `theme_hermes_set` | 28 ln | RELAY | not registered — the generic relay answers |
@@ -168,7 +168,7 @@ Regenerate with `tools/gen_route_ledger.py`._
   builds, venv creation, download threads with progress state, post-install model
   registration — plus a job table the UI polls. Their read sides (last-logs, the
   Radiance model catalog) are already answered by the shell.
-- **57 small config/JSON writes**: this is the portable backlog — the same class
+- **56 small config/JSON writes**: this is the portable backlog — the same class
   as card order, chat order and the eight per-card writes (Phases E.1-E.2), each one a
   validated body plus an atomic file rewrite. `tools/write_route_triage.py` ranks them
   by what the handler's call closure touches; its `pure` column is a first filter, not

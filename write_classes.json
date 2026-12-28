@@ -1,0 +1,1612 @@
+{
+ "pure": [
+  {
+   "path": "/api/auth/set-token",
+   "methods": [
+    "POST"
+   ],
+   "handler": "auth_set_token_post",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 2
+  },
+  {
+   "path": "/api/auth/clear-token",
+   "methods": [
+    "POST"
+   ],
+   "handler": "auth_clear_token_post",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 2
+  },
+  {
+   "path": "/api/auth/wall-local",
+   "methods": [
+    "POST"
+   ],
+   "handler": "auth_wall_local_post",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 6
+  },
+  {
+   "path": "/api/chat-order",
+   "methods": [
+    "POST"
+   ],
+   "handler": "set_chat_order",
+   "tags": [],
+   "file_writes": [
+    "_write_json_atomic",
+    "json.dump",
+    "open"
+   ],
+   "closure_fns": 4
+  },
+  {
+   "path": "/api/card-order",
+   "methods": [
+    "POST"
+   ],
+   "handler": "set_card_order",
+   "tags": [],
+   "file_writes": [
+    "_write_json_atomic",
+    "json.dump",
+    "open"
+   ],
+   "closure_fns": 4
+  },
+  {
+   "path": "/api/service/<service_key>/config",
+   "methods": [
+    "POST"
+   ],
+   "handler": "save_service_config",
+   "tags": [],
+   "file_writes": [
+    "_write_json_atomic",
+    "json.dump",
+    "open",
+    "save_services_config"
+   ],
+   "closure_fns": 4
+  },
+  {
+   "path": "/api/service/<service_key>/vram",
+   "methods": [
+    "POST"
+   ],
+   "handler": "set_service_vram",
+   "tags": [],
+   "file_writes": [
+    "_write_json_atomic",
+    "json.dump",
+    "open",
+    "save_services_config"
+   ],
+   "closure_fns": 4
+  },
+  {
+   "path": "/api/service/<service_key>/max-model-len",
+   "methods": [
+    "POST"
+   ],
+   "handler": "set_service_max_model_len",
+   "tags": [],
+   "file_writes": [
+    "_write_json_atomic",
+    "json.dump",
+    "open",
+    "save_services_config"
+   ],
+   "closure_fns": 4
+  },
+  {
+   "path": "/api/frontends/compaction",
+   "methods": [
+    "POST"
+   ],
+   "handler": "set_frontends_compaction",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 4
+  },
+  {
+   "path": "/api/service/<service_key>/kv-cache",
+   "methods": [
+    "POST"
+   ],
+   "handler": "set_service_kv_cache",
+   "tags": [],
+   "file_writes": [
+    "_write_json_atomic",
+    "json.dump",
+    "open",
+    "save_services_config"
+   ],
+   "closure_fns": 4
+  },
+  {
+   "path": "/api/service/<service_key>/cpu-offload",
+   "methods": [
+    "POST"
+   ],
+   "handler": "set_service_cpu_offload",
+   "tags": [],
+   "file_writes": [
+    "_write_json_atomic",
+    "json.dump",
+    "open",
+    "save_services_config"
+   ],
+   "closure_fns": 4
+  },
+  {
+   "path": "/api/service/<service_key>/reset-params",
+   "methods": [
+    "POST"
+   ],
+   "handler": "reset_service_params",
+   "tags": [],
+   "file_writes": [
+    "_write_json_atomic",
+    "json.dump",
+    "open",
+    "save_services_config"
+   ],
+   "closure_fns": 4
+  },
+  {
+   "path": "/api/service/<service_key>/strata-params",
+   "methods": [
+    "POST"
+   ],
+   "handler": "set_service_strata_params",
+   "tags": [],
+   "file_writes": [
+    "_write_json_atomic",
+    "json.dump",
+    "open",
+    "save_services_config"
+   ],
+   "closure_fns": 4
+  },
+  {
+   "path": "/api/model-access/key/delete",
+   "methods": [
+    "POST"
+   ],
+   "handler": "model_access_key_delete",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 5
+  },
+  {
+   "path": "/api/model-access/friend/revoke",
+   "methods": [
+    "POST"
+   ],
+   "handler": "model_access_friend_revoke",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 7
+  },
+  {
+   "path": "/api/peers/pair",
+   "methods": [
+    "POST"
+   ],
+   "handler": "peers_pair",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/peers/add",
+   "methods": [
+    "POST"
+   ],
+   "handler": "peers_add",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/peers/<pid>/forget",
+   "methods": [
+    "POST"
+   ],
+   "handler": "peers_forget",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/peers/<pid>/retry",
+   "methods": [
+    "POST"
+   ],
+   "handler": "peers_retry",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/alerts",
+   "methods": [
+    "POST"
+   ],
+   "handler": "set_alerts",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 3
+  },
+  {
+   "path": "/api/cloud/chat",
+   "methods": [
+    "POST"
+   ],
+   "handler": "cloud_chat",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 2
+  },
+  {
+   "path": "/api/service/<service_key>/settings",
+   "methods": [
+    "POST"
+   ],
+   "handler": "set_service_settings",
+   "tags": [],
+   "file_writes": [
+    "_write_json_atomic",
+    "json.dump",
+    "open",
+    "save_services_config"
+   ],
+   "closure_fns": 4
+  },
+  {
+   "path": "/api/totals/reset",
+   "methods": [
+    "POST"
+   ],
+   "handler": "reset_totals",
+   "tags": [],
+   "file_writes": [
+    "json.dump",
+    "open"
+   ],
+   "closure_fns": 11
+  },
+  {
+   "path": "/api/totals/archives",
+   "methods": [
+    "DELETE"
+   ],
+   "handler": "clear_totals_archives",
+   "tags": [],
+   "file_writes": [
+    "json.dump",
+    "open"
+   ],
+   "closure_fns": 8
+  },
+  {
+   "path": "/api/totals/archives/<int:index>",
+   "methods": [
+    "DELETE"
+   ],
+   "handler": "delete_totals_archive",
+   "tags": [],
+   "file_writes": [
+    "json.dump",
+    "open"
+   ],
+   "closure_fns": 8
+  },
+  {
+   "path": "/api/settings",
+   "methods": [
+    "POST"
+   ],
+   "handler": "update_settings",
+   "tags": [],
+   "file_writes": [
+    "_write_json_atomic",
+    "json.dump",
+    "open"
+   ],
+   "closure_fns": 5
+  },
+  {
+   "path": "/api/models/map/ignore",
+   "methods": [
+    "POST"
+   ],
+   "handler": "model_map_ignore",
+   "tags": [],
+   "file_writes": [
+    "json.dump",
+    "open"
+   ],
+   "closure_fns": 3
+  },
+  {
+   "path": "/api/models/map/reveal",
+   "methods": [
+    "POST"
+   ],
+   "handler": "models_map_reveal",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/models/scan",
+   "methods": [
+    "POST"
+   ],
+   "handler": "start_model_scan",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/models/scan-roots",
+   "methods": [
+    "POST"
+   ],
+   "handler": "model_scan_roots_update",
+   "tags": [],
+   "file_writes": [
+    "json.dump",
+    "open"
+   ],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/media/gallery/trash",
+   "methods": [
+    "POST"
+   ],
+   "handler": "media_gallery_trash",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/media/gallery/reveal",
+   "methods": [
+    "POST"
+   ],
+   "handler": "media_gallery_reveal",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/basalt/options",
+   "methods": [
+    "POST"
+   ],
+   "handler": "basalt_options_set",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 2
+  },
+  {
+   "path": "/api/basalt/opencode",
+   "methods": [
+    "POST"
+   ],
+   "handler": "basalt_opencode_register",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 4
+  },
+  {
+   "path": "/api/basalt/bench",
+   "methods": [
+    "POST"
+   ],
+   "handler": "basalt_bench_start",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/basalt/bench/apply",
+   "methods": [
+    "POST"
+   ],
+   "handler": "basalt_bench_apply",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/vllm",
+   "methods": [
+    "POST"
+   ],
+   "handler": "install_vllm",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/hermes",
+   "methods": [
+    "POST"
+   ],
+   "handler": "install_hermes",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/hermes-desktop",
+   "methods": [
+    "POST"
+   ],
+   "handler": "install_hermes_desktop",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/hermes/desktop/launch",
+   "methods": [
+    "POST"
+   ],
+   "handler": "hermes_desktop_launch",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/comfyui",
+   "methods": [
+    "POST"
+   ],
+   "handler": "install_comfyui",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/unsloth",
+   "methods": [
+    "POST"
+   ],
+   "handler": "install_unsloth",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/llamafactory",
+   "methods": [
+    "POST"
+   ],
+   "handler": "install_llamafactory",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/lmstudio",
+   "methods": [
+    "POST"
+   ],
+   "handler": "install_lmstudio",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/guidellm",
+   "methods": [
+    "POST"
+   ],
+   "handler": "install_guidellm",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/intel",
+   "methods": [
+    "POST"
+   ],
+   "handler": "install_intel",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/openviking",
+   "methods": [
+    "POST"
+   ],
+   "handler": "install_openviking",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/searxng",
+   "methods": [
+    "POST"
+   ],
+   "handler": "installer_searxng",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/docker",
+   "methods": [
+    "POST"
+   ],
+   "handler": "installer_docker",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/searxng/toggle",
+   "methods": [
+    "POST"
+   ],
+   "handler": "installer_searxng_toggle",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/searxng/engines",
+   "methods": [
+    "POST"
+   ],
+   "handler": "installer_searxng_engines_apply",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/openviking/toggle",
+   "methods": [
+    "POST"
+   ],
+   "handler": "installer_openviking_toggle",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/openviking/mode",
+   "methods": [
+    "GET",
+    "POST"
+   ],
+   "handler": "installer_openviking_mode",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 4
+  },
+  {
+   "path": "/api/installer/openviking/autostart",
+   "methods": [
+    "POST"
+   ],
+   "handler": "installer_openviking_autostart",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/qwen",
+   "methods": [
+    "POST"
+   ],
+   "handler": "install_qwen_tools",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/codex",
+   "methods": [
+    "POST"
+   ],
+   "handler": "install_codex_cli",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/aider",
+   "methods": [
+    "POST"
+   ],
+   "handler": "install_aider_cli",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/opencode",
+   "methods": [
+    "POST"
+   ],
+   "handler": "install_opencode",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/openclaw",
+   "methods": [
+    "POST"
+   ],
+   "handler": "install_openclaw",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/openhands",
+   "methods": [
+    "POST"
+   ],
+   "handler": "install_openhands",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/vcc",
+   "methods": [
+    "POST"
+   ],
+   "handler": "install_vcc",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/vcc/engine",
+   "methods": [
+    "POST"
+   ],
+   "handler": "set_vcc_engine_endpoint",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/hermes/profiles/vcc",
+   "methods": [
+    "POST"
+   ],
+   "handler": "hermes_profiles_vcc",
+   "tags": [],
+   "file_writes": [
+    "json.dump",
+    "open"
+   ],
+   "closure_fns": 5
+  },
+  {
+   "path": "/api/model-tools/<tool>/connect",
+   "methods": [
+    "POST"
+   ],
+   "handler": "connect_model_tool",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/llamacpp",
+   "methods": [
+    "POST"
+   ],
+   "handler": "install_llamacpp",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/ollama",
+   "methods": [
+    "POST"
+   ],
+   "handler": "install_ollama",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/update",
+   "methods": [
+    "POST"
+   ],
+   "handler": "update_tool",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/update-all",
+   "methods": [
+    "POST"
+   ],
+   "handler": "update_all_start",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/update-all/cancel",
+   "methods": [
+    "POST"
+   ],
+   "handler": "update_all_cancel",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/strata",
+   "methods": [
+    "POST"
+   ],
+   "handler": "install_strata",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/strata/download",
+   "methods": [
+    "POST"
+   ],
+   "handler": "download_strata_model",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/paiton",
+   "methods": [
+    "POST"
+   ],
+   "handler": "install_paiton",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/radiance",
+   "methods": [
+    "POST"
+   ],
+   "handler": "install_radiance",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/radiance/download",
+   "methods": [
+    "POST"
+   ],
+   "handler": "download_radiance_model",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/radiance/uninstall",
+   "methods": [
+    "POST"
+   ],
+   "handler": "uninstall_radiance_endpoint",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/comfyui/download",
+   "methods": [
+    "POST"
+   ],
+   "handler": "download_comfyui_model",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/media/install",
+   "methods": [
+    "POST"
+   ],
+   "handler": "install_media_backend",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/media/download",
+   "methods": [
+    "POST"
+   ],
+   "handler": "download_media_model",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/media/adopt",
+   "methods": [
+    "POST"
+   ],
+   "handler": "adopt_media_model",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/paiton-download",
+   "methods": [
+    "POST"
+   ],
+   "handler": "download_paiton",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/paiton/stop",
+   "methods": [
+    "POST"
+   ],
+   "handler": "stop_paiton_endpoint",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/paiton/restart",
+   "methods": [
+    "POST"
+   ],
+   "handler": "restart_paiton_endpoint",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/paiton/uninstall",
+   "methods": [
+    "POST"
+   ],
+   "handler": "uninstall_paiton_endpoint",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/paiton/update",
+   "methods": [
+    "POST"
+   ],
+   "handler": "update_paiton_endpoint",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/vllm-model",
+   "methods": [
+    "POST"
+   ],
+   "handler": "vllm_model",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/lmstudio-model",
+   "methods": [
+    "POST"
+   ],
+   "handler": "lmstudio_model",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/llamacpp-model",
+   "methods": [
+    "POST"
+   ],
+   "handler": "llamacpp_model",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/ollama-model",
+   "methods": [
+    "POST"
+   ],
+   "handler": "ollama_model",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/unsloth-model",
+   "methods": [
+    "POST"
+   ],
+   "handler": "unsloth_model",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/uninstall",
+   "methods": [
+    "POST"
+   ],
+   "handler": "uninstall",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/installer/cancel",
+   "methods": [
+    "POST"
+   ],
+   "handler": "installer_cancel",
+   "tags": [],
+   "file_writes": [],
+   "closure_fns": 1
+  }
+ ],
+ "heavy": [
+  {
+   "path": "/api/service/<service_key>/context",
+   "methods": [
+    "POST"
+   ],
+   "handler": "set_service_context",
+   "tags": [
+    "subprocess"
+   ],
+   "file_writes": [
+    "_write_json_atomic",
+    "json.dump",
+    "open",
+    "save_services_config"
+   ],
+   "closure_fns": 24
+  },
+  {
+   "path": "/api/service/<service_key>/gpus",
+   "methods": [
+    "POST"
+   ],
+   "handler": "set_service_gpus",
+   "tags": [
+    "subprocess"
+   ],
+   "file_writes": [
+    "_write_json_atomic",
+    "json.dump",
+    "open",
+    "save_services_config"
+   ],
+   "closure_fns": 18
+  },
+  {
+   "path": "/api/service/<service_key>/perf-preset",
+   "methods": [
+    "POST"
+   ],
+   "handler": "set_service_perf_preset",
+   "tags": [
+    "subprocess"
+   ],
+   "file_writes": [
+    "_write_json_atomic",
+    "json.dump",
+    "open",
+    "save_services_config"
+   ],
+   "closure_fns": 18
+  },
+  {
+   "path": "/api/vllm/estimate-max-context",
+   "methods": [
+    "POST"
+   ],
+   "handler": "estimate_max_context",
+   "tags": [
+    "subprocess"
+   ],
+   "file_writes": [
+    "open"
+   ],
+   "closure_fns": 37
+  },
+  {
+   "path": "/api/service/<service_key>/start",
+   "methods": [
+    "POST"
+   ],
+   "handler": "start_service",
+   "tags": [
+    "kill",
+    "subprocess"
+   ],
+   "file_writes": [
+    "_write_json_atomic",
+    "json.dump",
+    "open",
+    "save_services_config"
+   ],
+   "closure_fns": 104
+  },
+  {
+   "path": "/api/service/<service_key>/stop",
+   "methods": [
+    "POST"
+   ],
+   "handler": "stop_service",
+   "tags": [
+    "kill",
+    "subprocess"
+   ],
+   "file_writes": [
+    "json.dump",
+    "open"
+   ],
+   "closure_fns": 53
+  },
+  {
+   "path": "/api/service/<service_key>/remove",
+   "methods": [
+    "POST"
+   ],
+   "handler": "remove_service",
+   "tags": [
+    "delete",
+    "kill",
+    "subprocess"
+   ],
+   "file_writes": [
+    "_write_json_atomic",
+    "json.dump",
+    "open",
+    "save_services_config"
+   ],
+   "closure_fns": 53
+  },
+  {
+   "path": "/api/stop_all",
+   "methods": [
+    "POST"
+   ],
+   "handler": "stop_all",
+   "tags": [
+    "kill",
+    "subprocess"
+   ],
+   "file_writes": [
+    "open"
+   ],
+   "closure_fns": 25
+  },
+  {
+   "path": "/api/hermes/switch",
+   "methods": [
+    "POST"
+   ],
+   "handler": "switch_hermes_port",
+   "tags": [
+    "subprocess"
+   ],
+   "file_writes": [],
+   "closure_fns": 2
+  },
+  {
+   "path": "/api/hermes/context",
+   "methods": [
+    "POST"
+   ],
+   "handler": "set_hermes_context",
+   "tags": [
+    "subprocess"
+   ],
+   "file_writes": [],
+   "closure_fns": 1
+  },
+  {
+   "path": "/api/services/<service_key>/chat-harness",
+   "methods": [
+    "POST"
+   ],
+   "handler": "set_chat_harness",
+   "tags": [
+    "subprocess"
+   ],
+   "file_writes": [
+    "_write_json_atomic",
+    "json.dump",
+    "open",
+    "save_services_config"
+   ],
+   "closure_fns": 8
+  },
+  {
+   "path": "/api/hermes/webapp-access",
+   "methods": [
+    "POST"
+   ],
+   "handler": "set_webapp_access",
+   "tags": [
+    "subprocess"
+   ],
+   "file_writes": [],
+   "closure_fns": 36
+  },
+  {
+   "path": "/api/manager/restart",
+   "methods": [
+    "POST"
+   ],
+   "handler": "restart_manager",
+   "tags": [
+    "subprocess"
+   ],
+   "file_writes": [],
+   "closure_fns": 3
+  },
+  {
+   "path": "/api/phone-access",
+   "methods": [
+    "POST"
+   ],
+   "handler": "phone_access_set",
+   "tags": [
+    "subprocess"
+   ],
+   "file_writes": [],
+   "closure_fns": 11
+  },
+  {
+   "path": "/api/phone-access/rotate",
+   "methods": [
+    "POST"
+   ],
+   "handler": "phone_access_rotate",
+   "tags": [
+    "subprocess"
+   ],
+   "file_writes": [],
+   "closure_fns": 7
+  },
+  {
+   "path": "/api/tailscale/serve",
+   "methods": [
+    "POST"
+   ],
+   "handler": "tailscale_serve_post",
+   "tags": [
+    "subprocess"
+   ],
+   "file_writes": [
+    "open"
+   ],
+   "closure_fns": 11
+  },
+  {
+   "path": "/api/model-access/key",
+   "methods": [
+    "POST"
+   ],
+   "handler": "model_access_key_mint",
+   "tags": [
+    "subprocess"
+   ],
+   "file_writes": [
+    "open"
+   ],
+   "closure_fns": 14
+  },
+  {
+   "path": "/api/model-access/friend",
+   "methods": [
+    "POST"
+   ],
+   "handler": "model_access_friend_mint",
+   "tags": [
+    "subprocess"
+   ],
+   "file_writes": [
+    "open"
+   ],
+   "closure_fns": 29
+  },
+  {
+   "path": "/api/model-access/db",
+   "methods": [
+    "POST"
+   ],
+   "handler": "model_access_db",
+   "tags": [
+    "kill",
+    "subprocess"
+   ],
+   "file_writes": [
+    "open"
+   ],
+   "closure_fns": 26
+  },
+  {
+   "path": "/api/backup/restore",
+   "methods": [
+    "POST"
+   ],
+   "handler": "restore_stack_backup",
+   "tags": [
+    "delete",
+    "subprocess"
+   ],
+   "file_writes": [
+    "open"
+   ],
+   "closure_fns": 11
+  },
+  {
+   "path": "/api/gateway/name",
+   "methods": [
+    "POST"
+   ],
+   "handler": "gateway_name_set",
+   "tags": [
+    "kill",
+    "subprocess"
+   ],
+   "file_writes": [
+    "_write_json_atomic",
+    "json.dump",
+    "open",
+    "save_services_config"
+   ],
+   "closure_fns": 42
+  },
+  {
+   "path": "/api/cloud/add",
+   "methods": [
+    "POST"
+   ],
+   "handler": "cloud_add",
+   "tags": [
+    "kill",
+    "subprocess"
+   ],
+   "file_writes": [
+    "open"
+   ],
+   "closure_fns": 40
+  },
+  {
+   "path": "/api/cloud/remove",
+   "methods": [
+    "POST"
+   ],
+   "handler": "cloud_remove",
+   "tags": [
+    "kill",
+    "subprocess"
+   ],
+   "file_writes": [
+    "open"
+   ],
+   "closure_fns": 39
+  },
+  {
+   "path": "/api/cloud/set",
+   "methods": [
+    "POST"
+   ],
+   "handler": "cloud_set",
+   "tags": [
+    "subprocess"
+   ],
+   "file_writes": [],
+   "closure_fns": 8
+  },
+  {
+   "path": "/api/theme/hermes",
+   "methods": [
+    "POST"
+   ],
+   "handler": "theme_hermes_set",
+   "tags": [
+    "subprocess"
+   ],
+   "file_writes": [],
+   "closure_fns": 5
+  },
+  {
+   "path": "/api/updater/apply",
+   "methods": [
+    "POST"
+   ],
+   "handler": "updater_apply",
+   "tags": [
+    "subprocess"
+   ],
+   "file_writes": [
+    "open"
+   ],
+   "closure_fns": 21
+  },
+  {
+   "path": "/api/updater/rollback",
+   "methods": [
+    "POST"
+   ],
+   "handler": "updater_rollback",
+   "tags": [
+    "subprocess"
+   ],
+   "file_writes": [
+    "open"
+   ],
+   "closure_fns": 20
+  },
+  {
+   "path": "/api/diagnostics/bundle",
+   "methods": [
+    "GET",
+    "POST"
+   ],
+   "handler": "diagnostics_bundle",
+   "tags": [
+    "subprocess"
+   ],
+   "file_writes": [
+    "open"
+   ],
+   "closure_fns": 24
+  },
+  {
+   "path": "/api/service/<service_key>/shim",
+   "methods": [
+    "POST"
+   ],
+   "handler": "set_service_shim",
+   "tags": [
+    "kill",
+    "subprocess"
+   ],
+   "file_writes": [
+    "_write_json_atomic",
+    "json.dump",
+    "open",
+    "save_services_config"
+   ],
+   "closure_fns": 13
+  },
+  {
+   "path": "/api/models/map/delete",
+   "methods": [
+    "POST"
+   ],
+   "handler": "model_map_delete",
+   "tags": [
+    "delete",
+    "subprocess"
+   ],
+   "file_writes": [
+    "json.dump",
+    "open"
+   ],
+   "closure_fns": 4
+  },
+  {
+   "path": "/api/services/generate",
+   "methods": [
+    "POST"
+   ],
+   "handler": "generate_service",
+   "tags": [
+    "subprocess"
+   ],
+   "file_writes": [
+    "_write_json_atomic",
+    "json.dump",
+    "open",
+    "save_services_config"
+   ],
+   "closure_fns": 47
+  },
+  {
+   "path": "/api/autostart",
+   "methods": [
+    "POST"
+   ],
+   "handler": "set_autostart",
+   "tags": [
+    "subprocess"
+   ],
+   "file_writes": [],
+   "closure_fns": 17
+  },
+  {
+   "path": "/api/comfyui/stop",
+   "methods": [
+    "POST"
+   ],
+   "handler": "stop_comfyui",
+   "tags": [
+    "subprocess"
+   ],
+   "file_writes": [],
+   "closure_fns": 4
+  },
+  {
+   "path": "/api/comfyui/start",
+   "methods": [
+    "POST"
+   ],
+   "handler": "start_comfyui",
+   "tags": [
+    "subprocess"
+   ],
+   "file_writes": [
+    "open"
+   ],
+   "closure_fns": 18
+  },
+  {
+   "path": "/api/media/radiance/start",
+   "methods": [
+    "POST"
+   ],
+   "handler": "radiance_media_start",
+   "tags": [
+    "subprocess"
+   ],
+   "file_writes": [],
+   "closure_fns": 3
+  },
+  {
+   "path": "/api/media/paiton/start",
+   "methods": [
+    "POST"
+   ],
+   "handler": "paiton_media_start",
+   "tags": [
+    "subprocess"
+   ],
+   "file_writes": [],
+   "closure_fns": 4
+  },
+  {
+   "path": "/api/media/stop",
+   "methods": [
+    "POST"
+   ],
+   "handler": "media_stop",
+   "tags": [
+    "subprocess"
+   ],
+   "file_writes": [],
+   "closure_fns": 2
+  },
+  {
+   "path": "/api/litellm/router",
+   "methods": [
+    "POST"
+   ],
+   "handler": "litellm_router_regenerate",
+   "tags": [
+    "kill",
+    "subprocess"
+   ],
+   "file_writes": [
+    "open"
+   ],
+   "closure_fns": 34
+  },
+  {
+   "path": "/api/media/backend/start",
+   "methods": [
+    "POST"
+   ],
+   "handler": "media_backend_start",
+   "tags": [
+    "subprocess"
+   ],
+   "file_writes": [
+    "open"
+   ],
+   "closure_fns": 22
+  },
+  {
+   "path": "/api/media/backend/stop",
+   "methods": [
+    "POST"
+   ],
+   "handler": "media_backend_stop",
+   "tags": [
+    "kill"
+   ],
+   "file_writes": [],
+   "closure_fns": 3
+  },
+  {
+   "path": "/api/benchmarks/run",
+   "methods": [
+    "POST"
+   ],
+   "handler": "benchmarks_run",
+   "tags": [
+    "subprocess"
+   ],
+   "file_writes": [
+    "open"
+   ],
+   "closure_fns": 20
+  },
+  {
+   "path": "/api/hermes/profiles/remove",
+   "methods": [
+    "POST"
+   ],
+   "handler": "hermes_profiles_remove",
+   "tags": [
+    "subprocess"
+   ],
+   "file_writes": [],
+   "closure_fns": 4
+  },
+  {
+   "path": "/api/installer/model-delete",
+   "methods": [
+    "POST"
+   ],
+   "handler": "delete_model_files",
+   "tags": [
+    "subprocess"
+   ],
+   "file_writes": [],
+   "closure_fns": 13
+  },
+  {
+   "path": "/api/installer/gateway/restart",
+   "methods": [
+    "POST"
+   ],
+   "handler": "restart_hermes_gateway",
+   "tags": [
+    "subprocess"
+   ],
+   "file_writes": [],
+   "closure_fns": 2
+  }
+ ]
+}

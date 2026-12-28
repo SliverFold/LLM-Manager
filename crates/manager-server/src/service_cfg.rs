@@ -152,7 +152,7 @@ fn py_int(v: &Value) -> Option<i64> {
 }
 
 /// `float(x)`: bools count, numbers pass, strings may be decimal or exponent.
-fn py_float(v: &Value) -> Option<f64> {
+pub(crate) fn py_float(v: &Value) -> Option<f64> {
     match v {
         Value::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
         Value::Number(n) => n.as_f64(),
@@ -164,7 +164,7 @@ fn py_float(v: &Value) -> Option<f64> {
 /// `bool(x)`: null, false, 0, 0.0, "", [] and {} are false; everything else
 /// is true. Empty list and empty object matter -- the card posts those for
 /// 'no selection' and Python stores False, not True.
-fn py_truth(v: &Value) -> bool {
+pub(crate) fn py_truth(v: &Value) -> bool {
     match v {
         Value::Null => false,
         Value::Bool(b) => *b,

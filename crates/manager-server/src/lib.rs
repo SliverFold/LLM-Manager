@@ -52,6 +52,7 @@ pub mod services;
 pub mod stale;
 pub mod system_state;
 pub mod service_cfg;
+pub mod settings_write;
 pub mod service_logs;
 pub mod wall;
 
@@ -104,7 +105,7 @@ async fn shell_info() -> impl IntoResponse {
             "POST /api/card-order + POST /api/chat-order (validated, written through app.py's atomic rule)",
             "POST /api/service/<key>/{config,settings,vram,max-model-len,kv-cache,cpu-offload,strata-params,reset-params} (services.json rewritten with app.py's merge rules; the gate runs before the disk)",
             "GET /api/manager/version",
-            "GET /api/settings",
+            "GET /api settings + POST /api/settings (five known dashboard keys merged into dashboard-settings.json with app.py coercion rules and its indent=2 dump; a file holding NaN/Infinity relays)",
             "GET /api/updater/mode",
             "GET /api/backups",
             "GET /api/service/<key>/logs",
@@ -265,7 +266,9 @@ pub async fn run() {
         )
         .route(
             "/api/settings",
-            get(config_read::handle_settings).fallback(api_any),
+            get(config_read::handle_settings)
+                .post(settings_write::handle_update)
+                .fallback(api_any),
         )
         .route(
             "/api/updater/mode",

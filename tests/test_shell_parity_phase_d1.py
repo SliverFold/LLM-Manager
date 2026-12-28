@@ -215,20 +215,22 @@ def test_write_methods_relay_with_the_stamps_on_migrated_paths():
     This used to use POST /api/card-order. In Phase E.1 the shell answers that
     one itself (tests/test_shell_parity_card_chat_write.py), which is exactly
     what the old docstring said it must not do -- writing the live sidebar
-    order from a test. So the relay leg is proven on POST /api/settings, which
-    stays app.py's: the stub sees the original method and path plus the
-    X-Manager-Proxy stamp and the socket-peer stamp."""
+    order from a test. It then rode on POST /api/settings until Phase E.3, when
+    the shell took that one too (tests/test_shell_parity_settings_write.py).
+    So the relay leg is proven on POST /api/phone-access: its GET is the
+    shell's, its POST is still app.py's, and the stub sees the original method
+    and path plus the X-Manager-Proxy stamp and the socket-peer stamp."""
     stub = StubBackend()
     s = Shell(backend=stub.origin, require_live_backend=False)
     try:
         r = requests.post(
-            f"http://127.0.0.1:{s.port}/api/settings",
+            f"http://127.0.0.1:{s.port}/api/phone-access",
             json={},
             timeout=5,
         )
         assert r.status_code == 418, r.status_code
         echo = r.json()
-        assert echo["method"] == "POST" and echo["path"] == "/api/settings", echo
+        assert echo["method"] == "POST" and echo["path"] == "/api/phone-access", echo
         assert echo["proxy"] == "1", echo  # X-Manager-Proxy stamp survived
         assert echo["remote"], echo  # socket-peer stamp was attached
     finally:
