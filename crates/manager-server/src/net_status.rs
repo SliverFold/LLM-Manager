@@ -323,7 +323,7 @@ fn rfc1918(ip: &str) -> bool {
 
 /// app.py _lan_ip: prefer an up, broadcast-capable RFC1918 address on a real
 /// LAN interface; VPN tunnels and bridges are unreachable from a phone.
-fn lan_ip() -> Option<String> {
+pub(crate) fn lan_ip() -> Option<String> {
     let mut best: Option<String> = None;
     for (iface, ip, _pfx, brd, up) in iface_v4_rows() {
         if vpnish(&iface) {

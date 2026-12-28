@@ -13,8 +13,13 @@
 //!     process's live identity + service rows. Both sides read the same
 //!     instance.id file and respect an existing line, so the identity
 //!     cannot fork across the two processes.
-//!   * mDNS announce/browse (P2). Until it lands, snapshot() reports
-//!     "mdns": false — which is honest: nothing is announcing from here.
+//!   * mDNS (P2) lives at the bottom of this file: when Phone/LAN access is
+//!     on (MANAGER_TOKEN set and HOST=0.0.0.0 in security.env — the exact
+//!     _phone_state() test) the shell announces itself over _llm-manager._tcp
+//!     and browses for the same type, like peers.py start(). It re-checks
+//!     every poll tick, so toggling phone-access (which restarts the units
+//!     anyway) needs no signaling. mdns-sd stands in for python's zeroconf;
+//!     the wire records are byte-compatible both directions.
 //!
 //! Parity notes (byte-level where the file is concerned):
 //!   * peers.json = json.dumps(sorted by id, indent=1, ensure_ascii=True),
@@ -48,6 +53,9 @@ const POLL_SECS: f64 = 5.0;
 const HELLO_SECS: f64 = 30.0;
 const PROBE_SECS: f64 = 20.0;
 const HTTP_TIMEOUT_SECS: f64 = 4.0;
+
+/// peers.py SERVICE_TYPE — the DNS-SD service both stacks announce/browse.
+const SERVICE_TYPE: &str = "_llm-manager._tcp.local.";
 
 pub fn owner_is_shell() -> bool {
     std::env::var("MANAGER_PEERS_OWNER")
@@ -210,20 +218,29 @@ fn store() -> &'static Mutex<State_> {
 
 fn read_security_token(dir: &Path) -> String {
     // _phone_state()'s MANAGER_TOKEN: last KEY=value for the key.
+    security_env(dir, "MANAGER_TOKEN")
+}
+
+fn read_security_host(dir: &Path) -> String {
+    // _phone_state()'s HOST; '0.0.0.0' is what Phone/LAN access writes.
+    security_env(dir, "HOST")
+}
+
+fn security_env(dir: &Path, want: &str) -> String {
     let text = std::fs::read_to_string(dir.join("security.env")).unwrap_or_default();
-    let mut tok = String::new();
+    let mut val = String::new();
     for line in text.lines() {
         let s = line.trim();
         if s.starts_with('#') {
             continue;
         }
         if let Some((k, v)) = s.split_once('=') {
-            if k.trim() == "MANAGER_TOKEN" {
-                tok = v.trim().to_string();
+            if k.trim() == want {
+                val = v.trim().to_string();
             }
         }
     }
-    tok
+    val
 }
 
 // ------------------------------------------------------------------ store
@@ -702,7 +719,7 @@ fn snapshot() -> Value {
         "peers": out,
         "lan_enabled": !st.token.is_empty(),
         "machine": st.machine,
-        "mdns": false, // P2: no announce/browse in this module yet
+        "mdns": mdns_up(), // peers.py: _zc is not None
     })
 }
 
@@ -739,8 +756,22 @@ pub fn spawn_if_owner() {
             // security.env re-read: the backend rotates the shared token by
             // rewriting the file; probes must pick it up like Python's
             // configure(token=...) does.
-            if let (Ok(mut st), Some(dir)) = (store().lock(), cfg_dir()) {
-                st.token = read_security_token(&dir);
+            let (tok, host) = match cfg_dir() {
+                Some(dir) => (read_security_token(&dir), read_security_host(&dir)),
+                None => (String::new(), String::new()),
+            };
+            if let Ok(mut st) = store().lock() {
+                st.token = tok.clone();
+            }
+            // peers.py start()/stop(): announce + browse while phone/LAN
+            // access is on (_phone_state: token AND HOST=0.0.0.0), silent
+            // otherwise. Toggling restarts the units anyway; the tick just
+            // follows the file, so both paths land within POLL_SECS.
+            let want = !tok.is_empty() && host == "0.0.0.0";
+            if want && !mdns_up() {
+                start_mdns();
+            } else if !want && mdns_up() {
+                stop_mdns();
             }
             let peers: Vec<Value> = match store().lock() {
                 Ok(st) => st.peers.values().cloned().collect(),
@@ -807,6 +838,204 @@ pub fn spawn_if_owner() {
         }
     });
     eprintln!("peers: shell owns the store + poller (MANAGER_PEERS_OWNER=shell)");
+}
+
+// ------------------------------------------------------------- mDNS glue (P2)
+//
+// peers.py start(): Zeroconf + register_service(ServiceInfo at lan_ip) +
+// ServiceBrowser. mdns-sd mirrors that shape: one daemon thread, a browse
+// receiver, and a registered ServiceInfo. Interop is on-wire, not in-code:
+// zeroconf 0.15x reads what mdns-sd announces and vice versa (verified in
+// tests/test_shell_parity_phase_p2.py in both directions).
+
+use mdns_sd::{ResolvedService, ServiceDaemon, ServiceEvent, ServiceInfo, TxtProperty};
+
+struct MdnsState {
+    daemon: Option<ServiceDaemon>,
+}
+
+fn mdns() -> &'static Mutex<MdnsState> {
+    static M: OnceLock<Mutex<MdnsState>> = OnceLock::new();
+    M.get_or_init(|| Mutex::new(MdnsState { daemon: None }))
+}
+
+fn mdns_up() -> bool {
+    mdns().lock().map(|g| g.daemon.is_some()).unwrap_or(false)
+}
+
+/// ServiceBrowser add/update callback: upsert a discovered peer.
+fn on_service(info: &ResolvedService) {
+    let props: HashMap<String, String> = info
+        .txt_properties
+        .iter()
+        .map(|p: &TxtProperty| {
+            (
+                p.key().to_string(),
+                String::from_utf8_lossy(p.val().unwrap_or(&[])).into_owned(),
+            )
+        })
+        .collect();
+    let pid = props.get("id").cloned().unwrap_or_default();
+    if pid.is_empty() || pid == instance_id() {
+        return; // never peer with ourselves
+    }
+    // zeroconf info.parsed_addresses(): first IPv4 wins; no v4 -> skip.
+    // (HashSet order is arbitrary like zeroconf's list here; a multi-homed
+    // peer rarely matters and both stacks prefer v4 the same way.)
+    let ip = match info
+        .addresses
+        .iter()
+        .find_map(|a| match a {
+            mdns_sd::ScopedIp::V4(_) => Some(a.to_ip_addr().to_string()),
+            _ => None,
+        }) {
+        Some(ip) => ip,
+        None => return,
+    };
+    let fallback_port = store().lock().map(|st| st.api_port).unwrap_or(9000);
+    let api_base = format!(
+        "http://{}:{}",
+        ip,
+        if info.port == 0 { fallback_port } else { info.port }
+    );
+    let name = props
+        .get("name")
+        .filter(|n| !n.is_empty())
+        .cloned()
+        .unwrap_or_else(|| ip.clone());
+
+    if let Ok(mut st) = store().lock() {
+        let known = st.peers.get(&pid).cloned();
+        // peers.py: a paired peer with a token keeps its record — only the
+        // address re-points (the peer changed IPs); anything else is
+        // replaced with a fresh 'found' record.
+        let paired_token = known
+            .as_ref()
+            .filter(|k| k.get("state").and_then(|v| v.as_str()) == Some("paired"))
+            .and_then(|k| k.get("token").and_then(|v| v.as_str()).map(|t| !t.is_empty()))
+            .unwrap_or(false);
+        if paired_token {
+            let mut merged = known.unwrap().as_object().cloned().unwrap_or_default();
+            merged.insert("api_base".into(), json!(api_base));
+            merged.insert("last_probe".into(), json!(0));
+            st.peers.insert(pid, Value::Object(merged));
+        } else {
+            let mut rec = Map::new();
+            rec.insert("id".into(), json!(pid));
+            rec.insert("name".into(), json!(name));
+            rec.insert("api_base".into(), json!(api_base));
+            rec.insert("source".into(), json!("mdns"));
+            rec.insert("mdns_key".into(), json!(info.fullname.clone()));
+            rec.insert("added".into(), json!(stamp()));
+            rec.insert("state".into(), json!("found"));
+            rec.insert("token".into(), json!(""));
+            rec.insert("fails".into(), json!(0));
+            st.peers.insert(pid, Value::Object(rec));
+        }
+        save_locked(&mut st);
+    }
+}
+
+/// remove_service callback: browsing state is transient — a 'found' row
+/// whose advertisement just expired is dropped. (Paired rows survive.)
+fn forget_mdns(name: &str) {
+    if let Ok(mut st) = store().lock() {
+        st.peers.retain(|_, p| {
+            !(p.get("mdns_key").and_then(|v| v.as_str()) == Some(name)
+                && p.get("state").and_then(|v| v.as_str()) == Some("found"))
+        });
+        save_locked(&mut st);
+    }
+}
+
+fn start_mdns() {
+    let daemon = match ServiceDaemon::new() {
+        Ok(d) => d,
+        Err(_) => return, // peers.py's except path: _zc stays None, mdns:false
+    };
+    let (api_port, machine, version) = store()
+        .lock()
+        .map(|st| (st.api_port, st.machine.clone(), st.version.clone()))
+        .unwrap_or((9000, String::new(), String::new()));
+    // Announce only with a LAN route (peers.py: `if ip:`); browse anyway.
+    // lan_ip() probes interfaces — its Windows arm yields no rows, so the
+    // Windows shell browses silently like the code path allows; growing the
+    // Windows probe is the windows-parity track's job.
+    if let Some(ip) = crate::net_status::lan_ip() {
+        let id = instance_id();
+        // zeroconf defaults server= to the instance name, so python's
+        // announcement is llm-<id>.local. — unique per instance. Reusing the
+        // machine name would collide between instances on one host and
+        // mdns-sd's proactive probing silently drops the registration.
+        let instance = format!("llm-{}", id);
+        let host = format!("{}.local.", instance);
+        let name: &str = if machine.is_empty() { "manager" } else { machine.as_str() };
+        let ap = api_port.to_string();
+        let props = [
+            ("id", id.as_str()),
+            ("name", name),
+            ("ver", version.as_str()),
+            ("api_port", ap.as_str()),
+        ];
+        match ServiceInfo::new(
+            SERVICE_TYPE,
+            &instance,
+            &host,
+            ip.as_str(),
+            api_port,
+            &props[..],
+        ) {
+            Ok(si) => {
+                if let Err(e) = daemon.register(si) {
+                    eprintln!("peers: mDNS register failed: {e}");
+                }
+            }
+            Err(e) => eprintln!("peers: mDNS ServiceInfo invalid: {e}"),
+        }
+    }
+    match daemon.browse(SERVICE_TYPE) {
+        Ok(rx) => {
+            std::thread::spawn(move || {
+                // ServiceFound is name-only; the Resolved payload carries
+                // what _on_service needs, and 0.23 re-sends it on updates.
+                while let Ok(ev) = rx.recv() {
+                    match ev {
+                        // 0.23 re-sends ServiceResolved on updates; there is
+                        // no ServiceUpdated variant. zeroconf's add/update
+                        // service callbacks both land here.
+                        ServiceEvent::ServiceResolved(info) => on_service(&info),
+                        ServiceEvent::ServiceRemoved(_, fullname) => {
+                            forget_mdns(&fullname)
+                        }
+                        _ => {}
+                    }
+                }
+            });
+        }
+        Err(_) => {
+            let _ = daemon.shutdown();
+            return;
+        }
+    }
+    if let Ok(mut g) = mdns().lock() {
+        g.daemon = Some(daemon);
+    }
+    eprintln!("peers: mDNS announce/browse up (_llm-manager._tcp)");
+}
+
+fn stop_mdns() {
+    let daemon = mdns().lock().ok().and_then(|mut g| g.daemon.take());
+    if let Some(d) = daemon {
+        // shutdown unregisters (BYE records) and disconnects the browse
+        // receiver, which ends the event thread.
+        let _ = d.shutdown();
+    }
+    // peers.py stop(): drop ALL 'found' rows, paired survive, and save.
+    if let Ok(mut st) = store().lock() {
+        st.peers
+            .retain(|_, p| p.get("state").and_then(|v| v.as_str()) != Some("found"));
+        save_locked(&mut st);
+    }
 }
 
 // ---------------------------------------------------------------- routes
