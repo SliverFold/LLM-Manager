@@ -110,6 +110,7 @@ async fn shell_info() -> impl IntoResponse {
             "GET /api/service/<key>/config",
             "GET /api/installer/last-logs",
             "GET /api/benchmarks/results",
+            "GET /api/benchmarks/scores (archives + benchcenter JSON store + bench_reference.json)",
             "GET /api/models/browse",
             "GET /api/installer/radiance/models",
             "GET /api/auth/status (gate-exempt like app.py: header walls only)",
@@ -305,6 +306,11 @@ pub async fn run() {
             "/api/benchmarks/results",
             get(benchmarks::handle_results),
         )
+        // Phase D.19: the scorecard. Same archive directory and the same
+        // Benchmark Center JSON store the backend reads; the only thing the
+        // shell cannot know is bench_reference.json, which is why the route
+        // relays when the config tree is not pinned.
+        .route("/api/benchmarks/scores", get(benchmarks::handle_scores))
         // Phase D.17: the manual model picker walks one directory and stats the
         // model files in it. app.py deliberately has no path containment here, so
         // neither does the shell; the relay fallback covers what it cannot know
