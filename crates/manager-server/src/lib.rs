@@ -137,6 +137,7 @@ async fn shell_info() -> impl IntoResponse {
             "GET /api/benchmarks/scores (archives + benchcenter JSON store + bench_reference.json)",
             "GET /api/models/browse",
             "GET /api/installer/radiance/models",
+            "GET+POST /api/installer/searxng/engines + POST /api/installer/searxng/toggle (G.1: settings.yml read/rewrite through serde_yaml's order-preserving round-trip — same file, same semantics as PyYAML safe_load/safe_dump(sort_keys=False); the docker-CLI side of the toggle relays whole)",
             "GET /api/auth/status (gate-exempt like app.py: header walls only)",
             "POST /api/auth/{set-token,clear-token} (auth.json rewritten as app.py's _auth_set dumps it: flat separators, call-order keys, 0600, only sha256(token) on disk; 8\u{2013}128 printable characters, 409 while MANAGER_TOKEN owns the password)",
             "POST /api/auth/wall-local (config/security.env rewritten in _read/_write_security_env's order, comments and bare lines dropped like Python drops them; refused with a 409 until a password exists)", 
