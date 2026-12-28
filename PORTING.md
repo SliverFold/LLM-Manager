@@ -1591,3 +1591,19 @@ baseline, fake HOME with koboldcpp+llamafile installed, two.png mid-window
 diff through the 10-s cache, and a restart leg proving both seen maps
 reload (no recount). F.1's strict mb.seen equality now pins HOME so the
 box's real localai/litellm installs can't join the seeded ledger.
+
+## Packaging default for the ledger flag (H groundwork)
+
+The cutover flag is no longer a hand-edit in shipped flows:
+- AppImage (scripts/appimage/AppRun) ensure_ledger_owner_default:
+  MANAGER_SHELL=1 + own backend => MANAGER_LEDGER_OWNER=shell exported
+  for nohup children AND written (marked, 0600 atomic) into the payload
+  security.env both units EnvironmentFile. Explicit user values always
+  win; shell mode off retires only the marked pair (a flagged backend
+  with no shell would freeze the ledger); attach mode never touches it.
+- rust-live.sh on/off set/drop the same flag in the LIVE security.env and
+  restart the backend only when the file changed (its poller is what the
+  flag silences; a gratuitous restart could interrupt an install job).
+  off drops even an unmarked hand-set flag — that IS the F.1c rollback.
+Tests: test_appimage_ledger_default.py, test_rust_live_ledger_flag.py
+(extract-the-function-and-run, no live units touched).
