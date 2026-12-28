@@ -12404,8 +12404,17 @@ def _svc_cache_avg(service_key):
     folded cached/input from the totals ledger (both only count folds from
     polls where the engine reported a cached counter). None when no such
     fold exists yet."""
-    with TOTALS_LOCK:
-        s = (_load_totals().get('svc') or {}).get(service_key)
+    if _ledger_owner_is_shell():
+        # The shell rewrites totals.json; RAM would be frozen at whatever
+        # this process first read, so serve the cache average from disk.
+        try:
+            with open(TOTALS_STATE_FILE, 'r', encoding='utf-8') as f:
+                s = (json.load(f).get('svc') or {}).get(service_key)
+        except Exception:
+            s = None
+    else:
+        with TOTALS_LOCK:
+            s = (_load_totals().get('svc') or {}).get(service_key)
     if not s:
         return None
     inp = int(s.get('input', 0))
@@ -13185,7 +13194,9 @@ def get_service_power(service_key):
     watts = gpu_watts + (cpu_share or 0.0)
     with POWER_LOCK:
         state = _load_power_state().get(service_key)
-        if running:
+        # With the shell owning power_usage.json there is no session to
+        # integrate here: report the shell's on-disk state as-is.
+        if running and not _ledger_owner_is_shell():
             uptime = status.get('uptime_seconds')
             # Service restarted since the last sample (uptime shorter than the
             # recorded session) -> bank that session's active time, then start
@@ -13284,6 +13295,17 @@ TOTALS_RAM = None          # in-RAM ledger
 TOTALS_DIRTY = False       # RAM has changes since the last disk write
 TOTALS_LAST_FLUSH = 0.0    # wall time of the last disk write
 TOTALS_FLUSH_EVERY = 300   # seconds between disk writes (5 min)
+# Ledger ownership (Rust shell port, phase F): with MANAGER_LEDGER_OWNER=shell
+# the Rust shell on :3000 owns totals.json AND power_usage.json — it runs the
+# 5 s sampling loop, writes both ledgers, and answers the totals routes. This
+# backend then acts as data source only: the compute routes (metrics, power)
+# still answer for it, but every ledger WRITE below is skipped so exactly one
+# process ever writes those files. Unset/anything else = today's behaviour.
+# The flag is read from security.env (both units load it via EnvironmentFile=);
+# flipping it requires restarting the backend unit so in-RAM state matches.
+
+def _ledger_owner_is_shell():
+    return (os.environ.get('MANAGER_LEDGER_OWNER') or '').strip().lower() == 'shell'
 # ComfyUI history diffing (_comfyui_track_history): scan the newest N
 # prompts per cycle; cap the persisted seen-id set (oldest dropped first).
 COMFYUI_HISTORY_MAX_ITEMS = 200
@@ -13473,6 +13495,8 @@ def _accumulate_tokens(service_key, prompt_tokens, generation_tokens,
     of swallowing the engine's whole lifetime counter.
     """
     global TOTALS_DIRTY
+    if _ledger_owner_is_shell():
+        return 0
     delta = 0
     cached_new = int(cached_tokens) if cached_tokens is not None else None
     with TOTALS_LOCK:
@@ -13537,6 +13561,8 @@ def _accumulate_energy(service_key, watts):
     time. watts is 0 while the service is down, so stopped time adds
     nothing. The gap is capped at 6h at the current draw (clock jumps)."""
     global TOTALS_DIRTY
+    if _ledger_owner_is_shell():
+        return
     now = time.time()
     with TOTALS_LOCK:
         state = _load_totals()
@@ -13998,6 +14024,8 @@ def _note_work(key, running, delta):
     the engine was busy at either end of it or finished something inside it.
     Idle running time (model loaded, no requests) never counts. Creates the
     session state if the first sample arrives before get_service_power did."""
+    if _ledger_owner_is_shell():
+        return
     now = time.time()
     with POWER_LOCK:
         all_state = _load_power_state()
@@ -14017,6 +14045,8 @@ def _bank_stopped_session(key):
     it down and calls this; once banked, live_secs is 0 and the call is a
     no-op until the service runs again. The caller already knows the status
     (no extra process probe here)."""
+    if _ledger_owner_is_shell():
+        return
     with POWER_LOCK:
         all_state = _load_power_state()
         st = all_state.get(key)
@@ -14032,6 +14062,8 @@ def _totals_poll_once():
     energy and work time (same path the power card uses). Also diffs
     ComfyUI's history for new image/video/audio generations.
     Returns the number of services sampled."""
+    if _ledger_owner_is_shell():
+        return 0
     n = 0
     for key, service in list(SERVICES.items()):
         try:
@@ -19395,8 +19427,12 @@ if __name__ == '__main__':
 
     # Cumulative ledger background poller (tokens + energy while the
     # dashboard is closed). Daemon thread: ends with the process.
-    threading.Thread(target=_totals_background_poller, daemon=True,
-                     name='totals-poller').start()
+    if _ledger_owner_is_shell():
+        print("ledger: totals/power ledgers owned by the Rust shell "
+              "(MANAGER_LEDGER_OWNER=shell) — poller not started", flush=True)
+    else:
+        threading.Thread(target=_totals_background_poller, daemon=True,
+                         name='totals-poller').start()
 
     # A profile's .env used to be created at the umask's mode, which on a
     # multi-user box means every account could read the endpoint key. New writes
