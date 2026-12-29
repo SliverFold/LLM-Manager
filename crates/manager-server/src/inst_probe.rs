@@ -273,7 +273,7 @@ pub(crate) fn iso_docker_created(s: &str) -> Value {
     let head = head.trim().to_string();
     let Some(caps) = RE
         .get_or_init(|| {
-            re(r"^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})([+-])(\d{2})(\d{2})$")
+            re(r"^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2}) ([+-])(\d{2})(\d{2})$")
         })
         .captures(&head)
     else {
@@ -1510,22 +1510,66 @@ pub(crate) fn http_local_ok(port: u16, path: &str) -> bool {
     use std::io::{Read, Write};
     use std::net::{SocketAddr, TcpStream};
     use std::time::Duration;
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_secs(3)) else {
-        return false;
-    };
-    let _ = s.set_read_timeout(Some(Duration::from_secs(3)));
-    let _ = s.set_write_timeout(Some(Duration::from_secs(3)));
-    let req = format!(
-        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: Python-urllib/3.13\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
-    );
-    if s.write_all(req.as_bytes()).is_err() {
-        return false;
+    // Python's side of every caller is urlopen/requests — BOTH follow
+    // 3xx with a Location header, so a 302 that lands on a 200 reads as
+    // reachable there. Mirror the hop-following (urllib caps it at 10).
+    let mut path = path.to_string();
+    for _ in 0..=10 {
+        let addr = SocketAddr::from(([127, 0, 0, 1], port));
+        let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_secs(3)) else {
+            return false;
+        };
+        let _ = s.set_read_timeout(Some(Duration::from_secs(3)));
+        let _ = s.set_write_timeout(Some(Duration::from_secs(3)));
+        let req = format!(
+            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: Python-urllib/3.13\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
+        );
+        if s.write_all(req.as_bytes()).is_err() {
+            return false;
+        }
+        // Read the whole header block: Location may sit past the first 64 bytes.
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 4096];
+        while buf.len() < 32 * 1024 {
+            let n = s.read(&mut chunk).unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                break;
+            }
+        }
+        let head = String::from_utf8_lossy(&buf).into_owned();
+        let Some(status) = head.split_whitespace().nth(1).and_then(|s| s.parse::<u16>().ok()) else {
+            return false;
+        };
+        if (200..300).contains(&status) {
+            return true;
+        }
+        if !matches!(status, 301 | 302 | 303 | 307 | 308) {
+            return false;
+        }
+        let Some(loc) = head
+            .lines()
+            .find_map(|l| match l.to_ascii_lowercase().starts_with("location:") {
+                true => Some(l[9..].trim().to_string()),
+                false => None,
+            })
+        else {
+            return false;
+        };
+        // Same-origin only; a cross-host hop is where these probes stop.
+        let loc = match loc.strip_prefix(&format!("http://127.0.0.1:{port}")) {
+            Some(p) => p.to_string(),
+            None => loc,
+        };
+        if !loc.starts_with('/') {
+            return false;
+        }
+        path = loc;
     }
-    let mut buf = [0u8; 64];
-    let n = s.read(&mut buf).unwrap_or(0);
-    let head = String::from_utf8_lossy(&buf[..n]);
-    head.split_whitespace().nth(1) == Some("200")
+    false
 }
 
 // ---------------------------------------------------------------------------
@@ -2432,4 +2476,672 @@ pub(crate) fn main_gpu_info(slug: &str, det: Option<&Value>) -> Option<Value> {
         }
     }
     Some(json!({"gpus": gpus, "active": active.unwrap_or(Value::Null)}))
+}
+
+// ---------------------------------------------------------------------------
+// GuideLLM / Intelligence-benchmark engines (filesystem-only; the status
+// poll runs every 5 s — a metadata import is cheaper than a pip show spawn)
+// ---------------------------------------------------------------------------
+
+pub(crate) fn engine_metadata_probe(venv: &str, pkg: &str, missing: &str) -> Value {
+    let home = PathBuf::from(expanduser(venv));
+    let mut out = Map::new();
+    out.insert("installed".into(), json!(false));
+    out.insert("venv".into(), json!(home.display().to_string()));
+    out.insert("version".into(), Value::Null);
+    out.insert("detail".into(), json!(""));
+    let py = venv_python(&home);
+    if !py.exists() {
+        out.insert("detail".into(), json!(format!("no venv at {}", home.display())));
+        return Value::Object(out);
+    }
+    let pys = py.display().to_string();
+    let probe = format!("import importlib.metadata as m; print(m.version(\"{pkg}\"))");
+    let (rc, txt) = run_cmd(&[&pys, "-c", &probe], 20);
+    let ver = txt.trim().to_string();
+    if rc == 0 && !ver.is_empty() && !ver.to_lowercase().contains("not found") {
+        out.insert("installed".into(), json!(true));
+        out.insert("version".into(), json!(ver));
+        return Value::Object(out);
+    }
+    out.insert("detail".into(), json!(missing));
+    Value::Object(out)
+}
+
+pub(crate) fn detect_guidellm(venv: &str) -> Value {
+    let v = if venv.is_empty() { "~/guidellm-venv" } else { venv };
+    engine_metadata_probe(v, "guidellm", "venv present but guidellm missing — re-run the install")
+}
+
+pub(crate) fn detect_intel_venv(venv: &str) -> Value {
+    let v = if venv.is_empty() { "~/.eval-venv" } else { venv };
+    engine_metadata_probe(v, "lm-eval", "venv present but lm-eval missing — re-run the install")
+}
+
+// ---------------------------------------------------------------------------
+// OpenViking (Hermes long-term memory): server, embeddings, plugin, config
+// ---------------------------------------------------------------------------
+
+/// Python bool(x) for JSON values: null/false/0/""/[]/{} are falsy, rest true.
+fn py_truthy(v: Option<&Value>) -> bool {
+    match v {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Number(n)) => n.as_f64().map(|f| f != 0.0).unwrap_or(true),
+        Some(Value::String(s)) => !s.is_empty(),
+        Some(Value::Array(a)) => !a.is_empty(),
+        Some(Value::Object(o)) => !o.is_empty(),
+    }
+}
+
+/// GET http://127.0.0.1:<port><path> and parse the JSON body, 3 s budget;
+/// None on connect failure, timeout, non-200, or non-JSON (urllib's
+/// except-Exception arms all collapse to 'no answer').
+fn http_local_json(port: u16, path: &str) -> Option<Value> {
+    use std::io::{Read, Write};
+    use std::net::{SocketAddr, TcpStream};
+    use std::time::Duration;
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(3)).ok()?;
+    let _ = s.set_read_timeout(Some(Duration::from_secs(3)));
+    let _ = s.set_write_timeout(Some(Duration::from_secs(3)));
+    let req = format!(
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: Python-urllib/3.13\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
+    );
+    s.write_all(req.as_bytes()).ok()?;
+    let mut buf = Vec::new();
+    s.read_to_end(&mut buf).ok()?; // Connection: close -> EOF ends the body
+    let text = String::from_utf8_lossy(&buf).into_owned();
+    let (head, body) = text.split_once("\r\n\r\n")?;
+    if !head.split_whitespace().nth(1).map_or(false, |s| s == "200") {
+        return None;
+    }
+    serde_json::from_str(body.trim()).ok()
+}
+
+/// platform_compat.pid_alive: the pid exists and is not a zombie (a zombie
+/// answers kill(0) but is already dead). /proc is the portable Linux read.
+fn pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    match std::fs::read(format!("/proc/{pid}/stat")) {
+        Ok(b) => {
+            let s = String::from_utf8_lossy(&b);
+            // '<comm>' may contain spaces — the state field follows the last ')'
+            match s.rsplit_once(')') {
+                Some((_, rest)) => {
+                    let st = rest.trim().chars().next().unwrap_or('?');
+                    st != 'Z'
+                }
+                None => true,
+            }
+        }
+        Err(_) => false,
+    }
+}
+
+const OPENVIKING_UNITS: [&str; 2] = ["openviking-server.service", "openviking-embed.service"];
+
+fn openviking_unit_path(unit: &str) -> PathBuf {
+    home().join(".config").join("systemd").join("user").join(unit)
+}
+
+/// True when the installer wrote its systemd units — where service mode lives.
+pub(crate) fn openviking_units_installed() -> bool {
+    OPENVIKING_UNITS.iter().any(|u| openviking_unit_path(u).exists())
+}
+
+/// True/False per unit, or None if the question cannot be asked (no systemd).
+/// 'enabled' is what systemd reports, not what we last set.
+fn openviking_autostart_state() -> Option<Vec<bool>> {
+    if which("systemctl").is_none() {
+        return None;
+    }
+    Some(
+        OPENVIKING_UNITS
+            .iter()
+            .map(|u| {
+                let (_, txt) = run_cmd(&["systemctl", "--user", "is-enabled", u], 10);
+                txt.trim() == "enabled"
+            })
+            .collect(),
+    )
+}
+
+fn openviking_state_file() -> PathBuf {
+    home().join(".openviking").join("manager_mode.json")
+}
+
+fn openviking_pid_file() -> PathBuf {
+    home().join(".openviking").join("manager_children.json")
+}
+
+/// 'service' | 'manager' — the owner the user asked for. With nothing
+/// recorded, the default follows the host: units on disk means service; no
+/// units but the package present means manager.
+pub(crate) fn openviking_mode() -> &'static str {
+    let mode = std::fs::read_to_string(openviking_state_file())
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v.get("mode").and_then(|m| m.as_str()).map(str::to_string))
+        .unwrap_or_default();
+    match mode.as_str() {
+        "service" => "service",
+        "manager" => "manager",
+        _ => {
+            if openviking_units_installed() {
+                "service"
+            } else {
+                "manager"
+            }
+        }
+    }
+}
+
+/// True if systemd is running any of the units right now (never remembered).
+fn openviking_units_active() -> bool {
+    if which("systemctl").is_none() {
+        return false;
+    }
+    let (_, txt) = run_cmd(&["systemctl", "--user", "is-active", OPENVIKING_UNITS[0], OPENVIKING_UNITS[1]], 10);
+    txt.split_whitespace().any(|w| w == "active")
+}
+
+fn openviking_pidfile_read() -> Vec<(String, u32)> {
+    std::fs::read_to_string(openviking_pid_file())
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .map(|v| {
+            v.as_object()
+                .map(|m| {
+                    m.iter()
+                        .filter_map(|(k, pid)| pid.as_u64().map(|p| (k.clone(), p as u32)))
+                        .collect()
+                })
+                .unwrap_or_default()
+        })
+        .unwrap_or_default()
+}
+
+/// Alive check. The Manager's own Popen handles are not visible to the shell
+/// process — but the pid file (written by the backend) is, and that is the
+/// same adoption path a backend restart uses. So: adopted children only here.
+fn openviking_children_alive() -> bool {
+    openviking_pidfile_read().iter().any(|(_, pid)| pid_alive(*pid))
+}
+
+/// 'service' | 'manager' | 'both' | 'none' — detected from the live side.
+pub(crate) fn openviking_owner() -> &'static str {
+    let svc = openviking_units_active();
+    let kids = openviking_children_alive();
+    match (svc, kids) {
+        (true, true) => "both",
+        (true, false) => "service",
+        (false, true) => "manager",
+        _ => "none",
+    }
+}
+
+/// Value of `memory: provider:` in a profile's config.yaml (line-based, no
+/// YAML dep — mirrors installer._hermes_memory_provider exactly).
+pub(crate) fn hermes_memory_provider(profile: &str) -> Option<String> {
+    let (h, _) = hermes_profile_home(profile).ok()?;
+    let cfg = h.join("config.yaml");
+    if !cfg.exists() {
+        return None;
+    }
+    let lines: Vec<String> = std::fs::read_to_string(&cfg).ok()?.lines().map(str::to_string).collect();
+    let n = lines.len();
+    let mut i = 0;
+    while i < n {
+        if re(r"^memory:\s*$").is_match(&lines[i]) {
+            let mut j = i + 1;
+            while j < n {
+                if re(r"^\S").is_match(&lines[j]) && !lines[j].trim_start().starts_with('#') {
+                    break; // real top-level key — end of the memory block
+                }
+                if let Some(m) = re(r"^  provider:\s*(\S+)").captures(&lines[j]) {
+                    let v = m[1].trim_matches('"').trim_matches('\'').to_string();
+                    return Some(v);
+                }
+                j += 1;
+            }
+            return None;
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Shared profile enumeration for the two *_profiles probes: 'default' lives
+/// at the root (if config.yaml is there); the rest under profiles/<name>.
+fn hermes_profile_candidates() -> Vec<(String, PathBuf)> {
+    let root = hermes_root();
+    let mut candidates: Vec<(String, PathBuf)> = Vec::new();
+    if root.join("config.yaml").exists() {
+        candidates.push(("default".into(), root.clone()));
+    }
+    let pdir = root.join("profiles");
+    if pdir.is_dir() {
+        let mut dirs: Vec<(String, PathBuf)> = std::fs::read_dir(&pdir)
+            .map(|rd| {
+                rd.flatten()
+                    .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+                    .filter(|(_, p)| p.is_dir() && !p.file_name().map(|n| n.to_string_lossy().starts_with('.')).unwrap_or(false))
+                    .collect()
+            })
+            .unwrap_or_default();
+        dirs.sort_by(|a, b| a.0.cmp(&b.0));
+        candidates.extend(dirs);
+    }
+    candidates
+}
+
+fn sticky_default_profile() -> String {
+    std::fs::read_to_string(hermes_root().join("active_profile"))
+        .map(|t| t.trim().to_string())
+        .unwrap_or_default()
+}
+
+pub(crate) fn detect_openviking(profile: &str) -> Value {
+    let (home_dir, name) = hermes_profile_home(profile).unwrap_or_else(|_| (hermes_root(), "default".into()));
+    let mut out = Map::new();
+    out.insert("installed".into(), json!(false));
+    out.insert("server".into(), json!(false));
+    out.insert("server_version".into(), Value::Null);
+    out.insert("embed".into(), json!(false));
+    out.insert("plugin".into(), json!(false));
+    out.insert("hermes_configured".into(), json!(false));
+    out.insert("autostart".into(), Value::Null);
+    out.insert("mode".into(), Value::Null);
+    out.insert("owner".into(), Value::Null);
+    out.insert("reboot".into(), Value::Null);
+    out.insert("service_available".into(), json!(false));
+    out.insert("profile".into(), json!(&name));
+    out.insert("installed_at".into(), Value::Null);
+    out.insert("detail".into(), json!(""));
+    // OpenViking server health (:1934)
+    if let Some(data) = http_local_json(1934, "/health") {
+        out.insert("server".into(), json!(py_truthy(data.get("healthy"))));
+        out.insert("server_version".into(), data.get("version").cloned().unwrap_or(Value::Null));
+    }
+    // Embedding service health (:8091)
+    if let Some(data) = http_local_json(8091, "/health") {
+        out.insert("embed".into(), json!(py_truthy(data.get("ready"))));
+    }
+    // 'Up right now' and 'up after a reboot' are different questions; only
+    // answerable where there is a service manager to ask.
+    if let Some(units) = openviking_autostart_state() {
+        out.insert("autostart".into(), json!(units.iter().all(|v| *v)));
+    }
+    let mode = openviking_mode();
+    let owner = openviking_owner();
+    out.insert("mode".into(), json!(mode));
+    out.insert("owner".into(), json!(owner));
+    out.insert("service_available".into(), json!(openviking_units_installed()));
+    // reboot is a promise about the owner the user CHOSE.
+    let reboot = if mode == "manager" {
+        let mut r = if owner == "manager" || owner == "none" { "manager" } else { "mixed" };
+        if r == "manager" && cfg!(windows) {
+            // The Manager's own logon task is what brings Viking back here.
+            // (win_task_states is not ported — Windows scope, see windows-port-scope.md.)
+            let _ = &r;
+        }
+        r
+    } else if owner == "manager" {
+        "mixed" // a child is running while service mode is asked for
+    } else if out["autostart"] == json!(true) {
+        "service"
+    } else if out["autostart"] == json!(false) {
+        "off"
+    } else {
+        "unknown"
+    };
+    out.insert("reboot".into(), json!(reboot));
+    // Hermes plugin (per-profile: each profile installs its own copy)
+    out.insert("plugin".into(), json!(home_dir.join("plugins").join("openviking").join("__init__.py").exists()));
+    // Hermes memory provider (per-profile config)
+    let provider = hermes_memory_provider(profile);
+    out.insert("hermes_configured".into(), json!(provider.as_deref() == Some("openviking")));
+    // When the server package was last installed/updated (its own venv).
+    let mut venv_present = false;
+    let venv = home().join(".openviking").join("venv");
+    let mut infos: Vec<PathBuf> = Vec::new();
+    if cfg!(windows) {
+        let sp = venv.join("Lib").join("site-packages");
+        if sp.is_dir() {
+            infos.extend(
+                std::fs::read_dir(&sp).into_iter().flatten().flatten()
+                    .map(|e| e.path())
+                    .filter(|p| {
+                        p.file_name().map(|n| {
+                            let n = n.to_string_lossy();
+                            n.starts_with("openviking-") && n.ends_with(".dist-info")
+                        })
+                        .unwrap_or(false)
+                    }),
+            );
+        }
+    } else {
+        if let Ok(rd) = std::fs::read_dir(venv.join("lib")) {
+            for e in rd.flatten() {
+                let n = e.file_name().to_string_lossy().to_string();
+                if n.starts_with("python") {
+                    let sp = e.path().join("site-packages");
+                    if sp.is_dir() {
+                        infos.extend(
+                            std::fs::read_dir(&sp).into_iter().flatten().flatten()
+                                .map(|x| x.path())
+                                .filter(|p| {
+                                    p.file_name().map(|nm| {
+                                        let nm = nm.to_string_lossy();
+                                        nm.starts_with("openviking-") && nm.ends_with(".dist-info")
+                                    })
+                                    .unwrap_or(false)
+                                }),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    infos.sort_by_key(|p| p.metadata().and_then(|m| m.modified()).ok());
+    if let Some(last) = infos.last() {
+        out.insert("installed_at".into(), iso_mtime(last));
+        venv_present = true;
+    }
+    // 'installed' must survive the card's Stop toggle: venv on disk is the
+    // install evidence; server health is the RUN state shown separately.
+    let server = out["server"] == json!(true);
+    out.insert("running".into(), json!(server));
+    let wired_here = out["plugin"] == json!(true) && out["hermes_configured"] == json!(true);
+    let wired_any: Vec<String> = if wired_here {
+        Vec::new()
+    } else {
+        detect_openviking_profiles()
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| p["plugin"] == json!(true) && p["configured"] == json!(true))
+            .filter_map(|p| p["id"].as_str().map(str::to_string))
+            .collect()
+    };
+    out.insert("installed".into(), json!((server || venv_present) && (wired_here || !wired_any.is_empty())));
+    if out["installed"] != json!(true) {
+        let mut missing: Vec<&str> = Vec::new();
+        if !(server || venv_present) {
+            missing.push("server");
+        }
+        if out["plugin"] != json!(true) {
+            missing.push("Hermes plugin");
+        }
+        if out["hermes_configured"] != json!(true) {
+            missing.push("Hermes memory config");
+        }
+        let d = if missing.is_empty() { String::new() } else { format!("missing: {}", missing.join(", ")) };
+        out.insert("detail".into(), json!(d));
+    } else if !wired_any.is_empty() {
+        let shown: Vec<&str> = wired_any.iter().map(String::as_str).take(4).collect();
+        out.insert("detail".into(), json!(format!("not wired on '{}'; active on: {}", name, shown.join(", "))));
+    }
+    Value::Object(out)
+}
+
+pub(crate) fn detect_openviking_profiles() -> Value {
+    let sticky = sticky_default_profile();
+    let arr: Vec<Value> = hermes_profile_candidates()
+        .into_iter()
+        .map(|(name, h)| {
+            json!({
+                "id": name,
+                "plugin": h.join("plugins").join("openviking").join("__init__.py").exists(),
+                "configured": hermes_memory_provider(&name).as_deref() == Some("openviking"),
+                "is_default": name == (if sticky.is_empty() { "default".to_string() } else { sticky.clone() }),
+            })
+        })
+        .collect();
+    Value::Array(arr)
+}
+
+// ---------------------------------------------------------------------------
+// Hermes-VCC (instant context compaction) state
+// ---------------------------------------------------------------------------
+
+/// VCC state for one profile home dir (filesystem-only, no CLI spawn).
+/// Plugin dir under <home>/plugins (version from its plugin.yaml), engine
+/// from context.engine in config.yaml (absent -> 'compressor', the stock
+/// engine).
+fn detect_vcc_home(home: &Path) -> Value {
+    let mut out = Map::new();
+    out.insert("installed".into(), json!(false));
+    out.insert("version".into(), Value::Null);
+    out.insert("engine".into(), Value::Null);
+    let plugins = home.join("plugins");
+    if plugins.is_dir() {
+        let mut dirs: Vec<PathBuf> = std::fs::read_dir(&plugins)
+            .map(|rd| rd.flatten().map(|e| e.path()).collect())
+            .unwrap_or_default();
+        dirs.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+        for d in dirs {
+            if d.is_dir() && d.file_name().map(|n| n.to_string_lossy().to_lowercase().contains("vcc")).unwrap_or(false) {
+                let manifest = d.join("plugin.yaml");
+                if manifest.exists() {
+                    out.insert("installed".into(), json!(true));
+                    // str(m.get('version') or '') or None
+                    if let Some(txt) = read_lossy(&manifest) {
+                        if let Ok(y) = serde_yaml::from_str::<Value>(&txt) {
+                            let v = match y.get("version") {
+                                Some(Value::Null) | None => String::new(),
+                                Some(Value::String(s)) => s.clone(),
+                                Some(other) => other.to_string(),
+                            };
+                            if !v.is_empty() {
+                                out.insert("version".into(), json!(v));
+                            }
+                        }
+                    }
+                }
+                break; // Python breaks on the first vcc-named dir, manifest or not
+            }
+        }
+    }
+    let cfg = home.join("config.yaml");
+    if cfg.exists() {
+        if let Some(txt) = read_lossy(&cfg) {
+            if let Ok(y) = serde_yaml::from_str::<Value>(&txt) {
+                if let Some(ctx) = y.get("context") {
+                    if ctx.is_object() {
+                        let engine = ctx.get("engine").filter(|e| py_truthy(Some(e))).map(|e| e.clone());
+                        out.insert("engine".into(), engine.unwrap_or_else(|| json!("compressor")));
+                    }
+                }
+            }
+        }
+    }
+    Value::Object(out)
+}
+
+pub(crate) fn detect_vcc(profile: &str) -> Value {
+    let (home_dir, name) = hermes_profile_home(profile).unwrap_or_else(|_| (hermes_root(), "default".into()));
+    let mut out = match detect_vcc_home(&home_dir) {
+        Value::Object(m) => m,
+        _ => Map::new(),
+    };
+    out.insert("profile".into(), json!(&name));
+    out.insert("hermes".into(), json!(hermes_bin().is_some()));
+    let detail = if out["installed"] == json!(true) { String::new() } else { format!("plugin not found in {}", home_dir.join("plugins").display()) };
+    out.insert("detail".into(), json!(detail));
+    Value::Object(out)
+}
+
+pub(crate) fn detect_vcc_profiles() -> Value {
+    let sticky = sticky_default_profile();
+    let arr: Vec<Value> = hermes_profile_candidates()
+        .into_iter()
+        .map(|(name, h)| {
+            let mut state = match detect_vcc_home(&h) {
+                Value::Object(m) => m,
+                _ => Map::new(),
+            };
+            state.insert("id".into(), json!(&name));
+            state.insert("is_default".into(), json!(name == (if sticky.is_empty() { "default".to_string() } else { sticky.clone() })));
+            Value::Object(state)
+        })
+        .collect();
+    Value::Array(arr)
+}
+
+/// app.py:_service_profile_map — service key -> Hermes profile name (same
+/// naming as the per-card rules), for UIs that follow the active service card.
+pub(crate) fn service_profiles() -> Value {
+    let mut out = Map::new();
+    if let Some(services) = crate::config_read::services() {
+        if let Some(map) = services.as_object() {
+            for (k, s) in map {
+                let p = crate::hermes_card::hermes_profile_for_service(k, s);
+                if !p.is_empty() {
+                    out.insert(k.clone(), json!(p));
+                }
+            }
+        }
+    }
+    Value::Object(out)
+}
+
+// ---------------------------------------------------------------------------
+// The status snapshot: all tool detections + GPU support matrix.
+//
+// The probes are independent subprocess/`which` calls — ~2.7 s serial, so
+// the Python side runs them on a 12-worker ThreadPoolExecutor and wall time
+// collapses to the slowest probe. Same here: one std thread per task; the
+// first failing task aborts the whole snapshot (Python: first exception from
+// f.result() propagates as the route error).
+// ---------------------------------------------------------------------------
+
+pub(crate) fn installer_status_snapshot(
+    venv: &str,
+    comfy_dir: &str,
+    tools_venv: &str,
+    vcc_profile: &str,
+    ov_profile: &str,
+    guidellm_venv: &str,
+    intel_venv: &str,
+) -> Value {
+    let venv = venv.to_string();
+    let comfy_dir = comfy_dir.to_string();
+    let tools_venv = tools_venv.to_string();
+    let vcc_profile = vcc_profile.to_string();
+    let ov_profile = ov_profile.to_string();
+    let guidellm_venv = guidellm_venv.to_string();
+    let intel_venv = intel_venv.to_string();
+
+    // Task list in the Python dict's order — that order IS the response key
+    // order for the non-merged keys (flask sorts at serialization, but
+    // keep it identical anyway: the parity test re-checks key sets).
+    let names: &[&str] = &[
+        "system", "docker", "vllm", "paiton", "qwen", "qwen_tools", "codex", "aider",
+        "opencode", "openclaw", "localai", "litellm", "openhands", "paiton_docker",
+        "strata", "radiance", "hermes", "comfyui", "lmstudio", "llamacpp", "unsloth",
+        "llamafactory", "ollama", "guidellm", "intel", "openviking", "openviking_profiles",
+        "searxng", "vcc", "vcc_profiles", "service_profiles",
+    ];
+    let tasks: Vec<Box<dyn FnOnce() -> Value + Send>> = vec![
+        Box::new(|| detect_system()),
+        Box::new(|| detect_docker()),
+        Box::new({ let v = venv.clone(); move || detect_vllm(&v) }),
+        Box::new({ let v = venv.clone(); move || detect_paiton(&v) }),
+        Box::new({ let v = venv.clone(); move || detect_qwen(&v) }),
+        Box::new({ let v = tools_venv.clone(); move || detect_qwen(&v) }),
+        Box::new(|| detect_codex()),
+        Box::new(|| detect_aider()),
+        Box::new(|| detect_opencode()),
+        Box::new(|| detect_openclaw()),
+        Box::new(|| detect_media_backend("localai")),
+        Box::new(|| detect_media_backend("litellm")),
+        Box::new(|| detect_openhands()),
+        Box::new(|| detect_paiton_docker()),
+        Box::new(|| detect_strata()),
+        Box::new(|| detect_radiance()),
+        Box::new(|| detect_hermes()),
+        Box::new({ let d = comfy_dir.clone(); move || detect_comfyui(&d) }),
+        Box::new(|| detect_lmstudio()),
+        Box::new(|| detect_llamacpp()),
+        Box::new(|| detect_unsloth()),
+        Box::new(|| detect_llamafactory()),
+        Box::new(|| detect_ollama()),
+        Box::new({ let v = guidellm_venv.clone(); move || detect_guidellm(&v) }),
+        Box::new({ let v = intel_venv.clone(); move || detect_intel_venv(&v) }),
+        Box::new({ let p = ov_profile.clone(); move || detect_openviking(&p) }),
+        Box::new(|| detect_openviking_profiles()),
+        Box::new(|| crate::searxng::detect()),
+        Box::new({ let p = vcc_profile.clone(); move || detect_vcc(&p) }),
+        Box::new(|| detect_vcc_profiles()),
+        Box::new(|| service_profiles()),
+    ];
+
+    let vals: Vec<Value> = std::thread::scope(|s| {
+        let handles: Vec<_> = tasks.into_iter().map(|f| s.spawn(f)).collect();
+        handles.into_iter().map(|h| h.join().expect("probe task panicked")).collect()
+    });
+
+    let mut all = Map::new();
+    for (name, val) in names.iter().zip(vals) {
+        all.insert((*name).to_string(), val);
+    }
+    // Merge the profile sweeps into their parent probe, then drop the
+    // standalone keys (the Python snapshot's response shape).
+    if let (Some(mut ov), Some(profs)) = (
+        all.remove("openviking").and_then(|v| v.as_object().cloned()),
+        all.remove("openviking_profiles"),
+    ) {
+        ov.insert("profiles".into(), profs);
+        all.insert("openviking".into(), Value::Object(ov));
+    }
+    if let Some(mut vc) = all.remove("vcc").and_then(|v| v.as_object().cloned()) {
+        vc.insert("profiles".into(), all.remove("vcc_profiles").unwrap_or(Value::Null));
+        vc.insert("service_profiles".into(), all.remove("service_profiles").unwrap_or(Value::Null));
+        all.insert("vcc".into(), Value::Object(vc));
+    }
+    let mut data = Map::new();
+    for name in names {
+        if name.ends_with("_profiles") || *name == "service_profiles" {
+            continue;
+        }
+        if let Some(v) = all.remove(*name) {
+            data.insert((*name).to_string(), v);
+        }
+    }
+    // Vendor chips for the main installer cards: support matrix + which stack
+    // an installed tool actually runs on.
+    for slug in ["vllm", "paiton", "paiton_docker", "strata", "radiance", "lmstudio", "llamacpp", "ollama", "comfyui"] {
+        if let Some(info) = main_gpu_info(slug, data.get(slug)) {
+            if let (Some(dst), Value::Object(src)) = (data.get_mut(slug), info) {
+                if let Some(dsto) = dst.as_object_mut() {
+                    for (k, v) in src {
+                        dsto.insert(k, v);
+                    }
+                }
+            }
+        }
+    }
+    Value::Object(data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn iso_docker_created_handles_docker_format() {
+        // py: created[:26].strip() -> strptime('%Y-%m-%d %H:%M:%S %z')
+        // (the space before the offset is part of the format)
+        assert_eq!(
+            iso_docker_created("2026-12-25 12:27:54 -0700 MST"),
+            json!("2026-12-25T12:27:54-07:00")
+        );
+        assert_eq!(iso_docker_created(""), Value::Null);
+        assert_eq!(iso_docker_created("Dec 25 2026"), Value::Null);
+    }
 }

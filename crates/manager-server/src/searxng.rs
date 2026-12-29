@@ -222,7 +222,7 @@ fn engines_items(data: &Value) -> Vec<Value> {
 }
 
 /// installer.py `detect_searxng` (l.2745).
-fn detect() -> Value {
+pub(crate) fn detect() -> Value {
     let dir = searxng_dir();
     let mut out = Map::new();
     out.insert("installed".into(), json!(false));

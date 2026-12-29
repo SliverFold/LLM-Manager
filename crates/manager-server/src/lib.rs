@@ -16,7 +16,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use axum::extract::connect_info::ConnectInfo;
-use axum::extract::{Request, State};
+use axum::extract::{Query, Request, State};
 use axum::http::header::HeaderValue;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
@@ -118,6 +118,7 @@ async fn shell_info() -> impl IntoResponse {
             "/_next/*",
             "/api/autostart",
             "/.shell/info",
+            "GET /.shell/probes/installer-status (G.3a: the whole 31-probe detection sweep answered by the shell — the parity surface for the installer status sweep; /api/installer/status itself stays relayed until G.3b ports the job engine, because the route's 'jobs' key is backend memory)",
             "308 /api/* -> no-slash",
             "GET /api/card-order",
             "GET /api/chat-order",
@@ -272,6 +273,7 @@ pub async fn run() {
 
     let app = Router::new()
         .route("/.shell/info", get(shell_info))
+        .route("/.shell/probes/installer-status", get(shell_probes_installer_status))
         .route(
             "/api/autostart",
             get(autostart::handle_get).post(autostart::handle_post),
@@ -676,4 +678,39 @@ async fn shutdown_signal() {
     // F.1b: the ledger is RAM-first — put the last (<= flush budget) of
     // accumulation on disk before exiting, like Python's atexit flush.
     totals_ledger::flush_now();
+}
+
+/// Phase G.3a: the installer's detection sweep answered by the shell.
+///
+/// Lives under /.shell/ so it never shadows the backend's
+/// /api/installer/status — that route still owns the 'jobs' ledger (in
+/// backend memory until G.3b moves the job engine) and its cache. This
+/// endpoint answers the SAME 31 probes + merged profile lists, so the
+/// parity test can compare the two sweeps on one host.
+async fn shell_probes_installer_status(
+    Query(q): Query<std::collections::BTreeMap<String, String>>,
+) -> impl IntoResponse {
+    // Same defaults as get_installer_status (the probes expanduser these).
+    // guidellm/intel venvs are FIXED: the route removed those request params
+    // (CodeQL 116/117 — a caller path once reached a subprocess PROGRAM slot).
+    let venv = q.get("venv").cloned().unwrap_or_default();
+    let comfy_dir = q.get("comfy_dir").cloned().unwrap_or_default();
+    let tools_venv = q.get("tools_venv").cloned().unwrap_or_default();
+    let vcc_profile = q.get("vcc_profile").cloned().unwrap_or_default();
+    let ov_profile = q.get("ov_profile").cloned().unwrap_or_default();
+    // The sweep spawns subprocesses: keep it off the async workers.
+    let data = tokio::task::spawn_blocking(move || {
+        inst_probe::installer_status_snapshot(
+            &venv,
+            &comfy_dir,
+            &tools_venv,
+            &vcc_profile,
+            &ov_profile,
+            "~/guidellm-venv",
+            "~/.eval-venv",
+        )
+    })
+    .await
+    .unwrap_or_else(|_| serde_json::json!({"error": "probe sweep failed"}));
+    Json(data)
 }

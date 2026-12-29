@@ -1738,3 +1738,46 @@ their own process, and "what restarts" is an H question, not a backend one.
   parity vs an unreachable slug (message text is transport-specific).
   Fixture pitfall found the hard way: VERSION_FILE is bound at import time,
   patching REPO_DIR alone makes the oracle answer the CLONE's version.
+
+## Phase G.3a — the installer detection sweep, answered by the shell
+
+- `crates/manager-server/src/inst_probe.rs`: installer.py's whole detection
+  surface — 31 probes (`detect_system` … `detect_vcc_profiles`) plus
+  `_installer_detect_snapshot`'s concurrency/merge shape and
+  `main_gpu_info`'s vendor-chip merge. The probes are READ-ONLY host
+  observation (subprocess version calls, path existence, config reads,
+  docker CLI) — no writer, no state the launcher also owns — so the shell
+  can answer them without any ownership handover.
+- The sweep runs one `std::thread::scope` task per probe (Python:
+  12-worker ThreadPoolExecutor); first failing task aborts the snapshot, as
+  `f.result()` propagates there.
+- Surfaced at `GET /.shell/probes/installer-status` — NOT at
+  `/api/installer/status`, which stays RELAYED: that route's `jobs` key is
+  `installer.JOBS` (backend memory) and its cache is stale-while-revalidate
+  over a persisted snapshot; answering it from the shell before the job
+  engine moves would drop the job strip from the UI. The probe endpoint
+  answers the same 31 keys + the merged `profiles` lists +
+  `vcc['service_profiles']`, minus `jobs` — the parity surface.
+- Windows arms: path/CLI shapes are ported behind `cfg!` guards; the
+  Windows-only version-stamp readers stay backend-side until the Windows
+  parity pass. This machine's Linux behaviour is what the tests pin.
+- Tests (test_shell_parity_phase_g3a.py): host observation cannot be
+  byte-parity, so the test derives its own exemption set — the Python
+  oracle's sweep runs TWICE, every dotted path that drifts between the two
+  Python runs is volatile, and the Rust sweep must match the second Python
+  run everywhere else (keys, types, values). Plus a shape test (31 keys,
+  merges folded, no `jobs`).
+
+## What G.3b needs before /api/installer/status can flip
+
+The route's non-probe parts, none of which the shell has yet:
+1. the job engine — `installer.start_job` + the worker threads + `JOBS`
+   ledger + cancel, and the ~20 `/api/installer/*` POSTs that spawn them
+   (they must move together: a shell-answered status over backend-owned
+   jobs is a split brain);
+2. the 30 s stale-while-revalidate cache + the persisted default-key
+   snapshot (`_installer_snapshot_save/load`);
+3. `windows_kinds` on Windows.
+The openviking toggle cluster (`openviking_mode` writes, autostart units,
+profile installer cards) is the same G.3b family: POST-side state, not
+observation.
