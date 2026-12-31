@@ -85,7 +85,7 @@ class FakeBackend:
 
 class Shell:
     def __init__(self, backend_origin, home, launcher_owner, config_dir,
-                 watchdog_owner=True):
+                 watchdog_owner=True, extra_env=None):
         if not os.access(BIN, os.X_OK):
             raise RuntimeError(f"no release binary at {BIN}")
         s = socket.socket()
@@ -105,6 +105,8 @@ class Shell:
         env["STATIC_DIR"] = os.path.join(REPO, "frontend", "out")
         env["HOME"] = home
         env["LLM_MANAGER_NO_SHIM"] = "1"
+        if extra_env:
+            env.update(extra_env)
         if launcher_owner:
             env["MANAGER_LAUNCHER_OWNER"] = "shell"
         if watchdog_owner:

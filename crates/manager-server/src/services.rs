@@ -479,7 +479,7 @@ impl ServicesProbe {
 
     /// app.py:806 `_port_health`: gate on the listener table, then one GET that
     /// counts as alive on *any* HTTP status (a 401 engine is still an engine).
-    async fn port_health(&self, port_v: &Value) -> bool {
+    pub(crate) async fn port_health(&self, port_v: &Value) -> bool {
         let port = match port_num(port_v) {
             Some(p) => p,
             None => return false,

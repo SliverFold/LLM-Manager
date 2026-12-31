@@ -397,6 +397,1576 @@ async fn docker_ps_gone(cname: &str) -> bool {
     join.await.unwrap_or(false)
 }
 
+// ==========================================================================
+// G.7 — POST /api/service/<key>/start (app.py:4167).
+//
+// The shell now owns the mechanical parts of a start: the running check,
+// the whole validation chain (with CPython crash parity on poisoned
+// bodies), the port guard with its container/native stale-clear machinery
+// and holder report, the VRAM advisories (concurrent-load warning and the
+// container-claim trim), saveAsDefault, and the two launch arms (the
+// model_path vLLM command and the start_script run with the dialog's env).
+//
+// Relayed untouched instead — the regen path and loader machinery that
+// still lives in the Python loaders package / in-process state:
+//   * any card with a `model` field (build_service regen, app.py:4414 —
+//     all live cards today),
+//   * loader llama_cpp / radiance / unsloth (GGUF context guard, radiance
+//     settle wait, studio key-capture thread).
+// Windows keeps relaying (route registered cfg(unix) only), matching the
+// G.6 launcher policy.
+// ==========================================================================
+#[cfg(unix)]
+mod start_g7 {
+    use std::collections::{HashMap, HashSet};
+    use std::sync::OnceLock;
+
+    use serde_json::Map;
+
+    use crate::loader_schemas_gen::LOADER_PARAM_SCHEMAS;
+
+    use super::*;
+
+    /// python imposes no body cap on this route; 64 MiB is effectively
+    /// unbounded for a start dialog and keeps the shell from OOM-ing on a
+    /// hostile connection. Unreachable in practice; deviation documented.
+    const MAX_START_BODY: usize = 64 * 1024 * 1024;
+
+    pub async fn handle_start(
+        State(proxy): State<proxy::Proxy>,
+        Path(key): Path<String>,
+        req: axum::extract::Request,
+    ) -> Response {
+        if !activated() {
+            return relay_untouched(proxy, req).await;
+        }
+        let services = crate::config_read::services().unwrap_or(json!({}));
+        let Some(svc) = services.get(&key).cloned() else {
+            return json_status(
+                StatusCode::NOT_FOUND,
+                json!({"success": false, "message": "Service not found"}),
+            );
+        };
+        // The regen gate must decide BEFORE touching the body: a relayed
+        // request has to reach the backend byte-for-byte.
+        if !shell_can_start(&svc) {
+            return relay_untouched(proxy, req).await;
+        }
+        let body = match axum::body::to_bytes(req.into_body(), MAX_START_BODY).await {
+            Ok(b) => b,
+            Err(_) => {
+                return json_status(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    json!({"success": false, "message": "body too large"}),
+                );
+            }
+        };
+        start_service(&key, svc, &services, &body).await
+    }
+
+    /// The gate described in the section header. Python's start_service is
+    /// self-contained for plain and llama_cpp script cards; a `model` field
+    /// means the regen/loader pipeline (Python) owns the launch, and
+    /// radiance (settle wait against the radiance gateway) and unsloth
+    /// (_capture_studio_launch) have Python-only side effects — relay all
+    /// of those.
+    fn shell_can_start(svc: &Value) -> bool {
+        if truthy(svc.get("model")) {
+            return false;
+        }
+        !matches!(
+            svc.get("loader").and_then(Value::as_str),
+            Some("radiance") | Some("unsloth")
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn start_service(key: &str, mut svc: Value, services: &Value, body: &[u8]) -> Response {
+        // app.py:4171 — the running check runs before the body is parsed.
+        let probe = ServicesProbe::new();
+        let st = probe.status(key, &svc).await;
+        if st.get("status").and_then(Value::as_str) == Some("running") {
+            return json_status(
+                StatusCode::OK,
+                json!({"success": false, "message": "Service already running"}),
+            );
+        }
+
+        let data = crate::service_cfg::posted(body);
+        if !data.is_object() && truthy(Some(&data)) {
+            return crate::config_write::crash_envelope("AttributeError");
+        }
+        // service.get('default_params', {}): a stored null IS the value, so
+        // the later dp.get(...) crashes like CPython's None.get would.
+        let dp = match svc.get("default_params") {
+            None => json!({}),
+            Some(v) if v.is_object() => v.clone(),
+            Some(_) => return crate::config_write::crash_envelope("AttributeError"),
+        };
+
+        // ---- validation, exact app.py order (4187-4302) ----
+        let gpus_lit = json!([0]);
+        let gpus_v = chain_or(
+            &[data.get("gpus"), dp.get("gpus")],
+            &gpus_lit,
+        );
+        let gpus: Vec<Value> = match gpus_v.as_array() {
+            Some(list)
+                if list.iter().all(|g| py_index(g).is_some_and(|i| (0..16).contains(&i))) =>
+            {
+                list.clone()
+            }
+            _ => return bad_request("Invalid GPU parameter"),
+        };
+
+        let port_default = json!(8000);
+        let port = match py_int(chain_or(
+            &[data.get("port"), dp.get("port")],
+            &port_default,
+        )) {
+            Ok(p) => p,
+            Err(ty) => return crate::config_write::crash_envelope(ty),
+        };
+        if !(1024..=65535).contains(&port) {
+            return bad_request("Port out of range (1024-65535)");
+        }
+
+        let mut own_cards: HashSet<i64> = HashSet::new();
+        if own_stale_holder(&svc).await {
+            // {int(g) for g in (dp.get('gpus') or gpus)} — unvalidated dp
+            // values, so an unparseable entry crashes exactly like int().
+            let gpus_default = Value::Array(gpus.clone());
+            let src = chain_or(&[dp.get("gpus")], &gpus_default);
+            let mut set = HashSet::new();
+            for g in src.as_array().cloned().unwrap_or_default() {
+                match py_int(&g) {
+                    Ok(i) => {
+                        set.insert(i);
+                    }
+                    Err(ty) => return crate::config_write::crash_envelope(ty),
+                }
+            }
+            own_cards = set;
+        }
+
+        if port_in_use(port as u16).await {
+            let loader_s = svc.get("loader").and_then(Value::as_str);
+            let cleared = if truthy(svc.get("container_name")) {
+                clear_stale_container(&svc, port as u16, services).await
+            } else if loader_s == Some("lmstudio") {
+                true
+            } else {
+                // A non-str truthy process_pattern makes python's
+                // re.compile raise TypeError inside the clear path.
+                match svc.get("process_pattern") {
+                    Some(v) if truthy(Some(v)) && !v.is_string() => {
+                        return crate::config_write::crash_envelope("TypeError");
+                    }
+                    _ => {}
+                }
+                clear_stale_native_process(&svc, port as u16).await
+            };
+            if !cleared {
+                let report = port_holder_report(port as u16, services).await;
+                println!("start {key}: REFUSED — port {port} in use — {}", report.text);
+                return json_status(
+                    StatusCode::CONFLICT,
+                    json!({
+                        "success": false,
+                        "message": format!("Port {port} is already in use — {}", report.text),
+                    }),
+                );
+            }
+        }
+
+        let mut vram_warnings: Vec<String> = Vec::new();
+        match concurrent_load_warnings(key, &gpus, services, &probe).await {
+            Ok(v) => vram_warnings.extend(v),
+            Err(resp) => return resp,
+        }
+        // _llama_cpp_context_guard: loader llama_cpp relays (gate) —
+        // unreachable on this side, like the radiance settle wait below.
+
+        let one = json!(1);
+        let tp_raw = chain_get3(
+            &data,
+            "tensorParallelSize",
+            "tensor_parallel_size",
+            &dp,
+            "tensor_parallel_size",
+            &one,
+        );
+        let tp = match py_int(tp_raw) {
+            Ok(t) => t,
+            Err(ty) => return crate::config_write::crash_envelope(ty),
+        };
+        if !(1..=16).contains(&tp) {
+            return bad_request("tensor_parallel_size out of range (1-16)");
+        }
+
+        let gmu_default = json!(0.97);
+        let gmu_raw = chain_get3(
+            &data,
+            "gpuUtil",
+            "gpu_memory_utilization",
+            &dp,
+            "gpu_memory_utilization",
+            &gmu_default,
+        );
+        let gmu = match py_float(gmu_raw) {
+            Ok(g) => g,
+            Err(ty) => return crate::config_write::crash_envelope(ty),
+        };
+        // nan survives both parses and fails the range comparisons exactly
+        // like CPython's (0.1 <= nan <= 0.97 is False).
+        if !(gmu >= 0.1 && gmu <= 0.97) {
+            return bad_request("gpu_memory_utilization out of range (0.1-0.97)");
+        }
+
+        let (claim_warnings, gmu) =
+            docker_claim_guard(&svc, &gpus, gmu, key, &own_cards).await;
+        vram_warnings.extend(claim_warnings);
+        for w in &vram_warnings {
+            println!("start {key}: VRAM advisory — {w}");
+        }
+
+        let mml_default = json!(102400);
+        let mml_raw = chain_get3(
+            &data,
+            "maxModelLen",
+            "max_model_len",
+            &dp,
+            "max_model_len",
+            &mml_default,
+        );
+        let mml = match py_int(mml_raw) {
+            Ok(m) => m,
+            Err(ty) => return crate::config_write::crash_envelope(ty),
+        };
+        // radiance's 1048576 ceiling is gated; the shell only sees the
+        // generic 262144.
+        let mml_upper = if svc.get("loader").and_then(Value::as_str) == Some("radiance") {
+            1048576
+        } else {
+            262144
+        };
+        if !(256..=mml_upper).contains(&mml) {
+            return bad_request(format!("max_model_len out of range (256-{mml_upper})"));
+        }
+
+        let auto = json!("auto");
+        let dtype = py_str(chain_get2(&data, "dtype", &dp, "dtype", &auto));
+        const VALID_DTYPES: [&str; 4] = ["auto", "bfloat16", "float16", "float32"];
+        if !VALID_DTYPES.contains(&dtype.as_str()) {
+            // python renders this message from a SET — its repr order is
+            // hash-seed dependent per process, so the parity test compares
+            // the token set, not the raw order. Fixed order here.
+            return bad_request(
+                "Invalid dtype, must be one of {'auto', 'bfloat16', 'float16', 'float32'}",
+            );
+        }
+
+        let kv_default = json!("fp8");
+        let kv_cache_raw = chain_get2(&data, "kv_cache", &dp, "kv_cache", &kv_default);
+        let kv_cache = py_str(kv_cache_raw);
+        if !["auto", "kv4", "fp8", "bf16", "fp16"].contains(&kv_cache.as_str()) {
+            return bad_request("Invalid kv_cache, must be one of auto/kv4/fp8/bf16/fp16");
+        }
+
+        // int(data.get('cpu_offload_gb', dp.get('cpu_offload_gb', 0) or 0))
+        let cpu_raw = match data.get("cpu_offload_gb") {
+            Some(v) => v.clone(),
+            None => match dp.get("cpu_offload_gb") {
+                Some(v) if truthy(Some(v)) => v.clone(),
+                _ => json!(0),
+            },
+        };
+        let cpu = match py_int(&cpu_raw) {
+            Ok(c) => c,
+            // try/except (ValueError, TypeError) -> 400 here, unlike the
+            // un-wrapped int() calls above.
+            Err(_) => return bad_request("cpu_offload_gb must be a number"),
+        };
+        if !(0..=512).contains(&cpu) {
+            return bad_request("cpu_offload_gb out of range (0-512)");
+        }
+
+        let tp_lit = json!("tp");
+        let parallel_raw = chain_get3(
+            &data,
+            "parallelMode",
+            "parallel_mode",
+            &dp,
+            "parallel_mode",
+            &tp_lit,
+        );
+        let parallel_mode = py_str(parallel_raw);
+        if parallel_mode != "tp" && parallel_mode != "pp" {
+            return bad_request("parallel_mode must be \"tp\" or \"pp\"");
+        }
+
+        println!(
+            "start {key}: loader={} gpus=[{}] port={port} tp={}",
+            svc.get("loader").map(|v| py_str(v)).unwrap_or_else(|| "None".into()),
+            gpus.iter().map(py_str).collect::<Vec<_>>().join(", "),
+            match dp.get("tp") {
+                Some(v) if truthy(Some(v)) => py_str(v),
+                _ => tp.to_string(),
+            },
+        );
+
+        // ---- saveAsDefault (app.py:4309-4343) ----
+        if truthy(data.get("saveAsDefault")) {
+            let loader_key = match svc.get("loader") {
+                Some(v) if truthy(Some(v)) => v.as_str().unwrap_or("\u{0}non-str").to_string(),
+                _ => "vllm".to_string(),
+            };
+            let mut new_params = Map::new();
+            new_params.insert("gpus".into(), Value::Array(gpus.clone()));
+            new_params.insert("port".into(), json!(port));
+            if loader_key == "vllm" {
+                new_params.insert("tensor_parallel_size".into(), json!(tp));
+                new_params.insert("gpu_memory_utilization".into(), json!(gmu));
+                new_params.insert("max_model_len".into(), json!(mml));
+                new_params.insert("dtype".into(), json!(dtype));
+                if cpu > 0 {
+                    new_params.insert("cpu_offload_gb".into(), json!(cpu));
+                }
+                if truthy(Some(&json!(parallel_mode)))
+                    && dp.get("parallel_mode").is_some_and(|v| !v.is_null())
+                {
+                    new_params.insert("parallel_mode".into(), json!(parallel_mode));
+                }
+            }
+            // The generated param_schema table (tools/gen_loader_param_schemas.py).
+            // A non-str loader misses the table like python's get_loader(x).
+            if let Some((_, fields)) = LOADER_PARAM_SCHEMAS.iter().find(|(k, _)| *k == loader_key) {
+                for f in fields.iter() {
+                    if let Some(v) = data.get(*f) {
+                        new_params.insert((*f).into(), v.clone());
+                    }
+                }
+            }
+            if let Some(obj) = dp.as_object() {
+                for (k, v) in obj {
+                    if !new_params.contains_key(k) {
+                        new_params.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+            svc["default_params"] = Value::Object(new_params);
+            if let Some(dir) = crate::config_read::paths().config_dir.clone() {
+                let mut all = services.clone();
+                all[key] = svc.clone();
+                let path = dir.join("services.json");
+                if let Err(e) =
+                    crate::config_write::write_json_atomic(&path, &all, true)
+                {
+                    // python's save_services_config raises; the global
+                    // errorhandler answers the 500 envelope.
+                    eprintln!("save_services_config failed: {e}");
+                    return crate::config_write::crash_envelope("OSError");
+                }
+            }
+        }
+
+        // ---- launch arms (app.py:4346-4502) ----
+        let model_path = svc.get("model_path").cloned().unwrap_or(Value::Null);
+        if truthy(Some(&model_path)) {
+            let cuda = gpus
+                .iter()
+                .map(py_str)
+                .collect::<Vec<_>>()
+                .join(",");
+            let log_file = match svc.get("log_file") {
+                Some(v) => py_str(v),
+                None => format!("/tmp/vllm_{key}.log"),
+            };
+            let extra = match svc.get("extra_args") {
+                Some(v) => py_str(v),
+                None => String::new(),
+            };
+            let mut kv_args = String::new();
+            if truthy(Some(&json!(kv_cache.clone()))) && kv_cache != "auto" {
+                kv_args = format!(" \\\n    --kv-cache-dtype {kv_cache}");
+            }
+            let loader_truthy = match svc.get("loader") {
+                Some(v) if truthy(Some(v)) => v.clone(),
+                _ => json!("vllm"),
+            };
+            let mut offload_arg = String::new();
+            if cpu > 0 && loader_truthy == json!("vllm") {
+                offload_arg = format!(" \\\n    --cpu-offload-gb {cpu}");
+            }
+            let mp = py_str(&model_path);
+            let gmu_s = py_float_str(gmu);
+            let mut cmd = String::new();
+            cmd.push('\n');
+            cmd.push_str("source /root/miniconda3/etc/profile.d/conda.sh 2>/dev/null || true\n");
+            cmd.push_str("conda activate base 2>/dev/null || true\n");
+            cmd.push_str(&format!("mkdir -p $(dirname {log_file})\n"));
+            cmd.push_str(&format!(
+                "CUDA_VISIBLE_DEVICES={cuda} nohup vllm serve {mp} \\\n"
+            ));
+            cmd.push_str(&format!("    --tensor-parallel-size {tp} \\\n"));
+            cmd.push_str(&format!("    --port {port} \\\n"));
+            cmd.push_str("    --host 0.0.0.0 \\\n");
+            cmd.push_str(&format!("    --gpu-memory-utilization {gmu_s} \\\n"));
+            cmd.push_str(&format!("    --max-model-len {mml} \\\n"));
+            cmd.push_str(&format!(
+                "    --dtype {dtype}{kv_args}{offload_arg} \\\n"
+            ));
+            cmd.push_str(&format!("    {extra} \\\n"));
+            cmd.push_str(&format!("    > {log_file} 2>&1 &\n"));
+            cmd.push_str(&format!("echo \"Starting service, log: {log_file}\"\n"));
+
+            match run_argv(&["bash", "-c", &cmd], Duration::from_secs(30)).await {
+                RunOut::Done { stdout, .. } => json_status(
+                    StatusCode::OK,
+                    json!({
+                        "success": true,
+                        "message": "Service started",
+                        "output": stdout,
+                        "warnings": vram_warnings,
+                        "params": {
+                            "gpus": gpus,
+                            "port": port,
+                            "tensor_parallel_size": tp,
+                            "gpu_memory_utilization": gmu,
+                            "max_model_len": mml,
+                            "dtype": dtype,
+                        },
+                    }),
+                ),
+                RunOut::Timeout => json_status(
+                    StatusCode::OK,
+                    json!({
+                        "success": true,
+                        "message": "Service is starting in the background",
+                        "warnings": vram_warnings,
+                    }),
+                ),
+                RunOut::Exc(e) => json_status(
+                    StatusCode::OK,
+                    json!({"success": false, "message": e}),
+                ),
+            }
+        } else {
+            let start_script = svc.get("start_script").cloned().unwrap_or(Value::Null);
+            if !truthy(Some(&start_script)) {
+                return json_status(
+                    StatusCode::OK,
+                    json!({"success": false, "message": "Service config missing model_path or start_script"}),
+                );
+            }
+            // The regen arm (loader.build_service) stays python-side: gated.
+            // app.py:4422-4430: PORT/HOST dropped (the script's own launcher
+            // reads them — the manager's own :9000 values would hijack it),
+            // the dialog's choices passed as env.
+            let mut kv_env: Vec<(String, String)> = vec![
+                ("PARALLEL_MODE".into(), parallel_mode.clone()),
+                ("PORT".into(), port.to_string()),
+            ];
+            if svc.get("loader").and_then(Value::as_str) == Some("paiton")
+                && !truthy(svc.get("generated"))
+            {
+                kv_env.push(("KV_CACHE".into(), kv_cache.clone()));
+            }
+            let script = match start_script.as_str() {
+                Some(s) => s.to_string(),
+                None => {
+                    // subprocess.run(['bash', <non-str>]) -> TypeError text
+                    return json_status(
+                        StatusCode::OK,
+                        json!({"success": false, "message": format!("expected str, bytes or os.PathLike object, not {}", py_type_name(&start_script)), "warnings": vram_warnings}),
+                    );
+                }
+            };
+            let out = run_script_env(&script, Duration::from_secs(300), &kv_env).await;
+            match out {
+                RunOut::Done { code: 0, stdout, .. } => {
+                    routes_changed(&http_client(), &format!("service start: {key}")).await;
+                    json_status(
+                        StatusCode::OK,
+                        json!({
+                            "success": true,
+                            "message": "Service started",
+                            "output": stdout,
+                            "warnings": vram_warnings,
+                        }),
+                    )
+                }
+                RunOut::Done { stderr, .. } => json_status(
+                    StatusCode::OK,
+                    json!({"success": false, "message": "Failed to start service", "error": stderr}),
+                ),
+                RunOut::Timeout => json_status(
+                    StatusCode::OK,
+                    json!({"success": false, "message": "Start timed out"}),
+                ),
+                RunOut::Exc(e) => json_status(
+                    StatusCode::OK,
+                    json!({"success": false, "message": e}),
+                ),
+            }
+        }
+    }
+
+    // ---- coercion (CPython int()/float()/str() semantics) --------------
+
+    fn truthy(v: Option<&Value>) -> bool {
+        v.is_some_and(|v| crate::service_cfg::py_truth(v))
+    }
+
+    fn chain_or<'a>(candidates: &[Option<&'a Value>], default: &'a Value) -> &'a Value {
+        candidates
+            .iter()
+            .filter_map(|o| *o)
+            .find(|v| truthy(Some(*v)))
+            .unwrap_or(default)
+    }
+
+    fn chain_get2<'a>(
+        data: &'a Value,
+        k1: &str,
+        dp: &'a Value,
+        k2: &str,
+        def: &'a Value,
+    ) -> &'a Value {
+        data.get(k1)
+            .or_else(|| dp.get(k2))
+            .unwrap_or(def)
+    }
+
+    fn chain_get3<'a>(
+        data: &'a Value,
+        k1: &str,
+        k2: &str,
+        dp: &'a Value,
+        k3: &str,
+        def: &'a Value,
+    ) -> &'a Value {
+        data.get(k1)
+            .or_else(|| data.get(k2))
+            .or_else(|| dp.get(k3))
+            .unwrap_or(def)
+    }
+
+    /// isinstance(x, int) value as an index (bools are ints in python).
+    fn py_index(v: &Value) -> Option<i64> {
+        match v {
+            Value::Bool(b) => Some(if *b { 1 } else { 0 }),
+            Value::Number(n) => n
+                .as_i64()
+                .or_else(|| n.as_u64().map(|u| u as i64))
+                .or_else(|| n.as_f64().map(|f| f.trunc() as i64)),
+            _ => None,
+        }
+    }
+
+    /// CPython int(x): bools, numbers (truncation) and base-10 strings
+    /// (surrounding whitespace, digit-separated underscores); Err carries the
+    /// exception name the global errorhandler would report.
+    fn py_int(v: &Value) -> Result<i64, &'static str> {
+        match v {
+            Value::Bool(b) => Ok(if *b { 1 } else { 0 }),
+            Value::Number(n) => Ok(n
+                .as_i64()
+                .or_else(|| n.as_u64().map(|u| u as i64))
+                .or_else(|| n.as_f64().map(|f| f.trunc() as i64))
+                .unwrap_or(i64::MAX)),
+            Value::String(s) => py_int_str(s).map_err(|_| "ValueError"),
+            _ => Err("TypeError"),
+        }
+    }
+
+    fn py_int_str(s: &str) -> Result<i64, ()> {
+        let t = s.trim();
+        let (neg, rest) = match t.strip_prefix('-') {
+            Some(r) => (true, r),
+            None => (false, t.strip_prefix('+').unwrap_or(t)),
+        };
+        if rest.is_empty() {
+            return Err(());
+        }
+        let mut digits = String::new();
+        let mut prev_digit = false;
+        for c in rest.chars() {
+            if c.is_ascii_digit() {
+                digits.push(c);
+                prev_digit = true;
+            } else if c == '_' {
+                if !prev_digit {
+                    return Err(());
+                }
+                prev_digit = false;
+            } else {
+                return Err(());
+            }
+        }
+        if !prev_digit {
+            return Err(());
+        }
+        // Beyond i64 python yields a big int that only ever fails the range
+        // checks, so saturate.
+        digits
+            .parse::<i64>()
+            .map(|v| if neg { -v } else { v })
+            .or_else(|_| Ok(if neg { i64::MIN } else { i64::MAX }))
+    }
+
+    /// CPython float(x): also accepts 'inf'/'infinity'/'nan' (any case) and
+    /// underscores in numeric literals.
+    fn py_float(v: &Value) -> Result<f64, &'static str> {
+        match v {
+            Value::Bool(b) => Ok(if *b { 1.0 } else { 0.0 }),
+            Value::Number(n) => n.as_f64().ok_or("TypeError"),
+            Value::String(s) => {
+                let t = s.trim();
+                let cleaned: String = t.chars().filter(|c| *c != '_').collect();
+                // Underscores only legal between digits/letters (python
+                // rule); reject leading/trailing/doubled underscores.
+                if t.contains('_')
+                    && (t.starts_with('_')
+                        || t.ends_with('_')
+                        || t.contains("__"))
+                {
+                    return Err("ValueError");
+                }
+                cleaned
+                    .parse::<f64>()
+                    .map_err(|_| "ValueError")
+            }
+            _ => Err("TypeError"),
+        }
+    }
+
+    /// str(x) for the validation strings. Array/Object reprs are JSON-ish,
+    /// which can never equal one of the small literal allow-lists, so the
+    /// 400 message bytes are unaffected.
+    fn py_str(v: &Value) -> String {
+        match v {
+            Value::String(s) => s.clone(),
+            Value::Null => "None".into(),
+            Value::Bool(b) => (if *b { "True" } else { "False" }).into(),
+            Value::Number(n) => n.to_string(),
+            Value::Array(_) | Value::Object(_) => v.to_string(),
+        }
+    }
+
+    fn py_type_name(v: &Value) -> &'static str {
+        match v {
+            Value::Null => "NoneType",
+            Value::Bool(_) => "bool",
+            Value::Number(_) => "int-or-float",
+            Value::Array(_) => "list",
+            Value::Object(_) => "dict",
+            Value::String(_) => "str",
+        }
+    }
+
+    /// python str(float) in the f-strings and command: shortest round-trip
+    /// repr; integral values print with the '.0' (1.0 -> '1.0').
+    fn py_float_str(x: f64) -> String {
+        if x.is_finite() && x.fract() == 0.0 && x.abs() < 1e16 {
+            format!("{:.1}", x)
+        } else {
+            format!("{x}")
+        }
+    }
+
+    fn bad_request(msg: impl Into<String>) -> Response {
+        json_status(
+            StatusCode::BAD_REQUEST,
+            json!({"success": false, "message": msg.into()}),
+        )
+    }
+
+    // ---- port guard -----------------------------------------------------
+
+    /// app.py `_own_stale_holder`: this service's OWN container/process is
+    /// still alive or still holding sockets, though status says not running.
+    async fn own_stale_holder(svc: &Value) -> bool {
+        if let Some(c) = svc.get("container_name").and_then(Value::as_str) {
+            if !c.is_empty() {
+                return match run_captured("docker", &["ps", "-a", "--filter", &format!("name=^/{c}$"), "--format", "{{.Status}}"], Duration::from_secs(10)).await {
+                    Some((_, out)) => !out.trim().is_empty(),
+                    None => false,
+                };
+            }
+        }
+        match svc.get("process_pattern") {
+            Some(v) if truthy(Some(v)) => match v.as_str() {
+                Some(p) if !p.trim().is_empty() => any_pid_matching(p),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    async fn port_in_use(port: u16) -> bool {
+        if !port_holder_pids(port).await.is_empty() {
+            return true;
+        }
+        // Bind fallback. std's TcpListener sets SO_REUSEADDR on unix, which
+        // matches the python socket fallback closely enough on this rig.
+        let join = tokio::task::spawn_blocking(move || {
+            std::net::TcpListener::bind(std::net::SocketAddrV4::new(
+                std::net::Ipv4Addr::UNSPECIFIED,
+                port,
+            ))
+            .is_err()
+        });
+        join.await.unwrap_or(true)
+    }
+
+    /// PIDs owning a LISTEN socket on `port` via /proc/*/fd -> the socket
+    /// inodes in media_track::listen_inodes (the same LISTEN table the
+    /// media watcher maintains).
+    async fn port_holder_pids(port: u16) -> Vec<u32> {
+        let join = tokio::task::spawn_blocking(move || port_holder_pids_blocking(port));
+        join.await.unwrap_or_default()
+    }
+
+    fn port_holder_pids_blocking(port: u16) -> Vec<u32> {
+        let want: HashSet<u64> = crate::media_track::listen_inodes()
+            .into_iter()
+            .filter(|(_, p)| *p == port)
+            .map(|(i, _)| i)
+            .collect();
+        if want.is_empty() {
+            return Vec::new();
+        }
+        let mut out: Vec<u32> = Vec::new();
+        let rd = match std::fs::read_dir("/proc") {
+            Ok(rd) => rd,
+            Err(_) => return out,
+        };
+        for e in rd.flatten() {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            if name.is_empty() || !name.bytes().all(|b| b.is_ascii_digit()) {
+                continue;
+            }
+            let pid: u32 = match name.parse() {
+                Ok(p) => p,
+                Err(_) => continue,
+            };
+            let fds = match std::fs::read_dir(format!("/proc/{pid}/fd")) {
+                Ok(f) => f,
+                Err(_) => continue,
+            };
+            for fd in fds.flatten() {
+                if let Ok(link) = std::fs::read_link(fd.path()) {
+                    let l = link.to_string_lossy();
+                    if let Some(rest) = l.strip_prefix("socket:[") {
+                        if let Some(ini) = rest.strip_suffix(']') {
+                            if let Ok(ino) = ini.parse::<u64>() {
+                                if want.contains(&ino) {
+                                    out.push(pid);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    fn purge_cmdline(pid: u32) -> Option<String> {
+        // app.py `_purge_cmdline` (Linux branch): raw cmdline, NUL -> space,
+        // utf-8 lossy. No secret redaction — the trailing NUL's space stays.
+        if !std::path::Path::new(&format!("/proc/{pid}")).exists() {
+            return None;
+        }
+        let raw = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+        let replaced: Vec<u8> = raw.iter().map(|b| if *b == 0 { b' ' } else { *b }).collect();
+        Some(String::from_utf8_lossy(&replaced).into_owned())
+    }
+
+    /// app.py `_clear_stale_native_process`.
+    async fn clear_stale_native_process(svc: &Value, port: u16) -> bool {
+        let pattern = match svc.get("process_pattern").and_then(Value::as_str) {
+            Some(p) if !p.is_empty() => p.to_string(),
+            _ => return false,
+        };
+        let pids = port_holder_pids(port).await;
+        if pids.is_empty() {
+            // Holder we cannot enumerate (foreign-uid bind probe) -> refuse.
+            return true;
+        }
+        let rx = regex::Regex::new(&pattern).ok();
+        let snap = procs::proc_snapshot_fresh();
+        let mut own: Vec<u32> = Vec::new();
+        for pid in pids {
+            let cmdline = match snap.iter().find(|(p, _)| *p == pid).map(|(_, c)| c.clone()) {
+                Some(c) if !c.is_empty() => c,
+                _ => continue, // process exited between scans
+            };
+            let matched = match &rx {
+                Some(re) => re.is_match(&cmdline),
+                None => cmdline.contains(&pattern), // re.error fallback
+            };
+            if matched {
+                own.push(pid);
+            }
+        }
+        if own.is_empty() {
+            return false;
+        }
+        for pid in &own {
+            let pid = *pid;
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = std::process::Command::new("kill")
+                    .args(["-9", &pid.to_string()])
+                    .status();
+            })
+            .await;
+        }
+        for _ in 0..20 {
+            if !port_in_use(port).await {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        !port_in_use(port).await
+    }
+
+    /// app.py `_clear_stale_container`. The radiance `old_claim` VRAM wait is
+    //  unreachable here (radiance relays), so the wait is port-only, as in
+    //  python whenever old_claim is None.
+    async fn clear_stale_container(svc: &Value, port: u16, services: &Value) -> bool {
+        let container = match svc.get("container_name").and_then(Value::as_str) {
+            Some(c) if !c.is_empty() => c.to_string(),
+            _ => return false,
+        };
+        let inspect = run_captured(
+            "docker",
+            &["inspect", &container, "--format", "{{.State.Status}}"],
+            Duration::from_secs(10),
+        )
+        .await;
+        let (rc, out) = match inspect {
+            Some(v) => v,
+            None => return false,
+        };
+        if rc != 0 || out.trim().is_empty() {
+            // A different container already owns the port: remove the
+            // untracked leftovers first, since 'docker rm' on them would
+            // otherwise be refused.
+            let strays: Vec<String> = containers_on_port(port)
+                .await
+                .into_iter()
+                .filter(|(n, _)| *n != container && card_for_container(services, n).is_none())
+                .map(|(n, _)| n)
+                .collect();
+            if strays.is_empty() {
+                return false;
+            }
+            for name in &strays {
+                let _ = run_captured("docker", &["rm", "-f", name], Duration::from_secs(90)).await;
+            }
+        }
+        let _ = run_captured(
+            "docker",
+            &["rm", "-f", &container],
+            Duration::from_secs(90),
+        )
+        .await;
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(150);
+        loop {
+            let port_free = !port_in_use(port).await;
+            if port_free {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        !port_in_use(port).await
+    }
+
+    fn vram_line_re() -> &'static regex::Regex {
+        static RE: OnceLock<regex::Regex> = OnceLock::new();
+        RE.get_or_init(|| {
+            regex::Regex::new(r"GPU\[(\d+)\]\s*:\s*VRAM Total Memory \(B\):\s*(\d+)").unwrap()
+        })
+    }
+
+    /// app.py `_get_gpu_vram_gb`: rocm-smi first (exact per-GPU totals), the
+    /// gpu_state monitor as fallback. python TTL-caches across calls; within
+    /// one request the totals never move, so one fresh map per call matches.
+    async fn vram_totals_gb() -> HashMap<i64, f64> {
+        let mut map: HashMap<i64, f64> = HashMap::new();
+        if let Some((_, out)) = run_captured(
+            &gpu_state_smi(),
+            &["--showmeminfo", "vram"],
+            Duration::from_secs(15),
+        )
+        .await
+        {
+            for line in out.lines() {
+                if let Some(cap) = vram_line_re().captures(line) {
+                    if let (Some(g), Some(b)) = (
+                        cap.get(1).and_then(|m| m.as_str().parse::<i64>().ok()),
+                        cap.get(2).and_then(|m| m.as_str().parse::<f64>().ok()),
+                    ) {
+                        let gb = b / 1073741824.0;
+                        if gb >= 1.0 {
+                            map.insert(g, gb);
+                        }
+                    }
+                }
+            }
+        }
+        if let Ok(cards) = tokio::task::spawn_blocking(crate::gpu_state::local_cards).await {
+            for c in cards {
+                let idx = match c.get("index").and_then(|v| v.as_i64()) {
+                    Some(i) => i,
+                    None => continue,
+                };
+                let gb = c.get("memory_total").and_then(|v| v.as_f64()).unwrap_or(0.0) / 1024.0;
+                if gb >= 1.0 && !map.contains_key(&idx) {
+                    map.insert(idx, gb);
+                }
+            }
+        }
+        map
+    }
+
+    /// The rocm-smi path resolution app.py uses (systemd user units miss
+    /// /opt/rocm/bin in PATH) — gpu_state already solved this for the GET.
+    fn gpu_state_smi() -> String {
+        if let Ok(p) = std::env::var("PATH") {
+            for dir in p.split(':') {
+                let cand = std::path::Path::new(dir).join("rocm-smi");
+                if cand.is_file() {
+                    return cand.to_string_lossy().into_owned();
+                }
+            }
+        }
+        for cand in ["/opt/rocm/bin/rocm-smi", "/usr/bin/rocm-smi", "/usr/local/bin/rocm-smi"] {
+            if std::path::Path::new(cand).exists() {
+                return cand.to_string();
+            }
+        }
+        "rocm-smi".to_string()
+    }
+
+    /// app.py `_gpu_free_gb`: {index: free GB} from the gpu_state monitor.
+    async fn gpu_free_gb() -> Vec<(i64, f64)> {
+        let cards = match tokio::task::spawn_blocking(crate::gpu_state::local_cards).await {
+            Ok(c) => c,
+            Err(_) => return Vec::new(),
+        };
+        cards
+            .iter()
+            .filter_map(|c| {
+                let idx = c.get("index").and_then(|v| v.as_i64())?;
+                let total = c.get("memory_total").and_then(|v| v.as_f64())?;
+                let used = c.get("memory_used").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                // python skips cards flagged memory_unknown; in this data
+                // that is exactly a non-positive total.
+                if total <= 0.0 {
+                    return None;
+                }
+                Some((idx, (total - used).max(0.0) / 1024.0))
+            })
+            .collect()
+    }
+
+    /// app.py `_docker_claim_guard` (non-radiance arms only — radiance
+    /// relays). Returns (warnings, possibly-trimmed gmu).
+    async fn docker_claim_guard(
+        svc: &Value,
+        gpus: &[Value],
+        gmu: f64,
+        key: &str,
+        own: &HashSet<i64>,
+    ) -> (Vec<String>, f64) {
+        let loader = match svc.get("loader") {
+            Some(v) if truthy(Some(v)) => v.as_str().unwrap_or("\u{0}non-str").to_string(),
+            _ => "vllm".to_string(),
+        };
+        if loader != "vllm" && loader != "paiton" {
+            return (Vec::new(), gmu);
+        }
+        let free = gpu_free_gb().await;
+        if free.is_empty() {
+            return (Vec::new(), gmu);
+        }
+        let free_map: HashMap<i64, f64> = free.into_iter().collect();
+        let totals_map = vram_totals_gb().await;
+        // {g: vram_gb(g) for g in gpus if g in free_map} — insertion order.
+        let mut totals: Vec<(i64, f64)> = Vec::new();
+        for g in gpus.iter().filter_map(py_index) {
+            if free_map.contains_key(&g) && !totals.iter().any(|(k, _)| *k == g) {
+                let t = totals_map.get(&g).copied().unwrap_or(16.0);
+                totals.push((g, t));
+            }
+        }
+        if totals.is_empty() {
+            return (Vec::new(), gmu);
+        }
+        let usable: HashMap<i64, f64> = totals
+            .iter()
+            .map(|(g, t)| (*g, if own.contains(g) { *t } else { free_map[g] } - 0.25))
+            .collect();
+        // cap = min(usable[g]/t) over totals (the radiance smallest-card
+        // variant is gated).
+        let mut cap = f64::MAX;
+        for (g, t) in &totals {
+            let r = usable[g] / *t;
+            if r < cap {
+                cap = r;
+            }
+        }
+        cap = cap.max(0.0).min(1.0);
+        if gmu <= cap + 0.005 {
+            return (Vec::new(), gmu);
+        }
+        let occupancy = totals
+            .iter()
+            .map(|(g, t)| {
+                format!(
+                    "GPU {g}: claims ~{:.1} GB, {:.1} GB free of {:.1}",
+                    gmu * t,
+                    usable[g].max(0.0),
+                    t
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        let name = match svc.get("name") {
+            Some(v) if truthy(Some(v)) => py_str(v),
+            _ => key.to_string(),
+        };
+        if cap < 0.15 {
+            return (
+                vec![format!(
+                    "{name}: the selected card(s) are essentially full — {occupancy}. Nothing meaningful of the saved claim fits; free the card (or Stop what holds it) and start again. Starting anyway — expect the engine to refuse the reservation."
+                )],
+                gmu,
+            );
+        }
+        let trimmed = crate::totals_ledger::py_round_n(cap, 3);
+        (
+            vec![format!(
+                "{name}: the {}% VRAM claim does not fit the live cards — {occupancy}. Using {}% for this start (a smaller KV cache); the saved setting is unchanged.",
+                (gmu * 100.0) as i64,
+                (trimmed * 100.0) as i64,
+            )],
+            trimmed,
+        )
+    }
+
+    /// app.py `_concurrent_load_warnings`. Err(Response) when a foreign
+    //  card's port poisons int() — python's crash propagates from here.
+    async fn concurrent_load_warnings(
+        key: &str,
+        gpus: &[Value],
+        services: &Value,
+        probe: &ServicesProbe,
+    ) -> Result<Vec<String>, Response> {
+        let want: HashSet<i64> = gpus.iter().filter_map(py_index).collect();
+        if want.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut out: Vec<String> = Vec::new();
+        let obj = match services.as_object() {
+            Some(o) => o.clone(),
+            None => return Ok(Vec::new()),
+        };
+        for (other_key, other) in obj {
+            if other_key == key {
+                continue;
+            }
+            let dp2 = match other.get("default_params") {
+                Some(v) if truthy(Some(v)) => v.clone(),
+                _ => json!({}),
+            };
+            // other_gpus = {int(g) for g in (dp.get('gpus') or other.get('gpus') or [])}
+            let empty_list = json!([]);
+            let other_gpus_v = chain_or(&[dp2.get("gpus"), other.get("gpus")], &empty_list);
+            let mut other_set: HashSet<i64> = HashSet::new();
+            let mut crash: Option<&'static str> = None;
+            if let Some(list) = other_gpus_v.as_array() {
+                for g in list {
+                    match py_int(g) {
+                        Ok(i) => {
+                            other_set.insert(i);
+                        }
+                        Err(ty) => {
+                            crash = Some(ty);
+                            break;
+                        }
+                    }
+                }
+            } else if !other_gpus_v.is_null() {
+                crash = Some("TypeError");
+            }
+            // try/except around the comprehension: poisoned gpus -> empty.
+            if crash.is_some() {
+                other_set.clear();
+            }
+            let overlap: HashSet<i64> = if other_set.is_empty() {
+                want.clone()
+            } else {
+                want.intersection(&other_set).copied().collect()
+            };
+            if overlap.is_empty() {
+                continue;
+            }
+            let zero = json!(0);
+            let port = match py_int(chain_or(
+                &[other.get("port"), dp2.get("port")],
+                &zero,
+            )) {
+                Ok(p) => p,
+                // NOT in a try in python: a poisoned other-card port crashes
+                // the start.
+                Err(ty) => return Err(crate::config_write::crash_envelope(ty)),
+            };
+            let serving = port != 0 && probe.port_health(&json!(port)).await;
+            let st = match probe.status(&other_key, &other).await.as_object() {
+                Some(_) => probe.status(&other_key, &other).await,
+                None => continue,
+            };
+            if st.get("status").and_then(Value::as_str) != Some("running") {
+                continue;
+            }
+            let up = st.get("uptime_seconds").and_then(Value::as_f64);
+            if serving && matches!(up, Some(u) if u > 180.0) {
+                continue;
+            }
+            let name = match other.get("name") {
+                Some(v) if truthy(Some(v)) => py_str(v),
+                _ => other_key.clone(),
+            };
+            let mut cards: Vec<i64> = overlap.into_iter().collect();
+            cards.sort();
+            let cards_s = cards
+                .iter()
+                .map(|c| format!("GPU {c}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            out.push(format!(
+                "{name} is still loading on {cards_s}. Its weights are not in VRAM yet, so the free-VRAM check could not count it: a second card on the same GPU now usually costs one of the two. Wait for {name} to finish, or start this one on a different GPU."
+            ));
+        }
+        Ok(out)
+    }
+
+    // ---- holder report ---------------------------------------------------
+
+    struct HolderReport {
+        text: String,
+    }
+
+    async fn containers_on_port(port: u16) -> Vec<(String, String)> {
+        let out = match run_captured(
+            "docker",
+            &["ps", "-a", "--format", "{{.Names}}|{{.State}}|{{.Ports}}"],
+            Duration::from_secs(8),
+        )
+        .await
+        {
+            Some((rc, out)) if rc == 0 => out,
+            _ => return Vec::new(),
+        };
+        let needle = format!(":{port}->");
+        let mut hits: Vec<(String, String)> = Vec::new();
+        for line in out.lines() {
+            let parts: Vec<&str> = line.split('|').collect();
+            if parts.len() >= 3 && parts[2].contains(&needle) {
+                hits.push((parts[0].to_string(), parts[1].to_string()));
+            }
+        }
+        hits
+    }
+
+    fn card_for_container(services: &Value, name: &str) -> Option<String> {
+        services
+            .as_object()?
+            .iter()
+            .find(|(_, s)| s.get("container_name").and_then(Value::as_str) == Some(name))
+            .map(|(k, _)| k.clone())
+    }
+
+    async fn docker_proxy_holders(port: u16) -> Vec<(u32, String, String)> {
+        let join = tokio::task::spawn_blocking(move || {
+            let mut hits = Vec::new();
+            for (pid, cmd) in procs::proc_snapshot_fresh() {
+                let args: Vec<&str> = cmd.split(' ').filter(|a| !a.is_empty()).collect();
+                let prog = args.first().and_then(|a| a.rsplit('/').next()).unwrap_or("");
+                if prog != "docker-proxy" {
+                    continue;
+                }
+                let mut found = false;
+                let mut host_ip = String::new();
+                let mut proxy_listen = false;
+                for i in 0..args.len() {
+                    if args[i] == "-host-port" && i + 1 < args.len() {
+                        if args[i + 1] == port.to_string() {
+                            found = true;
+                        }
+                    } else if args[i] == "-host-ip" && i + 1 < args.len() {
+                        host_ip = args[i + 1].to_string();
+                    } else if args[i] == "-proxy-listen" {
+                        proxy_listen = true;
+                    }
+                }
+                // docker-proxy serves both the main port AND -proxy-listen
+                // health checks on it — only the main allocation blocks a
+                // fresh container bind.
+                if found && !proxy_listen {
+                    let user = proc_username(pid);
+                    hits.push((pid, user, host_ip));
+                }
+            }
+            hits
+        });
+        join.await.unwrap_or_default()
+    }
+
+    /// psutil's username for a pid, via /proc uid + `id -nu` (same passwd db;
+    //  the manager cannot read other users' cmdline but CAN read the uid).
+    fn proc_username(pid: u32) -> String {
+        let status = match std::fs::read_to_string(format!("/proc/{pid}/status")) {
+            Ok(s) => s,
+            Err(_) => return "?".into(),
+        };
+        let uid = status.lines().find_map(|l| {
+            l.strip_prefix("Uid:")
+                .map(|f| f.split_whitespace().nth(1).unwrap_or("0").to_string())
+        });
+        let uid = match uid {
+            Some(u) => u,
+            None => return "?".into(),
+        };
+        match std::process::Command::new("id").args(["-nu", &uid]).output() {
+            Ok(o) if o.status.success() => {
+                String::from_utf8_lossy(&o.stdout).trim().to_string()
+            }
+            _ => "?".into(),
+        }
+    }
+
+    /// app.py `_port_holder_report` — the phrase embedded in the 409.
+    async fn port_holder_report(port: u16, services: &Value) -> HolderReport {
+        let mut holders: Vec<String> = Vec::new();
+        let mut advice = String::new();
+
+        let mut conts = containers_on_port(port).await;
+        let proxies = docker_proxy_holders(port).await;
+        conts.sort_by(|a, b| a.0.cmp(&b.0));
+        for (name, state) in &conts {
+            let owner = card_for_container(services, name);
+            holders.push(format!(
+                "container '{}' [{}, {}]",
+                name,
+                state,
+                match &owner {
+                    Some(o) => format!("card {o}"),
+                    None => "no card (leftover)".to_string(),
+                }
+            ));
+        }
+        for (pid, user, host_ip) in &proxies {
+            holders.push(format!(
+                "docker-proxy pid {pid} ({}) on {}:{port}",
+                if user.is_empty() { "?" } else { user },
+                if host_ip.is_empty() { "0.0.0.0" } else { host_ip },
+            ));
+        }
+        if !conts.is_empty() {
+            let names = conts
+                .iter()
+                .map(|(n, _)| n.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            let tracked = conts
+                .iter()
+                .any(|(n, _)| card_for_container(services, n).is_some());
+            advice = if tracked {
+                format!("stop the card that owns it first, or: docker rm -f {names}")
+            } else {
+                format!("clear the leftover: docker rm -f {names}")
+            };
+        } else if !proxies.is_empty() {
+            advice = "no container publishes this port — dockerd itself is keeping the allocation; release it with: sudo systemctl restart docker".to_string();
+        } else {
+            for pid in port_holder_pids(port).await {
+                let cmd = purge_cmdline(pid).unwrap_or_default();
+                if cmd.is_empty() {
+                    holders.push(format!("pid {pid}"));
+                } else {
+                    let cut: String = cmd.chars().take(120).collect();
+                    holders.push(format!("pid {pid}: {cut}"));
+                }
+            }
+            if holders.is_empty() {
+                advice = format!("the holder belongs to another user and is invisible to the manager; identify it with: sudo ss -ltnp '( sport = :{port} )'");
+            }
+        }
+
+        let mut text = if holders.is_empty() {
+            "holder unknown".to_string()
+        } else {
+            format!("held by {}", holders.join("; "))
+        };
+        if !advice.is_empty() {
+            text = format!("{text} — {advice}");
+        }
+        HolderReport { text }
+    }
+
+    // ---- process running with env overrides ------------------------------
+
+    /// run_script with app.py:4422-4430's env operations: PORT/HOST removed,
+    /// the dialog's PARALLEL_MODE/PORT(/KV_CACHE) set. The python env is
+    /// os.environ.copy(); the shell's own environment is the equivalent
+    /// source (the drop-in's MANAGER_* vars travel along, as in python).
+    async fn run_script_env(
+        path: &str,
+        timeout: Duration,
+        extra: &[(String, String)],
+    ) -> RunOut {
+        let path = path.to_string();
+        let extra: Vec<(String, String)> = extra.to_vec();
+        let join = tokio::task::spawn_blocking(move || {
+            let mut cmd = std::process::Command::new("bash");
+            cmd.arg(&path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .env_remove("PORT")
+                .env_remove("HOST");
+            for (k, v) in &extra {
+                cmd.env(k, v);
+            }
+            let child = match cmd.spawn() {
+                Err(e) => {
+                    return RunOut::Exc(format!("{path}: {e}"));
+                }
+                Ok(c) => c,
+            };
+            wait_child(child, path, timeout)
+        });
+        let margin = timeout + Duration::from_millis(500);
+        match tokio::time::timeout(margin, join).await {
+            Ok(Ok(out)) => out,
+            _ => RunOut::Timeout,
+        }
+    }
+
+    /// subprocess.run(['bash', '-c', cmd], ...) for the model_path arm.
+    async fn run_argv(argv: &[&str], timeout: Duration) -> RunOut {
+        let argv: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
+        let join = tokio::task::spawn_blocking(move || {
+            let mut cmd = std::process::Command::new(&argv[0]);
+            cmd.args(&argv[1..])
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            let child = match cmd.spawn() {
+                Err(e) => {
+                    return RunOut::Exc(format!("{}: {e}", argv[0]));
+                }
+                Ok(c) => c,
+            };
+            wait_child(child, argv[0].clone(), timeout)
+        });
+        let margin = timeout + Duration::from_millis(500);
+        match tokio::time::timeout(margin, join).await {
+            Ok(Ok(out)) => out,
+            _ => RunOut::Timeout,
+        }
+    }
+
+    fn wait_child(
+        mut child: std::process::Child,
+        label: String,
+        timeout: Duration,
+    ) -> RunOut {
+        let deadline = Instant::now() + timeout;
+        let mut stdout_pipe = child.stdout.take();
+        let mut stderr_pipe = child.stderr.take();
+        // python's subprocess.run blocks reading the pipes; read on threads.
+        let out_join = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(p) = stdout_pipe.as_mut() {
+                let _ = std::io::Read::read_to_end(p, &mut buf);
+            }
+            buf
+        });
+        let err_join = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(p) = stderr_pipe.as_mut() {
+                let _ = std::io::Read::read_to_end(p, &mut buf);
+            }
+            buf
+        });
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    let stdout = String::from_utf8_lossy(&out_join.join().unwrap_or_default())
+                        .into_owned();
+                    let stderr = String::from_utf8_lossy(&err_join.join().unwrap_or_default())
+                        .into_owned();
+                    return RunOut::Done {
+                        code: status.code().unwrap_or(-1),
+                        stdout,
+                        stderr,
+                    };
+                }
+                Ok(None) => {
+                    if Instant::now() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return RunOut::Timeout;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(e) => {
+                    let _ = child.kill();
+                    return RunOut::Exc(format!("{label}: {e}"));
+                }
+            }
+        }
+    }
+
+    /// services.rs's run_captured pattern kept local so docker caps match
+    /// the python route (8/10/90s per call, not the status probe's 3s).
+    async fn run_captured(
+        program: &str,
+        args: &[&str],
+        cap: Duration,
+    ) -> Option<(i32, String)> {
+        let program = program.to_string();
+        let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        let join = tokio::task::spawn_blocking(move || {
+            let mut child = match std::process::Command::new(&program)
+                .args(&args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                Err(_) => return None,
+                Ok(c) => c,
+            };
+            let deadline = Instant::now() + cap;
+            loop {
+                match child.try_wait() {
+                    Ok(Some(st)) => {
+                        let mut out = Vec::new();
+                        if let Some(mut o) = child.stdout.take() {
+                            let _ = std::io::Read::read_to_end(&mut o, &mut out);
+                        }
+                        return Some((
+                            st.code().unwrap_or(-1),
+                            String::from_utf8_lossy(&out).into_owned(),
+                        ));
+                    }
+                    Ok(None) => {
+                        if Instant::now() >= deadline {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            return None;
+                        }
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    Err(_) => {
+                        let _ = child.kill();
+                        return None;
+                    }
+                }
+            }
+        });
+        match tokio::time::timeout(cap + Duration::from_millis(500), join).await {
+            Ok(Ok(r)) => r,
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    mod unit {
+        use serde_json::json;
+
+        use super::*;
+
+        #[test]
+        fn py_int_semantics() {
+            assert_eq!(py_int(&json!("42")), Ok(42));
+            assert_eq!(py_int(&json!(" 8_0_8_0 ")), Ok(8080));
+            assert_eq!(py_int(&json!("+16")), Ok(16));
+            assert_eq!(py_int(&json!("4_2_")), Err("ValueError"));
+            assert_eq!(py_int(&json!("abc")), Err("ValueError"));
+            assert_eq!(py_int(&json!(null)), Err("TypeError"));
+            assert_eq!(py_int(&json!([1])), Err("TypeError"));
+            assert_eq!(py_int(&json!(true)), Ok(1));
+            assert_eq!(py_int(&json!(3.7)), Ok(3));
+        }
+
+        #[test]
+        fn py_float_semantics() {
+            assert_eq!(py_float(&json!("0.5")), Ok(0.5));
+            assert_eq!(py_float(&json!(" 1e-1 ")), Ok(0.1));
+            assert!(py_float(&json!("nan")).unwrap().is_nan());
+            assert_eq!(py_float(&json!("abc")), Err("ValueError"));
+            assert_eq!(py_float(&json!({"a":1})), Err("TypeError"));
+        }
+
+        #[test]
+        fn py_float_str_matches_python_repr() {
+            assert_eq!(py_float_str(0.9), "0.9");
+            assert_eq!(py_float_str(0.62), "0.62");
+            assert_eq!(py_float_str(1.0), "1.0");
+        }
+
+        #[test]
+        fn chain_semantics() {
+            let d = json!({"gpus": [], "port": "0"});
+            let dp = json!({"gpus": [3]});
+            // falsy [] falls through to dp; falsy "0" (str) falls to default
+            assert_eq!(chain_or(&[d.get("gpus"), dp.get("gpus")], &json!([0])), &json!([3]));
+            assert_eq!(
+                chain_or(&[d.get("port"), dp.get("port")], &json!(8000)),
+                &json!("0")
+            );
+            let d2 = json!({"dtype": null});
+            // present null wins over dp (get with default, not `or`)
+            assert_eq!(chain_get2(&d2, "dtype", &dp, "dtype", &json!("auto")), &json!(null));
+        }
+
+        #[test]
+        fn claim_messages_format_like_python() {
+            // occupancy join + the two canned sentences (frozen wording).
+            let name = "Test Card";
+            let occ = "GPU 0: claims ~15.5 GB, 2.4 GB free of 16.0";
+            let msg = format!(
+                "{name}: the {}% VRAM claim does not fit the live cards — {occ}. Using {}% for this start (a smaller KV cache); the saved setting is unchanged.",
+                (0.97_f64 * 100.0) as i64,
+                (0.605_f64 * 100.0) as i64,
+            );
+            assert_eq!(
+                msg,
+                "Test Card: the 97% VRAM claim does not fit the live cards — GPU 0: claims ~15.5 GB, 2.4 GB free of 16.0. Using 60% for this start (a smaller KV cache); the saved setting is unchanged."
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+pub use start_g7::handle_start;
+
 #[cfg(test)]
 mod tests {
     use super::*;

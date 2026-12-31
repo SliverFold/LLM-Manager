@@ -208,7 +208,7 @@ fn py_round(x: f64) -> i64 {
 /// n decimals. Rust's `{:.n}` instead rounds the shortest repr, which differs
 /// (e.g. 42.05: Rust -> 42.0, CPython -> 42.1), so expand the exact value
 /// first (`{:.20}` formats the true binary expansion) and round the string.
-fn py_round_n(x: f64, n: usize) -> f64 {
+pub(crate) fn py_round_n(x: f64, n: usize) -> f64 {
     if n >= 17 || !x.is_finite() {
         return x;
     }

@@ -1966,3 +1966,43 @@ at EXACTLY port+1, but free_port() only ever proves p is free — a leaked
 listener on p+1 makes the next iteration red (owner-off f1b, overnight run).
 f1b now picks via free_port_pair(): probe p AND p+1 bindable, retry, never
 assume adjacency. Parity suite green 251/251 after the fix.
+
+## Phase G.7 — launcher START answered by the shell (2026-12-31)
+
+Same MANAGER_LAUNCHER_OWNER=shell gate as G.6; launcher.rs now also answers
+POST /api/service/<key>/start. Gate: relay when the card has a truthy
+`model` field (the regen/loader pipeline is Python-side), or loader is
+radiance (settle wait) / unsloth (_capture_studio_launch) — everything else
+(plain + llama_cpp script cards) the shell runs: full validation ladder
+(port/gpus/tp/gmu/mml/dtype/kv/cpu/parallel with the EXACT get-chains),
+claim/concurrent warnings, port-clear chain (container → lmstudio → native),
+409 holder report via fresh listen_inodes scan, saveAsDefault rewrite
+(merge preserved loader-param keys via the generated loader_schemas_gen
+table), vllm model_path branch and start_script branch with the exact
+timeout/exception bodies, routes bell on success. gpus_total() moved out of
+gpu_state's OnceLock wrapper for the claim guard; helpers reused: posted,
+py_int/py_float (typed CPython guards from round 2), crash_envelope,
+totals/media writers.
+
+The parity suite (tests/test_shell_parity_phase_g7start.py, oracle = live
+app.py start_service via test_client) caught every drift the pre-compaction
+mapping had smuggled in: tp range is 1-16 (not 64), gmu keys gpuUtil/
+gpu_memory_utilization default 0.97, mml default 102400 + data-level
+max_model_len key (chain_get3 — three of five chains were two-level),
+kv key is kv_cache default fp8 with a plain (not set-repr) message,
+saveAsDefault persists tensor_parallel_size (not tp), and the failure arms
+(script fail/timeout/exception, model_path exception) carry NO warnings
+key. Also caught first pass: the shell_can_start gate was inverted (it
+relayed exactly the owned cards). dtype's set-repr message is hash-order
+randomized — the suite compares prefix + sorted tokens; the shell pins the
+literal order.
+
+Harness: g6 Shell gains extra_env; both engines neutralize live VRAM
+(oracle _gpu_free_gb -> {}, shell MANAGER_DRM_DIR -> empty dir), the
+already-running card shares one stub across both passes, foreign-listener
+409 compares holder text with pids equalized. Save test compares the
+rewritten services.json parsed (python-shaped file vs house writer).
+Shell class flag-off relay byte-equal; gated cards byte-equal vs the fake
+backend. Unit: start_g7::unit (chain_or/chain_get3/py_int/py_float
+semantics incl. '0'-is-truthy). 5/5 unit, 6/6 g7start, g6+g7-stop 5/5
+regression, 218/218 lib, Windows cargo check zero-warn.

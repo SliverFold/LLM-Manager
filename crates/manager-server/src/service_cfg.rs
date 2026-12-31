@@ -247,7 +247,7 @@ impl Card<'_> {
 /// survives as itself, and every route except reset-params then crashes on
 /// `data.get(...)` — an AttributeError the global errorhandler answers as a
 /// 500 envelope. edit_card enforces that after the 404 card check.
-fn posted(body: &[u8]) -> Value {
+pub(crate) fn posted(body: &[u8]) -> Value {
     let v = serde_json::from_slice(body).unwrap_or(Value::Object(Map::new()));
     if py_truth(&v) {
         v
