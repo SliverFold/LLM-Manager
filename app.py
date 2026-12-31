@@ -567,7 +567,66 @@ def load_services_config():
             return json.load(f)
     return {}
 
+
 SERVICES = load_services_config()
+
+# services.json now has TWO writers: this process and the Rust shell (the
+# promoted card-param write routes rewrite the file directly). A cache loaded
+# once at boot silently rolls back every shell-side edit: Start regenerates the
+# container script from SERVICES, so the card keeps baking boot-time values
+# ("the per-card VRAM floor won't move"), and the relayed GET /api/services
+# echoes a snapshot the Set click appears to have never changed. The reload
+# guard keys on (mtime_ns, size); save_services_config stamps its own writes so
+# the stat is a no-op for changes this process made itself.
+SERVICES_LOCK = threading.Lock()
+
+
+def _services_disk_stamp():
+    try:
+        st = os.stat(CONFIG_FILE)
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+_services_stamp = _services_disk_stamp()
+
+
+def sync_services_with_disk():
+    """Re-read services.json if any process changed it since we last looked.
+
+    Reload keeps the existing SERVICES object (clear+update): other threads
+    holding the dict see the fresh cards. A half-written or corrupt file must
+    never blank the live cache — load failure keeps the current contents and
+    the new stamp, so a retry happens on the next external change, not per
+    request. The window where a Python handler's mutate-then-save can race an
+    external write (last writer wins) is inherent to two writers, not to this
+    guard; writers are rare UI clicks and the file swap itself is atomic.
+    """
+    global _services_stamp
+    stamp = _services_disk_stamp()
+    if stamp is None or stamp == _services_stamp:
+        # None = the file is gone. A vanished services.json is not a change to
+        # follow — reloading would blank the live dashboard on a transient
+        # delete, and boot treats "no file" as "no cards" anyway. An APPEARED
+        # file is a change: boot recorded None, so any stamp differs from it.
+        return
+    _services_stamp = stamp
+    try:
+        fresh = load_services_config()
+    except Exception as e:
+        print(f"services.json reload failed (keeping current cache): {e}", flush=True)
+        return
+    with SERVICES_LOCK:
+        SERVICES.clear()
+        SERVICES.update(fresh)
+
+
+@app.before_request
+def _sync_services_before_api_request():
+    # One stat() per request; the reload itself only fires when the file moved.
+    if request.path.startswith('/api/'):
+        sync_services_with_disk()
 
 
 def _reconcile_service_keys():
@@ -1426,8 +1485,11 @@ def save_services_config():
     """Save the service config to file. Owner-only (api_keys) and atomic: the
     Rust shell reads this file from its own process, and this runs on several
     Flask threads plus the updater thread — see _write_json_atomic."""
+    global _services_stamp
     _write_json_atomic(CONFIG_FILE, SERVICES, indent=4, ensure_ascii=False,
                        private=True)
+    # Our own write must not read back as an external change.
+    _services_stamp = _services_disk_stamp()
 
 # Sidebar chat-button order. Lives server-side (NOT browser localStorage) so
 # the order survives a reboot/ephemeral profile and is identical from every
@@ -8602,6 +8664,10 @@ def _watchdog_restart(key, name, attempt):
 
 def _watchdog_tick(janitor_due):
     now = time.time()
+    # The tick reads card policy (restart_on_crash) and rebuilds start state
+    # from SERVICES; the Rust shell can have rewritten the file since the last
+    # HTTP request, so sync before deciding anything about a card.
+    sync_services_with_disk()
     # Low disk: model downloads and logs fail silently until it is too late.
     cfg = _alerts_cfg()
     try:
