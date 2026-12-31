@@ -36,6 +36,8 @@ pub mod config_read;
 pub mod config_write;
 mod gpu_state;
 pub mod flask_json;
+#[cfg(unix)]
+pub mod gallery;
 pub mod hermes_card;
 pub mod hermes_cli_write;
 pub mod hermes_write;
@@ -203,6 +205,7 @@ async fn shell_info() -> impl IntoResponse {
             "GET+POST /api/installer/searxng/engines + POST /api/installer/searxng/toggle (G.1: settings.yml read/rewrite through serde_yaml's order-preserving round-trip — same file, same semantics as PyYAML safe_load/safe_dump(sort_keys=False); the docker-CLI side of the toggle relays whole)",
             "POST /api/installer/openviking/toggle + GET+POST /api/installer/openviking/mode + POST /api/installer/openviking/autostart + the 25 s-settle/15 s supervise loop (G.4: under MANAGER_OPENVIKING_OWNER=shell the shell also runs the manager-mode children — unit ExecStart parsed, process_group(0) so kill_group owns the tree, pid-file adoption across restarts, five-restarts-per-half-hour cap, SIGTERM child-stop — while app.py stands its supervise/atexit hands off under the same flag; unset flag = relay untouched, Windows = never registered)",
             "POST /api/comfyui/start + /api/comfyui/stop (G.5: under MANAGER_COMFYUI_OWNER=shell the shell launches detached into its own group with the exact gpu/safe_path/venv-containment gates and kills the whole tree like psutil does; the matcher is media_track's, shared with the status side; unset flag = relay untouched, Windows = never registered)",
+            "GET /api/media/gallery + /thumb + /file + /preview + /codec-test.mp4 + POST /trash + /reveal (F.2b: under MANAGER_GALLERY_OWNER=shell the shell scans the same roots (comfy three + every non-llm-kind backend x six probed subdirs + platform.json custom dirs), keeps the same single global 60 s scan cache that the route filters and sorts after, writes thumbs/previews into the repo's media-thumbs|media-previews caches with the same sha1 keys, serves file/preview Range'd, moves to the real XDG trash with trashinfo, and picks the reveal finder with the same DISPLAY/wayland cascade; unset flag = relay untouched, Windows = never registered)",
             "GET /api/auth/status (gate-exempt like app.py: header walls only)",
             "POST /api/auth/{set-token,clear-token} (auth.json rewritten as app.py's _auth_set dumps it: flat separators, call-order keys, 0600, only sha256(token) on disk; 8\u{2013}128 printable characters, 409 while MANAGER_TOKEN owns the password)",
             "POST /api/auth/wall-local (config/security.env rewritten in _read/_write_security_env's order, comments and bare lines dropped like Python drops them; refused with a 409 until a password exists)", 
@@ -267,15 +270,20 @@ async fn slash_redirect(req: Request, next: axum::middleware::Next) -> Response 
 async fn cache_control(req: Request, next: axum::middleware::Next) -> Response {
     let immutable = req.uri().path().starts_with("/_next/static/");
     let mut res = next.run(req).await;
-    let cc: &'static str = if immutable {
-        "public, max-age=31536000, immutable"
+    if immutable {
+        res.headers_mut().insert(
+            axum::http::header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=31536000, immutable"),
+        );
     } else {
-        "no-cache"
-    };
-    res.headers_mut().insert(
-        axum::http::header::CACHE_CONTROL,
-        HeaderValue::from_static(cc),
-    );
+        // Werkzeug stamps no-cache on EVERY response, but a route that sets
+        // its own Cache-Control (the gallery codec-test clip: public,
+        // max-age=86400) wins — and relayed backend responses already carry
+        // the backend's value. So stamp only when the response is silent.
+        res.headers_mut()
+            .entry(axum::http::header::CACHE_CONTROL)
+            .or_insert(HeaderValue::from_static("no-cache"));
+    }
     res
 }
 
@@ -305,6 +313,11 @@ pub async fn run() {
         .init();
 
     let cfg = Config::from_env();
+    // media_gallery.py's two startup gc threads (30 d thumbs, 14 d
+    // previews) — started unconditionally, exactly like the Python app,
+    // whether or not this process owns the gallery routes.
+    #[cfg(unix)]
+    gallery::start_gc();
     tracing::info!(
         port = cfg.port,
         backend = %cfg.backend,
@@ -738,6 +751,17 @@ pub async fn run() {
         "/api/service/{key}/start",
         axum::routing::post(launcher::handle_start).fallback(api_any),
     );
+    // F.2b: the media gallery. Only registered while MANAGER_GALLERY_OWNER
+    // =shell — the scan cache, thumb/preview ffmpeg calls, the Range'd
+    // file serving, the XDG trash move and the reveal finder all move
+    // shell-side under that flag; unset flag = relay untouched, Windows =
+    // never registered.
+    #[cfg(unix)]
+    let app = if gallery::activated() {
+        app.nest("/api/media/gallery", gallery::routes().fallback(api_any))
+    } else {
+        app
+    };
     let app = app
         .route("/api/{*rest}", any(api_any))
         .with_state(proxy)

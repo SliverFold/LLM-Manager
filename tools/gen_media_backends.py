@@ -49,6 +49,15 @@ def main():
         d = meta.get('dir') or ''
         lines.append(f'    ({q(slug)}, {q(d)}),')
     lines += ['];', '',
+              '/// (slug, kind, name) from the same dicts — the media gallery',
+              '/// keeps every entry whose kind is NOT exactly "llm" (so',
+              "/// koboldcpp's 'llm/image/story" + "' and fugue's" + " ",
+              "/// 'video/image/audio' stay), labeled by name, in this order.",
+              'pub const MEDIA_BACKEND_META: [(&str, &str, &str); %d] = [' % len(backends)]
+    for slug, meta in backends.items():
+        lines.append('    (%s, %s, %s),' % (
+            q(slug), q(meta.get('kind') or ''), q(meta.get('name') or '')))
+    lines += ['];', '',
               '/// Process cmdline tells (installer.MEDIA_PROCESS_TELL).',
               'pub const MEDIA_PROCESS_TELL: [(&str, &[&str]); %d] = [' % len(tell)]
     for slug, tells in tell.items():

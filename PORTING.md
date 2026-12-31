@@ -1928,8 +1928,9 @@ restarted-card bookkeeping. Parity: tests/test_shell_parity_phase_g6.py
 running card stops with harness+routes bells and stop_ts, absent card
 byte-equal, failing script byte-equal; spawn_stub settles past the 1 s
 snapshot TTL before asserting). tests/test_launcher_hooks.py (both repos).
-Still open: launcher START (script regeneration, spawn, harness/gateway
-add), media gallery (F.2's tail), docker start surfaces.
+Still open (at the time): launcher START (closed later the same day -
+see the G.7 start section below), media gallery (closed by F.2b below),
+docker start surfaces.
 
 ## Bug-hunt round 2 (2026-12-31): write-route crash parity + test-env hygiene
 
@@ -2017,3 +2018,54 @@ the corrected chain defaults (port 8000, tp 1, gmu 0.97, mml 102400,
 dtype auto). Push policy for GitHub (j, 2026-12-31): do NOT cut over main -
 main keeps the Python shell; the Rust port lands on its own branch
 (name TBD) so both versions stay fetchable.
+
+## F.2b: media gallery under MANAGER_GALLERY_OWNER=shell (2026-12-31)
+
+media_gallery.py (~600 lines, 7 routes) ported to crates/manager-server/src/
+gallery.rs; module is #[cfg(unix)] so the Windows target never compiles it
+(Windows = relay forever, matching the Python side's _win_recycle-only path
+which the shell does not own). Flag pattern as G.4/G.5/F.2: unset flag =
+/api/media/gallery* relays untouched; MANAGER_GALLERY_OWNER=shell = shell
+answers locally.
+
+Fidelities worth remembering:
+- roots: comfy three + EVERY non-llm-kind MEDIA_BACKENDS entry x six probed
+  subdirs (kind 'llm' is an EXACT match, so koboldcpp's 'llm/image/story'
+  and fugue's 'video/image/audio' stay in) + platform.json media_gallery_dirs;
+  dedup by realpath. Table comes from tools/gen_media_backends.py (now also
+  emits gallery SUBDIRS + HOME_DIR for every non-llm entry).
+- ONE global scan cache (60 s TTL) built before any filtering; route then
+  filters app/q/type and sorts, offset/limit AFTER (limit=0 -> 1, capped
+  1000, offset<0 -> 0, int('5_0') = 50, int('1e3') = crash envelope).
+- thumb/preview keys: sha1(f'{rp}|{int(mt)}|tag')[:20]; a bad 't=' falls
+  back to the on-disk mtime, t=nan/inf CRASHES (ValueError/OverflowError
+  envelope) because int() of those floats raises OUTSIDE the try.
+- file/preview/thumb serve through ServeFile with the REAL request moved in
+  (rebuilt empty request silently killed Range support).
+- trash = real XDG home trash with .trashinfo + trash_unique renaming;
+  message carries the dest path. _TRASH_HOME is an IMPORT-TIME global in
+  Python - parity tests must pin it per engine or they trash the real desktop.
+- reveal: DISPLAY/wayland cascade, explorer.exe arm never reached on unix;
+  the old AttributeError-on-Windows guard bug is documented at the fn.
+- startup gc: cache_gc(dir, days) has NO name filter (kills .tmp partials
+  too) and the whole loop is one try (first failed remove aborts the rest);
+  gallery::start_gc() runs at boot UNCONDITIONALLY (python starts the
+  threads regardless of who owns the routes), cfg(unix).
+- Middleware bug this phase caught: the next.config cache_control shim
+  INSERTED no-cache over every response, stomping the codec-test route's
+  'public, max-age=86400' (and would have rewritten relayed backends'
+  headers). Now entry().or_insert(): stamp no-cache only when the response
+  is silent, exactly like Werkzeug's default + explicit-route-wins.
+
+Parity: tests/test_shell_parity_phase_f2b_gallery.py - 9 tests, real
+media_gallery.py routes through app.test_client() as oracle; ONE shared
+scratch HOME (byte-identical paths/mtimes), per-engine cache+trash dirs
+(monkeypatched _THUMB_DIR/_PREVIEW_DIR/_TRASH_HOME; shell via
+MANAGER_REPO_DIR + HOME), loaders.base.load_platform_config patched for
+custom dirs. Covers: flag-off relay bytes; index bytes vs 17 query shapes
+(crash envelopes included); image+video ffmpeg thumbs byte-equal; thumb
+edge shapes (missing/foreign/dir path, t=nan/inf/garbage/0); file full +
+206 Range + Content-Range + dir 404; preview EBML + codec-test mp4
+byte-equal incl Cache-Control after the middleware fix; trash five bodies
+(normalized dest token); reveal non-gallery only (never opens a window).
+Unit: cache_gc aging via utimensat. 226/226 lib, Windows gate zero-warn.

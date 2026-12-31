@@ -23,6 +23,26 @@ pub const MEDIA_BACKENDS: [(&str, &str); 13] = [
     ("basalt", "~/basalt"),
 ];
 
+/// (slug, kind, name) from the same dicts — the media gallery
+/// keeps every entry whose kind is NOT exactly "llm" (so
+/// koboldcpp's 'llm/image/story' and fugue's 
+/// 'video/image/audio' stay), labeled by name, in this order.
+pub const MEDIA_BACKEND_META: [(&str, &str, &str); 13] = [
+    ("invokeai", "image", "InvokeAI"),
+    ("wangp", "video", "WanGP"),
+    ("fugue", "video/image/audio", "Fugue"),
+    ("localai", "llm", "LocalAI"),
+    ("litellm", "llm", "LiteLLM Gateway"),
+    ("acestep", "audio", "ACE-Step"),
+    ("diffrhythm", "audio", "DiffRhythm"),
+    ("musicgpt", "audio", "MusicGPT"),
+    ("sglang", "llm", "SGLang"),
+    ("tensorrt", "llm", "TensorRT-LLM"),
+    ("koboldcpp", "llm/image/story", "KoboldCpp"),
+    ("llamafile", "llm", "Llamafile"),
+    ("basalt", "llm", "Basalt"),
+];
+
 /// Process cmdline tells (installer.MEDIA_PROCESS_TELL).
 pub const MEDIA_PROCESS_TELL: [(&str, &[&str]); 12] = [
     ("invokeai", &["invokeai-web", "invokeai"]),
