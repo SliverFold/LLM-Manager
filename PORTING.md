@@ -1768,16 +1768,48 @@ their own process, and "what restarts" is an H question, not a backend one.
   run everywhere else (keys, types, values). Plus a shape test (31 keys,
   merges folded, no `jobs`).
 
-## What G.3b needs before /api/installer/status can flip
+## G.3b design (decided 2026-12-30): fetch the jobs key, do NOT move the engine
 
-The route's non-probe parts, none of which the shell has yet:
-1. the job engine — `installer.start_job` + the worker threads + `JOBS`
-   ledger + cancel, and the ~20 `/api/installer/*` POSTs that spawn them
-   (they must move together: a shell-answered status over backend-owned
-   jobs is a split brain);
-2. the 30 s stale-while-revalidate cache + the persisted default-key
-   snapshot (`_installer_snapshot_save/load`);
-3. `windows_kinds` on Windows.
-The openviking toggle cluster (`openviking_mode` writes, autostart units,
-profile installer cards) is the same G.3b family: POST-side state, not
-observation.
+The earlier note here said the job engine had to move with the route ("a
+shell-answered status over backend-owned jobs is a split brain"). Wrong frame:
+install jobs ARE process control (subprocess threads + a progress table the UI
+polls), and the standing line is processes stay backend-side. A split brain
+needs two writers; `installer.JOBS` keeps exactly one (the backend). So G.3b
+flips ONLY the read: the shell answers GET /api/installer/status from its own
+G.3a probe sweep and fetches `jobs` per call from the backend's new
+`GET /api/installer/jobs` (prep commit eebb253 in the Python repo — same
+`dict(job, id=jid)` shape the status route embeds, memory-only read).
+Consequences the shell must reproduce:
+1. the cache key includes `len(jobs)` and `max(finished_at)`, so job churn
+   busts the cache exactly as it does backend-side;
+2. the 30 s TTL + stale-while-revalidate + single-flight refresh set;
+3. the persisted default-key snapshot at `<repo>/config/
+   installer_status_snapshot.json` (REPO-relative, not CONFIG_DIR; raw
+   `json.dumps` defaults, `{'key': first-7-of-key, 'data': ...}`, seeds the
+   cache EXPIRED so a cold shell answers icons instantly and refreshes in
+   the background);
+4. if the backend is unreachable the shell answers probes + `jobs: []` —
+   an arm Python physically cannot serve (the route dies with its process),
+   documented as an improvement, not a parity case.
+`windows_kinds`: the Windows shell relays the WHOLE route (no MANAGER_REPO_DIR
+arm, same rule as the updater), so WIN_INSTALLER_KINDS stays Python-only.
+Still openviking/G.4-family afterwards: the openviking toggle cluster
+(`openviking_mode` writes, autostart units, profile installer cards) — POST
+state, not observation — plus launcher stop + watchdog (F2).
+
+G.3b DONE (2026-12-31): crates/manager-server/src/inst_status.rs answers
+GET /api/installer/status — the G.3a sweep (shared inst_probe) + TTL/
+stale-while-revalidate/single-flight + jobs-aware key + the snapshot
+seed/save, fetch_jobs relaying GET /api/installer/jobs per call (Err => []).
+Parity: tests/test_shell_parity_phase_g3b.py (oracle = the Flask ROUTE, a
+fake backend for /api/authorize + /api/installer/jobs so jobs assert
+exactly; cache byte-identity; snapshot bytes json.dumps-identical; cold
+seed replays; backend-down => jobs=[]). Two fixes found on the way:
+(a) G.3a had broken the Windows gate (inst_probe imported cfg(unix)
+media_backends_gen; which()/disk-free arms needed cfg_attr) — gates green
+again, and (b) the g3a/g3b suites now delenv HERMES_HOME/OPENCODE_CONFIG:
+an agent session exports HERMES_HOME, which moved the oracle's
+hermes_root() into the profile tree and faked three probe mismatches.
+Unit tests: 4 in inst_status (jobs-meta/max/running, cache prune<=6,
+default-key-only persist, py-dump round-trip). Snapshot file now
+gitignored in the clone too.

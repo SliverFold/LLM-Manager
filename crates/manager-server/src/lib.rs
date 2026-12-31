@@ -42,6 +42,9 @@ pub mod installer_logs;
 // Phase G.3a: the installer-status sweep (helpers + detect_system); see the
 // module docs. installer_status.rs builds on it for the route itself.
 pub mod inst_probe;
+// Phase G.3b: GET /api/installer/status — sweep answered locally, jobs key
+// fetched from the backend (the job engine stays relayed by design).
+pub mod inst_status;
 // Phase D.17: the model picker’s directory listing (/api/models/browse) —
 // read what is on disk and answer now, so the picker works mid-restart.
 pub mod model_browse;
@@ -118,7 +121,7 @@ async fn shell_info() -> impl IntoResponse {
             "/_next/*",
             "/api/autostart",
             "/.shell/info",
-            "GET /.shell/probes/installer-status (G.3a: the whole 31-probe detection sweep answered by the shell — the parity surface for the installer status sweep; /api/installer/status itself stays relayed until G.3b ports the job engine, because the route's 'jobs' key is backend memory)",
+            "GET /.shell/probes/installer-status (G.3a: the whole 31-probe detection sweep answered by the shell — kept as the raw-sweep parity surface; /api/installer/status itself flipped in G.3b)",
             "308 /api/* -> no-slash",
             "GET /api/card-order",
             "GET /api/chat-order",
@@ -141,6 +144,7 @@ async fn shell_info() -> impl IntoResponse {
             "GET /api/benchmarks/scores (archives + benchcenter JSON store + bench_reference.json)",
             "GET /api/models/browse",
             "GET /api/installer/radiance/models",
+            "GET /api/installer/status (G.3b: the 31-probe sweep answered by the shell + the 'jobs' key fetched per call from the backend's GET /api/installer/jobs — the job engine stays relayed by design; Windows relays whole)",
             "GET+POST /api/installer/searxng/engines + POST /api/installer/searxng/toggle (G.1: settings.yml read/rewrite through serde_yaml's order-preserving round-trip — same file, same semantics as PyYAML safe_load/safe_dump(sort_keys=False); the docker-CLI side of the toggle relays whole)",
             "GET /api/auth/status (gate-exempt like app.py: header walls only)",
             "POST /api/auth/{set-token,clear-token} (auth.json rewritten as app.py's _auth_set dumps it: flat separators, call-order keys, 0600, only sha256(token) on disk; 8\u{2013}128 printable characters, 409 while MANAGER_TOKEN owns the password)",
@@ -508,6 +512,7 @@ pub async fn run() {
         // parity test diffs the shell's answer against the live Python dict, so
         // the copy cannot go stale unnoticed.
         .route("/api/installer/radiance/models", get(radiance::handle))
+        .route("/api/installer/status", get(inst_status::handle))
         // Phase D.15: the Networking card reads this box's own files and
         // sockets (security.env, getifaddrs, ufw/firewalld, ~/.hermes configs),
         // so the shell answers it from the same inputs Python reads.

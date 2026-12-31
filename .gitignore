@@ -62,6 +62,9 @@ config/backups/
 # Rewritten by the backend on every dashboard refresh (scanned container
 # statuses/ages), so tracking it only dirties the tree on each page load.
 config/model-map-system.json
+# Boot seed for GET /api/installer/status (G.2/G.3b): written on every
+# completed sweep by whichever side answers — live per-install state.
+config/installer_status_snapshot.json
 
 # Environment variables
 .env

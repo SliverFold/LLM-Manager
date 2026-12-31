@@ -26,6 +26,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+#[cfg(unix)]
 use crate::media_backends_gen::MEDIA_BACKENDS;
 
 // ---------------------------------------------------------------------------
@@ -152,6 +153,7 @@ pub(crate) fn child_status_code(s: &Option<std::process::ExitStatus>) -> i32 {
 pub(crate) fn which(cmd: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path) {
+        #[cfg_attr(not(windows), allow(unused_mut))] // the .exe retry below re-binds on Windows only
         let mut cand = dir.join(cmd);
         if !cand.is_file() {
             #[cfg(windows)]
@@ -428,27 +430,19 @@ pub(crate) fn hermes_profile_home(profile: &str) -> Result<(PathBuf, String), St
 // ---------------------------------------------------------------------------
 // probe memo / cache statics (installer.py module state)
 // ---------------------------------------------------------------------------
-
-pub(crate) fn host_vendor_cache() -> &'static Mutex<Option<(f64, String)>> {
-    static C: OnceLock<Mutex<Option<(f64, String)>>> = OnceLock::new();
-    C.get_or_init(|| Mutex::new(None))
-}
-
-pub(crate) fn media_ver_memo() -> &'static Mutex<HashMap<String, (f64, String)>> {
-    static C: OnceLock<Mutex<HashMap<String, (f64, String)>>> = OnceLock::new();
-    C.get_or_init(Default::default)
-}
-
-pub(crate) fn litellm_proxy_memo() -> &'static Mutex<HashMap<String, bool>> {
-    static C: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
-    C.get_or_init(Default::default)
-}
+// (host_vendor_cache / media_ver_memo / litellm_proxy_memo were drafted here
+// for the version memos, but no ported probe reads them yet — the sweep goes
+// straight to the CLI. Removed rather than #[allow]-annotated: a future probe
+// re-adds exactly the memo it needs, with a caller to name.)
 
 // ---------------------------------------------------------------------------
 // probes — one fn per installer.detect_* (docs stay on each fn)
 // ---------------------------------------------------------------------------
 
 /// Python round(x, 1): banker's rounding at the .05 boundary.
+// The only caller is the unix statvfs arm today; keep it compiling (and
+// unit-tested) on both targets without a dead-code whisper from rustc.
+#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) fn round_half_even(x: f64, digits: i32) -> f64 {
     let m = 10f64.powi(digits);
     let v = x * m;
@@ -513,6 +507,7 @@ pub(crate) fn detect_system() -> Value {
         out.insert("uv".into(), json!(p.to_string_lossy()));
     }
     // psutil.disk_usage('/').free GB, rounded to 1: statvfs on the same root.
+    #[cfg_attr(not(unix), allow(unused_mut))] // only the statvfs arm writes it
     let mut gb = 0.0f64;
     #[cfg(unix)]
     {
@@ -1931,7 +1926,14 @@ pub(crate) fn read_lossy(p: &Path) -> Option<String> {
 }
 
 fn media_dir(slug: &str) -> PathBuf {
-    let raw = MEDIA_BACKENDS
+    // The generated table is the POSIX launcher set (F.1d; the Windows names
+    // differ and are not ported — the Windows shell relays the whole status
+    // route anyway, so this arm only has to compile and stand up straight).
+    #[cfg(unix)]
+    let table: &[(&str, &str)] = &MEDIA_BACKENDS;
+    #[cfg(not(unix))]
+    let table: &[(&str, &str)] = &[];
+    let raw = table
         .iter()
         .find(|(s, _)| *s == slug)
         .map(|(_, d)| if d.is_empty() { format!("~/{}", slug) } else { d.to_string() })
@@ -2782,7 +2784,7 @@ pub(crate) fn detect_openviking(profile: &str) -> Value {
     out.insert("service_available".into(), json!(openviking_units_installed()));
     // reboot is a promise about the owner the user CHOSE.
     let reboot = if mode == "manager" {
-        let mut r = if owner == "manager" || owner == "none" { "manager" } else { "mixed" };
+        let r = if owner == "manager" || owner == "none" { "manager" } else { "mixed" };
         if r == "manager" && cfg!(windows) {
             // The Manager's own logon task is what brings Viking back here.
             // (win_task_states is not ported — Windows scope, see windows-port-scope.md.)

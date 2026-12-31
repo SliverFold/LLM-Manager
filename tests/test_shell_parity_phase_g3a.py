@@ -119,7 +119,12 @@ def diff_paths(a, b, path=""):
     return out
 
 
-def test_installer_probe_sweep_parity(oracle):
+def test_installer_probe_sweep_parity(oracle, monkeypatch):
+    # The Shell starts with a clean env (no HERMES_HOME/OPENCODE_CONFIG);
+    # match the oracle to it so hermes_root()/vcc state resolve identically
+    # on both sides (an agent session exports HERMES_HOME for its profile).
+    for k in ("HERMES_HOME", "OPENCODE_CONFIG"):
+        monkeypatch.delenv(k, raising=False)
     # Two Python sweeps back to back: whatever differs between the oracle's
     # own runs is host drift, not a porting bug — those paths are exempt.
     py1 = sweep(oracle)
