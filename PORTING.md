@@ -1845,3 +1845,32 @@ supervise restarting a SIGKILLed child with the exact journal wording,
 SIGTERM child-stop, and service-mode SIGTERM touching nothing. Rust unit
 tests: 6 (shlex vs the exec shapes, path quoting, py_truthy, the two
 early-input rejections, group probes).
+
+G.5 DONE (2026-12-31, shell-side): crates/manager-server/src/comfyui.rs —
+POST /api/comfyui/start + /api/comfyui/stop under MANAGER_COMFYUI_OWNER=shell
+(same flag pattern as G.4: routes registered only cfg(unix), handlers relay
+untouched while the flag is off). The matcher is NOT re-implemented —
+media_track.rs (D.10) already mirrors _comfyui_cmdline_match/
+_find_comfyui_servers, and one matcher for both the kill side and the status
+side is exactly what the docstrings warn about. Engine port of app.py
+l.16512-16703: the gpu gate (int | non-empty int list, bools rejected,
+sort+dedupe), already-running and port-8188 refusals, tc_security.safe_path
+(portable charset regex + textual abspath/expanduser), the under-root
+containment (home, /data, /mnt, /media), checkout/venv probes, _comfy_python
+(venv interpreter only if it resolves inside the checkout — realpath), the
+--cpu flag when no picked index has amd/nvidia behind it (gpu_state sysfs
+cards), desktop-paths yaml pick, ComfyUI-Shared dirs, HIP/CUDA_VISIBLE_DEVICES
++ GPU_RESOURCE_CACHE_SIZE env with PYTHONPATH/VIRTUAL_ENV/PYTHONUNBUFFERED
+stripped, append-log to ~/logs/comfyui.log, process_group(0) launch (never a
+child across shell restarts — the comfyui card's watchdog relaunch stays the
+backend's until F2/H), and the psutil-shaped stop: roots + PPid-descendants,
+SIGTERM all, 3 s, SIGKILL survivors (zombie = state char after the last ')').
+Parity: tests/test_shell_parity_phase_g5.py — flag-off byte-relay; six
+refusal bodies byte-identical vs the REAL Flask view (these paths expanduser
+at CALL time, so an in-process app.test_client() oracle with HOME monkeypatch
+is honest — no subprocess pin needed like g3/g4); the full start→matcher-sees
+→stop→matcher-gone flow on a fixture checkout whose .venv/bin/python is a
+sleep-script (cmdline keeps 'main.py', so media_track sees it), normalized
+(pid-masked) bodies equal across engines; already-running guard parity.
+Unit tests: 5 (safe_path accept/reject, abspath vs python semantics, zombie
+probe with parenthesized comm, ppid-walk no-cycle, matcher sanity via probe).

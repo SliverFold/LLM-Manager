@@ -518,7 +518,7 @@ fn is_venv_python(tok: &str) -> bool {
 }
 
 /// _comfyui_cmdline_match(cmd) — cmd is the space-joined cmdline.
-fn comfyui_cmdline_match(cmd: &str) -> bool {
+pub(crate) fn comfyui_cmdline_match(cmd: &str) -> bool {
     if cmd.is_empty() {
         return false;
     }
@@ -538,7 +538,7 @@ fn comfyui_cmdline_match(cmd: &str) -> bool {
 }
 
 /// inode -> port for every TCP LISTEN socket (/proc/net/tcp{,6}).
-fn listen_inodes() -> HashMap<u64, u16> {
+pub(crate) fn listen_inodes() -> HashMap<u64, u16> {
     let mut map = HashMap::new();
     for f in ["/proc/net/tcp", "/proc/net/tcp6"] {
         let Ok(txt) = std::fs::read_to_string(f) else { continue };
@@ -561,7 +561,7 @@ fn listen_inodes() -> HashMap<u64, u16> {
     map
 }
 
-fn socket_inodes_of(pid: u32) -> Vec<u64> {
+pub(crate) fn socket_inodes_of(pid: u32) -> Vec<u64> {
     let mut v = Vec::new();
     if let Ok(rd) = std::fs::read_dir(format!("/proc/{pid}/fd")) {
         for e in rd.flatten() {

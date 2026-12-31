@@ -109,6 +109,32 @@ pub fn proc_snapshot() -> Vec<(u32, String)> {
             }
         }
     }
+    let entries = build_snapshot();
+    if let Ok(mut g) = cache.lock() {
+        *g = Some(Snapshot {
+            taken: Instant::now(),
+            entries: entries.clone(),
+        });
+    }
+    entries
+}
+
+/// `_find_comfyui_pids` scans with a FRESH `psutil.process_iter` every call —
+/// no TTL (that only covers status-side helpers). A launcher that just
+/// spawned its child must see it on the very next stop, so the kill path
+/// rebuilds instead of reading the cache.
+pub fn proc_snapshot_fresh() -> Vec<(u32, String)> {
+    let entries = build_snapshot();
+    if let Ok(mut g) = snapshot_cache().lock() {
+        *g = Some(Snapshot {
+            taken: Instant::now(),
+            entries: entries.clone(),
+        });
+    }
+    entries
+}
+
+fn build_snapshot() -> Vec<(u32, String)> {
     let mut entries: Vec<(u32, String)> = Vec::new();
     if let Ok(rd) = std::fs::read_dir("/proc") {
         for ent in rd.flatten() {
@@ -134,12 +160,6 @@ pub fn proc_snapshot() -> Vec<(u32, String)> {
     }
     // Lowest pid wins like pgrep's first line; /proc readdir order is not that.
     entries.sort_by_key(|(pid, _)| *pid);
-    if let Ok(mut g) = cache.lock() {
-        *g = Some(Snapshot {
-            taken: now,
-            entries: entries.clone(),
-        });
-    }
     entries
 }
 

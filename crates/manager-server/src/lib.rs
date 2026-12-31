@@ -30,6 +30,8 @@ pub mod autostart;
 pub mod auth_write;
 pub mod basalt;
 pub mod benchmarks;
+#[cfg(unix)]
+pub mod comfyui;
 pub mod config_read;
 pub mod config_write;
 mod gpu_state;
@@ -152,6 +154,7 @@ async fn shell_info() -> impl IntoResponse {
             "GET /api/installer/status (G.3b: the 31-probe sweep answered by the shell + the 'jobs' key fetched per call from the backend's GET /api/installer/jobs — the job engine stays relayed by design; Windows relays whole)",
             "GET+POST /api/installer/searxng/engines + POST /api/installer/searxng/toggle (G.1: settings.yml read/rewrite through serde_yaml's order-preserving round-trip — same file, same semantics as PyYAML safe_load/safe_dump(sort_keys=False); the docker-CLI side of the toggle relays whole)",
             "POST /api/installer/openviking/toggle + GET+POST /api/installer/openviking/mode + POST /api/installer/openviking/autostart + the 25 s-settle/15 s supervise loop (G.4: under MANAGER_OPENVIKING_OWNER=shell the shell also runs the manager-mode children — unit ExecStart parsed, process_group(0) so kill_group owns the tree, pid-file adoption across restarts, five-restarts-per-half-hour cap, SIGTERM child-stop — while app.py stands its supervise/atexit hands off under the same flag; unset flag = relay untouched, Windows = never registered)",
+            "POST /api/comfyui/start + /api/comfyui/stop (G.5: under MANAGER_COMFYUI_OWNER=shell the shell launches detached into its own group with the exact gpu/safe_path/venv-containment gates and kills the whole tree like psutil does; the matcher is media_track's, shared with the status side; unset flag = relay untouched, Windows = never registered)",
             "GET /api/auth/status (gate-exempt like app.py: header walls only)",
             "POST /api/auth/{set-token,clear-token} (auth.json rewritten as app.py's _auth_set dumps it: flat separators, call-order keys, 0600, only sha256(token) on disk; 8\u{2013}128 printable characters, 409 while MANAGER_TOKEN owns the password)",
             "POST /api/auth/wall-local (config/security.env rewritten in _read/_write_security_env's order, comments and bare lines dropped like Python drops them; refused with a 409 until a password exists)", 
@@ -648,6 +651,18 @@ pub async fn run() {
         .route(
             "/api/installer/openviking/autostart",
             axum::routing::post(openviking::handle_autostart).fallback(api_any),
+        );
+    // Phase G.5: the ComfyUI launcher. Same rules as G.4: relay untouched
+    // unless MANAGER_COMFYUI_OWNER=shell; Windows never registers them.
+    #[cfg(unix)]
+    let app = app
+        .route(
+            "/api/comfyui/start",
+            axum::routing::post(comfyui::handle_start).fallback(api_any),
+        )
+        .route(
+            "/api/comfyui/stop",
+            axum::routing::post(comfyui::handle_stop).fallback(api_any),
         );
     let app = app
         .route("/api/{*rest}", any(api_any))
