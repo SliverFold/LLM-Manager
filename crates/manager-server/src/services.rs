@@ -436,9 +436,14 @@ impl ServicesProbe {
                 None => Value::Null,
             };
             card.insert("context".into(), context);
-            // The supervisor is the backend's own memory; with no backend the
-            // honest answer is null (see the module docs).
-            card.insert("watchdog".into(), Value::Null);
+            // F.2: under MANAGER_WATCHDOG_OWNER=shell the supervisor table
+            // lives HERE, so the payload carries our own view; otherwise
+            // `view` finds no map and this stays null (the backend's own
+            // view is what the relay answers with).
+            card.insert(
+                "watchdog".into(),
+                crate::watchdog::view(key, svc).unwrap_or(Value::Null),
+            );
             for (k, v) in status.as_object()? {
                 card.insert(k.clone(), v.clone());
             }
@@ -884,7 +889,7 @@ async fn run_captured(program: &str, args: &[&str], limit: Duration) -> Result<(
 /// One probe for the process: the caches inside it are the point (1 s status,
 /// 2 s docker, 4 s model count, 10 s per-pid VRAM), and the dashboard polls
 /// every couple of seconds.
-fn probe() -> Arc<ServicesProbe> {
+pub(crate) fn probe() -> Arc<ServicesProbe> {
     static P: std::sync::OnceLock<Arc<ServicesProbe>> = std::sync::OnceLock::new();
     P.get_or_init(|| Arc::new(ServicesProbe::new())).clone()
 }
@@ -899,6 +904,17 @@ pub async fn handle_relay_or_local(
     let headers = req.headers().clone();
     if let Some(deny) = crate::wall::front_deny(peer, &headers) {
         return deny;
+    }
+    // F.2: when we own the crash supervisor, the payload must carry OUR
+    // watchdog view, and the backend's answer cannot have it — so we lead.
+    if crate::watchdog::owner_is_shell() && crate::live_ctx::machine_probeable() {
+        if let Some(services) = config_read::services_or_fresh_default() {
+            if let Some(payload) = probe().payload(&services).await {
+                return ApiResponse(payload).into_response();
+            }
+        }
+        // A card we cannot probe faithfully: fall through and let the
+        // backend answer rather than ship a wrong table.
     }
     proxy
         .forward_or_async(req, peer, move |e| {

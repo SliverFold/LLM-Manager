@@ -1874,3 +1874,36 @@ sleep-script (cmdline keeps 'main.py', so media_track sees it), normalized
 (pid-masked) bodies equal across engines; already-running guard parity.
 Unit tests: 5 (safe_path accept/reject, abspath vs python semantics, zombie
 probe with parenthesized comm, ppid-walk no-cycle, matcher sanity via probe).
+
+F.2 DONE (2026-12-31, both sides): the crash supervisor moves to the shell
+under MANAGER_WATCHDOG_OWNER=shell — the same one-flag pattern as G.4/G.5.
+Shell side: crates/manager-server/src/watchdog.rs — _watchdog_loop/_watchdog_tick
+(25 s settle, 15 s ticks, janitor every 60th tick), the WATCHDOG table
+(prev_running/stop_ts/restarts deque(RESTART_MAX+2)/gaveup/wd_restarted/
+last_cause), 120 s stop-settle tolerance, 1800 s restart window, cap 5,
+_log_cause forensics (64 KiB tail, OOM_PATTERNS, last line <300 chars —
+chars not bytes), copytruncate _rotate_log_tail + _log_janitor_scan
+(~/logs/*.log + ~/.lmstudio/server-logs/*/*.log, st_blocks*512 on-disk),
+the low-disk alert (statvfs f_bavail*f_frsize vs alerts.json disk_min_gb),
+restart through loopback POST /api/service/{key}/start (180 s, detached,
+prints + restart-{key}/watchdog alerts exactly like _watchdog_restart),
+and GET /api/watchdog registered ONLY while the flag is set.
+Cross-process stop intent: app.py's Stop/remove/stop_all hooks call
+_wd_stop_ts_persist → config/watchdog_stop_ts.json (flag-gated, atomic
+tmp+replace); the shell's tick seeds stop_ts from that file every pass, so
+a user Stop is never mistaken for a crash. Alert history stays in the
+backend (30+ raise sites): the shell raises through the new loopback-only
+POST /api/alerts/raise, which runs _send_alert (60 s per-tag cooldown,
+history, webhook) and reports sent-ness. /api/services flips LOCAL-first
+under the flag (the backend's payload cannot carry our view); the payload
+merges per-card 'watchdog' from watchdog::view. Backend side: the
+_watchdog_loop thread is replaced by _watchdog_lite_loop under the same
+flag — gateway rail keepalive (~60 s) and OpenViking supervision (unless
+G.4 moved it) keep their OLD owner; cards, janitor and disk alert do not
+run there twice. Windows: module unix-registered only (live Win is relay).
+Parity: tests/test_watchdog_owner_flag.py (flag parsing, stop-ts file
+written/merged/corrupt-replaced only under the flag, raise route history+
+cooldown+webhook-vs-no-webhook+truncation+403-non-loopback, lite-loop
+carries no card supervision). Units: 3 (rotate marker+tail keep, OOM cause
++ last-short-line, >300-char line skip). Live: drop-ins on BOTH
+llm-manager-rust.service.d and vllm-manager-backend.service.d.

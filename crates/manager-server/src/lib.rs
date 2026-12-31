@@ -81,6 +81,7 @@ pub mod service_cfg;
 pub mod settings_write;
 pub mod sha256;
 pub mod service_logs;
+pub mod watchdog;
 pub mod totals_ledger;
 pub mod updater;
 pub mod wall;
@@ -176,7 +177,7 @@ async fn shell_info() -> impl IntoResponse {
         // is not listening at all (crashed / restarting). A backend that
         // answers badly keeps its own error.
         "fallback_when_backend_unreachable": [
-            "GET /api/services (services.json + our own process/port probes; stays relay-first because app.py's watchdog view is in-process state the shell cannot rebuild)",
+            "GET /api/services (services.json + our own process/port probes; relay-first while the backend owns the watchdog view, LOCAL-first under MANAGER_WATCHDOG_OWNER=shell where our payload carries our own supervisor view)",
         ],
         // D.10: routes whose payload is Python's own data (a catalog, a
         // ledger), which the shell must not duplicate. It keeps the last answer
@@ -652,6 +653,18 @@ pub async fn run() {
             "/api/installer/openviking/autostart",
             axum::routing::post(openviking::handle_autostart).fallback(api_any),
         );
+    // F.2: the crash supervisor. Only registered while MANAGER_WATCHDOG_OWNER
+    // =shell (app.py's _watchdog_loop thread stays off under the same flag);
+    // otherwise the catch-all relays it like every other route.
+    #[cfg(unix)]
+    let app = if watchdog::owner_is_shell() {
+        app.route(
+            "/api/watchdog",
+            axum::routing::get(watchdog::handle_state).fallback(api_any),
+        )
+    } else {
+        app
+    };
     // Phase G.5: the ComfyUI launcher. Same rules as G.4: relay untouched
     // unless MANAGER_COMFYUI_OWNER=shell; Windows never registers them.
     #[cfg(unix)]
@@ -690,6 +703,11 @@ pub async fn run() {
     // watchdog cadence app.py skips under the same flag). No-op otherwise.
     #[cfg(unix)]
     openviking::spawn_if_owner();
+    // F.2: same ownership model for the crash supervisor (card restarts,
+    // log rotation, low-disk alert). Alerts HISTORY and the gateway rail
+    // stay backend-side; alerts are raised through loopback.
+    #[cfg(unix)]
+    watchdog::spawn_if_owner();
 
     let listener = manager_net::bind_owned(&cfg.host, cfg.port).unwrap_or_else(|e| {
         panic!(

@@ -4519,6 +4519,7 @@ def stop_service(service_key):
                                       'restarts': deque(maxlen=RESTART_MAX + 2),
                                       'gaveup': False, 'wd_restarted': False,
                                       'last_cause': ''})['stop_ts'] = time.time()
+    _wd_stop_ts_persist(service_key, time.time())
 
     try:
         # Run the stop script. 90s budget on purpose: docker stop scripts run
@@ -4634,6 +4635,7 @@ def remove_service(service_key):
                                           'restarts': deque(maxlen=RESTART_MAX + 2),
                                           'gaveup': False, 'wd_restarted': False,
                                           'last_cause': ''})['stop_ts'] = time.time()
+        _wd_stop_ts_persist(service_key, time.time())
         try:
             pc.run_script(service['stop_script'], timeout=30)
         except Exception as e:
@@ -4705,6 +4707,7 @@ def _stop_all_local(shutdown=False):
                                       'restarts': deque(maxlen=RESTART_MAX + 2),
                                       'gaveup': False, 'wd_restarted': False,
                                       'last_cause': ''})['stop_ts'] = time.time()
+            _wd_stop_ts_persist(key, time.time())
             try:
                 result = pc.run_script(service['stop_script'], timeout=8 if shutdown else 30)
                 ok = result.returncode == 0
@@ -8432,6 +8435,35 @@ RESTART_MAX = 5                     # auto-restarts per window, then give up
 LOG_MAX_BYTES = 12 * 1024 * 1024    # rotate a log once it passes this...
 LOG_KEEP_BYTES = 6 * 1024 * 1024    # ...keeping the newest half
 
+# F.2: with MANAGER_WATCHDOG_OWNER=shell the Rust shell runs the crash
+# supervisor and cannot see this process's WATCHDOG dict, so the Stop hooks
+# mirror the stop-intent into this small file (the shell reads it per tick).
+WD_STOP_TS_FILE = CONFIG_DIR / 'watchdog_stop_ts.json'
+
+
+def _watchdog_owner_is_shell():
+    return (os.environ.get('MANAGER_WATCHDOG_OWNER') or '').strip().lower() == 'shell'
+
+
+def _wd_stop_ts_persist(key, ts):
+    """Best-effort cross-process stop intent (see WD_STOP_TS_FILE)."""
+    if not _watchdog_owner_is_shell():
+        return
+    try:
+        try:
+            data = json.loads(WD_STOP_TS_FILE.read_text())
+            if not isinstance(data, dict):
+                data = {}
+        except (OSError, ValueError):
+            data = {}
+        data[str(key)] = float(ts)
+        tmp = WD_STOP_TS_FILE.with_name(WD_STOP_TS_FILE.name + '.tmp')
+        tmp.write_text(json.dumps(data))
+        os.replace(tmp, WD_STOP_TS_FILE)
+    except OSError:
+        pass
+
+
 OOM_PATTERNS = ('out of memory', 'outofmemory', 'oom killer', 'killed process',
                 'cuda out of memory', 'hip out of memory', 'not enough space on card',
                 'std::bad_alloc', 'cannot allocate')
@@ -8746,6 +8778,28 @@ def _watchdog_loop():
         time.sleep(15)
 
 
+def _watchdog_lite_loop():
+    """F.2: runs while the Rust shell owns the card supervisor, keeping the
+    subsystems that stayed backend-side on the same cadence as
+    _watchdog_loop: the gateway rail every friend and paired device dials
+    (~every 60 s) and — unless G.4 moved it — OpenViking supervision
+    (~every 15 s). Card restarts, the log janitor and the disk alert do NOT
+    run here: the shell owns them under MANAGER_WATCHDOG_OWNER=shell."""
+    time.sleep(25)
+    tick = 0
+    while True:
+        try:
+            if tick % 4 == 0:
+                _gateway_keepalive('watchdog')
+            if not _openviking_owner_is_shell():
+                for _note in installer.openviking_supervise():
+                    log_issue('openviking', _note, title='OpenViking supervised')
+        except Exception as e:  # noqa: BLE001  (the loop must never die)
+            log_issue('watchdog-tick', f'tick failed: {e}', title='Watchdog tick failed')
+        tick += 1
+        time.sleep(15)
+
+
 def _watchdog_view(key):
     """Per-card crash-supervisor snapshot for the UI (None until first tick)."""
     w = WATCHDOG.get(key)
@@ -8767,6 +8821,22 @@ def get_alerts():
             ALERT_HISTORY.pop()
         hist = list(ALERT_HISTORY)
     return jsonify({'success': True, 'config': _alerts_cfg(), 'history': hist})
+
+
+@app.route('/api/alerts/raise', methods=['POST'])
+def raise_alert_from_shell():
+    """F.2: the Rust shell's watchdog raises alerts into the ONE history
+    through this route (cooldown/webhook semantics are _send_alert's).
+    Loopback-only: the shell calls from this same machine; a remote caller
+    must not get a free alert bell."""
+    if request.remote_addr not in ('127.0.0.1', '::1'):
+        return jsonify({'success': False, 'message': 'loopback only'}), 403
+    data = request.get_json(silent=True) or {}
+    tag = str(data.get('tag') or 'shell')[:64]
+    title = str(data.get('title') or 'Manager alert')[:200]
+    body = str(data.get('body') or '')[:1000]
+    sent = _send_alert(tag, title, body)
+    return jsonify({'success': True, 'sent': bool(sent)})
 
 
 @app.route('/api/alerts', methods=['POST'])
@@ -19647,8 +19717,15 @@ if __name__ == '__main__':
 
     # Crash supervisor: restarts dead services (capped), pushes alerts,
     # and caps oversized service logs. Background thread; silent by default.
-    threading.Thread(target=_watchdog_loop, daemon=True,
-                     name='watchdog').start()
+    # (F.2: with MANAGER_WATCHDOG_OWNER=shell the Rust shell supervises the
+    # cards; the subsystems that stayed backend-side keep a slim loop here —
+    # exactly one process may restart a card.)
+    if _watchdog_owner_is_shell():
+        threading.Thread(target=_watchdog_lite_loop, daemon=True,
+                         name='gateway-keep').start()
+    else:
+        threading.Thread(target=_watchdog_loop, daemon=True,
+                         name='watchdog').start()
 
     # Gateway routes and card-bound chat profiles go stale in the one window
     # nobody watches: while the Manager itself is down. The proxy reads its
