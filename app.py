@@ -8839,6 +8839,30 @@ def raise_alert_from_shell():
     return jsonify({'success': True, 'sent': bool(sent)})
 
 
+@app.route('/api/service/<service_key>/stop-harness', methods=['POST'])
+def stop_harness_from_shell(service_key):
+    """G: the shell-owned Stop runs the card down, but the chat harness
+    processes were launched by THIS process and their handles live here —
+    the shell bounces the harness half back through this route. Loopback
+    only, same rule as /api/alerts/raise."""
+    if request.remote_addr not in ('127.0.0.1', '::1'):
+        return jsonify({'success': False, 'message': 'loopback only'}), 403
+    _stop_harness(service_key)
+    return jsonify({'success': True})
+
+
+@app.route('/api/gateway/routes-changed', methods=['POST'])
+def gateway_routes_changed_from_shell():
+    """G: a card Stop also retires its svc-<key> gateway route. The table
+    sync and the rail keepalive are this process's (they ride the debounced
+    _litellm_routes_may_have_changed); the shell just rings the bell."""
+    if request.remote_addr not in ('127.0.0.1', '::1'):
+        return jsonify({'success': False, 'message': 'loopback only'}), 403
+    data = request.get_json(silent=True) or {}
+    _litellm_routes_may_have_changed(str(data.get('reason') or ''))
+    return jsonify({'success': True})
+
+
 @app.route('/api/alerts', methods=['POST'])
 def set_alerts():
     data = request.get_json(silent=True) or {}

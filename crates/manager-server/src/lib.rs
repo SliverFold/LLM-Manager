@@ -62,6 +62,7 @@ pub mod searxng;
 pub mod live_ctx;
 #[cfg(unix)]
 pub mod media_backends_gen;
+pub mod launcher;
 #[cfg(unix)]
 pub mod media_track;
 pub mod net_status;
@@ -677,6 +678,14 @@ pub async fn run() {
             "/api/comfyui/stop",
             axum::routing::post(comfyui::handle_stop).fallback(api_any),
         );
+    // Phase G (launcher stop): the card Stop engine. Start stays backend-side
+    // (loaders/VRAM guards); Stop is mechanical. Relay untouched unless
+    // MANAGER_LAUNCHER_OWNER=shell; Windows never registers it.
+    #[cfg(unix)]
+    let app = app.route(
+        "/api/service/{key}/stop",
+        axum::routing::post(launcher::handle_stop).fallback(api_any),
+    );
     let app = app
         .route("/api/{*rest}", any(api_any))
         .with_state(proxy)
