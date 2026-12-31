@@ -458,8 +458,7 @@ mod tests {
     /// These tests touch process env (MANAGER_TOKEN, WLB) and throwaway files;
     /// serialize them so they cannot see each other's state.
     fn lock() -> std::sync::MutexGuard<'static, ()> {
-        static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        L.lock().unwrap_or_else(|e| e.into_inner())
+        crate::test_env::env_lock()
     }
 
     fn tmp(name: &str) -> PathBuf {

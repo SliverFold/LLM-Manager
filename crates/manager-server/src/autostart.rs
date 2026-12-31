@@ -347,6 +347,10 @@ mod tests {
     /// in threads, so everything env-dependent lives here, serially.
     #[test]
     fn window_toggle_roundtrip() {
+        let _g = crate::test_env::env_lock();
+        // HOME and APPIMAGE are swapped process-wide here; restore, not just
+        // remove, or every expanduser() test that already resolved HOME breaks.
+        let _e = crate::test_env::EnvRestore::new(&["HOME", "APPIMAGE"]);
         let base = std::env::var("TMPDIR").unwrap_or_else(|_| "/tmp".into());
         let tmp = PathBuf::from(base).join(format!("mgr-autostart-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);

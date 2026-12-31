@@ -50,25 +50,54 @@ pub struct ConfigPaths {
 
 impl ConfigPaths {
     fn from_env() -> Self {
-        let config_dir = std::env::var("LLM_MANAGER_CONFIG_DIR")
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .map(PathBuf::from);
-        // MANAGER_REPO_DIR is set by the shell's unit / launcher. There is
-        // deliberately no "guess from argv[0]" fallback: a packaged binary
-        // (AppImage payload, Windows install) sits at a depth that may or may
-        // not land on a VERSION file, and answering the version footer from the
-        // wrong directory is exactly the silent-wrong-data failure Phase D is
-        // supposed to make impossible. Unset => the backend answers.
-        let repo_dir = std::env::var("MANAGER_REPO_DIR")
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .map(PathBuf::from);
-        Self {
-            config_dir,
-            repo_dir,
+        #[cfg(test)]
+        {
+            // The unit-test binary resolves ONE shared tree regardless of who
+            // touched paths() first: env-based resolution in a threaded test
+            // process is a race (OnceLock would freeze whichever snapshot a
+            // lucky earlier test left). Production keeps the env logic below.
+            let d = test_tree().to_path_buf();
+            return Self {
+                config_dir: Some(d.clone()),
+                repo_dir: Some(d),
+            };
+        }
+        #[cfg(not(test))]
+        {
+            let config_dir = std::env::var("LLM_MANAGER_CONFIG_DIR")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .map(PathBuf::from);
+            // MANAGER_REPO_DIR is set by the shell's unit / launcher. There is
+            // deliberately no "guess from argv[0]" fallback: a packaged binary
+            // (AppImage payload, Windows install) sits at a depth that may or may
+            // not land on a VERSION file, and answering the version footer from
+            // the wrong directory is exactly the silent-wrong-data failure
+            // Phase D is supposed to make impossible. Unset => the backend
+            // answers.
+            let repo_dir = std::env::var("MANAGER_REPO_DIR")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .map(PathBuf::from);
+            Self {
+                config_dir,
+                repo_dir,
+            }
         }
     }
+}
+
+/// The unit-test binary's single throwaway config tree.
+#[cfg(test)]
+pub(crate) fn test_tree() -> &'static std::path::Path {
+    static D: OnceLock<PathBuf> = OnceLock::new();
+    D.get_or_init(|| {
+        let p = std::env::temp_dir().join(format!("mgr-config-read-{}", std::process::id()));
+        std::fs::remove_dir_all(&p).ok();
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    })
+    .as_path()
 }
 
 pub fn paths() -> &'static ConfigPaths {
@@ -407,23 +436,15 @@ mod tests {
     /// tests share one throwaway config tree and serialize on this lock —
     /// otherwise one test's remove_file lands inside another's request.
     fn lock() -> std::sync::MutexGuard<'static, ()> {
-        static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        L.lock().unwrap_or_else(|e| e.into_inner())
+        crate::test_env::env_lock()
     }
 
-    /// Point the process at a throwaway config tree. OnceLock means these tests
-    /// share one ConfigPaths, so they all use the same dir.
+    /// Point the tests at the throwaway config tree. OnceLock means these
+    /// tests share one ConfigPaths, so they all use the same dir; under
+    /// cfg(test) ConfigPaths itself resolves to this tree, so nothing here
+    /// depends on which test touched paths() first.
     fn dir() -> &'static Path {
-        static D: OnceLock<PathBuf> = OnceLock::new();
-        D.get_or_init(|| {
-            let p = std::env::temp_dir().join(format!("mgr-config-read-{}", std::process::id()));
-            fs::remove_dir_all(&p).ok();
-            fs::create_dir_all(&p).unwrap();
-            std::env::set_var("LLM_MANAGER_CONFIG_DIR", &p);
-            std::env::set_var("MANAGER_REPO_DIR", &p);
-            p
-        })
-        .as_path()
+        test_tree()
     }
 
     fn body(resp: Response) -> Value {

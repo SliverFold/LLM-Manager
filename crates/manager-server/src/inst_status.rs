@@ -393,6 +393,8 @@ mod tests {
 
     #[test]
     fn snapshot_round_trip_matches_py_dump_shape() {
+        let _g = crate::test_env::env_lock();
+        let _e = crate::test_env::EnvRestore::new(&["MANAGER_REPO_DIR"]);
         let dir = std::env::temp_dir().join(format!(
             "inst_status_snap_{}",
             std::process::id()

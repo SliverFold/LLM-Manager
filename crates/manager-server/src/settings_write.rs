@@ -181,8 +181,7 @@ mod tests {
     /// The router resolves one ConfigPaths per process (OnceLock); these tests
     /// share it, so serialize on this lock and use one throwaway tree.
     fn lock() -> std::sync::MutexGuard<'static, ()> {
-        static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        L.lock().unwrap_or_else(|e| e.into_inner())
+        crate::test_env::env_lock()
     }
 
     fn dir() -> &'static Path {

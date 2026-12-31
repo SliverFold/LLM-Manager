@@ -38,10 +38,12 @@
 //!   that machine knows its drives; only the ignore write is portable.
 //!
 //! Deliberate deviations from app.py (same policy as E.4): inputs that make
-//! Python crash with an HTML 500 — a non-dict platform.json, a non-string
-//! `path`, `ignored` holding a bare string or non-string entries — are
-//! answered as a JSON 500 or treated as absent, never as 500 HTML and never
-//! as a partial write. `float("1_0")` (Python allows underscores) answers
+//! Python crash and whose exception TYPE depends on the value's shape —
+//! a non-dict platform.json, `ignored` holding a bare string or non-string
+//! entries — are answered as a JSON 500 or treated as absent, never as a
+//! partial write. (Malformed BODY chains crash identically: the shell
+//! replays app.py's global-handler envelope, `crash_envelope`.)
+//! `float("1_0")` (Python allows underscores) answers
 //! like an unparseable value instead: Python clamps `disk_min_gb`-style
 //! numbers downstream, and no UI ever posts underscored numbers.
 
@@ -95,8 +97,16 @@ fn load_ignore(path: &Path) -> std::collections::BTreeSet<String> {
 fn map_ignore(body: &[u8], path: &Path) -> Response {
     // get_json(silent=True) or {}: an unparseable or absent body reads as {}.
     let data: Value = serde_json::from_slice(body).unwrap_or_else(|_| Value::Object(Map::new()));
+    // `(data.get('path') or '').strip()` is Python's first statement: a
+    // truthy non-object body crashes there (AttributeError), falsy folds {}.
+    if !data.is_object() && py_truth(&data) {
+        return config_write::crash_envelope("AttributeError");
+    }
     let p = match data.get("path") {
         Some(Value::String(s)) => s.trim().to_string(),
+        // (non_str).strip(): a truthy non-string 'path' crashes the same way;
+        // falsy ones (null, 0, "", [], false) fold to '' via Python's `or`.
+        Some(v) if py_truth(v) => return config_write::crash_envelope("AttributeError"),
         _ => String::new(),
     };
     if p.is_empty() || !p.starts_with('/') {
@@ -362,12 +372,35 @@ fn scan_roots(body: &[u8], path: &Path) -> Response {
             )
         }
     };
+    // app.py's statement order: load_platform_config() first (which may
+    // re-create the file), then `if 'auto' in body` — a truthy non-object
+    // body crashes HERE. bool/number: `in` itself raises TypeError. A string
+    // containing "auto" (substring) or a list containing "auto" hits
+    // body['auto'] subscripting — also TypeError. Every other truthy
+    // non-object survives membership and dies later at body.get('path') —
+    // AttributeError.
+    if !data.is_object() && py_truth(&data) {
+        let ty = match &data {
+            Value::Bool(_) | Value::Number(_) => "TypeError",
+            Value::String(s) if s.contains("auto") => "TypeError",
+            Value::Array(items)
+                if items.iter().any(|v| v.as_str() == Some("auto")) =>
+            {
+                "TypeError"
+            }
+            _ => "AttributeError",
+        };
+        return config_write::crash_envelope(ty);
+    }
     if let Some(v) = data.get("auto") {
         // `if 'auto' in body: cfg['scan_drive_mounts'] = bool(body['auto'])`
         cfg.insert("scan_drive_mounts".into(), json!(py_truth(v)));
     }
     let p = match data.get("path") {
         Some(Value::String(s)) => s.trim().to_string(),
+        // (non_str).strip(): truthy non-string 'path' crashes (AttributeError);
+        // falsy folds to '' like Python's `or ''`.
+        Some(v) if py_truth(v) => return config_write::crash_envelope("AttributeError"),
         _ => String::new(),
     };
     if !p.is_empty() {
@@ -470,7 +503,6 @@ mod tests {
             b"{}",
             b"{oops",
             br#"{"path": null}"#,
-            br#"{"path": 5}"#,
         ] {
             let r = map_ignore(b, &path);
             assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{:?}", b);
@@ -478,6 +510,25 @@ mod tests {
             assert_eq!(
                 got,
                 json!({"success": false, "error": "absolute path required"})
+            );
+        }
+        assert!(!path.exists());
+        // Truthy non-object bodies and truthy non-string 'path' crash the
+        // same AttributeError in app.py -> the global handler's envelope.
+        for b in [
+            br#"{"path": 5}"#.as_ref(),
+            br#"{"path": ["/x"]}"#,
+            b"[1]",
+            b"\"s\"",
+            b"true",
+        ] {
+            let r = map_ignore(b, &path);
+            assert_eq!(r.status(), StatusCode::INTERNAL_SERVER_ERROR, "{:?}", b);
+            assert_eq!(
+                body(r).await,
+                "{\"message\":\"Internal error (AttributeError) \\u2014 details in the manager log and alerts\",\"success\":false}\n",
+                "{:?}",
+                b
             );
         }
         assert!(!path.exists());

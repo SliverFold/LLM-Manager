@@ -136,6 +136,31 @@ def free_port():
     return p
 
 
+def free_port_pair():
+    """p such that BOTH p and p+1 are bindable at pick time. The F.1 harness
+    convention puts the fake backend at exactly port+1, but free_port only
+    ever proves p is free — a listener leaked by an earlier failed iteration
+    on p+1 turns that into a suite flake (2026-12-31 overnight run).
+    Probe the pair, retry, never assume adjacency."""
+    for _ in range(20):
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        p = s.getsockname()[1]
+        s.close()
+        a = socket.socket()
+        b = socket.socket()
+        try:
+            a.bind(("127.0.0.1", p))
+            b.bind(("127.0.0.1", p + 1))
+            return p
+        except OSError:
+            continue
+        finally:
+            a.close()
+            b.close()
+    raise OSError("no free adjacent port pair on 127.0.0.1")
+
+
 class Shell:
     """port=None picks one freely; pass an explicit port when a fake backend
     must sit at exactly port+1 (the F.1 harness convention)."""
@@ -203,7 +228,7 @@ def test_f1b_shell_accumulator(tmp_path):
     seed(cfg)
     log_path = tmp_path / "shell.log"
 
-    shell_port = free_port()
+    shell_port = free_port_pair()
     fake = FakeBackend(shell_port + 1)
     sh = None
     try:
@@ -280,7 +305,7 @@ def test_f1b_owner_off_poller_never_starts(tmp_path):
     log_path = tmp_path / "shell.log"
     before = (cfg / "totals.json").read_text()
 
-    shell_port = free_port()
+    shell_port = free_port_pair()
     fake = FakeBackend(shell_port + 1)
     sh = None
     try:

@@ -241,9 +241,19 @@ impl Card<'_> {
     }
 }
 
-/// `data = request.get_json(silent=True) or {}`
+/// `data = request.get_json(silent=True) or {}` — parse failure reads as
+/// None, and None AND every falsy JSON value fold into `{}` (0, "", [], {}
+/// all die to `or {}`). A TRUTHY non-dict (non-empty list/str/number/true)
+/// survives as itself, and every route except reset-params then crashes on
+/// `data.get(...)` — an AttributeError the global errorhandler answers as a
+/// 500 envelope. edit_card enforces that after the 404 card check.
 fn posted(body: &[u8]) -> Value {
-    serde_json::from_slice(body).unwrap_or_else(|_| Value::Object(Map::new()))
+    let v = serde_json::from_slice(body).unwrap_or(Value::Object(Map::new()));
+    if py_truth(&v) {
+        v
+    } else {
+        Value::Object(Map::new())
+    }
 }
 
 /// Load services.json, find the card, run `edit`, write the whole file back
@@ -256,6 +266,7 @@ fn edit_card(
     services_path: &Path,
     key: &str,
     body: &[u8],
+    reads_body: bool,
     edit: impl FnOnce(&Value, &mut Card) -> Result<(Value, bool), (StatusCode, Value)>,
 ) -> Response {
     let text = match std::fs::read_to_string(services_path) {
@@ -297,6 +308,13 @@ fn edit_card(
             )
         }
     };
+    // The 404 arm ran first (app.py checks `service_key in SERVICES` before
+    // get_json), then every route except reset-params hits `data.get(...)` on
+    // a truthy non-dict body: AttributeError, and the global errorhandler's
+    // 500 envelope answers it. Nothing has been mutated yet either way.
+    if reads_body && !data.is_object() {
+        return crate::config_write::crash_envelope("AttributeError");
+    }
     let params = card
         .get("default_params")
         .and_then(|v| v.as_object())
@@ -328,6 +346,7 @@ async fn route_write(
     proxy: proxy::Proxy,
     key: String,
     req: axum::extract::Request,
+    reads_body: bool,
     edit: impl FnOnce(&Value, &mut Card) -> Result<(Value, bool), (StatusCode, Value)>,
 ) -> Response {
     let Some(dir) = config_read::paths().config_dir.clone() else {
@@ -340,7 +359,7 @@ async fn route_write(
     };
     let path = dir.join("services.json");
     wall::serve_local_write(proxy, req, MAX_WRITE_BODY, move |b| {
-        edit_card(&path, &key, &b, edit)
+        edit_card(&path, &key, &b, reads_body, edit)
     })
     .await
 }
@@ -355,7 +374,7 @@ pub async fn settings(
     AxPath(key): AxPath<String>,
     req: axum::extract::Request,
 ) -> Response {
-    route_write(proxy, key, req, |data, card| {
+    route_write(proxy, key, req, true, |data, card| {
         if let Some(v) = data.get("restart_on_crash") {
             // `bool(...)`: [] and {} are false too, not just 0 and "".
             let on = py_truth(v);
@@ -376,7 +395,7 @@ pub async fn vram(
     AxPath(key): AxPath<String>,
     req: axum::extract::Request,
 ) -> Response {
-    route_write(proxy, key, req, |data, card| {
+    route_write(proxy, key, req, true, |data, card| {
         card.keep_params();
         let Some(pct) = data.get("vram_pct") else {
             return Err(flask_err(
@@ -408,7 +427,7 @@ pub async fn max_model_len(
     AxPath(key): AxPath<String>,
     req: axum::extract::Request,
 ) -> Response {
-    route_write(proxy, key, req, |data, card| {
+    route_write(proxy, key, req, true, |data, card| {
         card.keep_params();
         let Some(raw) = data.get("max_model_len") else {
             return Err(flask_err(
@@ -451,7 +470,7 @@ pub async fn kv_cache(
     AxPath(key): AxPath<String>,
     req: axum::extract::Request,
 ) -> Response {
-    route_write(proxy, key, req, |data, card| {
+    route_write(proxy, key, req, true, |data, card| {
         card.keep_params();
         let loader = card.loader();
         let Some((_, allowed, param)) = KV_QUANT.iter().find(|(l, _, _)| *l == loader) else {
@@ -495,7 +514,7 @@ pub async fn cpu_offload(
     AxPath(key): AxPath<String>,
     req: axum::extract::Request,
 ) -> Response {
-    route_write(proxy, key, req, |data, card| {
+    route_write(proxy, key, req, true, |data, card| {
         card.keep_params();
         if card.loader() != "vllm" {
             return Err(flask_err(
@@ -539,7 +558,7 @@ pub async fn reset_params(
     AxPath(key): AxPath<String>,
     req: axum::extract::Request,
 ) -> Response {
-    route_write(proxy, key, req, |_data, card| {
+    route_write(proxy, key, req, false, |_data, card| {
         card.keep_params();
         let mut cleared: Vec<String> = Vec::new();
         for k in RESET_PARAM_KEYS {
@@ -564,7 +583,7 @@ pub async fn card_config(
     AxPath(key): AxPath<String>,
     req: axum::extract::Request,
 ) -> Response {
-    route_write(proxy, key, req, |data, card| {
+    route_write(proxy, key, req, true, |data, card| {
         card.keep_params();
         let params = data.get("params").cloned().unwrap_or(Value::Object(Map::new()));
         let params = params.as_object().cloned().unwrap_or_default();
@@ -609,7 +628,7 @@ pub async fn strata_params(
     AxPath(key): AxPath<String>,
     req: axum::extract::Request,
 ) -> Response {
-    route_write(proxy, key, req, |data, card| {
+    route_write(proxy, key, req, true, |data, card| {
         if card.loader() != "strata" {
             return Err(flask_err(StatusCode::BAD_REQUEST, "Not a Strata service"));
         }
@@ -791,7 +810,7 @@ pub async fn gpus(
         // does not replicate; its answer relays.
         return proxy.forward(req, peer).await;
     }
-    route_write(proxy, key, req, move |data, card| edit_gpus(data, card, &cards)).await
+    route_write(proxy, key, req, true, move |data, card| edit_gpus(data, card, &cards)).await
 }
 
 /// `app.py:_strata_gpu_order` as a pure function (testable without sysfs):
@@ -1037,6 +1056,7 @@ mod tests {
             &dir.join("services.json"),
             "nope",
             br#"{"vram_pct": 90}"#,
+            true,
             |_, _| Ok((json!({"success": true}), false)),
         );
         assert_eq!(r.status(), StatusCode::NOT_FOUND);
@@ -1050,7 +1070,7 @@ mod tests {
         // The whole reason the edit happens in place: services.json holds
         // api_keys and card fields the shell has no handlers for.
         let dir = seeded("keep");
-        let r = edit_card(&dir.join("services.json"), "strata_qwen3_8", br#"{"vram_pct": 90}"#, |data, card| {
+        let r = edit_card(&dir.join("services.json"), "strata_qwen3_8", br#"{"vram_pct": 90}"#, true, |data, card| {
             card.params
                 .insert("gpu_memory_utilization".into(), json!(0.9));
             Ok((json!({"success": true, "vram_pct": data["vram_pct"]}), false))
@@ -1085,6 +1105,7 @@ mod tests {
             &dir.join("services.json"),
             "strata_qwen3_8",
             br#"{"restart_on_crash": false}"#,
+            true,
             |_, _| Ok((json!({"success": true}), false)),
         );
         assert_eq!(r.status(), StatusCode::OK);
@@ -1114,9 +1135,42 @@ mod tests {
     }
 
     #[test]
+    fn param_routes_answer_pythons_crash_on_truthy_non_dict_body() {
+        let dir = seeded("crashbody");
+        let before = std::fs::read(dir.join("services.json")).unwrap();
+        for body in [
+            b"[1]".as_slice(),
+            b"\"vram_pct\"".as_slice(),
+            b"12".as_slice(),
+            b"true".as_slice(),
+        ] {
+            let r = edit_card(&dir.join("services.json"), "strata_qwen3_8", body, true, |_d, _c| {
+                unreachable!("app.py raises at data.get before any edit")
+            });
+            assert_eq!(r.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        }
+        assert_eq!(std::fs::read(dir.join("services.json")).unwrap(), before);
+        // falsy bodies fold into {} (the `or {}`) and reach the edit;
+        // reset-params never reads the body, so even [1] edits there.
+        let r = edit_card(&dir.join("services.json"), "strata_qwen3_8", b"[]", true, |_d, _c| {
+            Ok((json!({"success": true}), true))
+        });
+        assert_eq!(r.status(), StatusCode::OK);
+        let r = edit_card(&dir.join("services.json"), "strata_qwen3_8", b"[1]", false, |_d, _c| {
+            Ok((json!({"success": true}), true))
+        });
+        assert_eq!(r.status(), StatusCode::OK);
+        // unknown key still 404s BEFORE the crash (Python's key check first)
+        let r = edit_card(&dir.join("services.json"), "nope", b"[1]", true, |_d, _c| {
+            unreachable!("404 first")
+        });
+        assert_eq!(r.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
     fn reset_clears_only_the_launch_overrides() {
         let dir = seeded("reset");
-        let r = edit_card(&dir.join("services.json"), "strata_qwen3_8", b"{}", |_d, card| {
+        let r = edit_card(&dir.join("services.json"), "strata_qwen3_8", b"{}", false, |_d, card| {
             card.keep_params();
             let mut cleared: Vec<String> = Vec::new();
             for k in RESET_PARAM_KEYS {
@@ -1150,6 +1204,7 @@ mod tests {
             &file,
             "c",
             br#"{"restart_on_crash": false}"#,
+            true,
             |data, card| {
                 if let Some(v) = data.get("restart_on_crash") {
                     let on = py_truth(v);
@@ -1169,6 +1224,7 @@ mod tests {
             &file,
             "c",
             br#"{"cpu_offload_gb": 0}"#,
+            true,
             |_data, card| {
                 card.params.remove("cpu_offload_gb");
                 card.keep_params();
@@ -1196,7 +1252,7 @@ mod tests {
             )
             .unwrap();
             let body = format!(r#"{{"kv_cache": "{posted}"}}"#);
-            let r = edit_card(&d.join("services.json"), "c", body.as_bytes(), |data, card| {
+            let r = edit_card(&d.join("services.json"), "c", body.as_bytes(), true, |data, card| {
                 card.keep_params();
                 let loader = card.loader();
                 let Some((_, allowed, param)) = KV_QUANT.iter().find(|(l, _, _)| *l == loader) else {

@@ -19,18 +19,18 @@
 //! * `_alerts_cfg` (app.py:14028) normalizes every read: `bool(...)`,
 //!   `str(... or '').strip()`, `float(... or 10)`, `bool(..., True)`. The
 //!   four keys always come back in that order — the response's `config` and
-//!   the file's bytes both depend on it.
-//! * `disk_min_gb` is clamped `max(1.0, min(500.0, float(x)))`; a
-//!   non-numeric value leaves the old one in place (`except: pass`). The
-//!   clamp chain is written with plain `<` so NaN answers 500.0 the way
-//!   Python's min/max do (every NaN comparison is False).
+//!   the file's bytes both depend on it. A file that PARSES to a non-dict,
+//!   or a truthy non-numeric disk_min_gb in the file, crashes Python's
+//!   `_alerts_cfg` — answered with the global errorhandler's envelope
+//!   (`crash_envelope`), like the malformed-body chains in set_alerts
+//!   itself; only an UNPARSEABLE file reads as {} (Python's try/except).
+//! * `disk_min_gb` is clamped `max(1.0, min(500.0, float(x)))`; in the
+//!   MERGE branch a non-numeric value leaves the old one in place
+//!   (`except: pass`) — that raise is caught. The clamp chain is written
+//!   with plain `<` so NaN answers 500.0 the way Python's min/max do (every
+//!   NaN comparison is False).
 //! * An empty webhook skips validation; a set one must start with `http`
 //!   (lowercased prefix — `HTTPS://…` passes, matching Python).
-//! * Unparseable file, non-dict file, and `float("abc")` are HTML-500 crashes
-//!   in app.py; the shell answers the first two as "empty config" and the
-//!   third as "keep the default 10" — a JSON-only deviation, never a partial
-//!   write. Python also answers the 400/500 with `{'success': False,
-//!   'message': ...}` — kept exactly.
 //!
 //! Python's writer is a direct `write_text` (no temp file); the shell writes
 //! the SAME bytes through `write_json_atomic_style` (private: 0600) so a
@@ -80,11 +80,19 @@ pub async fn handle_set(
 }
 
 /// `_alerts_cfg` (app.py:14028) — normalized to the four canonical keys.
-fn alerts_cfg(path: &Path) -> Map<String, Value> {
+/// Err carries the exception TYPE that app.py's global errorhandler would
+/// answer: the read/parse itself is wrapped in try/except (any corrupt file
+/// reads as {}, matching Python exactly), but a file that PARSES to a
+/// non-dict crashes `cfg.get` (AttributeError), and a truthy non-numeric
+/// disk_min_gb crashes float(): string → ValueError, container → TypeError.
+fn alerts_cfg(path: &Path) -> Result<Map<String, Value>, &'static str> {
     let file: Value = std::fs::read_to_string(path)
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or(Value::Null);
+        .unwrap_or(Value::Object(Map::new())); // try/except Exception -> {}
+    if !file.is_object() {
+        return Err("AttributeError"); // cfg.get on list/str/number/None
+    }
     let get = |k: &str| file.get(k);
     let mut m = Map::new();
     m.insert(
@@ -99,10 +107,17 @@ fn alerts_cfg(path: &Path) -> Map<String, Value> {
             _ => String::new(),
         }),
     );
-    // float(cfg.get('disk_min_gb') or 10): falsy or absent -> 10;
-    // unparseable -> Python crash -> default here (documented deviation).
+    // float(cfg.get('disk_min_gb') or 10): falsy or absent -> 10.
     let gb = match get("disk_min_gb") {
-        Some(v) if py_truth_nonnull(v) => crate::service_cfg::py_float(v),
+        Some(v) if py_truth_nonnull(v) => match crate::service_cfg::py_float(v) {
+            Some(x) => Some(x),
+            // Python's float() raises, and the raise does NOT carry the old
+            // value over — it escapes _alerts_cfg entirely.
+            None => match v {
+                Value::String(_) => return Err("ValueError"),
+                _ => return Err("TypeError"),
+            },
+        },
         _ => None,
     };
     m.insert("disk_min_gb".into(), json!(gb.unwrap_or(10.0)));
@@ -113,7 +128,7 @@ fn alerts_cfg(path: &Path) -> Map<String, Value> {
             None => true, // bool(cfg.get('log_errors', True))
         }),
     );
-    m
+    Ok(m)
 }
 
 /// Truthiness where None is falsy (Python's `or` idiom) — same as py_truth;
@@ -141,8 +156,35 @@ fn err(status: StatusCode, message: &str) -> Response {
     config_read::json_status(status, json!({"success": false, "message": message}))
 }
 
+/// The keys set_alerts probes with `'k' in data` before its first `.get`.
+/// Membership on a string body is substring; on a list, element equality.
+const ALERT_KEYS: [&str; 4] = ["enabled", "webhook_url", "disk_min_gb", "log_errors"];
+
 fn set_alerts(data: &Value, path: &Path) -> Response {
-    let mut cfg = alerts_cfg(path);
+    let mut cfg = match alerts_cfg(path) {
+        Ok(c) => c,
+        Err(ty) => return config_write::crash_envelope(ty),
+    };
+    // Truthy non-object bodies follow app.py's crash chain statement-for-
+    // statement: bool/number die at `'enabled' in data` (TypeError); a string
+    // containing a key name (or a list with one) dies subscripting data['k']
+    // (TypeError) before any write; everything else survives the merges,
+    // WRITES the unchanged cfg — python's write is unconditional — and only
+    // then hits `data.get('test')` (AttributeError).
+    if !data.is_object() && py_truth(data) {
+        return match data {
+            Value::Bool(_) | Value::Number(_) => config_write::crash_envelope("TypeError"),
+            Value::String(s) if ALERT_KEYS.iter().any(|k| s.contains(k)) => {
+                config_write::crash_envelope("TypeError")
+            }
+            Value::Array(items)
+                if items.iter().any(|v| ALERT_KEYS.iter().any(|k| v.as_str() == Some(k))) =>
+            {
+                config_write::crash_envelope("TypeError")
+            }
+            _ => crash_after_alerts_write(path),
+        };
+    }
     if let Some(v) = data.get("enabled") {
         cfg.insert("enabled".into(), json!(py_truth(v)));
     }
@@ -182,6 +224,34 @@ fn set_alerts(data: &Value, path: &Path) -> Response {
         "test_sent": false,
         "cleared": false,
     }))
+}
+
+/// The crash tail of set_alerts for bodies that survive every `'k' in data`
+/// probe: the webhook check and the UNCONDITIONAL write run against the
+/// unchanged cfg (an invalid webhook already on file answers the 400 first,
+/// an OSError answers the plain 500 — both exactly as the normal path), and
+/// only then does `data.get('test')` raise the AttributeError envelope.
+fn crash_after_alerts_write(path: &Path) -> Response {
+    let cfg = match alerts_cfg(path) {
+        Ok(c) => c,
+        Err(ty) => return config_write::crash_envelope(ty),
+    };
+    let webhook = cfg
+        .get("webhook_url")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if !webhook.is_empty() && !webhook.to_lowercase().starts_with("http") {
+        return err(
+            StatusCode::BAD_REQUEST,
+            "webhook_url must start with http:// or https://",
+        );
+    }
+    let mut text = config_write::py_dump_opts(&Value::Object(cfg), 2, true);
+    text.push('\n');
+    if let Err(e) = write_alerts_file(path, &text) {
+        return err(StatusCode::INTERNAL_SERVER_ERROR, &e);
+    }
+    config_write::crash_envelope("AttributeError")
 }
 
 /// Direct-file writer mirroring `ALERTS_FILE.write_text` + chmod, but through
@@ -256,7 +326,8 @@ mod tests {
             br#"{"enabled": "yes", "webhook_url": "  https://hook.example  ", "disk_min_gb": "42.5", "junk": 1}"#,
         )
         .unwrap();
-        let cfg = alerts_cfg(&path);
+        // assert cfg via unwrap (corrupt file -> Ok(defaults), parse-level)
+        let cfg = alerts_cfg(&path).unwrap();
         assert_eq!(
             Value::Object(cfg),
             json!({
@@ -268,8 +339,19 @@ mod tests {
         );
         // corrupt file -> empty normalization, not a crash
         std::fs::write(&path, b"{broken").unwrap();
-        let cfg = alerts_cfg(&path);
+        let cfg = alerts_cfg(&path).unwrap();
         assert_eq!(cfg["disk_min_gb"], json!(10.0));
+        // parses to a NON-dict -> cfg.get crashes Python: AttributeError
+        std::fs::write(&path, b"[1, 2]").unwrap();
+        assert_eq!(alerts_cfg(&path), Err("AttributeError"));
+        // truthy non-numeric disk_min_gb in the file -> float() raises
+        std::fs::write(&path, br#"{"disk_min_gb": "abc"}"#).unwrap();
+        assert_eq!(alerts_cfg(&path), Err("ValueError"));
+        std::fs::write(&path, br#"{"disk_min_gb": [1]}"#).unwrap();
+        assert_eq!(alerts_cfg(&path), Err("TypeError"));
+        // falsy in the file folds through `or 10`
+        std::fs::write(&path, br#"{"disk_min_gb": ""}"#).unwrap();
+        assert_eq!(alerts_cfg(&path).unwrap()["disk_min_gb"], json!(10.0));
     }
 
     #[test]

@@ -403,6 +403,8 @@ mod tests {
 
     #[test]
     fn flag_parses_like_the_other_owner_flags() {
+        let _g = crate::test_env::env_lock();
+        let _e = crate::test_env::EnvRestore::new(&["MANAGER_LAUNCHER_OWNER"]);
         // (activated() reads the env; set/remove around the assertion)
         std::env::set_var("MANAGER_LAUNCHER_OWNER", "shell");
         assert!(activated());

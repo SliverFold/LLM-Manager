@@ -87,6 +87,50 @@ pub mod totals_ledger;
 pub mod updater;
 pub mod wall;
 
+/// Shared serialization for unit tests that mutate PROCESS env (HOME,
+/// MANAGER_REPO_DIR, APPIMAGE, owner flags...). env is process-global, so
+/// per-module mutexes let one module's set_var leak into another's read —
+/// order-dependent flakes (seen: config_read tests panicking after
+/// inst_status pinned MANAGER_REPO_DIR elsewhere). Any test that writes env
+/// OR calls code whose path resolution reads env (expanduser, ConfigPaths)
+/// must hold env_lock() and restore keys via EnvRestore on drop.
+#[cfg(test)]
+pub mod test_env {
+    use std::ffi::OsString;
+
+    pub fn env_lock() -> std::sync::MutexGuard<'static, ()> {
+        static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        L.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[must_use = "restores the env only while alive"]
+    pub struct EnvRestore {
+        saved: Vec<(&'static str, Option<OsString>)>,
+    }
+
+    impl EnvRestore {
+        pub fn new(keys: &'static [&'static str]) -> Self {
+            Self {
+                saved: keys
+                    .iter()
+                    .map(|k| (*k, std::env::var_os(k)))
+                    .collect(),
+            }
+        }
+    }
+
+    impl Drop for EnvRestore {
+        fn drop(&mut self) {
+            for (k, v) in self.saved.drain(..) {
+                match v {
+                    Some(v) => std::env::set_var(k, v),
+                    None => std::env::remove_var(k),
+                }
+            }
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Config {
     /// Public port this shell listens on (default 3000, the old Next port).

@@ -1930,3 +1930,39 @@ byte-equal, failing script byte-equal; spawn_stub settles past the 1 s
 snapshot TTL before asserting). tests/test_launcher_hooks.py (both repos).
 Still open: launcher START (script regeneration, spawn, harness/gateway
 add), media gallery (F.2's tail), docker start surfaces.
+
+## Bug-hunt round 2 (2026-12-31): write-route crash parity + test-env hygiene
+
+Fuzzed every native write route with malformed bodies against the in-process
+Flask oracle (tests/test_shell_parity_write_fuzz.py, SEQUENTIAL — oracle and
+shell race on the same config files). New parity class found: CPython RAISES
+where the shell had learned to answer 400 — Flask answers a 500 envelope, and
+statements before the raise already ran (scan-roots re-creates platform.json
+before crashing on data["auto"]; alerts writes alerts.json THEN crashes on
+data.get when the body is a key-name string). Ported the exact crash points
+into config_write::crash_envelope(ty) + typed guards: subscript TypeError vs
+.strip AttributeError vs dict.get-on-list AttributeError vs float() ValueError
+(string) / TypeError (list/dict). Deliberate documented deviations only where
+Python 500s anyway (chat-order ["order"], gpus "x"). Delegated alerts bodies
+(test/clear_history) are not fuzzable against a dead fixture backend — the
+shell relays those whole by design; E.6 pins the relay path.
+
+Test-env hygiene: unit tests share process env. inst_status's set_var
+(MANAGER_REPO_DIR) leaked into config_read's OnceLock-resolved ConfigPaths —
+order-dependent 12-test flakes that look like production bugs. Fix:
+lib.rs test_env::env_lock() + EnvRestore, shared by every env-touching module
+(inst_status, launcher, autostart, auth_write, config_read, settings_write),
+and ConfigPaths::from_env resolves ONE shared test_tree() under cfg(test), so
+initialization order can no longer change the answer. 212/212 green threaded
+and --test-threads=1.
+
+Full-suite mystery (2 fails only when run whole) traced to LEAKED throwaway
+shells from failed test iterations still holding test ports and owner flags —
+kill leftovers (`ss -ltnp | grep manager`, never pkill the live unit) before
+trusting a full-suite red. Suite green after cleanup: see git log below.
+
+Same family, one structural hole left: the F.1 harness dials the fake backend
+at EXACTLY port+1, but free_port() only ever proves p is free — a leaked
+listener on p+1 makes the next iteration red (owner-off f1b, overnight run).
+f1b now picks via free_port_pair(): probe p AND p+1 bindable, retry, never
+assume adjacency. Parity suite green 251/251 after the fix.

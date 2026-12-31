@@ -27,6 +27,7 @@ use axum::extract::{ConnectInfo, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use serde_json::{json, Map, Value};
+use crate::service_cfg::py_truth;
 use std::io::Write;
 use std::net::SocketAddr;
 use std::path::Path;
@@ -270,10 +271,30 @@ fn clean_card_list(v: Option<&Value>, allowed: &[&str]) -> Vec<String> {
     }
 }
 
+/// app.py's global errorhandler (app.py:8592) turns an uncaught exception in
+/// any route into this exact envelope — `jsonify` sorted keys, em dash
+/// escaped. A truthy non-object body (or a truthy non-string field) reaches
+/// `.get`/`in`/`[]`/`.strip()` on a Python type that has none, raising
+/// AttributeError or TypeError; the shell answers the same envelope instead
+/// of deviating to a lenient 4xx/2xx.
+pub(crate) fn crash_envelope(ty: &str) -> Response {
+    config_read::json_status(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        json!({"success": false,
+               "message": format!("Internal error ({ty}) — details in the manager log and alerts")}),
+    )
+}
+
 /// `set_card_order` (app.py:1525) after the gate. `request.get_json(silent=True)
 /// or {}` means a garbage body is the empty object: not an error, an empty order.
+/// A truthy NON-object body is the other case: `{...data.get('left')...}` is
+/// Python's first statement, so list/string/number/true crash with
+/// AttributeError — 500 envelope, no write. Falsy (including `[]`) folds to {}.
 fn set_card_order(body: &[u8], path: &Path) -> Response {
     let data: Value = serde_json::from_slice(body).unwrap_or_else(|_| Value::Object(Map::new()));
+    if !data.is_object() && py_truth(&data) {
+        return crash_envelope("AttributeError");
+    }
     let left = clean_card_list(data.get("left"), &config_read::CARD_ORDER_LEFT);
     let right = clean_card_list(data.get("right"), &config_read::CARD_ORDER_RIGHT);
     let clean = json!({ "left": left, "right": right });
@@ -301,6 +322,12 @@ pub async fn handle_set_card_order(State(proxy): State<proxy::Proxy>, req: axum:
 /// repeats collapse to the first.
 fn set_chat_order(body: &[u8], path: &Path, services: &Value) -> Response {
     let data: Value = serde_json::from_slice(body).unwrap_or_else(|_| Value::Object(Map::new()));
+    // `data.get('order')` is Python's first statement: a truthy non-object
+    // body crashes (AttributeError), while falsy bodies (including []) read
+    // as {} and answer the 400 below.
+    if !data.is_object() && py_truth(&data) {
+        return crash_envelope("AttributeError");
+    }
     let posted = match data.get("order") {
         Some(Value::Array(items)) => items.clone(),
         _ => {
