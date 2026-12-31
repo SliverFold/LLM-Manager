@@ -251,7 +251,11 @@ pub async fn handle_stop(
     if container.is_none() {
         // Native stop scripts just SIGTERM and return; wait for the process
         // to actually go, escalating to SIGKILL (pkill -9 -f) each round.
-        if let Some(pattern) = svc.get("process_pattern").and_then(Value::as_str) {
+        if let Some(pattern) = svc
+            .get("process_pattern")
+            .and_then(Value::as_str)
+            .filter(|p| !p.is_empty())
+        {
             for _ in 0..20 {
                 if !any_pid_matching(pattern) {
                     break;

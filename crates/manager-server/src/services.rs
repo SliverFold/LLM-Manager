@@ -41,14 +41,17 @@ use std::time::{Duration, Instant};
 
 /// app.py:1217 `_SERVICE_STATUS_TTL = 1.0`.
 const STATUS_TTL: Duration = Duration::from_secs(1);
-/// app.py:496 `_DOCKER_TTL` — `_docker_state(name, ttl=2)`.
+/// app.py:496 `_docker_state(name, ttl=2.0)` — result cache TTL.
 const DOCKER_TTL: Duration = Duration::from_secs(2);
 /// app.py:814 `_MODEL_COUNT_TTL = 4.0`.
 const MODEL_COUNT_TTL: Duration = Duration::from_secs(4);
 /// app.py:960 `_GPU_PIDS_TTL = 10.0`.
 const GPU_PIDS_TTL: Duration = Duration::from_secs(10);
-/// app.py:507 `_DOCKER_CMD_TTL = 3.0` for the `docker ps` call itself.
-const DOCKER_CMD_TTL: Duration = Duration::from_secs(3);
+/// The `docker ps`/`docker inspect` call cap: app.py `_docker_state` runs
+/// both subprocesses with timeout=10. (An older app.py had a 3 s
+/// _DOCKER_CMD_TTL here; the current code gives the daemon 10 s to answer
+/// before a container counts as unreadable — shorter desyncs 'stopped'.)
+const DOCKER_CMD_TTL: Duration = Duration::from_secs(10);
 /// app.py:812 `_PORT_HEALTH_TIMEOUT = 2.0`.
 const PORT_HEALTH_TIMEOUT: Duration = Duration::from_millis(2000);
 /// app.py:815 `_MODEL_COUNT_TIMEOUT = 2.0`.
