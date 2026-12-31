@@ -48,6 +48,14 @@ Environment=LLM_MANAGER_SECURITY_ENV=@LIVE@/config/security.env
 ExecStart=@REPO@/target/release/manager shell
 Restart=on-failure
 RestartSec=3
+# KillMode=process on purpose (same reason as the backend's unit). Once
+# MANAGER_OPENVIKING_OWNER=shell, this shell is a supervisor too: its
+# OpenViking children must survive a shell restart (they are adopted back via
+# ~/.openviking/manager_children.json), and the shell's SIGTERM path stops
+# them deliberately. systemd's default control-group kill would take them
+# down mid-answer on every deploy. No children, no difference: harmless
+# while the flag is off.
+KillMode=process
 
 [Install]
 WantedBy=default.target

@@ -1813,3 +1813,35 @@ hermes_root() into the profile tree and faked three probe mismatches.
 Unit tests: 4 in inst_status (jobs-meta/max/running, cache prune<=6,
 default-key-only persist, py-dump round-trip). Snapshot file now
 gitignored in the clone too.
+
+G.4 DONE (2026-12-31): crates/manager-server/src/openviking.rs — the whole
+OpenViking cluster under one flag, MANAGER_OPENVIKING_OWNER=shell. Routes
+registered only cfg(unix) (Windows relay keeps answering, so the handover
+is one-OS-at-a-time like the rest); handlers relay untouched while the flag
+is off. Engine port of installer.py l.2173-2600: openviking_toggle (systemd
+verbs or manager children by openviking_mode), set_mode (handover both
+ways, exact notes strings), autostart (refuses in manager mode with
+app.py's exact sentence), the children themselves (ExecStart parsed out of
+the unit files via regex, shlex_posix split, process_group(0) so
+kill_group/kill_tree own the tree, PYTHONUNBUFFERED, cwd ~/.openviking,
+openviking-{name}-child.log append), pid-file adoption
+(manager_children.json via py_dump, removed when nothing of ours lives),
+the 5-per-1800s restart cap, and the supervise loop (25 s settle + 15 s
+ticks, tokio spawn_blocking, stands down when the systemd units go active
+under us). app.py's matching off-switch (commit 1c55bd0e cherry-picked
+from LIVE): watchdog skips openviking_supervise(), the atexit child-stop
+skips, both when the flag says shell. The rust unit is KillMode=process
+(packaging template + installed unit) so systemd never kills adopted
+children on a shell restart — on_sigterm is the only thing that stops them
+(the atexit analog), and only when mode=='manager'. Parity:
+tests/test_shell_parity_phase_g4.py — flag-off byte-relay on all three
+routes (shim sees nothing); flag-on vs a REAL installer.py oracle in a
+subprocess pinned to the fixture HOME (the g3b HERMES_HOME lesson again):
+GET mode field-for-field, toggle/autostart systemctl argv captured by a
+PATH shim and compared (diff-captured: detect_openviking probes
+is-enabled/is-active itself), the manager-mode autostart refusal string,
+mode handover notes+owner, pid-file adoption across a full shell restart,
+supervise restarting a SIGKILLed child with the exact journal wording,
+SIGTERM child-stop, and service-mode SIGTERM touching nothing. Rust unit
+tests: 6 (shlex vs the exec shapes, path quoting, py_truthy, the two
+early-input rejections, group probes).

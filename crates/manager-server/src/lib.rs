@@ -66,6 +66,11 @@ pub mod net_status;
 pub mod procs;
 pub mod poller;
 pub mod peers;
+// Phase G.4: the OpenViking cluster under MANAGER_OPENVIKING_OWNER=shell.
+// POSIX-only module: on Windows the routes are never registered and the
+// generic relay answers, like the ledger/peers routes pre-flag.
+#[cfg(unix)]
+pub mod openviking;
 pub mod proxy;
 pub mod services;
 pub mod stale;
@@ -146,6 +151,7 @@ async fn shell_info() -> impl IntoResponse {
             "GET /api/installer/radiance/models",
             "GET /api/installer/status (G.3b: the 31-probe sweep answered by the shell + the 'jobs' key fetched per call from the backend's GET /api/installer/jobs — the job engine stays relayed by design; Windows relays whole)",
             "GET+POST /api/installer/searxng/engines + POST /api/installer/searxng/toggle (G.1: settings.yml read/rewrite through serde_yaml's order-preserving round-trip — same file, same semantics as PyYAML safe_load/safe_dump(sort_keys=False); the docker-CLI side of the toggle relays whole)",
+            "POST /api/installer/openviking/toggle + GET+POST /api/installer/openviking/mode + POST /api/installer/openviking/autostart + the 25 s-settle/15 s supervise loop (G.4: under MANAGER_OPENVIKING_OWNER=shell the shell also runs the manager-mode children — unit ExecStart parsed, process_group(0) so kill_group owns the tree, pid-file adoption across restarts, five-restarts-per-half-hour cap, SIGTERM child-stop — while app.py stands its supervise/atexit hands off under the same flag; unset flag = relay untouched, Windows = never registered)",
             "GET /api/auth/status (gate-exempt like app.py: header walls only)",
             "POST /api/auth/{set-token,clear-token} (auth.json rewritten as app.py's _auth_set dumps it: flat separators, call-order keys, 0600, only sha256(token) on disk; 8\u{2013}128 printable characters, 409 while MANAGER_TOKEN owns the password)",
             "POST /api/auth/wall-local (config/security.env rewritten in _read/_write_security_env's order, comments and bare lines dropped like Python drops them; refused with a 409 until a password exists)", 
@@ -622,7 +628,28 @@ pub async fn run() {
         // F.1: GET /api/totals moved to totals_ledger::handle_get, which is
         // stale::handle_relay_or_stale while the ledger flag is off and the
         // shell's own ledger when the flag says so.
-        .route("/api/loaders", get(stale::handle_relay_or_stale))
+        .route("/api/loaders", get(stale::handle_relay_or_stale));
+    // Phase G.4: the OpenViking cluster. Handlers relay untouched unless
+    // MANAGER_OPENVIKING_OWNER=shell, so registering these is behavior-neutral
+    // while the flag is off; on Windows the routes do not exist at all and
+    // the catch-all below answers, exactly like before this phase.
+    #[cfg(unix)]
+    let app = app
+        .route(
+            "/api/installer/openviking/toggle",
+            axum::routing::post(openviking::handle_toggle).fallback(api_any),
+        )
+        .route(
+            "/api/installer/openviking/mode",
+            axum::routing::get(openviking::handle_mode_get)
+                .post(openviking::handle_mode_post)
+                .fallback(api_any),
+        )
+        .route(
+            "/api/installer/openviking/autostart",
+            axum::routing::post(openviking::handle_autostart).fallback(api_any),
+        );
+    let app = app
         .route("/api/{*rest}", any(api_any))
         .with_state(proxy)
         .fallback(move |req: Request| {
@@ -644,6 +671,10 @@ pub async fn run() {
     // P1: same ownership model for the peers store + probe loop. No-op
     // unless MANAGER_PEERS_OWNER=shell (and MANAGER_REPO_DIR is set).
     peers::spawn_if_owner();
+    // G.4: same ownership model for the OpenViking supervision loop (the
+    // watchdog cadence app.py skips under the same flag). No-op otherwise.
+    #[cfg(unix)]
+    openviking::spawn_if_owner();
 
     let listener = manager_net::bind_owned(&cfg.host, cfg.port).unwrap_or_else(|e| {
         panic!(
@@ -683,6 +714,11 @@ async fn shutdown_signal() {
     // F.1b: the ledger is RAM-first — put the last (<= flush budget) of
     // accumulation on disk before exiting, like Python's atexit flush.
     totals_ledger::flush_now();
+    // G.4: the atexit analog for the OpenViking children — stands down
+    // unless the flag says this process owns them (app.py's child-stop
+    // skips under the same flag).
+    #[cfg(unix)]
+    openviking::on_sigterm();
 }
 
 /// Phase G.3a: the installer's detection sweep answered by the shell.
