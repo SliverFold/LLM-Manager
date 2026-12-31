@@ -1907,3 +1907,26 @@ cooldown+webhook-vs-no-webhook+truncation+403-non-loopback, lite-loop
 carries no card supervision). Units: 3 (rotate marker+tail keep, OOM cause
 + last-short-line, >300-char line skip). Live: drop-ins on BOTH
 llm-manager-rust.service.d and vllm-manager-backend.service.d.
+
+G.6 DONE (2026-12-31, shell-side): the launcher STOP moves to the shell
+under MANAGER_LAUNCHER_OWNER=shell — flag pattern as G.4/G.5/F.2, but the
+module is UNCONDITIONAL (compiles for windows too; relay-only on Win).
+crates/manager-server/src/launcher.rs answers POST /api/service/<key>/stop:
+fresh ServicesProbe status (still reads the 1 s proc snapshot — force=True
+bypasses the per-card cache, NOT the shared scan: SNAP_TTL==_PROC_SNAP_TTL
+==1.0 keeps the freshness race identical in both engines by construction),
+docker-wait variant vs the kill loop (any_pid_matching = proc_snapshot_fresh
+per iteration, mirroring pc.pids_matching's real per-iteration pgrep),
+SIGKILL after the settle, stop_ts mirror written ONLY when the watchdog is
+shell-owned (the bug this test caught first pass), script exec with the
+exact failure body ({error, message: 'Failed to stop service'}), then the
+two loopback bells: POST /api/service/<key>/stop-harness and
+POST /api/gateway/routes-changed (new app.py hooks, G-prep, loopback-only
+like /api/alerts/raise). restart-hook branch parity for the F.2 watchdog
+restarted-card bookkeeping. Parity: tests/test_shell_parity_phase_g6.py
+(flag-off relay 501 byte-equal, full stop flow vs a LIVE app.py oracle:
+running card stops with harness+routes bells and stop_ts, absent card
+byte-equal, failing script byte-equal; spawn_stub settles past the 1 s
+snapshot TTL before asserting). tests/test_launcher_hooks.py (both repos).
+Still open: launcher START (script regeneration, spawn, harness/gateway
+add), media gallery (F.2's tail), docker start surfaces.
