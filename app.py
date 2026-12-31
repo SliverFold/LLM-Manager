@@ -8735,8 +8735,11 @@ def _watchdog_loop():
             # Viking in manager mode has no systemd Restart=always behind it, so
             # this loop is its supervisor; the notes it returns are what the
             # alert bell and the card need to show, not a silent print.
-            for _note in installer.openviking_supervise():
-                log_issue('openviking', _note, title='OpenViking supervised')
+            # (G.4: with MANAGER_OPENVIKING_OWNER=shell the Rust shell is the
+            # supervisor — exactly one process may restart the children.)
+            if not _openviking_owner_is_shell():
+                for _note in installer.openviking_supervise():
+                    log_issue('openviking', _note, title='OpenViking supervised')
         except Exception as e:
             log_issue('watchdog-tick', f'tick failed: {e}', title='Watchdog tick failed')
         tick += 1
@@ -13394,6 +13397,17 @@ def _ledger_owner_is_shell():
 # Linux: this module keeps doing everything).
 def _peers_owner_is_shell():
     return (os.environ.get('MANAGER_PEERS_OWNER') or '').strip().lower() == 'shell'
+
+
+# MANAGER_OPENVIKING_OWNER=shell (phase G.4): the Rust shell owns the OpenViking
+# cluster — it answers the toggle/mode/autostart routes, runs the manager-mode
+# children (and adopts them from the pid file across its own restarts), and
+# supervises them with the five-per-half-hour cap. This backend then stands
+# both of its hands off: the watchdog loop skips openviking_supervise() and the
+# atexit handler does not stop the children (they belong to the shell's
+# lifetime now). Unset/anything else = today's behaviour, unchanged.
+def _openviking_owner_is_shell():
+    return (os.environ.get('MANAGER_OPENVIKING_OWNER') or '').strip().lower() == 'shell'
 # ComfyUI history diffing (_comfyui_track_history): scan the newest N
 # prompts per cycle; cap the persisted seen-id set (oldest dropped first).
 COMFYUI_HISTORY_MAX_ITEMS = 200
@@ -13531,8 +13545,13 @@ def _openviking_child_care_shutdown():
     here touches them -- a memory server that answers after the dashboard closes
     is the point of that mode, and stopping it on exit would break the promise.
     Deliberately NOT behind the child-care toggle: that setting is about GPU model
-    containers; this is about which owner a chosen mode implies."""
+    containers; this is about which owner a chosen mode implies.
+    (G.4: with MANAGER_OPENVIKING_OWNER=shell the children are the SHELL's —
+    its own atexit stops them; stopping them here would fight the new owner.)
+    """
     try:
+        if _openviking_owner_is_shell():
+            return
         if installer.openviking_mode() != 'manager':
             return
         ok, err, stopped = installer.openviking_children_stop()
