@@ -19,6 +19,7 @@ whole stack — local-first, with cloud APIs as fallback.
 [![Fork of](https://img.shields.io/badge/fork%20of-vllm%20model%20manager-brightgreen)](https://github.com/shihaohou/vllm-model-manager-)
 
 </div>
+
 **[Quick start](#quick-start)** • [What's new](#whats-new) • [Windows](#windows) •
 [What you can do](#what-you-can-do) • [Supported backends](#supported-backends) •
 [Troubleshooting](#troubleshooting) • [For developers](#for-developers)
