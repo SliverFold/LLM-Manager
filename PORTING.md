@@ -2005,4 +2005,15 @@ rewritten services.json parsed (python-shaped file vs house writer).
 Shell class flag-off relay byte-equal; gated cards byte-equal vs the fake
 backend. Unit: start_g7::unit (chain_or/chain_get3/py_int/py_float
 semantics incl. '0'-is-truthy). 5/5 unit, 6/6 g7start, g6+g7-stop 5/5
-regression, 218/218 lib, Windows cargo check zero-warn.
+regression, 218/218 lib, Windows cargo check zero-warn. Full parity suite
+1162/1162 green after the commit. Live two-engine scratch smoke (2026-12-31):
+real Flask :9100 (gateway bell stubbed - the litellm config dir is
+machine-global, the scratch must not rewrite the running proxy) + real
+manager :3010 with MANAGER_LAUNCHER_OWNER=shell over one shared scratch
+config tree: GET /api/services + start ok/fail/missing + stop +
+saveAsDefault start = 6/6 byte-identical (pid-normalized), routes bell fired
+4/4 on the Flask side with identical reasons, default_params rewritten with
+the corrected chain defaults (port 8000, tp 1, gmu 0.97, mml 102400,
+dtype auto). Push policy for GitHub (j, 2026-12-31): do NOT cut over main -
+main keeps the Python shell; the Rust port lands on its own branch
+(name TBD) so both versions stay fetchable.
