@@ -7723,6 +7723,30 @@ def _model_legend_for(names):
     return ' | '.join(lines) or 'no route matched those names - ask the Manager owner'
 
 
+def _friend_default_model_name(models):
+    """The model name the setup script bakes into the friend's config.
+
+    A wildcard allow-list used to emit the literal 'MODEL-NAME', which LiteLLM
+    rejects with 400 on the friend's first chat — and /v1/models lists nothing
+    for friend keys, so nothing auto-corrects it. The router table is built
+    from LIVE Manager state (only listening cards get routes), so the loaded
+    model is knowable here: pick the running card's readable alias, then its
+    svc- name, then any other non-internal route, and only then fall back to
+    the placeholder comment the friend can edit."""
+    if models and str(models[0]) != '*':
+        return str(models[0])
+    try:
+        _, _, meta = _litellm_router_config()
+    except Exception:
+        return 'MODEL-NAME'
+    for cands in ([n for n, m in meta.items() if m.get('kind') == 'service' and not m.get('internal')],
+                  [n for n, m in meta.items() if m.get('kind') == 'service'],
+                  [n for n, m in meta.items() if not m.get('internal')]):
+        if cands:
+            return cands[0]
+    return 'MODEL-NAME'
+
+
 def _friend_script_text(f, host_label, platform='linux'):
     ts = _ts_state()
     model_url = _serve_url(ts, _ma_port(), str((next((x for x in ts.get('serve', []) if f':{_ma_port()}' in (x.get('target') or '')), {}) or {}).get('port') or '')) or f'http://CHOOSE-LAN-IP:{_ma_port()}/v1'
@@ -7734,7 +7758,7 @@ def _friend_script_text(f, host_label, platform='linux'):
               '__HOST__': host_label,
               '__MODEL_URL__': model_url,
               '__MODEL_KEY__': f.get('litellm_key') or 'ERROR',
-              '__MODEL_NAME__': models[0] if models[0] != '*' else 'MODEL-NAME',
+              '__MODEL_NAME__': _friend_default_model_name(models),
               # Readable name is only useful if the quant and the file come with
               # it; this lands in a script comment, so it is forced to one line.
               '__MODEL_NOTE__': _model_legend_for(models).replace('\n', ' '),
@@ -17697,6 +17721,17 @@ def get_installer_status():
     if pc.IS_WINDOWS:  # the dashboard shows only these installer cards
         data['windows_kinds'] = list(installer.WIN_INSTALLER_KINDS)  # type: ignore[reportArgumentType]
     return jsonify(data)
+
+@app.route('/api/installer/jobs')
+def get_installer_jobs():
+    """The raw installer JOBS list (same shape as the status route embeds).
+
+    The Rust shell answers /api/installer/status itself — the probes run in
+    its process — but install jobs are threads of THIS process, so the shell
+    fetches the job list from here on every status call. Memory-only read;
+    the payload is the identical dict the status route embeds."""
+    with installer.JOBS_LOCK:
+        return jsonify({'jobs': [dict(job, id=jid) for jid, job in installer.JOBS.items()]})
 
 @app.route('/api/installer/vllm', methods=['POST'])
 def install_vllm():
