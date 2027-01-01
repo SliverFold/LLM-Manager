@@ -1048,7 +1048,12 @@ pub async fn context(
     // and the profile needs the explicit value. Wrapped in `except Exception:
     // pass` — the profile is re-synced on the next chat click, so the answer
     // never changes. Same order here: the file is already written, and the
-    // sync reads back the card that app.py had in memory.
+    // sync reads back the card that app.py had in memory. Gated with the
+    // route that reaches it (`/api/service/<key>/context` is registered on
+    // unix only): `hermes_profile` does not exist in a Windows build, and an
+    // ungated call here broke `cargo check --target x86_64-pc-windows-gnu`
+    // even though the route itself was cfg(unix).
+    #[cfg(unix)]
     if resp.status() == StatusCode::OK {
         if let Some(svc) = card_from_disk(&key) {
             let _ = crate::hermes_profile::ensure_hermes_profile(&key, &svc);

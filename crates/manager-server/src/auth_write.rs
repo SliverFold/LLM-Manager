@@ -117,12 +117,17 @@ fn auth_clear(path: &Path) {
 /// behaviour exactly, pinned by a test so nobody "fixes" it into a divergence.
 /// A Vec, not a map, because the order IS the file's contract with its readers.
 struct SecurityEnv {
-    entries: Vec<(String, String)>,
+    /// Insertion-ordered key/value pairs — Python's dict.
+    kv: Vec<(String, String)>,
+    /// The file's original key order, kept even for keys that were stripped
+    /// (Python's `order` list, which `kv.pop` never touches).
+    order: Vec<String>,
 }
 
 impl SecurityEnv {
     fn parse(text: &str) -> Self {
-        let mut entries: Vec<(String, String)> = Vec::new();
+        let mut kv: Vec<(String, String)> = Vec::new();
+        let mut order: Vec<String> = Vec::new();
         for line in text.lines() {
             let s = line.trim();
             if s.is_empty() || s.starts_with('#') {
@@ -134,36 +139,68 @@ impl SecurityEnv {
             };
             let k = k.trim().to_string();
             let v = v.trim().to_string();
-            match entries.iter_mut().find(|(existing, _)| *existing == k) {
+            match kv.iter_mut().find(|(existing, _)| *existing == k) {
                 // Python's `kv[k] = v` keeps an existing key's position.
                 Some(slot) => slot.1 = v,
-                None => entries.push((k, v)),
+                None => kv.push((k.clone(), v)),
+            }
+            if !order.contains(&k) {
+                order.push(k);
             }
         }
-        Self { entries }
+        Self { kv, order }
+    }
+
+    /// Only the unix phone-access routes read these keys, so the method is
+    /// unix-only: on a Windows build it would sit unused and fail the
+    /// zero-warning gate.
+    #[cfg(unix)]
+    fn get(&self, key: &str) -> String {
+        self.kv
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default()
     }
 
     fn set(&mut self, key: &str, value: &str) {
-        match self.entries.iter_mut().find(|(k, _)| k == key) {
+        match self.kv.iter_mut().find(|(k, _)| k == key) {
             Some(slot) => slot.1 = value.to_string(),
-            None => self.entries.push((key.to_string(), value.to_string())),
+            // Not in `order` either, so `dump` puts it at the end.
+            None => self.kv.push((key.to_string(), value.to_string())),
         }
     }
 
+    /// `kv.pop(key, '')` — and crucially NOT `order.remove(key)`. app.py keeps
+    /// the line order even for keys it strips, which is why switching
+    /// Networking off and back on puts MANAGER_TOKEN and HOST back on the lines
+    /// they were on instead of appending three new ones at the bottom. A single
+    /// list would silently re-order a real user's config file.
     fn remove(&mut self, key: &str) {
-        self.entries.retain(|(k, _)| k != key);
+        self.kv.retain(|(k, _)| k != key);
     }
 
-    /// `_write_security_env`: `KEY=value\n` per key, in parse order. Python
-    /// walks `order + [keys not in order]`, which is the same list: its dict is
-    /// insertion-ordered, so the second part is always empty.
+    /// `_write_security_env`: `KEY=value\n` per key — the surviving `order`
+    /// first, then keys that were never in the file.
     fn dump(&self) -> String {
         let mut body = String::new();
-        for (k, v) in &self.entries {
-            body.push_str(k);
-            body.push('=');
-            body.push_str(v);
-            body.push('\n');
+        let mut emitted: Vec<&str> = Vec::new();
+        for k in &self.order {
+            if let Some((_, v)) = self.kv.iter().find(|(ek, _)| ek == k) {
+                body.push_str(k);
+                body.push('=');
+                body.push_str(v);
+                body.push('\n');
+                emitted.push(k);
+            }
+        }
+        for (k, v) in &self.kv {
+            if !emitted.iter().any(|e| e == k) {
+                body.push_str(k);
+                body.push('=');
+                body.push_str(v);
+                body.push('\n');
+            }
         }
         body
     }
@@ -450,6 +487,274 @@ fn wall_local(body: &[u8], path: &Path) -> Response {
     }))
 }
 
+// ---- J.2: the Networking toggle and the token rotation -------------------
+//
+//   POST /api/phone-access          app.py:6637  `phone_access_set`
+//   POST /api/phone-access/rotate   app.py:6710  `phone_access_rotate`
+//
+// Both write the same `config/security.env` the E.4 writes above own, and both
+// decide from the FILE rather than from process env — which is how the shell's
+// GET side already reads it (`net_status::phone_state`). Three of app.py's
+// process-local effects have no analogue here, and none of them is a gap:
+//
+//  * app.py mutates its `MANAGER_TOKEN` global so its gate flips without a
+//    restart. The shell has no such global: every read goes through
+//    `wall::security_env_value`, so a written (or stripped) token is live on
+//    the next request — which is what "immediately" meant.
+//  * the disable arm tells the backend's peers module to stop probing. With
+//    MANAGER_PEERS_OWNER=shell the poller re-reads security.env every tick and
+//    the probes die on their own; with the backend owning them, the restart
+//    this route fires clears them a second later. Nothing for the shell to do.
+//  * rotation does NOT restart anything, so a backend-owned peers poller keeps
+//    probing with the OLD token until its next start. Recorded, not papered
+//    over; on this rig peers are shell-owned, so the new token lands on the
+//    next tick.
+//
+// Windows keeps relaying both routes: the restart primitive is systemd and the
+// firewall note (`_lan_fw_note` → `netsh`) lives on the Python side, so the
+// handler is `cfg(unix)` and the route registration is too — the lesson from
+// I.5b is that gating only the route leaves the body reaching unix-only code.
+
+/// app.py `_PHONE_KEYS` (l.6384): the keys this toggle owns. Everything else in
+/// the file (the wall-local switch, hand-written keys) survives untouched.
+#[cfg(unix)]
+const PHONE_KEYS: [&str; 3] = ["HOST", "HOSTNAME", "MANAGER_TOKEN"];
+
+/// `secrets.token_urlsafe(24)`: urlsafe base64 of N random bytes with the `=`
+/// padding stripped. Python's alphabet is `A-Za-z0-9-_`; 24 bytes is a whole
+/// number of groups so the real call yields exactly 32 chars, but the padding
+/// rule is written out because the length is not always a multiple of 3.
+#[cfg(unix)]
+fn token_urlsafe(nbytes: usize) -> String {
+    const ALPHA: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut bytes = vec![0u8; nbytes];
+    if getrandom::fill(&mut bytes).is_err() {
+        // Same last resort peers.rs uses for token_hex; Python would raise.
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+            ^ (std::process::id() as u64) << 32;
+        for (i, b) in bytes.iter_mut().enumerate() {
+            *b = (seed >> ((i % 8) * 8)) as u8 ^ (i as u8).wrapping_mul(37);
+        }
+    }
+    let mut out = String::with_capacity((nbytes + 2) / 3 * 4);
+    for chunk in bytes.chunks(3) {
+        let b1 = *chunk.get(1).unwrap_or(&0);
+        let b2 = *chunk.get(2).unwrap_or(&0);
+        let n = ((chunk[0] as u32) << 16) | ((b1 as u32) << 8) | b2 as u32;
+        for i in 0..(chunk.len() * 8 + 5) / 6 {
+            out.push(ALPHA[((n >> (18 - 6 * i)) & 0x3f) as usize] as char);
+        }
+    }
+    out
+}
+
+/// `_phone_state` against an already-parsed file: the token decides, and
+/// 'enabled' additionally requires the `HOST=0.0.0.0` bind the toggle writes.
+#[cfg(unix)]
+fn phone_state_of(env: &SecurityEnv) -> (String, bool) {
+    let tok = env.get("MANAGER_TOKEN");
+    let enabled = !tok.is_empty() && env.get("HOST") == "0.0.0.0";
+    (tok, enabled)
+}
+
+/// The command this route fires, split out so the unit tests can look at the
+/// string without restarting the Manager they are running under.
+///
+/// No `MANAGER_RESTART_UNITS` here: app.py scopes that override to the updater
+/// and `/api/manager/restart` (l.6421) precisely so the other restart callers —
+/// phone access and autostart — still mean the Manager's own two units.
+#[cfg(unix)]
+fn manager_restart_command(fam: &str) -> String {
+    format!("sleep 1.5; systemctl --user restart {fam}-backend {fam}-frontend")
+}
+
+/// app.py's detached restart. The `sleep 1.5` is not decoration: this restart
+/// takes down the process that answered the request, and the token plus the QR
+/// link have to reach the browser first.
+#[cfg(unix)]
+fn restart_manager_units(fam: &str) {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let _ = Command::new("bash")
+        .arg("-c")
+        .arg(manager_restart_command(fam))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0) // pc.detached_kwargs(): outlive the process it replaces
+        .spawn();
+}
+
+/// `phone_access_set` — the Networking card's toggle.
+#[cfg(unix)]
+pub async fn handle_phone_access_set(
+    State(proxy): State<proxy::Proxy>,
+    req: axum::extract::Request,
+) -> Response {
+    let Some(path) = wall::security_env_path() else {
+        return config_write::relay_untouched(proxy, req).await;
+    };
+    wall::serve_local_write(proxy, req, MAX_WRITE_BODY, move |b| {
+        phone_set(
+            &b,
+            &path,
+            &|| crate::updater_write::active_unit_family(),
+            &|fam| restart_manager_units(fam),
+        )
+    })
+    .await
+}
+
+/// `probe` and `fire` are parameters so the unit tests can answer systemd
+/// without asking the live host which units it runs — or restarting the Manager
+/// they are running under. The parity test proves both against a `systemctl`
+/// shim.
+#[cfg(unix)]
+fn phone_set(
+    body: &[u8],
+    path: &Path,
+    probe: &dyn Fn() -> Option<&'static str>,
+    fire: &dyn Fn(&str),
+) -> Response {
+    // `request.get_json(silent=True) or {}` — a garbage body asks for nothing.
+    let data: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    let want = match &data {
+        Value::Object(map) => py_truth(map.get("enabled").unwrap_or(&Value::Null)),
+        _ => false,
+    };
+    let mut env = SecurityEnv::parse(&std::fs::read_to_string(path).unwrap_or_default());
+    let (cur_tok, cur_enabled) = phone_state_of(&env);
+    if want && cur_enabled {
+        // Already on: re-issue the pairing URL with the SAME token, no service
+        // churn, and — matching app.py — systemd is never asked. (On Windows
+        // this is also the arm that rebuilds the firewall rules; not ported.)
+        return config_read::json_response(serde_json::json!({
+            "success": true,
+            "enabled": true,
+            "token": cur_tok,
+            "pairing_url": crate::net_status::phone_pairing_url(&cur_tok),
+            "message": "Networking was already on.",
+        }));
+    }
+    // app.py resolves the unit family twice on this path (`_systemd_units_active`,
+    // then `_unit_names` resolving it again); once answers both. Nothing above
+    // this line runs a CLI.
+    let Some(fam) = probe() else {
+        return config_read::json_status(
+            StatusCode::BAD_REQUEST,
+            serde_json::json!({
+                "success": false,
+                "message": "Networking needs the service install \u{2014} AppImage \
+                            and ad-hoc runs stay loopback-only.",
+            }),
+        );
+    };
+    for key in PHONE_KEYS {
+        env.remove(key);
+    }
+    let mut tok = String::new();
+    if want {
+        // Keep an existing token, so a disable/enable round-trip does not
+        // evict every phone that already scanned the QR.
+        tok = if cur_tok.is_empty() {
+            format!("mk-{}", token_urlsafe(24))
+        } else {
+            cur_tok
+        };
+        env.set("HOST", "0.0.0.0");
+        env.set("HOSTNAME", "0.0.0.0");
+        env.set("MANAGER_TOKEN", &tok);
+    }
+    if let Err(msg) = write_security_env(path, &env) {
+        return config_read::json_status(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            serde_json::json!({"success": false, "message": msg}),
+        );
+    }
+    fire(fam);
+    config_read::json_response(serde_json::json!({
+        "success": true,
+        "enabled": want,
+        "token": tok,
+        "pairing_url": crate::net_status::phone_pairing_url(&tok),
+        "restarting": true,
+        "message": if want {
+            "Networking on \u{2014} scan the QR (or open the link) on the device. Both \
+             services restart now; reload the dashboard after a few seconds."
+        } else {
+            "Networking off \u{2014} LAN callers are refused again; sockets re-bind to \
+             loopback shortly."
+        },
+    }))
+}
+
+/// `phone_access_rotate` — a new token, old pairings die now.
+#[cfg(unix)]
+pub async fn handle_phone_access_rotate(
+    State(proxy): State<proxy::Proxy>,
+    req: axum::extract::Request,
+) -> Response {
+    let Some(path) = wall::security_env_path() else {
+        return config_write::relay_untouched(proxy, req).await;
+    };
+    wall::serve_local_write(proxy, req, MAX_WRITE_BODY, move |b| {
+        phone_rotate(&b, &path)
+    })
+    .await
+}
+
+#[cfg(unix)]
+fn phone_rotate(_body: &[u8], path: &Path) -> Response {
+    let mut env = SecurityEnv::parse(&std::fs::read_to_string(path).unwrap_or_default());
+    if !phone_state_of(&env).1 {
+        return config_read::json_status(
+            StatusCode::BAD_REQUEST,
+            serde_json::json!({"success": false, "message": "Networking is off."}),
+        );
+    }
+    let tok = format!("mk-{}", token_urlsafe(24));
+    // `kv['MANAGER_TOKEN'] = tok` on a key that already exists: the line keeps
+    // its position in the file, which is what SecurityEnv::set does.
+    env.set("MANAGER_TOKEN", &tok);
+    if let Err(msg) = write_security_env(path, &env) {
+        return config_read::json_status(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            serde_json::json!({"success": false, "message": msg}),
+        );
+    }
+    config_read::json_response(serde_json::json!({
+        "success": true,
+        "token": tok,
+        "pairing_url": crate::net_status::phone_pairing_url(&tok),
+        "message": "New token issued \u{2014} old pairings stop immediately; scan the \
+                    new link on phones.",
+    }))
+}
+
+/// Windows answers both POSTs by relaying: the restart this route fires is
+/// systemd, and the firewall note app.py appends is `netsh` work the Python
+/// backend owns (docs/windows-parity-plan.md port-or-hide table). Keeping these
+/// as relay stubs instead of cfg-ing the registration keeps one route table for
+/// both platforms — the pattern the peers POST and the auth writes already use.
+#[cfg(not(unix))]
+pub async fn handle_phone_access_set(
+    State(proxy): State<proxy::Proxy>,
+    req: axum::extract::Request,
+) -> Response {
+    config_write::relay_untouched(proxy, req).await
+}
+
+#[cfg(not(unix))]
+pub async fn handle_phone_access_rotate(
+    State(proxy): State<proxy::Proxy>,
+    req: axum::extract::Request,
+) -> Response {
+    config_write::relay_untouched(proxy, req).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -697,5 +1002,335 @@ mod tests {
     fn fmt_days(days: i64) -> String {
         let (y, m, d) = civil_from_days(days);
         format!("{y:04}-{m:02}-{d:02}")
+    }
+
+    // ---- J.2: the Networking toggle and the rotation ----------------------
+    //
+    // `fam` is passed in and `restart` is false: probing systemd here would ask
+    // the live host which units it runs, and restarting them from a test would
+    // bounce the Manager the tests are running under. Both are proven against a
+    // `systemctl` shim in tests/test_shell_parity_phase_j2.py.
+
+    #[cfg(unix)]
+    fn sec_env(name: &str, body: &str) -> std::path::PathBuf {
+        let path = tmp(name);
+        std::fs::write(&path, body).unwrap();
+        path
+    }
+
+    /// The `probe` seam: answer the unit family without asking the live host.
+    #[cfg(unix)]
+    fn probe_of(fam: Option<&'static str>) -> impl Fn() -> Option<&'static str> {
+        move || fam
+    }
+
+    /// The `fire` seam for tests that are not watching the restart.
+    #[cfg(unix)]
+    fn no_fire() -> impl Fn(&str) {
+        |_| {}
+    }
+
+    /// A `fire` seam that records, so a test can see the restart was aimed at
+    /// the family the probe named.
+    #[cfg(unix)]
+    fn fired_recorder() -> (std::rc::Rc<std::cell::RefCell<Vec<String>>>, impl Fn(&str)) {
+        let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let out = log.clone();
+        (log, move |f: &str| out.borrow_mut().push(f.to_string()))
+    }
+
+    /// `mk-` + 32 urlsafe characters — `secrets.token_urlsafe(24)`.
+    #[cfg(unix)]
+    fn assert_pairing_token(tok: &str) {
+        assert!(tok.starts_with("mk-"), "{tok}");
+        let tail = &tok[3..];
+        assert_eq!(tail.len(), 32, "{tok}");
+        assert!(
+            tail.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_'),
+            "{tok}"
+        );
+    }
+
+    #[cfg(unix)]
+    fn live_token(path: &std::path::Path) -> String {
+        SecurityEnv::parse(&std::fs::read_to_string(path).unwrap()).get("MANAGER_TOKEN")
+    }
+
+    #[cfg(unix)]
+    fn phone_keys(path: &std::path::Path) -> Vec<String> {
+        std::fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .map(String::from)
+            .collect()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn enable_writes_the_three_keys_and_keeps_everything_else() {
+        let _g = lock();
+        let path = sec_env(
+            "sec-enable.env",
+            "# hand-written note\nOTHER=keep\nMANAGER_WALL_LOCAL_BROWSER=1\n",
+        );
+        let r = phone_set(
+            br#"{"enabled":true}"#,
+            &path,
+            &probe_of(Some("vllm-manager")),
+            &no_fire(),
+        );
+        assert_eq!(r.status(), StatusCode::OK);
+        let v: Value = serde_json::from_str(&body(r).await).unwrap();
+        assert_eq!(v["success"], serde_json::json!(true));
+        assert_eq!(v["enabled"], serde_json::json!(true));
+        assert_eq!(v["restarting"], serde_json::json!(true));
+        let tok = v["token"].as_str().unwrap().to_string();
+        assert_pairing_token(&tok);
+        assert_eq!(live_token(&path), tok, "the file is the truth");
+        // The untouched lines keep their place and the comment survives; the
+        // three keys this route owns land after them, in app.py's set order.
+        let lines = phone_keys(&path);
+        assert_eq!(&lines[..2], ["OTHER=keep", "MANAGER_WALL_LOCAL_BROWSER=1"]);
+        assert_eq!(&lines[2..4], ["HOST=0.0.0.0", "HOSTNAME=0.0.0.0"]);
+        assert_eq!(lines[4], format!("MANAGER_TOKEN={tok}"));
+        // pairing_url is LAN-IP dependent, so only the shape is checked here.
+        let url = v["pairing_url"].as_str().unwrap();
+        if !url.is_empty() {
+            assert!(url.ends_with(&format!("?token={tok}")), "{url}");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn enabling_again_is_a_no_op_that_re_shows_the_same_token() {
+        let _g = lock();
+        let path = sec_env("sec-twice.env", "OTHER=keep\n");
+        let r1 = phone_set(
+            br#"{"enabled":true}"#,
+            &path,
+            &probe_of(Some("vllm-manager")),
+            &no_fire(),
+        );
+        assert_eq!(r1.status(), StatusCode::OK);
+        let first: Value = serde_json::from_str(&body(r1).await).unwrap();
+        let before = std::fs::read_to_string(&path).unwrap();
+        let fired = fired_recorder();
+        let r2 = phone_set(
+            br#"{"enabled":true}"#,
+            &path,
+            &probe_of(Some("vllm-manager")),
+            &fired.1,
+        );
+        let second: Value = serde_json::from_str(&body(r2).await).unwrap();
+        assert_eq!(second["message"], serde_json::json!("Networking was already on."));
+        assert_eq!(second["token"], first["token"], "phones stay paired");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+        assert!(second.get("restarting").is_none(), "no service churn on this arm");
+        assert!(fired.0.borrow().is_empty(), "and no restart is fired");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn disable_strips_exactly_the_phone_keys() {
+        let _g = lock();
+        let path = sec_env("sec-off.env", "OTHER=keep\nMANAGER_WALL_LOCAL_BROWSER=1\n");
+        let r = phone_set(
+            br#"{"enabled":true}"#,
+            &path,
+            &probe_of(Some("vllm-manager")),
+            &no_fire(),
+        );
+        assert_eq!(r.status(), StatusCode::OK);
+        let _ = body(r).await;
+        let fired = fired_recorder();
+        let r = phone_set(
+            br#"{"enabled":false}"#,
+            &path,
+            &probe_of(Some("vllm-manager")),
+            &fired.1,
+        );
+        assert_eq!(&*fired.0.borrow(), &["vllm-manager".to_string()], "switching off restarts both units too");
+        let v: Value = serde_json::from_str(&body(r).await).unwrap();
+        assert_eq!(v["token"], serde_json::json!(""));
+        assert_eq!(v["pairing_url"], serde_json::json!(""));
+        assert_eq!(
+            phone_keys(&path),
+            ["OTHER=keep", "MANAGER_WALL_LOCAL_BROWSER=1"],
+            "the toggle's three keys go, nothing else does"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn without_a_service_install_the_toggle_refuses_to_bind() {
+        let _g = lock();
+        let path = sec_env("sec-nounits.env", "OTHER=keep\n");
+        let before = std::fs::read_to_string(&path).unwrap();
+        let r = phone_set(br#"{"enabled":true}"#, &path, &probe_of(None), &no_fire());
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+        let v: Value = serde_json::from_str(&body(r).await).unwrap();
+        assert_eq!(v["success"], serde_json::json!(false));
+        assert!(
+            v["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("Networking needs the service install"),
+            "{v}"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before, "no half-bind");
+    }
+
+    /// The drift the J.2 parity test caught. `_read_security_env` returns the
+    /// file's key `order` alongside its `kv`, and `_phone_state` pops from `kv`
+    /// but never from `order` — so a key that is still in the file keeps its
+    /// original line when this route re-sets it, and only the keys that were
+    /// absent get appended. A single ordered list put the token at the bottom
+    /// and reordered a real user's config file on every toggle.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_key_already_in_the_file_keeps_its_line() {
+        let _g = lock();
+        let path = sec_env(
+            "j2_position",
+            "HOST=0.0.0.0\nMANAGER_TOKEN=mk-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n\
+             OTHER=keep\nHOSTNAME=0.0.0.0\n",
+        );
+        let fired = fired_recorder();
+        let r = phone_set(
+            br#"{"enabled":false}"#,
+            &path,
+            &probe_of(Some("vllm-manager")),
+            &fired.1,
+        );
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "OTHER=keep\n",
+            "the stripped keys vanish and the rest keeps its order"
+        );
+        // A fresh enable: the three keys were stripped and the file was
+        // rewritten, so their old lines no longer exist to return to — they are
+        // appended, in the order app.py assigns them.
+        let r = phone_set(
+            br#"{"enabled":true}"#,
+            &path,
+            &probe_of(Some("vllm-manager")),
+            &fired.1,
+        );
+        assert_eq!(r.status(), StatusCode::OK);
+        let keys = |p: &std::path::Path| -> Vec<String> {
+            SecurityEnv::parse(&std::fs::read_to_string(p).unwrap())
+                .dump()
+                .lines()
+                .map(|l| l.split('=').next().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(
+            keys(&path),
+            vec!["OTHER", "HOST", "HOSTNAME", "MANAGER_TOKEN"],
+            "nothing to inherit, so they land at the end"
+        );
+        // Now a toggle where the token was never stripped away first: line 2
+        // stays line 2, and the two keys that were absent get appended.
+        let keep = sec_env(
+            "j2_keep_line",
+            "OTHER=keep\nMANAGER_TOKEN=mk-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
+        );
+        let r = phone_set(
+            br#"{"enabled":true}"#,
+            &keep,
+            &probe_of(Some("vllm-manager")),
+            &fired.1,
+        );
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(
+            std::fs::read_to_string(&keep).unwrap(),
+            "OTHER=keep\nMANAGER_TOKEN=mk-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n\
+             HOST=0.0.0.0\nHOSTNAME=0.0.0.0\n",
+            "the surviving key holds its place"
+        );
+        assert_eq!(fired.0.borrow().len(), 3, "each toggle restarts once");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn rotation_needs_a_live_token_and_rewrites_it_in_place() {
+        let _g = lock();
+        let path = sec_env("sec-rotate.env", "OTHER=keep\n");
+        let r = phone_rotate(b"{}", &path);
+        assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            serde_json::from_str::<Value>(&body(r).await).unwrap()["message"],
+            serde_json::json!("Networking is off.")
+        );
+        let r = phone_set(
+            br#"{"enabled":true}"#,
+            &path,
+            &probe_of(Some("vllm-manager")),
+            &no_fire(),
+        );
+        let first: Value = serde_json::from_str(&body(r).await).unwrap();
+        let old = first["token"].as_str().unwrap().to_string();
+        let r = phone_rotate(b"{}", &path);
+        let v: Value = serde_json::from_str(&body(r).await).unwrap();
+        let fresh = v["token"].as_str().unwrap().to_string();
+        assert_pairing_token(&fresh);
+        assert_ne!(fresh, old, "the old pairing is dead");
+        assert_eq!(live_token(&path), fresh);
+        // `kv['MANAGER_TOKEN'] = tok` on a key that exists: same line position,
+        // no duplicate.
+        let lines = phone_keys(&path);
+        assert_eq!(lines[3], format!("MANAGER_TOKEN={fresh}"), "{lines:?}");
+        assert_eq!(lines.iter().filter(|l| l.starts_with("MANAGER_TOKEN=")).count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn token_urlsafe_is_pythons_urlsafe_base64() {
+        let a = token_urlsafe(24);
+        let b = token_urlsafe(24);
+        assert_eq!(a.len(), 32, "24 bytes -> 32 chars, padding stripped");
+        assert_ne!(a, b);
+        assert!(a
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_'));
+        // The padding rule for the lengths Python's callers might ask for:
+        // 1 byte -> 2 chars, 2 -> 3, 3 -> 4, and never a '='.
+        for (n, want) in [
+            (1usize, 2usize),
+            (2, 3),
+            (3, 4),
+            (6, 8),
+            (12, 16),
+            (18, 24),
+            (24, 32),
+        ] {
+            let t = token_urlsafe(n);
+            assert_eq!(t.len(), want, "nbytes={n}");
+            assert!(!t.contains('='), "nbytes={n}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_restart_command_is_what_app_py_detaches() {
+        assert_eq!(
+            manager_restart_command("vllm-manager"),
+            "sleep 1.5; systemctl --user restart vllm-manager-backend vllm-manager-frontend"
+        );
+        assert_eq!(
+            manager_restart_command("llm-manager"),
+            "sleep 1.5; systemctl --user restart llm-manager-backend llm-manager-frontend"
+        );
     }
 }

@@ -8,7 +8,7 @@ the verbs that layer does not carry — so a route counts as SHELL when the shel
 registers its method, and as RELAY when it falls through to
 `/api/{*rest} -> any(api_any)`. Regenerate with `tools/gen_route_ledger.py`._
 
-**55 answered by the shell · 83 relayed to the Python backend · 138 non-GET routes**
+**58 answered by the shell · 80 relayed to the Python backend · 138 non-GET routes**
 
 | route | app.py handler | body | answers | why |
 |---|---|---|---|---|
@@ -97,7 +97,7 @@ registers its method, and as RELAY when it falls through to
 | `/api/installer/vllm` POST | `install_vllm` | 6 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/vllm-model` POST | `vllm_model` | 6 ln | RELAY | not registered — the generic relay answers |
 | `/api/litellm/router` POST | `litellm_router_regenerate` | 31 ln | RELAY | not registered — the generic relay answers |
-| `/api/manager/restart` POST | `restart_manager` | 22 ln | SHELL | `updater_write::handle_restart_manager` answers in the shell |
+| `/api/manager/restart` POST | `restart_manager` | 27 ln | SHELL | `updater_write::handle_restart_manager` answers in the shell |
 | `/api/media/backend/start` POST | `media_backend_start` | 85 ln | RELAY | not registered — the generic relay answers |
 | `/api/media/backend/stop` POST | `media_backend_stop` | 26 ln | RELAY | not registered — the generic relay answers |
 | `/api/media/gallery/reveal` POST | `media_gallery_reveal` | 4 ln | SHELL | `handle_reveal` answers in the shell |
@@ -120,8 +120,8 @@ registers its method, and as RELAY when it falls through to
 | `/api/peers/<pid>/retry` POST | `peers_retry` | 2 ln | SHELL | `peers::handle_retry` answers in the shell |
 | `/api/peers/add` POST | `peers_add` | 3 ln | SHELL | `peers::handle_add` answers in the shell |
 | `/api/peers/pair` POST | `peers_pair` | 3 ln | SHELL | `peers::handle_pair` answers in the shell |
-| `/api/phone-access` POST | `phone_access_set` | 69 ln | RELAY | not registered — the generic relay answers |
-| `/api/phone-access/rotate` POST | `phone_access_rotate` | 15 ln | RELAY | not registered — the generic relay answers |
+| `/api/phone-access` POST | `phone_access_set` | 69 ln | SHELL | `auth_write::handle_phone_access_set` answers in the shell |
+| `/api/phone-access/rotate` POST | `phone_access_rotate` | 15 ln | SHELL | `auth_write::handle_phone_access_rotate` answers in the shell |
 | `/api/service/<service_key>/config` POST | `save_service_config` | 19 ln | SHELL | `service_cfg::card_config` answers in the shell |
 | `/api/service/<service_key>/context` POST | `set_service_context` | 32 ln | SHELL | `service_cfg::context` answers in the shell |
 | `/api/service/<service_key>/cpu-offload` POST | `set_service_cpu_offload` | 33 ln | SHELL | `service_cfg::cpu_offload` answers in the shell |
@@ -142,7 +142,7 @@ registers its method, and as RELAY when it falls through to
 | `/api/services/generate` POST | `generate_service` | 87 ln | RELAY | not registered — the generic relay answers |
 | `/api/settings` POST | `update_settings` | 37 ln | SHELL | `settings_write::handle_update` answers in the shell |
 | `/api/stop_all` POST | `stop_all` | 10 ln | SHELL | `launcher::handle_stop_all` answers in the shell |
-| `/api/tailscale/serve` POST | `tailscale_serve_post` | 72 ln | RELAY | not registered — the generic relay answers |
+| `/api/tailscale/serve` POST | `tailscale_serve_post` | 72 ln | SHELL | `tailscale::handle_serve_post` answers in the shell |
 | `/api/theme/hermes` POST | `theme_hermes_set` | 28 ln | SHELL | `hermes_cli_write::handle_theme_set` answers in the shell |
 | `/api/totals/archives` DELETE | `clear_totals_archives` | 12 ln | SHELL | `totals_ledger::handle_archives_clear` answers in the shell |
 | `/api/totals/archives/<int:index>` DELETE | `delete_totals_archive` | 14 ln | SHELL | `totals_ledger::handle_archive_delete` answers in the shell |
@@ -167,7 +167,7 @@ registers its method, and as RELAY when it falls through to
   registration — plus a job table the UI polls. Their read sides (last-logs, the
   Radiance model catalog, status snapshots) are already answered by the shell; what is
   left is the job engine itself (Phase I.4).
-- **28 small config/JSON writes**: the portable backlog — each one a validated
+- **25 small config/JSON writes**: the portable backlog — each one a validated
   body plus an atomic file rewrite, or a CLI subprocess whose sibling routes the shell
   already runs. `tools/write_route_triage.py` ranks them by what the handler's call
   closure touches; its `pure` column is a first filter, not a verdict —

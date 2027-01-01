@@ -101,6 +101,7 @@ pub mod proxy;
 pub mod services;
 pub mod stale;
 pub mod system_state;
+pub mod tailscale;
 pub mod service_cfg;
 pub mod settings_write;
 pub mod sha256;
@@ -648,11 +649,39 @@ pub async fn run() {
         )
         .route(
             "/api/phone-access",
-            get(net_status::handle_phone_access).fallback(api_any),
+            get(net_status::handle_phone_access)
+                .post(auth_write::handle_phone_access_set)
+                .fallback(api_any),
+        )
+        // Phase J.2: the Networking toggle and the token rotation. All their
+        // state is the same config/security.env the E.4 writes above own, and
+        // the shell's gate already reads that file per request — which is what
+        // made app.py's "the token is live immediately" true. On Windows both
+        // POSTs relay (systemd restart, `netsh` firewall note); the handlers
+        // there are thin relay stubs so the route table stays one table.
+        .route(
+            "/api/phone-access/rotate",
+            post(auth_write::handle_phone_access_rotate).fallback(api_any),
         )
         .route(
             "/api/network-info",
             get(net_status::handle_network_info).fallback(api_any),
+        )
+        // Phase J.1: the Tailscale rail. Every field is a CLI probe
+        // (`tailscale status --json`, `tailscale serve status`, `systemctl
+        // is-active`) plus /etc/os-release, and the only in-process state is
+        // each process's own 60 s memo of that probe — so the shell answers
+        // both routes outright, no stand-down flag. The POST is what the
+        // panel's toggle calls; before this it relayed to Flask, which also
+        // means the model-access panel's serve_url can now lag a shell-side
+        // serve change by up to that memo's TTL until model-access moves too.
+        .route(
+            "/api/tailscale/status",
+            get(tailscale::handle_status).fallback(api_any),
+        )
+        .route(
+            "/api/tailscale/serve",
+            post(tailscale::handle_serve_post).fallback(api_any),
         )
         // Phase D.16: the Hermes card. Its three GETs read this box's
         // ~/.hermes trees, the .desktop launcher, the process table and two

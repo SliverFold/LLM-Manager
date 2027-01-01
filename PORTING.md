@@ -2414,8 +2414,106 @@ Ranking:
   Parity: `tests/test_shell_parity_service_cfg_write.py` now 13 green (+2), and
   the file's own manifest test names both routes in `answered_by_rust`; the
   context test points HOME/PATH at empty dirs so a profile sync can never
-  touch the real `~/.hermes`. Windows gate clean (0 errors, 0 warnings).
-  route_ledger now 55 SHELL / 83 RELAY of 138.
+  touch the real `~/.hermes`. Windows gate clean (0 errors, 0 warnings) — that
+  claim was wrong: `context`'s profile-sync call is inside the handler body,
+  and the body compiles on Windows even though the route is `cfg(unix)`, so
+  `hermes_profile` was an unresolved path. Fixed in J.1 (`#[cfg(unix)]` on the
+  block); the gate is now run as the LAST command of every phase, after the
+  last edit.
+- J.1 Tailscale rail (LIVE in the binary, 01-01): `GET /api/tailscale/status`
+  (app.py l.7049) and `POST /api/tailscale/serve` (l.7055) are answered by
+  `crates/manager-server/src/tailscale.rs`. No stand-down flag — every field
+  comes from the `tailscale` CLI plus `systemctl is-active` and
+  `/etc/os-release`, so there is no engine state to disagree about; the only
+  in-process state is each process's own 60-second memo of that probe.
+  Traps worth keeping:
+  * `_ts_run`'s timeout text is part of the API answer (`message` carries it
+    verbatim on rc 124/125 and in the 500), so it is rebuilt byte-for-byte —
+    including the list repr of the argv and `str(8.0)` printing `8.0` where
+    the int timeout prints `30`.
+  * The route table is probed only where app.py probes it: an eager
+    `tailscale serve status` puts CLI calls on the wire for requests python
+    rejects with a 400 before it ever looks at the tailnet.
+  * Validation ORDER is the answer: bad-port 400s come first, then the
+    not-installed 409, then the password-wall 409 — and a *falsy* `https_port`
+    (`[]`, `0`, `""`) is skipped by `if raw_hp:`, not refused, while a truthy
+    one `int()` chokes on is a 400.
+  * `?refresh=0` forces a re-probe, because `bool("0")` is True in python;
+    `py_int`/`py_bool` follow python's coercions, not Rust's `parse()`.
+  * A bare `tailscale serve status` line has parsed port `""` and really
+    means 443, so `remove` resolves its front from the live table (a 9443
+    front with no 443 route is not-installed, not a silent success).
+  * On the Windows daemon the CLI exit code — not `systemctl` — is the
+    backend-state signal; that path is not testable from this rig.
+  * Cross-process note: the model-access panel's `serve_url` comes from the
+    *backend's* memo, so a shell-side serve change can read up to 60 s stale
+    there until model-access itself moves.
+  Parity: `tests/test_shell_parity_phase_j1.py` (7) answers both engines
+  against a canned `tailscale` stub on PATH and compares the recorded argv
+  sequences as well as the bytes — a response-only test would pass on a stub
+  that echoes success without being asked; the memo/TTL/invalidation behaviour
+  is proven by those argv logs, since the stub's replies never change.
+  The file's own first lesson: pinning `PORT`/`LLM_MANAGER_DASHBOARD_PORT` in
+  the parent env for `import app` and leaving them there broke three D.15
+  matrix cases, because pytest imports every collected file before its first
+  test — an earlier file's engines inherit the later file's pins. The pin is
+  now save/restore-wrapped with a canary test, and `PORT` (read at call time,
+  unlike the import-time `DASHBOARD_PORT`) is re-pinned per test with
+  `monkeypatch.setenv` for the in-process oracle.
+  9 unit tests (lib suite 265 green); the two password-
+  gated serve cases use a throwaway auth.json for both engines, never the
+  real `~/.local/share/llm-manager/auth.json`.
+  route_ledger now 56 SHELL / 82 RELAY of 138.
+- J.2 Networking toggle + token rotation (auth_write.rs). The card a phone
+  pairs with: `POST /api/phone-access` and `/rotate`, both answered by the shell
+  now. `config/security.env` is the whole state of the feature, so the shell
+  reads and rewrites it through the same `SecurityEnv` the wall's gate already
+  parses — no new shared state, and the GET that renders the card was already
+  shell-owned (D.15). Three behaviours a response-only port would miss:
+  * the token is *reused* when the file already has one, so already-paired
+    phones survive a re-toggle; only a scratch enable generates `mk-` +
+    `token_urlsafe(24)`. Which is also a trap in the test itself: a fixture
+    token with a 31-char tail is not a valid token, so both engines quietly
+    regenerated and the raw-byte compare would have been comparing two lies;
+  * switching on restarts the Manager's own two units — detached behind
+    `sleep 1.5` so the QR link reaches the browser before the answering process
+    goes down — aimed at the *live* family (`systemctl --user is-active
+    <fam>-backend` decides between `vllm-manager` and `llm-manager`,
+    repo/installer vs AppImage); the disable arm restarts too;
+  * with no `<fam>-backend` unit active (an AppImage that never installed
+    services, or an ad-hoc run) it answers the same 400 instead of binding a
+    socket nothing supervises.
+  The drift this suite caught, fixed here: `_read_security_env` returns the
+  file's key `order` next to its `kv`, and `_phone_state` pops from `kv` but
+  never from `order` — so a key that is still in the file keeps its original line
+  when this route re-sets it, and only keys that were absent get appended. With
+  one ordered list (what this port had), re-enabling with a token already on
+  disk moved `MANAGER_TOKEN` to the bottom and reordered a real user's config
+  file. `SecurityEnv` now carries both stores, and
+  `a_key_already_in_the_file_keeps_its_line` pins it — including the mirror
+  case, where the toggle ran off first and there is no line left to inherit.
+  Deliberate difference, stated not hidden: app.py resolves the unit family
+  twice per request (`_systemd_units_active`, then `_unit_names` resolving it
+  again for the restart line); the shell asks once, and the already-on arm never
+  asks systemd at all — the probe is a parameter, resolved only on the arms that
+  need it. A first cut probed up front, which cost a `systemctl` call every time
+  the card was opened and answered 400 before the short-circuit could.
+  `compare_pair` therefore compares the DISTINCT probe lines plus every mutation
+  in order.
+  Parity: `tests/test_shell_parity_phase_j2.py` (7) runs both engines against a
+  `systemctl` shim that execs nothing and logs its argv, and requires three
+  things at once: identical response bytes, a byte-identical `security.env`
+  afterwards (only the generated token is normalized), and the same mutations in
+  the log. A shell that answered the JSON but restarted the wrong unit family —
+  leaving the dashboard it just paired to bound to loopback — fails on the
+  third. Which units count as active is a file the test rewrites, so the
+  installed host and the ad-hoc host come from the same fixtures.
+  Windows is not ported (that arm rebuilds firewall rules and restarts through
+  Task Scheduler), so both routes stay `cfg(unix)` and relay there.
+  16 `auth_write` unit tests (7 new) with the systemd probe and the restart as
+  injected seams, so no unit test can ask the live host which units it runs or
+  bounce the Manager it runs under; the restart itself is proven against the
+  shim. route_ledger 58 SHELL / 80 RELAY of 138 (was 56/82).
 - I.4 Installer job engine (cold; jobs thread). Blocks Flask death.
 - I.5 Peers serving (/api/peer/*), log-tail synthesis, and the remaining long
   tail. Flask removed when this closes.

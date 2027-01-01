@@ -40,14 +40,14 @@ use crate::proxy;
 
 /// app.py _phone_state: the token is what security.env says, not what the
 /// process env says; 'enabled' additionally requires HOST=0.0.0.0 bound.
-fn phone_state() -> (String, bool) {
+pub(crate) fn phone_state() -> (String, bool) {
     let tok = wall::security_env_value("MANAGER_TOKEN");
     let enabled = !tok.is_empty() && wall::security_env_value("HOST") == "0.0.0.0";
     (tok, enabled)
 }
 
 /// app.py _phone_pairing_url.
-fn phone_pairing_url(tok: &str) -> String {
+pub(crate) fn phone_pairing_url(tok: &str) -> String {
     match lan_ip() {
         Some(ip) if !tok.is_empty() => format!(
             "http://{}:{}/?token={}",

@@ -58,7 +58,30 @@ use crate::totals_ledger::{local_tm, now_epoch};
 use crate::updater;
 
 const RESTART_CONFIRM_SECS: f64 = 3.0; // app.py l.10606
-const UNIT_FAMILIES: [&str; 2] = ["vllm-manager", "llm-manager"]; // app.py l.6382
+pub(crate) const UNIT_FAMILIES: [&str; 2] = ["vllm-manager", "llm-manager"]; // app.py l.6382
+
+/// app.py `_active_unit_family` (l.6391): which family actually has a live
+/// `-backend` unit; None when neither does (an ad-hoc run, no service install).
+/// Shared with the Networking toggle (auth_write), which aims at
+/// `<fam>-backend <fam>-frontend` and must see the same family the updater
+/// would restart.
+#[cfg(unix)]
+pub(crate) fn active_unit_family() -> Option<&'static str> {
+    for candidate in UNIT_FAMILIES {
+        let unit = format!("{candidate}-backend");
+        let out = std::process::Command::new("systemctl")
+            .args(["--user", "is-active", &unit])
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+        // Python swallows any failure here (missing systemctl, timeout) and
+        // keeps looking.
+        if out.as_deref() == Some("active") {
+            return Some(candidate);
+        }
+    }
+    None
+}
 
 /// Python `s[:n]` — character count, not bytes.
 fn py_head(s: &str, n: usize) -> String {
@@ -243,22 +266,7 @@ fn restart_units() -> Vec<String> {
             return units;
         }
     }
-    let mut fam = UNIT_FAMILIES[0];
-    for candidate in UNIT_FAMILIES {
-        let unit = format!("{candidate}-backend");
-        if let Some((rc, out)) = std::process::Command::new("systemctl")
-            .args(["--user", "is-active", &unit])
-            .output()
-            .ok()
-            .map(|o| (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).trim().to_string()))
-        {
-            let _ = rc;
-            if out == "active" {
-                fam = candidate;
-                break;
-            }
-        }
-    }
+    let fam = active_unit_family().unwrap_or(UNIT_FAMILIES[0]);
     vec![format!("{fam}-backend")]
 }
 
