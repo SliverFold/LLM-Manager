@@ -57,6 +57,10 @@ def main():
         "    pub tp: i64,",
         "    pub kind: &'static str,",
         "    pub family: &'static str,",
+        "    /// `cfg.get('kv_cache', '')` — only a few entries set it; the",
+        "    /// empty string means 'not specified' (build_service falls back",
+        "    /// to params/kv-cache 'fp8' like cfg.get('kv_cache') -> None).",
+        "    pub kv_cache: &'static str,",
         "}",
         "",
         "pub const RADIANCE_MODELS: &[RadianceModel] = &[",
@@ -70,6 +74,7 @@ def main():
         lines.append(f"        tp: {cfg['tp']},")
         lines.append(f"        kind: {rs(cfg['kind'])},")
         lines.append(f"        family: {rs(cfg.get('family', ''))},")
+        lines.append(f"        kv_cache: {rs(cfg.get('kv_cache', ''))},")
         lines.append("    },")
     lines.append("];")
     lines.append("")

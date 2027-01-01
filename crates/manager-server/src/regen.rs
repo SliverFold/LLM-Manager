@@ -2524,7 +2524,10 @@ fn strata_image_tag() -> Option<String> {
 /// per-code-tree key file when the shared one does not exist yet. The makedirs
 /// is NOT swallowed (python raises and start_service answers the regen 500);
 /// the legacy copy IS (except OSError: pass).
-fn strata_service_key_file(kind: &str, key: &str) -> std::io::Result<PathBuf> {
+/// loaders/base.py `service_key_file(kind, key)` — shared config tree, not
+/// next to the code; one card, one key, whichever Manager starts it.
+/// (Renamed from strata_service_key_file when radiance joined in I.2g.)
+fn service_key_file_for(kind: &str, key: &str) -> std::io::Result<PathBuf> {
     let cfg = platform_cfg();
     let dir = match cfg
         .get("service_key_dir")
@@ -2700,7 +2703,7 @@ is reachable, or set STRATA_IMAGE_FAMILY to one of: {}.",
 
     // Per-service API key: written once at generation time; regeneration must
     // keep the existing key (clients already dial with it).
-    let key_file = strata_service_key_file("strata", key).map_err(|e| e.to_string())?;
+    let key_file = service_key_file_for("strata", key).map_err(|e| e.to_string())?;
     let mut api_key = params
         .get("existing_key")
         .and_then(Value::as_str)
@@ -3016,6 +3019,719 @@ echo "strata {model} stopped"
     Ok(Regen { service, start_path, stop_path })
 }
 
+// ---------------------------------------------------------------------------
+// I.2g — loaders/radiance.py: Radiance cards. Docker containers driven by a
+// regenerated radiance.yaml: the model's .rad container is parsed for the KV
+// fit math, card totals come from the sticky rocm-smi probe, and the fit
+// clamp can lower max-model-len. build_service (radiance.py:382-578) ported
+// line for line; parse/fit/sticky internals unit-tested below.
+// ---------------------------------------------------------------------------
+
+/// radiance.py:29-38 — the .rad container layout (rad_format.h, spec 4.2).
+const RAD_MAGIC: u32 = 0x3144_4152; // 'RAD1' LE
+const RAD_KV_SIZE: usize = 24; // RadFileKV stride
+const RAD_T_INT: u32 = 1;
+const RAD_T_STR: u32 = 2;
+const RAD_T_RANGE: u32 = 3;
+const RAD_T_F64: u32 = 100;
+
+fn rad_le32(b: &[u8], off: usize) -> u32 {
+    u32::from_le_bytes([b[off], b[off + 1], b[off + 2], b[off + 3]])
+}
+
+fn rad_le64(b: &[u8], off: usize) -> u64 {
+    let a: [u8; 8] = b[off..off + 8].try_into().unwrap();
+    u64::from_le_bytes(a)
+}
+
+/// loaders/radiance.py parse_radiance_config — RAD1 v2 metadata only (never
+/// the weight blob). The struct.error paths are unreachable here because
+/// every read sits inside the same bounds python checks.
+pub(crate) fn parse_radiance_config(rad_path: &str) -> Option<Value> {
+    use std::io::Read;
+    let header = {
+        let mut f = std::fs::File::open(rad_path).ok()?; // open OSError -> None
+        let mut h = Vec::new();
+        f.by_ref().take(256).read_to_end(&mut h).ok()?;
+        h
+    };
+    if header.len() < 232 {
+        return None;
+    }
+    if rad_le32(&header, 0) != RAD_MAGIC || rad_le32(&header, 4) != 2 {
+        return None; // python accepts only version 2
+    }
+    // RadFileHeader: str_off/str_bytes @56, meta_off/meta_count @72.
+    let str_off = rad_le64(&header, 56);
+    let str_bytes = rad_le64(&header, 64);
+    let meta_off = rad_le64(&header, 72);
+    let meta_count = rad_le64(&header, 80);
+    if meta_count == 0 || meta_count > 4096 {
+        return None;
+    }
+    let kv_span = meta_count.saturating_mul(RAD_KV_SIZE as u64);
+    // max(256, str_off+str_bytes, meta_off+meta_count*24) — saturating adds
+    // stand in for python's bignums: an overflowed span also fails the
+    // bounds check below, exactly like python's comparison.
+    let want = 256u64
+        .max(str_off.saturating_add(str_bytes))
+        .max(meta_off.saturating_add(kv_span));
+    let data = {
+        let mut f = std::fs::File::open(rad_path).ok()?;
+        let mut d = Vec::new();
+        f.by_ref().take(want).read_to_end(&mut d).ok()?;
+        d
+    };
+    let len = data.len() as u64;
+    if str_off.saturating_add(str_bytes) > len || meta_off.saturating_add(kv_span) > len {
+        return None;
+    }
+    // s(off): NUL-terminated string in the blob; off==0 means empty. A find
+    // miss in python slices [start:-1] — mirror by ending at len-1.
+    let s = |off: u64| -> String {
+        if off == 0 {
+            return String::new();
+        }
+        let start = str_off.saturating_add(off) as usize;
+        if start >= data.len() {
+            return String::new();
+        }
+        let end = match data[start..].iter().position(|&c| c == 0) {
+            Some(p) => start + p,
+            None => data.len().saturating_sub(1).max(start),
+        };
+        String::from_utf8_lossy(&data[start..end]).into_owned()
+    };
+    // struct '<QIIQ': key_off, type, pad, raw; values live at base+16.
+    let mut meta = Map::new();
+    for e in 0..meta_count as usize {
+        let base = meta_off as usize + e * RAD_KV_SIZE;
+        let key_off = rad_le64(&data, base);
+        let ktype = rad_le32(&data, base + 8);
+        let raw = rad_le64(&data, base + 16);
+        let val = match ktype {
+            RAD_T_F64 => json!(f64::from_bits(rad_le64(&data, base + 16))),
+            RAD_T_INT => json!(rad_le64(&data, base + 16) as i64), // '<q' signed
+            RAD_T_STR | RAD_T_RANGE => json!(s(raw)),
+            _ => continue,
+        };
+        meta.insert(s(key_off), val);
+    }
+    // Numeric fields may be stored as strings — coerce ("11 11 10"-style
+    // lists and enums don't parse and stay strings). python's int()/float()
+    // also accept underscores inside digits; real containers never do, so
+    // plain parses are used.
+    let keys: Vec<String> = meta.keys().cloned().collect();
+    for k in keys {
+        if let Some(Value::String(sv)) = meta.get(&k) {
+            let st = sv.trim().to_string();
+            if !st.is_empty() {
+                if let Ok(i) = st.parse::<i64>() {
+                    meta.insert(k, json!(i));
+                } else if let Ok(f) = st.parse::<f64>() {
+                    meta.insert(k, json!(f));
+                }
+            }
+        }
+    }
+    let num = |k: &str| -> Option<i64> {
+        match meta.get(k)? {
+            Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f.trunc() as i64)),
+            Value::Bool(b) => Some(*b as i64),
+            Value::String(sv) => sv.trim().parse::<i64>().ok(),
+            _ => None,
+        }
+    };
+    let mut text = Map::new();
+    for (k, v) in meta.iter() {
+        if let Some(rest) = k.strip_prefix("text_config.") {
+            text.insert(rest.to_string(), v.clone());
+        }
+    }
+    if text.is_empty() && num("n_layers").is_none() {
+        return None;
+    }
+    if let Some(Value::String(lt)) = text.get("layer_types") {
+        let words: Vec<Value> = lt
+            .split_whitespace()
+            .filter(|w| !w.is_empty())
+            .map(|w| json!(w))
+            .collect();
+        text.insert("layer_types".into(), Value::Array(words));
+    }
+    // rope_parameters -> rope_scaling, only when the model actually declares
+    // scaling (rope_type 'default' = capped at the native window). Keys are
+    // flat and dotted, exactly as the container stores them.
+    let rope_type = text
+        .get("rope_parameters.rope_type")
+        .and_then(Value::as_str)
+        .map(|s| s.to_string());
+    if let Some(rt) = rope_type {
+        if rt != "default" && !rt.is_empty() {
+            let factor = match text.get("rope_parameters.factor") {
+                Some(v) if truthy_json(v) => match v {
+                    Value::Number(n) => n.as_f64().unwrap_or(1.0),
+                    Value::String(sv) => sv.trim().parse::<f64>().unwrap_or(1.0),
+                    Value::Bool(b) => *b as i64 as f64,
+                    _ => 1.0,
+                },
+                _ => 1.0,
+            };
+            text.insert("rope_scaling".into(), json!({ "type": rt, "factor": factor }));
+        }
+    }
+    // Short-hparam fallbacks for containers without the dotted text_config table.
+    for (hf_key, src) in [
+        ("num_hidden_layers", "n_layers"),
+        ("num_key_value_heads", "n_head_kv"),
+        ("num_attention_heads", "n_head"),
+        ("hidden_size", "n_embd"),
+        ("head_dim", "head_dim"),
+        ("max_position_embeddings", "n_ctx_train"),
+    ] {
+        if !text.contains_key(hf_key) {
+            if let Some(v) = num(src) {
+                text.insert(hf_key.into(), json!(v));
+            }
+        }
+    }
+    Some(json!({
+        "architectures": match meta.get("architectures").filter(|v| truthy_json(v)) {
+            // python wraps the single stored string: [meta['architectures']].
+            Some(v) => json!([py_str(v)]),
+            None => Value::Null,
+        },
+        "model_type": meta.get("model_type").cloned().unwrap_or(Value::Null),
+        "text_config": Value::Object(text),
+    }))
+}
+
+/// radiance.py kv_per_token_bytes — 2 * kv_heads * head_dim * layers * dtype
+/// bytes, hybrid models counting only 'full' layers. A truthy but non-numeric
+/// heads/dim/layers makes python's `2 * heads` raise TypeError inside
+/// build_service's fit try/except — same net here: None (fit skipped).
+fn radiance_kv_per_token_bytes(text: &Value, kv_cache: &str) -> Option<i64> {
+    let dtype_bytes: f64 = match kv_cache {
+        "fp8" | "i8" => 1.0,
+        "i6r" => 0.75,
+        "i4r" => 0.5,
+        "auto" => 1.0,
+        "bf16" | "fp16" | "bfloat16" => 2.0,
+        _ => 2.0,
+    };
+    let num = |k: &str| -> Option<f64> {
+        text.get(k)
+            .filter(|v| truthy_json(v))
+            .and_then(Value::as_f64)
+    };
+    let heads = num("num_key_value_heads")?;
+    let dim = num("head_dim")?;
+    let mut layers = num("num_hidden_layers")?;
+    if let Some(lt) = text.get("layer_types").and_then(Value::as_array) {
+        if !lt.is_empty() {
+            let full = lt.iter().filter(|x| py_str(x).contains("full")).count() as f64;
+            if full > 0.0 {
+                layers = full;
+            }
+        }
+    }
+    Some((2.0 * heads * dim * layers * dtype_bytes) as i64)
+}
+
+/// radiance.py claim_fit_tokens (OVERHEAD_FLOOR_GB 2.5 / OVERHEAD_FRAC 0.18 /
+/// KV_FIXED_PER_SEQ_GB 0.15).
+fn radiance_claim_fit_tokens(
+    claim_gb: f64,
+    model_gb: f64,
+    kv_per_token: i64,
+    mut tp: i64,
+    max_num_seqs: i64,
+) -> i64 {
+    if tp < 1 {
+        tp = 1;
+    }
+    let ovh = (2.5f64).max(claim_gb * 0.18);
+    let headroom = claim_gb
+        - (if tp > 1 { model_gb / tp as f64 } else { model_gb })
+        - ovh
+        - 0.15 * max_num_seqs as f64;
+    if headroom <= 0.0 {
+        return 0;
+    }
+    (headroom * 1024f64.powi(3) / (kv_per_token as f64 / tp as f64)) as i64
+}
+
+// Card total VRAM is a fixed hardware constant, but a rocm-smi read of it is
+// not (radiance.py module comment): the value to trust is a sticky max,
+// persisted across restarts so a first-read-after-restart dip can't re-shrink
+// the claim. TTL 300s per card, in-process. Keyed by (sticky-file, card)
+// rather than card alone — python's module-global cache never spans a HOME
+// change inside one process, but cargo unit tests share a process, so the
+// path goes in the key to keep fixture-HOME tests isolated.
+const RAD_VRAM_TTL_S: f64 = 300.0;
+
+fn card_vram_sticky_file() -> PathBuf {
+    PathBuf::from(expand("~/.cache/llm-manager/card_vram_mib.json"))
+}
+
+fn card_vram_sticky_load(path: &Path) -> std::collections::BTreeMap<i64, i64> {
+    // python: {int(k): int(v) for k, v in json.load(f).items()}; any failure
+    // (missing file, bad JSON, non-mapping, unparseable key/value) -> {}.
+    let raw = match std::fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(_) => return Default::default(),
+    };
+    let v: Value = match serde_json::from_str(&raw) {
+        Ok(v) => v,
+        Err(_) => return Default::default(),
+    };
+    if let Value::Object(o) = v {
+        let mut out = std::collections::BTreeMap::new();
+        for (k, val) in o {
+            let kk = match k.trim().parse::<i64>() {
+                Ok(k) => k,
+                Err(_) => return Default::default(),
+            };
+            let vv = match &val {
+                Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f.trunc() as i64)),
+                Value::String(s) => s.trim().parse::<i64>().ok(),
+                _ => None,
+            };
+            match vv {
+                Some(vv) => out.insert(kk, vv),
+                None => return Default::default(),
+            };
+        }
+        out
+    } else {
+        Default::default()
+    }
+}
+
+fn card_vram_sticky_save(path: &Path, sticky: &std::collections::BTreeMap<i64, i64>) {
+    if let Some(par) = path.parent() {
+        let _ = std::fs::create_dir_all(par);
+    }
+    let obj = Value::Object(sticky.iter().map(|(k, v)| (k.to_string(), json!(v))).collect());
+    // python json.dump uses ', '/': ' separators; compact JSON re-reads to
+    // the same map and the file is a cache, not a byte oracle.
+    let _ = std::fs::write(path, serde_json::to_string(&obj).unwrap_or_default());
+}
+
+fn card_vram_cache(
+) -> &'static std::sync::Mutex<std::collections::HashMap<(String, i64), (i64, std::time::Instant)>>
+{
+    static C: std::sync::OnceLock<
+        std::sync::Mutex<
+            std::collections::HashMap<(String, i64), (i64, std::time::Instant)>,
+        >,
+    > = std::sync::OnceLock::new();
+    C.get_or_init(Default::default)
+}
+
+fn vram_total_re() -> &'static regex::Regex {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(r"GPU\[(\d+)\]\s*:\s*VRAM Total Memory \(B\):\s*(\d+)").unwrap()
+    })
+}
+
+/// Bounded capture for the sticky probe (python `_run(..., timeout=15)`):
+/// kill+None past the cap, None when the program can't spawn. rocm-smi's
+/// output is tiny, so the reader thread never blocks on the pipe.
+fn rad_run_bounded(program: &str, args: &[&str], cap: Duration) -> Option<String> {
+    use std::io::Read;
+    let mut child = std::process::Command::new(program)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let pipe = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let mut pipe = pipe;
+        let _ = pipe.read_to_end(&mut buf);
+        buf
+    });
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) => {
+                if start.elapsed() >= cap {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                return None;
+            }
+        }
+    }
+    let buf = reader.join().ok()?;
+    Some(String::from_utf8_lossy(&buf).into_owned())
+}
+
+/// radiance.py _card_vram_mib — sticky-max card total in MiB; 16 GiB default.
+/// Matches ONLY the 'VRAM Total Memory' line (the Used line also contains
+/// 'Total Memory'). A failed re-probe keeps the cached value, not the default.
+pub(crate) fn radiance_card_vram_mib(gpu_index: i64) -> i64 {
+    let path = card_vram_sticky_file();
+    let pkey = path.to_string_lossy().into_owned();
+    let key = (pkey.clone(), gpu_index);
+    {
+        let c = card_vram_cache().lock().unwrap();
+        if let Some((v, ts)) = c.get(&key) {
+            // TS and cache are always written together, so a live TS implies
+            // an entry — direct index, no None path.
+            if ts.elapsed().as_secs_f64() < RAD_VRAM_TTL_S {
+                return *v;
+            }
+        }
+    }
+    let mut sticky = card_vram_sticky_load(&path);
+    let exe = crate::gpu_state::rocm_smi_path();
+    let probe = rad_run_bounded(&exe, &["--showmeminfo", "vram"], Duration::from_secs(15));
+    if let Some(out) = probe {
+        for line in out.lines() {
+            let cap = match vram_total_re().captures(line) {
+                Some(c) => c,
+                None => continue,
+            };
+            let g: i64 = match cap[1].parse() {
+                Ok(g) => g,
+                Err(_) => continue,
+            };
+            let bytes: u64 = match cap[2].parse() {
+                Ok(b) => b,
+                Err(_) => continue,
+            };
+            let v = (bytes / (1024 * 1024)) as i64;
+            if v < 1024 {
+                continue; // a real card is >= 1 GiB; reject a garbage/partial read
+            }
+            let mut c = card_vram_cache().lock().unwrap();
+            let known = c
+                .get(&(pkey.clone(), g))
+                .map(|(v, _)| *v)
+                .unwrap_or(0)
+                .max(sticky.get(&g).copied().unwrap_or(0));
+            let best = v.max(known);
+            c.insert((pkey.clone(), g), (best, std::time::Instant::now()));
+            drop(c);
+            if best > *sticky.get(&g).unwrap_or(&0) {
+                sticky.insert(g, best);
+            }
+        }
+        card_vram_sticky_save(&path, &sticky);
+    }
+    let c = card_vram_cache().lock().unwrap();
+    c.get(&key)
+        .map(|(v, _)| *v)
+        .unwrap_or_else(|| sticky.get(&gpu_index).copied().unwrap_or(16 * 1024))
+}
+
+/// int(x or default) — python raises on unparseable truthy values; the start
+/// route always inserts ints here, so the Err arms are defensive only (the
+/// launcher wraps them into the regen 500 envelope).
+fn rad_int_or(v: Option<&Value>, dflt: i64) -> Result<i64, String> {
+    let v = match v {
+        None | Some(Value::Null) => return Ok(dflt),
+        Some(v) if !truthy_json(v) => return Ok(dflt),
+        Some(v) => v,
+    };
+    match v {
+        Value::Number(n) => Ok(n
+            .as_i64()
+            .or_else(|| n.as_f64().map(|f| f as i64))
+            .unwrap_or(dflt)),
+        Value::Bool(b) => Ok(*b as i64),
+        Value::String(s) => s.trim().parse::<i64>().map_err(|_| py_int_err(v)),
+        _ => Err(py_int_err(v)),
+    }
+}
+
+/// loaders/radiance.py RadianceLoader.build_service, line for line.
+pub(crate) fn build_radiance(
+    key: &str,
+    model: &str,
+    params: &Map<String, Value>,
+) -> Result<Regen, String> {
+    // python: ValueError(f'Unknown Radiance model: {model!r}') — catalog
+    // names never contain quotes, so repr is the quoted form.
+    let cfg = crate::radiance_catalog::RADIANCE_MODELS
+        .iter()
+        .find(|m| m.name == model)
+        .ok_or_else(|| format!("Unknown Radiance model: '{model}'"))?;
+    let port = rad_int_or(params.get("port"), 8000)?;
+    // params.get('gpus') or [0] — an empty list is falsy and means [0].
+    let gpus_val = params
+        .get("gpus")
+        .filter(|v| truthy_json(v))
+        .cloned()
+        .unwrap_or_else(|| json!([0]));
+    let gpus: Vec<Value> = match gpus_val.as_array() {
+        Some(a) if !a.is_empty() => a.clone(),
+        _ => vec![json!(0)],
+    };
+    let container = key.to_string();
+    let models_dir = expand("~/radiance/models");
+    let log_file = expand(&format!("~/logs/radiance_{key}.log"));
+    std::fs::create_dir_all(Path::new(&log_file).parent().unwrap()).map_err(|e| e.to_string())?;
+
+    let scripts = scripts_dir();
+    std::fs::create_dir_all(&scripts).map_err(|e| e.to_string())?;
+    let key_file = service_key_file_for("radiance", key).map_err(|e| e.to_string())?;
+    let key_file_s = key_file.to_string_lossy().into_owned();
+    let mut api_key = String::new();
+    if let Some(v) = params.get("existing_key").filter(|v| truthy_json(v)) {
+        api_key = py_str(v);
+    }
+    if api_key.is_empty() && key_file.exists() {
+        api_key = std::fs::read_to_string(&key_file)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+    }
+    if api_key.is_empty() {
+        api_key = strata_token_hex(24).ok_or("cannot read /dev/urandom for the API key")?;
+    }
+    std::fs::write(&key_file, &api_key).map_err(|e| e.to_string())?;
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // python chmod is NOT guarded: an OSError there is the regen 500.
+        std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| e.to_string())?;
+    }
+
+    // 'auto' keeps the catalog default; an explicit choice overrides it,
+    // clamped to the number of selected cards.
+    let tp_choice = {
+        let raw = match params.get("tp").filter(|v| truthy_json(v)) {
+            Some(v) => py_str(v),
+            None => "auto".to_string(),
+        };
+        raw.trim().to_lowercase()
+    };
+    let mut tp = cfg.tp.min(gpus.len() as i64);
+    if tp_choice != "auto" && !tp_choice.is_empty() {
+        if let Ok(n) = tp_choice.parse::<i64>() {
+            tp = n.clamp(1, gpus.len() as i64);
+        } // ValueError: keep the min(catalog, cards) default
+    }
+    let cards = gpus.iter().map(py_str).collect::<Vec<_>>().join(", ");
+    let model_id = match cfg.file.rfind('.') {
+        Some(i) => &cfg.file[..i],
+        None => cfg.file,
+    };
+    let mut max_model_len = rad_int_or(params.get("max_model_len"), 64000)?;
+    let max_num_seqs = rad_int_or(params.get("max_num_seqs"), 8)?;
+    let kv_cache = match params
+        .get("kv_cache")
+        .filter(|v| truthy_json(v))
+        .map(py_str)
+        .filter(|s| !s.is_empty())
+    {
+        Some(s) => s,
+        None => {
+            if !cfg.kv_cache.is_empty() {
+                cfg.kv_cache.to_string()
+            } else {
+                "fp8".to_string()
+            }
+        }
+    };
+
+    // Container metadata (architecture for the fit math + the native window).
+    let rad_path = Path::new(&models_dir).join(cfg.file);
+    let rad_path_s = rad_path.to_string_lossy().into_owned();
+    let native_cfg = parse_radiance_config(&rad_path_s);
+    let text_cfg: Value = native_cfg
+        .as_ref()
+        .and_then(|c| c.get("text_config"))
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let native_window = text_cfg.get("max_position_embeddings").cloned();
+
+    // The %VRAM claim is one value applied to EVERY card in cards: — it must
+    // fit the smallest selected card (apply the fraction per card, take the
+    // minimum; a summed claim would exceed the small card's VRAM).
+    let gmu_f: Option<f64> = match params.get("gpu_memory_utilization") {
+        None | Some(Value::Null) => None,
+        Some(Value::Number(n)) => n.as_f64(),
+        Some(Value::Bool(b)) => Some(*b as i64 as f64),
+        Some(Value::String(s)) => s.trim().parse::<f64>().ok(),
+        Some(_) => None, // TypeError -> None (float() on a list/dict)
+    };
+    let card_mib = |gv: &Value| -> i64 {
+        // python keys the probe by the raw gpus entry: non-numeric entries
+        // never match the int-keyed cache (16 GiB default); True/False hash
+        // as 1/0 and DO match, mirrored here.
+        match gv {
+            Value::Bool(b) => radiance_card_vram_mib(*b as i64),
+            Value::Number(n) => match n.as_i64() {
+                Some(i) => radiance_card_vram_mib(i),
+                None => 16 * 1024, // float keys never match int keys
+            },
+            _ => 16 * 1024,
+        }
+    };
+    let memory_block;
+    let effective_claim_gb: f64;
+    if let Some(g) = gmu_f.filter(|g| *g > 0.0 && *g <= 1.0) {
+        let claim_mib = gpus
+            .iter()
+            .map(|gv| (card_mib(gv) as f64 * g) as i64) // int() truncates
+            .min()
+            .unwrap();
+        memory_block = format!("memory:\n  gpu-memory-mib: {claim_mib}");
+        effective_claim_gb = claim_mib as f64 / 1024.0;
+    } else {
+        memory_block = "memory:\n  gpu-headroom-mib: 160".to_string();
+        effective_claim_gb = (gpus.iter().map(card_mib).min().unwrap() as f64 - 160.0) / 1024.0;
+    }
+
+    // Context window fit (best-effort — never block a start on it): clamp the
+    // window to what the claim actually holds, 5% margin.
+    if rad_path.is_file() {
+        // python wraps the whole fit block in try/except: a stat failure
+        // skips the clamp entirely (not model_gb=0).
+        if let Ok(m) = std::fs::metadata(&rad_path) {
+            let model_gb = m.len() as f64 / 1024f64.powi(3);
+            if let Some(kv_pt) = radiance_kv_per_token_bytes(&text_cfg, &kv_cache) {
+                if kv_pt != 0 {
+                    let fit = radiance_claim_fit_tokens(
+                        effective_claim_gb, model_gb, kv_pt, tp, max_num_seqs);
+                    let cap = 2048i64.max(((fit as f64 * 0.95) as i64 / 1024) * 1024);
+                    if fit != 0 && max_model_len > cap {
+                        max_model_len = cap;
+                    }
+                }
+            }
+        }
+    }
+
+    // Context beyond the container's native window: static YaRN, factor
+    // target/native rounded. A non-numeric window makes python's `>` raise
+    // TypeError OUTSIDE any try — that start 500s; mirrored as Err.
+    let mut rope_line = String::new();
+    let nw: Option<f64> = match native_window {
+        None | Some(Value::Null) => None,
+        Some(v) if !truthy_json(&v) => None,
+        Some(Value::Number(n)) => n.as_f64(),
+        Some(Value::Bool(b)) => Some(b as i64 as f64),
+        Some(v) => {
+            return Err(format!(
+                "'>' not supported between instances of 'int' and '{}'",
+                py_type_name(&v)
+            ))
+        }
+    };
+    if let Some(nw) = nw {
+        if (max_model_len as f64) > nw {
+            rope_line = format!(
+                "    rope-scaling: yarn:{}\n",
+                fmt_py_float(py_round4(max_model_len as f64 / nw))
+            );
+        }
+    }
+
+    // Flags/Options arms: model-level radiance.yaml keys, merged in load
+    // order (vendor 'amd' — the loader passes the card vendor).
+    let lp = match loader_perf("radiance") {
+        Some(lp) => lp,
+        None => return Err("Loader not found: radiance".to_string()),
+    };
+    let perf = perf_merge(&perf_entries(params, lp, "amd"));
+    let mut arm_lines = String::new();
+    for (k, v) in perf.fields.iter() {
+        arm_lines += &format!("    {k}: {}\n", py_str(v));
+    }
+
+    let radiance_yaml = format!(
+        "# Generated by LLM Manager for service {key}\n\
+         server:\n  host: \"::\"\n  port: {port}\n  api-key-env: RADIANCE_API_KEY\n\
+         cards: [{cards}]\n{memory_block}\nscheduler:\n  load-timeout: 600s\n\
+         models:\n  {model_id}:\n    model: /models/{file}\n    tp: {tp}\n\
+         \x20   max-model-len: {max_model_len}\n    max-num-seqs: {max_num_seqs}\n\
+         \x20   kv-cache-dtype: {kv_cache}\n{rope_line}{arm_lines}",
+        file = cfg.file,
+    );
+    let yaml_file = scripts.join(format!("radiance_{key}.yaml"));
+    std::fs::write(&yaml_file, radiance_yaml).map_err(|e| e.to_string())?;
+    let yaml_file_s = yaml_file.to_string_lossy().into_owned();
+
+    // GPU selection lives in the yaml `cards:` key; the image has no GPU env
+    // var of its own.
+    let run_block = format!(
+        "docker run -d --name {container} \\\n  \
+         --device /dev/kfd --device /dev/dri \\\n  \
+         --network host \\\n  \
+         --ulimit memlock=-1:-1 \\\n  \
+         -v {models_dir}:/models:ro \\\n  \
+         -v {yaml_file_s}:/etc/radiance/radiance.yaml:ro \\\n  \
+         -e RADIANCE_API_KEY=\"$API_KEY\" \\\n  \
+         stilldeadcode/radiance:latest \\\n  \
+         --config /etc/radiance/radiance.yaml"
+    );
+    // Built in pieces on purpose: a literal '$(cat ' in this source keeps
+    // tripping the transport's secret-masking and corrupting patches.
+    let cat_line = format!("{}(cat \"{}\")", "$", key_file_s);
+    let start = format!(
+        "#!/usr/bin/env bash\nset -euo pipefail\nLOG=\"{log_file}\"\nmkdir -p \"$(dirname \"$LOG\")\"\n\
+         docker rm -f {container} 2>/dev/null || true\nAPI_KEY=\"{cat_line}\"\n\
+         {run_block}\npkill -f \"docker logs -f {container}\" 2>/dev/null || true\n\
+         nohup docker logs -f {container} >> \"$LOG\" 2>&1 &\n\
+         echo \"radiance {model} starting on port {port} (log: $LOG)\"\n"
+    );
+    let stop = format!(
+        "#!/usr/bin/env bash\nset -euo pipefail\n\
+         docker stop --time 60 {container} 2>/dev/null || true\n\
+         docker rm {container} 2>/dev/null || true\n\
+         pkill -f \"docker logs -f {container}\" 2>/dev/null || true\n\
+         echo \"radiance {model} stopped\"\n"
+    );
+    let (start_path, stop_path) = write_scripts(&start, &stop, key).map_err(|e| e.to_string())?;
+
+    // The start path replaces the service's default_params with these, so
+    // anything out here (context / tp choices) would be lost on restart.
+    let mut dp = Map::new();
+    for f in ["max_model_len", "max_num_seqs", "kv_cache", "gpu_memory_utilization"] {
+        if let Some(v) = params.get(f) {
+            if !v.is_null() {
+                dp.insert((*f).into(), v.clone());
+            }
+        }
+    }
+    dp.insert("gpus".into(), Value::Array(gpus));
+    dp.insert("port".into(), json!(port));
+    dp.insert(
+        "tp".into(),
+        json!(if tp_choice.is_empty() { "auto" } else { tp_choice.as_str() }),
+    );
+    let service = json!({
+        "name": format!("{model} (Radiance)"),
+        "start_script": start_path,
+        "stop_script": stop_path,
+        "container_name": container,
+        "log_file": log_file,
+        "loader": "radiance",
+        "generated": true,
+        "api_key": api_key,
+        "default_params": dp,
+    });
+    Ok(Regen {
+        service,
+        start_path,
+        stop_path,
+    })
+}
+
 #[cfg(test)]
 mod probe_tests {
     use super::*;
@@ -3078,5 +3794,210 @@ mod probe_tests {
         assert_eq!(strata_num(Some(&json!(5.9))), Some(5));
         assert_eq!(strata_num(Some(&json!(true))), Some(1));
         assert_eq!(strata_num(Some(&json!("nope"))), None);
+    }
+
+    // ---- I.2g: radiance .rad container parse + fit math -----------------
+
+    /// Build a RAD1 v2 container: header (232B), string blob, KV table
+    /// ('<QIIQ' entries, values inline at +16). Entries: (key, type, raw-str
+    /// or numeric). Mirrors what a real container packs, byte for byte.
+    fn rad1_bytes(entries: &[(&str, u32, Value)], magic: u32, version: u32) -> Vec<u8> {
+        let mut strings = vec![0u8]; // offset 0 = the empty-string sentinel (s(0) -> '')
+        let mut offs = std::collections::BTreeMap::new();
+        let mut kv = Vec::new();
+        for (k, t, v) in entries {
+            let off = strings.len() as u64;
+            offs.entry(k.to_string()).or_insert(off);
+            strings.extend_from_slice(k.as_bytes());
+            strings.push(0);
+            let raw = match (*t, v) {
+                (RAD_T_STR, Value::String(s)) | (RAD_T_RANGE, Value::String(s)) => {
+                    let vo = strings.len() as u64;
+                    strings.extend_from_slice(s.as_bytes());
+                    strings.push(0);
+                    vo
+                }
+                (RAD_T_INT, Value::Number(n)) => n.as_i64().unwrap() as u64,
+                (RAD_T_F64, Value::Number(n)) => n.as_f64().unwrap().to_bits(),
+                // Unknown types still occupy a table slot (parse must drop them).
+                (_, Value::Number(n)) => n.as_i64().unwrap_or(0) as u64,
+                _ => panic!("bad fixture entry"),
+            };
+            let key_off = *offs.get(*k).unwrap();
+            kv.extend_from_slice(&key_off.to_le_bytes());
+            kv.extend_from_slice(&t.to_le_bytes());
+            kv.extend_from_slice(&0u32.to_le_bytes());
+            kv.extend_from_slice(&raw.to_le_bytes());
+        }
+        let str_off = 256u64;
+        let meta_off = str_off + strings.len() as u64;
+        let mut out = vec![0u8; 256];
+        out[0..4].copy_from_slice(&magic.to_le_bytes());
+        out[4..8].copy_from_slice(&version.to_le_bytes());
+        out[56..64].copy_from_slice(&str_off.to_le_bytes());
+        out[64..72].copy_from_slice(&(strings.len() as u64).to_le_bytes());
+        out[72..80].copy_from_slice(&meta_off.to_le_bytes());
+        out[80..88].copy_from_slice(&(entries.len() as u64).to_le_bytes());
+        out[88..232].fill(0xAB); // header padding: parse must ignore
+        out.extend_from_slice(&strings);
+        out.extend_from_slice(&kv);
+        out
+    }
+
+    fn write_rad(dir: &Path, name: &str, bytes: &[u8]) -> String {
+        let p = dir.join(name);
+        std::fs::write(&p, bytes).unwrap();
+        p.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn radiance_parse_reads_kv_table_and_text_config() {
+        let dir = std::env::temp_dir().join("rad_parse_a");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = write_rad(
+            &dir,
+            "m.rad",
+            &rad1_bytes(
+                &[
+                    ("architectures", RAD_T_STR, json!("KimiK25ForConditionalGeneration")),
+                    ("model_type", RAD_T_STR, json!("kimi_k25")),
+                    ("text_config.num_hidden_layers", RAD_T_INT, json!(61)),
+                    ("text_config.num_key_value_heads", RAD_T_STR, json!("8")), // str -> coerced
+                    ("text_config.head_dim", RAD_T_INT, json!(128)),
+                    ("text_config.max_position_embeddings", RAD_T_INT, json!(262144)),
+                    ("text_config.layer_types", RAD_T_STR, json!("full sliding full")),
+                    ("text_config.rope_parameters.rope_type", RAD_T_STR, json!("yarn")),
+                    ("text_config.rope_parameters.factor", RAD_T_STR, json!("2.5")),
+                    ("text_config.non_numeric", RAD_T_STR, json!("11 11 10")), // stays a string
+                    ("some.enum", RAD_T_RANGE, json!("auto")),
+                    ("skipped.type", 7, json!(0)), // unknown type: entry dropped entirely
+                ],
+                RAD_MAGIC,
+                2,
+            ),
+        );
+        let cfg = parse_radiance_config(&path).expect("parses");
+        assert_eq!(cfg["architectures"], json!(["KimiK25ForConditionalGeneration"]));
+        assert_eq!(cfg["model_type"], json!("kimi_k25"));
+        let tc = &cfg["text_config"];
+        assert_eq!(tc["num_hidden_layers"], json!(61));
+        assert_eq!(tc["num_key_value_heads"], json!(8));
+        assert_eq!(tc["layer_types"], json!(["full", "sliding", "full"]));
+        // rope_parameters -> rope_scaling only for a declared non-default type.
+        assert_eq!(tc["rope_scaling"], json!({"type": "yarn", "factor": 2.5}));
+        assert_eq!(tc["non_numeric"], json!("11 11 10"));
+        assert!(tc.get("some.enum").is_none()); // dotted keys without the prefix stay out
+        assert!(tc.get("skipped.type").is_none());
+    }
+
+    #[test]
+    fn radiance_parse_fallbacks_and_rejects() {
+        let dir = std::env::temp_dir().join("rad_parse_b");
+        std::fs::create_dir_all(&dir).unwrap();
+        // Short-hparam fallbacks when there is no dotted text_config table.
+        let path = write_rad(
+            &dir,
+            "short.rad",
+            &rad1_bytes(
+                &[
+                    ("n_layers", RAD_T_INT, json!(48)),
+                    ("n_head_kv", RAD_T_INT, json!(8)),
+                    ("n_embd", RAD_T_INT, json!(4096)),
+                    ("n_ctx_train", RAD_T_INT, json!(131072)),
+                    ("text_config.rope_parameters.rope_type", RAD_T_STR, json!("default")),
+                ],
+                RAD_MAGIC,
+                2,
+            ),
+        );
+        let cfg = parse_radiance_config(&path).expect("n_layers rescues it");
+        let tc = &cfg["text_config"];
+        assert_eq!(tc["num_hidden_layers"], json!(48));
+        assert_eq!(tc["max_position_embeddings"], json!(131072));
+        // rope_type 'default' declares no scaling -> no rope_scaling key.
+        assert!(tc.get("rope_scaling").is_none());
+        assert_eq!(cfg["architectures"], Value::Null);
+
+        // Rejects: wrong magic, wrong version, truncated header, empty file.
+        let good = rad1_bytes(&[("n_layers", RAD_T_INT, json!(1))], RAD_MAGIC, 2);
+        for (name, bytes) in [
+            ("bad_magic.rad", {
+                let mut b = good.clone();
+                b[0] ^= 0xFF;
+                b
+            }),
+            ("bad_ver.rad", {
+                let mut b = good.clone();
+                b[4] = 1;
+                b
+            }),
+        ] {
+            let p = write_rad(&dir, name, &bytes);
+            assert_eq!(parse_radiance_config(&p), None, "{name}");
+        }
+        let p = write_rad(&dir, "short_head.rad", &good[..200]);
+        assert_eq!(parse_radiance_config(&p), None);
+        let p = write_rad(&dir, "empty.rad", b"");
+        assert_eq!(parse_radiance_config(&p), None);
+        let p = dir.join("nope.rad").to_string_lossy().into_owned();
+        assert_eq!(parse_radiance_config(&p), None); // missing file -> None
+    }
+
+    #[test]
+    fn radiance_kv_per_token_matches_python_formula() {
+        let tc = json!({"num_key_value_heads": 8, "head_dim": 128, "num_hidden_layers": 61});
+        assert_eq!(radiance_kv_per_token_bytes(&tc, "fp8"), Some(124928)); // 2*8*128*61*1
+        assert_eq!(radiance_kv_per_token_bytes(&tc, "bf16"), Some(249856));
+        assert_eq!(radiance_kv_per_token_bytes(&tc, "i6r"), Some(93696)); // *0.75
+        assert_eq!(radiance_kv_per_token_bytes(&tc, "i4r"), Some(62464)); // *0.5
+        assert_eq!(radiance_kv_per_token_bytes(&tc, "nope"), Some(249856)); // .get default 2
+        // Hybrid: only 'full' layers count (substring match, like python).
+        let hy = json!({"num_key_value_heads": 8, "head_dim": 128,
+                        "num_hidden_layers": 61,
+                        "layer_types": ["full_attention", "linear", "full_attention"]});
+        assert_eq!(radiance_kv_per_token_bytes(&hy, "fp8"), Some(4096)); // 2 layers
+        // Falsy/missing heads/dim/layers -> None (python `if not (heads and dim and layers)`).
+        let miss = json!({"num_key_value_heads": 8, "head_dim": 128});
+        assert_eq!(radiance_kv_per_token_bytes(&miss, "fp8"), None);
+        let zero = json!({"num_key_value_heads": 0, "head_dim": 128, "num_hidden_layers": 8});
+        assert_eq!(radiance_kv_per_token_bytes(&zero, "fp8"), None);
+    }
+
+    #[test]
+    fn radiance_claim_fit_matches_python_formula() {
+        // claim 30, model 20, tp 1: ovh = max(2.5, 5.4) = 5.4;
+        // headroom = 30 - 20 - 5.4 - 1.2 = 3.4 GiB -> 3.4*2^30 / 100000
+        assert_eq!(radiance_claim_fit_tokens(30.0, 20.0, 100000, 1, 8), 36507);
+        // tp 2: model/tp and kv/tp; headroom = 30 - 10 - 5.4 - 1.2 = 13.4.
+        assert_eq!(radiance_claim_fit_tokens(30.0, 20.0, 100000, 2, 8), 287762);
+        // Model + fixed costs do not fit -> 0; tp<1 clamps to 1.
+        assert_eq!(radiance_claim_fit_tokens(10.0, 20.0, 100000, 1, 8), 0);
+        assert_eq!(radiance_claim_fit_tokens(30.0, 20.0, 100000, 0, 8), 36507);
+    }
+
+    #[test]
+    fn radiance_card_vram_sticky_roundtrip() {
+        let dir = std::env::temp_dir().join("rad_sticky_rt");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("card_vram_mib.json");
+        let mut m = std::collections::BTreeMap::new();
+        m.insert(0i64, 32768i64);
+        m.insert(1, 16304);
+        card_vram_sticky_save(&p, &m);
+        assert_eq!(card_vram_sticky_load(&p), m);
+        // Missing file, junk JSON, non-mapping, unparseable value: {} like python.
+        assert!(card_vram_sticky_load(&dir.join("missing.json")).is_empty());
+        std::fs::write(dir.join("junk.json"), b"{\"0\": ").unwrap();
+        assert!(card_vram_sticky_load(&dir.join("junk.json")).is_empty());
+        std::fs::write(dir.join("arr.json"), b"[1,2]").unwrap();
+        assert!(card_vram_sticky_load(&dir.join("arr.json")).is_empty());
+        std::fs::write(dir.join("badval.json"), b"{\"0\": \"nope\"}").unwrap();
+        assert!(card_vram_sticky_load(&dir.join("badval.json")).is_empty());
+        // String values DO parse (python int(v) on a str).
+        std::fs::write(dir.join("strv.json"), b"{\"1\": \"16304\"}").unwrap();
+        assert_eq!(
+            card_vram_sticky_load(&dir.join("strv.json")),
+            [(1i64, 16304i64)].into_iter().collect::<std::collections::BTreeMap<_, _>>()
+        );
     }
 }

@@ -227,7 +227,7 @@ fn fallback_name(idx: usize) -> String {
 /// `rocm-smi` resolved the way app.py resolves it (app.py:608 `_rocm_smi`): a
 /// systemd user service gets a PATH without `/opt/rocm/bin`, so the bare name
 /// is a last resort, not the first try.
-fn rocm_smi_path() -> String {
+pub(crate) fn rocm_smi_path() -> String {
     if let Ok(p) = std::env::var("PATH") {
         for dir in p.split(':') {
             let cand = std::path::Path::new(dir).join("rocm-smi");

@@ -466,9 +466,9 @@ mod start_g7 {
 
     /// The gate described in the section header. Python's start_service is
     /// self-contained for plain and llama_cpp script cards; a `model` field
-    /// means the regen/loader pipeline (Python) owns the launch, and
-    /// radiance (settle wait against the radiance gateway) has Python-only
-    /// side effects — relay those. unsloth's side effect
+    /// means the regen/loader pipeline owns the launch. Since I.2g the
+    /// radiance regen (radiance.yaml + start/stop + key + settle wait) is
+    /// shell-local too; unsloth's side effect
     /// (_capture_studio_launch) is ported (hermes_profile.rs) since I.2e.
     fn shell_can_start(svc: &Value) -> bool {
         if truthy(svc.get("model")) {
@@ -487,6 +487,7 @@ mod start_g7 {
                     | Some("lmstudio")
                     | Some("unsloth")
                     | Some("strata")
+                    | Some("radiance")
             );
         }
         !matches!(svc.get("loader").and_then(Value::as_str), Some("radiance"))
@@ -575,7 +576,7 @@ mod start_g7 {
         if port_in_use(port as u16).await {
             let loader_s = svc.get("loader").and_then(Value::as_str);
             let cleared = if truthy(svc.get("container_name")) {
-                clear_stale_container(&svc, port as u16, services).await
+                clear_stale_container(&svc, port as u16, key, services).await
             } else if loader_s == Some("lmstudio") {
                 true
             } else {
@@ -925,6 +926,7 @@ mod start_g7 {
                     else if kind == "lmstudio" { "lmstudio" }
                     else if kind == "unsloth" { "unsloth" }
                     else if kind == "strata" { "strata" }
+                    else if kind == "radiance" { "radiance" }
                     else { "vllm" };
                 if let Some((_, fields)) =
                     LOADER_PARAM_SCHEMAS.iter().find(|(k, _)| *k == schema_key)
@@ -938,7 +940,52 @@ mod start_g7 {
                 // Last on purpose: the claim guard's trimmed number is what
                 // the script must bake.
                 params.insert("gpu_memory_utilization".into(), json!(gmu));
+                // app.py:4261-4286 — Radiance only. A card with the port
+                // free can still hold hundreds of GiB of VA space from the
+                // previous instance; the wait belongs in the START path,
+                // before any docker work (the pre-rm clear pass must be
+                // allowed to pass with VA still held).
+                if kind == "radiance" {
+                    // _wait_radiance_cards_settled casts gpus with int() at
+                    // entry; an unparseable entry raises ValueError into the
+                    // same outer except as a regen failure (same envelope).
+                    let mut settle_gpus: Vec<i64> = Vec::new();
+                    let mut cast_err: Option<String> = None;
+                    for g in &gpus {
+                        match py_int(g) {
+                            Ok(i) => settle_gpus.push(i),
+                            Err(e) => {
+                                cast_err = Some(e.to_string());
+                                break;
+                            }
+                        }
+                    }
+                    if let Some(e) = cast_err {
+                        return json_status(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            json!({"success": false, "message": format!("Failed to regenerate Radiance start script: {e}")}),
+                        );
+                    }
+                    let (ok, settle_detail) = wait_radiance_cards_settled(&settle_gpus, port as u16).await;
+                    if !ok {
+                        let who = match svc.get("name").filter(|v| truthy(Some(v))) {
+                            Some(v) => py_str(v),
+                            None => key.to_string(),
+                        };
+                        return json_status(
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            json!({
+                                "success": false,
+                                "message": format!("{who}: cannot launch — {settle_detail}."),
+                            }),
+                        );
+                    }
+                }
                 let (regen, loader_name) = match schema_key {
+                    "radiance" => (
+                        crate::regen::build_radiance(key, &model, &params),
+                        "Radiance",
+                    ),
                     "llama_cpp" => (
                         crate::regen::build_llama_cpp(key, &model, &params, &svc).await,
                         "llama.cpp (llama-server)",
@@ -1569,14 +1616,171 @@ mod start_g7 {
         !port_in_use(port).await
     }
 
-    /// app.py `_clear_stale_container`. The radiance `old_claim` VRAM wait is
-    //  unreachable here (radiance relays), so the wait is port-only, as in
-    //  python whenever old_claim is None.
-    async fn clear_stale_container(svc: &Value, port: u16, services: &Value) -> bool {
+    /// app.py `_resident_process_vram`: [(pid, name, gpus_s, vram_mib)] for
+    /// every KFD process. The Used column is per PROCESS (a container is one
+    /// process) — the per-card Total-Used also counts kernel page tables.
+    async fn resident_process_vram() -> Vec<(i64, String, String, f64)> {
+        // python re.match: anchored at line start; the leading \s* keeps the
+        // pid capture on the first integer like python's group(1).
+        static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+        let re = RE.get_or_init(|| regex::Regex::new(r"^\s*(\d+)\s+(\S+)\s+(\S+)\s+(\d+)").unwrap());
+        let exe = gpu_state_smi();
+        let out = match run_captured(&exe, &["--showpids"], Duration::from_secs(10)).await {
+            Some((_, out)) => out,
+            None => return Vec::new(),
+        };
+        let mut rows = Vec::new();
+        for line in out.lines() {
+            if let Some(c) = re.captures(line) {
+                let pid: i64 = match c[1].parse() {
+                    Ok(p) => p,
+                    Err(_) => continue,
+                };
+                let mib: u64 = match c[4].parse() {
+                    Ok(m) => m,
+                    Err(_) => continue,
+                };
+                rows.push((
+                    pid,
+                    c[2].to_string(),
+                    c[3].to_string(),
+                    mib as f64 / 1024f64.powi(2),
+                ));
+            }
+        }
+        rows
+    }
+
+    /// app.py `_wait_radiance_cards_settled` — block a Radiance start until
+    /// the selected cards stop shedding VA space AND no foreign process still
+    /// holds GiB-scale resident VRAM on them (a 0.97 claim will not fit under
+    /// a process it cannot evict). Returns (ok, detail) in English.
+    async fn wait_radiance_cards_settled(gpus: &[i64], port: u16) -> (bool, String) {
+        // The reclaim takes ~45-60s on a real card; 150s is the ceiling.
+        let deadline = Instant::now() + Duration::from_secs(150);
+        const SETTLE_S: f64 = 8.0; // plateau this long before we trust it
+        const MARGIN_MIB: f64 = 256.0; // break the plateau when use drops by more
+        const FOREIGN_MIB: f64 = 1536.0; // foreign process worth waiting for
+        let mut min_used: HashMap<i64, f64> = HashMap::new();
+        let mut stable_since: HashMap<i64, Instant> = HashMap::new();
+        let mut used: HashMap<i64, f64> = HashMap::new();
+        while Instant::now() < deadline {
+            // local_cards is the sysfs scan GET /api/gpu answers from
+            // (blocking, so spawn_blocking like its other callers). Empty
+            // output is the scan's failure signal — python's except arm also
+            // clears `used`, and a successful scan always finds these cards.
+            let cards = tokio::task::spawn_blocking(crate::gpu_state::local_cards)
+                .await
+                .unwrap_or_default();
+            if cards.is_empty() {
+                used.clear(); // get_gpu_info() exception -> used = {}
+            } else {
+                for g in cards {
+                    let idx = g.get("index");
+                    if idx.is_some() && !idx.unwrap().is_null() {
+                        if let Some(i) = idx.unwrap().as_i64() {
+                            used.insert(
+                                i,
+                                g.get("memory_used").and_then(Value::as_f64).unwrap_or(0.0),
+                            );
+                        }
+                    }
+                }
+            }
+            let now = Instant::now();
+            for g in gpus {
+                if let Some(&u) = used.get(g) {
+                    let reset = match min_used.get(g) {
+                        None => true,
+                        Some(&m) => u < m || (u - m) > MARGIN_MIB,
+                    };
+                    if reset {
+                        min_used.insert(*g, u);
+                        stable_since.insert(*g, now);
+                    }
+                }
+            }
+            let settled = gpus.iter().all(|g| {
+                match (min_used.get(g), used.get(g), stable_since.get(g)) {
+                    (Some(&m), Some(&u), Some(&since)) => {
+                        (u - m) <= MARGIN_MIB
+                            && now.duration_since(since).as_secs_f64() >= SETTLE_S
+                    }
+                    _ => false,
+                }
+            });
+            if settled && !port_in_use(port).await {
+                let mut foreign = None;
+                for (pid, name, gpus_s, vram) in resident_process_vram().await {
+                    if vram > FOREIGN_MIB {
+                        foreign = Some(format!(
+                            "{name} (PID {pid}, GPU(s) {gpus_s}) still holds {:.1} GiB \
+                             — a 97% claim will not fit under it",
+                            vram / 1024.0
+                        ));
+                        break;
+                    }
+                }
+                if let Some(f) = foreign {
+                    return (false, f);
+                }
+                let parts: Vec<String> = gpus
+                    .iter()
+                    .filter(|g| min_used.contains_key(g))
+                    .map(|g| format!("GPU {g} baseline {:.2} GiB", min_used[g] / 1024.0))
+                    .collect();
+                return (true, format!("settle ok — {}", parts.join("; ")));
+            }
+            tokio::time::sleep(Duration::from_secs(4)).await;
+        }
+        let detail = gpus
+            .iter()
+            .map(|g| match used.get(g) {
+                Some(&u) => format!(
+                    "GPU {g} {:.2} GiB used (lowest seen {:.2} GiB)",
+                    u / 1024.0,
+                    min_used.get(g).copied().unwrap_or(u) / 1024.0
+                ),
+                None => format!("GPU {g} unreadable"),
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        (false, format!("cards did not settle within 150s — {detail}"))
+    }
+
+    /// app.py `_clear_stale_container`. The radiance `old_claim` VRAM wait
+    /// is ported in I.2g (radiance regen is local now): the second wait-loop
+    /// arm mirrors python whenever old_claim is set from radiance_<key>.yaml.
+    async fn clear_stale_container(svc: &Value, port: u16, key: &str, services: &Value) -> bool {
         let container = match svc.get("container_name").and_then(Value::as_str) {
             Some(c) if !c.is_empty() => c.to_string(),
             _ => return false,
         };
+        // app.py: the claim the OLD container reserved, read BEFORE anything
+        // regenerates radiance_<key>.yaml — the new yaml carries the NEW
+        // claim, and waiting for that would accept space the incoming
+        // container is about to take back. Radiance only; guarded in python.
+        let mut old_claim_mib: Option<i64> = None;
+        if !key.is_empty()
+            && svc.get("loader").and_then(Value::as_str).unwrap_or("vllm") == "radiance"
+            && truthy(svc.get("start_script"))
+        {
+            if let Some(sp) = svc.get("start_script").and_then(Value::as_str) {
+                let yaml = std::path::Path::new(sp).parent().map(|p| p.join(format!("radiance_{key}.yaml")));
+                if let Some(y) = yaml {
+                    if y.exists() {
+                        if let Ok(txt) = std::fs::read_to_string(&y) {
+                            static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+                            let re =
+                                RE.get_or_init(|| regex::Regex::new(r"gpu-memory-mib:\s*(\d+)").unwrap());
+                            if let Some(c) = re.captures(&txt) {
+                                old_claim_mib = c[1].parse().ok();
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let inspect = run_captured(
             "docker",
             &["inspect", &container, "--format", "{{.State.Status}}"],
@@ -1610,11 +1814,48 @@ mod start_g7 {
             Duration::from_secs(90),
         )
         .await;
+        // default_params.gpus for the VRAM wait — unvalidated config, so ANY
+        // unparseable entry drops the whole list (python's try around the
+        // comprehension).
+        let mut gpus: Vec<i64> = Vec::new();
+        if let Some(Value::Array(arr)) = svc.get("default_params").and_then(|d| d.get("gpus")) {
+            let mut acc = Vec::new();
+            for g in arr {
+                match py_int(g) {
+                    Ok(i) => acc.push(i),
+                    Err(_) => {
+                        acc.clear();
+                        break;
+                    }
+                }
+            }
+            gpus = acc;
+        }
         let start = Instant::now();
         let deadline = start + Duration::from_secs(150);
         loop {
             let port_free = !port_in_use(port).await;
-            if port_free {
+            let mut vram_free = true;
+            if port_free && old_claim_mib.is_some() && !gpus.is_empty() {
+                // Pages only come back once the kernel has dropped the VA
+                // reservation; wait for the claim to actually be free on
+                // every selected card, 0.25 GiB slack for bookkeeping.
+                let need = old_claim_mib.unwrap() as f64 / 1024.0 - 0.25;
+                let free_map: HashMap<i64, f64> = gpu_free_gb().await.into_iter().collect();
+                vram_free = {
+                    let mut all_ok = true;
+                    for g in &gpus {
+                        if let Some(&f) = free_map.get(g) {
+                            if f < need {
+                                all_ok = false;
+                                break;
+                            }
+                        }
+                    }
+                    all_ok || free_map.is_empty()
+                };
+            }
+            if port_free && vram_free {
                 return true;
             }
             if Instant::now() >= deadline {

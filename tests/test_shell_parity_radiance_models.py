@@ -98,6 +98,13 @@ def test_catalog_matches_the_python_dict():
             assert f'{cfg[field].replace(chr(92), chr(92) * 2)}"' in src, (
                 f"{name}: {field} missing from the generated copy"
             )
+        # I.2g: build_radiance reads cfg.get('kv_cache') — a stale copy that
+        # drops a newly-set kv_cache would silently change the fit math.
+        kv = cfg.get("kv_cache")
+        if kv:
+            assert f'kv_cache: "{kv}"' in src, (
+                f"{name}: kv_cache={kv!r} missing from the generated copy"
+            )
 
 
 def test_fixture_home_file_directory_and_dangling_link(tmp_path):

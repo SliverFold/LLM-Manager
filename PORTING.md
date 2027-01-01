@@ -2296,10 +2296,40 @@ Ranking:
   layer masks literal '"api_key": "<val>"' in written files. tests/
   test_shell_parity_phase_i2f.py 2/2 (qwen-family dflash2 defaults +
   ornith auto-context/hold-pair/perf-arm card; keys-dir byte compare).
-- I.2 Native service START remainder (radiance python-only
-  side effects; stop landed in G, docker
-  starts in G.7d). Most-used relay after this: radiance closes it and
-  Flask goes idle.
+- I.2g Radiance regen local (regen.rs build_radiance + the START settle
+  wait in launcher.rs): radiance.py build_service line-for-line — a RAD1 v2
+  .rad metadata parser (rad_format.h spec 4.2: 256 B header, version-2-only,
+  24 B KV stride, INT/STR/RANGE/F64 types, NUL-terminated string blob,
+  meta_count cap 4096, never reads the weight blob), kv-per-token bytes from
+  the KV table + text config, the claim fit math (gpu-memory-mib =
+  int(card_total*0.97); a negative headroom clamps max-model-len and the
+  YaRN rope factor uses the CLAMPED window), sticky rocm-smi card totals
+  (~/cache/llm-manager/card_vram_mib.json; --showmeminfo probe with the
+  16 GiB default fallback), shared key file radiance_<key>.key. The
+  generated catalog gained the kv_cache field (gen tool + drift guard) —
+  the fit math reads cfg.get('kv_cache'), a stale copy would silently
+  change it. START gate: radiance moved into shell_can_start and the wait
+  went with it: _wait_radiance_cards_settled (8 s per-card plateau, 256 MiB
+  break margin, 150 s ceiling, port free, then rocm-smi --showpids foreign
+  residents >1.5 GiB refuse the launch) runs BEFORE any docker work;
+  clear_stale_container now reads gpu-memory-mib from radiance_<key>.yaml
+  (the OLD container's claim, read before regeneration rewrites it) so the
+  VRAM wait targets space being freed, not space the new container claims.
+  Determinism traps: the settle wait needs BOTH engines fed the same fake
+  plateau (oracle patches app.get_gpu_info; shell reads a MANAGER_DRM_DIR
+  fake drm tree) and a stub rocm-smi whose empty --showmeminfo lands both
+  on the 16 GiB default; and the backslash trap in REVERSE for the harness
+  spot-checks — a Python bytes pattern b'... \\\\' means TWO backslashes
+  while the loader f-string '... \\' writes ONE, so od -c both sides before
+  asserting (this burned the first i2g run while oracle==shell already
+  proved byte-equal). tests/test_shell_parity_phase_i2g.py 2/2 (MXFP4
+  2-card no-clamp + IQ4R-V4 tp-clamp/fit-clamp/YaRN end-to-end; stub
+  docker + seeded keys + radiance-card-not-relayed witness); 5 new lib
+  unit tests (parse tables + fallbacks, kv/fit formulas, sticky roundtrip).
+- I.2 Native service START remainder (ollama + basalt loaders still
+  relayed — cold on this rig; stop landed in G, docker
+  starts in G.7d). Most-used relay closed by I.2g: radiance now answers
+  local, Flask idles behind I.3+.
 - I.3 Updater apply/rollback (needs a cross-process restart design — the route
   restarts its own owner). Cold but blocks Flask death.
 - I.4 Installer job engine (cold; jobs thread). Blocks Flask death.

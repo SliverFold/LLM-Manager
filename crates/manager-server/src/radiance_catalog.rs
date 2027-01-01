@@ -17,6 +17,10 @@ pub struct RadianceModel {
     pub tp: i64,
     pub kind: &'static str,
     pub family: &'static str,
+    /// `cfg.get('kv_cache', '')` — only a few entries set it; the
+    /// empty string means 'not specified' (build_service falls back
+    /// to params/kv-cache 'fp8' like cfg.get('kv_cache') -> None).
+    pub kv_cache: &'static str,
 }
 
 pub const RADIANCE_MODELS: &[RadianceModel] = &[
@@ -28,6 +32,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "llm",
         family: "Qwen4-35B-A3B",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen4-35B-A3B IQ8R+DF2",
@@ -37,6 +42,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "llm",
         family: "Qwen4-35B-A3B",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B MXFP4",
@@ -46,6 +52,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "llm",
         family: "Qwen3.8-27B",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-Flash-Next",
@@ -55,6 +62,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "llm",
         family: "Qwen3.8-Next-Flash",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ8R",
@@ -64,6 +72,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "llm",
         family: "Qwen3.8-27B",
+        kv_cache: "i8",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ4R-L (IQR-V4)",
@@ -73,6 +82,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "Qwen3.8-27B IQR-V4",
+        kv_cache: "i8",
     },
     RadianceModel {
         name: "MiniCPM5-2B IQ8R",
@@ -82,6 +92,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "MiniCPM5-2B",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen-Image 2.1 IQ8R",
@@ -91,6 +102,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "image",
         family: "Qwen-Image 2.1",
+        kv_cache: "",
     },
     RadianceModel {
         name: "LTX-2.5 distilled IQ8R",
@@ -100,6 +112,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "video",
         family: "LTX-2.5",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Krea 2 Turbo IQ8R",
@@ -109,6 +122,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "image",
         family: "Krea 2",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen-Image 2.1 Turbo IQ8R",
@@ -118,6 +132,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "image",
         family: "Qwen-Image 2.1",
+        kv_cache: "",
     },
     RadianceModel {
         name: "FLUX.3 [klein] IQ8R",
@@ -127,6 +142,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "image",
         family: "FLUX.3",
+        kv_cache: "",
     },
     RadianceModel {
         name: "LTX-2.5 IQ8R",
@@ -136,6 +152,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "video",
         family: "LTX-2.5",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Breeze-TTS-2 (audio)",
@@ -145,6 +162,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "audio",
         family: "Breeze-TTS",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ2R (IQR-V4)",
@@ -154,6 +172,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "Qwen3.8-27B IQR-V4",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ2R-L (IQR-V4)",
@@ -163,6 +182,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "Qwen3.8-27B IQR-V4",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ3R (IQR-V4)",
@@ -172,6 +192,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "Qwen3.8-27B IQR-V4",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ3R-S (IQR-V4)",
@@ -181,6 +202,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "Qwen3.8-27B IQR-V4",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ3R-L (IQR-V4)",
@@ -190,6 +212,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "Qwen3.8-27B IQR-V4",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ4R (IQR-V4)",
@@ -199,6 +222,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "Qwen3.8-27B IQR-V4",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ4R-S (IQR-V4)",
@@ -208,6 +232,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "Qwen3.8-27B IQR-V4",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ5R (IQR-V4)",
@@ -217,6 +242,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "Qwen3.8-27B IQR-V4",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ5R-S (IQR-V4)",
@@ -226,6 +252,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "Qwen3.8-27B IQR-V4",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ6R (IQR-V4)",
@@ -235,6 +262,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "Qwen3.8-27B IQR-V4",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ6R-S (IQR-V4)",
@@ -244,6 +272,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "Qwen3.8-27B IQR-V4",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ6R-L (IQR-V4)",
@@ -253,6 +282,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "Qwen3.8-27B IQR-V4",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ7R (IQR-V4)",
@@ -262,6 +292,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "Qwen3.8-27B IQR-V4",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ8R (IQR-V4)",
@@ -271,6 +302,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "llm",
         family: "Qwen3.8-27B IQR-V4",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ2R (IQR-V3)",
@@ -280,6 +312,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "Qwen3.8-27B IQR-V3",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ2R-L (IQR-V3)",
@@ -289,6 +322,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "Qwen3.8-27B IQR-V3",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ3R (IQR-V3)",
@@ -298,6 +332,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "Qwen3.8-27B IQR-V3",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ3R-S (IQR-V3)",
@@ -307,6 +342,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "Qwen3.8-27B IQR-V3",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ3R-L (IQR-V3)",
@@ -316,6 +352,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "Qwen3.8-27B IQR-V3",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ4R (IQR-V3)",
@@ -325,6 +362,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "Qwen3.8-27B IQR-V3",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ4R-S (IQR-V3)",
@@ -334,6 +372,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "Qwen3.8-27B IQR-V3",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ4R-L (IQR-V3)",
@@ -343,6 +382,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "Qwen3.8-27B IQR-V3",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ5R (IQR-V3)",
@@ -352,6 +392,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "Qwen3.8-27B IQR-V3",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ5R-S (IQR-V3)",
@@ -361,6 +402,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "Qwen3.8-27B IQR-V3",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ6R (IQR-V3)",
@@ -370,6 +412,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "Qwen3.8-27B IQR-V3",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ6R-S (IQR-V3)",
@@ -379,6 +422,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "Qwen3.8-27B IQR-V3",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ6R-L (IQR-V3)",
@@ -388,6 +432,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "Qwen3.8-27B IQR-V3",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ7R (IQR-V3)",
@@ -397,6 +442,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "Qwen3.8-27B IQR-V3",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ8R (IQR-V3)",
@@ -406,6 +452,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "llm",
         family: "Qwen3.8-27B IQR-V3",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B FP8",
@@ -415,6 +462,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "llm",
         family: "Qwen3.8-27B",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B IQ8R (no DFlash)",
@@ -424,6 +472,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "llm",
         family: "Qwen3.8-27B",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B Uncensored FP8",
@@ -433,6 +482,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "llm",
         family: "Qwen3.8-27B",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-27B Uncensored IQ8R",
@@ -442,6 +492,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "llm",
         family: "Qwen3.8-27B",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-Next-Flash FP8-IQ4R MoE",
@@ -451,6 +502,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "llm",
         family: "Qwen3.8-Next-Flash",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-Next-Flash Uncensored FP8-IQ4R MoE",
@@ -460,6 +512,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "llm",
         family: "Qwen3.8-Next-Flash",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.8-Next-Flash Uncensored IQR-V4",
@@ -469,6 +522,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "llm",
         family: "Qwen3.8-Next-Flash",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Swift 1.5 Qwen3.8-27B FP8",
@@ -478,6 +532,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "llm",
         family: "Swift 1.5",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Swift 1.5 Qwen3.8-27B IQ8R",
@@ -487,6 +542,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "llm",
         family: "Swift 1.5",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Swift 1.5 Qwen3.8-Next-Flash FP8-IQ4R MoE",
@@ -496,6 +552,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "llm",
         family: "Swift 1.5",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.6-35B-A3B FP8",
@@ -505,6 +562,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "llm",
         family: "Qwen3.6-35B-A3B",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen3.6-35B-A3B IQ8R",
@@ -514,6 +572,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "llm",
         family: "Qwen3.6-35B-A3B",
+        kv_cache: "",
     },
     RadianceModel {
         name: "MiniCPM5-2B FP8",
@@ -523,6 +582,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "MiniCPM5-2B",
+        kv_cache: "",
     },
     RadianceModel {
         name: "MiniCPM5-2B BF16",
@@ -532,6 +592,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "MiniCPM5-2B",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Inkling 2 Mini IQ4R-V4",
@@ -541,6 +602,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "Inkling 2",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Gemma 4 26B-A4B DFlash FP8",
@@ -550,6 +612,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "llm",
         family: "Gemma 4 26B-A4B",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Gemma 4 26B-A4B DFlash I8",
@@ -559,6 +622,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "llm",
         family: "Gemma 4 26B-A4B",
+        kv_cache: "",
     },
     RadianceModel {
         name: "TranslateGemma 27B I8",
@@ -568,6 +632,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "llm",
         family: "TranslateGemma 27B",
+        kv_cache: "",
     },
     RadianceModel {
         name: "EmbeddingGemma 2 BF16",
@@ -577,6 +642,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "embedding",
         family: "EmbeddingGemma 2",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Muse Glimmer 30B IQ8R DFlash",
@@ -586,6 +652,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "llm",
         family: "Muse Glimmer 30B",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Flint IQ8R",
@@ -595,6 +662,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "llm",
         family: "Flint",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Ling 3.0 Tiny IQ8R",
@@ -604,6 +672,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "llm",
         family: "Ling 3.0",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen-Image 2.1 FP8",
@@ -613,6 +682,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "image",
         family: "Qwen-Image 2.1",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen-Image 2.1 Turbo FP8",
@@ -622,6 +692,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "image",
         family: "Qwen-Image 2.1",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen-Image 2.1 Turbo Uncensored FP8",
@@ -631,6 +702,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "image",
         family: "Qwen-Image 2.1",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Qwen-Image 2.1 Turbo Uncensored IQ8R",
@@ -640,6 +712,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "image",
         family: "Qwen-Image 2.1",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Krea 2 Raw FP8",
@@ -649,6 +722,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "image",
         family: "Krea 2",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Krea 2 Raw IQ8R",
@@ -658,6 +732,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "image",
         family: "Krea 2",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Krea 2 Turbo FP8",
@@ -667,6 +742,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "image",
         family: "Krea 2",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Flux 3 Klein FP8",
@@ -676,6 +752,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "image",
         family: "Flux 3 Klein",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Flux 3 Klein IQ8R",
@@ -685,6 +762,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "image",
         family: "Flux 3 Klein",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Flux 3 Klein Base FP8",
@@ -694,6 +772,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "image",
         family: "Flux 3 Klein",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Flux 3 Klein Base IQ8R",
@@ -703,6 +782,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "image",
         family: "Flux 3 Klein",
+        kv_cache: "",
     },
     RadianceModel {
         name: "NoctQ v4 Uncensored FP8",
@@ -712,6 +792,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "image",
         family: "NoctQ",
+        kv_cache: "",
     },
     RadianceModel {
         name: "NoctQ v4 Uncensored IQ8R",
@@ -721,6 +802,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "image",
         family: "NoctQ",
+        kv_cache: "",
     },
     RadianceModel {
         name: "LTX-2.5 FP8",
@@ -730,6 +812,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "video",
         family: "LTX-2.5",
+        kv_cache: "",
     },
     RadianceModel {
         name: "LTX-2.5 Distilled FP8",
@@ -739,6 +822,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "video",
         family: "LTX-2.5",
+        kv_cache: "",
     },
     RadianceModel {
         name: "MiniMax H3 FP8",
@@ -748,6 +832,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "video",
         family: "MiniMax H3",
+        kv_cache: "",
     },
     RadianceModel {
         name: "MiniMax H3 I8",
@@ -757,6 +842,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "video",
         family: "MiniMax H3",
+        kv_cache: "",
     },
     RadianceModel {
         name: "FastH3 8-Step v2 FP8",
@@ -766,6 +852,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "video",
         family: "FastH3 8-Step v2",
+        kv_cache: "",
     },
     RadianceModel {
         name: "FastH3 8-Step v2 I8",
@@ -775,6 +862,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 2,
         kind: "video",
         family: "FastH3 8-Step v2",
+        kv_cache: "",
     },
     RadianceModel {
         name: "Breeze TTS 2 BF16",
@@ -784,6 +872,7 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "tts",
         family: "Breeze TTS 2",
+        kv_cache: "",
     },
     RadianceModel {
         name: "MiniMax Music 3 BF16",
@@ -793,5 +882,6 @@ pub const RADIANCE_MODELS: &[RadianceModel] = &[
         tp: 1,
         kind: "music",
         family: "MiniMax Music 3",
+        kv_cache: "",
     },
 ];
