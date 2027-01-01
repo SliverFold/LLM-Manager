@@ -2,6 +2,16 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.636] - 2026-12-31
+
+**The disk-sync from 0.5.635 went invisible on Windows: a rewrite landing in the same clock tick read as 'unchanged'.**
+
+`test_services_disk_sync` turned Windows CI red from day one of 0.5.635: the runner resolves file times coarsely enough that two writes inside one tick keep `st_mtime_ns`, and the payloads that prove the feature (`[2000, 1400] → [3000, 1400]`) preserve **byte length**, so `(mtime_ns, size)` saw nothing and the sync no-oped — the exact stale-card bug 0.5.635 was supposed to kill, surviving on Windows only. Linux's ns-resolution mtime hid it.
+
+Fixed: a shared `_stat_sig()` adds the **file id** (`st_ino`: POSIX inode; the Windows file-id since Python 3.8; `0` where the platform has none, degrading to the old signature) to all four stat signatures — services sync, `security.env` cache, chat-password cache, GGUF parse cache. An atomic replace always moves the file id, no matter how the clock lands. Regression pinned (`mtime` pinned + size-preserving payload); suite green on both runners.
+
+Also: Dependabot group bumps in — huggingface-hub 2.8.0 (#36), eslint 10.17.0 (#33), and the frontend minor/patch group (#37's nine updates — radix dialog/progress/separator, framer-motion, lucide-react, next + eslint-config-next 16.5.3, tw-animate-css — reapplied verbatim after that branch conflicted with #33 and Dependabot's branch API left no way to regenerate it); `tsc --noEmit` and `next build` clean.
+
 # [0.5.635] - 2026-12-30
 
 **Card params never reached the card: every Set wrote the file, and the process that restarts cards read its own boot-time copy instead.**
