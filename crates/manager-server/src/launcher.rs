@@ -472,15 +472,29 @@ mod start_g7 {
     /// of those.
     fn shell_can_start(svc: &Value) -> bool {
         if truthy(svc.get("model")) {
-            // I.2a: the llama.cpp regen pipeline (regen.rs) is local; the
-            // other loaders' build_service still lives in the Python
-            // loaders package, so their cards keep relaying.
-            return svc.get("loader").and_then(Value::as_str) == Some("llama_cpp");
+            // I.2a/I.2b: the llama.cpp and vLLM regen pipelines (regen.rs)
+            // are local; the other loaders' build_service still lives in
+            // the Python loaders package, so their cards keep relaying.
+            // app.py: get_loader(service.get('loader') or 'vllm') — a
+            // missing/empty loader means vLLM; any other string is a
+            // python-side 'Loader not found' 500, so relay it byte-exact.
+            return matches!(loader_kind(svc), Some("llama_cpp") | Some("vllm"));
         }
         !matches!(
             svc.get("loader").and_then(Value::as_str),
             Some("radiance") | Some("unsloth")
         )
+    }
+
+    /// app.py: `service.get('loader') or 'vllm'` normalisation; None means
+    /// the loader key exists with a non-string value (python's registry
+    /// lookup would fail — the relay keeps that answer byte-exact).
+    fn loader_kind(svc: &Value) -> Option<&str> {
+        match svc.get("loader") {
+            None | Some(Value::Null) => Some("vllm"),
+            Some(Value::String(s)) => Some(if s.is_empty() { "vllm" } else { s.as_str() }),
+            _ => None,
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -896,8 +910,12 @@ mod start_g7 {
                 params.insert("existing_key".into(), svc.get("api_key").cloned().unwrap_or(json!("")));
                 // YaRN baking: the script needs the model's native window.
                 params.insert("native_window".into(), crate::regen::native_window_param(&model, &svc).await);
+                // The dialog's per-loader schema keys override the card's
+                // stored defaults (both loaders' arms use their own set).
+                let kind = loader_kind(&svc).unwrap_or("vllm");
+                let schema_key = if kind == "llama_cpp" { "llama_cpp" } else { "vllm" };
                 if let Some((_, fields)) =
-                    LOADER_PARAM_SCHEMAS.iter().find(|(k, _)| *k == "llama_cpp")
+                    LOADER_PARAM_SCHEMAS.iter().find(|(k, _)| *k == schema_key)
                 {
                     for f in fields.iter() {
                         if let Some(v) = data.get(*f) {
@@ -908,12 +926,17 @@ mod start_g7 {
                 // Last on purpose: the claim guard's trimmed number is what
                 // the script must bake.
                 params.insert("gpu_memory_utilization".into(), json!(gmu));
-                let regen = match crate::regen::build_llama_cpp(key, &model, &params, &svc).await {
+                let (regen, loader_name) = if schema_key == "llama_cpp" {
+                    (crate::regen::build_llama_cpp(key, &model, &params, &svc).await, "llama.cpp (llama-server)")
+                } else {
+                    (crate::regen::build_vllm(key, &model, &params, &svc).await, "vLLM")
+                };
+                let regen = match regen {
                     Ok(r) => r,
                     Err(e) => {
                         return json_status(
                             StatusCode::INTERNAL_SERVER_ERROR,
-                            json!({"success": false, "message": format!("Failed to regenerate llama.cpp (llama-server) start script: {e}")}),
+                            json!({"success": false, "message": format!("Failed to regenerate {loader_name} start script: {e}")}),
                         );
                     }
                 };
@@ -954,7 +977,7 @@ mod start_g7 {
                 if let Some(Err(msg)) = save {
                     return json_status(
                         StatusCode::INTERNAL_SERVER_ERROR,
-                        json!({"success": false, "message": format!("Failed to regenerate llama.cpp (llama-server) start script: {msg}")}),
+                        json!({"success": false, "message": format!("Failed to regenerate {loader_name} start script: {msg}")}),
                     );
                 }
             }

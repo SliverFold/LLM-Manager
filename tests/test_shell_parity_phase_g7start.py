@@ -2,9 +2,11 @@
 (Named g7start to avoid the existing g7 file, which covers stop branches.)
 
 Flag OFF        -> the route relays the fake backend's bytes untouched.
-Flag ON         -> cards with a `model` field (regen path) and loaders
-                   llama_cpp/radiance/unsloth STILL relay (byte-compared);
-                   everything else the shell answers locally. The oracle is
+Flag ON         -> model cards with loader llama_cpp/vllm are answered
+                   locally (regen.rs, I.2a/I.2b); model cards with the
+                   paiton loader and cards whose loader is radiance/unsloth
+                   STILL relay (byte-compared); everything else the shell
+                   answers locally. The oracle is
                    the REAL app.py start_service through app.test_client()
                    with SERVICES injected.
 
@@ -82,7 +84,7 @@ def card_fixture(tmp_path, tag):
             "port": free_port(), "process_pattern": f"{tag}-run-proc",
         },
         f"{tag}_model": {
-            "name": "G7 Model", "model": "Some/Model",
+            "name": "G7 Model", "model": "Some/Model", "loader": "paiton",
             "port": free_port(),
         },
         f"{tag}_radiance": {

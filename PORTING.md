@@ -2209,8 +2209,24 @@ Ranking:
   generated scripts byte-equal oracle:shell, + relay-path byte test for
   non-llama loaders. Suite: i2a 2/2, g7+g7start+i1*+browse 44/44, wall 13/13
   (needs python -m pytest for sys.path), Windows gate 0.)
-- I.2 Native service START remainder (vllm/paiton harness build + shim
-  wiring; stop landed in G, docker starts in G.7d). Most-used remaining relay.
+- I.2b vLLM REGEN LANDED 2027-01-01 (regen.rs build_vllm: tp clamp to
+  len(gpus), raw json gpus/port (no int coercion), perf presets via the
+  generated loader_perf table, HF-cache _detect_max_num_seqs (32 for
+  hybrid configs), tool-parser chain, YaRN bake (round(,4) + py float
+  repr), binary vs docker branches (ROCM sysdeps loader-path loop byte-
+  copied), stop pattern's 4-backslash '/' escape. Gate: loader None/""
+  normalises to vllm (app.py's get_loader(x or 'vllm')); any other
+  string relays (python's 'Loader not found' 500 stays byte-exact).
+  tests/test_shell_parity_phase_i2b.py: stub vllm + no-output rocm-smi
+  on PATH (vendor auto -> amd), HF-cache config feeds native window 8192
+  -> yarn factor 4.0 and layer_types -> max-num-seqs 32, tp 4 clamped to
+  2; body+services.json+both scripts byte-equal, paiton relay case
+  added; g7start model-card fixture moved to paiton. Suite: i2a 2/2,
+  i2b 2/2, g7+g7start+i1*+browse 44/44, wall 13/13, Windows gate 0.)
+- I.2 Native service START remainder (paiton harness build + shim
+  wiring, lmstudio/strata builds, radiance/unsloth python-only side
+  effects; stop landed in G, docker starts in G.7d). Most-used relay
+  after this: the remaining loaders close it and Flask goes idle.
 - I.3 Updater apply/rollback (needs a cross-process restart design — the route
   restarts its own owner). Cold but blocks Flask death.
 - I.4 Installer job engine (cold; jobs thread). Blocks Flask death.

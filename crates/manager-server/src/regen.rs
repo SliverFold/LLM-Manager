@@ -890,6 +890,323 @@ fn first_docker_image() -> String {
     "ggml/llama.cpp:latest".to_string()
 }
 
+// ---------------------------------------------------------------------------
+// VllmLoader.build_service (unix arms). I.2b.
+// ---------------------------------------------------------------------------
+
+/// python str(float) / f-string: shortest round-trip repr, '.0' when integral
+/// (str(4.0) == '4.0' while Rust's Display says '4').
+fn fmt_py_float(x: f64) -> String {
+    let t = format!("{x}");
+    if t.contains('.') || t.contains('e') || t.contains("inf") || t.contains("nan") {
+        t
+    } else {
+        format!("{t}.0")
+    }
+}
+
+/// python round(x, 4) for the magnitudes YaRN factors live in.
+fn py_round4(x: f64) -> f64 {
+    if !x.is_finite() || x.abs() >= 1e15 {
+        return x;
+    }
+    let scaled = x * 1e4;
+    let t = scaled.floor();
+    let frac = scaled - t;
+    let r = if frac > 0.5 {
+        t + 1.0
+    } else if frac < 0.5 {
+        t
+    } else if t % 2.0 == 0.0 {
+        t
+    } else {
+        t + 1.0
+    };
+    r / 1e4
+}
+
+/// _detect_tool_call_parser (the second 'mistral' branch is dead code there
+/// too — the first one wins on 'mistral').
+fn detect_tool_call_parser(model: &str) -> &'static str {
+    let m = model.to_lowercase();
+    if m.contains("qwen") {
+        "qwen3_coder"
+    } else if m.contains("llama") {
+        "llama3_json"
+    } else if m.contains("mistral") || m.contains("mixtral") {
+        "mistral"
+    } else if m.contains("gemma") {
+        "functiongemma"
+    } else if m.contains("phi") {
+        "phi4_mini_json"
+    } else if m.contains("deepseek") {
+        "deepseek_v3"
+    } else {
+        "openai"
+    }
+}
+
+/// _detect_max_num_seqs: hybrid (layer_types / mamba_ssm_dtype) config in the
+/// HF cache -> 32; any per-file failure is 'continue', not an error.
+fn detect_max_num_seqs(model: &str) -> i64 {
+    let hub = expand("~/.cache/huggingface/hub");
+    let cache = Path::new(&hub).join(format!("models--{}", model.replace('/', "--")));
+    let Ok(snaps) = std::fs::read_dir(cache.join("snapshots")) else {
+        return 0;
+    };
+    for snap in snaps.flatten() {
+        let cfg = snap.path().join("config.json");
+        let Ok(txt) = std::fs::read_to_string(&cfg) else { continue };
+        let Ok(v) = serde_json::from_str::<Value>(&txt) else { continue };
+        // config.get('text_config', config): key MISSING -> self; key null ->
+        // None, and None.get raises AttributeError -> except -> continue.
+        let tc: Option<&Value> = match v.get("text_config") {
+            Some(t) => Some(t),
+            None => Some(&v),
+        };
+        let Some(tc) = tc.filter(|t| t.is_object()) else { continue };
+        if tc.get("layer_types").is_some_and(|l| truthy_json(l)) {
+            return 32;
+        }
+        if tc.get("mamba_ssm_dtype").is_some_and(|l| truthy_json(l)) {
+            return 32;
+        }
+    }
+    0
+}
+
+/// _docker_images: 'docker images' tags containing 'vllm' (case-insensitive).
+fn vllm_docker_images() -> Vec<String> {
+    let mut cmd = Command::new("docker");
+    cmd.args(["images", "--format", "{{.Repository}}:{{.Tag}}"]);
+    match crate::hermes_card::run_bounded(&mut cmd, Duration::from_secs(15), &[]) {
+        Some(stdout) => stdout
+            .lines()
+            .filter(|l| l.to_lowercase().contains("vllm"))
+            .map(str::to_string)
+            .collect(),
+        None => Vec::new(),
+    }
+}
+
+/// float(x or 0.97) — python float() semantics incl. the ValueError message.
+fn py_float_or(v: Option<&Value>, dflt: f64) -> Result<f64, String> {
+    let Some(v) = v.filter(|v| truthy_json(v)) else { return Ok(dflt) };
+    match v {
+        Value::Number(n) => Ok(n.as_f64().unwrap_or(0.0)),
+        Value::Bool(b) => Ok(if *b { 1.0 } else { 0.0 }),
+        Value::String(s) => s
+            .trim()
+            .replace('_', "")
+            .parse::<f64>()
+            .map_err(|_| format!("could not convert string to float: '{s}'")),
+        _ => Err(format!("could not convert string to float: '{v}'")),
+    }
+}
+
+pub(crate) async fn build_vllm(key: &str, model: &str, params: &Map<String, Value>, _svc: &Value) -> Result<Regen, String> {
+    let lp = match loader_perf("vllm") {
+        Some(lp) => lp,
+        None => return Err("Loader not found: vllm".to_string()),
+    };
+
+    // python keeps the raw json values (no int coercion): str(g) formats them.
+    let gpus: Vec<Value> = match params.get("gpus").and_then(Value::as_array) {
+        Some(list) if !list.is_empty() => list.clone(),
+        _ => vec![json!(0)],
+    };
+    let port = match params.get("port") {
+        Some(v) if truthy_json(v) => v.clone(),
+        _ => json!(8000),
+    };
+    let port_s = py_str(&port);
+    // tp can never exceed the selected cards (vLLM ranks = first tp visible
+    // devices); clamp covers a stale saved value after a card switch.
+    let tp = {
+        let raw = match params.get("tensor_parallel_size") {
+            Some(v) if truthy_json(v) => py_int_val(v).ok_or_else(|| py_int_err(v))?,
+            _ => 1i64,
+        };
+        raw.max(1).min(gpus.len() as i64).max(1)
+    };
+    let gmu = py_float_or(params.get("gpu_memory_utilization"), 0.97)?;
+    let mml = match params.get("max_model_len") {
+        Some(v) if truthy_json(v) => py_int_val(v).ok_or_else(|| py_int_err(v))?,
+        _ => 102400i64,
+    };
+    let dtype = match params.get("dtype") {
+        Some(v) if truthy_json(v) => py_str(v),
+        _ => "auto".to_string(),
+    };
+    let kv_cache = match params.get("kv_cache") {
+        Some(v) if truthy_json(v) => py_str(v),
+        _ => "auto".to_string(),
+    };
+    let mut max_num_seqs = match params.get("max_num_seqs") {
+        Some(v) if truthy_json(v) => py_int_val(v).ok_or_else(|| py_int_err(v))?,
+        _ => 0i64,
+    };
+    let vendor_req = match params.get("vendor") {
+        Some(v) if truthy_json(v) => py_str(v).to_lowercase(),
+        _ => "auto".to_string(),
+    };
+    let vendor = if vendor_req == "nvidia" || vendor_req == "amd" {
+        vendor_req
+    } else if which_extra("rocm-smi").is_some() || Path::new("/opt/rocm").is_dir() {
+        "amd".to_string()
+    } else {
+        "nvidia".to_string()
+    };
+    let amd = vendor == "amd";
+    let multi_gpu = gpus.len() > 1;
+
+    let entries = perf_entries(params, lp, &vendor);
+    let merged = perf_merge(&entries);
+    // serve-line and docker flag forms differ (env exports vs -e lines).
+    let perf_env: String = merged.env.iter().map(|(k, v)| format!("{k}={v} ")).collect();
+    let perf_dk: String = merged.env.iter().map(|(k, v)| format!("    -e {k}={v} \\\n")).collect();
+    let perf_args: String = merged.args.iter().map(|a| format!(" \\\n    {a}")).collect();
+
+    let log_file = expand(&format!("~/logs/vllm_{key}.log"));
+    let _ = std::fs::create_dir_all(Path::new(&log_file).parent().unwrap_or(Path::new(".")));
+    let devices = gpus.iter().map(py_str).collect::<Vec<_>>().join(",");
+
+    let kv_args = if !kv_cache.is_empty() && kv_cache != "auto" {
+        format!(" \\\n    --kv-cache-dtype {kv_cache}")
+    } else {
+        String::new()
+    };
+    // CPU expert offload: int() with TypeError/ValueError swallowed to 0.
+    let offload_gb = match params.get("cpu_offload_gb") {
+        Some(v) if truthy_json(v) => py_int_val(v).unwrap_or(0),
+        _ => 0i64,
+    };
+    let offload_args = if offload_gb > 0 {
+        format!(" \\\n    --cpu-offload-gb {offload_gb}")
+    } else {
+        String::new()
+    };
+    if max_num_seqs == 0 {
+        max_num_seqs = detect_max_num_seqs(model);
+    }
+    let mns_args = if max_num_seqs > 0 {
+        format!(" \\\n    --max-num-seqs {max_num_seqs}")
+    } else {
+        String::new()
+    };
+    let tool_parser = detect_tool_call_parser(model);
+    let tool_args = format!(
+        " \\\n    --enable-auto-tool-choice \\\n    --tool-call-parser {tool_parser}"
+    );
+    // YaRN: the estimator passes the model's native window in at build time.
+    let native_win = match params.get("native_window") {
+        Some(v) if truthy_json(v) => py_int_val(v).unwrap_or(0),
+        _ => 0i64,
+    };
+    let rope_args = if native_win != 0 && mml > native_win {
+        let factor = py_round4(mml as f64 / native_win as f64);
+        let yarn = format!(
+            "{{\"rope_type\": \"yarn\", \"factor\": {}, \"original_max_position_embeddings\": {}}}",
+            fmt_py_float(factor),
+            native_win
+        );
+        format!(" --rope-scaling '{yarn}'")
+    } else {
+        String::new()
+    };
+
+    let serve_flags = format!(
+        "--tensor-parallel-size {tp} \\\n    --port {port_s} \\\n    --host 0.0.0.0 \\\n    --gpu-memory-utilization {} \\\n    --max-model-len {mml} \\\n    --dtype {dtype}{kv_args}{offload_args}{mns_args}{tool_args}{rope_args}{perf_args}",
+        fmt_py_float(gmu)
+    );
+
+    let start = if let Some(_bin) = which_extra("vllm") {
+        let env_prefix = if amd { "HIP_VISIBLE_DEVICES" } else { "CUDA_VISIBLE_DEVICES" };
+        let amd_multi_env = if amd && multi_gpu { "NCCL_P2P_DISABLE=1 HSA_ENABLE_SDMA=0 " } else { "" };
+        // ROCm wheel sysdeps: the venv's _rocm_sdk_*/lib/rocm_sysdeps/lib on
+        // the loader path (vLLM's env_override preloads libtorch_cpu.so
+        // before torch sets its own search path). No-op elsewhere.
+        let sysdeps = "for d in \"$(dirname \"$(readlink -f \"$(command -v vllm)\")\")\"/../lib/python*/site-packages/_rocm_sdk_*/lib/rocm_sysdeps/lib; do [ -d \"$d\" ] && export LD_LIBRARY_PATH=\"$d${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\"; done\n";
+        format!(
+            "#!/usr/bin/env bash\nset -euo pipefail\nmkdir -p \"$(dirname {log_file})\"\n{sysdeps}{amd_multi_env}{perf_env}{env_prefix}={devices} nohup vllm serve \"{model}\" \\\n    {serve_flags} \\\n    > {log_file} 2>&1 &\necho \"vllm {model} starting on port {port_s} (log: {log_file})\"\n"
+        )
+    } else {
+        let image = match params.get("image") {
+            Some(v) if truthy_json(v) => py_str(v),
+            _ => String::new(),
+        };
+        let image = if image.is_empty() {
+            let images = vllm_docker_images();
+            match images.first() {
+                Some(i) => i.clone(),
+                None => if amd { "rocm/vllm:latest" } else { "vllm/vllm-openai:latest" }.to_string(),
+            }
+        } else {
+            image
+        };
+        // Local model paths: mount the checkpoint dir at the same path.
+        let model_abs = expand(model);
+        let model_mount = if Path::new(&model_abs).is_dir() {
+            format!("    -v {model_abs}:{model_abs} \\\n")
+        } else {
+            String::new()
+        };
+        let (gpu_flags, mut env_lines) = if amd {
+            (
+                "--device /dev/kfd --device /dev/dri \\\n    --group-add=video --cap-add=SYS_PTRACE --security-opt seccomp=unconfined \\\n".to_string(),
+                format!("    -e HIP_VISIBLE_DEVICES={devices} \\\n"),
+            )
+        } else {
+            (format!("--gpus \"device={devices}\" \\\n    "), String::new())
+        };
+        if amd && multi_gpu {
+            env_lines.push_str("    -e NCCL_P2P_DISABLE=1 \\\n    -e HSA_ENABLE_SDMA=0 \\\n    -e VLLM_ROCM_USE_AITER=1 \\\n");
+        }
+        format!(
+            "#!/usr/bin/env bash\nset -euo pipefail\nmkdir -p \"$(dirname {log_file})\"\ndocker rm -f mgr_{key} 2>/dev/null || true\ndocker run -d --name mgr_{key} \\\n    --network=host --ipc=host \\\n    {gpu_flags}    {env_lines}    {perf_dk}    -e VLLM_NO_USAGE_STATS=1 \\\n    -v {hf}/:/root/.cache/huggingface \\\n{model_mount}    {image} vllm serve \"{model}\" \\\n        {serve_flags} \\\n    > {log_file} 2>&1\npkill -f \"docker logs -f mgr_{key}\" 2>/dev/null || true\nnohup docker logs -f mgr_{key} >> {log_file} 2>&1 &\necho \"vllm {model} starting on port {port_s} (log: {log_file})\"\n",
+            hf = expand("~/.cache/huggingface")
+        )
+    };
+    let stop = format!(
+        "#!/usr/bin/env bash\nset -euo pipefail\npkill -f \"^vllm serve.*{}\" 2>/dev/null || true\ndocker stop --time 60 mgr_{key} 2>/dev/null || true\ndocker rm -f mgr_{key} 2>/dev/null || true\npkill -f \"docker logs -f mgr_{key}\" 2>/dev/null || true\necho \"vllm {key} stopped\"\n",
+        model.replace('/', "\\\\/")
+    );
+    let (start_path, stop_path) =
+        write_scripts(&start, &stop, key).map_err(|e| format!("{} [errno={}]", e, e.raw_os_error().unwrap_or(0)))?;
+
+    let mut dp = Map::new();
+    dp.insert("gpus".into(), json!(gpus));
+    dp.insert("port".into(), port.clone());
+    dp.insert("tensor_parallel_size".into(), json!(tp));
+    dp.insert("gpu_memory_utilization".into(), json!(gmu));
+    dp.insert("max_model_len".into(), json!(mml));
+    dp.insert("dtype".into(), json!(dtype));
+    dp.insert("kv_cache".into(), json!(kv_cache));
+    dp.insert("vendor".into(), json!(vendor));
+    if max_num_seqs > 0 {
+        dp.insert("max_num_seqs".into(), json!(max_num_seqs));
+    }
+    dp.insert(
+        "perf_preset".into(),
+        json!(match params.get("perf_preset") {
+            Some(Value::Array(a)) => a.clone(),
+            Some(Value::String(s)) if !s.is_empty() && s != "default" => vec![json!(s)],
+            Some(v) if truthy_json(v) && !v.is_null() => vec![v.clone()],
+            _ => vec![],
+        }),
+    );
+    let mut service = Map::new();
+    service.insert("name".into(), json!(format!("{model} (vLLM)")));
+    service.insert("start_script".into(), json!(start_path));
+    service.insert("stop_script".into(), json!(stop_path));
+    service.insert("process_pattern".into(), json!(format!("vllm serve.*{model}")));
+    service.insert("log_file".into(), json!(log_file));
+    service.insert("loader".into(), json!("vllm"));
+    service.insert("generated".into(), json!(true));
+    service.insert("default_params".into(), Value::Object(dp));
+    Ok(Regen { service: Value::Object(service), start_path, stop_path })
+}
+
 pub(crate) async fn native_window_param(model: &str, svc: &Value) -> Value {
     match model_native_window(model, svc).await {
         Some(n) => json!(n),
