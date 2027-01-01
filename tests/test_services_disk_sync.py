@@ -60,6 +60,27 @@ def test_external_write_is_seen_on_next_sync(tmp_path, monkeypatch):
     assert A.SERVICES[_PROBE_KEY]['default_params']['vram_reserve_cards'] == [3000, 1400]
 
 
+def test_same_size_same_tick_replace_is_still_seen(tmp_path, monkeypatch):
+    """The Windows-CI flake, pinned: a replace landing in the same clock tick
+    (mtime pinned) whose payload preserves byte length ([2000, 1400] ->
+    [3000, 1400]) — size and mtime both say 'unchanged'. The file id inside
+    the stamp catches what the clock cannot."""
+    cfg = _isolate(tmp_path, monkeypatch)
+    before = cfg.stat()
+    fixed_ns = before.st_mtime_ns
+    blob = _base()
+    blob[_PROBE_KEY]['default_params']['vram_reserve_cards'] = [3000, 1400]
+    assert (len(json.dumps(_base())) == len(json.dumps(blob))
+            ), "payload edit must stay byte-length-preserving for this pin"
+    _shell_style_write(cfg, blob)
+    os.utime(cfg, ns=(fixed_ns, fixed_ns))  # pretend the clock never ticked
+    st = cfg.stat()
+    # Both clock-visible signals say 'unchanged' — the old stamp would agree:
+    assert st.st_mtime_ns == fixed_ns and st.st_size == before.st_size
+    A.sync_services_with_disk()
+    assert A.SERVICES[_PROBE_KEY]['default_params']['vram_reserve_cards'] == [3000, 1400]
+
+
 def test_unchanged_file_never_reloads(tmp_path, monkeypatch):
     cfg = _isolate(tmp_path, monkeypatch)
     # A sentinel that exists only in the cache: a reload would drop it.
