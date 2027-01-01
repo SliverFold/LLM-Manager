@@ -144,8 +144,20 @@ def oracle(tmp_path, monkeypatch):
     eng = Engine(stub_dir, str(tmp_path / "oracle.argv"))
     monkeypatch.setenv("TS_STUB_LOG", eng.log_path)
     # Pin the password gate: no env token, auth.json in the fixture.
+    # MANAGER_TOKEN / AUTH_FILE / DASHBOARD_PORT are all read at CALL time, but
+    # app.py is imported ONCE per pytest process — whichever collected file
+    # imports it first freezes DASHBOARD_PORT at that moment, and any earlier
+    # file that re-points AUTH_FILE without restoring it leaks a password into
+    # this gate. Pin all three here (monkeypatch restores them) and name the
+    # leaker if the precondition still fails: in the first whole-suite run the
+    # dashboard arm returned 200 instead of the 409 password gate.
     monkeypatch.setattr(appmod, "MANAGER_TOKEN", "")
     monkeypatch.setattr(appmod, "AUTH_FILE", tmp_path / "auth.json")
+    monkeypatch.setattr(appmod, "DASHBOARD_PORT", 3100)
+    assert not appmod._net_key_active(), (
+        "the in-process oracle already holds a network password, so the "
+        f"password gate cannot fire: MANAGER_TOKEN={appmod.MANAGER_TOKEN!r} "
+        f"AUTH_FILE={appmod.AUTH_FILE} hash={appmod._auth_hash()!r}")
     appmod._ts_cache["t"] = 0.0
     appmod._ts_cache.pop("data", None)
     return eng

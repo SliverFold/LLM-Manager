@@ -141,6 +141,10 @@ def oracle(tmp_path, monkeypatch, active_file):
     monkeypatch.setattr(appmod, "SECURITY_ENV_FILE", sec)
     monkeypatch.setattr(appmod, "AUTH_FILE", tmp_path / "auth.json")
     monkeypatch.setattr(appmod, "MANAGER_TOKEN", "")
+    # The pairing URL embeds DASHBOARD_PORT, which app.py froze at import —
+    # pin it so this file's answer does not depend on which collected file won
+    # the `import app` race.
+    monkeypatch.setattr(appmod, "DASHBOARD_PORT", 3100)
     return Engine(sec, log)
 
 
