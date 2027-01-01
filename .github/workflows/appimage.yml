@@ -94,6 +94,11 @@ jobs:
             and system info with keys redacted.
             <https://github.com/SliverFold/LLM-Manager/issues/new?template=bug_report.yml>
 
+            **Rust port (in progress):** a native Rust rewrite of the manager is underway
+            on the [`rust-port`](https://github.com/SliverFold/LLM-Manager/tree/rust-port)
+            branch. It is a development branch, not a release channel — everything you
+            download below is the Python build.
+
       # The release page lists assets by file name only, so the AppImage sat next
       # to the Windows package with nothing saying which is which (and both next to
       # GitHub's own source archives). The asset label says it.
