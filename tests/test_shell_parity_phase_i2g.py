@@ -102,7 +102,22 @@ def rad1_bytes(entries, size=None):
     hdr[80:88] = struct.pack("<Q", len(entries))
     blob = bytes(hdr) + strings + kv
     if size:
-        blob += b"\x00" * (size - len(blob))
+        # `size` is handled by write_rad: padding here would materialize the
+        # whole model image in RAM (19 GiB of zeros, twice), which OOM-killed
+        # test shards on this box. The logical file is identical either way.
+        raise ValueError('size is padded on disk by write_rad()')
+    return blob
+
+
+def write_rad(path, entries, size=None):
+    """Write a RAD1 container whose FILE is `size` bytes but whose disk usage
+    is only the header+table (sparse tail via truncate)."""
+    blob = rad1_bytes(entries)
+    with path.open('wb') as fh:
+        fh.write(blob)
+        if size:
+            assert size >= len(blob), f'size {size} < header {len(blob)}'
+            fh.truncate(size)
     return blob
 
 
@@ -112,17 +127,17 @@ def build_tree(tmp_path):
     models = home / "radiance" / "models"
     models.mkdir(parents=True)
     # 19 GiB sparse: the model does not fit the 15.5 GiB claim (fit 0).
-    (models / "qwen3.8-27b-mxfp4.rad").write_bytes(rad1_bytes([
+    write_rad(models / "qwen3.8-27b-mxfp4.rad", [
         ("architectures", 2, "Qwen3MoeForCausalLM"),
         ("model_type", 2, "qwen3_moe"),
         ("text_config.num_hidden_layers", 1, 48),
         ("text_config.num_key_value_heads", 1, 8),
         ("text_config.head_dim", 1, 128),
         ("text_config.max_position_embeddings", 1, 262144),
-    ], size=19 * 1024 ** 3))
+    ], size=19 * 1024 ** 3)
     # 1 MiB: fits with room to clamp the 200000 window under a 131072
     # native window -> YaRN at the clamped size.
-    (models / "qwen4-35b-a3b-iq4r-v4.rad").write_bytes(rad1_bytes([
+    write_rad(models / "qwen4-35b-a3b-iq4r-v4.rad", [
         ("architectures", 2, "KimiK25ForConditionalGeneration"),
         ("text_config.num_hidden_layers", 1, 61),
         ("text_config.num_key_value_heads", 1, 8),
@@ -130,7 +145,7 @@ def build_tree(tmp_path):
         ("text_config.max_position_embeddings", 1, 131072),
         ("text_config.layer_types", 2, " ".join(
             ["full"] * 21 + ["linear"] * 40)),
-    ], size=1024 ** 2))
+    ], size=1024 ** 2)
     cfg = tmp_path / "cfg"
     cfg.mkdir()
     scripts = tmp_path / "scripts"
