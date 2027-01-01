@@ -52,8 +52,9 @@ const RELEASE_TTL_SECS: u64 = 6 * 3600; // app.py l.10172
 const MAX_UPDATE_LIST_ITEMS: usize = 200; // installer.py l.1079
 const UA: &str = "vllm-model-manager";
 
-/// app.py `_git` (l.9972).
-fn git(repo: &Path, args: &[&str], timeout_s: u64) -> (bool, String) {
+/// app.py `_git` (l.9972). `pub(crate)`: Phase I.3's write side
+/// (`updater_write.rs`) runs the same subprocess contract for pull/reset.
+pub(crate) fn git(repo: &Path, args: &[&str], timeout_s: u64) -> (bool, String) {
     use std::io::Read;
     use std::process::{Command, Stdio};
     let mut cmd = Command::new("git");
@@ -116,7 +117,7 @@ fn git(repo: &Path, args: &[&str], timeout_s: u64) -> (bool, String) {
 /// (config_read::manager_version RELAYS when VERSION is unreadable — a
 /// different, stricter choice for the footer; inside check/rollback-info
 /// app.py falls back to '0.5.0', so this helper does too.)
-fn version_local(repo: &Path) -> String {
+pub(crate) fn version_local(repo: &Path) -> String {
     match std::fs::read_to_string(repo.join("VERSION")) {
         Ok(raw) => {
             let lines: Vec<&str> = raw.trim().lines().collect();

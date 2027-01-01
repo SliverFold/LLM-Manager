@@ -2330,8 +2330,45 @@ Ranking:
   relayed — cold on this rig; stop landed in G, docker
   starts in G.7d). Most-used relay closed by I.2g: radiance now answers
   local, Flask idles behind I.3+.
-- I.3 Updater apply/rollback (needs a cross-process restart design — the route
-  restarts its own owner). Cold but blocks Flask death.
+- I.3 Updater apply/rollback LIVE (updater_write.rs + stack_backup.rs). The
+  self-restart primitive was already battle-tested on the Python side
+  (test_updater_restart_honesty.py): detached `systemctl --user restart`,
+  3 s confirm loop, config/last_restart.log tailed into `detail` — that
+  split is what lets the route say "issued but unconfirmed" vs "the command
+  failed immediately" instead of asserting the optimistic one. Two env knobs
+  carry the flip and BOTH engines read them now: MANAGER_RESTART_UNITS
+  (app.py `_updater_units` is updater-scoped on purpose — phone-access and
+  autostart restarts keep their own units — and at the flip the value becomes
+  'llm-manager-rust' so the restart replaces the process that owns :9000) and
+  MANAGER_UPDATE_BRANCH (app.py hardcodes 'main'; the Rust checkout's live
+  branch is 'rust-port', so Flask stays on 'main' and the shell gets the
+  other). Porting traps worth remembering:
+  (1) app.py's snapshot half resolves from `Path(__file__).parent`, NOT
+  REPO_DIR (`_backup_targets`/`_backup_arc` l.8190/8199). A fixture that
+  patches only REPO_DIR silently snapshots the ORACLE's own repo — patch
+  `app.__file__` too, and keep the config tree OUTSIDE the fixture repo so
+  the 'config/' arc prefix appears on both sides.
+  (2) History trim keeps entries whose sha is an ancestor of the new HEAD,
+  and `merge-base --is-ancestor X X` is TRUE, so the entry for the commit you
+  rolled back TO survives — then `_rollback_target` skips it (recorded sha ==
+  HEAD is not a rollback point). That is why the same rollback cannot run
+  twice, and the kept entry is correct, not a leak.
+  (3) VERSION follows the CODE on rollback because the settings restore skips
+  VERSION and manifest.json — the pre-rollback snapshot holds the bumped
+  version and still cannot outlive the reset.
+  tests/test_shell_parity_phase_i3.py 2/2: fixture git (bare origin, A
+  checked out, B pushed, author/committer dates pinned so SHAs are stable),
+  stub frontend/build.sh, MANAGER_RESTART_UNITS pointing at a unit that does
+  not exist so BOTH engines take the confirmed-failure arm and no test can
+  restart the live backend. Compared: apply + rollback status/JSON byte-equal,
+  then the whole fixture state (HEAD, VERSION bytes, update_history.json,
+  last_restart.log, backup names + member lists incl. the keys/ exclusion,
+  every cfg file's bytes). Plus the not-a-checkout 400 quoted exactly.
+  252 lib unit tests (6 new: bump, history round-trip incl. hist[-10:] +
+  indent=2, py-slice semantics, snapshot round-trip, unsafe member, prune);
+  Windows gate 0 warnings (updater_write is `cfg_attr(windows,
+  allow(dead_code, unused_imports))` — the Windows arms relay).
+  route_ledger now 49 SHELL / 89 RELAY of 138.
 - I.4 Installer job engine (cold; jobs thread). Blocks Flask death.
 - I.5 Peers serving (/api/peer/*), log-tail synthesis, and the remaining long
   tail. Flask removed when this closes.

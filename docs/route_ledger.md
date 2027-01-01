@@ -7,11 +7,12 @@ layer does not carry — so a route counts as SHELL when the shell registers its
 method, and as RELAY when it falls through to `/api/{*rest} -> any(api_any)`.
 Regenerate with `tools/gen_route_ledger.py`._
 
-**35 answered by the shell · 100 relayed to the Python backend · 135 non-GET routes**
+**49 answered by the shell · 89 relayed to the Python backend · 138 non-GET routes**
 
 | route | app.py handler | body | answers | why |
 |---|---|---|---|---|
 | `/api/alerts` POST | `set_alerts` | 39 ln | SHELL | `alerts_write::handle_set` answers in the shell |
+| `/api/alerts/raise` POST | `raise_alert_from_shell` | 12 ln | RELAY | not registered — the generic relay answers |
 | `/api/auth/clear-token` POST | `auth_clear_token_post` | 6 ln | SHELL | `auth_write::handle_clear_token` answers in the shell |
 | `/api/auth/set-token` POST | `auth_set_token_post` | 11 ln | SHELL | `auth_write::handle_set_token` answers in the shell |
 | `/api/auth/wall-local` POST | `auth_wall_local_post` | 45 ln | SHELL | `auth_write::handle_wall_local` answers in the shell |
@@ -22,17 +23,18 @@ Regenerate with `tools/gen_route_ledger.py`._
 | `/api/basalt/opencode` POST | `basalt_opencode_register` | 18 ln | SHELL | `basalt::handle_opencode_post` answers in the shell |
 | `/api/basalt/options` POST | `basalt_options_set` | 10 ln | SHELL | `basalt::handle_options_post` answers in the shell |
 | `/api/benchmarks/run` POST | `benchmarks_run` | 80 ln | RELAY | not registered — the generic relay answers |
-| `/api/card-order` POST | `set_card_order` | 13 ln | SHELL | `config_write::handle_set_card_order` answers in the shell |
-| `/api/chat-order` POST | `set_chat_order` | 19 ln | SHELL | `config_write::handle_set_chat_order` answers in the shell |
+| `/api/card-order` POST | `set_card_order` | 11 ln | SHELL | `config_write::handle_set_card_order` answers in the shell |
+| `/api/chat-order` POST | `set_chat_order` | 17 ln | SHELL | `config_write::handle_set_chat_order` answers in the shell |
 | `/api/cloud/add` POST | `cloud_add` | 34 ln | RELAY | not registered — the generic relay answers |
 | `/api/cloud/chat` POST | `cloud_chat` | 50 ln | RELAY | not registered — the generic relay answers |
 | `/api/cloud/remove` POST | `cloud_remove` | 28 ln | RELAY | not registered — the generic relay answers |
 | `/api/cloud/set` POST | `cloud_set` | 35 ln | RELAY | not registered — the generic relay answers |
-| `/api/comfyui/start` POST | `start_comfyui` | 150 ln | RELAY | not registered — the generic relay answers |
-| `/api/comfyui/stop` POST | `stop_comfyui` | 34 ln | RELAY | not registered — the generic relay answers |
+| `/api/comfyui/start` POST | `start_comfyui` | 150 ln | SHELL | `comfyui::handle_start` answers in the shell |
+| `/api/comfyui/stop` POST | `stop_comfyui` | 34 ln | SHELL | `comfyui::handle_stop` answers in the shell |
 | `/api/diagnostics/bundle` POST | `diagnostics_bundle` | 117 ln | RELAY | not registered — the generic relay answers |
 | `/api/frontends/compaction` POST | `set_frontends_compaction` | 35 ln | SHELL | `hermes_write::handle_compaction` answers in the shell |
 | `/api/gateway/name` POST | `gateway_name_set` | 38 ln | RELAY | not registered — the generic relay answers |
+| `/api/gateway/routes-changed` POST | `gateway_routes_changed_from_shell` | 8 ln | RELAY | not registered — the generic relay answers |
 | `/api/hermes/context` POST | `set_hermes_context` | 46 ln | SHELL | `hermes_cli_write::handle_context` answers in the shell |
 | `/api/hermes/desktop/launch` POST | `hermes_desktop_launch` | 5 ln | RELAY | not registered — the generic relay answers |
 | `/api/hermes/profiles/remove` POST | `hermes_profiles_remove` | 24 ln | SHELL | `hermes_cli_write::handle_profiles_remove` answers in the shell |
@@ -65,9 +67,9 @@ Regenerate with `tools/gen_route_ledger.py`._
 | `/api/installer/opencode` POST | `install_opencode` | 5 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/openhands` POST | `install_openhands` | 5 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/openviking` POST | `install_openviking` | 7 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/openviking/autostart` POST | `installer_openviking_autostart` | 9 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/openviking/mode` POST | `installer_openviking_mode` | 18 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/openviking/toggle` POST | `installer_openviking_toggle` | 10 ln | RELAY | not registered — the generic relay answers |
+| `/api/installer/openviking/autostart` POST | `installer_openviking_autostart` | 9 ln | SHELL | `openviking::handle_autostart` answers in the shell |
+| `/api/installer/openviking/mode` POST | `installer_openviking_mode` | 18 ln | SHELL | `openviking::handle_mode_post` answers in the shell |
+| `/api/installer/openviking/toggle` POST | `installer_openviking_toggle` | 10 ln | SHELL | `openviking::handle_toggle` answers in the shell |
 | `/api/installer/paiton` POST | `install_paiton` | 10 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/paiton-download` POST | `download_paiton` | 8 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/paiton/restart` POST | `restart_paiton_endpoint` | 3 ln | RELAY | not registered — the generic relay answers |
@@ -79,8 +81,8 @@ Regenerate with `tools/gen_route_ledger.py`._
 | `/api/installer/radiance/download` POST | `download_radiance_model` | 6 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/radiance/uninstall` POST | `uninstall_radiance_endpoint` | 6 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/searxng` POST | `installer_searxng` | 6 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/searxng/engines` POST | `installer_searxng_engines_apply` | 9 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/searxng/toggle` POST | `installer_searxng_toggle` | 9 ln | RELAY | not registered — the generic relay answers |
+| `/api/installer/searxng/engines` POST | `installer_searxng_engines_apply` | 9 ln | SHELL | `searxng::handle_engines_post` answers in the shell |
+| `/api/installer/searxng/toggle` POST | `installer_searxng_toggle` | 9 ln | SHELL | `searxng::handle_toggle` answers in the shell |
 | `/api/installer/strata` POST | `install_strata` | 9 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/strata/download` POST | `download_strata_model` | 8 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/uninstall` POST | `uninstall` | 14 ln | RELAY | not registered — the generic relay answers |
@@ -108,10 +110,10 @@ Regenerate with `tools/gen_route_ledger.py`._
 | `/api/model-access/key` POST | `model_access_key_mint` | 46 ln | RELAY | not registered — the generic relay answers |
 | `/api/model-access/key/delete` POST | `model_access_key_delete` | 10 ln | RELAY | not registered — the generic relay answers |
 | `/api/model-tools/<tool>/connect` POST | `connect_model_tool` | 13 ln | RELAY | not registered — the generic relay answers |
-| `/api/models/map/delete` POST | `model_map_delete` | 60 ln | RELAY | not registered — the generic relay answers |
+| `/api/models/map/delete` POST | `model_map_delete` | 60 ln | SHELL | `model_write::handle_map_delete` answers in the shell |
 | `/api/models/map/ignore` POST | `model_map_ignore` | 12 ln | SHELL | `model_write::handle_map_ignore` answers in the shell |
-| `/api/models/map/reveal` POST | `models_map_reveal` | 6 ln | RELAY | not registered — the generic relay answers |
-| `/api/models/scan` POST | `start_model_scan` | 6 ln | RELAY | not registered — the generic relay answers |
+| `/api/models/map/reveal` POST | `models_map_reveal` | 6 ln | SHELL | `map_system::handle_map_reveal` answers in the shell |
+| `/api/models/scan` POST | `start_model_scan` | 6 ln | SHELL | `model_scan::handle_start` answers in the shell |
 | `/api/models/scan-roots` POST | `model_scan_roots_update` | 25 ln | SHELL | `model_write::handle_scan_roots` answers in the shell |
 | `/api/peers/<pid>/forget` POST | `peers_forget` | 1 ln | SHELL | `peers::handle_forget` answers in the shell |
 | `/api/peers/<pid>/retry` POST | `peers_retry` | 2 ln | SHELL | `peers::handle_retry` answers in the shell |
@@ -126,12 +128,13 @@ Regenerate with `tools/gen_route_ledger.py`._
 | `/api/service/<service_key>/kv-cache` POST | `set_service_kv_cache` | 26 ln | SHELL | `service_cfg::kv_cache` answers in the shell |
 | `/api/service/<service_key>/max-model-len` POST | `set_service_max_model_len` | 28 ln | SHELL | `service_cfg::max_model_len` answers in the shell |
 | `/api/service/<service_key>/perf-preset` POST | `set_service_perf_preset` | 41 ln | RELAY | not registered — the generic relay answers |
-| `/api/service/<service_key>/remove` POST | `remove_service` | 66 ln | RELAY | not registered — the generic relay answers |
+| `/api/service/<service_key>/remove` POST | `remove_service` | 67 ln | RELAY | not registered — the generic relay answers |
 | `/api/service/<service_key>/reset-params` POST | `reset_service_params` | 14 ln | SHELL | `service_cfg::reset_params` answers in the shell |
 | `/api/service/<service_key>/settings` POST | `set_service_settings` | 10 ln | SHELL | `service_cfg::settings` answers in the shell |
 | `/api/service/<service_key>/shim` POST | `set_service_shim` | 16 ln | RELAY | not registered — the generic relay answers |
-| `/api/service/<service_key>/start` POST | `start_service` | 325 ln | RELAY | not registered — the generic relay answers |
-| `/api/service/<service_key>/stop` POST | `stop_service` | 120 ln | RELAY | not registered — the generic relay answers |
+| `/api/service/<service_key>/start` POST | `start_service` | 325 ln | SHELL | `launcher::handle_start` answers in the shell |
+| `/api/service/<service_key>/stop` POST | `stop_service` | 121 ln | SHELL | `launcher::handle_stop` answers in the shell |
+| `/api/service/<service_key>/stop-harness` POST | `stop_harness_from_shell` | 8 ln | RELAY | not registered — the generic relay answers |
 | `/api/service/<service_key>/strata-params` POST | `set_service_strata_params` | 96 ln | SHELL | `service_cfg::strata_params` answers in the shell |
 | `/api/service/<service_key>/vram` POST | `set_service_vram` | 29 ln | SHELL | `service_cfg::vram` answers in the shell |
 | `/api/services/<service_key>/chat-harness` POST | `set_chat_harness` | 15 ln | RELAY | not registered — the generic relay answers |
@@ -143,13 +146,13 @@ Regenerate with `tools/gen_route_ledger.py`._
 | `/api/totals/archives` DELETE | `clear_totals_archives` | 12 ln | SHELL | `totals_ledger::handle_archives_clear` answers in the shell |
 | `/api/totals/archives/<int:index>` DELETE | `delete_totals_archive` | 14 ln | SHELL | `totals_ledger::handle_archive_delete` answers in the shell |
 | `/api/totals/reset` POST | `reset_totals` | 88 ln | SHELL | `totals_ledger::handle_reset` answers in the shell |
-| `/api/updater/apply` POST | `updater_apply` | 53 ln | RELAY | not registered — the generic relay answers |
-| `/api/updater/rollback` POST | `updater_rollback` | 66 ln | RELAY | not registered — the generic relay answers |
+| `/api/updater/apply` POST | `updater_apply` | 53 ln | SHELL | `updater_write::handle_apply` answers in the shell |
+| `/api/updater/rollback` POST | `updater_rollback` | 66 ln | SHELL | `updater_write::handle_rollback` answers in the shell |
 | `/api/vllm/estimate-max-context` POST | `estimate_max_context` | 601 ln | RELAY | not registered — the generic relay answers |
 
 ## What the relayed routes are
 
-- **19 process-control routes** (`start`/`stop` per card, `stop_all`, ComfyUI,
+- **14 process-control routes** (`start`/`stop` per card, `stop_all`, ComfyUI,
   media backends, endpoint restarts, benchmark runs). These stay with the backend *by
   design*, not because the port is unfinished: `stop_service` (app.py:4438, 120 ln)
   writes the backend's in-memory `WATCHDOG` table so a requested stop is not read as a
@@ -164,11 +167,11 @@ Regenerate with `tools/gen_route_ledger.py`._
   and gets restarted: two supervisors would fight. The shell's `GET
   /api/service/<key>/logs` and its process/port probes (Phase D.8) already give the
   dashboard everything it *reads* about a card.
-- **48 installer routes** (`/api/installer/**`): long subprocess jobs — docker
+- **43 installer routes** (`/api/installer/**`): long subprocess jobs — docker
   builds, venv creation, download threads with progress state, post-install model
   registration — plus a job table the UI polls. Their read sides (last-logs, the
   Radiance model catalog) are already answered by the shell.
-- **33 small config/JSON writes**: this is the portable backlog — the same class
+- **32 small config/JSON writes**: this is the portable backlog — the same class
   as card order, chat order and the eight per-card writes (Phases E.1-E.2), each one a
   validated body plus an atomic file rewrite. `tools/write_route_triage.py` ranks them
   by what the handler's call closure touches; its `pure` column is a first filter, not

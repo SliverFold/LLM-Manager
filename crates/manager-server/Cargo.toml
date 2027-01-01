@@ -26,6 +26,8 @@ mdns-sd = "0.23.1"
 # G.1: the SearXNG card reads/rewrites settings.yml (order-preserving
 # round-trip like PyYAML safe_load/safe_dump(sort_keys=False)).
 serde_yaml = "0.9"
+tar = { version = "0.4.47", default-features = false }
+flate2 = "1.2.0"
 
 # D.16: the Hermes card's session counts read each profile's state.db
 # read-only. Bundled SQLite so the shell needs nothing from the host; gated

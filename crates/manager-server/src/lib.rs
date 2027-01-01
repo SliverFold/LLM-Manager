@@ -105,9 +105,11 @@ pub mod service_cfg;
 pub mod settings_write;
 pub mod sha256;
 pub mod service_logs;
+pub mod stack_backup;
 pub mod watchdog;
 pub mod totals_ledger;
 pub mod updater;
+pub mod updater_write;
 pub mod wall;
 
 /// Shared serialization for unit tests that mutate PROCESS env (HOME,
@@ -212,7 +214,8 @@ async fn shell_info() -> impl IntoResponse {
             "GET /api/models/map/system + POST /api/models/map/reveal (I.1c part 3: same flag — the map page's own footprint scan runs in the shell: du -sb with the deadline'd walk fallback, the docker images/ps/volumes trio with app.py's parsers, the HOME pyvenv.cfg walk with depth-4 stop and the prune set, Hermes profile session counts, OpenViking du with remembered sizes, 60 s TTL cache with stale-while-revalidate and the config/model-map-system.json indent=2 round trip; reveal = expanduser/realpath/exists + the gallery's finder cascade; unset flag = relay untouched; Windows = never registered)",
             "POST /api/alerts (alerts.json four-key save normalized like _alerts_cfg, indent=2+newline mode 0600; test/clear_history requests relay whole so the watchdog history has one owner)",
             "GET /api/updater/mode",
-            "GET /api/updater/check + GET /api/updater/rollback-info (git-shape comparison in MANAGER_REPO_DIR or the GitHub release feed, 6 h cache + ?force; the apply/rollback POSTs still relay — they restart their own process)",
+            "GET /api/updater/check + GET /api/updater/rollback-info (git-shape comparison in MANAGER_REPO_DIR or the GitHub release feed, 6 h cache + ?force)",
+            "POST /api/updater/apply + POST /api/updater/rollback (I.3: the write side answered in the shell — update_history.json recorded, stack-*-pre-update / -pre-rollback snapshot (config JSON + generated scripts + VERSION, manifest.json inside), git checkout -- VERSION + pull --ff-only (MANAGER_UPDATE_BRANCH, default main), VERSION patch bump + today's date, frontend/build.sh, then the detached systemctl --user restart (MANAGER_RESTART_UNITS overrides the unit list; at the flip it points at llm-manager-rust) with app.py's 3 s confirm loop and config/last_restart.log tail; Windows relays)",
             "GET /api/backups",
             "GET /api/service/<key>/logs",
             "GET /api/comfyui/logs",
@@ -419,8 +422,10 @@ pub async fn run() {
             "/api/updater/mode",
             get(config_read::handle_updater_mode).fallback(api_any),
         )
-        // Phase G.2: the updater read-side (see updater.rs). apply/rollback
-        // POSTs deliberately stay on the relay.
+        // Phase G.2: the updater read-side (see updater.rs). Phase I.3: the
+        // apply/rollback POSTs are answered here as well (updater_write.rs) —
+        // the Flask retirement's keystone, because an update of this install no
+        // longer needs a Python process to pull, rebuild and restart itself.
         .route(
             "/api/updater/check",
             get(updater::handle_check).fallback(api_any),
@@ -428,6 +433,14 @@ pub async fn run() {
         .route(
             "/api/updater/rollback-info",
             get(updater::handle_rollback_info).fallback(api_any),
+        )
+        .route(
+            "/api/updater/apply",
+            post(updater_write::handle_apply).fallback(api_any),
+        )
+        .route(
+            "/api/updater/rollback",
+            post(updater_write::handle_rollback).fallback(api_any),
         )
         .route(
             "/api/backups",

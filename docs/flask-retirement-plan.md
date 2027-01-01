@@ -1,0 +1,125 @@
+# Retiring `vllm-manager-backend.service` (Flask :9000) — plan of record
+
+_Written 2027-01-01. Companion to `PORTING.md` (phase log) and `docs/replacement-map.md`
+(end-state design, 2026-12-26). This file exists to answer one question: what is left
+between "Flask answers :9000 and relays nothing" and "the unit is disabled"._
+
+## 0. Naming, so we stop tripping over it
+
+`vllm-manager-backend.service` is **this project's own Python backend** — LLM-Manager is the
+fork of comwil's *vLLM Manager*, and the unit name is legacy. Measured this boot:
+
+```
+ExecStart=/home/j/LLM-Manager/.venv/bin/python /home/j/LLM-Manager/app.py   # Flask :9000
+Restart=always  KillMode=process  IgnoreSIGPIPE=no
+```
+
+There is **no separate comwil deployment** on this rig: `/opt/vllm-manager` does not exist,
+nothing listens on `:9080`/`:9081`, no unit references `comwil/vllm-manager`. The old frontend
+unit (`vllm-manager-frontend.service`, Next.js :3000) is already `inactive (dead)` — the Rust
+shell took :3000. So "deprecate the VLLM manager service" == **kill the Flask backend**, and
+that == finishing the Rust port.
+
+## 1. What the unit actually holds (measured, 2027-01-01 boot)
+
+cgroup `…/app.slice/vllm-manager-backend.service`: anon 282 MiB, file 3,018 MiB (page cache —
+reclaimable), **swap 1.38 GiB**, PSS of members 386 MiB.
+
+| member | RSS | PSS | note |
+|---|---|---|---|
+| `python app.py` (the Flask server) | 107 MiB | 95 MiB | the actual service |
+| `llmster` + 2 LM Studio node workers | 174 MiB | 151 MiB | supervised child; **no engine port (:1234/:1235 dark)** |
+| `litellm` | 128 MiB | 122 MiB | in use (friends' LiteLLM on :4000) |
+| prisma query engine (node) | 24 MiB | 18 MiB | python prisma client |
+| `docker stats --no-stream` | — | — | transient samples from the watchdog loop |
+
+Read that before promising RAM: the Flask *process* is ~95 MiB. The rest of what it "holds" is
+(a) children that outlive it because of `KillMode=process` and stay charged to its cgroup, and
+(b) 1.38 GiB already swapped out. What the port actually buys is: no Python interpreter + no
+Flask thread pool at login, no import of ~34k lines of Python at boot, per-child cgroup caps
+instead of one shared bucket, and one fewer `Restart=always` supervisor.
+
+## 2. Already Rust-owned (as of this boot)
+
+`manager shell` on :3000 (`llm-manager-rust.service`) with `BACKEND_ORIGIN=http://127.0.0.1:9000`:
+
+* most reads (totals, processes, gpu, gallery, system_state, services, autostart, alerts,
+  network, hermes cards, openviking, watchdog API, phone access, peers);
+* **49 of 138** non-GET routes answered in the shell — `docs/route_ledger.md`
+  (regenerate with `tools/gen_route_ledger.py`; the RELAY rows are the work queue);
+* I.1 Model Map scan; **I.2a–I.2g** service regen + start/stop local for llama.cpp, vLLM,
+  Paiton, LM Studio, Unsloth, Strata, Radiance. PORTING.md: *"Most-used relay closed by I.2g:
+  radiance now answers local, Flask idles behind I.3+"*;
+* **I.3** updater apply + rollback answered in the shell (`updater_write.rs`), including
+  the detached self-restart primitive — the update path no longer needs Python at all.
+* ownership drop-ins already on the Rust unit: `comfyui-owner`, `gallery-owner`,
+  `launcher-owner`, `modelmap-owner`, `openviking-owner`, `watchdog-owner`.
+
+## 3. Blockers to Flask death
+
+| # | blocker | size / where | why it blocks |
+|---|---|---|---|
+| ~~I.3~~ **done 2027-01-01** | updater apply/rollback | `updater_write.rs` + `stack_backup.rs`; oracle parity in `tests/test_shell_parity_phase_i3.py` | the apply route restarts its own owner — solved with the ported detached-restart primitive + `MANAGER_RESTART_UNITS` (both engines read it) |
+| I.4 | installer job engine | `installer.py` ~8k ln + `installer_worker.py` | install jobs are a thread with live progress state |
+| I.5 | peers serving `/api/peer/*`, log-tail synthesis, long tail | route_ledger RELAY rows | anything still RELAY needs Flask |
+| — | watchdog: **already shell-side** (F.2, `MANAGER_WATCHDOG_OWNER=shell` — the shell runs the 15 s crash supervisor / log janitor / low-disk alert). Flask keeps only `_watchdog_lite_loop` | `app.py` `_watchdog_lite_loop` (gateway-rail keepalive + OpenViking supervision) | those two rails must move before Flask can go |
+
+The good news for I.3: the primitive already exists on the Python side and is battle-tested —
+`_request_backend_restart()` (detached `systemctl --user restart *_unit_names('backend')`,
+writes `CONFIG_DIR/last_restart.log`, reports only what is *observable*, `tests/
+test_updater_restart_honesty.py`). Porting I.3 means porting that primitive, and the
+retirement itself uses the same primitive to turn Flask off.
+
+## 4. Phase order
+
+1. **I.3 updater apply/rollback + the self-restart primitive. ✅ done 2027-01-01** —
+   `tests/test_shell_parity_phase_i3.py` (oracle = the Python handlers, same harness style as
+   i2a–i2g) passes byte-equal on both responses and on the whole fixture state, and the live
+   shell answers both POSTs. The live apply→restart→`/api/health` round-trip is deliberately
+   NOT run against the real checkout (its `git pull` would move a working tree that carries
+   uncommitted port work); the restart primitive is proven against a fixture checkout plus a
+   throwaway systemd unit. At the flip, set `MANAGER_RESTART_UNITS=llm-manager-rust` and
+   `MANAGER_UPDATE_BRANCH=rust-port` on the Rust unit.
+2. **The two lite-loop rails** (gateway-rail keepalive, OpenViking supervision) move into the
+   shell's supervisor. Then each supervised child gets a `MANAGER_*_OWNER` drop-in plus its own
+   unit/cgroup cap instead of living in Flask's cgroup (§1).
+3. **I.4 installer job engine.** Biggest single item. Gate: fixture-driven parity on the
+   command queue + a *dry-run* install job answered by the shell (no network installs during
+   the port).
+4. **I.5 peers serving + log tails + long tail.** Walk `route_ledger.md` RELAY rows to zero —
+   the ledger line is the acceptance test.
+5. **Flip.** Rust binds :9000 (client URLs — Hermes profiles, phone pairing, strata cards,
+   `BACKEND_ORIGIN` consumers — stay stable); `systemctl --user disable --now
+   vllm-manager-backend.service`; keep the drop-ins until the Rust unit's caps are proven.
+   Rollback = re-enable the unit and restore one env line (`BACKEND_ORIGIN`).
+
+**Keep the Python tree.** `loaders/`, `installer.py`, `platform_compat.py`, `app.py` stay on
+disk as the *parity oracle* every `test_shell_parity_phase_*` imports. Retiring the *service*
+≠ deleting the *code*: the oracle costs zero resident RAM and is what keeps byte-parity
+regressions honest after the flip.
+
+## 5. Defect found while trimming login (fixed 2027-01-01, port must not re-introduce it)
+
+**A read-only LM Studio probe spawns a resident daemon.** `llmster` (LM Studio's app daemon,
+~110 MiB RSS + two node workers ~77 MiB) had **no card autostart and no unit of its own** — it
+appears in the Manager backend's cgroup at login because invoking `lms` auto-starts the daemon,
+and `loaders/lmstudio.py`'s `lms ls` / `lms ps` lookups (and the old
+`lmstudio-metrics-collector.service`, which runs `lms log stream --stats`) invoke `lms`. It then
+lingers forever — `lms server status` answers "The server is not running", because the thing
+left behind is the daemon, not a server. `KillMode=process` meant nothing could reap it.
+
+Action taken: `pkill -x llmster`, and `systemctl --user disable --now
+lmstudio-metrics-collector.service` (it only exists to feed LM Studio metrics; re-enable with
+`systemctl --user enable --now lmstudio-metrics-collector.service`). Measured: swap 3.8 → 3.1
+GiB, ~190 MiB of anon returned.
+
+**Porting rule for I.2d's Rust twin:** an `lms` lookup that is not starting the card must either
+run without auto-starting the daemon or stop the daemon after reading. Otherwise the Rust shell
+inherits the same leak in its own cgroup. If LM Studio becomes fully on-demand, wire the
+collector into the card's start/stop instead of `default.target`.
+
+## 6. Explicitly out of scope for this plan
+
+`platform_compat.py` (done, G.14), Windows parity (win-gate stays 0 warn), and the sub-apps
+TrainCenter (:9120) / BenchCenter (:9121) — 52 routes that never enter the write ledger
+because they are separate processes; they are a separate decision, not a Flask blocker.

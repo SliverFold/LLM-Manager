@@ -68,7 +68,9 @@ pub(crate) fn now_epoch() -> f64 {
 }
 
 /// Broken-down local time (year, month 1-12, day, h, m, s) for an epoch.
-fn local_tm(epoch: f64) -> Option<(i32, u32, u32, u32, u32, u32)> {
+/// Local-time broken-down fields of an epoch — shared with
+/// `stack_backup.rs` (snapshot file names + manifest timestamps).
+pub(crate) fn local_tm(epoch: f64) -> Option<(i32, u32, u32, u32, u32, u32)> {
     #[cfg(unix)]
     {
         unsafe {

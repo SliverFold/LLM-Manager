@@ -96,7 +96,10 @@ fn write_value(out: &mut String, value: &Value) {
     }
 }
 
-fn write_string(out: &mut String, s: &str) {
+/// JSON string with Python's `ensure_ascii=True` escaping. Also used by the
+/// updater's snapshot `manifest.json` (app.py:8206 json.dumps(indent=1)), which
+/// is a file, not a response — same escaper, one place.
+pub(crate) fn write_string(out: &mut String, s: &str) {
     out.push('"');
     for ch in s.chars() {
         match ch {

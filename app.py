@@ -6395,6 +6395,20 @@ def _unit_names(*components):
     return [f'{fam}-{c}' for c in components]
 
 
+def _updater_units():
+    """Units the UPDATER restarts. MANAGER_RESTART_UNITS (space-separated)
+    overrides the list: the Rust shell's updater reads the same knob
+    (crates/manager-server/src/updater_write.rs), and once the shell owns
+    :9000 the value becomes 'llm-manager-rust' — the restart has to replace
+    the process that answered the route, not a Flask unit that is no longer
+    running. Scoped to the updater on purpose: the other restart callers
+    (phone access, autostart) still mean the manager's own units. It also
+    lets the updater parity harness point a test update at a throwaway unit
+    instead of restarting the live backend mid-test."""
+    env = os.environ.get('MANAGER_RESTART_UNITS', '').split()
+    return env or _unit_names('backend')
+
+
 def _systemd_units_active():
     if pc.IS_WINDOWS:
         return True  # pc.restart_manager_windows handles those
@@ -10605,15 +10619,16 @@ def _request_backend_restart():
     two happened instead of asserting the optimistic one.
     """
     log = CONFIG_DIR / 'last_restart.log'
+    units = _updater_units()
     command = (r'windows\manager.ps1 restart -Component backend' if pc.IS_WINDOWS
-               else 'systemctl --user restart ' + ' '.join(_unit_names('backend')))
+               else 'systemctl --user restart ' + ' '.join(units))
     try:
         out_fh = open(log, 'w', encoding='utf-8', errors='replace')
         if pc.IS_WINDOWS:
             proc = pc.restart_manager_windows('backend', delay=1, log_file=str(log))
         else:
             proc = subprocess.Popen(
-                ['systemctl', '--user', 'restart', *_unit_names('backend')],
+                ['systemctl', '--user', 'restart', *units],
                 **pc.detached_kwargs(), stdout=out_fh, stderr=subprocess.STDOUT)
     except Exception as e:
         return {'requested': False, 'failed': True, 'command': command,
