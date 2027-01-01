@@ -198,7 +198,18 @@ fn py_str(s: &str, ensure_ascii: bool) -> String {
 /// directory, fsync, rename. `Err(String)` is the message Flask would put in
 /// its 500 body.
 pub fn write_json_atomic(path: &Path, payload: &Value, private: bool) -> Result<(), String> {
-    write_json_atomic_style(path, payload, private, 4, false)
+    write_json_atomic_io(path, payload, private)
+        .map_err(|e| format!("[Errno {}] {}", raw_os(e.raw_os_error()), e))
+}
+
+/// `write_json_atomic` with the `io::Error` kept, for routes that have to name
+/// the Python exception class in their 500 body.
+pub(crate) fn write_json_atomic_io(
+    path: &Path,
+    payload: &Value,
+    private: bool,
+) -> Result<(), std::io::Error> {
+    write_json_atomic_style_io(path, payload, private, 4, false)
 }
 
 /// The same atomic write with the dump options the target file's Python writer
@@ -210,10 +221,24 @@ pub fn write_json_atomic_style(
     indent: usize,
     ensure_ascii: bool,
 ) -> Result<(), String> {
+    write_json_atomic_style_io(path, payload, private, indent, ensure_ascii)
+        .map_err(|e| format!("[Errno {}] {}", raw_os(e.raw_os_error()), e))
+}
+
+/// The same write with the failure left as an `io::Error`. Routes that answer
+/// Python's 500 envelope need the errno itself -- app.py's handler prints
+/// `type(e).__name__`, and PEP 3151 means a permission failure is
+/// PermissionError, not OSError -- which the message string has already thrown
+/// away.
+pub(crate) fn write_json_atomic_style_io(
+    path: &Path,
+    payload: &Value,
+    private: bool,
+    indent: usize,
+    ensure_ascii: bool,
+) -> Result<(), std::io::Error> {
     let dir = path.parent().unwrap_or(Path::new("."));
-    if let Err(e) = std::fs::create_dir_all(dir) {
-        return Err(format!("[Errno {}] {}", raw_os(e.raw_os_error()), e));
-    }
+    std::fs::create_dir_all(dir)?;
     let name = path
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
@@ -243,14 +268,11 @@ pub fn write_json_atomic_style(
         std::fs::rename(&tmp, path)?;
         Ok(())
     })();
-    match done {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            // No litter: config/ is also the directory the stack export walks.
-            let _ = std::fs::remove_file(&tmp);
-            Err(format!("[Errno {}] {}", raw_os(e.raw_os_error()), e))
-        }
+    if done.is_err() {
+        // No litter: config/ is also the directory the stack export walks.
+        let _ = std::fs::remove_file(&tmp);
     }
+    done
 }
 
 fn raw_os(code: Option<i32>) -> u32 {
@@ -277,6 +299,34 @@ fn clean_card_list(v: Option<&Value>, allowed: &[&str]) -> Vec<String> {
 /// `.get`/`in`/`[]`/`.strip()` on a Python type that has none, raising
 /// AttributeError or TypeError; the shell answers the same envelope instead
 /// of deviating to a lenient 4xx/2xx.
+/// `type(e).__name__` for a failed filesystem call, on PEP 3151's errno map:
+/// EACCES/EPERM is PermissionError, ENOENT is FileNotFoundError, and so on,
+/// while an unmapped errno (EROFS, ENOSPC) stays a plain OSError. app.py's
+/// global errorhandler prints that name in the 500 body, so getting the class
+/// wrong is a visible difference in the answer, not a logging nicety.
+pub(crate) fn py_oserror_name(e: &std::io::Error) -> &'static str {
+    match e.raw_os_error() {
+        Some(1) | Some(13) => "PermissionError",           // EPERM, EACCES
+        Some(2) => "FileNotFoundError",                    // ENOENT
+        Some(17) => "FileExistsError",                     // EEXIST
+        Some(20) => "NotADirectoryError",                  // ENOTDIR
+        Some(21) => "IsADirectoryError",                   // EISDIR
+        Some(4) => "InterruptedError",                     // EINTR
+        Some(11) | Some(114) | Some(115) => "BlockingIOError", // EAGAIN & friends
+        Some(32) | Some(108) => "BrokenPipeError",         // EPIPE, ESHUTDOWN
+        Some(111) => "ConnectionRefusedError",             // ECONNREFUSED
+        Some(104) => "ConnectionResetError",               // ECONNRESET
+        Some(103) => "ConnectionAbortedError",             // ECONNABORTED
+        _ => match e.kind() {
+            std::io::ErrorKind::PermissionDenied => "PermissionError",
+            std::io::ErrorKind::NotFound => "FileNotFoundError",
+            std::io::ErrorKind::AlreadyExists => "FileExistsError",
+            // EROFS and friends: Rust has a kind for it, Python does not.
+            _ => "OSError",
+        },
+    }
+}
+
 pub(crate) fn crash_envelope(ty: &str) -> Response {
     config_read::json_status(
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -549,5 +599,26 @@ mod tests {
         let body: Value = serde_json::from_slice(bytes.as_ref()).unwrap();
         assert_eq!(body["success"], json!(false));
         assert!(body["message"].as_str().unwrap().starts_with("[Errno "), "{body}");
+    }
+
+    #[test]
+    fn oserror_names_follow_pep_3151() {
+        // app.py's errorhandler prints type(e).__name__, so the class the errno
+        // maps to is part of the answer the shell has to reproduce.
+        use std::io::Error;
+        let e = |c: i32| Error::from_raw_os_error(c);
+        assert_eq!(py_oserror_name(&e(13)), "PermissionError"); // EACCES
+        assert_eq!(py_oserror_name(&e(1)), "PermissionError"); // EPERM
+        assert_eq!(py_oserror_name(&e(2)), "FileNotFoundError"); // ENOENT
+        assert_eq!(py_oserror_name(&e(17)), "FileExistsError"); // EEXIST
+        assert_eq!(py_oserror_name(&e(20)), "NotADirectoryError"); // ENOTDIR
+        assert_eq!(py_oserror_name(&e(21)), "IsADirectoryError"); // EISDIR
+        assert_eq!(py_oserror_name(&e(4)), "InterruptedError"); // EINTR
+        assert_eq!(py_oserror_name(&e(11)), "BlockingIOError"); // EAGAIN
+        assert_eq!(py_oserror_name(&e(32)), "BrokenPipeError"); // EPIPE
+        // Unmapped errnos stay plain OSError in Python -- EROFS (read-only fs,
+        // the other way a store goes unwritable) and ENOSPC among them.
+        assert_eq!(py_oserror_name(&e(30)), "OSError"); // EROFS
+        assert_eq!(py_oserror_name(&e(28)), "OSError"); // ENOSPC
     }
 }

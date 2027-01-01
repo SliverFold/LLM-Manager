@@ -196,8 +196,10 @@ impl LiveCtx {
 }
 
 /// `/proc/net/tcp{,6}`: `st == 0A` is LISTEN, and the local address column is
-/// `IP_HEX:PORT_HEX`. `None` when neither file can be read.
-fn read_listener_table() -> Option<HashSet<u16>> {
+/// `IP_HEX:PORT_HEX`. `None` when neither file can be read. Shared with the
+/// model-access routes (app.py's `_port_listening` answers from this same
+/// table for the gateway check).
+pub(crate) fn read_listener_table() -> Option<HashSet<u16>> {
     let mut ports = HashSet::new();
     let mut read_any = false;
     for path in ["/proc/net/tcp", "/proc/net/tcp6"] {

@@ -2591,6 +2591,95 @@ Ranking:
   (`'str' object has no attribute 'exists'`, then AttributeError) — pin Paths.
   route_ledger 62 SHELL / 76 RELAY of 138 (was 61/77). Registered on every
   platform (a file write plus an HTTP bell), so the Windows gate stays clean.
+- N.1 model-access writes (`model_access.rs`):
+  `POST /api/model-access/key/delete`, `POST /api/model-access/friend/revoke`
+  (app.py:7409-7500). 3 lib unit tests (hashlib sha256, the py truth/str/repr
+  helpers, the master-key read-and-mint) plus
+  `tests/test_shell_parity_phase_n1.py` — 70 collected, 68 run, 2 skipped:
+  40 key-delete bodies x store states, 26 friend-revoke bodies, plus the
+  crash / unwritable-store / flag-off cases.
+  Pair mode, one gateway: both engines talk to the SAME port app.py itself picks.
+  * Port 4000 is not a guess on either side. `_ma_port` reads
+    `installer.MEDIA_BACKENDS['litellm']['port']`, and the generator table pins
+    litellm at 4000 (installer.py:5662) with no runtime override anywhere; the
+    shell reads the same constant from `media_backends_gen::MEDIA_BACKENDS`. The
+    old shell comment said "hardcoded 4000" — right number, wrong reason, now
+    written down.
+  * The gateway's answer reaches the browser almost verbatim: LiteLLM replies
+    with a LIST of one dict (`[{'deleted_keys': [...]}]`), and
+    `str(resp.status_code)[:3]` re-renders the int status as a string.
+    `deleted_keys` is then iterated, so a string or a number there is TypeError,
+    a dict contributes its KEYS, a list extends. The shell reproduces all four.
+  * app.py computes `litellm_hash = sha256(token)` BEFORE it calls
+    `_litellm_master_key()`, so an unwritable `~/litellm/` only crashes on a body
+    WITHOUT 'token'; a normal delete still works on such a box.
+  * The class named in the 500 envelope is the subclass Python chose (PEP 3151):
+    EACCES is PermissionError, ENOENT FileNotFoundError, EROFS stays OSError.
+    `write_json_atomic*` therefore keeps an io-returning core
+    (`write_json_atomic_style_io` / `write_json_atomic_io`) so a route can print
+    `type(e).__name__` — the `Err(String)` form had already thrown the errno
+    away. Same fix applied to `launcher.rs`'s services.json save, which had
+    landed answering `OSError` where Python answers `PermissionError`.
+  * `_friends_save` is NOT atomic (plain `write_text`, then `log_issue` swallows
+    OSError) while the shell writes tmp+rename. The ANSWER matches either way;
+    the wreckage differs (a Python crash leaves no litter, a shell crash leaves
+    a numbered tmp). Documented in the module, deliberately not reproduced —
+    the parity tests never see the tmp.
+  * Store: HOME-based `<HOME>/.local/share/llm-manager/friends.json`, written
+    `indent=1`, private. No `under_root` gate, so the store moves with the
+    engine and a sandboxed HOME moves it — the suite relies on that and never
+    touches j's real friends file.
+  * Two hazards, both fixture bugs, both worth remembering:
+      - the tool layer that writes files to disk rewrites secret-shaped
+        literals ("sk-…") into a non-ASCII «redacted:…» marker. Used as a
+        fixture master key it landed IN the test file, and as a header value it
+        broke both engines differently (http.client: UnicodeEncodeError; the
+        shell's client: refused the header, reported as "gateway not
+        reachable"). Fixture keys get built at runtime now.
+      - a live LiteLLM gateway owns :4000 on this box, so the suite has two
+        modes: scripted stub when the port is free (hit shapes, Authorization
+        header, and answers LiteLLM would never send today), or the real gateway
+        with ONE fake master key pinned into both sandboxed HOMEs — it refuses,
+        so no real key is ever in reach, and the pair comparison still proves
+        both engines turn the same refusal into the same bytes.
+  route_ledger 64 SHELL / 74 RELAY of 138 (was 62/76) — exactly the two writes.
+  `litellm_master_key` moves with them; the module is registered on EVERY
+  platform (loopback HTTP plus one json file — nothing unix-only in it), which
+  the `cargo +1.101.0 check --target x86_64-pc-windows-gnu` gate re-proves.
+- N.2a model-access mint (`model_access.rs`): `POST /api/model-access/key`
+  (app.py:7302) — the route behind the model-access QR code.
+  * What had to come along: the pairing store `MA_PAIR_FILE`
+    (`<HOME>/.local/share/llm-manager/model-access-pairing.json`, `indent=1`,
+    0600, `except OSError: pass` so an unwritable store never un-mints a key),
+    `_ma_pairs_load`, `_ma_pair_uri`, the `serve0` row pick (J.1's `ts_state`
+    reused as-is) and the `created` stamp.
+  * The QR string is the sensitive byte-for-byte part: `urllib.parse.quote(x,
+    safe='')` (upper-case %XX, and '/' ':' '"' all escaped), the `json=` payload
+    built by `json.dumps` with ensure_ascii left True (so a non-ASCII label
+    reaches the QR as `%5Cu00e4`), and a label from
+    `re.match(r'https?://([^.\/]+)')` — which labels `http://127.0.0.1:4000`
+    as '127' and an IPv6 host as its whole bracketed form.
+  * Pinned by 3 new lib unit tests (pair_uri bytes, the `/key/generate` payload
+    rules, the serve-row order) and `tests/test_shell_parity_phase_n2a.py` —
+    10 cases that also compare the PAIRING FILE text + mode and the exact
+    request bytes the gateway saw (method, path, Bearer, body).
+  * Three real faithful-port bugs, all found by that comparison and fixed:
+    `str(body.get('alias') or '')` is TRUTHINESS (`{"alias": 0}` is a 400, not
+    an alias of "0"); the label class must exclude '/' as well as '.'; and
+    `[str(x) for x in models if x and x != '*']` filters the RAW item, so
+    `None` drops out instead of becoming the string 'None'.
+  * One documented divergence: past i64 the shell sends rpm/tpm in float form
+    where Python keeps the exact bigint (gateway-rejected limits either way).
+  * Fixture trick worth reusing: a live LiteLLM gateway owns :4000 on this box,
+    so stub mode runs the file inside a private network namespace —
+    `unshare -rn bash -c 'ip link set lo up; exec pytest <file>'` — where the
+    port is free, loopback still works, and neither engine can reach anything
+    real. Live mode (a fake master key pinned in both sandboxed HOMEs) is the
+    fallback and compares the refusal bytes instead.
+  route_ledger now 65 SHELL / 73 RELAY of 138. What is left in model-access is
+  the FRIEND mint (needs `_model_name_siblings` and the setup-script generator
+  to land first — recorded in the module) and `/api/model-access/db` (docker
+  postgres + a gateway bounce; the argv-pinning pattern from M.1 applies).
 - I.4 Installer job engine (cold; jobs thread). Blocks Flask death.
 - I.5 Peers serving (/api/peer/*), log-tail synthesis, and the remaining long
   tail. Flask removed when this closes.

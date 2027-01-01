@@ -806,12 +806,16 @@ mod start_g7 {
                 all[key] = svc.clone();
                 let path = dir.join("services.json");
                 if let Err(e) =
-                    crate::config_write::write_json_atomic(&path, &all, true)
+                    crate::config_write::write_json_atomic_io(&path, &all, true)
                 {
                     // python's save_services_config raises; the global
-                    // errorhandler answers the 500 envelope.
+                    // errorhandler answers the 500 envelope with the exception's
+                    // own class name -- on a root-owned config dir that is
+                    // PermissionError, so a bare OSError would not match.
                     eprintln!("save_services_config failed: {e}");
-                    return crate::config_write::crash_envelope("OSError");
+                    return crate::config_write::crash_envelope(
+                        crate::config_write::py_oserror_name(&e),
+                    );
                 }
             }
         }

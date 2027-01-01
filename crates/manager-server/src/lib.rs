@@ -81,6 +81,9 @@ pub mod live_ctx;
 #[cfg(unix)]
 pub mod media_backends_gen;
 pub mod media_docker;
+// Phase N.1: the model-access revokes (the LiteLLM admin-API client lives
+// here; the mints and the gateway's own lifecycle do not).
+pub mod model_access;
 pub mod launcher;
 #[cfg(unix)]
 pub mod loader_schemas_gen;
@@ -872,6 +875,36 @@ pub async fn run() {
             "/api/media/stop",
             axum::routing::post(media_docker::handle_media_stop).fallback(api_any),
         );
+    // Phase N.1: the two model-access revokes. Relay untouched unless
+    // MANAGER_MODEL_ACCESS_OWNER=shell. Registered on every platform, unlike
+    // the media trio: both routes are loopback HTTP against the gateway plus
+    // one json file, with nothing unix-only in them, so a Windows shell can
+    // answer them too. The gateway's own lifecycle (`/api/model-access/db`)
+    // and the two mints are NOT here yet — model_access.rs records why.
+    let app = if model_access::owner_flag() {
+        app.route(
+            "/api/model-access/key/delete",
+            axum::routing::post(model_access::handle_key_delete).fallback(api_any),
+        )
+        .route(
+            "/api/model-access/friend/revoke",
+            axum::routing::post(model_access::handle_friend_revoke).fallback(api_any),
+        )
+    } else {
+        app
+    };
+    // Phase N.2a: the key mint, same owner flag and the same platform reach
+    // (loopback HTTP, one json file under HOME, the tailscale state helper).
+    // Only the FRIEND mint is still waiting — it expands its `models` through
+    // `_model_name_siblings`, which is not local yet.
+    let app = if model_access::owner_flag() {
+        app.route(
+            "/api/model-access/key",
+            axum::routing::post(model_access::handle_key_mint).fallback(api_any),
+        )
+    } else {
+        app
+    };
     // Phase G (launcher stop): the card Stop engine. Start joined as G.7:
     // the shell answers the mechanical arms; cards with a `model` field and
     // loaders whose machinery still lives in Python (llama_cpp, radiance,

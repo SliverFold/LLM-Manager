@@ -238,7 +238,7 @@ fn write_security_env(path: &Path, env: &SecurityEnv) -> Result<(), String> {
 
 /// `datetime.now(timezone.utc).isoformat(timespec='seconds')` — CPython writes
 /// `2026-12-27T20:15:04+00:00`, so the offset is spelled out, not `Z`.
-fn utc_now_iso() -> String {
+pub(crate) fn utc_now_iso() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
