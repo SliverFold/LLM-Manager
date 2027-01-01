@@ -52,6 +52,7 @@ pub mod inst_status;
 // Phase D.17: the model picker’s directory listing (/api/models/browse) —
 // read what is on disk and answer now, so the picker works mid-restart.
 pub mod model_browse;
+pub mod model_scan;
 pub mod model_write;
 // Phase D.18: the Radiance card's model list (/api/installer/radiance/models) —
 // a generated copy of installer.RADIANCE_MODELS plus one exists() per model, so
@@ -187,6 +188,7 @@ async fn shell_info() -> impl IntoResponse {
             "GET /api/manager/version",
             "GET /api settings + POST /api/settings (five known dashboard keys merged into dashboard-settings.json with app.py coercion rules and its indent=2 dump; a file holding NaN/Infinity relays)",
             "POST /api/models/map/ignore + POST /api/models/scan-roots (model-ignore.json indent=2 and platform.json indent=4 written with app.py's merge/create rules; scan-roots validates paths against the same /proc/mounts drive discovery the backend scan uses)",
+            "POST /api/models/scan + GET /api/models/scan (I.1a: under MANAGER_MODELMAP_OWNER=shell the shell runs the rogue-model walk itself — fixed roots home+/data+/mnt+/media, realpath known-dir pruning (platform.json roots + drive mounts + services model_path; loader-detected dirs land with I.1b), app.py's skip set/suffixes/1 KiB + 0.5 GiB gates, live checked counter, model-scan.json persisted indent=2; unset flag = relay untouched; Windows = never registered)",
             "POST /api/alerts (alerts.json four-key save normalized like _alerts_cfg, indent=2+newline mode 0600; test/clear_history requests relay whole so the watchdog history has one owner)",
             "GET /api/updater/mode",
             "GET /api/updater/check + GET /api/updater/rollback-info (git-shape comparison in MANAGER_REPO_DIR or the GitHub release feed, 6 h cache + ?force; the apply/rollback POSTs still relay — they restart their own process)",
@@ -721,6 +723,20 @@ pub async fn run() {
         app.route(
             "/api/watchdog",
             axum::routing::get(watchdog::handle_state).fallback(api_any),
+        )
+    } else {
+        app
+    };
+    // Phase I.1a: the Model Map scan walk. Relay untouched unless
+    // MANAGER_MODELMAP_OWNER=shell; Windows never registers it (drive
+    // discovery reads /proc/mounts).
+    #[cfg(unix)]
+    let app = if model_scan::owner_flag() {
+        app.route(
+            "/api/models/scan",
+            axum::routing::get(model_scan::handle_status)
+                .post(model_scan::handle_start)
+                .fallback(api_any),
         )
     } else {
         app

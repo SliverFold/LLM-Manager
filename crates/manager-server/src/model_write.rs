@@ -257,7 +257,7 @@ fn take_while(chars: &[char], i: &mut usize, pred: impl Fn(char) -> bool) -> Str
 
 /// `discovered_drive_roots` (app.py:14921) — the mount paths the backend's
 /// model scan treats as candidate drives.
-fn discovered_roots() -> Vec<String> {
+pub(crate) fn discovered_roots() -> Vec<String> {
     const FSTS: &[&str] = &[
         "ext2", "ext3", "ext4", "btrfs", "xfs", "f2fs", "vfat", "exfat", "ntfs", "ntfs3", "zfs",
         "nilfs2",

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=LLM-Manager Rust shell (preview)
+Exec=AppRun
+Icon=llm-manager
+Terminal=true
+Categories=Utility;Development;

@@ -2123,6 +2123,16 @@ Ranking:
   services, drive mounts) — I.1a = walk + hf/gguf/services/drive sources (parity
   fixture keeps store dirs absent), I.1b = ollama/lmstudio store scanners before
   rig enable. Flag: MANAGER_MODELMAP_OWNER=shell.
+  I.1a LANDED 2027-01-01 (model_scan.rs + tests/test_shell_parity_phase_i1_scan.py):
+  full walk engine (fixed roots, realpath known-dir pruning, lowercase-name skip
+  set, case-sensitive suffixes with the lowercase .bin floor, symlink rules),
+  live checked counter, model-scan.json persistence indent=2, GET ignore-filter.
+  Parity = line-for-line oracle + full-list byte equality over the box's real
+  /data roots (one retry guard). Deliberate refinement: state is set in the POST
+  route (app.py sets it inside the thread — a second POST there can race a
+  second walk; the shell can't). FLAG STILL OFF ON THE RIG until I.1b: while the
+  backend also runs its scan thread, double state, and paiton-plugin-only model
+  dirs (scan_all_model_dirs detections) would report as rogue.
 - I.2 Native service START (vllm/llama.cpp/paiton harness build + shim wiring;
   stop landed in G, docker starts in G.7d). Most-used remaining relay.
 - I.3 Updater apply/rollback (needs a cross-process restart design — the route

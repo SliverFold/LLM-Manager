@@ -1,0 +1,14 @@
+#!/bin/sh
+# LLM-Manager Rust shell preview (rev 836af3c4). Needs the LLM-Manager backend
+# running (Python install, default :9000). Overrides: SHELL_PORT, SHELL_HOST,
+# BACKEND_ORIGIN, STATIC_DIR.
+DIR="$(dirname "$(readlink -f "$0")")"
+export SHELL_PORT="${SHELL_PORT:-3000}"
+export SHELL_HOST="${SHELL_HOST:-127.0.0.1}"
+export BACKEND_ORIGIN="${BACKEND_ORIGIN:-http://127.0.0.1:9000}"
+export STATIC_DIR="${STATIC_DIR:-$DIR/usr/share/llm-manager/static}"
+echo "LLM-Manager Rust shell preview (rev 836af3c4)"
+echo "  static: $STATIC_DIR"
+echo "  backend: $BACKEND_ORIGIN  (start the Python manager first)"
+echo "  listening: http://$SHELL_HOST:$SHELL_PORT"
+exec "$DIR/usr/bin/manager" shell
