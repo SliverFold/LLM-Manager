@@ -8,7 +8,7 @@ the verbs that layer does not carry — so a route counts as SHELL when the shel
 registers its method, and as RELAY when it falls through to
 `/api/{*rest} -> any(api_any)`. Regenerate with `tools/gen_route_ledger.py`._
 
-**53 answered by the shell · 85 relayed to the Python backend · 138 non-GET routes**
+**55 answered by the shell · 83 relayed to the Python backend · 138 non-GET routes**
 
 | route | app.py handler | body | answers | why |
 |---|---|---|---|---|
@@ -123,12 +123,12 @@ registers its method, and as RELAY when it falls through to
 | `/api/phone-access` POST | `phone_access_set` | 69 ln | RELAY | not registered — the generic relay answers |
 | `/api/phone-access/rotate` POST | `phone_access_rotate` | 15 ln | RELAY | not registered — the generic relay answers |
 | `/api/service/<service_key>/config` POST | `save_service_config` | 19 ln | SHELL | `service_cfg::card_config` answers in the shell |
-| `/api/service/<service_key>/context` POST | `set_service_context` | 32 ln | RELAY | not registered — the generic relay answers |
+| `/api/service/<service_key>/context` POST | `set_service_context` | 32 ln | SHELL | `service_cfg::context` answers in the shell |
 | `/api/service/<service_key>/cpu-offload` POST | `set_service_cpu_offload` | 33 ln | SHELL | `service_cfg::cpu_offload` answers in the shell |
 | `/api/service/<service_key>/gpus` POST | `set_service_gpus` | 85 ln | SHELL | `service_cfg::gpus` answers in the shell (falls back to the backend only if the shell has no config tree of its own) |
 | `/api/service/<service_key>/kv-cache` POST | `set_service_kv_cache` | 26 ln | SHELL | `service_cfg::kv_cache` answers in the shell |
 | `/api/service/<service_key>/max-model-len` POST | `set_service_max_model_len` | 28 ln | SHELL | `service_cfg::max_model_len` answers in the shell |
-| `/api/service/<service_key>/perf-preset` POST | `set_service_perf_preset` | 41 ln | RELAY | not registered — the generic relay answers |
+| `/api/service/<service_key>/perf-preset` POST | `set_service_perf_preset` | 41 ln | SHELL | `service_cfg::perf_preset` answers in the shell |
 | `/api/service/<service_key>/remove` POST | `remove_service` | 67 ln | RELAY | not registered — the generic relay answers |
 | `/api/service/<service_key>/reset-params` POST | `reset_service_params` | 14 ln | SHELL | `service_cfg::reset_params` answers in the shell |
 | `/api/service/<service_key>/settings` POST | `set_service_settings` | 10 ln | SHELL | `service_cfg::settings` answers in the shell |
@@ -167,7 +167,7 @@ registers its method, and as RELAY when it falls through to
   registration — plus a job table the UI polls. Their read sides (last-logs, the
   Radiance model catalog, status snapshots) are already answered by the shell; what is
   left is the job engine itself (Phase I.4).
-- **30 small config/JSON writes**: the portable backlog — each one a validated
+- **28 small config/JSON writes**: the portable backlog — each one a validated
   body plus an atomic file rewrite, or a CLI subprocess whose sibling routes the shell
   already runs. `tools/write_route_triage.py` ranks them by what the handler's call
   closure touches; its `pure` column is a first filter, not a verdict —

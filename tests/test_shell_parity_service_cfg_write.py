@@ -1,4 +1,4 @@
-"""Phase E.2: the eight per-card config writes the shell answers itself.
+"""Phase E.2: the per-card config writes the shell answers itself.
 
   POST /api/service/<key>/settings          app.py:9951
   POST /api/service/<key>/vram              app.py:1688
@@ -8,8 +8,10 @@
   POST /api/service/<key>/strata-params     app.py:2297
   POST /api/service/<key>/reset-params      app.py:2119
   POST /api/service/<key>/config            app.py:1666
+  POST /api/service/<key>/context           app.py:1796
+  POST /api/service/<key>/perf-preset       app.py:2307
 
-All eight rewrite the WHOLE services.json (app.py keeps the card dict in memory
+All of them rewrite the WHOLE services.json (app.py keeps the card dict in memory
 and saves it), so the file is the thing under test — not just the response. The
 expected file is spelled out in Python and handed to
 `json.dumps(indent=4, ensure_ascii=False)`, which is what `save_services_config`
@@ -84,7 +86,7 @@ def expect(key, card):
 
 
 class Shell:
-    def __init__(self, config_dir):
+    def __init__(self, config_dir, env_extra=None):
         if not os.access(BIN, os.X_OK):
             pytest.skip(f"no release binary ({BIN}); run cargo build --release")
         s = socket.socket()
@@ -103,6 +105,11 @@ class Shell:
                 "MANAGER_REPO_DIR": str(config_dir),
             }
         )
+        # Some routes reach outside the config tree (the context route re-syncs
+        # a Hermes profile); a test that wants no side effects on the real
+        # $HOME says so here instead of hoping nothing looked.
+        if env_extra:
+            env.update(env_extra)
         self.log = open(os.devnull, "w")
         self.proc = subprocess.Popen(
             [BIN, "shell"], env=env, cwd=REPO, stdout=self.log, stderr=self.log
@@ -467,6 +474,145 @@ def test_every_write_keeps_key_order_and_untouched_cards(cfg):
 
 
 
+def test_context_merges_one_key_and_a_failed_profile_sync_stays_silent(cfg, tmp_path):
+    """app.py:1796 — the context slider writes exactly one key.
+
+    The route then re-syncs the bound Hermes profile inside
+    `except Exception: pass`. HOME and PATH are pointed at empty dirs so the
+    sync can neither find a hermes CLI nor write into the user's real
+    ~/.hermes/profiles; the answer has to be identical either way, which is
+    what this fixture proves — asserting a profile WAS created would couple
+    the parity check to the machine.
+    """
+    home = tmp_path / "empty-home"
+    home.mkdir()
+    shell = Shell(cfg, env_extra={"HOME": str(home), "PATH": str(tmp_path / "no-bin")})
+    try:
+        r = shell.post("vllm_svc", "context", {"context_length": 65536})
+        assert r.status_code == 200, r.text
+        assert r.json() == {
+            "success": True,
+            "message": "Context length set",
+            "context_length": 65536,
+        }
+        params = svc(cfg)["vllm_svc"]["default_params"]
+        assert params == {"gpus": [0], "max_model_len": 4096, "context_length": 65536}
+        # app.py re-reads the card's dict and assigns, so the key lands last.
+        assert list(params) == ["gpus", "max_model_len", "context_length"]
+
+        # int() with python's coercion: numeric strings yes, float truncation
+        # yes, decimal strings and words no.
+        assert shell.post("vllm_svc", "context", {"context_length": "32768"}).status_code == 200
+        assert svc(cfg)["vllm_svc"]["default_params"]["context_length"] == 32768
+        assert shell.post("vllm_svc", "context", {"context_length": 40960.7}).status_code == 200
+        assert svc(cfg)["vllm_svc"]["default_params"]["context_length"] == 40960
+
+        for body, msg in (
+            ({"context_length": "4096.5"}, "context_length must be a number"),
+            ({"context_length": "wide"}, "context_length must be a number"),
+            # 0 is falsy but `ctx is None` is the only missing-field test, so
+            # it reaches the range check like any other number.
+            ({"context_length": 0}, "context_length out of range (30000-260000)"),
+            ({"context_length": 29999}, "context_length out of range (30000-260000)"),
+            ({"context_length": 260001}, "context_length out of range (30000-260000)"),
+            ({}, "context_length is required"),
+            ({"context_length": None}, "context_length is required"),
+        ):
+            r = shell.post("vllm_svc", "context", body)
+            assert r.status_code == 400, (body, r.text)
+            assert r.json()["message"] == msg, (body, r.text)
+        # A rejected write must not have touched the file.
+        assert svc(cfg)["vllm_svc"]["default_params"]["context_length"] == 40960
+
+        r = shell.post("no_such_card", "context", {"context_length": 40000})
+        assert r.status_code == 404, r.text
+        assert r.json() == {"success": False, "message": "Service not found"}
+        no_litter(cfg)
+    finally:
+        shell.close()
+
+
+def test_perf_preset_stores_the_load_order_and_refuses_bad_arms(cfg):
+    """app.py:2307 — the benchmark arms the next start bakes, in order.
+
+    The catalog is the loader's own, so the interesting assertions are the
+    cross-loader ones: an arm that exists for radiance is 'unknown' for a vllm
+    card, and a loader with no arms at all gets its own 400.
+    """
+    shell = Shell(cfg)
+    try:
+        r = shell.post("vllm_svc", "perf-preset", {"presets": ["graphs-full", "triton-attn"]})
+        assert r.status_code == 200, r.text
+        assert r.json() == {
+            "success": True,
+            "message": "Perf arms set in load order (applied at next start)",
+            "perf_presets": ["graphs-full", "triton-attn"],
+        }
+        assert svc(cfg)["vllm_svc"]["default_params"]["perf_preset"] == [
+            "graphs-full",
+            "triton-attn",
+        ]
+
+        # 'default' is the explicit engine-only state and cannot share the list
+        # with arms. It is checked BEFORE duplicates, so two 'default' entries
+        # report the default rule rather than 'duplicate presets'.
+        r = shell.post("vllm_svc", "perf-preset", {"presets": ["default", "triton-attn"]})
+        assert r.json()["message"] == "'default' cannot be combined with other arms", r.text
+        r = shell.post("vllm_svc", "perf-preset", {"presets": ["default", "default"]})
+        assert r.json()["message"] == "'default' cannot be combined with other arms", r.text
+        r = shell.post("vllm_svc", "perf-preset", {"presets": ["triton-attn", "triton-attn"]})
+        assert r.json()["message"] == "duplicate presets", r.text
+
+        # Clearing means the baseline: an empty explicit selection, a falsy
+        # body, or the old single-id 'preset' spelling all answer [] and store
+        # [] (NOT ['default'], which would suppress the vendor baseline).
+        for body in (
+            {"presets": []},
+            {"presets": None},
+            {"presets": 0},
+            {"presets": ""},
+            {"preset": "default"},
+            {"preset": ""},
+            {"preset": None},
+            {},
+        ):
+            r = shell.post("vllm_svc", "perf-preset", body)
+            assert r.status_code == 200, (body, r.text)
+            assert r.json()["perf_presets"] == [], (body, r.text)
+            assert svc(cfg)["vllm_svc"]["default_params"]["perf_preset"] == [], body
+
+        # The old single-id key still writes one arm.
+        r = shell.post("vllm_svc", "perf-preset", {"preset": "graphs-full"})
+        assert r.json()["perf_presets"] == ["graphs-full"], r.text
+
+        # A truthy non-list is refused; elements are stringified python-wise.
+        r = shell.post("vllm_svc", "perf-preset", {"presets": "graphs-full"})
+        assert r.status_code == 400 and r.json()["message"] == "presets must be a list", r.text
+        r = shell.post("vllm_svc", "perf-preset", {"presets": ["triton-attn", 5, ""]})
+        assert r.status_code == 400, r.text
+        assert "5" in r.json()["message"], r.text
+
+        # An arm from another loader is unknown here, and the message carries
+        # the offenders plus this loader's whole catalog plus 'default'.
+        r = shell.post("vllm_svc", "perf-preset", {"presets": ["state-f16"]})
+        assert r.status_code == 400, r.text
+        msg = r.json()["message"]
+        assert msg.startswith("unknown/inapplicable preset(s): state-f16 (allowed: "), msg
+        assert "triton-attn" in msg and msg.rstrip().endswith("default)"), msg
+        assert "state-f16," not in msg.split("(allowed: ", 1)[1], msg
+
+        # A loader with no arms of its own answers its own 400.
+        r = shell.post("comfyui", "perf-preset", {"presets": ["triton-attn"]})
+        assert r.status_code == 400 and r.json()["message"] == "This loader has no perf presets", r.text
+
+        r = shell.post("no_such_card", "perf-preset", {"presets": []})
+        assert r.status_code == 404, r.text
+        assert r.json() == {"success": False, "message": "Service not found"}
+        no_litter(cfg)
+    finally:
+        shell.close()
+
+
 def test_the_manifest_claims_exactly_the_routes_this_file_drives(cfg):
     """`answered_by_rust` is what the route probes read to tell SHELL from RELAY;
     a route that answers locally but is missing there is invisible to every
@@ -475,7 +621,7 @@ def test_the_manifest_claims_exactly_the_routes_this_file_drives(cfg):
     try:
         info = requests.get(f"http://127.0.0.1:{shell.port}/.shell/info", timeout=10).json()
         claimed = " ".join(info["answered_by_rust"])
-        group = "/api/service/<key>/{config,settings,vram,gpus,max-model-len,kv-cache," "cpu-offload,strata-params,reset-params}"
+        group = "/api/service/<key>/{config,settings,vram,gpus,max-model-len,kv-cache," "cpu-offload,strata-params,reset-params,context,perf-preset}"
         assert group in claimed, claimed
         # Each of the eight is named, so a probe table can still find its row.
         for route in (
@@ -487,6 +633,8 @@ def test_the_manifest_claims_exactly_the_routes_this_file_drives(cfg):
             "cpu-offload",
             "strata-params",
             "reset-params",
+            "context",
+            "perf-preset",
         ):
             assert route in claimed, route
     finally:

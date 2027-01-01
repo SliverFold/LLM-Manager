@@ -2395,6 +2395,27 @@ Ranking:
   256 lib unit tests; route_ledger now 53 SHELL / 85 RELAY of 138 (the ledger
   also learned to read nested module routers, which is why gallery's five
   answered routes stopped counting as relays).
+- I.5b Card-control writes (LIVE in the binary, 01-01): two more of the
+  per-card writes joined the `service_cfg` family —
+  `POST /api/service/<key>/context` (app.py l.1796) and
+  `POST /api/service/<key>/perf-preset` (l.2307). context is a merge of one
+  key plus app.py's `int()` coercion and its 30000-260000 guardrail, and after
+  the save it re-syncs the bound Hermes profile inside what app.py wraps in
+  `except Exception: pass` — the sync cannot change the answer, and because
+  that chain (`hermes_profile`) is unix-only the route is registered on unix
+  only: Windows keeps relaying it, like everything else that touches a
+  profile. perf-preset stores the arm list in load order and validates it
+  against `loader_perf_gen`, whose catalog was diffed against
+  loaders/*.py here (same ids, same order, comfyui correctly armless), so the
+  `unknown/inapplicable preset(s): … (allowed: …)` message can be byte-equal.
+  app.py checks the `'default'` rule BEFORE duplicates — `["default","default"]`
+  answers the default rule, not `duplicate presets` — and a falsy `presets`
+  (null/0/"") folds to the empty selection while a truthy non-list is refused.
+  Parity: `tests/test_shell_parity_service_cfg_write.py` now 13 green (+2), and
+  the file's own manifest test names both routes in `answered_by_rust`; the
+  context test points HOME/PATH at empty dirs so a profile sync can never
+  touch the real `~/.hermes`. Windows gate clean (0 errors, 0 warnings).
+  route_ledger now 55 SHELL / 83 RELAY of 138.
 - I.4 Installer job engine (cold; jobs thread). Blocks Flask death.
 - I.5 Peers serving (/api/peer/*), log-tail synthesis, and the remaining long
   tail. Flask removed when this closes.

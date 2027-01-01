@@ -204,7 +204,7 @@ async fn shell_info() -> impl IntoResponse {
             "GET /api/card-order",
             "GET /api/chat-order",
             "POST /api/card-order + POST /api/chat-order (validated, written through app.py's atomic rule)",
-            "POST /api/service/<key>/{config,settings,vram,gpus,max-model-len,kv-cache,cpu-offload,strata-params,reset-params} (services.json rewritten with app.py's merge rules; the gate runs before the disk)",
+            "POST /api/service/<key>/{config,settings,vram,gpus,max-model-len,kv-cache,cpu-offload,strata-params,reset-params,context,perf-preset} (services.json rewritten with app.py's merge rules; the gate runs before the disk; perf-preset validates against the loader's own perf_presets catalog; context also re-syncs the bound Hermes profile and swallows that failure the way app.py does, which makes it unix-only — Windows relays it)",
             "GET /api/manager/version",
             "GET /api settings + POST /api/settings (five known dashboard keys merged into dashboard-settings.json with app.py coercion rules and its indent=2 dump; a file holding NaN/Infinity relays)",
             "POST /api/models/map/ignore + POST /api/models/scan-roots (model-ignore.json indent=2 and platform.json indent=4 written with app.py's merge/create rules; scan-roots validates paths against the same /proc/mounts drive discovery the backend scan uses)",
@@ -536,6 +536,10 @@ pub async fn run() {
             axum::routing::post(service_cfg::reset_params).fallback(api_any),
         )
         .route(
+            "/api/service/{key}/perf-preset",
+            axum::routing::post(service_cfg::perf_preset).fallback(api_any),
+        )
+        .route(
             "/api/installer/last-logs",
             get(installer_logs::handle_last_logs),
         )
@@ -824,6 +828,15 @@ pub async fn run() {
     let app = app.route(
         "/api/service/{key}/start",
         axum::routing::post(launcher::handle_start).fallback(api_any),
+    );
+    // I.5b: POST /api/service/<key>/context (app.py l.1796). The merge itself
+    // is platform-neutral, but the route ends by re-syncing the bound Hermes
+    // profile, and that chain (`hermes_profile`) is unix-only, so Windows
+    // keeps relaying this one like every other route that touches a profile.
+    #[cfg(unix)]
+    let app = app.route(
+        "/api/service/{key}/context",
+        axum::routing::post(service_cfg::context).fallback(api_any),
     );
     // I.5a: the "Unload all" button (app.py l.4733 `stop_all` ->
     // `_stop_all_local` + `_purge_strays`). Same launcher flag as the per-card

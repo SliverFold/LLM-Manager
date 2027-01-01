@@ -47,6 +47,7 @@ use std::path::Path;
 
 use crate::config_read;
 use crate::config_write::write_json_atomic;
+use crate::loader_perf_gen::{loader_perf, PerfPreset};
 use crate::proxy;
 use crate::wall;
 
@@ -177,11 +178,13 @@ pub(crate) fn py_truth(v: &Value) -> bool {
 
 /// `str(x)` exactly: no strip, no lower. The kv-cache route compares this
 /// against its allowed list without normalizing, so 'FP8' is a 400 there even
-/// though 'fp8' is accepted.
+/// though 'fp8' is accepted. Booleans render the way python's str() does
+/// ('True'/'False') — the perf-preset route stores the stringified id, so a
+/// bool element in the posted list has to come out with python's spelling.
 fn py_str_exact(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
-        Value::Bool(b) => (if *b { "true" } else { "false" }).to_string(),
+        Value::Bool(b) => (if *b { "True" } else { "False" }).to_string(),
         Value::Number(n) => n.to_string(),
         Value::Null => "None".to_string(),
         other => other.to_string(),
@@ -987,6 +990,188 @@ fn edit_gpus(
         json!({"success": true, "message": "GPU selection saved", "gpus": gpus, "tp": tp}),
         false,
     ))
+}
+
+/// POST /api/service/<key>/context (app.py:1796) — the context-length slider
+/// for LM Studio and anything else that takes a `context_length` param.
+///
+/// A merge, not a replace: `default_params.get('default_params', {}) or {}`
+/// then one key set, so every other field on the card survives. The range is
+/// the UI's guardrail written into app.py, 30000-260000 tokens.
+#[cfg_attr(windows, allow(dead_code))] // the route is registered unix-only
+pub async fn context(
+    State(proxy): State<proxy::Proxy>,
+    AxPath(key): AxPath<String>,
+    req: axum::extract::Request,
+) -> Response {
+    let resp = route_write(proxy, key.clone(), req, true, |data, card| {
+        card.keep_params();
+        // `ctx = data.get('context_length')`; `if ctx is None` — a JSON null
+        // reads as missing, but 0 does not (0 fails int()'s sibling check
+        // later, i.e. it is a number out of range, not a missing field).
+        let Some(raw) = data.get("context_length") else {
+            return Err(flask_err(
+                StatusCode::BAD_REQUEST,
+                "context_length is required",
+            ));
+        };
+        if raw.is_null() {
+            return Err(flask_err(
+                StatusCode::BAD_REQUEST,
+                "context_length is required",
+            ));
+        }
+        let Some(ctx) = py_int(raw) else {
+            return Err(flask_err(
+                StatusCode::BAD_REQUEST,
+                "context_length must be a number",
+            ));
+        };
+        if !(30_000..=260_000).contains(&ctx) {
+            return Err(flask_err(
+                StatusCode::BAD_REQUEST,
+                "context_length out of range (30000-260000)",
+            ));
+        }
+        card.params
+            .insert("context_length".into(), json!(ctx));
+        Ok((
+            json!({"success": true, "message": "Context length set",
+                   "context_length": ctx}),
+            false,
+        ))
+    })
+    .await;
+
+    // app.py:1823, after the save: the bound Hermes profile's context_length
+    // is re-synced, because LM Studio does not report it through /v1/models
+    // and the profile needs the explicit value. Wrapped in `except Exception:
+    // pass` — the profile is re-synced on the next chat click, so the answer
+    // never changes. Same order here: the file is already written, and the
+    // sync reads back the card that app.py had in memory.
+    if resp.status() == StatusCode::OK {
+        if let Some(svc) = card_from_disk(&key) {
+            let _ = crate::hermes_profile::ensure_hermes_profile(&key, &svc);
+        }
+    }
+    resp
+}
+
+/// POST /api/service/<key>/perf-preset (app.py:2307) — which benchmark arms
+/// the next start bakes, in load order.
+///
+/// The catalog is the loader's (`loader_perf_gen`, generated from
+/// loaders/*.py's perf_presets by tools), so an unknown loader and a loader
+/// without arms give the same 400 python gives. Every arm is *selectable* on
+/// any machine — arms the card's vendor cannot run are skipped at bake time
+/// (regen.rs) rather than refused here, which is why app.py computes the
+/// vendor in this handler and never uses it.
+///
+/// `'presets'` is the ordered replacement list; a lone `'preset'` is the old
+/// single-arm spelling. `'default'` means "engine only" and cannot be mixed
+/// with arms; an empty explicit selection means the same baseline, so it
+/// stays `[]` rather than becoming `['default']`.
+pub async fn perf_preset(
+    State(proxy): State<proxy::Proxy>,
+    AxPath(key): AxPath<String>,
+    req: axum::extract::Request,
+) -> Response {
+    route_write(proxy, key, req, true, |data, card| {
+        let presets: &[PerfPreset] =
+            loader_perf(&card.loader()).map(|lp| lp.presets).unwrap_or(&[]);
+        if presets.is_empty() {
+            return Err(flask_err(
+                StatusCode::BAD_REQUEST,
+                "This loader has no perf presets",
+            ));
+        }
+        // 'presets' present at all wins, even when it is [] or null (that is
+        // the "no arms" answer); only its absence falls back to 'preset'.
+        let wanted: Vec<String> = if let Some(v) = data.get("presets") {
+            // `wanted = data.get('presets') or []` then the isinstance check:
+            // a falsy body (null, 0, "", {}, false) folds to the empty
+            // selection, and only a *truthy* non-list is refused.
+            let list = if py_truth(v) {
+                let Some(l) = v.as_array() else {
+                    return Err(flask_err(
+                        StatusCode::BAD_REQUEST,
+                        "presets must be a list",
+                    ));
+                };
+                l.clone()
+            } else {
+                Vec::new()
+            };
+            // [str(x) for x in wanted if str(x)] — elements are stringified
+            // the way python str() does it (5 -> "5", True -> "True"), and an
+            // element that stringifies empty is dropped.
+            list.iter().map(py_str_exact).filter(|s| !s.is_empty()).collect()
+        } else {
+            // str(data.get('preset') or '') — falsy (null, 0, "", false, [],
+            // {}) reads as "".
+            let one = match data.get("preset") {
+                Some(v) if py_truth(v) => py_str_exact(v),
+                _ => String::new(),
+            };
+            if one == "" || one == "default" {
+                Vec::new()
+            } else {
+                vec![one]
+            }
+        };
+        // app.py's order: the 'default' rule first, then duplicates. With
+        // ["default","default"] python reports the default rule (two ids, one
+        // of them 'default'), not the duplicate — reversing these two answers
+        // a different 400 for that body.
+        let ids = wanted;
+        if ids.iter().any(|x| x == "default") && ids.len() > 1 {
+            return Err(flask_err(
+                StatusCode::BAD_REQUEST,
+                "'default' cannot be combined with other arms",
+            ));
+        }
+        if ids.iter().collect::<std::collections::HashSet<_>>().len() != ids.len() {
+            return Err(flask_err(StatusCode::BAD_REQUEST, "duplicate presets"));
+        }
+        let allowed: Vec<String> = presets
+            .iter()
+            .map(|p| p.id.to_string())
+            .chain(std::iter::once("default".to_string()))
+            .collect();
+        let bad: Vec<&String> = ids.iter().filter(|x| !allowed.contains(x)).collect();
+        if !bad.is_empty() {
+            return Err(flask_err(
+                StatusCode::BAD_REQUEST,
+                &format!(
+                    "unknown/inapplicable preset(s): {} (allowed: {})",
+                    bad.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "),
+                    allowed.join(", ")
+                ),
+            ));
+        }
+        card.keep_params();
+        card.params.insert(
+            "perf_preset".into(),
+            Value::Array(ids.iter().map(|s| json!(s)).collect()),
+        );
+        Ok((
+            json!({"success": true,
+                   "message": "Perf arms set in load order (applied at next start)",
+                   "perf_presets": ids}),
+            false,
+        ))
+    })
+    .await
+}
+
+/// The card as it now sits on disk. app.py hands the profile sync the
+/// in-memory dict it just saved; re-reading the file is the same data and
+/// keeps the shell's write-then-sync order honest.
+#[cfg_attr(windows, allow(dead_code))]
+fn card_from_disk(key: &str) -> Option<Value> {
+    let dir = config_read::paths().config_dir.clone()?;
+    let text = std::fs::read_to_string(dir.join("services.json")).ok()?;
+    serde_json::from_str::<Value>(&text).ok()?.get(key).cloned()
 }
 
 #[cfg(test)]
