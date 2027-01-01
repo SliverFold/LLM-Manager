@@ -184,12 +184,12 @@ def test_vllm_regen_is_local_and_byte_exact(tmp_path):
 
 
 def test_paiton_model_card_still_relays(tmp_path):
-    """Gate stays shut for paiton: its build_service still lives in the
-    Python loaders package (vLLM and llama.cpp moved local in I.2)."""
+    """Gate stays shut for lmstudio: its build_service still lives in the
+    Python loaders package (vllm/llama.cpp/paiton moved in I.2)."""
     be = FakeBackend()
     home, cfg, scripts = build_tree(tmp_path)
     cards = json.loads(json.dumps(card_json(free_port(), scripts)))
-    cards["i2b"]["loader"] = "paiton"
+    cards["i2b"]["loader"] = "lmstudio"
     reset(cfg, cards)
     sh = Shell(be.origin, str(home), launcher_owner=True, config_dir=cfg,
                extra_env={"MANAGER_DRM_DIR": str(tmp_path / "nodrm")})

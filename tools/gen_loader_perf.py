@@ -41,6 +41,7 @@ def main():
                 entries.append({
                     "id": p["id"],
                     "vendors": list(p.get("vendors") or []),
+                    "models": [str(m) for m in (p.get("models") or [])],
                     "args": [str(a) for a in (p.get("args") or [])],
                     "env": [[str(k), str(v)] for k, v in (p.get("env") or {}).items()],
                 })
@@ -65,6 +66,9 @@ def main():
         "pub struct PerfPreset {",
         "    pub id: &'static str,",
         "    pub vendors: &'static [&'static str],",
+        "    /// paiton's perf_entries override: arms with a non-empty models",
+        "    /// list only bake when the service model matches.",
+        "    pub models: &'static [&'static str],",
         "    pub args: &'static [&'static str],",
         "    pub env: &'static [(&'static str, &'static str)],",
         "}",
@@ -88,10 +92,11 @@ def main():
         lines.append("        presets: &[")
         for p in ld["presets"]:
             vs = ", ".join(rs(v) for v in p["vendors"])
+            ms = ", ".join(rs(m) for m in p["models"])
             as_ = ", ".join(rs(a) for a in p["args"])
             en = ", ".join(f"({rs(k)}, {rs(v)})" for k, v in p["env"])
             lines.append(f"            PerfPreset {{ id: {rs(p['id'])}, vendors: &[{vs}], "
-                         f"args: &[{as_}], env: &[{en}] }},")
+                         f"models: &[{ms}], args: &[{as_}], env: &[{en}] }},")
         lines.append("        ],")
         lines.append("    },")
     lines.append("];")

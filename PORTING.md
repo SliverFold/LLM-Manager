@@ -2223,10 +2223,26 @@ Ranking:
   2; body+services.json+both scripts byte-equal, paiton relay case
   added; g7start model-card fixture moved to paiton. Suite: i2a 2/2,
   i2b 2/2, g7+g7start+i1*+browse 44/44, wall 13/13, Windows gate 0.)
-- I.2 Native service START remainder (paiton harness build + shim
-  wiring, lmstudio/strata builds, radiance/unsloth python-only side
-  effects; stop landed in G, docker starts in G.7d). Most-used relay
-  after this: the remaining loaders close it and Flask goes idle.
+- I.2c PAITON REGEN LANDED 2027-01-01 (regen.rs build_paiton + generated
+  paiton_catalog_gen.rs via tools/gen_paiton_catalog.py — PAITON_MODELS
+  dict incl. explicit-None name_var and insertion-ordered env/weights;
+  loader_perf_gen now also carries each preset's models gate, which
+  paiton's perf_entries override needs — the regen caller never passes
+  params['model'], so flag-model arms always drop, faithfully). Branches:
+  q4 (home_cache, --weights/--max-model-len/--thinking), flags (worktree
+  path, weight exports, ' --devices N' prefixing the always-present ' '
+  profile separator, '%g' gmu via fmt_g, --context under context_max),
+  env (port_var/name_var prefix). gmu/mml try/except -> None (unlike
+  vllm's raising int()). Unknown model = local 500 regen envelope.
+  tests/test_shell_parity_phase_i2c.py (flags+env cards vs real
+  PaitonLoader oracle; scripts, services.json, bodies byte-equal; stub
+  launchers under platform.json paiton_repo). Relay fixtures moved
+  paiton -> lmstudio in i2a/i2b/g7start. Suite: 50/50, wall 13/13,
+  Windows gate 0; live :3000/:9000 status probes byte-equal.)
+- I.2 Native service START remainder (lmstudio/strata builds,
+  radiance/unsloth python-only side effects; stop landed in G, docker
+  starts in G.7d). Most-used relay after this: the remaining loaders
+  close it and Flask goes idle.
 - I.3 Updater apply/rollback (needs a cross-process restart design — the route
   restarts its own owner). Cold but blocks Flask death.
 - I.4 Installer job engine (cold; jobs thread). Blocks Flask death.

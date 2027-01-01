@@ -478,7 +478,10 @@ mod start_g7 {
             // app.py: get_loader(service.get('loader') or 'vllm') — a
             // missing/empty loader means vLLM; any other string is a
             // python-side 'Loader not found' 500, so relay it byte-exact.
-            return matches!(loader_kind(svc), Some("llama_cpp") | Some("vllm"));
+            return matches!(
+                loader_kind(svc),
+                Some("llama_cpp") | Some("vllm") | Some("paiton")
+            );
         }
         !matches!(
             svc.get("loader").and_then(Value::as_str),
@@ -913,7 +916,10 @@ mod start_g7 {
                 // The dialog's per-loader schema keys override the card's
                 // stored defaults (both loaders' arms use their own set).
                 let kind = loader_kind(&svc).unwrap_or("vllm");
-                let schema_key = if kind == "llama_cpp" { "llama_cpp" } else { "vllm" };
+                let schema_key =
+                    if kind == "llama_cpp" { "llama_cpp" }
+                    else if kind == "paiton" { "paiton" }
+                    else { "vllm" };
                 if let Some((_, fields)) =
                     LOADER_PARAM_SCHEMAS.iter().find(|(k, _)| *k == schema_key)
                 {
@@ -926,10 +932,19 @@ mod start_g7 {
                 // Last on purpose: the claim guard's trimmed number is what
                 // the script must bake.
                 params.insert("gpu_memory_utilization".into(), json!(gmu));
-                let (regen, loader_name) = if schema_key == "llama_cpp" {
-                    (crate::regen::build_llama_cpp(key, &model, &params, &svc).await, "llama.cpp (llama-server)")
-                } else {
-                    (crate::regen::build_vllm(key, &model, &params, &svc).await, "vLLM")
+                let (regen, loader_name) = match schema_key {
+                    "llama_cpp" => (
+                        crate::regen::build_llama_cpp(key, &model, &params, &svc).await,
+                        "llama.cpp (llama-server)",
+                    ),
+                    "paiton" => (
+                        crate::regen::build_paiton(key, &model, &params, &svc).await,
+                        "Paiton",
+                    ),
+                    _ => (
+                        crate::regen::build_vllm(key, &model, &params, &svc).await,
+                        "vLLM",
+                    ),
                 };
                 let regen = match regen {
                     Ok(r) => r,

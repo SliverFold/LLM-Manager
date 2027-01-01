@@ -82,6 +82,7 @@ pub mod launcher;
 #[cfg(unix)]
 pub mod loader_schemas_gen;
 pub mod loader_perf_gen;
+pub mod paiton_catalog_gen;
 mod regen;
 #[cfg(unix)]
 pub mod media_track;

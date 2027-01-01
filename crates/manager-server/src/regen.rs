@@ -1207,6 +1207,240 @@ pub(crate) async fn build_vllm(key: &str, model: &str, params: &Map<String, Valu
     Ok(Regen { service: Value::Object(service), start_path, stop_path })
 }
 
+/// python '%g' format (general, precision 6) — paiton's --gpu-memory-utilization.
+fn fmt_g(x: f64) -> String {
+    if x == 0.0 {
+        return "0".to_string();
+    }
+    if !x.is_finite() {
+        return fmt_py_float(x);
+    }
+    // {:e} gives the exact fast exponent; python picks fixed vs sci on its floor.
+    let sci = format!("{x:e}");
+    let (_, exp) = sci.split_once('e').unwrap();
+    let e: i32 = exp.parse().unwrap();
+    if (-4..6).contains(&e) {
+        let digits = (6 - 1 - e).max(0) as usize;
+        let mut out = format!("{:.*}", digits, x);
+        if out.contains('.') {
+            while out.ends_with('0') {
+                out.pop();
+            }
+            if out.ends_with('.') {
+                out.pop();
+            }
+        }
+        out
+    } else {
+        let m = format!("{x:.5e}");
+        let (mant, exp) = m.split_once('e').unwrap();
+        let mut mant = mant.to_string();
+        while mant.ends_with('0') {
+            mant.pop();
+        }
+        if mant.ends_with('.') {
+            mant.pop();
+        }
+        let exp_i: i32 = exp.parse().unwrap();
+        format!("{mant}e{exp_i:+03}")
+    }
+}
+
+/// float(...) inside paiton's try/except (TypeError|ValueError) => None.
+fn py_float_loose(v: Option<&Value>) -> Option<f64> {
+    match v {
+        Some(Value::Number(n)) => n.as_f64(),
+        Some(Value::Bool(b)) => Some(if *b { 1.0 } else { 0.0 }),
+        Some(Value::String(s)) => s.trim().replace('_', "").parse::<f64>().ok(),
+        _ => None,
+    }
+}
+
+/// paiton._repo(): platform.json 'paiton_repo' (default ~/paiton-vllm-plugin).
+fn paiton_repo() -> String {
+    let cfg_dir = crate::config_read::paths().config_dir.clone();
+    let mut repo = "~/paiton-vllm-plugin".to_string();
+    if let Some(dir) = cfg_dir {
+        if let Some(text) = std::fs::read_to_string(dir.join("platform.json")).ok() {
+            if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                if let Some(r) = v.get("paiton_repo").and_then(Value::as_str) {
+                    repo = r.to_string();
+                }
+            }
+        }
+    }
+    expand(&repo)
+}
+
+/// PaitonLoader.build_service (I.2c). Paiton bakes a launcher invocation
+/// against the generated catalog; the launcher is AMD-only so the perf
+/// vendor is fixed 'amd'. Paiton's perf_entries override gates arms with a
+/// non-empty models list on params['model'] — the regen caller never passes
+/// it, so those arms are always dropped (faithful, not a bug fix).
+pub(crate) async fn build_paiton(
+    key: &str,
+    model: &str,
+    params: &Map<String, Value>,
+    _svc: &Value,
+) -> Result<Regen, String> {
+    let lp = match loader_perf("paiton") {
+        Some(lp) => lp,
+        None => return Err("Loader not found: paiton".to_string()),
+    };
+    let cfg = match crate::paiton_catalog_gen::paiton_model(model) {
+        Some(c) => c,
+        None => {
+            // ValueError(f'Unknown Paiton model: {model!r}') -> the regen
+            // 500 envelope; repr quoting for the plain names in the wild.
+            return Err(format!("Unknown Paiton model: '{model}'"));
+        }
+    };
+    let port = match params.get("port") {
+        Some(v) if truthy_json(v) => py_int_val(v).ok_or_else(|| py_int_err(v))?,
+        _ => 8000i64,
+    };
+    let gpus: Vec<Value> = match params.get("gpus") {
+        Some(Value::Array(a)) if !a.is_empty() => a.clone(),
+        _ => vec![json!(0)],
+    };
+    let gpu0 = py_int_val(&gpus[0]).ok_or_else(|| py_int_err(&gpus[0]))?;
+    let repo = paiton_repo();
+    let launcher = match cfg.worktree {
+        Some(wt) => format!("{repo}/{wt}/models/{}/{}", cfg.dir, cfg.launcher),
+        None => format!("{repo}/models/{}/{}", cfg.dir, cfg.launcher),
+    };
+    let log_file = expand(&format!("~/logs/paiton_{key}.log"));
+    if let Some(parent) = std::path::Path::new(&log_file).parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let mut container = match cfg.fixed_container {
+        Some(c) if !c.is_empty() => c.to_string(),
+        _ => key.to_string(),
+    };
+    let kv_cache = match params.get("kv_cache") {
+        Some(v) if truthy_json(v) => py_str(v),
+        _ => "fp8".to_string(),
+    };
+    let gmu = py_float_loose(params.get("gpu_memory_utilization"))
+        .filter(|x| *x > 0.0 && *x < 1.0);
+    let mml = params
+        .get("max_model_len")
+        .filter(|v| truthy_json(v))
+        .and_then(py_int_val)
+        .filter(|x| *x > 0);
+
+    let model_param = params.get("model").and_then(Value::as_str);
+    let entries: Vec<&'static PerfPreset> = perf_entries(params, lp, "amd")
+        .into_iter()
+        .filter(|e| {
+            e.models.is_empty()
+                || model_param.map(|m| e.models.contains(&m)).unwrap_or(false)
+        })
+        .collect();
+    let merged = perf_merge(&entries);
+    let perf_extra_flags = format!(" {}", merged.args.join(" "));
+    let perf_exports: String =
+        merged.env.iter().map(|(k, v)| format!("export {k}=\"{v}\"\n")).collect();
+    let perf_env_extra: String =
+        merged.env.iter().map(|(k, v)| format!(" {k}={v}")).collect();
+
+    let start: String = match cfg.ptype {
+        "q4" => {
+            container = format!("paiton-qwen4-35b-{port}");
+            let cache_dir = expand(cfg.home_cache.unwrap_or("~/paiton-models/qwen4-35b"));
+            let mut q4_extra =
+                format!(" --weights {}", cfg.weights_variant.unwrap_or("3bit"));
+            if let (Some(m), Some(cm)) = (mml, cfg.context_max) {
+                if cm != 0 && m <= cm {
+                    q4_extra += &format!(" --max-model-len {m}");
+                }
+            }
+            if params.get("thinking") == Some(&json!(false)) {
+                q4_extra += " --thinking off";
+            }
+            q4_extra += &perf_extra_flags;
+            format!(
+                "#!/usr/bin/env bash\nset -euo pipefail\nROOT=\"{repo}\"\n{perf_exports}LOG=\"{log_file}\"\nmkdir -p \"$(dirname \"$LOG\")\" '{cache_dir}'\ndocker rm -f {container} 2>/dev/null || true\nnohup bash \"{launcher}\" --gpu {gpu0} --cache '{cache_dir}' --port {port}{q4_extra} >> \"$LOG\" 2>&1 &\necho \"paiton {model} starting on port {port} (log: $LOG)\"\n"
+            )
+        }
+        "flags" => {
+            let weights_lines: String = cfg
+                .weights
+                .iter()
+                .map(|(var, path)| format!("export {var}=\"$ROOT/{path}\"\n"))
+                .collect();
+            let mut extra = String::new();
+            if !kv_cache.is_empty() && kv_cache != "auto" {
+                extra += &format!(" --kv-cache {kv_cache}");
+            }
+            extra += &format!(" {}", cfg.extra_flags.unwrap_or("").trim());
+            extra = format!(" --devices {gpu0}") + &extra;
+            if let Some(g) = gmu {
+                extra += &format!(" --gpu-memory-utilization {}", fmt_g(g));
+            }
+            if let (Some(m), Some(cm)) = (mml, cfg.context_max) {
+                if cm != 0 && m <= cm {
+                    extra += &format!(" --context {m}");
+                }
+            }
+            extra += &perf_extra_flags;
+            format!(
+                "#!/usr/bin/env bash\nset -euo pipefail\nROOT=\"{repo}\"\n{weights_lines}{perf_exports}LOG=\"{log_file}\"\nmkdir -p \"$(dirname \"$LOG\")\"\ndocker rm -f {container} 2>/dev/null || true\nbash \"{launcher}\" --name {container} --port {port} --detach --compile-cache{extra}\npkill -f \"docker logs -f {container}\" 2>/dev/null || true\nnohup docker logs -f {container} >> \"$LOG\" 2>&1 &\necho \"paiton {model} starting on port {port} (log: $LOG)\"\n"
+            )
+        }
+        "env" => {
+            // cfg['port_var']: the catalog's env entries all carry it (the
+            // generator kept it Some for every env row); name_var None/''.
+            let port_var = cfg.port_var.unwrap_or("");
+            let mut env_prefix = format!("{port_var}={port}");
+            if let Some(nv) = cfg.name_var.filter(|v| !v.is_empty()) {
+                env_prefix += &format!(" {nv}={container}");
+            }
+            for (var, val) in cfg.env {
+                env_prefix += &format!(" {var}={val}");
+            }
+            env_prefix += &perf_env_extra;
+            format!(
+                "#!/usr/bin/env bash\nset -euo pipefail\nROOT=\"{repo}\"\nLOG=\"{log_file}\"\nmkdir -p \"$(dirname \"$LOG\")\"\ndocker rm -f {container} 2>/dev/null || true\n{env_prefix} nohup bash \"{launcher}\" >> \"$LOG\" 2>&1 &\necho \"paiton {model} starting on port {port} (log: $LOG)\"\n"
+            )
+        }
+        other => {
+            return Err(format!("unknown Paiton launcher type: {other}"));
+        }
+    };
+
+    let stop = format!(
+        "#!/usr/bin/env bash\nset -euo pipefail\ndocker stop --time 60 {container} 2>/dev/null || true\ndocker rm -f {container} 2>/dev/null || true\npkill -f \"docker logs -f {container}\" 2>/dev/null || true\necho \"paiton {model} stopped\"\n"
+    );
+
+    let (start_path, stop_path) =
+        write_scripts(&start, &stop, key).map_err(|e| format!("{key} script write failed: {e}"))?;
+
+    let mut dp = Map::new();
+    dp.insert("gpus".into(), Value::Array(gpus));
+    dp.insert("port".into(), json!(port));
+    dp.insert("kv_cache".into(), json!(kv_cache));
+    // The card keeps %VRAM / context across the start-regen.
+    if let Some(g) = gmu {
+        dp.insert("gpu_memory_utilization".into(), json!(g));
+    }
+    if let Some(m) = mml {
+        dp.insert("max_model_len".into(), json!(m));
+    }
+
+    let mut service = Map::new();
+    service.insert("name".into(), json!(format!("{model} (Paiton)")));
+    service.insert("start_script".into(), json!(start_path.clone()));
+    service.insert("stop_script".into(), json!(stop_path.clone()));
+    service.insert("process_pattern".into(), json!(container.clone()));
+    service.insert("container_name".into(), json!(container));
+    service.insert("log_file".into(), json!(log_file));
+    service.insert("loader".into(), json!("paiton"));
+    service.insert("generated".into(), json!(true));
+    service.insert("default_params".into(), Value::Object(dp));
+    Ok(Regen { service: Value::Object(service), start_path, stop_path })
+}
+
 pub(crate) async fn native_window_param(model: &str, svc: &Value) -> Value {
     match model_native_window(model, svc).await {
         Some(n) => json!(n),
