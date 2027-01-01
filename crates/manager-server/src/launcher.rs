@@ -2536,10 +2536,430 @@ mod start_g7 {
             );
         }
     }
+
+    // ==================================================================
+    // I.5a — POST /api/stop_all (app.py l.4733 `stop_all`, l.4703
+    // `_stop_all_local`, l.4818 `_purge_strays`): the "Unload all" button.
+    //
+    // The lean loop, exactly as python writes it: per card, a forced status
+    // check, then — only when running — the requested-stop timestamp and the
+    // stop script under a 30 s budget (the per-card Stop route gives it 90;
+    // Unload all has the whole fleet to get through). Unlike per-card Stop it
+    // does NOT wait for death, does not ring the harness/gateway bells and
+    // does not flush the ledger: the purge below is what reclaims, and it
+    // does that by signature rather than by waiting.
+    //
+    // `_purge_strays` is scoped to the cards: each card's own
+    // `process_pattern` and `container_name`, never a free-for-all sweep, so
+    // an unrelated process that happens to say "strata" is left alone. Kills
+    // are same-UID only, exclude our own ancestor chain and the
+    // PURGE_EXCLUDES signatures, SIGTERM first then SIGKILL for survivors
+    // whose command line still matches (a recycled pid must not be hit).
+    // Containers get `docker stop -t 25` AND `docker rm -f` — the exited
+    // container is what kept a published port bound after Unload all on
+    // 2026-12-19 — and the report names every port still held so the button
+    // cannot imply it fixed what it did not.
+    //
+    // Parity notes where the two engines could drift:
+    //   * python reads the CACHED process snapshot (TTL 1 s) for the pattern
+    //     pass and a FRESH /proc read per pid for the escalation — mirrored
+    //     (`procs::proc_snapshot()` then `cmdline_of`).
+    //   * `cmd[:120]` is characters, not bytes.
+    //   * a truthy non-string `process_pattern` / a truthy non-dict
+    //     `default_params` crashes python (TypeError / AttributeError) — the
+    //     500 envelope, not a skip; falsy oddities skip like python's `if not`.
+    //   * `int(port)` on a string raises ValueError, which python catches and
+    //     turns into "skip this card"; a port outside 0..=65535 raises
+    //     OverflowError inside the bind probe, which python does NOT catch.
+    //   * rust's `regex` crate rejects patterns python's `re` accepts
+    //     (lookahead); such a pattern is skipped exactly as python skips an
+    //     invalid one. Card patterns on this rig are plain substrings.
+    // ==================================================================
+
+    /// app.py l.4746: never touch these, even when a card's pattern matches
+    /// (the manager's own stack, and the Hermes agent — its profile name can
+    /// contain 'strata').
+    const PURGE_EXCLUDES: [&str; 6] = [
+        "shim.py",
+        "/app/app.py",
+        "gui.py",
+        "media_gallery.py",
+        "hermes",
+        "node_modules",
+    ];
+
+    pub async fn handle_stop_all(
+        State(proxy): State<proxy::Proxy>,
+        req: axum::extract::Request,
+    ) -> Response {
+        if !activated() {
+            return relay_untouched(proxy, req).await;
+        }
+        let services = crate::config_read::services().unwrap_or(json!({}));
+        let results = stop_all_local(&services).await;
+        match purge_strays(&services).await {
+            Ok(purge) => json_status(
+                StatusCode::OK,
+                json!({"success": true, "results": results, "purge": purge}),
+            ),
+            Err(ty) => crate::config_write::crash_envelope(&ty),
+        }
+    }
+
+    /// app.py l.4703 `_stop_all_local` — per-card stop with a 30 s budget.
+    async fn stop_all_local(services: &Value) -> Value {
+        let empty = Map::new();
+        let map = services.as_object().unwrap_or(&empty);
+        let probe = ServicesProbe::new();
+        let mut results = Map::new();
+        for (key, svc) in map {
+            let status = probe.status(key, svc).await;
+            if status.get("status").and_then(Value::as_str) != Some("running") {
+                results.insert(key.clone(), json!({"success": true, "message": "not running"}));
+                continue;
+            }
+            // The watchdog must read this death as requested. The file twin is
+            // what the shell's tick re-reads (same gate as per-card Stop).
+            if watchdog::owner_is_shell() {
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_secs_f64())
+                    .unwrap_or(0.0);
+                watchdog::write_stop_ts(key, now);
+            }
+            let entry = match svc.get("stop_script") {
+                // service['stop_script'] KeyError -> str(e) == "'stop_script'"
+                None => json!({"success": false, "message": "'stop_script'"}),
+                Some(Value::String(script)) => match run_script(script, Duration::from_secs(30)).await {
+                    RunOut::Done { code, stderr, .. } => {
+                        if code == 0 {
+                            json!({"success": true, "message": "stopped"})
+                        } else {
+                            json!({"success": false, "message": stderr})
+                        }
+                    }
+                    // subprocess.TimeoutExpired -> str(e), the args list repr.
+                    RunOut::Timeout => json!({"success": false, "message":
+                        format!("Command '['bash', '{}']' timed out after 30 seconds", script)}),
+                    RunOut::Exc(msg) => json!({"success": false, "message": msg}),
+                },
+                // run_script(None) / run_script(5): the os.PathLike complaint.
+                Some(other) => json!({"success": false, "message": format!(
+                    "expected str, bytes or os.PathLike object, not {}",
+                    run_script_type_name(other)
+                )}),
+            };
+            results.insert(key.clone(), entry);
+        }
+        Value::Object(results)
+    }
+
+    /// app.py l.4818 `_purge_strays(dry_run=False)`. The Err arm is the
+    /// exception class python would let escape to the global errorhandler.
+    async fn purge_strays(services: &Value) -> Result<Value, String> {
+        let empty = Map::new();
+        let map = services.as_object().unwrap_or(&empty);
+        let before = shmem_kb();
+        let keep = keep_pids();
+        let mut killed: Vec<Value> = Vec::new();
+
+        // 1. pattern kills, scoped to each card's own signature.
+        for (key, svc) in map {
+            let pattern = match svc.get("process_pattern") {
+                Some(v) if truthy(Some(v)) => match v.as_str() {
+                    Some(p) => p.to_string(),
+                    None => return Err("TypeError".to_string()),
+                },
+                _ => continue,
+            };
+            let Ok(rx) = regex::Regex::new(&pattern) else {
+                continue; // python: except re.error
+            };
+            for (pid, cmd) in procs::proc_snapshot() {
+                if keep.contains(&pid) || !rx.is_match(&cmd) {
+                    continue;
+                }
+                let low = cmd.to_lowercase();
+                if PURGE_EXCLUDES.iter().any(|x| low.contains(x)) {
+                    continue;
+                }
+                let Some(rss) = owned_rss_kb(pid) else {
+                    continue; // someone else's, or already gone
+                };
+                unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+                killed.push(json!({
+                    "pid": pid,
+                    "service": key,
+                    "rss_kb": rss,
+                    "cmd": head_chars(&cmd, 120),
+                }));
+            }
+        }
+
+        // 2. containers: stop, then remove (an exited container still owns its
+        // published-port allocation).
+        let mut containers: Vec<String> = Vec::new();
+        for (_key, svc) in map {
+            let name = match svc.get("container_name").and_then(Value::as_str) {
+                Some(s) if !s.is_empty() => s.to_string(),
+                // falsy -> skipped; a non-string would make subprocess.run
+                // raise TypeError inside the try, and both calls are caught.
+                _ => continue,
+            };
+            if let Some((rc, _)) =
+                run_captured("docker", &["stop", "-t", "25", &name], Duration::from_secs(40)).await
+            {
+                if rc == 0 {
+                    containers.push(name.clone());
+                }
+            }
+            let _ = run_captured("docker", &["rm", "-f", &name], Duration::from_secs(30)).await;
+        }
+
+        // 3. escalate survivors — re-read the command line so a recycled pid
+        // cannot be hit, and re-check the excludes.
+        for entry in &killed {
+            let pid = match entry.get("pid").and_then(Value::as_u64) {
+                Some(p) => p as u32,
+                None => continue,
+            };
+            let cmd = match cmdline_of(pid) {
+                Some(c) => c,
+                None => continue,
+            };
+            let svc_key = entry.get("service").and_then(Value::as_str).unwrap_or("");
+            let pat = match map.get(svc_key).and_then(|s| s.get("process_pattern")).and_then(Value::as_str) {
+                Some(p) => p,
+                None => continue,
+            };
+            let Ok(rx) = regex::Regex::new(pat) else {
+                continue;
+            };
+            let low = cmd.to_lowercase();
+            if rx.is_match(&cmd) && !PURGE_EXCLUDES.iter().any(|x| low.contains(x)) {
+                unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+            }
+        }
+
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let after = shmem_kb();
+
+        // 4. report card: which ports are still held, and by whom.
+        let mut ports_held = Map::new();
+        for (_key, svc) in map {
+            let dp = match svc.get("default_params") {
+                None | Some(Value::Null) => continue,
+                Some(Value::Object(m)) => m.clone(),
+                Some(v) if !truthy(Some(v)) => continue,
+                // `{}.get` on a truthy list/str -> AttributeError, uncaught.
+                Some(_) => return Err("TypeError".to_string()),
+            };
+            let port = match dp.get("port") {
+                None | Some(Value::Null) => continue,
+                Some(Value::Number(n)) => n.as_f64().map(|f| f as i64),
+                Some(Value::Bool(b)) => Some(if *b { 1 } else { 0 }),
+                // int('abc') / int('80.5') -> ValueError, caught -> skip card.
+                Some(Value::String(s)) => s.trim().parse::<f64>().ok().map(|f| f as i64),
+                Some(_) => continue,
+            };
+            let port = match port {
+                Some(p) => p,
+                None => continue,
+            };
+            if !(0..=65535).contains(&port) {
+                // socket.bind raises OverflowError, outside python's try.
+                return Err("OverflowError".to_string());
+            }
+            let port = port as u16;
+            if port_in_use(port).await {
+                let report = port_holder_report(port, services).await;
+                ports_held.insert(port.to_string(), json!(report.text));
+            }
+        }
+
+        let freed = crate::inst_probe::round_half_even(
+            before.saturating_sub(after) as f64 / 1048576.0,
+            1,
+        );
+        Ok(json!({
+            "killed": killed,
+            "containers": containers,
+            "ports_still_held": Value::Object(ports_held),
+            "freed_gb": freed,
+        }))
+    }
+
+    /// app.py `_shmem_kb`: the Shmem: line of /proc/meminfo, kB.
+    fn shmem_kb() -> u64 {
+        match std::fs::read_to_string("/proc/meminfo") {
+            Ok(txt) => {
+                for ln in txt.lines() {
+                    if ln.starts_with("Shmem:") {
+                        return ln
+                            .split_whitespace()
+                            .nth(1)
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or(0);
+                    }
+                }
+                0
+            }
+            Err(_) => 0,
+        }
+    }
+
+    /// app.py `_purge_keep_pids`: our pid, our parent, and the ancestor chain
+    /// (never kill the launcher that started us).
+    fn keep_pids() -> std::collections::HashSet<u32> {
+        let mut keep = std::collections::HashSet::new();
+        let me = std::process::id();
+        keep.insert(me);
+        keep.insert(unsafe { libc::getppid() } as u32);
+        let mut pid = me;
+        for _ in 0..16 {
+            let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+                break;
+            };
+            // comm is parenthesized and may contain spaces: take what follows
+            // the LAST ')' — field 2 there is the parent pid, python's way too.
+            let Some(rest) = stat.rsplit(')').next() else {
+                break;
+            };
+            let Some(ppid) = rest.split_whitespace().nth(1).and_then(|s| s.parse::<i64>().ok()) else {
+                break;
+            };
+            if ppid <= 1 {
+                break;
+            }
+            keep.insert(ppid as u32);
+            pid = ppid as u32;
+        }
+        keep
+    }
+
+    /// app.py `_purge_owned_rss_kb`: kB RSS of OUR user's process, None if it
+    /// belongs to someone else or is gone.
+    fn owned_rss_kb(pid: u32) -> Option<u64> {
+        use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::metadata(format!("/proc/{pid}")).ok()?;
+        if meta.uid() != unsafe { libc::getuid() } {
+            return None;
+        }
+        match std::fs::read_to_string(format!("/proc/{pid}/status")) {
+            Ok(txt) => {
+                for ln in txt.lines() {
+                    if ln.starts_with("VmRSS:") {
+                        return ln.split_whitespace().nth(1).and_then(|v| v.parse().ok());
+                    }
+                }
+                Some(0)
+            }
+            Err(_) => None,
+        }
+    }
+
+    /// app.py `_purge_cmdline`: /proc/<pid>/cmdline with NULs turned into
+    /// spaces, or None once the process has exited.
+    fn cmdline_of(pid: u32) -> Option<String> {
+        let raw = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+        Some(String::from_utf8_lossy(&raw).replace('\0', " "))
+    }
+
+    /// str[:n] in characters, not bytes.
+    fn head_chars(s: &str, n: usize) -> String {
+        s.chars().take(n).collect()
+    }
+
+    /// The name python would print in a TypeError message. (The launcher's
+    /// own `py_type_name` folds numbers to "int-or-float" for its messages;
+    /// run_script's complaint names the real type, so this one splits them.)
+    fn run_script_type_name(v: &Value) -> &'static str {
+        match v {
+            Value::Null => "NoneType",
+            Value::Bool(_) => "bool",
+            Value::Number(n) => {
+                if n.is_f64() {
+                    "float"
+                } else {
+                    "int"
+                }
+            }
+            Value::String(_) => "str",
+            Value::Array(_) => "list",
+            Value::Object(_) => "dict",
+        }
+    }
+
+    #[cfg(test)]
+    mod purge_tests {
+        use super::*;
+
+        #[test]
+        fn the_purge_never_touches_our_own_ancestor_chain() {
+            // Killing the launcher that started us would end the manager
+            // mid-stop.
+            let keep = keep_pids();
+            let me = std::process::id();
+            assert!(keep.contains(&me));
+            assert!(keep.contains(&(unsafe { libc::getppid() } as u32)));
+            // The chain is parsed from /proc/<pid>/stat AFTER the last ')':
+            // comm may contain spaces and parentheses, and a field-index parse
+            // lands on the wrong column exactly the way python's
+            // split(')', 1)[-1] avoids.
+            let stat = std::fs::read_to_string(format!("/proc/{me}/stat")).unwrap();
+            let ppid = stat
+                .rsplit(')')
+                .next()
+                .unwrap()
+                .split_whitespace()
+                .nth(1)
+                .unwrap()
+                .parse::<u32>()
+                .unwrap();
+            assert_eq!(ppid, unsafe { libc::getppid() } as u32);
+        }
+
+        #[test]
+        fn a_dead_pid_has_no_command_line() {
+            // The escalation re-reads it for exactly this reason: a pid that
+            // died between the SIGTERM and the SIGKILL must not be reported,
+            // and a recycled one must not be hit.
+            assert!(cmdline_of(u32::MAX).is_none());
+            let ours = cmdline_of(std::process::id()).unwrap();
+            // NUL-joined argv rendered with spaces, like python's
+            // `open(...).read().replace('\0', ' ')`.
+            assert!(!ours.is_empty());
+            assert!(!ours.contains('\0'));
+        }
+
+        #[test]
+        fn the_killed_report_truncates_in_characters_not_bytes() {
+            // python slices str[:120]; a byte slice would cut a multibyte argv
+            // in half and the report would carry mojibake.
+            let s = "é".repeat(200);
+            assert_eq!(head_chars(&s, 5), "ééééé");
+            assert_eq!(head_chars(&s, 120).chars().count(), 120);
+        }
+
+        #[test]
+        fn run_script_names_the_type_python_would_name() {
+            // subprocess.run(None) -> "expected str, bytes or os.PathLike
+            // object, not NoneType": the message the dashboard shows for a bad
+            // stop_script field. The launcher's own py_type_name folds numbers
+            // because its messages never carry the type; this one does.
+            assert_eq!(run_script_type_name(&Value::Null), "NoneType");
+            assert_eq!(run_script_type_name(&json!(5)), "int");
+            assert_eq!(run_script_type_name(&json!(5.0)), "float");
+            assert_eq!(run_script_type_name(&json!(true)), "bool");
+            assert_eq!(run_script_type_name(&json!("x")), "str");
+            assert_eq!(run_script_type_name(&json!([])), "list");
+            assert_eq!(run_script_type_name(&json!({})), "dict");
+        }
+    }
 }
 
 #[cfg(unix)]
-pub use start_g7::handle_start;
+pub use start_g7::{handle_start, handle_stop_all};
 
 #[cfg(test)]
 mod tests {

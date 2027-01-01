@@ -558,6 +558,67 @@ pub async fn handle_rollback(State(proxy): State<proxy::Proxy>, req: Request) ->
     }
 }
 
+/// POST /api/manager/restart (app.py l.6339 `restart_manager`) — "reload the
+/// config without me having to touch a terminal". The dashboard edits
+/// services.json on disk and this is what makes the backend notice.
+///
+/// Unlike the updater's restart (`_request_backend_restart`, l.10609) this one
+/// has no log file and no confirm loop: a bare detached `systemctl --user
+/// restart <backend units>`, and the answer is sent BEFORE the restart can
+/// reach the answering process. Post-flip `MANAGER_RESTART_UNITS` makes it
+/// replace the shell that owns :9000 instead of a Flask unit.
+///
+/// The only failure python can hit here is the spawn itself, and its message
+/// names the exception class — FileNotFoundError when systemctl is missing,
+/// PermissionError when the user unit socket is not reachable.
+#[cfg(unix)]
+fn restart_manager_local() -> Response {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    let units = restart_units();
+    let mut cmd = Command::new("systemctl");
+    cmd.args(["--user", "restart"])
+        .args(&units)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // pc.detached_kwargs(): start_new_session, so the restart survives the
+    // process it is replacing.
+    cmd.process_group(0);
+    match cmd.spawn() {
+        Ok(_) => json_status(
+            StatusCode::OK,
+            json!({"success": true,
+                   "message": "Manager backend restarting. The UI will reconnect in a few seconds."}),
+        ),
+        Err(e) => {
+            let ty = match e.kind() {
+                std::io::ErrorKind::NotFound => "FileNotFoundError",
+                std::io::ErrorKind::PermissionDenied => "PermissionError",
+                _ => "OSError",
+            };
+            json_status(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"success": false,
+                       "message": format!("Failed to restart manager ({ty}); see Manager log")}),
+            )
+        }
+    }
+}
+
+pub async fn handle_restart_manager(State(proxy): State<proxy::Proxy>, req: Request) -> Response {
+    #[cfg(unix)]
+    {
+        serve_local(Some(restart_manager_local()), proxy, req).await
+    }
+    #[cfg(not(unix))]
+    {
+        // Windows relays: app.py's restart_manager_windows('backend') owns it.
+        serve_local(None, proxy, req).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

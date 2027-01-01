@@ -2369,6 +2369,32 @@ Ranking:
   Windows gate 0 warnings (updater_write is `cfg_attr(windows,
   allow(dead_code, unused_imports))` — the Windows arms relay).
   route_ledger now 49 SHELL / 89 RELAY of 138.
+- I.5a Unload all + the restart primitive (LIVE in the binary, 01-01):
+  `POST /api/stop_all` (app.py l.4733 `stop_all` -> `_stop_all_local` l.4703 +
+  `_purge_strays` l.4818) and `POST /api/manager/restart` (l.6339) are answered
+  by the shell — the first two routes that used to be pure relays. stop_all
+  rides `MANAGER_LAUNCHER_OWNER=shell` (one supervisor, either scope); the
+  restart is registered unconditionally on unix because the shell has no
+  launcher half. The purge keeps python's scoping: each card's own
+  `process_pattern`/`container_name`, same-UID only, our ancestor chain and the
+  six `PURGE_EXCLUDES` signatures spared, SIGTERM then SIGKILL only for a
+  survivor whose command line *still* matches (a recycled pid never gets hit),
+  `docker stop -t 25` **and** `docker rm -f` (the exited container is what kept
+  a published port bound after Unload all on 2026-12-19), and the report names
+  every port still held so the button cannot imply it fixed what it did not.
+  app.py now shares the `MANAGER_RESTART_UNITS` knob with `/api/manager/restart`
+  — the route restarts the process answering it, so post-flip that knob is what
+  makes it replace the shell on :9000 instead of a Flask unit that no longer
+  exists; default behaviour is unchanged. Parity: `tests/test_shell_parity_phase_i5.py`
+  (relay bytes untouched with the flag off; per-card results, purge shape and
+  dead stubs against the real `app.py` with each engine on its own stubs;
+  restart bodies identical with the knob pointed at a nonexistent unit, so the
+  live manager is never restarted mid-test) + 4 launcher unit tests
+  (ancestor-chain parse after the last `)`, dead-pid cmdline, character-wise
+  `[:120]`, python's type names in `run_script`'s complaint).
+  256 lib unit tests; route_ledger now 53 SHELL / 85 RELAY of 138 (the ledger
+  also learned to read nested module routers, which is why gallery's five
+  answered routes stopped counting as relays).
 - I.4 Installer job engine (cold; jobs thread). Blocks Flask death.
 - I.5 Peers serving (/api/peer/*), log-tail synthesis, and the remaining long
   tail. Flask removed when this closes.

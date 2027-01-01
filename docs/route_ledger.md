@@ -1,13 +1,14 @@
 # Write-route ledger — who answers every non-GET route
 
-_Generated from `app.py`'s own `@app.route` decorators and the Rust router's
-registrations in `crates/manager-server/src/lib.rs`. Registering a verb on a path
-IS the answer — axum's `fallback` inside a route layer only runs for the verbs that
-layer does not carry — so a route counts as SHELL when the shell registers its
-method, and as RELAY when it falls through to `/api/{*rest} -> any(api_any)`.
-Regenerate with `tools/gen_route_ledger.py`._
+_Generated from `app.py`'s own `@app.route` decorators and every `.route(...)`
+registration in `crates/manager-server/src/*.rs`, including a router a module builds
+for itself and `lib.rs` mounts with `.nest(prefix, module::routes())`. Registering a
+verb on a path IS the answer — axum's `fallback` inside a route layer only runs for
+the verbs that layer does not carry — so a route counts as SHELL when the shell
+registers its method, and as RELAY when it falls through to
+`/api/{*rest} -> any(api_any)`. Regenerate with `tools/gen_route_ledger.py`._
 
-**49 answered by the shell · 89 relayed to the Python backend · 138 non-GET routes**
+**53 answered by the shell · 85 relayed to the Python backend · 138 non-GET routes**
 
 | route | app.py handler | body | answers | why |
 |---|---|---|---|---|
@@ -16,7 +17,7 @@ Regenerate with `tools/gen_route_ledger.py`._
 | `/api/auth/clear-token` POST | `auth_clear_token_post` | 6 ln | SHELL | `auth_write::handle_clear_token` answers in the shell |
 | `/api/auth/set-token` POST | `auth_set_token_post` | 11 ln | SHELL | `auth_write::handle_set_token` answers in the shell |
 | `/api/auth/wall-local` POST | `auth_wall_local_post` | 45 ln | SHELL | `auth_write::handle_wall_local` answers in the shell |
-| `/api/autostart` POST | `set_autostart` | 87 ln | SHELL | `autostart::handle_post` answers in the shell |
+| `/api/autostart` POST | `set_autostart` | 87 ln | SHELL | `autostart::handle_post` answers in the shell (falls back to the backend only if the shell has no config tree of its own) |
 | `/api/backup/restore` POST | `restore_stack_backup` | 91 ln | RELAY | not registered — the generic relay answers |
 | `/api/basalt/bench` POST | `basalt_bench_start` | 5 ln | RELAY | not registered — the generic relay answers |
 | `/api/basalt/bench/apply` POST | `basalt_bench_apply` | 11 ln | SHELL | `basalt::handle_bench_apply` answers in the shell |
@@ -24,7 +25,7 @@ Regenerate with `tools/gen_route_ledger.py`._
 | `/api/basalt/options` POST | `basalt_options_set` | 10 ln | SHELL | `basalt::handle_options_post` answers in the shell |
 | `/api/benchmarks/run` POST | `benchmarks_run` | 80 ln | RELAY | not registered — the generic relay answers |
 | `/api/card-order` POST | `set_card_order` | 11 ln | SHELL | `config_write::handle_set_card_order` answers in the shell |
-| `/api/chat-order` POST | `set_chat_order` | 17 ln | SHELL | `config_write::handle_set_chat_order` answers in the shell |
+| `/api/chat-order` POST | `set_chat_order` | 17 ln | SHELL | `config_write::handle_set_chat_order` answers in the shell (falls back to the backend only if the shell has no config tree of its own) |
 | `/api/cloud/add` POST | `cloud_add` | 34 ln | RELAY | not registered — the generic relay answers |
 | `/api/cloud/chat` POST | `cloud_chat` | 50 ln | RELAY | not registered — the generic relay answers |
 | `/api/cloud/remove` POST | `cloud_remove` | 28 ln | RELAY | not registered — the generic relay answers |
@@ -96,11 +97,11 @@ Regenerate with `tools/gen_route_ledger.py`._
 | `/api/installer/vllm` POST | `install_vllm` | 6 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/vllm-model` POST | `vllm_model` | 6 ln | RELAY | not registered — the generic relay answers |
 | `/api/litellm/router` POST | `litellm_router_regenerate` | 31 ln | RELAY | not registered — the generic relay answers |
-| `/api/manager/restart` POST | `restart_manager` | 22 ln | RELAY | not registered — the generic relay answers |
+| `/api/manager/restart` POST | `restart_manager` | 22 ln | SHELL | `updater_write::handle_restart_manager` answers in the shell |
 | `/api/media/backend/start` POST | `media_backend_start` | 85 ln | RELAY | not registered — the generic relay answers |
 | `/api/media/backend/stop` POST | `media_backend_stop` | 26 ln | RELAY | not registered — the generic relay answers |
-| `/api/media/gallery/reveal` POST | `media_gallery_reveal` | 4 ln | RELAY | not registered — the generic relay answers |
-| `/api/media/gallery/trash` POST | `media_gallery_trash` | 12 ln | RELAY | not registered — the generic relay answers |
+| `/api/media/gallery/reveal` POST | `media_gallery_reveal` | 4 ln | SHELL | `handle_reveal` answers in the shell |
+| `/api/media/gallery/trash` POST | `media_gallery_trash` | 12 ln | SHELL | `handle_trash` answers in the shell |
 | `/api/media/paiton/start` POST | `paiton_media_start` | 35 ln | RELAY | not registered — the generic relay answers |
 | `/api/media/radiance/start` POST | `radiance_media_start` | 34 ln | RELAY | not registered — the generic relay answers |
 | `/api/media/stop` POST | `media_stop` | 19 ln | RELAY | not registered — the generic relay answers |
@@ -124,7 +125,7 @@ Regenerate with `tools/gen_route_ledger.py`._
 | `/api/service/<service_key>/config` POST | `save_service_config` | 19 ln | SHELL | `service_cfg::card_config` answers in the shell |
 | `/api/service/<service_key>/context` POST | `set_service_context` | 32 ln | RELAY | not registered — the generic relay answers |
 | `/api/service/<service_key>/cpu-offload` POST | `set_service_cpu_offload` | 33 ln | SHELL | `service_cfg::cpu_offload` answers in the shell |
-| `/api/service/<service_key>/gpus` POST | `set_service_gpus` | 85 ln | SHELL | `service_cfg::gpus` answers in the shell |
+| `/api/service/<service_key>/gpus` POST | `set_service_gpus` | 85 ln | SHELL | `service_cfg::gpus` answers in the shell (falls back to the backend only if the shell has no config tree of its own) |
 | `/api/service/<service_key>/kv-cache` POST | `set_service_kv_cache` | 26 ln | SHELL | `service_cfg::kv_cache` answers in the shell |
 | `/api/service/<service_key>/max-model-len` POST | `set_service_max_model_len` | 28 ln | SHELL | `service_cfg::max_model_len` answers in the shell |
 | `/api/service/<service_key>/perf-preset` POST | `set_service_perf_preset` | 41 ln | RELAY | not registered — the generic relay answers |
@@ -140,7 +141,7 @@ Regenerate with `tools/gen_route_ledger.py`._
 | `/api/services/<service_key>/chat-harness` POST | `set_chat_harness` | 15 ln | RELAY | not registered — the generic relay answers |
 | `/api/services/generate` POST | `generate_service` | 87 ln | RELAY | not registered — the generic relay answers |
 | `/api/settings` POST | `update_settings` | 37 ln | SHELL | `settings_write::handle_update` answers in the shell |
-| `/api/stop_all` POST | `stop_all` | 10 ln | RELAY | not registered — the generic relay answers |
+| `/api/stop_all` POST | `stop_all` | 10 ln | SHELL | `launcher::handle_stop_all` answers in the shell |
 | `/api/tailscale/serve` POST | `tailscale_serve_post` | 72 ln | RELAY | not registered — the generic relay answers |
 | `/api/theme/hermes` POST | `theme_hermes_set` | 28 ln | SHELL | `hermes_cli_write::handle_theme_set` answers in the shell |
 | `/api/totals/archives` DELETE | `clear_totals_archives` | 12 ln | SHELL | `totals_ledger::handle_archives_clear` answers in the shell |
@@ -152,31 +153,26 @@ Regenerate with `tools/gen_route_ledger.py`._
 
 ## What the relayed routes are
 
-- **14 process-control routes** (`start`/`stop` per card, `stop_all`, ComfyUI,
-  media backends, endpoint restarts, benchmark runs). These stay with the backend *by
-  design*, not because the port is unfinished: `stop_service` (app.py:4438, 120 ln)
-  writes the backend's in-memory `WATCHDOG` table so a requested stop is not read as a
-  crash, and calls `_stop_harness` (the backend's chat-harness registry),
-  `_totals_flush_now` (the totals ledger — the shell only replays it, Phase D.10) and
-  `_litellm_routes_may_have_changed` (the gateway route table). `start_service`
-  (app.py:4110, 325 ln) opens with a 15-function closure of guards — stale-container
-  clearing, port-holder analysis, docker claims, Radiance card settling, llama.cpp
-  context guards, concurrent-load warnings — and the backend's watchdog
-  (`_watchdog_tick`, app.py:4034) restarts cards it sees die. If the shell held the
-  stop button while the backend holds the watchdog, every shell stop reads as a crash
-  and gets restarted: two supervisors would fight. The shell's `GET
-  /api/service/<key>/logs` and its process/port probes (Phase D.8) already give the
-  dashboard everything it *reads* about a card.
+- **12 process-control routes** (per-card `start`/`stop`, `stop_all`, ComfyUI,
+  media backends, endpoint restarts, benchmark runs). Today these need the backend's
+  in-process state: `stop_service` (app.py:4438) writes the in-memory `WATCHDOG` table
+  so a requested stop is not read as a crash, and reaches `_stop_harness` (the chat-
+  harness registry), `_totals_flush_now` (the totals ledger) and
+  `_litellm_routes_may_have_changed` (the gateway route table), while
+  `_watchdog_tick` (app.py:4034) restarts cards it sees die. Two supervisors would
+  fight, so the rule was never "processes are impossible" — it was one supervisor per
+  card. The watchdog is shell-owned (F.2) and card start/stop is on the list now.
 - **43 installer routes** (`/api/installer/**`): long subprocess jobs — docker
   builds, venv creation, download threads with progress state, post-install model
   registration — plus a job table the UI polls. Their read sides (last-logs, the
-  Radiance model catalog) are already answered by the shell.
-- **32 small config/JSON writes**: this is the portable backlog — the same class
-  as card order, chat order and the eight per-card writes (Phases E.1-E.2), each one a
-  validated body plus an atomic file rewrite. `tools/write_route_triage.py` ranks them
-  by what the handler's call closure touches; its `pure` column is a first filter, not
-  a verdict — `/api/models/scan` and `/api/installer/vllm` show as `pure` because the
-  subprocess work sits behind names the tagger does not know, so each route still gets
+  Radiance model catalog, status snapshots) are already answered by the shell; what is
+  left is the job engine itself (Phase I.4).
+- **30 small config/JSON writes**: the portable backlog — each one a validated
+  body plus an atomic file rewrite, or a CLI subprocess whose sibling routes the shell
+  already runs. `tools/write_route_triage.py` ranks them by what the handler's call
+  closure touches; its `pure` column is a first filter, not a verdict —
+  `/api/models/scan` and `/api/installer/vllm` read as `pure` because the subprocess
+  work sits behind names the tagger does not know, so each route still gets its body
   read before it is ported.
 
 ## How to regenerate

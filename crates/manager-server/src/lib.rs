@@ -825,6 +825,26 @@ pub async fn run() {
         "/api/service/{key}/start",
         axum::routing::post(launcher::handle_start).fallback(api_any),
     );
+    // I.5a: the "Unload all" button (app.py l.4733 `stop_all` ->
+    // `_stop_all_local` + `_purge_strays`). Same launcher flag as the per-card
+    // Stop: the shell already owns that, so the fleet stop and the strays
+    // purge come with it — one supervisor, either scope. Windows never
+    // registers it, so the Python backend keeps answering there.
+    #[cfg(unix)]
+    let app = app.route(
+        "/api/stop_all",
+        axum::routing::post(launcher::handle_stop_all).fallback(api_any),
+    );
+    // I.5a: POST /api/manager/restart (app.py l.6339). The detached
+    // `systemctl --user restart` primitive arrived with the updater's write
+    // side (I.3); this route is the same command without the log file or the
+    // confirm loop, and the answer goes out before the restart can reach the
+    // process that sent it.
+    #[cfg(unix)]
+    let app = app.route(
+        "/api/manager/restart",
+        axum::routing::post(updater_write::handle_restart_manager).fallback(api_any),
+    );
     // F.2b: the media gallery. Only registered while MANAGER_GALLERY_OWNER
     // =shell — the scan cache, thumb/preview ffmpeg calls, the Range'd
     // file serving, the XDG trash move and the reveal finder all move
