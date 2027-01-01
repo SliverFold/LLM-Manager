@@ -2239,7 +2239,32 @@ Ranking:
   launchers under platform.json paiton_repo). Relay fixtures moved
   paiton -> lmstudio in i2a/i2b/g7start. Suite: 50/50, wall 13/13,
   Windows gate 0; live :3000/:9000 status probes byte-equal.)
-- I.2 Native service START remainder (lmstudio/strata builds,
+- I.2d LM STUDIO REGEN LANDED 2027-01-01 (regen.rs build_lmstudio: lms
+  ls/ps model resolution through run_bounded with the CHILD env's PATH —
+  CPython resolves bare 'lms' from the env the subprocess gets, so the
+  Rust lookup must walk extra_path-then-PATH identically, never the
+  manager's own argv0; identifier/full_filename fallback chain, kv-cache
+  config writers under .internal/user-concrete-model-default-config
+  (auto = no write when config absent), perf fields + FA merge,
+  engine-config + hardware-config heredocs (priorityOrder only when
+  sorted(prio)==sorted(gpus), else evenly), byte-exact start/stop
+  templates incl. the fastpath trio and GUI-app TERM/wait/KILL fallback.
+  Byte-shape trap: the pgrep model pattern is asymmetric — template text
+  carries ONE backslash before .lmstudio but the model's dots become TWO
+  (the loader's replace arg is '\\\\.' in source); grep/read/transcript
+  layers each escape differently, so settle backslash questions with
+  `od -c` on the source line, never with repr() output. lmstudio
+  perf_presets moved into the generated loader_perf table. Unknown-model
+  500 envelope names the loader as 'LM Studio' (loader_name, not key).
+  tests/test_shell_parity_phase_i2d.py: three cards (kv-config,
+  multi-GPU priorityOrder, bare no-lms) against the real LMStudioLoader
+  oracle with stub lms on PATH; bodies, services.json, all six scripts,
+  engine-config and hardware-config byte-equal. Relay-premise fixtures
+  moved lmstudio -> ollama in i2a/i2b/g7start — when a loader closes,
+  every "still relays" fixture must move with it or the suite reddens
+  on a now-correct answer. Suite: i2d 2/2, full tests/ 1196 pass/108
+  skip, Windows gate 0; live :3000 restarted on c79a57c3.)
+- I.2 Native service START remainder (strata build,
   radiance/unsloth python-only side effects; stop landed in G, docker
   starts in G.7d). Most-used relay after this: the remaining loaders
   close it and Flask goes idle.
