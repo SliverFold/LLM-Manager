@@ -694,7 +694,7 @@ fn py_splitext(name: &str) -> (String, String) {
 
 /// posixpath.normpath: purely lexical (Python never resolves '..' against
 /// the filesystem here).
-fn py_normpath(p: &str) -> String {
+pub(crate) fn py_normpath(p: &str) -> String {
     if p.is_empty() {
         return ".".to_string();
     }

@@ -859,7 +859,7 @@ fn to_trash(path: &str) -> Result<(bool, String), &'static str> {
 
 // ------------------------------------------------------------------ reveal
 
-fn reveal_path(rp: &str) -> (bool, String) {
+pub(crate) fn reveal_path(rp: &str) -> (bool, String) {
     let folder = if std::fs::metadata(rp).map(|m| m.is_dir()).unwrap_or(false) {
         rp.to_string()
     } else {

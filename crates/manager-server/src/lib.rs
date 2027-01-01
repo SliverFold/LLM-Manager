@@ -62,6 +62,10 @@ pub mod model_map;
 // for the gate but never called.
 #[cfg_attr(windows, allow(dead_code))]
 mod model_loaders;
+// Phase I.1c part 3: the map page's system scan + reveal; same registration
+// rules as the other map routes (unix flag, compiled-but-uncalled on Windows).
+#[cfg_attr(windows, allow(dead_code))]
+mod map_system;
 pub mod model_write;
 // Phase D.18: the Radiance card's model list (/api/installer/radiance/models) —
 // a generated copy of installer.RADIANCE_MODELS plus one exists() per model, so
@@ -200,6 +204,7 @@ async fn shell_info() -> impl IntoResponse {
             "POST /api/models/scan + GET /api/models/scan (I.1a: under MANAGER_MODELMAP_OWNER=shell the shell runs the rogue-model walk itself — fixed roots home+/data+/mnt+/media, realpath known-dir pruning (platform.json roots + drive mounts + services model_path + every dir the I.1b model_map store scanners detect), app.py's skip set/suffixes/1 KiB + 0.5 GiB gates, live checked counter, model-scan.json persisted indent=2; unset flag = relay untouched; Windows = never registered)",
             "POST /api/models/map/delete (I.1c: same flag — normpath containment to the scan roots, shard/layer group collection, service-basename + running-docker-mount in-use backstop, dry_run reports the whole group, unlink removes links only, rogue cache pruned + model-scan.json rewritten in place)",
             "GET /api/models/map (I.1c: same flag — the shell composes the map locally: unified scan x loader list_models (detect gates: which()/docker tags/lms ls/ollama API/Strata fingerprint maps + host capacity), services.json entries, _models_cached TTL 15 s keyed on the relayed installer-job key, then app.py's _mm_match A-D cascade resolves store/service refs onto physical files and groups by nearest root)",
+            "GET /api/models/map/system + POST /api/models/map/reveal (I.1c part 3: same flag — the map page's own footprint scan runs in the shell: du -sb with the deadline'd walk fallback, the docker images/ps/volumes trio with app.py's parsers, the HOME pyvenv.cfg walk with depth-4 stop and the prune set, Hermes profile session counts, OpenViking du with remembered sizes, 60 s TTL cache with stale-while-revalidate and the config/model-map-system.json indent=2 round trip; reveal = expanduser/realpath/exists + the gallery's finder cascade; unset flag = relay untouched; Windows = never registered)",
             "POST /api/alerts (alerts.json four-key save normalized like _alerts_cfg, indent=2+newline mode 0600; test/clear_history requests relay whole so the watchdog history has one owner)",
             "GET /api/updater/mode",
             "GET /api/updater/check + GET /api/updater/rollback-info (git-shape comparison in MANAGER_REPO_DIR or the GitHub release feed, 6 h cache + ?force; the apply/rollback POSTs still relay — they restart their own process)",
@@ -760,6 +765,18 @@ pub async fn run() {
         .route(
             "/api/models/map",
             axum::routing::get(model_map::handle_map_get).fallback(api_any),
+        )
+        // Phase I.1c part 3: GET /api/models/map/system answers the map
+        // page's footprint scan locally (docker/venvs/chats/OpenViking with
+        // the 60 s cache), POST /api/models/map/reveal opens a folder via the
+        // gallery's finder cascade; other methods keep relaying.
+        .route(
+            "/api/models/map/system",
+            axum::routing::get(map_system::handle_system_get).fallback(api_any),
+        )
+        .route(
+            "/api/models/map/reveal",
+            axum::routing::post(map_system::handle_map_reveal).fallback(api_any),
         )
     } else {
         app

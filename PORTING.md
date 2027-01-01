@@ -2170,7 +2170,21 @@ Ranking:
   shard-pair merge, generic parent-prefix, service model_path size-fill,
   path-less claim -> _claimed+from_service merge, model-ignore) + live
   byte-equal test with one retry.)
-  Remaining I.1c: map/system only — until then that one route still relays.
+- I.1c-PART3 map/system + map/reveal LANDED 2027-01-01 (map_system.rs: the
+  Model Map footprint panel — docker images/ps/volumes with app.py's exact
+  parsers (this CLI answers Repository/Tag/ID, NOT RepoTags — invented-shape
+  bug caught by the live A/B, third fabricated-const incident, now covered by
+  regex drift guards), the HOME pyvenv walk (real PRUNE set incl.
+  models/Documents/Desktop — second invented-PRUNE incident), Hermes-profile +
+  LM Studio chat counts ('Hermes · name' entries, EVERY profile listed even
+  empty), flat OpenViking du keys w/ remembered-size merge, 60 s TTL cache +
+  stale-while-revalidate + results-file seed (indent=2), reveal =
+  expanduser/realpath/NUL-'bad path'/finder cascade reusing gallery::reveal_path
+  (gallery is cfg(unix); Windows arm compiles but never registers). FLAG LIVE:
+  docker section :3000 vs :9000 byte-equal on the real rig, reveal 404-shape
+  bytes equal; suites: fixture half asserts venvs/chats/ov EXACT vs in-test
+  oracles + TTL byte-identity + zero relay calls. I.1c DONE — no Model Map
+  route relays anymore.)
 - I.2 Native service START (vllm/llama.cpp/paiton harness build + shim wiring;
   stop landed in G, docker starts in G.7d). Most-used remaining relay.
 - I.3 Updater apply/rollback (needs a cross-process restart design — the route
