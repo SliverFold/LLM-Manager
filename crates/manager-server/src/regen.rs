@@ -45,6 +45,21 @@ pub(crate) fn extra_path() -> String {
     parts.join(":")
 }
 
+/// shlex.quote (posix shell single-quoting).
+fn shlex_quote(s: &str) -> String {
+    let safe = |c: char| {
+        c.is_ascii_alphanumeric()
+            || matches!(c, '_' | '@' | '%' | '+' | '=' | ':' | ',' | '.' | '/' | '-')
+    };
+    if s.is_empty() {
+        return "''".to_string();
+    }
+    if s.chars().all(safe) {
+        return s.to_string();
+    }
+    format!("'{}'", s.replace('\'', "'\"'\"'"))
+}
+
 /// shutil.which(name, path=_extra_path()): first executable hit.
 fn which_extra(name: &str) -> Option<PathBuf> {
     for dir in extra_path().split(':') {
@@ -68,7 +83,7 @@ fn which_extra(name: &str) -> Option<PathBuf> {
 // ('default' and empties filtered); scalar => one arm.
 // ---------------------------------------------------------------------------
 
-fn truthy_json(v: &Value) -> bool {
+pub(crate) fn truthy_json(v: &Value) -> bool {
     match v {
         Value::Null => false,
         Value::Bool(b) => *b,
@@ -214,7 +229,7 @@ pub(crate) fn write_scripts(start: &str, stop: &str, key: &str) -> std::io::Resu
 // Python int()/str() fidelity for the params build_service reads.
 // ---------------------------------------------------------------------------
 
-fn py_str(v: &Value) -> String {
+pub(crate) fn py_str(v: &Value) -> String {
     match v {
         Value::Null => "None".into(),
         Value::Bool(true) => "True".into(),
@@ -1556,7 +1571,7 @@ fn lms_matches(e: &Value, model: &str) -> Option<String> {
 }
 
 /// _model_identifier: displayName (+ paramsString, + quant) display name.
-fn lms_model_identifier(model: &str) -> Option<String> {
+pub(crate) fn lms_model_identifier(model: &str) -> Option<String> {
     for e in lms_llm_entries() {
         let key = lms_matches(&e, model)?;
         let (mut display, quant) = lms_display(&e, &key);
@@ -1573,7 +1588,7 @@ fn lms_model_identifier(model: &str) -> Option<String> {
 }
 
 /// _model_full_filename: '<displayName-kebab>-<quant>.gguf'.
-fn lms_model_full_filename(model: &str) -> Option<String> {
+pub(crate) fn lms_model_full_filename(model: &str) -> Option<String> {
     for e in lms_llm_entries() {
         let key = lms_matches(&e, model)?;
         let (display, quant) = lms_display(&e, &key);
@@ -2171,6 +2186,189 @@ echo "LM Studio stopped (server + daemon + backend)"
     service.insert("model".into(), json!(model));
     service.insert("full_name".into(), json!(full_name));
     service.insert("default_params".into(), Value::Object(dp));
+    Ok(Regen { service: Value::Object(service), start_path, stop_path })
+}
+
+/// loaders/unsloth.py:112 build_service — the Unsloth Studio card.
+pub(crate) fn build_unsloth(
+    key: &str,
+    model: &str,
+    params: &Map<String, Value>,
+) -> Result<Regen, String> {
+    let lp = match loader_perf("unsloth") {
+        Some(lp) => lp,
+        None => return Err("Loader not found: unsloth".to_string()),
+    };
+    let gpus: Vec<i64> = match params.get("gpus") {
+        Some(v) if truthy_json(v) => match v.as_array() {
+            Some(list) => list.iter().map(|g| py_int_val(g).unwrap_or(0)).collect(),
+            None => vec![0], // a truthy non-list `or`-fallback can't split cleanly; [0]
+        },
+        _ => vec![0],
+    };
+    let devices = gpus
+        .iter()
+        .map(|g| g.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let amd = which_extra("rocm-smi").is_some() || Path::new("/opt/rocm").is_dir();
+    let env_prefix = if amd { "HIP_VISIBLE_DEVICES" } else { "CUDA_VISIBLE_DEVICES" };
+    let engine = match params.get("engine") {
+        Some(v) if truthy_json(v) => py_str(v),
+        _ => "auto".to_string(),
+    };
+    let variant = match params.get("gguf_variant") {
+        Some(v) if truthy_json(v) => py_str(v),
+        _ => "auto".to_string(),
+    }
+    .trim()
+    .to_string();
+    // context_length and parallel pass through try/except on the Python side;
+    // the fallbacks are part of the output.
+    let ctx = match params.get("context_length") {
+        Some(v) if truthy_json(v) => py_int_val(v).unwrap_or(16384),
+        _ => 16384,
+    };
+    let par = match params.get("parallel") {
+        Some(v) if truthy_json(v) => py_int_val(v).unwrap_or(4),
+        _ => 4,
+    };
+    let par = par.max(1).min(8);
+    let port: i64 = match params.get("port") {
+        Some(v) if truthy_json(v) => py_int_val(v).ok_or_else(|| py_int_err(v))?,
+        _ => 8888,
+    };
+    let kq = match params.get("kv_cache_quant") {
+        Some(v) if truthy_json(v) => py_str(v),
+        _ => "auto".to_string(),
+    };
+    let offload = match params.get("gpu_offload") {
+        Some(v) if truthy_json(v) => py_str(v),
+        _ => "auto".to_string(),
+    };
+    let log_file = expand(&format!("~/logs/unsloth_{key}.log"));
+    if let Some(parent) = Path::new(&log_file).parent() {
+        let _ = std::fs::create_dir_all(parent); // os.makedirs(exist_ok=True)
+    }
+
+    let vendor = if amd { "amd" } else { "nvidia" };
+    let entries = perf_entries(params, lp, vendor);
+    let merged = perf_merge(&entries);
+
+    let mut flags: Vec<String> = vec![format!("--api-key-name {}", "llm-manager")];
+    if engine == "vllm" {
+        flags.push("--engine vllm".to_string());
+    }
+    if !variant.is_empty() && variant != "auto" && !model.contains(':') {
+        flags.push(format!("--gguf-variant {}", shlex_quote(&variant)));
+    }
+    flags.push(format!("-c {ctx}"));
+    flags.push(format!("--parallel {par}"));
+    if !kq.is_empty() && kq != "auto" {
+        flags.push(format!("--cache-type-k {kq} --cache-type-v {kq}"));
+    }
+    if offload == "cpu" {
+        flags.push("-ngl 0".to_string());
+    } else if offload == "full" {
+        flags.push("-ngl 999".to_string());
+    }
+    flags.extend(merged.args.iter().cloned());
+    let flags_joined = flags.join(" \\\n    ");
+    let env_prefix_line: String = merged
+        .env
+        .iter()
+        .map(|(k, v)| format!("{k}={v} "))
+        .collect();
+
+    // STUDIO_BIN / STUDIO_HOME / PROC_RX — loaders/unsloth.py:29-36.
+    let studio_home = crate::inst_probe::home().join("unsloth").join("studio");
+    let studio_parent = studio_home
+        .parent()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    let studio_bin = studio_home
+        .join("unsloth_studio")
+        .join("bin")
+        .join("unsloth");
+    let bin = if studio_bin.exists() {
+        studio_bin.display().to_string()
+    } else {
+        "unsloth".to_string()
+    };
+    let proc_rx = "unsloth_studio/bin/unsloth studio";
+
+    // loaders/unsloth.py:161-193 — the bash scripts, byte-for-byte.
+    let start = format!(
+        r#"#!/usr/bin/env bash
+set -euo pipefail
+mkdir -p "$(dirname {log_file})"
+# ONE Studio per machine: tear down any instance holding the port first —
+# including the bare one the Training Center card starts — so this card's
+# model is the one that comes up.
+pkill -TERM -f '{proc_rx}' 2>/dev/null || true
+for _i in $(seq 1 24); do
+    (exec 3<>/dev/tcp/127.0.0.1/{port}) 2>/dev/null || break
+    exec 3>&- 3<&- 2>/dev/null || true
+    sleep 0.5
+done
+if (exec 3<>/dev/tcp/127.0.0.1/{port}) 2>/dev/null; then
+    exec 3>&- 3<&- 2>/dev/null || true
+    echo "port {port} is still held by a foreign process — Studio would shift to another port and this card would lose it; free {port} or move the card" >&2
+    exit 1
+fi
+cd {studio_parent}
+# The marker env makes the CLI print UNSLOTH_START_PORT/UNSLOTH_START_API_KEY
+# once the server is up — the backend reads them off the log onto the card.
+UNSLOTH_STUDIO_HOME={studio_home} _UNSLOTH_START_API_KEY_MARKER=1 {env_prefix_line}{env_prefix}={devices} nohup {bin} studio run --model "{model}" \
+    -p {port} -H 127.0.0.1 \
+    {flags_joined} \
+    >> {log_file} 2>&1 &
+echo "unsloth studio run ({model}) starting on port {port} (log: {log_file})"
+"#,
+        studio_home = studio_home.display(),
+    );
+    let stop = format!(
+        r#"#!/usr/bin/env bash
+set -euo pipefail
+pkill -TERM -f '{proc_rx}' 2>/dev/null || true
+sleep 2
+# graceful shutdown owns the engine subprocess; this only catches an orphaned
+# llama-server slot (path is unique to Studio — LM Studio's server is not hit)
+pkill -f 'llama-server.*unsloth/studio/cache/llama-slots' 2>/dev/null || true
+echo "unsloth studio stopped"
+"#
+    );
+
+    let (start_path, stop_path) =
+        write_scripts(&start, &stop, key)
+            .map_err(|e| format!("{} [errno={}]", e, e.raw_os_error().unwrap_or(0)))?;
+
+    let pp = params.get("perf_preset");
+    let ppv = match pp {
+        Some(Value::Array(a)) => Value::Array(a.clone()),
+        Some(v) if truthy_json(v) && !(v.as_str() == Some("default")) => json!([v.clone()]),
+        _ => json!([]),
+    };
+    let dp = json!({
+        "gpus": gpus,
+        "port": port,
+        "engine": engine,
+        "gguf_variant": variant,
+        "context_length": ctx,
+        "parallel": par,
+        "kv_cache_quant": kq,
+        "gpu_offload": offload,
+        "perf_preset": ppv,
+    });
+    let mut service = Map::new();
+    service.insert("name".into(), json!(format!("{model} (Unsloth Studio)")));
+    service.insert("start_script".into(), json!(start_path.clone()));
+    service.insert("stop_script".into(), json!(stop_path.clone()));
+    service.insert("process_pattern".into(), json!(proc_rx));
+    service.insert("log_file".into(), json!(log_file));
+    service.insert("loader".into(), json!("unsloth"));
+    service.insert("generated".into(), json!(true));
+    service.insert("default_params".into(), dp);
     Ok(Regen { service: Value::Object(service), start_path, stop_path })
 }
 

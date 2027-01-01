@@ -64,7 +64,7 @@ use std::path::PathBuf;
 use crate::config_read::json_status;
 
 const SEARXNG_CONTAINER: &str = "llm-manager-searxng"; // installer.py l.2740
-const SEARXNG_PORT: u64 = 8899; // installer.py l.2742
+pub(crate) const SEARXNG_PORT: u64 = 8899; // installer.py l.2742
 const IMAGE_DEFAULTS_PATH: &str = "/usr/local/searxng/searx/settings.yml";
 
 fn searxng_dir() -> PathBuf {

@@ -467,27 +467,28 @@ mod start_g7 {
     /// The gate described in the section header. Python's start_service is
     /// self-contained for plain and llama_cpp script cards; a `model` field
     /// means the regen/loader pipeline (Python) owns the launch, and
-    /// radiance (settle wait against the radiance gateway) and unsloth
-    /// (_capture_studio_launch) have Python-only side effects — relay all
-    /// of those.
+    /// radiance (settle wait against the radiance gateway) has Python-only
+    /// side effects — relay those. unsloth's side effect
+    /// (_capture_studio_launch) is ported (hermes_profile.rs) since I.2e.
     fn shell_can_start(svc: &Value) -> bool {
         if truthy(svc.get("model")) {
-            // I.2a/I.2b/I.2c/I.2d: the llama.cpp, vLLM, Paiton and LM
-            // Studio regen pipelines (regen.rs) are local; the other
-            // loaders' build_service still lives in the Python loaders
-            // package, so their cards keep relaying.
+            // I.2a/I.2b/I.2c/I.2d/I.2e: the llama.cpp, vLLM, Paiton, LM
+            // Studio and Unsloth Studio regen pipelines (regen.rs) are
+            // local; the other loaders' build_service still lives in the
+            // Python loaders package, so their cards keep relaying.
             // app.py: get_loader(service.get('loader') or 'vllm') — a
             // missing/empty loader means vLLM; any other string is a
             // python-side 'Loader not found' 500, so relay it byte-exact.
             return matches!(
                 loader_kind(svc),
-                Some("llama_cpp") | Some("vllm") | Some("paiton") | Some("lmstudio")
+                Some("llama_cpp")
+                    | Some("vllm")
+                    | Some("paiton")
+                    | Some("lmstudio")
+                    | Some("unsloth")
             );
         }
-        !matches!(
-            svc.get("loader").and_then(Value::as_str),
-            Some("radiance") | Some("unsloth")
-        )
+        !matches!(svc.get("loader").and_then(Value::as_str), Some("radiance"))
     }
 
     /// app.py: `service.get('loader') or 'vllm'` normalisation; None means
@@ -921,6 +922,7 @@ mod start_g7 {
                     if kind == "llama_cpp" { "llama_cpp" }
                     else if kind == "paiton" { "paiton" }
                     else if kind == "lmstudio" { "lmstudio" }
+                    else if kind == "unsloth" { "unsloth" }
                     else { "vllm" };
                 if let Some((_, fields)) =
                     LOADER_PARAM_SCHEMAS.iter().find(|(k, _)| *k == schema_key)
@@ -946,6 +948,10 @@ mod start_g7 {
                     "lmstudio" => (
                         crate::regen::build_lmstudio(key, &model, &params, &svc).await,
                         "LM Studio",
+                    ),
+                    "unsloth" => (
+                        crate::regen::build_unsloth(key, &model, &params),
+                        "Unsloth Studio",
                     ),
                     _ => (
                         crate::regen::build_vllm(key, &model, &params, &svc).await,
@@ -1028,6 +1034,12 @@ mod start_g7 {
             let out = run_script_env(&script, Duration::from_secs(300), &kv_env).await;
             match out {
                 RunOut::Done { code: 0, stdout, .. } => {
+                    // app.py:4494-4497 — Studio mints its own OpenAI key at
+                    // launch; the poller pulls it (and a shifted port) off the
+                    // log onto the card, then re-binds the Hermes chat profile.
+                    if svc.get("loader").and_then(Value::as_str) == Some("unsloth") {
+                        crate::hermes_profile::studio_capture(key.to_string());
+                    }
                     routes_changed(&http_client(), &format!("service start: {key}")).await;
                     json_status(
                         StatusCode::OK,

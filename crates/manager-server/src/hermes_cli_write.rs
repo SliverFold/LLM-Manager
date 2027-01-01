@@ -51,12 +51,12 @@ const CLI_T: u64 = 60;
 
 /// `os.environ.copy()` plus the PATH addition — Command inherits the parent
 /// environment, so only PATH is re-stamped, `os.pathsep`-joined like Python.
-fn path_env(extra: &str) -> (&'static str, String) {
+pub(crate) fn path_env(extra: &str) -> (&'static str, String) {
     let path = std::env::var("PATH").unwrap_or_default();
     ("PATH", format!("{path}:{extra}"))
 }
 
-fn hermes_extra_path() -> String {
+pub(crate) fn hermes_extra_path() -> String {
     #[cfg(windows)]
     {
         hermes_card::hermes_root()
@@ -172,7 +172,7 @@ pub(crate) fn py_int(v: &Value) -> Option<i64> {
 
 /// `traincenter.security.safe_token` charset, same class as
 /// hermes_write::safe_profile (kept local: this route's guard differs).
-fn token_ok(s: &str) -> bool {
+pub(crate) fn token_ok(s: &str) -> bool {
     s.len() <= 64
         && s.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
         && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
@@ -211,7 +211,7 @@ fn py_repr_str(s: &str) -> String {
 
 /// `str(TimeoutExpired)`: `Command '[<argv elements, repr-quoted>]' timed out
 /// after N seconds`.
-fn py_timeout(cmd_bin: &str, argv: &[&str], secs: u64) -> String {
+pub(crate) fn py_timeout(cmd_bin: &str, argv: &[&str], secs: u64) -> String {
     let parts: Vec<String> = std::iter::once(cmd_bin)
         .chain(argv.iter().copied())
         .map(py_repr_str)
@@ -221,17 +221,17 @@ fn py_timeout(cmd_bin: &str, argv: &[&str], secs: u64) -> String {
 
 /// `str(FileNotFoundError)` from a subprocess spawn:
 /// `[Errno 2] No such file or directory: 'bin'`.
-fn py_spawn_err(bin: &str) -> String {
+pub(crate) fn py_spawn_err(bin: &str) -> String {
     format!("[Errno 2] No such file or directory: {}", py_repr_str(bin))
 }
 
-enum Cli {
+pub(crate) enum Cli {
     SpawnFailed,
     TimedOut,
     Ran { rc: i32, out: String, err: String },
 }
 
-fn cli(bin: &str, argv: &[&str], timeout_s: u64, env_extra: &[(&str, String)]) -> Cli {
+pub(crate) fn cli(bin: &str, argv: &[&str], timeout_s: u64, env_extra: &[(&str, String)]) -> Cli {
     match run_cli(bin, argv, timeout_s, env_extra) {
         None => Cli::SpawnFailed,
         Some((-9, _, _)) => Cli::TimedOut,

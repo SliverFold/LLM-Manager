@@ -843,7 +843,7 @@ fn yaml_nested_scalar(text: &str, block: &str, key: &str) -> Option<String> {
 /// loaders/base.py:load_platform_config — config/platform.json over the
 /// defaults. Read-only: the writer that creates the file when it is missing
 /// stays in Python (D rule 1), and the default for this key is ''.
-fn platform_vcc_auto_engine() -> String {
+pub(crate) fn platform_vcc_auto_engine() -> String {
     let Some(cfg) = paths().config_dir.as_ref() else {
         return String::new();
     };

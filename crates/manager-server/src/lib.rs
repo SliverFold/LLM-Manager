@@ -40,6 +40,8 @@ pub mod flask_json;
 pub mod gallery;
 pub mod hermes_card;
 pub mod hermes_cli_write;
+#[cfg(unix)] // regen + POSIX side effects only; the python backend owns this on Windows
+pub mod hermes_profile;
 pub mod hermes_write;
 pub mod home_logs;
 pub mod installer_logs;

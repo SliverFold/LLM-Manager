@@ -559,7 +559,7 @@ fn profiles_vcc(body: &[u8]) -> Response {
 /// `installer._hermes_profile_home` for the ids this route feeds it
 /// ('default' + `_live_profile_names()`, i.e. `safe_token`-shaped already).
 /// A hostile id is answered per-profile (deviation), never resolved.
-fn profile_home(root: &Path, profile: &str) -> Result<PathBuf, String> {
+pub(crate) fn profile_home(root: &Path, profile: &str) -> Result<PathBuf, String> {
     let p = profile.trim().trim_matches('"').trim_matches('\'');
     if p.is_empty() {
         let active = root.join("active_profile");
@@ -605,7 +605,7 @@ fn vcc_plugin_dir(home: &Path) -> Option<PathBuf> {
 /// `installer.copy_vcc_plugin` — donor search over root + sorted profile
 /// dirs, then a plain recursive copy. Note the em-dash in the no-donor
 /// message: it is part of the byte-identical note text.
-fn copy_vcc_plugin(root: &Path, profile: &str) -> (bool, String) {
+pub(crate) fn copy_vcc_plugin(root: &Path, profile: &str) -> (bool, String) {
     let home = match profile_home(root, profile) {
         Ok(h) => h,
         Err(m) => return (false, m),
@@ -660,7 +660,7 @@ fn copy_failed(e: &std::io::Error) -> String {
     format!("copy failed: [Errno {}] {}", e.raw_os_error().unwrap_or(0), e)
 }
 
-fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
     for entry in std::fs::read_dir(from)? {
         let e = entry?;
@@ -684,7 +684,7 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
 /// `installer.set_vcc_engine` — one CLI call with HERMES_HOME pinned to the
 /// profile home; error text is (stdout+stderr).strip()[:200] or the rc
 /// message. Em-dash in the CLI-not-found message is load-bearing.
-fn set_vcc_engine(engine: &str, root: &Path, profile: &str) -> (bool, String) {
+pub(crate) fn set_vcc_engine(engine: &str, root: &Path, profile: &str) -> (bool, String) {
     let home = match profile_home(root, profile) {
         Ok(h) => h,
         Err(m) => return (false, m),
