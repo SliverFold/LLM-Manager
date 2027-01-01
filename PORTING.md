@@ -2185,8 +2185,32 @@ Ranking:
   bytes equal; suites: fixture half asserts venvs/chats/ov EXACT vs in-test
   oracles + TTL byte-identity + zero relay calls. I.1c DONE — no Model Map
   route relays anymore.)
-- I.2 Native service START (vllm/llama.cpp/paiton harness build + shim wiring;
-  stop landed in G, docker starts in G.7d). Most-used remaining relay.
+- I.2a llama.cpp REGEN LANDED 2027-01-01 (regen.rs ~1000 lines: the whole
+  llama_cpp loader build — _parse_gguf_header GGUF v1-3 parser (synthetic
+  config w/ llama-arch aliases + full_attention layer counting incl. hybrid
+  interval), perf tri-state (None/[] -> vendor baseline, ['default'] -> pure
+  engine, ids -> order=load order; loader_perf_gen.rs table generated from
+  the py dicts by tools/gen_loader_perf.py — first port that extracts instead
+  of hand-transcribing constants), yarn rope baking (factor/attention-scale/
+  dynamic/mi308 override), mmproj+MTP sibling flags, -fit free-VRAM sizing,
+  lib_export + perf_exports + HIP/CUDA env arms, docker + native start script
+  templates, and the _llama_cpp_context_guard advisory. Gate flipped:
+  loader=llama_cpp model cards now LOCAL on :3000 (MANAGER_LAUNCHER_OWNER).
+  Byte-shape traps fixed: python template lines ending in a BARE backslash
+  are string CONTINUATIONS (start command is one line; only kv_flags carries
+  real backslash-newline), empty perf_preset list == baseline (tri-state),
+  lib dir = normpath(dirname(realpath(bin)) + '/..' + '/lib'), perf_preset
+  list passes UNFILTERED ('default' inside a list is skipped by lookup, not
+  by selection). tests/test_shell_parity_phase_i2a.py: real-gguf fixture
+  (built byte-precise), stub llama-server + no-output rocm-smi on PATH
+  (vram_totals_gb shells rocm-smi directly — DRM dir alone doesn't neutralize
+  it), LLM_MANAGER_CONFIG_DIR + lbase.PLATFORM_CONFIG_FILE pinned to the
+  same fixture platform.json; asserts start body, services.json and BOTH
+  generated scripts byte-equal oracle:shell, + relay-path byte test for
+  non-llama loaders. Suite: i2a 2/2, g7+g7start+i1*+browse 44/44, wall 13/13
+  (needs python -m pytest for sys.path), Windows gate 0.)
+- I.2 Native service START remainder (vllm/paiton harness build + shim
+  wiring; stop landed in G, docker starts in G.7d). Most-used remaining relay.
 - I.3 Updater apply/rollback (needs a cross-process restart design — the route
   restarts its own owner). Cold but blocks Flask death.
 - I.4 Installer job engine (cold; jobs thread). Blocks Flask death.

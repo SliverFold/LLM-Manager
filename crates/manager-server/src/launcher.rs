@@ -409,10 +409,10 @@ async fn docker_ps_gone(cname: &str) -> bool {
 //
 // Relayed untouched instead — the regen path and loader machinery that
 // still lives in the Python loaders package / in-process state:
-//   * any card with a `model` field (build_service regen, app.py:4414 —
-//     all live cards today),
-//   * loader llama_cpp / radiance / unsloth (GGUF context guard, radiance
-//     settle wait, studio key-capture thread).
+//   * cards with a `model` field whose loader is NOT llama_cpp (the
+//     build_service regen for vllm/paiton/..., app.py:4414 — I.2a ported
+//     llama_cpp's regen local, regen.rs owns that pipeline),
+//   * loader radiance / unsloth (settle wait, studio key-capture thread).
 // Windows keeps relaying (route registered cfg(unix) only), matching the
 // G.6 launcher policy.
 // ==========================================================================
@@ -472,7 +472,10 @@ mod start_g7 {
     /// of those.
     fn shell_can_start(svc: &Value) -> bool {
         if truthy(svc.get("model")) {
-            return false;
+            // I.2a: the llama.cpp regen pipeline (regen.rs) is local; the
+            // other loaders' build_service still lives in the Python
+            // loaders package, so their cards keep relaying.
+            return svc.get("loader").and_then(Value::as_str) == Some("llama_cpp");
         }
         !matches!(
             svc.get("loader").and_then(Value::as_str),
@@ -584,8 +587,22 @@ mod start_g7 {
             Ok(v) => vram_warnings.extend(v),
             Err(resp) => return resp,
         }
-        // _llama_cpp_context_guard: loader llama_cpp relays (gate) —
-        // unreachable on this side, like the radiance settle wait below.
+        // app.py:4253 — the llama.cpp sizing advice (never blocks).
+        {
+            let loader_key = svc
+                .get("loader")
+                .and_then(Value::as_str)
+                .filter(|l| !l.is_empty())
+                .unwrap_or("vllm");
+            if loader_key == "llama_cpp" {
+                match llama_cpp_context_guard(&svc, &gpus, &data, &own_cards).await {
+                    Ok(ws) => vram_warnings.extend(ws),
+                    // the ctx coercion raises out of start_service into
+                    // Flask's global errorhandler (500 crash page).
+                    Err(ty) => return crate::config_write::crash_envelope(ty),
+                }
+            }
+        }
 
         let one = json!(1);
         let tp_raw = chain_get3(
@@ -623,6 +640,7 @@ mod start_g7 {
             return bad_request("gpu_memory_utilization out of range (0.1-0.97)");
         }
 
+        let gmu_requested = gmu;
         let (claim_warnings, gmu) =
             docker_claim_guard(&svc, &gpus, gmu, key, &own_cards).await;
         vram_warnings.extend(claim_warnings);
@@ -852,12 +870,93 @@ mod start_g7 {
                 ),
             }
         } else {
-            let start_script = svc.get("start_script").cloned().unwrap_or(Value::Null);
+            let mut start_script = svc.get("start_script").cloned().unwrap_or(Value::Null);
             if !truthy(Some(&start_script)) {
                 return json_status(
                     StatusCode::OK,
                     json!({"success": false, "message": "Service config missing model_path or start_script"}),
                 );
+            }
+            // I.2a — app.py:4430-4478: cards with a `model` field regenerate
+            // their scripts before every launch (the shell only reaches here
+            // for loader=llama_cpp; other loaders relayed at the gate).
+            if truthy(svc.get("model")) {
+                let model = svc.get("model").and_then(Value::as_str).unwrap_or_default().to_string();
+                let mut params: Map<String, Value> = match svc.get("default_params") {
+                    Some(Value::Object(o)) => o.clone(),
+                    // default_params=null crashes earlier in the coercion
+                    // chain (None.get), so this arm is defensive only.
+                    _ => Map::new(),
+                };
+                params.insert("port".into(), json!(port));
+                params.insert("gpus".into(), json!(gpus));
+                // The card's stored key wins over any key file: clients
+                // already dial with it, and a re-generated script must not
+                // mint or adopt a different one.
+                params.insert("existing_key".into(), svc.get("api_key").cloned().unwrap_or(json!("")));
+                // YaRN baking: the script needs the model's native window.
+                params.insert("native_window".into(), crate::regen::native_window_param(&model, &svc).await);
+                if let Some((_, fields)) =
+                    LOADER_PARAM_SCHEMAS.iter().find(|(k, _)| *k == "llama_cpp")
+                {
+                    for f in fields.iter() {
+                        if let Some(v) = data.get(*f) {
+                            params.insert((*f).into(), v.clone());
+                        }
+                    }
+                }
+                // Last on purpose: the claim guard's trimmed number is what
+                // the script must bake.
+                params.insert("gpu_memory_utilization".into(), json!(gmu));
+                let regen = match crate::regen::build_llama_cpp(key, &model, &params, &svc).await {
+                    Ok(r) => r,
+                    Err(e) => {
+                        return json_status(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            json!({"success": false, "message": format!("Failed to regenerate llama.cpp (llama-server) start script: {e}")}),
+                        );
+                    }
+                };
+                if let Some(obj) = svc.as_object_mut() {
+                    obj.insert("start_script".into(), json!(regen.start_path));
+                    obj.insert("stop_script".into(), json!(regen.stop_path));
+                    // MERGE, never replace: keys a loader doesn't model must
+                    // survive the regen.
+                    let mut merged = match obj.get("default_params").cloned() {
+                        Some(Value::Object(m)) => m,
+                        _ => Map::new(),
+                    };
+                    if let Some(Value::Object(rm)) = regen.service.get("default_params").cloned() {
+                        for (k, v) in rm {
+                            merged.insert(k, v);
+                        }
+                    }
+                    if gmu != gmu_requested {
+                        // The guard trimmed THIS launch; the card keeps the
+                        // number the user set (no ratcheting down).
+                        merged.insert("gpu_memory_utilization".into(), json!(gmu_requested));
+                    }
+                    obj.insert("default_params".into(), Value::Object(merged));
+                    obj.insert("generated".into(), json!(true));
+                }
+                start_script = json!(regen.start_path);
+                // save_services_config runs INSIDE the regen try/except: an
+                // OSError answers the 500 regen envelope, not the crash page.
+                let save = crate::config_read::paths()
+                    .config_dir
+                    .clone()
+                    .map(|dir| {
+                        let path = dir.join("services.json");
+                        let mut all = services.clone();
+                        all[key] = svc.clone();
+                        crate::config_write::write_json_atomic(&path, &all, true)
+                    });
+                if let Some(Err(msg)) = save {
+                    return json_status(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"success": false, "message": format!("Failed to regenerate llama.cpp (llama-server) start script: {msg}")}),
+                    );
+                }
             }
             // The regen arm (loader.build_service) stays python-side: gated.
             // app.py:4422-4430: PORT/HOST dropped (the script's own launcher
@@ -910,6 +1009,178 @@ mod start_g7 {
                 ),
             }
         }
+    }
+
+    /// app.py `_calc_kv_per_token` (HF-shape reads; the GGUF synthetic config
+    /// lands flat, so text_config falls back to the dict itself).
+    fn calc_kv_per_token(config: &Value, kv: &str) -> f64 {
+        let dtype_bytes: f64 = match kv {
+            "fp8" | "auto" => 1.0,
+            "fp16" | "bf16" | "float16" | "bfloat16" => 2.0,
+            "fp4" => 0.5,
+            "i8" => 1.0,
+            "i6r" => 0.75,
+            "i4r" => 0.5,
+            // llama.cpp GGUF block quants INCLUDING scale/min overhead.
+            "q8_0" => 1.125,
+            "q5_0" => 0.8125,
+            "q4_0" => 0.3125,
+            "q5_1" => 0.875,
+            "q4_1" => 0.375,
+            _ => 2.0,
+        };
+        let tc = config.get("text_config").unwrap_or(config);
+        let num = |k: &str, d: f64| tc.get(k).and_then(Value::as_f64).unwrap_or(d);
+        let mut num_layers = num("num_hidden_layers", 32.0);
+        let num_kv_heads = num("num_key_value_heads", 8.0);
+        let hidden_size = num("hidden_size", 4096.0);
+        let num_heads = num("num_attention_heads", 32.0);
+        let head_dim = tc
+            .get("head_dim")
+            .and_then(Value::as_f64)
+            .unwrap_or_else(|| hidden_size / num_heads);
+        // Hybrid models: only full_attention layers keep a KV cache.
+        if let Some(lt) = tc.get("layer_types").and_then(Value::as_array) {
+            let full = lt.iter().filter(|v| v.as_str() == Some("full_attention")).count() as f64;
+            if full > 0.0 {
+                num_layers = full;
+            }
+        }
+        2.0 * num_kv_heads * head_dim * num_layers * dtype_bytes
+    }
+
+    /// f"{v:,}" (int) and f"{v:,.0f}" (float) groupings.
+    fn comma_fmt(s: &str) -> String {
+        let neg = s.starts_with('-');
+        let digits = s.trim_start_matches('-');
+        let mut out = String::new();
+        for (i, c) in digits.chars().enumerate() {
+            if i > 0 && (digits.len() - i) % 3 == 0 {
+                out.push(',');
+            }
+            out.push(c);
+        }
+        if neg {
+            format!("-{out}")
+        } else {
+            out
+        }
+    }
+
+    /// app.py `_llama_cpp_context_guard`: advise (never block) when the saved
+    /// context cannot fit the card llama.cpp will actually load onto.
+    /// Err(type name) = the ctx coercion crashes start_service into the 500
+    /// errorhandler (python raises out of the guard).
+    async fn llama_cpp_context_guard(
+        svc: &Value,
+        gpus: &[Value],
+        data: &Value,
+        own_cards: &HashSet<i64>,
+    ) -> Result<Vec<String>, &'static str> {
+        let params = match svc.get("default_params") {
+            Some(v) if truthy(Some(v)) => v.clone(),
+            _ => json!({}),
+        };
+        let ctx_raw = [
+            data.get("context"),
+            data.get("max_model_len"),
+            params.get("max_model_len"),
+            params.get("context_length"),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|v| truthy(Some(*v)));
+        let ctx = match ctx_raw {
+            Some(v) => py_int(v)?,
+            None => 4096,
+        };
+        let model = svc.get("model").and_then(Value::as_str).unwrap_or("");
+        if model.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut model_path = model.to_string();
+        let is_file = |p: &str| std::fs::metadata(p).map(|m| m.is_file()).unwrap_or(false);
+        if !is_file(&model_path) && !model_path.starts_with('/') {
+            // Bare name: resolve against the GGUF dirs the same way the
+            // loader does (the service stores the display name).
+            for m in crate::model_map::scan_gguf_dirs(&crate::model_scan::platform_cfg()) {
+                let n = m.get("name").and_then(Value::as_str).unwrap_or("");
+                if n == model || n.starts_with(model) {
+                    if let Some(p) = m.get("path").and_then(Value::as_str) {
+                        model_path = p.to_string();
+                    }
+                    break;
+                }
+            }
+        }
+        if !is_file(&model_path) {
+            return Ok(Vec::new()); // let the engine's own error speak
+        }
+        let config = match crate::regen::get_gguf_config(model, svc) {
+            Some((_, c)) => c,
+            None => return Ok(Vec::new()), // arch unknown — no budget to compute
+        };
+        let kv = match params.get("kv_cache_type") {
+            Some(v) if truthy(Some(v)) => py_str(v),
+            _ => "f16".to_string(),
+        }
+        .to_lowercase();
+        let kv_per_token = calc_kv_per_token(&config, &kv);
+        let model_gb = std::fs::metadata(&model_path).map(|m| m.len() as f64).unwrap_or(0.0)
+            / 1024f64.powi(3);
+        // ONE card: llama.cpp defaults to --split-mode none, so the model
+        // lands on gpus[0] no matter how many are visible.
+        let card = gpus.first().and_then(py_index).unwrap_or(0);
+        let total_gb = vram_totals_gb().await.get(&card).copied().unwrap_or(0.0);
+        let free_map: HashMap<i64, f64> = gpu_free_gb().await.into_iter().collect();
+        let budget = if own_cards.contains(&card) || !free_map.contains_key(&card) {
+            total_gb
+        } else {
+            total_gb.min(free_map[&card])
+        };
+        let overhead = (2.0f64).max(total_gb * 0.05);
+        let avail_gb = (budget - model_gb - overhead).max(0.0);
+        let mut warnings = Vec::new();
+        if gpus.len() > 1 {
+            let others = gpus[1..].iter().map(py_str).collect::<Vec<_>>().join(", ");
+            warnings.push(format!(
+                "llama.cpp defaults to --split-mode none, so the model lands on card {card} and card(s) {others} are not used \u{2014} this check sizes the context for card {card} alone (splitting one model across cards needs --split-mode/--tensor-split on the start command)"
+            ));
+        }
+        if model_gb + overhead > budget {
+            warnings.push(format!(
+                "the model file alone ({:.1} GB) does not fit in the {:.1} GB available on card {card} of {:.1} \u{2014} llama.cpp will keep layers on the CPU (lower the GPU layers) or refuse the load",
+                model_gb, budget, total_gb
+            ));
+        } else {
+            let fit = if kv_per_token != 0.0 {
+                (avail_gb * 1024f64.powi(3) / kv_per_token) as i64
+            } else {
+                0
+            };
+            if ctx > fit {
+                let need_gb = ctx as f64 * kv_per_token / 1024f64.powi(3);
+                let ceiling = if fit >= 4096 {
+                    format!("~{} tokens is the ceiling here: lower the context, pick a smaller KV cache type, or use a card with more free VRAM", comma_fmt(&fit.to_string()))
+                } else {
+                    "there is no room left on this card for a usable context right now".to_string()
+                };
+                warnings.push(format!(
+                    "Context {} wants ~{:.1} GB of KV cache, but only ~{:.1} GB is left on card {card} after the model ({:.1} GB) and overhead (KV {} = {} B/token) \u{2014} the load is likely to fail. {}",
+                    comma_fmt(&ctx.to_string()), need_gb, avail_gb, model_gb, kv,
+                    comma_fmt(&format!("{kv_per_token:.0}")), ceiling
+                ));
+            }
+        }
+        if let Some(&free) = free_map.get(&card) {
+            if !own_cards.contains(&card) && free < total_gb - 0.5 {
+                warnings.push(format!(
+                    "card {card} is holding {:.1} GB this manager does not own \u{2014} only ~{:.1} GB of {:.1} is free for this start",
+                    total_gb - free, free, total_gb
+                ));
+            }
+        }
+        Ok(warnings)
     }
 
     // ---- coercion (CPython int()/float()/str() semantics) --------------

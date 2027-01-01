@@ -81,6 +81,8 @@ pub mod media_backends_gen;
 pub mod launcher;
 #[cfg(unix)]
 pub mod loader_schemas_gen;
+pub mod loader_perf_gen;
+mod regen;
 #[cfg(unix)]
 pub mod media_track;
 pub mod net_status;

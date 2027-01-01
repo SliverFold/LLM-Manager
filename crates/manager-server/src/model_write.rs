@@ -725,7 +725,7 @@ pub(crate) fn py_normpath(p: &str) -> String {
 }
 
 /// str(OSError) as Python formats it for the 500 message.
-fn py_oserror_str(e: &std::io::Error, path: &str) -> String {
+pub(crate) fn py_oserror_str(e: &std::io::Error, path: &str) -> String {
     if let Some(code) = e.raw_os_error() {
         let msg = match code {
             1 => "Operation not permitted",
