@@ -94,6 +94,22 @@ class _StubHandler(BaseHTTPRequestHandler):
         length = int(self.headers.get("content-length") or 0)
         if length:
             self.rfile.read(length)
+        # J.1 gave the shell a gate probe: before it answers a write locally it
+        # asks the backend GET /api/authorize, and any non-2xx there means "the
+        # gate refused this caller", which the shell passes straight back. So a
+        # stub that 418s the probe behaves like a backend that HAS a gate and
+        # refuses everyone -- not a backend that exists. Answer the probe like
+        # app.py does (its before_request gate already cleared the caller by the
+        # time the handler runs: `return jsonify({'success': True})`) and leave
+        # the 418+echo for the request actually under test.
+        if self.command == "GET" and self.path == "/api/authorize":
+            ok = json.dumps({"success": True}).encode()
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(ok)))
+            self.end_headers()
+            self.wfile.write(ok)
+            return
         self.server.seen.append(
             {
                 "method": self.command,
@@ -216,21 +232,27 @@ def test_write_methods_relay_with_the_stamps_on_migrated_paths():
     one itself (tests/test_shell_parity_card_chat_write.py), which is exactly
     what the old docstring said it must not do -- writing the live sidebar
     order from a test. It then rode on POST /api/settings until Phase E.3, when
-    the shell took that one too (tests/test_shell_parity_settings_write.py).
-    So the relay leg is proven on POST /api/phone-access: its GET is the
-    shell's, its POST is still app.py's, and the stub sees the original method
-    and path plus the X-Manager-Proxy stamp and the socket-peer stamp."""
+    the shell took that one too (tests/test_shell_parity_settings_write.py),
+    and then on POST /api/phone-access until J.2 took that one
+    (tests/test_shell_parity_phase_j2.py) and the stub was answering the shell's
+    /api/authorize gate probe with its own 418, which the shell correctly reads
+    as "the gate refused this caller" (the stub now answers that probe the way
+    app.py does). So the relay leg is proven on POST /api/alerts/raise: its
+    sibling GET is the shell's, the raise is still app.py's -- deliberately,
+    since alert delivery and its cooldown live in the backend and this is the
+    bell the shell itself rings -- and the stub sees the original method and
+    path plus the X-Manager-Proxy stamp and the socket-peer stamp."""
     stub = StubBackend()
     s = Shell(backend=stub.origin, require_live_backend=False)
     try:
         r = requests.post(
-            f"http://127.0.0.1:{s.port}/api/phone-access",
+            f"http://127.0.0.1:{s.port}/api/alerts/raise",
             json={},
             timeout=5,
         )
         assert r.status_code == 418, r.status_code
         echo = r.json()
-        assert echo["method"] == "POST" and echo["path"] == "/api/phone-access", echo
+        assert echo["method"] == "POST" and echo["path"] == "/api/alerts/raise", echo
         assert echo["proxy"] == "1", echo  # X-Manager-Proxy stamp survived
         assert echo["remote"], echo  # socket-peer stamp was attached
     finally:
