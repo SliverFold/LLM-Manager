@@ -14561,8 +14561,8 @@ def get_system_info():
         # would block every /api/system poll for a full second, which made the
         # dashboard's 1/2/3s refresh buttons feel like a fixed ~3s.
         cpu_percent = psutil.cpu_percent(interval=None)
-        memory = psutil.virtual_memory()
-        disk = psutil.disk_usage(pc.root_path())
+        memory = pc.system_memory()
+        disk, disks = pc.system_storage(_system_disks)
 
         # CPU name + live clock from /proc/cpuinfo
         cpu_name = ''
@@ -14656,9 +14656,8 @@ def get_system_info():
             'disk_percent': disk.percent,
             'disk_used_gb': disk.used / 1024 / 1024 / 1024,
             'disk_total_gb': disk.total / 1024 / 1024 / 1024,
-            # One entry per physical drive (mounted or not) — see
-            # _system_disks(); the fields above stay as the root-disk summary.
-            'disks': _system_disks(),
+            # The fields above summarize the startup disk.
+            'disks': disks,
             # What this machine is, not how busy it is: RAM, one entry per card
             # (vendor, product name, its memory), CPU, and the total RAM+VRAM
             # that can hold weights at once. Measured by
