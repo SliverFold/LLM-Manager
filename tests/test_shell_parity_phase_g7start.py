@@ -5,7 +5,8 @@ Flag OFF        -> the route relays the fake backend's bytes untouched.
 Flag ON         -> model cards with loader llama_cpp/vllm/paiton are
                    answered locally (regen.rs, I.2a-c); model cards with
                    the lmstudio loader and cards whose loader is
-                   radiance/strata STILL relay (byte-compared); everything
+                   radiance STILL relays (byte-compared); strata moved
+                   local in I.2f; everything
                    else the shell answers locally. The oracle is
                    the REAL app.py start_service through app.test_client()
                    with SERVICES injected.
@@ -91,10 +92,8 @@ def card_fixture(tmp_path, tag):
             "name": "G7 Radiance", "loader": "radiance",
             "start_script": str(ok), "port": free_port(),
         },
-        f"{tag}_strata": {
-            "name": "G7 Strata", "loader": "strata", "model": "Qwen3-S",
-            "start_script": str(ok), "port": free_port(),
-        },
+        # strata moved local in I.2f (covered by test_shell_parity_phase_i2f's
+        # not-relayed test); keeping it here would assert the OLD relay premise.
     }
 
 
@@ -139,10 +138,11 @@ def test_flag_off_relays_bytes_untouched(tmp_path):
 
 
 def test_gated_cards_still_relay_when_owned(tmp_path):
-    """model-bearing cards whose loader still lives in Python (ollama,
-    strata) and radiance (Python-only side effects) still relay with the
-    flag ON — llama.cpp/vllm/paiton moved in I.2a-c, lmstudio in I.2d,
-    unsloth in I.2e. Owned kinds are covered by the script parity tests."""
+    """model-bearing cards whose loader still lives in Python (ollama) and
+    radiance (Python-only side effects) still relay with the flag ON —
+    llama.cpp/vllm/paiton moved in I.2a-c, lmstudio in I.2d, unsloth in
+    I.2e, strata in I.2f. Owned kinds are covered by the script parity
+    tests."""
     be = FakeBackend()
     home = tmp_path / "home"
     home.mkdir()
@@ -150,7 +150,7 @@ def test_gated_cards_still_relay_when_owned(tmp_path):
     cfg = make_cfg(tmp_path, "cfg", cards)
     sh = Shell(be.origin, str(home), launcher_owner=True, config_dir=cfg)
     try:
-        for key in ("g7relay_model", "g7relay_radiance", "g7relay_strata"):
+        for key in ("g7relay_model", "g7relay_radiance"):
             r = requests.post(sh.origin + f"/api/service/{key}/start",
                               json={}, timeout=5)
             b = requests.post(be.origin + f"/api/service/{key}/start",
