@@ -2102,3 +2102,34 @@ docker version that DOES emit -proxy-listen would diverge.
 Radiance old_claim VRAM wait + radiance settle + _llama_cpp_context_guard
 stay relay-gated (shell_can_start), as documented in G.7.
 Full parity 1174/1174 (1171 + 3), 226/226 lib.
+
+# Phase I (2027-01-01): performance/RAM-driven porting — Flask retirement path
+
+Decision (j): port everything that adds performance and/or lowers RAM; everything
+ELSE can stay Python. Measured ground truth on the rig: hot routes are already
+answered by the shell; the Flask backend sits at 374 MB RSS / 18 threads doing
+nothing the UI waits on, purely because ~140 of its 228 routes still live there.
+A resident cost only disappears when the LAST in-process route moves, so the
+port set below is ordered by (daily cost removed) then (what Flask still needs to
+leave), not by feature order.
+
+Ranking:
+- I.1 Model Map family — POST/GET /api/models/scan (walk engine + state + persistence),
+  GET /api/models/map, GET /api/models/map/system, POST /api/models/map/delete,
+  POST /api/models/map/reveal (reveal_any already ported in F.2b). Unlocks: the
+  scan walk leaves the Python scan thread for good and GET /api/models stops being
+  D.10 replay. Dependency: scan_all_model_dirs + model_scan_drive_roots
+  (loaders/base.py scanners: hf_cache, gguf_dirs, ollama store/cli, lmstudio,
+  services, drive mounts) — I.1a = walk + hf/gguf/services/drive sources (parity
+  fixture keeps store dirs absent), I.1b = ollama/lmstudio store scanners before
+  rig enable. Flag: MANAGER_MODELMAP_OWNER=shell.
+- I.2 Native service START (vllm/llama.cpp/paiton harness build + shim wiring;
+  stop landed in G, docker starts in G.7d). Most-used remaining relay.
+- I.3 Updater apply/rollback (needs a cross-process restart design — the route
+  restarts its own owner). Cold but blocks Flask death.
+- I.4 Installer job engine (cold; jobs thread). Blocks Flask death.
+- I.5 Peers serving (/api/peer/*), log-tail synthesis, and the remaining long
+  tail. Flask removed when this closes.
+Forever-Python (subprocess/tooling, zero resident cost): bench runners (lm_eval,
+GuideLLM), vLLM/llama.cpp binaries, hermes CLI, searxng, media backends. They
+are the toolchain, not the server.
