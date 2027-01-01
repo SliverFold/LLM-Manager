@@ -193,6 +193,7 @@ async fn shell_info() -> impl IntoResponse {
             "GET /api settings + POST /api/settings (five known dashboard keys merged into dashboard-settings.json with app.py coercion rules and its indent=2 dump; a file holding NaN/Infinity relays)",
             "POST /api/models/map/ignore + POST /api/models/scan-roots (model-ignore.json indent=2 and platform.json indent=4 written with app.py's merge/create rules; scan-roots validates paths against the same /proc/mounts drive discovery the backend scan uses)",
             "POST /api/models/scan + GET /api/models/scan (I.1a: under MANAGER_MODELMAP_OWNER=shell the shell runs the rogue-model walk itself — fixed roots home+/data+/mnt+/media, realpath known-dir pruning (platform.json roots + drive mounts + services model_path + every dir the I.1b model_map store scanners detect), app.py's skip set/suffixes/1 KiB + 0.5 GiB gates, live checked counter, model-scan.json persisted indent=2; unset flag = relay untouched; Windows = never registered)",
+            "POST /api/models/map/delete (I.1c: same flag — normpath containment to the scan roots, shard/layer group collection, service-basename + running-docker-mount in-use backstop, dry_run reports the whole group, unlink removes links only, rogue cache pruned + model-scan.json rewritten in place)",
             "POST /api/alerts (alerts.json four-key save normalized like _alerts_cfg, indent=2+newline mode 0600; test/clear_history requests relay whole so the watchdog history has one owner)",
             "GET /api/updater/mode",
             "GET /api/updater/check + GET /api/updater/rollback-info (git-shape comparison in MANAGER_REPO_DIR or the GitHub release feed, 6 h cache + ?force; the apply/rollback POSTs still relay — they restart their own process)",
@@ -741,6 +742,12 @@ pub async fn run() {
             axum::routing::get(model_scan::handle_status)
                 .post(model_scan::handle_start)
                 .fallback(api_any),
+        )
+        // Phase I.1c: map/delete rides the same ownership — pruning the
+        // cached rogue state only makes sense where the scan state lives.
+        .route(
+            "/api/models/map/delete",
+            axum::routing::post(model_write::handle_map_delete).fallback(api_any),
         )
     } else {
         app

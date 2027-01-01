@@ -2141,8 +2141,22 @@ Ranking:
   (modelmap-owner.conf drop-in): live A/B 2027-01-01 — backend scan 25 checked
   / 25 rogue, shell scan identical list ORDERED; no backend stand-down flag
   needed (its scan thread only starts via POST, which no longer reach it).
-  Remaining I.1c: GET /api/models/map (+ its _mm_match engine), map/system,
-  map/delete — until then /api/models/map still relays and _models_cached /
+  I.1c-PART map/delete LANDED 2027-01-01 (model_write.rs: same flag + cfg(unix)
+  registration — normpath containment to MODEL_SCAN_ROOTS, _model_group_files
+  shard/layer regexes, in-use backstop = service-basename rule + running-docker
+  mount realpath prefix over run_bounded, freed sum + py_round_n, unlink-order
+  500 with str(OSError) text, prune_rogue rewrites model-scan.json through the
+  I.1a persist call; 2 new unit tests incl. per-test fixture dirs). Live rig
+  A/B 2027-01-01: validation trio (400 relative / 400 outside / in_use 400
+  docker-mount hit) and the REAL delete of a 2-shard fixture through :9000 then
+  :3000 — responses byte-equal, whole group gone both times. Shared-config
+  note: backend unit and shell share LLM_MANAGER_CONFIG_DIR, and app.py
+  _load_model_scan_state() seeds backend state at boot — so a map/delete POSTed
+  STRAIGHT to :9000 while the flag is on rewrites model-scan.json from the
+  backend's boot-time copy. Through :3000 (all real UI traffic) the shell's
+  prune is the only writer.
+  Remaining I.1c: GET /api/models/map (+ its _mm_match engine + loader list_models), map/system
+  — until then /api/models/map still relays and _models_cached /
   GET /api/models stays D.10 replay.
 - I.2 Native service START (vllm/llama.cpp/paiton harness build + shim wiring;
   stop landed in G, docker starts in G.7d). Most-used remaining relay.

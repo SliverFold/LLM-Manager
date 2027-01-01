@@ -267,9 +267,42 @@ fn config_read_services(dir: &Path) -> Option<Value> {
     serde_json::from_str::<Value>(&raw).ok()
 }
 
+/// MODEL_SCAN_ROOTS as resolved strings (home + fixed extra roots) — the
+/// containment boundary app.py model_map_delete enforces.
+pub(crate) fn scan_roots() -> Vec<String> {
+    std::iter::once(home_dir())
+        .chain(ROOTS_EXTRA.iter().map(|s| s.to_string()))
+        .collect()
+}
+
+/// app.py model_map_delete post-pass: drop the deleted paths from the cached
+/// rogue-scan state and rewrite model-scan.json with the same payload shape
+/// (only when 'rogue' is truthy, same as Python's `if`).
+pub(crate) fn prune_rogue(deleted: &std::collections::HashSet<String>) {
+    let mut st = state().lock().unwrap();
+    if st.rogue.is_empty() {
+        return;
+    }
+    st.rogue.retain(|r| match r.get("path").and_then(Value::as_str) {
+        Some(p) => !deleted.contains(p),
+        None => true,
+    });
+    let payload = json!({
+        "finished_at": st.finished_at.clone(),
+        "checked": st.checked,
+        "rogue": st.rogue.clone(),
+    });
+    drop(st);
+    if let Some(dir) = paths().config_dir.as_ref() {
+        // Same call the scan thread uses to persist (json.dump indent=2,
+        // ensure_ascii, no trailing newline, atomic tmp+rename).
+        let _ = config_write::write_json_atomic_style(&dir.join("model-scan.json"), &payload, false, 2, true);
+    }
+}
+
 /// os.path.realpath: canonicalize when it exists; otherwise the lexical form
 /// (Python resolves '..'/'symlinks' without requiring existence).
-fn real_path(p: &str) -> String {
+pub(crate) fn real_path(p: &str) -> String {
     match fs::canonicalize(p) {
         Ok(c) => c.to_string_lossy().into_owned(),
         Err(_) => p.to_string(),

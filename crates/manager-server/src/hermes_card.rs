@@ -283,7 +283,7 @@ fn executable(p: &Path) -> bool {
 /// (Python: `dict(os.environ, HERMES_HOME=...)`). A timeout kills the child
 /// and reads as "no answer" — the same honesty Python's TimeoutExpired
 /// handling produces at the call sites.
-fn run_bounded(cmd: &mut Command, limit: Duration, overrides: &[(&str, String)]) -> Option<String> {
+pub(crate) fn run_bounded(cmd: &mut Command, limit: Duration, overrides: &[(&str, String)]) -> Option<String> {
     for (k, v) in overrides {
         cmd.env(k, v);
     }
