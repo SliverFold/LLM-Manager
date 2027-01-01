@@ -13,8 +13,8 @@ computations (du is run the same way both sides), leaves the docker section
 shape-checked only (it reflects the box, not the fixture), and proves the
 results-file seed round trip + the TTL cache (a second call inside 60 s
 re-emits byte-identical content including computed_at). Live half compares
-both engines on this box: docker section bytes (the only fully static
-section — chats/venvs/OpenViking legitimately move while the rig works),
+both engines on this box: docker section bytes (uptime tails normalized —
+chats/venvs/OpenViking legitimately move while the rig works),
 top-level shape, section membership, and the reveal error bytes.
 
 Drift guards fail this file if app.py's TTL / prune set / regex literals
@@ -217,10 +217,18 @@ def test_live_system_docker_section_bytes():
     assert a.status_code == 200 and b.status_code == 200
     da, db = a.json(), b.json()
     assert set(da) == set(db)
-    # computed_at differs by design; docker is the box-static section.
-    assert json.dumps(da["docker"], sort_keys=True) == \
-        json.dumps(db["docker"], sort_keys=True), \
-        "docker sections diverged (a mid-scan shift — rerun)"
+    # computed_at differs by design; docker is the box-static section —
+    # EXCEPT the container status strings carry an uptime clock that can
+    # tick between the two live scans ("Up 15 minutes" vs "Up 14 minutes").
+    # Normalize the moving tail to the state word; names, sizes and states
+    # still compare byte-exact, so the engines are still held to the same
+    # containers, sizes and states.
+    def _docker_norm(d):
+        s = json.dumps(d, sort_keys=True)
+        return re.sub(r'"(Up|Exited|Created|Restarting|Removing|Paused|Dead)[^"]*"',
+                      r'"\1"', s)
+    assert _docker_norm(da["docker"]) == _docker_norm(db["docker"]), \
+        "docker sections diverged"
     # venvs/chats: same MEMBERSHIP (sizes legitimately move while the rig works).
     assert [v["path"] for v in da["venvs"]] or [v["path"] for v in db["venvs"]]
     for x, y in zip(sorted(da["venvs"], key=lambda v: v["path"]),
