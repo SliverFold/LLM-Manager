@@ -2,6 +2,30 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.636] - 2026-12-31
+
+**The disk-sync from 0.5.635 went invisible on Windows: a rewrite landing in the same clock tick read as 'unchanged'.**
+
+`test_services_disk_sync` turned Windows CI red from day one of 0.5.635: the runner resolves file times coarsely enough that two writes inside one tick keep `st_mtime_ns`, and the payloads that prove the feature (`[2000, 1400] → [3000, 1400]`) preserve **byte length**, so `(mtime_ns, size)` saw nothing and the sync no-oped — the exact stale-card bug 0.5.635 was supposed to kill, surviving on Windows only. Linux's ns-resolution mtime hid it.
+
+Fixed: a shared `_stat_sig()` adds the **file id** (`st_ino`: POSIX inode; the Windows file-id since Python 3.8; `0` where the platform has none, degrading to the old signature) to all four stat signatures — services sync, `security.env` cache, chat-password cache, GGUF parse cache. An atomic replace always moves the file id, no matter how the clock lands. Regression pinned (`mtime` pinned + size-preserving payload); suite green on both runners.
+
+Also: Dependabot group bumps in — huggingface-hub 2.8.0 (#36), eslint 10.17.0 (#33), and the frontend minor/patch group (#37's nine updates — radix dialog/progress/separator, framer-motion, lucide-react, next + eslint-config-next 16.5.3, tw-animate-css — reapplied verbatim after that branch conflicted with #33 and Dependabot's branch API left no way to regenerate it); `tsc --noEmit` and `next build` clean.
+
+# [0.5.635] - 2026-12-30
+
+**Card params never reached the card: every Set wrote the file, and the process that restarts cards read its own boot-time copy instead.**
+
+The promoted Rust-shell write routes (config / settings / vram / gpus / max-model-len / kv-cache / cpu-offload / strata-params / reset-params) made `services.json` a **two-writer file** — the shell's half was byte-verified, but the backend never *re-reads* it: `SERVICES` was built once at import, forever. Start/Stop still belong to Python (process control moves in F.2), so every Start regenerated the container script from the cache as it stood at backend boot: the per-card **VRAM floors** the card was set to landed on disk, Set answered success — and Start baked the stale values anyway. On this machine the 32 GB card's floor sat frozen at 2000 MiB (base 1400 + 600 hold from the boot-time list) while the 16 GB card's floor happened to equal the base, which is what made it look like one card misbehaving. And the relayed `GET /api/services` echoes that same cache, so the card's inputs snapped back to the old numbers right after a successful Set.
+
+Fixed: `sync_services_with_disk()` — one `stat()` guarded by `(st_mtime_ns, st_size)`, run before every `/api/` request and every watchdog tick. On a mismatch the file is re-read into the **same** `SERVICES` object (clear+update, so threads holding the dict see the fresh cards) and a load failure keeps the live cache rather than letting a half-written file blank the dashboard. `save_services_config()` restamps after its own atomic write, so self-writes stay a cheap stat. This is the mirror of 0.5.634's `_write_json_atomic`: that made the file safe for the shell to *read*; this makes the backend notice the shell *wrote*. 5 new tests (external write seen on next sync, unchanged-file no-op, self-save restamp, corrupt write keeps cache, route-level Set→GET visible without a backend restart); full suite green.
+
+# [0.5.634] - 2026-12-27
+
+**Backfilled with 0.5.635 — the release commit bumped only VERSION, so this entry is written now.** Three fixes about what other processes can read, and who owns a port.
+
+`_write_json_atomic` (temp + fsync + `os.replace`, owner-only, no temp left behind): the Rust shell now reads `services.json` and friends from its own process, and the old writer truncated the file to zero before refilling it — a shell read landing in that window got empty or half-written JSON. The listener that bound a port owns it: Windows has no wildcard/specific bind-overlap rule and `SO_REUSEADDR` — the default `http.server` sets — *allows* another socket to take a bound port, so a Rust shim and a Python shim (or a restart racing a shutdown) could split-serve one public port while `/stats` called both healthy; `SO_EXCLUSIVEADDRUSE` before bind mirrors `manager-net::bind_owned`. `manager stop` could never match the Rust shell `launcher.ps1` started (cmd leaves both quotes in the child's command line, and the stop token missed that shape — stop reported success while the shell kept the dashboard port); tokens carry the subcommand and match both quoting shapes. And the boot autostart toggle armed the Next frontend instead of the shell holding the port.
+
 # [0.5.633] - 2026-12-24
 
 **The Manager was starting LM Studio on its own. A stopped card could not stay stopped.**
@@ -47,6 +71,10 @@ Config members are now resolved against the config root and refused unless the r
 6 new tests in `tests/test_restore_config_member_escape.py`: the guard refuses an absolute remainder and a `..` remainder; the route answers 400 and leaves nothing outside the config dir; drive-absolute, `config//…` and `config` itself refused; writing through a symlink in the config tree refused; and the half that must keep working — genuine snapshots, nested config dirs plus the old Windows backslash member names from 0.5.598 guests — still restore, with a byte-for-byte round-trip of a real `make_stack_backup` archive as the check, because a backup that cannot be restored is theatre.
 
 Also: the earlier private report from @ucsurf (0.5.584 and earlier: one `X-Forwarded-For` header walked the `MANAGER_TOKEN` wall, GHSA-7vq4-xc35-48cg, CVSS 8.8) was re-checked against the current code and was already closed by 0.5.626 — locality comes from sockets, not headers. Its advisory now carries patched-version 0.5.626 and the reporter's credit.
+
+# [0.5.630] - 2026-12-24
+
+**Backfilled with 0.5.635 — the work was squashed into the release commit, so this entry is written now: one switch decides how the Manager starts at boot, on both OSes.** One Settings toggle drives `GET/POST /api/autostart` and writes the real boot units — systemd user units on Linux, Task Scheduler on Windows — so "start at login" is decided by the Manager instead of half-inherited from whatever the desktop happened to launch; the AppImage `AppRun` also stopped leaking a foreign instance's venv/config into a desktop-launched Manager. `tests/test_boot_autostart.py` (340 lines) pins both OS shapes.
 
 # [0.5.629] - 2026-12-23
 

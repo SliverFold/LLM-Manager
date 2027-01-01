@@ -128,7 +128,7 @@ def _wall_local_browser() -> bool:
         return v in ('1', 'true', 'yes', 'on')
     try:
         st = SECURITY_ENV_FILE.stat()
-        sig = (str(SECURITY_ENV_FILE), st.st_mtime_ns, st.st_size)
+        sig = (str(SECURITY_ENV_FILE),) + _stat_sig(st)
         if _WLB_CACHE and _WLB_CACHE[0] == sig:
             return _WLB_CACHE[1]
         val = ''
@@ -158,7 +158,7 @@ def _chat_pw_hashes() -> list[str]:
     for p in paths:
         try:
             st = p.stat()
-            sig.append((str(p), st.st_mtime_ns, st.st_size))
+            sig.append((str(p),) + _stat_sig(st))
         except OSError:
             continue
     if _CHAT_PW_CACHE and _CHAT_PW_CACHE[0] == tuple(sig):
@@ -581,10 +581,24 @@ SERVICES = load_services_config()
 SERVICES_LOCK = threading.Lock()
 
 
+def _stat_sig(st):
+    """Change-detection signature for a stat() result: (mtime_ns, size, file-id).
+
+    (mtime_ns, size) alone missed external writes on Windows CI: the runner
+    resolved file times coarsely enough that a rewrite landing in the same
+    tick kept the mtime, and a payload edit that preserves byte length
+    ([2000, 1400] -> [3000, 1400]) kept the size — the sync then no-oped and
+    the dashboard served stale cards. The file id (st_ino: inode on POSIX,
+    the 64-bit file id Windows hands back since 3.8) changes on every atomic
+    replace regardless of the clock, and is 0 on platforms without it, which
+    degrades to the old signature rather than lying.
+    """
+    return (st.st_mtime_ns, st.st_size, getattr(st, 'st_ino', 0))
+
+
 def _services_disk_stamp():
     try:
-        st = os.stat(CONFIG_FILE)
-        return (st.st_mtime_ns, st.st_size)
+        return _stat_sig(os.stat(CONFIG_FILE))
     except OSError:
         return None
 
@@ -3230,7 +3244,7 @@ def _get_gguf_config(model, service):
         return None
     try:
         st = gguf_path.stat()
-        cache_key = (str(gguf_path), st.st_mtime_ns, st.st_size)
+        cache_key = (str(gguf_path),) + _stat_sig(st)
     except OSError:
         cache_key = None
     if cache_key is not None and cache_key in _GGUF_CONFIG_CACHE:
@@ -6334,8 +6348,13 @@ def restart_manager():
         if pc.IS_WINDOWS:
             pc.restart_manager_windows('backend')
         else:
+            # _updater_units, not _unit_names: the same MANAGER_RESTART_UNITS
+            # knob the updater honours, because this route restarts the very
+            # process answering it. Post-flip that process is the Rust shell
+            # on :9000, and the knob is what makes this replace it instead of
+            # a Flask unit that no longer exists.
             subprocess.Popen(
-                ['systemctl', '--user', 'restart', *_unit_names('backend')],
+                ['systemctl', '--user', 'restart', *_updater_units()],
                 **pc.detached_kwargs(),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -6396,14 +6415,15 @@ def _unit_names(*components):
 
 
 def _updater_units():
-    """Units the UPDATER restarts. MANAGER_RESTART_UNITS (space-separated)
+    """Units the restart routes issue. MANAGER_RESTART_UNITS (space-separated)
     overrides the list: the Rust shell's updater reads the same knob
     (crates/manager-server/src/updater_write.rs), and once the shell owns
     :9000 the value becomes 'llm-manager-rust' — the restart has to replace
     the process that answered the route, not a Flask unit that is no longer
-    running. Scoped to the updater on purpose: the other restart callers
-    (phone access, autostart) still mean the manager's own units. It also
-    lets the updater parity harness point a test update at a throwaway unit
+    running. Scoped to the two routes that restart the process answering them
+    (the updater's apply/rollback and /api/manager/restart); the other restart
+    callers (phone access, autostart) still mean the manager's own units. It
+    also lets the parity harness point a test restart at a throwaway unit
     instead of restarting the live backend mid-test."""
     env = os.environ.get('MANAGER_RESTART_UNITS', '').split()
     return env or _unit_names('backend')
