@@ -6348,8 +6348,13 @@ def restart_manager():
         if pc.IS_WINDOWS:
             pc.restart_manager_windows('backend')
         else:
+            # _updater_units, not _unit_names: the same MANAGER_RESTART_UNITS
+            # knob the updater honours, because this route restarts the very
+            # process answering it. Post-flip that process is the Rust shell
+            # on :9000, and the knob is what makes this replace it instead of
+            # a Flask unit that no longer exists.
             subprocess.Popen(
-                ['systemctl', '--user', 'restart', *_unit_names('backend')],
+                ['systemctl', '--user', 'restart', *_updater_units()],
                 **pc.detached_kwargs(),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -6407,6 +6412,21 @@ def _unit_names(*components):
     preserves the old no-op error surface."""
     fam = _active_unit_family() or _UNIT_FAMILIES[0]
     return [f'{fam}-{c}' for c in components]
+
+
+def _updater_units():
+    """Units the restart routes issue. MANAGER_RESTART_UNITS (space-separated)
+    overrides the list: the Rust shell's updater reads the same knob
+    (crates/manager-server/src/updater_write.rs), and once the shell owns
+    :9000 the value becomes 'llm-manager-rust' — the restart has to replace
+    the process that answered the route, not a Flask unit that is no longer
+    running. Scoped to the two routes that restart the process answering them
+    (the updater's apply/rollback and /api/manager/restart); the other restart
+    callers (phone access, autostart) still mean the manager's own units. It
+    also lets the parity harness point a test restart at a throwaway unit
+    instead of restarting the live backend mid-test."""
+    env = os.environ.get('MANAGER_RESTART_UNITS', '').split()
+    return env or _unit_names('backend')
 
 
 def _systemd_units_active():
@@ -10619,15 +10639,16 @@ def _request_backend_restart():
     two happened instead of asserting the optimistic one.
     """
     log = CONFIG_DIR / 'last_restart.log'
+    units = _updater_units()
     command = (r'windows\manager.ps1 restart -Component backend' if pc.IS_WINDOWS
-               else 'systemctl --user restart ' + ' '.join(_unit_names('backend')))
+               else 'systemctl --user restart ' + ' '.join(units))
     try:
         out_fh = open(log, 'w', encoding='utf-8', errors='replace')
         if pc.IS_WINDOWS:
             proc = pc.restart_manager_windows('backend', delay=1, log_file=str(log))
         else:
             proc = subprocess.Popen(
-                ['systemctl', '--user', 'restart', *_unit_names('backend')],
+                ['systemctl', '--user', 'restart', *units],
                 **pc.detached_kwargs(), stdout=out_fh, stderr=subprocess.STDOUT)
     except Exception as e:
         return {'requested': False, 'failed': True, 'command': command,
