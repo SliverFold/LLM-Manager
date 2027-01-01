@@ -2379,6 +2379,643 @@ pub(crate) async fn native_window_param(model: &str, svc: &Value) -> Value {
     }
 }
 
+// ---------------------------------------------------------------------------
+// StrataLoader.build_service (loaders/strata.py) — docker-engine cards. I.2f.
+// The family/tag resolution reuses the installer probes (inst_probe); the
+// fingerprint layout reuse goes through model_loaders::local_layout.
+// ---------------------------------------------------------------------------
+
+const STRATA_IMAGE: &str = "ghcr.io/niko1221/strata";
+const STRATA_IMAGE_VERSION: &str = "0.2.27";
+const STRATA_IMAGE_FAMILIES: [&str; 6] =
+    ["cuda13", "cuda12", "rocm-gfx120x", "rocm-gfx110x", "rocm-gfx1151", "sycl"];
+const STRATA_CONTEXT_DEFAULT: i64 = 65536;
+const STRATA_TUNE_DEFAULT: &str = "quick";
+const STRATA_VRAM_RESERVE_DEFAULT_MIB: i64 = 1536;
+const STRATA_DFLASH2_FAMILIES: [&str; 6] =
+    ["qwen", "swift", "coder", "unsloth", "gyro", "nvfp4"];
+const STRATA_SET_FLAGS: [(&str, &str); 5] = [
+    ("resident-budget-gib", "ram_budget_gib"),
+    ("ram-keep-gib", "ram_keep_gib"),
+    ("kv-resident", "kv_resident_cells"),
+    ("pool-workers", "pool_workers"),
+    ("vram-reserve-mib", "vram_reserve_mib"),
+];
+const STRATA_MODEL_SUFFIXES: [&str; 3] = [".gguf", ".strata", ".safetensors"];
+
+/// strata.py `_num`: None/''/'auto'/garbage -> None ('let Strata decide');
+/// only n > 0 survives. JSON bools never carry here from the UI; a Number
+/// like 5.9 mirrors python int() truncation. (python also accepts '1_000'
+/// digit-grouping — no UI sends it; a recorded deviation.)
+fn strata_num(v: Option<&Value>) -> Option<i64> {
+    match v? {
+        Value::Null => None,
+        Value::Bool(b) => {
+            // int(True) == 1, and 1 > 0.
+            if *b {
+                Some(1)
+            } else {
+                None
+            }
+        }
+        Value::Number(n) => {
+            let i = match n.as_i64() {
+                Some(i) => i,
+                None => n.as_f64()?.trunc() as i64,
+            };
+            (i > 0).then_some(i)
+        }
+        Value::String(s) => {
+            if s.is_empty() || s == "auto" {
+                return None;
+            }
+            let i: i64 = s.trim().parse().ok()?;
+            (i > 0).then_some(i)
+        }
+        _ => None, // list/dict: python's int() TypeError, caught by _num
+    }
+}
+
+/// strata.py `tag_key`: '0.2.28-rocm-gfx120x' -> (0, 2, 28); a tag without a
+/// leading x.y.z ('latest-<family>') sorts as (0, 0, 0).
+fn strata_tag_key(tag: &str) -> (u32, u32, u32) {
+    let b = tag.as_bytes();
+    let mut parts = [0u32; 3];
+    let mut i = 0usize;
+    for (slot_i, slot) in parts.iter_mut().enumerate() {
+        let start = i;
+        while i < b.len() && b[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i == start {
+            return (0, 0, 0);
+        }
+        *slot = tag[start..i].parse().unwrap_or(u32::MAX);
+        if slot_i < 2 {
+            if i < b.len() && b[i] == b'.' {
+                i += 1;
+            } else {
+                return (0, 0, 0);
+            }
+        }
+    }
+    (parts[0], parts[1], parts[2])
+}
+
+/// strata.py `installed_tags()`: docker lists tags in pull order — keep it.
+fn strata_installed_tags() -> Vec<String> {
+    let mut cmd = Command::new("docker");
+    cmd.args(["images", STRATA_IMAGE, "--format", "{{.Tag}}"]);
+    match crate::hermes_card::run_bounded(
+        &mut cmd,
+        Duration::from_secs(10),
+        &[("PATH", extra_path())],
+    ) {
+        Some(out) => out
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .collect(),
+        None => Vec::new(),
+    }
+}
+
+/// strata.py `image_tag()`: newest pulled image for this computer's family,
+/// the IMAGE_VERSION pin as a floor; family unknown -> the newest pulled
+/// image for this vendor; nothing usable -> None.
+fn strata_image_tag() -> Option<String> {
+    let fam = crate::inst_probe::strata_host_family();
+    let tags = strata_installed_tags();
+    if let Some(f) = fam.as_deref() {
+        let mut mine: Vec<String> = tags
+            .iter()
+            .filter(|t| {
+                crate::inst_probe::strata_family_of_tag(t) == f
+                    && strata_tag_key(t) >= strata_tag_key(STRATA_IMAGE_VERSION)
+            })
+            .cloned()
+            .collect();
+        if !mine.is_empty() {
+            // python sorted(..., reverse=True) is stable: ties keep pull order.
+            mine.sort_by(|a, b| strata_tag_key(b).cmp(&strata_tag_key(a)));
+            return Some(mine.remove(0));
+        }
+        return Some(format!("{STRATA_IMAGE_VERSION}-{f}"));
+    }
+    let backend = crate::inst_probe::strata_host_backend();
+    let mut cands: Vec<String> = tags
+        .iter()
+        .filter(|t| {
+            let ft = crate::inst_probe::strata_family_of_tag(t);
+            !ft.is_empty()
+                && match backend {
+                    Some(b) => crate::inst_probe::strata_family_backend(ft) == b,
+                    None => true,
+                }
+        })
+        .cloned()
+        .collect();
+    cands.sort_by(|a, b| strata_tag_key(b).cmp(&strata_tag_key(a)));
+    cands.into_iter().next()
+}
+
+/// base.py `_secrets_dir` + `service_key_file` for one service: the shared
+/// keys dir (cfg 'service_key_dir' or <config dir>/keys), adopting a legacy
+/// per-code-tree key file when the shared one does not exist yet. The makedirs
+/// is NOT swallowed (python raises and start_service answers the regen 500);
+/// the legacy copy IS (except OSError: pass).
+fn strata_service_key_file(kind: &str, key: &str) -> std::io::Result<PathBuf> {
+    let cfg = platform_cfg();
+    let dir = match cfg
+        .get("service_key_dir")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
+        Some(d) => {
+            let d = expand(d);
+            if Path::new(&d).is_absolute() {
+                PathBuf::from(d)
+            } else {
+                let repo = config_read::paths()
+                    .repo_dir
+                    .clone()
+                    .unwrap_or_else(|| PathBuf::from("."));
+                repo.join(d)
+            }
+        }
+        None => {
+            let base = config_read::paths()
+                .config_dir
+                .clone()
+                .unwrap_or_else(|| PathBuf::from("config"));
+            base.join("keys")
+        }
+    };
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join(format!("{kind}_{key}.key"));
+    if !path.exists() {
+        let legacy = scripts_dir().join(format!("{kind}_{key}.key"));
+        if legacy.exists() && std::fs::copy(&legacy, &path).is_ok() {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        }
+    }
+    Ok(path)
+}
+
+/// secrets.token_hex(n): n random bytes as lowercase hex.
+fn strata_token_hex(n: usize) -> Option<String> {
+    use std::io::Read;
+    let mut f = std::fs::File::open("/dev/urandom").ok()?;
+    let mut buf = vec![0u8; n];
+    f.read_exact(&mut buf).ok()?;
+    Some(buf.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// strata.py `host_model_dir()`: the host folder holding a catalog pack the
+/// Strata app already downloaded AND sha-verified, mountable as MODEL_PATH.
+/// Returns (host_dir, container_mount) only when every file is present with
+/// its .done marker, all sit in ONE folder, and no other model's files share
+/// that folder.
+fn strata_host_model_dir(family: &str, model: &str) -> Option<(String, String)> {
+    let (models_dir, maps) = crate::model_loaders::local_layout();
+    let info = maps.get(format!("{family}/{model}"))?;
+    let files: Vec<&str> = info
+        .get("files")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let models_dir = models_dir?;
+    if files.is_empty() {
+        return None;
+    }
+    let suffix_of = |p: &Path| -> String {
+        // Path.suffix.lower(): the last '.' extension of the file name.
+        let name = match p.file_name() {
+            Some(n) => n.to_string_lossy().into_owned(),
+            None => return String::new(),
+        };
+        match name.rfind('.') {
+            Some(i) if i > 0 => name[i..].to_lowercase(),
+            _ => String::new(),
+        }
+    };
+    let mut expected: Vec<PathBuf> = Vec::new();
+    let mut folders: Vec<PathBuf> = Vec::new();
+    for rel in &files {
+        let f = models_dir.join(rel);
+        if !f.is_file() || !STRATA_MODEL_SUFFIXES.contains(&suffix_of(&f).as_str()) {
+            return None;
+        }
+        if !Path::new(&format!("{}.done", f.display())).exists() {
+            return None;
+        }
+        if let Some(parent) = f.parent() {
+            if !folders.iter().any(|x| x == parent) {
+                folders.push(parent.to_path_buf());
+            }
+        }
+        expected.push(f);
+    }
+    if folders.len() != 1 {
+        return None;
+    }
+    let folder = folders.remove(0);
+    let rd = match std::fs::read_dir(&folder) {
+        Ok(rd) => rd,
+        Err(_) => return None, // python: except OSError: return None
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        if STRATA_MODEL_SUFFIXES.contains(&suffix_of(&p).as_str())
+            && !expected.iter().any(|x| x == &p)
+        {
+            return None; // another model's shard shares the folder
+        }
+    }
+    let raw = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    // re.sub(r'[^A-Za-z0-9._-]', '-', name) or 'model'
+    let name: String = raw
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '-' })
+        .collect();
+    let name = if name.is_empty() { "model".to_string() } else { name };
+    Some((folder.to_string_lossy().into_owned(), format!("/host-models/{name}")))
+}
+
+pub(crate) fn build_strata(key: &str, model: &str, params: &Map<String, Value>) -> Result<Regen, String> {
+    let (family, strata_model) = match crate::model_loaders::strata_model_cfg(model) {
+        Some(cfg) => cfg,
+        None => {
+            // python: ValueError(f'Unknown Strata model: {model!r}') — these
+            // catalog names never contain quotes, so repr is a single-quoted name.
+            return Err(format!("Unknown Strata model: '{model}'"));
+        }
+    };
+    let port: i64 = params.get("port").and_then(Value::as_i64).unwrap_or(8080);
+    let gpus: Vec<i64> = params
+        .get("gpus")
+        .and_then(Value::as_array)
+        .filter(|a| !a.is_empty())
+        // python int(g): numbers and numeric strings both convert.
+        .map(|a| {
+            a.iter()
+                .filter_map(|g| match g {
+                    Value::Number(n) => n.as_i64(),
+                    Value::String(s) => s.trim().parse().ok(),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_else(|| vec![0]);
+    let gpu_spec = gpus.iter().map(|g| g.to_string()).collect::<Vec<_>>().join(",");
+    // The image has to match the card family — fail here, in the toast, not
+    // deep inside the container's engine check.
+    let fam = crate::inst_probe::strata_host_family();
+    let nvidia = fam.as_deref().map(|f| f.starts_with("cuda")).unwrap_or(false);
+    let tag = match strata_image_tag() {
+        Some(t) => t,
+        None => {
+            return Err(format!(
+                "Strata: this card could not be identified, so the matching image \
+cannot be picked. Run the manager where rocm-smi/rocminfo or nvidia-smi \
+is reachable, or set STRATA_IMAGE_FAMILY to one of: {}.",
+                STRATA_IMAGE_FAMILIES.join(", ")
+            ));
+        }
+    };
+    // NVIDIA: --gpus device=... renumbers inside the container, so GPU= uses
+    // container numbers in the picked order. AMD passes /dev/dri, where the
+    // container keeps the host's numbering.
+    let gpu_env = if nvidia {
+        (0..gpus.len()).map(|i| i.to_string()).collect::<Vec<_>>().join(",")
+    } else {
+        gpu_spec.clone()
+    };
+    let container = key;
+    let volume = format!("strata-data-{key}");
+    let log_dir = expand("~/logs");
+    std::fs::create_dir_all(&log_dir).map_err(|e| e.to_string())?;
+    let log_file = format!("{log_dir}/strata_{key}.log");
+
+    // Per-service API key: written once at generation time; regeneration must
+    // keep the existing key (clients already dial with it).
+    let key_file = strata_service_key_file("strata", key).map_err(|e| e.to_string())?;
+    let mut api_key = params
+        .get("existing_key")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    if api_key.is_empty() {
+        api_key = match std::fs::read_to_string(&key_file) {
+            Ok(s) => s.trim().to_string(),
+            Err(_) => String::new(),
+        };
+    }
+    if api_key.is_empty() {
+        api_key = strata_token_hex(24).ok_or("cannot read /dev/urandom for the API key")?;
+    }
+    std::fs::write(&key_file, &api_key).map_err(|e| e.to_string())?;
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o600))
+        .map_err(|e| e.to_string())?;
+    let key_file = key_file.to_string_lossy().into_owned();
+
+    // Optional env vars (omit the auto defaults so Strata picks for the card).
+    let mut env_lines: Vec<String> = Vec::new();
+    // Context window: the slider's max_model_len wins, then 'context', then
+    // the LM Studio spelling; an explicit 'auto' asks for the whole window.
+    let context: Value = if params.get("context").and_then(Value::as_str) == Some("auto") {
+        json!("auto")
+    } else {
+        match strata_num(params.get("max_model_len"))
+            .or_else(|| strata_num(params.get("context")))
+            .or_else(|| strata_num(params.get("context_length")))
+        {
+            Some(n) => json!(n),
+            None => json!(STRATA_CONTEXT_DEFAULT),
+        }
+    };
+    if context.as_str() != Some("auto") {
+        env_lines.push(format!("      -e CONTEXT=\"{}\" \\", py_str(&context)));
+    }
+    let vision = params
+        .get("vision")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("on")
+        .to_string();
+    // The image's unset default is its own auto rule (GPU reader wants a
+    // >=24 GB card), so "on" travels to the container like every other value.
+    if vision != "auto" {
+        env_lines.push(format!("      -e VISION=\"{vision}\" \\"));
+    }
+    let kv = params
+        .get("kv")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("int8")
+        .to_string();
+    if kv != "int8" {
+        env_lines.push(format!("      -e KV=\"{kv}\" \\"));
+    }
+    // Streams: the image's own choice is "fit to the card"; only pin a number
+    // when the user asked for one.
+    let parallel: Value = match strata_num(params.get("parallel")) {
+        Some(n) => json!(n),
+        None => json!("auto"),
+    };
+    if parallel.as_str() != Some("auto") {
+        env_lines.push(format!("      -e PARALLEL=\"{}\" \\", py_str(&parallel)));
+    }
+    // The image's own auto NEVER downloads a drafter, so 'auto' resolves to
+    // the named drafter on families that have one.
+    let mut drafting = params
+        .get("drafting")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("auto")
+        .to_string();
+    if drafting == "auto" && STRATA_DFLASH2_FAMILIES.contains(&family) {
+        drafting = "dflash2".to_string();
+    }
+    if drafting != "auto" {
+        env_lines.push(format!("      -e DRAFTING=\"{drafting}\" \\"));
+    }
+    let tune = params
+        .get("tune")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(STRATA_TUNE_DEFAULT)
+        .to_string();
+    if tune != "auto" {
+        env_lines.push(format!("      -e TUNE=\"{tune}\" \\"));
+    }
+    // CPU/RAM offload budget — the only way these reach the engine is STRATA_SET.
+    let mut set_vals: Vec<(&'static str, Option<i64>)> = STRATA_SET_FLAGS
+        .iter()
+        .map(|(_, pname)| (*pname, strata_num(params.get(*pname))))
+        .collect();
+    // The 1.5 GiB/card floor is the standing default: empty/0 means "default".
+    if let Some((_, v)) = set_vals.iter_mut().find(|(n, _)| *n == "vram_reserve_mib") {
+        if v.is_none() {
+            *v = Some(STRATA_VRAM_RESERVE_DEFAULT_MIB);
+        }
+    }
+    // Per-card floors: the engine has ONE --vram-reserve-mib, so the smallest
+    // target becomes that flag and each card wanting more gets the DIFFERENCE
+    // claimed by scripts/strata_reserve_hold before the engine measures free
+    // VRAM.
+    let per_card: Vec<Value> = params
+        .get("vram_reserve_cards")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut hold_pairs: Vec<String> = Vec::new();
+    let mut targets: Vec<i64> = Vec::new();
+    if !per_card.is_empty() {
+        let base_mib = set_vals
+            .iter()
+            .find(|(n, _)| *n == "vram_reserve_mib")
+            .and_then(|(_, v)| *v)
+            .unwrap_or(STRATA_VRAM_RESERVE_DEFAULT_MIB);
+        for v in per_card.iter().take(gpus.len()) {
+            let t = v.as_i64().filter(|t| *t > 0).unwrap_or(base_mib);
+            targets.push(t);
+        }
+        let floor_mib = targets.iter().copied().min().unwrap_or(base_mib).min(base_mib);
+        if let Some((_, v)) = set_vals.iter_mut().find(|(n, _)| *n == "vram_reserve_mib") {
+            *v = Some(floor_mib);
+        }
+        for (i, tgt) in targets.iter().enumerate() {
+            if *tgt > floor_mib {
+                hold_pairs.push(format!("{}:{}", gpus[i], tgt - floor_mib));
+            }
+        }
+    }
+    let get_set = |n: &str| -> Option<i64> {
+        set_vals.iter().find(|(name, _)| *name == n).and_then(|(_, v)| *v)
+    };
+    let mut set_items: Vec<String> = STRATA_SET_FLAGS
+        .iter()
+        .filter_map(|(flag, pname)| get_set(pname).map(|v| format!("{flag}={v}")))
+        .collect();
+    if !set_items.is_empty() {
+        env_lines.push(format!("      -e STRATA_SET=\"{}\" \\", set_items.join(" ")));
+    }
+    // Flags/Options arms: SET names ride inside STRATA_SET (arm wins over the
+    // card's param value; unknown SET names only warn).
+    let lp = match loader_perf("strata") {
+        Some(lp) => lp,
+        None => return Err("Loader not found: strata".to_string()),
+    };
+    let vendor = if nvidia {
+        "nvidia"
+    } else if fam.as_deref().map(|f| f.starts_with("rocm")).unwrap_or(false) {
+        "amd"
+    } else {
+        "intel"
+    };
+    let p_entries = perf_entries(params, lp, vendor);
+    let p_merged = perf_merge(&p_entries);
+    for (flag, val) in &p_merged.fields {
+        set_items.retain(|s| !s.starts_with(&format!("{flag}=")));
+        set_items.push(format!("{flag}={}", py_str(val)));
+    }
+    // python: append if no STRATA_SET line exists yet, else rewrite the last
+    // env line (it is the STRATA_SET line — arms always follow the params one).
+    if !set_items.is_empty() {
+        if !env_lines.iter().any(|l| l.contains("STRATA_SET")) {
+            env_lines.push(format!("      -e STRATA_SET=\"{}\" \\", set_items.join(" ")));
+        } else {
+            let line = format!("      -e STRATA_SET=\"{}\" \\", set_items.join(" "));
+            let last = env_lines.last_mut();
+            if let Some(slot) = last {
+                *slot = line;
+            }
+        }
+    }
+    for (k, v) in &p_merged.env {
+        env_lines.push(format!("      -e {k}=\"{v}\" \\"));
+    }
+    let host_pack = strata_host_model_dir(family, strata_model);
+    // Every run line except the last ends with a continuation backslash.
+    let stop_grace = 60;
+    let mut run_lines: Vec<String> = vec![
+        format!("docker run -d --name {container} \\"),
+        String::from("  \"${DEVICE_ARGS[@]}\" \\"),
+        String::from("  \"${GROUP_ARGS[@]}\" \\"),
+        format!("  -p 127.0.0.1:{port}:8080 \\"),
+        format!("  --ulimit memlock=-1:-1 --shm-size 2g --stop-timeout {stop_grace} \\"),
+        format!("  -v {volume}:/data \\"),
+    ];
+    if let Some((dir, mount)) = &host_pack {
+        run_lines.push(format!("  -v \"{dir}:{mount}:ro\" \\"));
+        run_lines.push(format!("  -e MODEL_PATH=\"{mount}\" \\"));
+    }
+    run_lines.extend(vec![
+        format!("  -e FAMILY={family} \\"),
+        format!("  -e MODEL={strata_model} \\"),
+        String::from("  -e API_KEY=\"$API_KEY\" \\"),
+        format!("  -e GPU=\"{gpu_env}\" \\"),
+    ]);
+    run_lines.extend(env_lines);
+    // Bigger per-card floors ride in as claimed VRAM (AMD only: the holder is
+    // a HIP binary, and NVIDIA containers renumber the cards anyway).
+    if !hold_pairs.is_empty() && vendor == "amd" {
+        let repo = config_read::paths().repo_dir.clone().unwrap_or_else(|| PathBuf::from("."));
+        let mgr_scripts = py_normpath(&repo.join("scripts").to_string_lossy());
+        run_lines.push(format!(
+            "  -e STRATA_RESERVE_HOLD=\"{}\" \\",
+            hold_pairs.join(",")
+        ));
+        run_lines.push(format!("  -v \"{mgr_scripts}\":/opt/llm-mgr:ro \\"));
+        run_lines.push(String::from("  --entrypoint /opt/llm-mgr/strata_hold_entry.sh \\"));
+    }
+    run_lines.push(format!("  {STRATA_IMAGE}:{tag}"));
+    let run_block = run_lines.join("\n");
+
+    let start = format!(
+        r#"#!/usr/bin/env bash
+set -euo pipefail
+LOG="{log_file}"
+mkdir -p "$(dirname "$LOG")"
+docker rm -f {container} 2>/dev/null || true
+API_KEY="$(cat "{key_file}")"
+# Cards reach the container differently per vendor, and the image tag is
+# family-specific too, so the check runs at start (the script is regenerated on
+# every Start, but a card change then needs nothing else):
+#   AMD     /dev/kfd + /dev/dri, with the video/render groups
+#   NVIDIA  --gpus, which needs the NVIDIA Container Toolkit on the host
+#           (docker info lists the nvidia runtime); driver 580+ for cuda13.
+#   other   /dev/dri only (Intel/sycl)
+# When this pack is already on the box (downloaded and sha-verified by the Strata
+# app) its folder is mounted read-only and named with MODEL_PATH, so the container
+# uses the files you have instead of downloading tens of GB again into this volume.
+# A pack you have never downloaded is left alone: the image fetches it into /data
+# exactly as before.
+# The GPU= numbering above follows the family chosen when this script was
+# written: a box with both vendors keeps the ROCm build (and the host's own card
+# numbers) unless STRATA_IMAGE_FAMILY says otherwise.
+if [ -c /dev/kfd ]; then
+  DEVICE_ARGS=(--device /dev/kfd --device /dev/dri)
+elif command -v nvidia-smi >/dev/null 2>&1; then
+  if ! docker info 2>/dev/null | grep -qi nvidia; then
+    echo "NVIDIA cards need the NVIDIA Container Toolkit (package nvidia-container-toolkit): docker cannot see the card." >&2
+    exit 1
+  fi
+  DEVICE_ARGS=(--gpus "device={gpu_spec}")
+else
+  DEVICE_ARGS=(--device /dev/dri)
+fi
+RENDER_GID="$(getent group render | cut -d: -f3)"
+GROUP_ARGS=(--group-add video)
+[ -n "$RENDER_GID" ] && GROUP_ARGS+=(--group-add "$RENDER_GID")
+{run_block}
+pkill -f "docker logs -f -t {container}" 2>/dev/null || true
+# -t matters: without Docker's timestamps there was no way to line a container
+# failure up with the engine's own (timestamped) setup log.
+nohup docker logs -f -t {container} >> "$LOG" 2>&1 &
+echo "strata {model} starting on port {port} (log: $LOG)"
+"#
+    );
+
+    let stop = format!(
+        r#"#!/usr/bin/env bash
+set -euo pipefail
+docker stop --time {stop_grace} {container} 2>/dev/null || true
+docker rm {container} 2>/dev/null || true
+pkill -f "docker logs -f -t {container}" 2>/dev/null || true
+echo "strata {model} stopped"
+"#
+    );
+
+    let (start_path, stop_path) = write_scripts(&start, &stop, key)
+        .map_err(|e| e.to_string())?;
+    let dp = {
+        let mut m = Map::new();
+        m.insert("gpus".into(), json!(gpus));
+        m.insert("port".into(), json!(port));
+        m.insert("context".into(), context.clone());
+        // Mirror the effective window into the Context slider's key.
+        m.insert(
+            "max_model_len".into(),
+            if context.as_str() == Some("auto") { Value::Null } else { context.clone() },
+        );
+        m.insert("vision".into(), json!(vision));
+        m.insert("kv".into(), json!(kv));
+        m.insert("parallel".into(), parallel);
+        m.insert("drafting".into(), json!(drafting));
+        m.insert("tune".into(), json!(tune));
+        // Echo the offload knobs back: the card reads them from GET /config.
+        for (pname, v) in &set_vals {
+            m.insert((*pname).into(), v.map(|n| json!(n)).unwrap_or(Value::Null));
+        }
+        // The per-card list is stored verbatim (trimmed to the picked gpus).
+        m.insert(
+            "vram_reserve_cards".into(),
+            if per_card.is_empty() {
+                Value::Null
+            } else {
+                json!(per_card.into_iter().take(gpus.len()).collect::<Vec<_>>())
+            },
+        );
+        Value::Object(m)
+    };
+    let service = json!({
+        "name": format!("{model} (Strata)"),
+        "start_script": start_path,
+        "stop_script": stop_path,
+        "container_name": container,
+        "log_file": log_file,
+        "loader": "strata",
+        "generated": true,
+        "api_key": api_key,
+        "default_params": dp,
+    });
+    Ok(Regen { service, start_path, stop_path })
+}
+
 #[cfg(test)]
 mod probe_tests {
     use super::*;
@@ -2410,5 +3047,36 @@ mod probe_tests {
         let got = parse_gguf_header(&path);
         println!("first={:?} got={:?}", cfgres, got);
         assert!(got.is_some());
+    }
+
+    // I.2f: loaders/strata.py helpers.
+    #[test]
+    fn strata_tag_key_matches_python_regex_semantics() {
+        assert_eq!(strata_tag_key("0.2.28-rocm-gfx120x"), (0, 2, 28));
+        assert_eq!(strata_tag_key("0.2.9-cuda12"), (0, 2, 9));
+        // python's ^(\d+)\.(\d+)\.(\d+): anything without a full x.y.z head
+        // ('latest-cuda13', '0.2', '0.2x') sorts as (0, 0, 0).
+        assert_eq!(strata_tag_key("latest-cuda13"), (0, 0, 0));
+        assert_eq!(strata_tag_key("0.2"), (0, 0, 0));
+        assert_eq!(strata_tag_key("0.2x-cuda12"), (0, 0, 0));
+        // Numeric ordering, not lexicographic: 9 < 27 in the patch slot.
+        assert!(strata_tag_key("0.2.9-cuda12") < strata_tag_key("0.2.27-cuda12"));
+        assert!(strata_tag_key("0.10.0-sycl") > strata_tag_key("0.9.9-sycl"));
+    }
+
+    #[test]
+    fn strata_num_matches_python_num() {
+        assert_eq!(strata_num(None), None);
+        assert_eq!(strata_num(Some(&Value::Null)), None);
+        assert_eq!(strata_num(Some(&json!(""))), None);
+        assert_eq!(strata_num(Some(&json!("auto"))), None);
+        assert_eq!(strata_num(Some(&json!("0"))), None);
+        assert_eq!(strata_num(Some(&json!("-5"))), None);
+        assert_eq!(strata_num(Some(&json!(" 512 "))), Some(512));
+        assert_eq!(strata_num(Some(&json!(0))), None);
+        // python int(5.9) == 5; int(True) == 1.
+        assert_eq!(strata_num(Some(&json!(5.9))), Some(5));
+        assert_eq!(strata_num(Some(&json!(true))), Some(1));
+        assert_eq!(strata_num(Some(&json!("nope"))), None);
     }
 }

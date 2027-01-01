@@ -486,6 +486,7 @@ mod start_g7 {
                     | Some("paiton")
                     | Some("lmstudio")
                     | Some("unsloth")
+                    | Some("strata")
             );
         }
         !matches!(svc.get("loader").and_then(Value::as_str), Some("radiance"))
@@ -923,6 +924,7 @@ mod start_g7 {
                     else if kind == "paiton" { "paiton" }
                     else if kind == "lmstudio" { "lmstudio" }
                     else if kind == "unsloth" { "unsloth" }
+                    else if kind == "strata" { "strata" }
                     else { "vllm" };
                 if let Some((_, fields)) =
                     LOADER_PARAM_SCHEMAS.iter().find(|(k, _)| *k == schema_key)
@@ -952,6 +954,10 @@ mod start_g7 {
                     "unsloth" => (
                         crate::regen::build_unsloth(key, &model, &params),
                         "Unsloth Studio",
+                    ),
+                    "strata" => (
+                        crate::regen::build_strata(key, &model, &params),
+                        "Strata",
                     ),
                     _ => (
                         crate::regen::build_vllm(key, &model, &params, &svc).await,

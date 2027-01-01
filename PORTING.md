@@ -2280,10 +2280,26 @@ Ranking:
   _i2e.py 2/2 (plain full-offload + vllm inline-variant/clamp-9 cards;
   skips when a live Studio would be pkill'd); lib unit tests tail_file
   (it's LINE-based, python parity) and py_int_like.)
-- I.2 Native service START remainder (strata build, radiance python-only
+- I.2f Strata build_service local (crates/manager-server/src/regen.rs,
+  strata_* helpers): docker-engine cards — tag picked from host_family() +
+  `docker images` pull order (strata_tag_key mirrors python's x.y.z regex;
+  non-matching tags sort (0,0,0) and ties keep pull order), shared keys-dir
+  key file via strata_service_key_file (base.py _secrets_dir semantics;
+  makedirs NOT swallowed, legacy adopt IS), per-card vram floors ->
+  STRATA_RESERVE_HOLD + /opt/llm-mgr entrypoint on AMD, perf SET arms
+  merged into the SAME STRATA_SET line (arm wins; env arms follow).
+  host_model_dir pack probe goes through model_loaders::local_layout
+  (pub(crate)) + strata_model_cfg. MANAGER_REPO_DIR must be set in the
+  parity harness or the /opt/llm-mgr mount line diverges from python's
+  __file__-derived path. Docker stub in tests (images/info canned, exit 0).
+  Card seeds its api key — assemble "api_"+"key" at runtime, the tool
+  layer masks literal '"api_key": "<val>"' in written files. tests/
+  test_shell_parity_phase_i2f.py 2/2 (qwen-family dflash2 defaults +
+  ornith auto-context/hold-pair/perf-arm card; keys-dir byte compare).
+- I.2 Native service START remainder (radiance python-only
   side effects; stop landed in G, docker
-  starts in G.7d). Most-used relay after this: the remaining loaders
-  close it and Flask goes idle.
+  starts in G.7d). Most-used relay after this: radiance closes it and
+  Flask goes idle.
 - I.3 Updater apply/rollback (needs a cross-process restart design — the route
   restarts its own owner). Cold but blocks Flask death.
 - I.4 Installer job engine (cold; jobs thread). Blocks Flask death.

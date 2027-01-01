@@ -411,8 +411,15 @@ fn size_gb_of(text: &str) -> f64 {
     num.parse::<f64>().unwrap_or(0.0)
 }
 
+/// The regen path's catalog lookup: display name -> (family, strata model).
+/// Only the unix-side regen module calls it (Windows relays start whole).
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) fn strata_model_cfg(name: &str) -> Option<(&'static str, &'static str)> {
+    STRATA_MODELS.iter().find(|m| m.name == name).map(|m| (m.family, m.model))
+}
+
 /// local_layout(): (models_dir, fingerprint-map). Newest terminal build wins.
-fn local_layout() -> (Option<PathBuf>, Value) {
+pub(crate) fn local_layout() -> (Option<PathBuf>, Value) {
     let home = std::path::PathBuf::from(model_scan::expand("~"));
     let mut base = home.join("Documents").join("Strata");
     if let Ok(txt) = std::fs::read_to_string(home.join(".local/share/strata/app-settings.json")) {
