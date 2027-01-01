@@ -20,46 +20,41 @@ use std::path::Path;
 
 // base.py MODEL_MAP_SKIP_DIRS (walked model-map trees are pruned at these).
 const MODEL_MAP_SKIP_DIRS: &[&str] = &[
-    ".pixi",
-    ".cache",
-    ".git",
     "node_modules",
+    ".git",
     "__pycache__",
     "venv",
     ".venv",
-    ".conda",
-    "share",
-    "games",
-    "playwright",
-    ".pnpm-store",
-    "games",
-    "runtime-cache",
+    "site-packages",
+    ".npm",
+    ".cache",
+    "lost+found",
+    // game libraries: enormous file counts, never hold model weights
+    "steamlibrary",
+    "steamapps",
+    "steam",
+    ".steam",
 ];
 
-// base.py MODEL_MAP_WEIGHT_EXTS. NOTE: match is on splitext()[1] (the LAST
-// dot), so '.safetensors.index.json' can never match — kept for faithfulness.
-// consumed by GET /api/models/map once I.1b-2 wires the route; tested now
-#[allow(dead_code)]
+// base.py MODEL_MAP_WEIGHT_EXTS verbatim. NOTE: match is on splitext()[1]
+// (the LAST dot), so '.safetensors.index.json' can never match anyway.
 const MODEL_MAP_WEIGHT_EXTS: &[&str] = &[
     ".gguf",
     ".safetensors",
     ".bin",
+    ".rad",
     ".pt",
+    ".torch",
     ".onnx",
-    ".ckpt",
-    ".safetensors.index.json",
 ];
 
-// base.py _GENERIC_WEIGHT_PREFIXES — basenames too generic to display alone.
-// consumed by GET /api/models/map once I.1b-2 wires the route; tested now
-#[allow(dead_code)]
+// base.py _GENERIC_WEIGHT_PREFIXES verbatim — basenames too generic to
+// display alone (the parent dir names the model instead).
 const GENERIC_WEIGHT_PREFIXES: &[&str] = &[
     "model",
-    "consolidated",
+    "weights",
     "pytorch_model",
-    "params",
-    "fp16",
-    "fp32",
+    "consolidated",
 ];
 
 // base.py gguf_sidecar(name) — projector/MTP companion files, not models.
@@ -109,134 +104,117 @@ fn splitext(name: &str) -> (&str, &str) {
     }
 }
 
-/// Python char-slice s[9:] (not a byte slice).
-fn char_slice_9(s: &str) -> String {
-    s.chars().skip(9).collect()
-}
-
 /// os.walk (follow_links=False): symlink→file counts as a file (scandir
 /// follows for CLASSIFICATION but walk never descends symlinked dirs).
+/// Visit order mirrors os.walk top-down: each directory's FILES are handled
+/// before descending, and subdirs are descended in readdir order (the order
+/// scan_model_map_dirs appends entries — and thus _mm_match candidate order
+/// — depends on it).
 fn walk_files<F: FnMut(&str, &str)>(root: &Path, skip: &dyn Fn(&str) -> bool, f: &mut F) {
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let rd = match fs::read_dir(&dir) {
-            Ok(rd) => rd,
+    walk_into(root, skip, f);
+}
+
+fn walk_into<F: FnMut(&str, &str)>(dir: &Path, skip: &dyn Fn(&str) -> bool, f: &mut F) {
+    let rd = match fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(_) => return,
+    };
+    let dp = match dir.to_str() {
+        Some(s) => s.to_string(),
+        None => return,
+    };
+    let mut subdirs = Vec::new();
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        let p = e.path();
+        let ft = match e.file_type() {
+            Ok(ft) => ft,
             Err(_) => continue,
         };
-        let dp = match dir.to_str() {
-            Some(s) => s.to_string(),
-            None => continue,
-        };
-        let mut subdirs = Vec::new();
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().to_string();
-            let p = e.path();
-            let ft = match e.file_type() {
-                Ok(ft) => ft,
-                Err(_) => continue,
-            };
-            if ft.is_dir() {
-                if !skip(&name) {
-                    subdirs.push(p);
-                }
-            } else if ft.is_file() {
-                f(&dp, &name);
-            } else if ft.is_symlink() {
-                match fs::metadata(&p) {
-                    Ok(md) if md.is_file() => f(&dp, &name),
-                    _ => {} // symlink→dir: listed but never descended
-                }
+        if ft.is_dir() {
+            if !skip(&name) {
+                subdirs.push(p);
+            }
+        } else if ft.is_file() {
+            f(&dp, &name);
+        } else if ft.is_symlink() {
+            match fs::metadata(&p) {
+                Ok(md) if md.is_file() => f(&dp, &name),
+                _ => {} // symlink→dir: listed but never descended
             }
         }
-        stack.extend(subdirs);
+    }
+    for sd in subdirs {
+        walk_into(&sd, skip, f);
     }
 }
 
-/// HF hub cache: every models--org--repo/snapshots/<hash> dir (dir_bytes
-/// follows symlinks, mirroring os.walk(followlinks=True) over the blobs).
-fn scan_hf_cache(cfg: &Value) -> Vec<Value> {
+/// base.py scan_hf_cache: ONE entry per hub/models--org--repo directory.
+/// name = stem minus 'models--' with the FIRST '--' turned into '/'; size =
+/// weight files (.safetensors/.bin/.gguf) summed under snapshots/ — os.walk
+/// default never descends symlinked dirs, but the blob *files* are symlinks
+/// walk still counts (getsize follows them). Skipped entirely when no such
+/// file exists. The format quirk reads os.listdir(repo root) for a DIRECTORY
+/// named *.safetensors.
+pub(crate) fn scan_hf_cache(cfg: &Value) -> Vec<Value> {
     let mut out = Vec::new();
-    let hub = Path::new(&crate::model_scan::expand(
+    let hub = std::path::PathBuf::from(crate::model_scan::expand(
         cfg.get("hf_cache")
             .and_then(Value::as_str)
             .unwrap_or("~/.cache/huggingface"),
     ))
     .join("hub");
-    if !hub.is_dir() {
-        return out;
-    }
-    let mut stems: Vec<String> = fs::read_dir(&hub)
+    let mut repos: Vec<String> = fs::read_dir(&hub)
         .ok()
         .map(|rd| {
             rd.flatten()
                 .filter_map(|e| e.file_name().to_str().map(str::to_string))
                 .filter(|n| n.starts_with("models--"))
+                .map(|n| hub.join(n).to_string_lossy().into_owned())
                 .collect()
         })
         .unwrap_or_default();
-    stems.sort(); // Python's sorted(glob('models--*'))
-    for stem in stems {
-        let snapshots = hub.join(&stem).join("snapshots");
-        if !snapshots.is_dir() {
+    repos.sort(); // sorted(glob(hub/models--*))
+    for d in repos {
+        let stem = py_basename(&d);
+        let stem = &stem["models--".len()..];
+        let repo = match stem.find("--") {
+            Some(i) => format!("{}/{}", &stem[..i], &stem[i + 2..]),
+            None => stem.to_string(),
+        };
+        let mut total = 0u64;
+        let mut has = false;
+        let snapshots = std::path::Path::new(&d).join("snapshots");
+        walk_files(&snapshots, &|_| false, &mut |_dir, name| {
+            if name.ends_with(".safetensors") || name.ends_with(".bin") || name.ends_with(".gguf") {
+                has = true;
+                if let Ok(m) = fs::metadata(format!("{_dir}/{name}")) {
+                    total += m.len();
+                }
+            }
+        });
+        if !has {
             continue;
         }
-        // iterdir is UNSORTED in Python — readdir order, faithfully.
-        let dirs: Vec<String> = fs::read_dir(&snapshots)
-            .ok()
+        let fmt = fs::read_dir(&d)
             .map(|rd| {
                 rd.flatten()
-                    .filter(|e| e.file_type().map(|ft| ft.is_dir()).unwrap_or(false))
-                    .filter_map(|e| e.path().to_str().map(str::to_string))
-                    .collect()
-            })
-            .unwrap_or_default();
-        for d in dirs {
-            let mut total = 0u64;
-            dir_bytes_follow(Path::new(&d), &mut total, 0);
-            // 'safetensors' if any DIRECTORY ends in .safetensors (base.py's
-            // quirk — always false in practice)
-            let fmt = fs::read_dir(&d)
-                .map(|rd| {
-                    rd.flatten().any(|e| {
-                        e.file_type()
-                            .map(|ft| {
-                                ft.is_dir()
-                                    && e.file_name().to_string_lossy().ends_with(".safetensors")
-                            })
-                            .unwrap_or(false)
+                    .any(|e| {
+                        e.file_type().map(|ft| ft.is_dir()).unwrap_or(false)
+                            && e.file_name().to_string_lossy().ends_with(".safetensors")
                     })
-                })
-                .unwrap_or(false);
-            out.push(model_entry(
-                &char_slice_9(&stem), // [len('models--')+1:] — the upstream off-by-one
-                &d,
-                crate::totals_ledger::py_round_n(total as f64 / (1024f64.powi(3)), 1),
-                if fmt { "safetensors" } else { "weights" },
-                "hf_cache",
-                &["vllm"],
-            ));
-        }
+            })
+            .unwrap_or(false);
+        out.push(model_entry(
+            &repo,
+            &d,
+            crate::totals_ledger::py_round_n(total as f64 / (1024f64.powi(3)), 1),
+            if fmt { "safetensors" } else { "weights" },
+            "hf_cache",
+            &["vllm"],
+        ));
     }
     out
-}
-
-fn dir_bytes_follow(p: &Path, total: &mut u64, depth: u32) {
-    if depth > 64 {
-        return;
-    }
-    let rd = match fs::read_dir(p) {
-        Ok(rd) => rd,
-        Err(_) => return,
-    };
-    for e in rd.flatten() {
-        let path = e.path();
-        // metadata() FOLLOWS symlinks — HF snapshots are link farms to blobs/
-        match fs::metadata(&path) {
-            Ok(md) if md.is_dir() => dir_bytes_follow(&path, total, depth + 1),
-            Ok(md) if md.is_file() => *total += md.len(),
-            _ => {}
-        }
-    }
 }
 
 /// gguf_scan_roots: expanded gguf_dirs + extra_model_dirs + drive mounts.
@@ -258,7 +236,7 @@ pub(crate) fn gguf_scan_roots(cfg: &Value) -> Vec<String> {
     roots
 }
 
-fn scan_gguf_dirs(cfg: &Value) -> Vec<Value> {
+pub(crate) fn scan_gguf_dirs(cfg: &Value) -> Vec<Value> {
     let mut out = Vec::new();
     for root_base in gguf_scan_roots(cfg) {
         let root = Path::new(&root_base); // expand() only — no realpath
@@ -321,8 +299,8 @@ fn scan_lmstudio(models_dir: &Path) -> Vec<Value> {
                 1,
             ),
             "gguf",
-            "lmstudio",
-            &["lmstudio"],
+            "lmstudio_models",
+            &["lmstudio", "llama_cpp"],
         ));
     }
     out
@@ -348,7 +326,7 @@ fn py_int_or(v: Option<&Value>) -> Option<u64> {
 }
 
 /// ollama's manifest store: the files ARE the tags ('latest', '135m').
-fn scan_ollama_store(manifests: &Path) -> Vec<Value> {
+pub(crate) fn scan_ollama_store(manifests: &Path) -> Vec<Value> {
     let mut out = Vec::new();
     if !manifests.is_dir() {
         return out;
@@ -575,8 +553,534 @@ pub(crate) fn scan_model_map_dirs(cfg: &Value) -> Vec<Value> {
     models
 }
 
+// ---------------------------------------------------------------------------
+// Phase I.1c (part 2): GET /api/models/map — app.py models_map (15406).
+// Composes model_loaders::models_cached() (disk scan x loaders + services)
+// with the I.1b store-dir scan, resolves store/service references onto
+// physical files with app.py's _mm_match cascade, and groups by nearest root.
+// Registered GET-only under MANAGER_MODELMAP_OWNER=shell; everything else
+// (map/system, map/reveal, GET /api/models) keeps relaying.
+// ---------------------------------------------------------------------------
+
+use crate::config_read;
+use crate::flask_json::ApiResponse;
+use crate::model_loaders;
+use crate::proxy::Proxy;
+use axum::extract::{Request, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use serde_json::json;
+use std::collections::HashMap;
+
+static MM_QUANT_MERGE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+static MM_NON_ALNUM: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+static MM_QUANT_HEAD: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+static MM_TRAIL_PAREN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+static MM_MMPROJ: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+static MM_LMS_REF: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+static MM_DOTNUM_A: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+static MM_DOTNUM_B: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+
+fn mm_re(rs: &'static std::sync::OnceLock<regex::Regex>, pat: &str) -> &'static regex::Regex {
+    rs.get_or_init(|| regex::Regex::new(pat).unwrap())
+}
+
+/// app.py _mm_toks: quant labels collapse to ONE token first (IQ3_S -> iq3s),
+/// then split; 'qwen3' + '8'/'27b' neighbours also merge (qwen38).
+pub(crate) fn mm_toks(name: &str) -> std::collections::HashSet<String> {
+    let lower = name.to_lowercase();
+    let merged = mm_re(&MM_QUANT_MERGE, r"(iq|q|nf|bf|fp|nvfp|mxfp|w)(\d+)[\s_-]*(xxs|k_xl|k_m|k_s|k_x|xs|k|xl|l|m|s)\b")
+        .replace_all(&lower, |caps: &regex::Captures| {
+            format!("{}{}{}", &caps[1], &caps[2], caps[3].replace('_', ""))
+        });
+    let parts: Vec<String> = mm_re(&MM_NON_ALNUM, r"[^a-z0-9]+")
+        .split(&merged)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect();
+    let mut t: std::collections::HashSet<String> = parts.iter().cloned().collect();
+    for i in 0..parts.len().saturating_sub(1) {
+        if mm_re(&MM_DOTNUM_A, r"^[a-z]+[0-9]+$").is_match(&parts[i])
+            && mm_re(&MM_DOTNUM_B, r"^[0-9]{1,2}b?$").is_match(&parts[i + 1])
+        {
+            t.insert(parts[i].clone() + &parts[i + 1]);
+        }
+    }
+    t
+}
+
+fn mm_quants(t: &std::collections::HashSet<String>) -> std::collections::HashSet<String> {
+    let re = mm_re(&MM_QUANT_HEAD, r"^(iq|q|nf|bf|fp|nvfp|mxfp|w)[0-9]");
+    t.iter().filter(|x| re.is_match(x)).cloned().collect()
+}
+
+fn mm_collapsed(name: &str) -> String {
+    mm_re(&MM_NON_ALNUM, r"[^a-z0-9]+")
+        .replace_all(&name.to_lowercase(), "")
+        .into_owned()
+}
+
+/// os.path.dirname / basename as pure string ops (Python never touches the fs).
+fn py_dirname(p: &str) -> &str {
+    match p.rfind('/') {
+        Some(0) => "/",
+        Some(i) => &p[..i],
+        None => "",
+    }
+}
+
+fn py_basename(p: &str) -> &str {
+    match p.rfind('/') {
+        Some(i) => &p[i + 1..],
+        None => p,
+    }
+}
+
+fn truthy(v: Option<&serde_json::Value>) -> bool {
+    match v {
+        None | Some(serde_json::Value::Null) => false,
+        Some(serde_json::Value::Bool(b)) => *b,
+        Some(serde_json::Value::String(s)) => !s.is_empty(),
+        Some(serde_json::Value::Number(n)) => n.as_f64().map(|x| x != 0.0).unwrap_or(true),
+        Some(serde_json::Value::Array(a)) => !a.is_empty(),
+        Some(serde_json::Value::Object(o)) => !o.is_empty(),
+    }
+}
+
+fn size_of(entries: &[serde_json::Value], i: usize) -> f64 {
+    entries[i].get("size_gb").and_then(Value::as_f64).unwrap_or(0.0)
+}
+
+/// app.py _mm_match(ref, display_name, disk, is_svc): A exact/endswith,
+/// B token subset, C >=70% overlap + all quant tokens, D collapsed-file
+/// subsequence. disk entries may carry `_claimed`; service refs re-claim.
+fn mm_match(
+    entries: &mut Vec<serde_json::Value>,
+    disk: &[usize],
+    reference: &str,
+    display_name: &str,
+    is_svc: bool,
+) -> Option<usize> {
+    let st_name0 = reference.rsplit('/').next().unwrap_or("");
+    let sl = mm_re(&MM_TRAIL_PAREN, r"\s*\([^()]*\)$").replace(st_name0, "").trim().to_string();
+    let mut st_name = st_name0;
+    if mm_re(&MM_NON_ALNUM, r"[^a-z0-9]+")
+        .split(&sl.to_lowercase())
+        .filter(|x| !x.is_empty())
+        .count()
+        >= 4
+    {
+        st_name = &sl;
+    }
+    let st_full = mm_toks(reference);
+    let claimed = |d: usize, entries: &Vec<serde_json::Value>| truthy(entries[d].get("_claimed"));
+    let name_of = |d: usize, entries: &Vec<serde_json::Value>| {
+        entries[d].get("name").and_then(Value::as_str).unwrap_or("").to_string()
+    };
+    // A) exact / ends-with name match.
+    let mut cand: Option<usize> = None;
+    for &d in disk {
+        if claimed(d, entries) && !is_svc {
+            continue;
+        }
+        let dn = name_of(d, entries).to_lowercase();
+        let stl = st_name.to_lowercase();
+        if dn == stl || stl.ends_with(&dn) {
+            cand = Some(d);
+            break;
+        }
+    }
+    let toks_of_disk_name = |d: usize, entries: &Vec<serde_json::Value>| -> std::collections::HashSet<String> {
+        let p = entries[d].get("path").and_then(Value::as_str).unwrap_or("").to_string();
+        mm_toks(&format!("{} {}", py_basename(&p), py_basename(py_dirname(&p))))
+    };
+    let skip_aux = |d: usize, entries: &Vec<serde_json::Value>| {
+        (claimed(d, entries) && !is_svc)
+            || mm_re(&MM_MMPROJ, r"(?i)mmproj|projector").is_match(&name_of(d, entries))
+    };
+    // B) token subset (org prefix dropped).
+    if cand.is_none() {
+        let st = mm_toks(st_name);
+        if !st.is_empty() {
+            for &d in disk {
+                if skip_aux(d, entries) {
+                    continue;
+                }
+                let dt = toks_of_disk_name(d, entries);
+                if st.is_subset(&dt) {
+                    cand = Some(d);
+                    break;
+                }
+            }
+        }
+    }
+    // C) relaxed overlap, quant tokens must all match; scores on the full ref.
+    if cand.is_none() {
+        let st = &st_full;
+        if st.len() >= 4 {
+            let qs = mm_quants(st);
+            let mut best: Option<usize> = None;
+            let mut best_score: (usize, f64) = (0, 0.0);
+            for &d in disk {
+                if skip_aux(d, entries) {
+                    continue;
+                }
+                let dt = toks_of_disk_name(d, entries);
+                let overlap = st.iter().filter(|x| dt.contains(*x)).count();
+                if (overlap as f64) >= 0.7 * st.len() as f64 && overlap >= 3 && qs.is_subset(&dt) {
+                    let score = (overlap, size_of(entries, d));
+                    if score > best_score {
+                        best = Some(d);
+                        best_score = score;
+                    }
+                }
+            }
+            cand = best;
+        }
+    }
+    // D) collapsed parent-dir name is a subsequence of the store name.
+    if cand.is_none() {
+        let mc = mm_collapsed(display_name);
+        for &d in disk {
+            if claimed(d, entries) && !is_svc {
+                continue;
+            }
+            let p = entries[d].get("path").and_then(Value::as_str).unwrap_or("").to_string();
+            let fc = mm_collapsed(py_basename(py_dirname(&p)));
+            if fc.len() >= 8 {
+                let mut it = mc.chars();
+                if fc.chars().all(|c| it.any(|m| m == c)) {
+                    cand = Some(d);
+                    break;
+                }
+            }
+        }
+    }
+    if let Some(c) = cand {
+        if let Some(o) = entries[c].as_object_mut() {
+            o.insert("_claimed".into(), Value::Bool(true));
+        }
+    }
+    cand
+}
+
+const SCAN_SUFFIXES: [&str; 4] = [".gguf", ".safetensors", ".bin", ".rad"];
+
+pub async fn handle_map_get(State(proxy): State<Proxy>, req: Request) -> Response {
+    if config_read::paths().config_dir.is_none() {
+        return crate::config_write::relay_untouched(proxy, req).await;
+    }
+    let all = model_loaders::models_cached(&proxy).await;
+    let body = build_map(all);
+    (StatusCode::OK, ApiResponse(body)).into_response()
+}
+
+fn build_map(all: Vec<serde_json::Value>) -> serde_json::Value {
+    let cfg = crate::model_scan::platform_cfg();
+
+    // Roots: known model homes + configured dirs + drive roots + service dirs,
+    // realpath'd, deepest-first (stable sort like Python's sort key=len).
+    let mut roots: Vec<String> = Vec::new();
+    {
+        let mut add_root = |base: &str| {
+            let p = model_loaders::realpath(std::path::Path::new(&crate::model_scan::expand(base)));
+            let s = p.to_string_lossy().into_owned();
+            if std::path::Path::new(&s).is_dir() && !roots.contains(&s) {
+                roots.push(s);
+            }
+        };
+        let hf_default = cfg
+            .get("hf_cache")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("~/.cache/huggingface");
+        add_root(hf_default);
+        add_root("~/.lmstudio/models");
+        add_root("~/.ollama/models");
+        for key in ["gguf_dirs", "extra_model_dirs", "model_map_dirs"] {
+            if let Some(a) = cfg.get(key).and_then(Value::as_array) {
+                for v in a.iter().filter_map(Value::as_str) {
+                    add_root(v);
+                }
+            }
+        }
+        for p in crate::model_scan::drive_root_paths(&cfg) {
+            add_root(&p);
+        }
+        if let Some(obj) = config_read::services().unwrap_or(Value::Null).as_object() {
+            for svc in obj.values() {
+                if let Some(p) = svc.get("model_path").and_then(Value::as_str) {
+                    if !p.is_empty() {
+                        let expanded = crate::model_scan::expand(p);
+                        add_root(py_dirname(&expanded));
+                    }
+                }
+            }
+        }
+    }
+    roots.sort_by(|a, b| b.len().cmp(&a.len()));
+
+    // Dedupe by (name, path), merging size + from_service across entries.
+    let mut entries: Vec<serde_json::Value> = Vec::new();
+    let mut order: Vec<usize> = Vec::new();
+    let mut dedup: HashMap<(String, String), usize> = HashMap::new();
+    for m in all {
+        let name = m.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+        let path = m
+            .get("path")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("")
+            .to_string();
+        let key = (name, path);
+        if let Some(&i) = dedup.get(&key) {
+            let e = &mut entries[i];
+            if let Some(fs) = m.get("from_service") {
+                if truthy(Some(fs)) && !truthy(e.get("from_service")) {
+                    e["from_service"] = fs.clone();
+                }
+            }
+            if !truthy(e.get("size_gb")) && truthy(m.get("size_gb")) {
+                e["size_gb"] = m.get("size_gb").cloned().unwrap();
+            }
+        } else {
+            let i = entries.len();
+            dedup.insert(key, i);
+            entries.push(m);
+            order.push(i);
+        }
+    }
+
+    // Fill missing sizes (service entries carry none) — single file or a
+    // directory tree of weight files.
+    for &i in &order {
+        if truthy(entries[i].get("size_gb")) {
+            continue;
+        }
+        let p = match entries[i].get("path").and_then(Value::as_str) {
+            Some(s) if !s.is_empty() => s.to_string(),
+            _ => continue,
+        };
+        let path = std::path::Path::new(&p);
+        if path.is_file() {
+            if let Ok(m) = std::fs::metadata(path) {
+                entries[i]["size_gb"] =
+                    serde_json::json!(crate::totals_ledger::py_round_n(m.len() as f64 / (1024f64.powi(3)), 1));
+            }
+        } else if path.is_dir() {
+            let mut tot = 0u64;
+            walk_files(path, &|_| false, &mut |_dir, name| {
+                if SCAN_SUFFIXES.iter().any(|s| name.ends_with(s)) {
+                    if let Ok(m) = std::fs::metadata(format!("{_dir}/{name}")) {
+                        tot += m.len();
+                    }
+                }
+            });
+            entries[i]["size_gb"] =
+                serde_json::json!(crate::totals_ledger::py_round_n(tot as f64 / (1024f64.powi(3)), 1));
+        }
+    }
+
+    // Merge in the model-map dirs (Strata/ComfyUI/Radiance caches).
+    let mut have_paths: std::collections::HashSet<String> = order
+        .iter()
+        .filter_map(|&i| entries[i].get("path").and_then(Value::as_str).filter(|s| !s.is_empty()).map(String::from))
+        .collect();
+    for m in scan_model_map_dirs(&cfg) {
+        let p = m.get("path").and_then(Value::as_str).unwrap_or("").to_string();
+        if p.is_empty() || have_paths.contains(&p) {
+            continue;
+        }
+        let name = m.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+        let i = entries.len();
+        entries.push(m);
+        order.push(i);
+        dedup.insert((name, p.clone()), i);
+        have_paths.insert(p);
+    }
+
+    // Resolve store-managed / service references to the file they point at.
+    let disk: Vec<usize> = order
+        .iter()
+        .copied()
+        .filter(|&i| {
+            truthy(entries[i].get("path")) && (entries[i].get("size_gb").and_then(Value::as_f64).unwrap_or(0.0) > 0.0)
+        })
+        .collect();
+    for &i in &order {
+        if truthy(entries[i].get("path")) {
+            continue;
+        }
+        let name = entries[i].get("name").and_then(Value::as_str).unwrap_or("").to_string();
+        let reference = match mm_re(&MM_LMS_REF, r"^LM Studio \((.+?)\)").captures(&name) {
+            Some(c) => c[1].to_string(),
+            None => name.clone(),
+        };
+        let is_svc = truthy(entries[i].get("from_service"));
+        if let Some(c) = mm_match(&mut entries, &disk, &reference, &name, is_svc) {
+            let cp = entries[c].get("path").cloned().unwrap_or(Value::Null);
+            let cs = entries[c].get("size_gb").cloned().unwrap_or(Value::Null);
+            let cf = entries[c].get("format").cloned().unwrap_or(Value::Null);
+            let cn = entries[c].get("name").cloned().unwrap_or(Value::Null);
+            let cfs = entries[c].get("from_service").cloned();
+            let e = &mut entries[i];
+            e["path"] = cp;
+            e["size_gb"] = cs;
+            if truthy(Some(&cf)) {
+                e["format"] = cf;
+            }
+            e["name"] = cn;
+            if !truthy(e.get("from_service")) {
+                e["from_service"] = cfs.unwrap_or(Value::Null);
+            }
+        }
+    }
+
+    // Installed only, one entry per physical file, ignore list respected.
+    let ignored = crate::model_write::ignored_paths();
+    let mut final_idx: Vec<usize> = Vec::new();
+    let mut seen_k: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for &i in &order {
+        if entries[i].get("size_gb").and_then(Value::as_f64).unwrap_or(0.0) <= 0.0 {
+            continue;
+        }
+        if entries[i].get("downloaded") == Some(&Value::Bool(false)) {
+            continue;
+        }
+        let path = entries[i].get("path").and_then(Value::as_str).unwrap_or("").to_string();
+        if !path.is_empty() && ignored.contains(&path) {
+            continue;
+        }
+        let k = if !path.is_empty() {
+            path.clone()
+        } else {
+            entries[i].get("name").and_then(Value::as_str).unwrap_or("").to_lowercase()
+        };
+        if !seen_k.insert(k.clone()) {
+            if let Some(fs) = entries[i].get("from_service") {
+                if truthy(Some(fs)) {
+                    if let Some(&fi) = final_idx.iter().find(|&&fi| {
+                        let fp = entries[fi].get("path").and_then(Value::as_str).unwrap_or("").to_string();
+                        let fk = if !fp.is_empty() {
+                            fp
+                        } else {
+                            entries[fi].get("name").and_then(Value::as_str).unwrap_or("").to_lowercase()
+                        };
+                        fk == k
+                    }) {
+                        if !truthy(entries[fi].get("from_service")) {
+                            entries[fi]["from_service"] = fs.clone();
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        final_idx.push(i);
+    }
+
+    // Group by nearest root; no path -> 'store'.
+    let mut loc_map: Vec<(String, serde_json::Value, f64, Vec<usize>)> = Vec::new();
+    let mut loc_ix: HashMap<String, usize> = HashMap::new();
+    let mut store: Vec<usize> = Vec::new();
+    for &i in &final_idx {
+        let p = match entries[i].get("path").and_then(Value::as_str) {
+            Some(s) if !s.is_empty() => s.to_string(),
+            _ => {
+                store.push(i);
+                continue;
+            }
+        };
+        let dir = py_dirname(&p);
+        let rp = model_loaders::realpath(std::path::Path::new(dir)).to_string_lossy().into_owned();
+        let label = roots
+            .iter()
+            .find(|r| rp == **r || rp.starts_with(&format!("{r}/")))
+            .cloned()
+            .unwrap_or_else(|| rp.clone());
+        let ix = match loc_ix.get(&label) {
+            Some(&x) => x,
+            None => {
+                let x = loc_map.len();
+                loc_map.push((label.clone(), serde_json::json!({}), 0.0, Vec::new()));
+                loc_ix.insert(label, x);
+                x
+            }
+        };
+        loc_map[ix].3.push(i);
+        loc_map[ix].2 += entries[i].get("size_gb").and_then(Value::as_f64).unwrap_or(0.0);
+    }
+
+    let mut locations: Vec<Value> = Vec::new();
+    let mut groups: Vec<(String, f64, Vec<usize>)> =
+        loc_map.into_iter().map(|(p, _, t, ms)| (p, t, ms)).collect();
+    for g in groups.iter_mut() {
+        g.2.sort_by(|a, b| size_of(&entries, *b).total_cmp(&size_of(&entries, *a)));
+        g.1 = crate::totals_ledger::py_round_n(g.1, 1);
+    }
+    groups.sort_by(|a, b| b.1.total_cmp(&a.1));
+    for (label, total, ms) in groups {
+        locations.push(json!({
+            "path": label,
+            "models": ms.iter().map(|&i| entries[i].clone()).collect::<Vec<Value>>(),
+            "total_gb": total,
+            "count": ms.len(),
+        }));
+    }
+    let total_gb = crate::totals_ledger::py_round_n(
+        final_idx.iter().map(|&i| entries[i].get("size_gb").and_then(Value::as_f64).unwrap_or(0.0)).sum(),
+        1,
+    );
+    json!({
+        "locations": locations,
+        "store": store.iter().map(|&i| entries[i].clone()).collect::<Vec<Value>>(),
+        "total_models": final_idx.len(),
+        "total_gb": total_gb,
+    })
+}
+
+#[cfg(test)]
+mod map_get_tests {
+    use super::*;
+
+    #[test]
+    fn mm_toks_collapses_quants_and_merges_dotnums() {
+        let t = mm_toks("Qwen3.8-Flash-Next IQ3_XXS");
+        assert!(t.contains("iq3xxs"), "{t:?}");
+        assert!(t.contains("qwen3"), "{t:?}");
+        let t2 = mm_toks("qwen3.8 27b mxfp4");
+        assert!(t2.contains("qwen38"), "{t2:?}");
+        assert!(t2.contains("mxfp4"), "{t2:?}");
+        // IQ3_S and IQ3_XXS must NOT share an exact quant token (the
+        // double-count bug the merge was built for).
+        let a = mm_toks("model IQ3_S.gguf");
+        let b = mm_toks("model IQ3_XXS.gguf");
+        assert!(a.contains("iq3s") && !a.contains("iq3xxs"));
+        assert!(b.contains("iq3xxs") && !a.contains("iq3xxs"));
+    }
+
+    #[test]
+    fn mm_quants_subset_filters_variant_mismatches() {
+        let st = mm_toks("Qwen3.8 UD-IQ3_XXS");
+        let qs = mm_quants(&st);
+        assert!(qs.contains("iq3xxs"));
+        let dt = mm_toks("qwen38-ud-iq3_s-thing.gguf");
+        assert!(!qs.is_subset(&dt), "IQ3_XXS must not claim an IQ3_S file");
+    }
+
+    #[test]
+    fn py_path_ops_match_python_edge_shapes() {
+        assert_eq!(py_dirname("/x/y/"), "/x/y");
+        assert_eq!(py_basename("/x/y/"), "");
+        assert_eq!(py_dirname("/y.gguf"), "/");
+        assert_eq!(py_basename("y.gguf"), "y.gguf");
+        assert_eq!(py_dirname("y.gguf"), "");
+    }
+}
+
 #[cfg(test)]
 mod tests {
+
     use super::*;
     use std::io::Write;
 
@@ -633,20 +1137,26 @@ mod tests {
     }
 
     #[test]
-    fn hf_cache_sizes_follow_symlink_blobs() {
+    fn hf_cache_entries_are_per_repo_dir() {
         let d = fx("hf");
         let hub = d.join("hub/models--org--repo/snapshots/hash1");
         file(&hub.join("config.json"), 10);
         // 1 GiB blob + 10 B -> round(1.0000000009, 1)
         file(&hub.join("model.safetensors"), 1usize << 30);
+        // weightless repo -> skipped entirely
+        file(&d.join("hub/models--x--y/snapshots/h2/config.json"), 5);
+        // name = stem minus 'models--', FIRST '--' becomes '/'
+        file(&d.join("hub/models--a--b--c/snapshots/h3/m.gguf"), 1 << 30);
         let cfg = serde_json::json!({"hf_cache": d.to_str().unwrap()});
         let got = scan_hf_cache(&cfg);
-        assert_eq!(got.len(), 1);
-        // stem[9:] — the upstream off-by-one (models-- = 8 chars)
-        assert_eq!(got[0]["name"], "rg--repo");
-        assert_eq!(got[0]["size_gb"], 1.0);
-        assert_eq!(got[0]["format"], "weights"); // the isdir quirk
-        assert_eq!(got[0]["source"], "hf_cache");
+        assert_eq!(got.len(), 2, "{got:?}");
+        // repos iterate sorted(glob) — models--a--b--c sorts first
+        assert_eq!(got[0]["name"], "a/b--c");
+        assert_eq!(got[1]["name"], "org/repo");
+        assert_eq!(got[1]["path"], d.join("hub/models--org--repo").to_str().unwrap());
+        assert_eq!(got[1]["size_gb"], 1.0);
+        assert_eq!(got[1]["format"], "weights"); // the isdir quirk
+        assert_eq!(got[1]["source"], "hf_cache");
         let _ = fs::remove_dir_all(&d);
     }
 

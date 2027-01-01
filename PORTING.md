@@ -2155,9 +2155,22 @@ Ranking:
   STRAIGHT to :9000 while the flag is on rewrites model-scan.json from the
   backend's boot-time copy. Through :3000 (all real UI traffic) the shell's
   prune is the only writer.
-  Remaining I.1c: GET /api/models/map (+ its _mm_match engine + loader list_models), map/system
-  — until then /api/models/map still relays and _models_cached /
-  GET /api/models stays D.10 replay.
+- I.1c-PART2 GET map LANDED 2027-01-01 (model_map.rs build_map +
+  model_loaders.rs collect_all_models: the 4-step disk scans + detected-loader
+  probes + services.json + installer-jobs rows (the only relayed call, Python
+  reads them in-process) + 15 s (name,source,loader)-keyed cache; _mm_match
+  4-step claiming incl. _claimed-on-candidate quirk; locations rollup stable by
+  total_gb. FLAG LIVE on the rig: GET /api/models/map :3000 vs :9000
+  byte-equal on real data; cold 4.5 s vs 6.5 s, warm 1.4 s vs 2.1 s. Porting
+  catch: MODEL_MAP_WEIGHT_EXTS and _GENERIC_WEIGHT_PREFIXES in model_map.rs
+  were invented in I.1b (never A/B'd) - corrected verbatim to base.py;
+  '.safetensors.index.json' could never match (splitext quirk). Suite
+  tests/test_shell_parity_phase_i1c_map.py: constant/regex drift guards +
+  fixture half (hf repo-dir rewrite, weightless skip, mmproj/mtp sidecar skip,
+  shard-pair merge, generic parent-prefix, service model_path size-fill,
+  path-less claim -> _claimed+from_service merge, model-ignore) + live
+  byte-equal test with one retry.)
+  Remaining I.1c: map/system only — until then that one route still relays.
 - I.2 Native service START (vllm/llama.cpp/paiton harness build + shim wiring;
   stop landed in G, docker starts in G.7d). Most-used remaining relay.
 - I.3 Updater apply/rollback (needs a cross-process restart design — the route

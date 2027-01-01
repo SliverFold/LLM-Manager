@@ -81,6 +81,14 @@ pub async fn handle_map_ignore(
 /// `_load_model_ignore` (app.py:14897): any read or parse failure is an empty
 /// set. Non-string entries are dropped (Python would keep them and then crash
 /// sorting — see the header).
+/// The current model-ignore set (shared with the I.1c map GET).
+pub(crate) fn ignored_paths() -> std::collections::BTreeSet<String> {
+    match config_read::paths().config_dir {
+        Some(ref d) => load_ignore(&d.join("model-ignore.json")),
+        None => Default::default(),
+    }
+}
+
 fn load_ignore(path: &Path) -> std::collections::BTreeSet<String> {
     let mut out = std::collections::BTreeSet::new();
     if let Ok(text) = std::fs::read_to_string(path) {

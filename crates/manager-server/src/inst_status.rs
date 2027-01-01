@@ -267,7 +267,7 @@ fn start_refresh(key: StatusKey, args: [String; 7]) {
     });
 }
 
-async fn fetch_jobs(proxy: &Proxy) -> Vec<Value> {
+pub(crate) async fn fetch_jobs(proxy: &Proxy) -> Vec<Value> {
     match proxy.relay("/api/installer/jobs", Method::GET, vec![], None).await {
         Ok((StatusCode::OK, bytes, _)) => {
             match serde_json::from_slice::<Value>(&bytes) {
