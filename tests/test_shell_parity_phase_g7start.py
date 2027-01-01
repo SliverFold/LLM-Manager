@@ -84,7 +84,7 @@ def card_fixture(tmp_path, tag):
             "port": free_port(), "process_pattern": f"{tag}-run-proc",
         },
         f"{tag}_model": {
-            "name": "G7 Model", "model": "Some/Model", "loader": "lmstudio",
+            "name": "G7 Model", "model": "Some/Model", "loader": "ollama",
             "port": free_port(),
         },
         f"{tag}_radiance": {
@@ -139,9 +139,10 @@ def test_flag_off_relays_bytes_untouched(tmp_path):
 
 
 def test_gated_cards_still_relay_when_owned(tmp_path):
-    """model-bearing cards (regen path) and radiance/unsloth (Python-only
-    side effects) still relay with the flag ON; plain/llama_cpp script cards
-    are owned (covered by the script parity tests)."""
+    """model-bearing cards whose loader still lives in Python (ollama;
+    llama.cpp/vllm/paiton/lmstudio moved in I.2) and radiance/unsloth
+    (Python-only side effects) still relay with the flag ON; owned kinds
+    are covered by the script parity tests."""
     be = FakeBackend()
     home = tmp_path / "home"
     home.mkdir()

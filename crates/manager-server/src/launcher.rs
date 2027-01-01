@@ -472,15 +472,16 @@ mod start_g7 {
     /// of those.
     fn shell_can_start(svc: &Value) -> bool {
         if truthy(svc.get("model")) {
-            // I.2a/I.2b: the llama.cpp and vLLM regen pipelines (regen.rs)
-            // are local; the other loaders' build_service still lives in
-            // the Python loaders package, so their cards keep relaying.
+            // I.2a/I.2b/I.2c/I.2d: the llama.cpp, vLLM, Paiton and LM
+            // Studio regen pipelines (regen.rs) are local; the other
+            // loaders' build_service still lives in the Python loaders
+            // package, so their cards keep relaying.
             // app.py: get_loader(service.get('loader') or 'vllm') — a
             // missing/empty loader means vLLM; any other string is a
             // python-side 'Loader not found' 500, so relay it byte-exact.
             return matches!(
                 loader_kind(svc),
-                Some("llama_cpp") | Some("vllm") | Some("paiton")
+                Some("llama_cpp") | Some("vllm") | Some("paiton") | Some("lmstudio")
             );
         }
         !matches!(
@@ -919,6 +920,7 @@ mod start_g7 {
                 let schema_key =
                     if kind == "llama_cpp" { "llama_cpp" }
                     else if kind == "paiton" { "paiton" }
+                    else if kind == "lmstudio" { "lmstudio" }
                     else { "vllm" };
                 if let Some((_, fields)) =
                     LOADER_PARAM_SCHEMAS.iter().find(|(k, _)| *k == schema_key)
@@ -940,6 +942,10 @@ mod start_g7 {
                     "paiton" => (
                         crate::regen::build_paiton(key, &model, &params, &svc).await,
                         "Paiton",
+                    ),
+                    "lmstudio" => (
+                        crate::regen::build_lmstudio(key, &model, &params, &svc).await,
+                        "LM Studio",
                     ),
                     _ => (
                         crate::regen::build_vllm(key, &model, &params, &svc).await,

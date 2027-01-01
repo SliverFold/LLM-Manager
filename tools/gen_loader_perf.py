@@ -43,6 +43,8 @@ def main():
                     "vendors": list(p.get("vendors") or []),
                     "models": [str(m) for m in (p.get("models") or [])],
                     "args": [str(a) for a in (p.get("args") or [])],
+                    "fields": [[str(k), json.dumps(v)]
+                               for k, v in (p.get("fields") or [])],
                     "env": [[str(k), str(v)] for k, v in (p.get("env") or {}).items()],
                 })
             loaders.append({"key": cls.key, "file": py.name,
@@ -69,6 +71,9 @@ def main():
         "    /// paiton's perf_entries override: arms with a non-empty models",
         "    /// list only bake when the service model matches.",
         "    pub models: &'static [&'static str],",
+        "    /// lmstudio perf arms carry engine load-config fields instead of",
+        "    /// CLI args; the JSON value is stored encoded and parsed at use.",
+        "    pub fields: &'static [(&'static str, &'static str)],",
         "    pub args: &'static [&'static str],",
         "    pub env: &'static [(&'static str, &'static str)],",
         "}",
@@ -95,8 +100,9 @@ def main():
             ms = ", ".join(rs(m) for m in p["models"])
             as_ = ", ".join(rs(a) for a in p["args"])
             en = ", ".join(f"({rs(k)}, {rs(v)})" for k, v in p["env"])
+            fl = ", ".join(f"({rs(k)}, {rs(fv)})" for k, fv in p["fields"])
             lines.append(f"            PerfPreset {{ id: {rs(p['id'])}, vendors: &[{vs}], "
-                         f"models: &[{ms}], args: &[{as_}], env: &[{en}] }},")
+                         f"models: &[{ms}], fields: &[{fl}], args: &[{as_}], env: &[{en}] }},")
         lines.append("        ],")
         lines.append("    },")
     lines.append("];")

@@ -183,13 +183,14 @@ def test_vllm_regen_is_local_and_byte_exact(tmp_path):
         assert frag in start, f"missing {frag!r} in generated start script"
 
 
-def test_paiton_model_card_still_relays(tmp_path):
-    """Gate stays shut for lmstudio: its build_service still lives in the
-    Python loaders package (vllm/llama.cpp/paiton moved in I.2)."""
+def test_unknown_loader_card_still_relays(tmp_path):
+    """Gate stays shut for loaders whose build_service still lives in the
+    Python loaders package (llama.cpp/vllm/paiton moved in I.2a-c, LM
+    Studio in I.2d; ollama/strata/radiance/... still relay)."""
     be = FakeBackend()
     home, cfg, scripts = build_tree(tmp_path)
     cards = json.loads(json.dumps(card_json(free_port(), scripts)))
-    cards["i2b"]["loader"] = "lmstudio"
+    cards["i2b"]["loader"] = "ollama"
     reset(cfg, cards)
     sh = Shell(be.origin, str(home), launcher_owner=True, config_dir=cfg,
                extra_env={"MANAGER_DRM_DIR": str(tmp_path / "nodrm")})

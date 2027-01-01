@@ -220,11 +220,12 @@ def test_llama_cpp_regen_is_local_and_byte_exact(tmp_path):
 
 def test_non_llama_model_card_still_relays(tmp_path):
     """Gate stays shut for the other loaders: their regen machinery still
-    lives in the Python loaders package. (vllm/paiton moved in I.2b/c.)"""
+    lives in the Python loaders package. (vllm/paiton moved in I.2b/c,
+    lmstudio in I.2d — an unknown loader like ollama still relays.)"""
     be = FakeBackend()
     home, cfg, scripts, gguf = build_tree(tmp_path)
     cards = json.loads(json.dumps(card_json(gguf, free_port(), scripts)))
-    cards["i2a"]["loader"] = "lmstudio"
+    cards["i2a"]["loader"] = "ollama"
     reset(cfg, cards)
     sh = Shell(be.origin, str(home), launcher_owner=True, config_dir=cfg,
                extra_env={"MANAGER_DRM_DIR": str(tmp_path / "nodrm")})

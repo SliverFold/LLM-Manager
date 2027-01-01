@@ -126,6 +126,9 @@ struct PerfMerged {
     /// insertion-ordered; an update rewrites the value IN PLACE (dict
     /// semantics: first insert keeps the position).
     env: Vec<(String, String)>,
+    /// lmstudio engine load fields; later arms win per key (and move to the
+    /// end — base perf_merge re-appends). Values decoded from the table.
+    fields: Vec<(String, Value)>,
 }
 
 fn perf_merge(entries: &[&'static PerfPreset]) -> PerfMerged {
@@ -145,7 +148,15 @@ fn perf_merge(entries: &[&'static PerfPreset]) -> PerfMerged {
             }
         }
     }
-    PerfMerged { args, env }
+    let mut fields: Vec<(String, Value)> = Vec::new();
+    for e in entries {
+        for (k, v) in e.fields {
+            let v = serde_json::from_str(v).unwrap_or(Value::Null);
+            fields.retain(|f| f.0 != *k);
+            fields.push((k.to_string(), v));
+        }
+    }
+    PerfMerged { args, env, fields }
 }
 
 // ---------------------------------------------------------------------------
@@ -1437,6 +1448,728 @@ pub(crate) async fn build_paiton(
     service.insert("log_file".into(), json!(log_file));
     service.insert("loader".into(), json!("paiton"));
     service.insert("generated".into(), json!(true));
+    service.insert("default_params".into(), Value::Object(dp));
+    Ok(Regen { service: Value::Object(service), start_path, stop_path })
+}
+
+// ---------------------------------------------------------------------------
+// LMStudioLoader.build_service (unix arm) — I.2d. Ported faithfully:
+// the per-model engine config writes (_write_kv_cache_config,
+// _write_perf_fields) run in the shell process, the start/stop scripts are
+// byte-identical, and the Windows arm (_build_windows_service) keeps
+// relaying — this whole module is cfg(unix) and Windows never reaches it.
+// serde_json runs with preserve_order, so the engine config files the
+// writer rewrites keep the on-disk key order like Python's json round-trip.
+// ---------------------------------------------------------------------------
+
+/// _run_lms('ls','--json') -> the parsed entry list. Any failure
+/// (lms missing, timeout, unparseable stdout, non-list payload) is the
+/// empty list the callers' except-branches produce. Python resolves the
+/// bare 'lms' against the child env's _extra_path() (os.get_exec_path),
+/// so the shell resolves it via which_extra first — a bare
+/// Command::new("lms") would search the *manager process's* PATH and
+/// miss ~/.lmstudio/bin under the minimal systemd PATH.
+fn lms_ls_json() -> Vec<Value> {
+    let bin = match which_extra("lms") {
+        Some(b) => b,
+        None => return Vec::new(),
+    };
+    let mut cmd = Command::new(bin);
+    cmd.args(["ls", "--json"]);
+    let out = match crate::hermes_card::run_bounded(
+        &mut cmd,
+        Duration::from_secs(15),
+        &[("PATH", extra_path())],
+    ) {
+        Some(o) => o,
+        None => return Vec::new(),
+    };
+    // json.loads(r.stdout or '[]'): empty stdout parses to []; broken
+    // JSON is the ValueError the callers swallow.
+    match serde_json::from_str::<Value>(out.trim()) {
+        Ok(Value::Array(a)) => a,
+        _ => Vec::new(),
+    }
+}
+
+/// e.get('type') == 'llm' filter (Python would raise AttributeError on a
+/// non-object entry; lms always emits objects, so those are skipped).
+fn lms_llm_entries() -> Vec<Value> {
+    lms_ls_json()
+        .into_iter()
+        .filter(|e| e.get("type").and_then(Value::as_str) == Some("llm"))
+        .collect()
+}
+
+fn lms_str(e: &Value, k: &str) -> Option<String> {
+    e.get(k).and_then(Value::as_str).map(|s| s.to_string())
+}
+
+/// (e.get('displayName') or key, quant name or '') — shared by the
+/// identifier/filename/lookup derivations.
+fn lms_display(e: &Value, key: &str) -> (String, String) {
+    let display = lms_str(e, "displayName").filter(|s| !s.is_empty()).unwrap_or_else(|| key.to_string());
+    let quant = e
+        .get("quantization")
+        .and_then(|q| q.get("name"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    (display, quant)
+}
+
+/// _lms_load_key: a bare GGUF filename resolves to the registered
+/// modelKey via the displayName+quant derivation.
+fn lms_load_key(model: &str) -> String {
+    if model.is_empty() || !model.to_lowercase().ends_with(".gguf") {
+        return model.to_string();
+    }
+    let want = model.to_lowercase();
+    for e in lms_llm_entries() {
+        let key = lms_str(&e, "modelKey")
+            .filter(|s| !s.is_empty())
+            .or_else(|| lms_str(&e, "path").filter(|s| !s.is_empty()));
+        let key = match key {
+            Some(k) => k,
+            None => continue,
+        };
+        let (display, quant) = lms_display(&e, &key);
+        let base = display.replace(' ', "-");
+        let derived = if quant.is_empty() { format!("{base}.gguf") } else { format!("{base}-{quant}.gguf") };
+        if derived.to_lowercase() == want {
+            return key;
+        }
+    }
+    model.to_string()
+}
+
+fn lms_matches(e: &Value, model: &str) -> Option<String> {
+    let key = lms_str(e, "modelKey")?;
+    if model == key {
+        return Some(key);
+    }
+    let variants = e.get("variants").and_then(Value::as_array).cloned().unwrap_or_default();
+    if variants.iter().any(|v| v.as_str() == Some(model)) {
+        return Some(key);
+    }
+    None
+}
+
+/// _model_identifier: displayName (+ paramsString, + quant) display name.
+fn lms_model_identifier(model: &str) -> Option<String> {
+    for e in lms_llm_entries() {
+        let key = lms_matches(&e, model)?;
+        let (mut display, quant) = lms_display(&e, &key);
+        let params_s = lms_str(&e, "paramsString").filter(|s| !s.is_empty()).unwrap_or_default();
+        if !params_s.is_empty() && !display.to_lowercase().contains(&params_s.to_lowercase()) {
+            display = format!("{display} {params_s}");
+        }
+        if !quant.is_empty() {
+            display = format!("{display} ({quant})");
+        }
+        return Some(display);
+    }
+    None
+}
+
+/// _model_full_filename: '<displayName-kebab>-<quant>.gguf'.
+fn lms_model_full_filename(model: &str) -> Option<String> {
+    for e in lms_llm_entries() {
+        let key = lms_matches(&e, model)?;
+        let (display, quant) = lms_display(&e, &key);
+        let base = display.replace(' ', "-");
+        return Some(if quant.is_empty() { format!("{base}.gguf") } else { format!("{base}-{quant}.gguf") });
+    }
+    None
+}
+
+/// _gpu_count(): rocm-smi GPU[ ids (unique) first, else nvidia-smi -L lines.
+/// Same _extra_path() binary resolution as lms_ls_json.
+fn gpu_count() -> i64 {
+    let path_ov = [("PATH", extra_path())];
+    if let Some(bin) = which_extra("rocm-smi") {
+        let mut cmd = Command::new(bin);
+        cmd.arg("--showmemuse");
+        if let Some(out) = crate::hermes_card::run_bounded(&mut cmd, Duration::from_secs(10), &path_ov) {
+            if !out.is_empty() {
+                let mut ids = std::collections::HashSet::new();
+                for l in out.lines() {
+                    if l.contains("GPU[") {
+                        let head = l.split(']').next().unwrap_or("");
+                        ids.insert(head.split('[').nth(1).unwrap_or("").to_string());
+                    }
+                }
+                if !ids.is_empty() {
+                    return ids.len() as i64;
+                }
+            }
+        }
+    }
+    if let Some(bin) = which_extra("nvidia-smi") {
+        let mut cmd = Command::new(bin);
+        cmd.arg("-L");
+        if let Some(out) = crate::hermes_card::run_bounded(&mut cmd, Duration::from_secs(10), &path_ov) {
+            if !out.is_empty() {
+                return out.lines().filter(|l| !l.trim().is_empty()).count() as i64;
+            }
+        }
+    }
+    0
+}
+
+/// ~/.lmstudio/.internal/user-concrete-model-default-config/<parts…>.json —
+/// path rules of _write_kv_cache_config (bare single-segment keys have no
+/// derivable path).
+fn lm_model_config_path(model: &str) -> Option<PathBuf> {
+    let parts: Vec<&str> = model.trim().split('/').collect();
+    if parts.len() < 2 {
+        return None;
+    }
+    let mut p = PathBuf::from(expand("~/.lmstudio/.internal/user-concrete-model-default-config"));
+    for part in &parts[..parts.len() - 1] {
+        p.push(part);
+    }
+    p.push(format!("{}.json", parts[parts.len() - 1]));
+    Some(p)
+}
+
+const KV_QUANT_KEYS: [&str; 2] = [
+    "llm.load.llama.kCacheQuantizationType",
+    "llm.load.llama.vCacheQuantizationType",
+];
+
+/// PERF_MANAGED_KEYS.
+const PERF_MANAGED_KEYS: [&str; 9] = [
+    "llm.load.llama.flashAttention",
+    "llm.load.llama.acceleration.offloadRatio",
+    "llm.load.numCpuExpertLayersRatio",
+    "llm.load.offloadKVCacheToGpu",
+    "llm.load.llama.tryMmap",
+    "llm.load.llama.keepModelInMemory",
+    "llm.load.llama.evalBatchSize",
+    "llm.load.llama.physicalBatchSize",
+    "llm.load.llama.cpuThreadPoolSize",
+];
+
+/// json.dump(config, f, indent=2) — errors are the swallowed except-branch.
+fn lm_write_config(path: &Path, config: &Map<String, Value>) {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let text = match serde_json::to_string_pretty(&Value::Object(config.clone())) {
+        Ok(t) => t,
+        Err(_) => return,
+    };
+    let _ = std::fs::write(path, text);
+}
+
+fn lm_field_entry(key: &str, value: Value) -> Value {
+    json!({"key": key, "value": value})
+}
+
+fn lm_is_field(f: &Value, keys: &[&str]) -> bool {
+    f.as_object()
+        .and_then(|o| o.get("key"))
+        .and_then(Value::as_str)
+        .map(|k| keys.contains(&k))
+        .unwrap_or(false)
+}
+
+/// _write_kv_cache_config. 'auto' strips our fields from an EXISTING file
+/// (never creates one); a concrete quant merges them in (and force-enables
+/// flashAttention for quantized KV). Any type mismatch mid-way is the
+/// except-branch (silent give-up, file untouched).
+fn write_kv_cache_config(model: &str, kv: &Value) {
+    if model.is_empty() || kv.is_null() || kv.as_str() == Some("") {
+        return;
+    }
+    let path = match lm_model_config_path(model) {
+        Some(p) => p,
+        None => return,
+    };
+    let exists = path.exists();
+    if kv == "auto" {
+        if !exists {
+            return;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else { return };
+        let config = match serde_json::from_str::<Value>(&text) {
+            Ok(Value::Object(c)) => c,
+            _ => return,
+        };
+        // (config.get('load') or {}).get('fields'); a non-list is a no-op.
+        let fields = match config.get("load").and_then(Value::as_object).and_then(|l| l.get("fields")) {
+            Some(Value::Array(f)) => f.clone(),
+            _ => return,
+        };
+        let mut config = config;
+        if let Some(Value::Object(load)) = config.get_mut("load") {
+            if let Some(Value::Array(f)) = load.get_mut("fields") {
+                f.retain(|x| !lm_is_field(x, &KV_QUANT_KEYS));
+            }
+        }
+        let _ = fields;
+        lm_write_config(&path, &config);
+        return;
+    }
+    // makedirs happens even before the read (Python's os.makedirs is first).
+    let mut config: Map<String, Value> = if exists {
+        match std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        {
+            Some(Value::Object(c)) => c,
+            _ => Map::new(),
+        }
+    } else {
+        Map::new()
+    };
+    config.entry("preset".to_string()).or_insert_with(|| json!(""));
+    config
+        .entry("operation".to_string())
+        .or_insert_with(|| json!({"fields": []}));
+    let load_cfg = config
+        .entry("load".to_string())
+        .or_insert_with(|| json!({"fields": []}));
+    let load_obj = match load_cfg.as_object_mut() {
+        Some(o) => o,
+        None => return, // load_cfg.setdefault on a non-dict => swallowed AttributeError
+    };
+    let fields_slot = load_obj
+        .entry("fields".to_string())
+        .or_insert_with(|| json!([]));
+    let fields = match fields_slot.as_array_mut() {
+        Some(a) => a,
+        None => return, // fields[:] on a non-list => swallowed TypeError
+    };
+    fields.retain(|x| !lm_is_field(x, &KV_QUANT_KEYS));
+    fields.push(lm_field_entry(KV_QUANT_KEYS[0], json!({"checked": true, "value": kv.clone()})));
+    fields.push(lm_field_entry(KV_QUANT_KEYS[1], json!({"checked": true, "value": kv.clone()})));
+    let quantized = match kv {
+        Value::String(s) => s != "f16" && s != "bf16",
+        _ => true,
+    };
+    if quantized {
+        match fields.iter_mut().find(|f| lm_is_field(f, &["llm.load.llama.flashAttention"])) {
+            Some(Value::Object(f)) => {
+                f.insert("value".into(), json!(true));
+            }
+            _ => fields.push(lm_field_entry("llm.load.llama.flashAttention", json!(true))),
+        }
+    }
+    lm_write_config(&path, &config);
+}
+
+/// _write_perf_fields: strip PERF_MANAGED_KEYS plus every key the arms set,
+/// then append the merged arms in order. An existing file is always rewritten
+/// when there is anything to set; a missing file with nothing to set is a
+/// no-op (never created).
+fn write_perf_fields(model: &str, fields_to_set: &[(String, Value)]) {
+    if model.is_empty() {
+        return;
+    }
+    let path = match lm_model_config_path(model) {
+        Some(p) => p,
+        None => return,
+    };
+    let mut config: Map<String, Value> = if path.exists() {
+        match std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        {
+            Some(Value::Object(c)) => c,
+            _ => Map::new(),
+        }
+    } else {
+        if fields_to_set.is_empty() {
+            return;
+        }
+        Map::new()
+    };
+    config.entry("preset".to_string()).or_insert_with(|| json!(""));
+    config
+        .entry("operation".to_string())
+        .or_insert_with(|| json!({"fields": []}));
+    let load_cfg = config
+        .entry("load".to_string())
+        .or_insert_with(|| json!({"fields": []}));
+    let load_obj = match load_cfg.as_object_mut() {
+        Some(o) => o,
+        None => return,
+    };
+    let fields_slot = load_obj
+        .entry("fields".to_string())
+        .or_insert_with(|| json!([]));
+    let fields = match fields_slot.as_array_mut() {
+        Some(a) => a,
+        None => return,
+    };
+    let managed: Vec<&str> = PERF_MANAGED_KEYS
+        .into_iter()
+        .chain(fields_to_set.iter().map(|(k, _)| k.as_str()))
+        .collect();
+    fields.retain(|x| !lm_is_field(x, &managed));
+    for (k, v) in fields_to_set {
+        fields.push(lm_field_entry(k, v.clone()));
+    }
+    lm_write_config(&path, &config);
+}
+
+/// Python list-repr of ints for the baked heredoc literals.
+fn py_int_list(xs: &[i64]) -> String {
+    format!("[{}]", xs.iter().map(i64::to_string).collect::<Vec<_>>().join(", "))
+}
+
+pub(crate) async fn build_lmstudio(
+    key: &str,
+    model: &str,
+    params: &Map<String, Value>,
+    _svc: &Value,
+) -> Result<Regen, String> {
+    let lp = match loader_perf("lmstudio") {
+        Some(lp) => lp,
+        None => return Err("Loader not found: lmstudio".to_string()),
+    };
+    let port: i64 = 45987; // fixed_port
+    let ctx = match params.get("context_length") {
+        Some(v) if truthy_json(v) => py_int_val(v).ok_or_else(|| py_int_err(v))?,
+        _ => 102400i64,
+    };
+    let gpus_v: Value = match params.get("gpus") {
+        Some(v) if truthy_json(v) => v.clone(),
+        _ => json!([]),
+    };
+    let kv = match params.get("kv_cache_quant") {
+        Some(v) if truthy_json(v) => v.clone(),
+        _ => json!("auto"),
+    };
+    // Cards may store the bare GGUF filename; `lms load` only takes
+    // registered keys/variant ids.
+    let model = lms_load_key(model);
+    let model = if model.is_empty() { String::new() } else { model };
+    let identifier = if model.is_empty() { None } else { lms_model_identifier(&model) };
+    let full_filename = if model.is_empty() { None } else { lms_model_full_filename(&model) };
+    let ident_flag = match &identifier {
+        Some(id) if !id.is_empty() => format!(" --identifier \"{id}\""),
+        _ => String::new(),
+    };
+    write_kv_cache_config(&model, &kv);
+    let vendor = if which_extra("rocm-smi").is_some() {
+        "amd"
+    } else if which_extra("xpu-smi").is_some() {
+        "intel"
+    } else {
+        "nvidia"
+    };
+    let entries = perf_entries(params, lp, vendor);
+    let merged = perf_merge(&entries);
+    write_perf_fields(&model, &merged.fields);
+
+    let log_file = expand("~/logs/lmstudio.log");
+    let _ = std::fs::create_dir_all(Path::new(&log_file).parent().unwrap_or(Path::new(".")));
+
+    let load_cmd = if model.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "setsid bash -c 'lms load \"{model}\" --context-length {ctx} --parallel 1{ident_flag} -y || echo \"Model load failed\"' >> {log_file} 2>&1 < /dev/null &\necho \"LM Studio load started in the background (see {log_file})\"\n"
+        )
+    };
+
+    let gpu_config_block = if gpus_v.as_array().map(|a| !a.is_empty()).unwrap_or(truthy_json(&gpus_v))
+        && !model.is_empty()
+    {
+        let arr = gpus_v.as_array().cloned().ok_or_else(|| {
+            format!("'{}' object is not iterable", py_type_name(&gpus_v))
+        })?;
+        let mut wanted: Vec<i64> = Vec::new();
+        for g in &arr {
+            wanted.push(py_int_val(g).ok_or_else(|| py_int_err(g))?);
+        }
+        let others: Vec<i64> = (0..gpu_count()).filter(|g| !wanted.contains(g)).collect();
+        let strat_raw = match params.get("lmstudio_gpu_strategy") {
+            Some(v) if truthy_json(v) => py_str(v),
+            _ => "evenly".to_string(),
+        };
+        let lowered = strat_raw.trim().to_lowercase();
+        let strategy = if !["evenly", "priorityorder", "tensor"].contains(&lowered.as_str())
+            || wanted.len() < 2
+        {
+            "evenly".to_string()
+        } else {
+            match lowered.as_str() {
+                "priorityorder" => "priorityOrder".to_string(),
+                "tensor" => "tensor".to_string(),
+                _ => "evenly".to_string(),
+            }
+        };
+        let mut prio: Vec<i64> = Vec::new();
+        if let Some(v) = params.get("lmstudio_gpu_priority") {
+            if truthy_json(v) {
+                let arr = v
+                    .as_array()
+                    .cloned()
+                    .ok_or_else(|| format!("'{}' object is not iterable", py_type_name(v)))?;
+                for g in arr {
+                    let gi = py_int_val(&g).ok_or_else(|| py_int_err(&g))?;
+                    if wanted.contains(&gi) {
+                        prio.push(gi);
+                    }
+                }
+            }
+        }
+        let mut wsorted = wanted.clone();
+        wsorted.sort();
+        let mut psorted = prio.clone();
+        psorted.sort();
+        if psorted != wsorted {
+            prio = wanted.clone();
+        }
+        let split_value = format!(
+            "{{'strategy': '{}', 'disabledGpus': {}, 'priority': {}, 'customRatio': []}}",
+            strategy,
+            py_int_list(&others),
+            py_int_list(&prio),
+        );
+        format!(
+            r#"# Pin the model to GPU(s) {} with split strategy "{}"
+# (LM Studio's per-backend GPU split config — normally set in the GUI).
+# The writer prints 'yes' only when the on-disk config actually changed: the
+# daemon caches this file at startup, so a daemon restart is needed only then
+# (a restart unloads loaded models AND races the metrics collector — see below).
+GPU_CHANGED=$(python3 - "$HOME/.lmstudio/.internal/hardware-config.json" <<'PYEOF'
+import json, os, sys
+path = sys.argv[1]
+d = {{"json": [], "meta": {{"values": ["map"]}}}}
+if os.path.exists(path):
+    try:
+        d = json.load(open(path))
+    except Exception:
+        pass
+d.setdefault("json", [])
+d.setdefault("meta", {{"values": ["map"]}})
+wanted = {}
+others = {}
+split_value = {}
+changed = "no"
+if not d["json"]:
+    changed = "yes"
+for entry in d["json"]:
+    if not (isinstance(entry, list) and len(entry) == 2):
+        continue
+    backend, cfg = entry
+    if not isinstance(cfg, dict):
+        continue
+    fields = cfg.setdefault("fields", [])
+    for f in fields:
+        if isinstance(f, dict) and f.get("key") == "load.gpuSplitConfig":
+            if f.get("value") != split_value:
+                f["value"] = split_value
+                changed = "yes"
+            break
+    else:
+        fields.append({{"key": "load.gpuSplitConfig", "value": split_value}})
+        changed = "yes"
+json.dump(d, open(path, "w"), indent=2)
+print(changed)
+PYEOF
+)
+"#,
+            py_int_list(&wanted),
+            strategy,
+            // Python reprs baked into the heredoc:
+            py_int_list(&wanted),
+            py_int_list(&others),
+            split_value,
+        )
+    } else {
+        String::new()
+    };
+
+    // --- start script (byte-for-byte) -------------------------------------
+    let start = r#"#!/usr/bin/env bash
+set -euo pipefail
+mkdir -p "$(dirname @@LOG@@)"
+# The lms CLI needs its internal temp dir to exist (it is missing after some
+# reinstalls — lms load then fails with ENOENT on mkdtemp). Create it if not.
+mkdir -p "$HOME/.lmstudio/.internal/temp"
+# Select the inference runtime matching the GPU vendor (LM Studio otherwise
+# auto-picks, which can land on Vulkan/CPU and fail to load on some GPUs).
+if command -v rocm-smi >/dev/null 2>&1; then
+  RT=$(lms runtime ls 2>/dev/null | awk '{print $1}' | grep -i "amd-rocm" | head -1)
+elif command -v nvidia-smi >/dev/null 2>&1; then
+  RT=$(lms runtime ls 2>/dev/null | awk '{print $1}' | grep -i "nvidia-cuda" | head -1)
+else
+  RT=""
+fi
+[ -n "$RT" ] && lms runtime select "$RT" 2>/dev/null || true
+@@GPUBLOCK@@
+# Fast path: the model is already loaded.
+# NOTE: never `lms ... | grep -q` under pipefail — grep -q exits at the first
+# match, the node lms CLI then dies on EPIPE, and the pipeline fails even when
+# the text matched. Capture output and pattern-match in bash instead.
+PS_OUT=$(lms ps 2>/dev/null || true)
+if [ -n "@@MODEL@@" ] && [[ "$PS_OUT" == *"@@MODEL@@"* ]]; then
+  echo "LM Studio model already loaded"
+  exit 0
+fi
+# Fast path 2: a backgrounded load that has not finished yet. Start clicked
+# again while weights are still copying must not queue a second load, and must
+# not reach the daemon restart below (that would unload the load in flight).
+if [ -n "@@MODEL@@" ] && pgrep -f "lms load .*@@MODEL@@" >/dev/null 2>&1; then
+  echo "LM Studio load already in progress (see @@LOG@@)"
+  exit 0
+fi
+# Fast path 3: an API server is already listening on this port (e.g. a
+# previous card's server, or one left running after unload). Reuse it when the
+# GPU config on disk was already current and CORS is on — starting a second
+# server on the same port fails with 'port in use'.
+ST=$(lms server status 2>/dev/null || true)
+HDRS=$(curl -sI -m 5 -H "Origin: http://127.0.0.1:3000" "http://127.0.0.1:@@PORT@@/v1/models" 2>/dev/null || true)
+if [ "$GPU_CHANGED" != yes ] && [[ "$ST" == *"running on port @@PORT@@"* ]] && [[ "${HDRS@L}" == *"access-control"* ]]; then
+  echo "LM Studio server already running on port @@PORT@@ (reused; no daemon restart)"
+  @@LOAD@@
+  exit 0
+fi
+# GPU config changed (or no live server yet): restart the daemon so it loads
+# the new config at startup (this unloads any models currently loaded).
+lms server stop 2>/dev/null || true
+lms daemon down 2>/dev/null || true
+# Wait for the daemon to actually exit — a lingering llmster holds the port
+# and a second one would fight it for it.
+for _i in $(seq 1 10); do pgrep -x llmster >/dev/null || break; sleep 1; done
+# The metrics collector no longer respawns llmster itself (it waits for a
+# running server), so exactly one daemon comes up here.
+lms daemon up 2>/dev/null || true
+SERVER_UP=no
+for _i in $(seq 1 40); do
+  ST=$(lms server status 2>/dev/null || true)
+  if [[ "$ST" == *"running on port @@PORT@@"* ]] || curl -sf -m 2 "http://127.0.0.1:@@PORT@@/v1/models" >/dev/null 2>&1; then
+    SERVER_UP=yes
+    break
+  fi
+  # Only try to start a server while the port is still unclaimed (a bound
+  # port = llmster's own auto-start is still coming up — starting another
+  # one just fails with 'port in use').
+  if ! curl -s -o /dev/null -m 2 "http://127.0.0.1:@@PORT@@/" >/dev/null 2>&1; then
+    lms server start -p @@PORT@@ --cors >> @@LOG@@ 2>&1 || true
+  fi
+  sleep 1
+done
+if [ "$SERVER_UP" != yes ]; then
+  echo "LM Studio server did not come up on port @@PORT@@ (see @@LOG@@)" >&2
+  exit 1
+fi
+echo "LM Studio server running on port @@PORT@@"
+@@LOAD@@
+"#
+        .replace("@@LOG@@", &log_file)
+        .replace("@@GPUBLOCK@@", &gpu_config_block)
+        .replace("@@MODEL@@", &model)
+        .replace("@@PORT@@", &port.to_string())
+        .replace("@@LOAD@@", &load_cmd);
+
+    // --- stop script (byte-for-byte) --------------------------------------
+    let esc = {
+        let base = match (&full_filename, &model) {
+            (Some(f), _) => f.clone(),
+            (None, m) if !m.is_empty() => m.clone(),
+            _ => String::new(),
+        };
+        base.replace('.', r"\\.")
+    };
+    let stop = r#"#!/usr/bin/env bash
+set -euo pipefail
+# Stop the server (unloads any loaded models with it).
+lms server stop 2>/dev/null || true
+# Kill this model's llama-server backend process (serves on a random port).
+# This is separate from the LM Studio server and is NOT killed by
+# `lms server stop`. Anchored to the model filename so stopping one card
+# can't kill another card's backend (they share one server on :45987).
+# Quote balance matters here: one opening and one closing quote, nothing else.
+# A duplicated closing quote left bash reading the remainder of the script as
+# one string, so the script died with `syntax error near unexpected token '('`
+# on the last echo and Stop did nothing at all (LM Studio kept serving).
+LLAMA_PIDS=$(pgrep -f "llama-server.*\.lmstudio/models.*@@ESC@@" 2>/dev/null || true)
+if [ -n "$LLAMA_PIDS" ]; then
+    echo "$LLAMA_PIDS" | xargs kill 2>/dev/null || true
+fi
+# Shut down the headless daemon (or close the GUI app in GUI mode)
+lms daemon down 2>/dev/null || true
+# Also shut the GUI app down if it's still running (GUI mode fallback).
+# TERM, wait, then KILL: kill -9 on the AppImage while it is mid-shutdown is
+# what turned the journal into a SIGSEGV/SIGBUS coredump storm (Dec 7 stop:
+# systemd logged 229 lm-studio + 19 AppImage + 5 llmster left-over processes
+# and a burst of dumps), and it can leave LM Studio's config/state files
+# half-written — which is the kind of thing that makes yesterday's working card
+# fail to load after a reboot.
+GUI_PIDS=$(ps aux | grep "lm-studio --run-as-service" | grep -v grep | awk '{print $2}' || true)
+if [ -n "$GUI_PIDS" ]; then
+    echo "$GUI_PIDS" | xargs kill 2>/dev/null || true
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        STILL=$(pgrep -f "lm-studio --run-as-service" 2>/dev/null || true)
+        [ -z "$STILL" ] && break
+        sleep 1
+    done
+    STILL=$(pgrep -f "lm-studio --run-as-service" 2>/dev/null || true)
+    if [ -n "$STILL" ]; then
+        echo "$STILL" | xargs kill -9 2>/dev/null || true
+    fi
+fi
+echo "LM Studio stopped (server + daemon + backend)"
+"#
+    .replace("@@ESC@@", &esc);
+
+    let (start_path, stop_path) =
+        write_scripts(&start, &stop, key).map_err(|e| format!("{key} script write failed: {e}"))?;
+
+    // perf_preset normalization for the card (list kept verbatim; a scalar
+    // 'default'/falsy collapses to [], anything else wraps to [v]).
+    let perf_list = match params.get("perf_preset") {
+        Some(Value::Array(a)) => Value::Array(a.clone()),
+        Some(v) if v.is_null() || !truthy_json(v) || v == "default" => json!([]),
+        Some(v) => json!([v.clone()]),
+        None => json!([]),
+    };
+
+    let mut dp = Map::new();
+    dp.insert("gpus".into(), gpus_v);
+    dp.insert("port".into(), json!(port));
+    dp.insert("context_length".into(), json!(ctx));
+    dp.insert("kv_cache_quant".into(), kv);
+    dp.insert("perf_preset".into(), perf_list);
+    if truthy_json(params.get("lmstudio_gpu_strategy").unwrap_or(&Value::Null)) {
+        dp.insert("lmstudio_gpu_strategy".into(), params["lmstudio_gpu_strategy"].clone());
+    }
+    if truthy_json(params.get("lmstudio_gpu_priority").unwrap_or(&Value::Null)) {
+        dp.insert("lmstudio_gpu_priority".into(), params["lmstudio_gpu_priority"].clone());
+    }
+
+    let full_name = full_filename
+        .clone()
+        .or_else(|| identifier.clone())
+        .or_else(|| if model.is_empty() { None } else { Some(model.clone()) })
+        .unwrap_or_default();
+    let display = full_filename
+        .clone()
+        .or_else(|| identifier.clone())
+        .or_else(|| if model.is_empty() { None } else { Some(model.clone()) })
+        .unwrap_or_default();
+    let process_pattern = match &full_filename {
+        Some(f) => format!("llama-server.*\\.lmstudio/models.*{}", f.replace('.', r"\.")),
+        None => "llama-server.*\\.lmstudio/models".to_string(),
+    };
+
+    let mut service = Map::new();
+    service.insert("name".into(), json!(format!("LM Studio ({display}) (port {port})")));
+    service.insert("start_script".into(), json!(start_path.clone()));
+    service.insert("stop_script".into(), json!(stop_path.clone()));
+    service.insert("process_pattern".into(), json!(process_pattern));
+    service.insert("log_file".into(), json!(log_file));
+    service.insert("loader".into(), json!("lmstudio"));
+    service.insert("generated".into(), json!(true));
+    service.insert("model".into(), json!(model));
+    service.insert("full_name".into(), json!(full_name));
     service.insert("default_params".into(), Value::Object(dp));
     Ok(Regen { service: Value::Object(service), start_path, stop_path })
 }
