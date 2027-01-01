@@ -16,6 +16,7 @@ import time
 import psutil
 
 IS_WINDOWS = sys.platform == 'win32'
+IS_MAC = sys.platform == 'darwin'
 REPO_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # Signals that exist on BOTH shards, resolved once. Windows has no SIGKILL, and
@@ -224,6 +225,17 @@ def cpu_name():
                 return str(winreg.QueryValueEx(k, 'ProcessorNameString')[0]).strip()
         except OSError:
             return ''
+    if IS_MAC:
+        for key in ('machdep.cpu.brand_string', 'hw.model'):
+            try:
+                name = subprocess.check_output(
+                    ['/usr/sbin/sysctl', '-n', key],
+                    stderr=subprocess.DEVNULL, text=True, timeout=2).strip()
+            except (OSError, subprocess.SubprocessError, UnicodeError):
+                continue
+            if name:
+                return name
+        return ''
     try:
         with open('/proc/cpuinfo') as f:
             for line in f:
