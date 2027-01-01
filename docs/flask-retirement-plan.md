@@ -74,12 +74,14 @@ retirement itself uses the same primitive to turn Flask off.
 
 1. **I.3 updater apply/rollback + the self-restart primitive. ✅ done 2027-01-01** —
    `tests/test_shell_parity_phase_i3.py` (oracle = the Python handlers, same harness style as
-   i2a–i2g) passes byte-equal on both responses and on the whole fixture state, and the live
-   shell answers both POSTs. The live apply→restart→`/api/health` round-trip is deliberately
-   NOT run against the real checkout (its `git pull` would move a working tree that carries
-   uncommitted port work); the restart primitive is proven against a fixture checkout plus a
-   throwaway systemd unit. At the flip, set `MANAGER_RESTART_UNITS=llm-manager-rust` and
-   `MANAGER_UPDATE_BRANCH=rust-port` on the Rust unit.
+   i2a–i2g) passes byte-equal on both responses and on the whole fixture state; the shell
+   registers both POSTs (commit 29feacb2) but `:3000` still runs the I.2g build until the unit
+   restarts, so treat them as UNDEPLOYED until `ExecMainStartTimestamp` moves. The live
+   apply→restart→`/api/health` round-trip is deliberately NOT run against the real checkout
+   (its `git pull` would move a working tree that carries uncommitted port work); the restart
+   primitive is proven against a fixture checkout plus a throwaway systemd unit. At the flip,
+   set `MANAGER_RESTART_UNITS=llm-manager-rust` and `MANAGER_UPDATE_BRANCH=rust-port` on the
+   Rust unit.
 2. **The two lite-loop rails** (gateway-rail keepalive, OpenViking supervision) move into the
    shell's supervisor. Then each supervised child gets a `MANAGER_*_OWNER` drop-in plus its own
    unit/cgroup cap instead of living in Flask's cgroup (§1).
@@ -123,3 +125,32 @@ collector into the card's start/stop instead of `default.target`.
 `platform_compat.py` (done, G.14), Windows parity (win-gate stays 0 warn), and the sub-apps
 TrainCenter (:9120) / BenchCenter (:9121) — 52 routes that never enter the write ledger
 because they are separate processes; they are a separate decision, not a Flask blocker.
+
+## 7. Live RAM hazards found while porting I.3 (2027-01-01) — fix awaiting j's call
+
+**Probing the LM Studio card charges LM Studio's daemon to the Manager's cgroup.**
+The live card `lmstudio_qwen3_5_9b_q4_k_m_gguf` (loader `lmstudio`, port 45987) is
+probed/listed with `lms ls --json`, and LM Studio's CLI auto-starts its daemon:
+`llmster` 730 MB + two `~/.lmstudio/.internal/utils/node` workers ~190 MB. The daemon
+double-forks (reparented to `systemd --user`) but **keeps the spawner's cgroup**, so it
+was charged to `vllm-manager-backend.service`, whose `memory.peak` read **12 GB** against
+a 6 GB `memory.max` (and `memory.swap.max = 0`). Both engines invoke it:
+`loaders/lmstudio.py` (`detect`, `list_models`) and Rust (`model_loaders.rs:588`,
+`hermes_card.rs:184`) — exactly the leak §5 warned the port would inherit.
+Interim: killed the idle daemon (nothing was listening on :1234/:45987) — anon in the
+Flask unit fell 855 MiB → 338 MiB.
+
+Durable options (not applied — product decision):
+1. **TCP-gate the passive probes** (skip `lms` unless the LM Studio server port is
+   listening) and **scope-wrap** the calls that must run
+   (`systemd-run --user --scope --unit=llmstudio-cli -p MemoryMax=…`) so a daemon the
+   Manager provokes lives in its own capped transient unit;
+2. scope-wrap every `lms` call only;
+3. retire the card (the :45987 engine is llama.cpp now) — then nothing probes it.
+
+**Second finding, same category:** the parity suite is itself a swap spike source. One
+`pytest tests/ -q` process held **18.2 GB VmSwap** (matching the "swap went to like 17 GB"
+report); when it ended, charged swap fell from ~35 GiB to ~3 GiB and `pswpout` for the
+whole boot is only 6.6 GB — i.e. the spike is the suite, not a service leak. Future full
+runs should take a capped transient scope (`systemd-run --user --scope -p MemoryMax=…
+-p MemorySwapMax=0`) or run in shards; the culprit test is not yet identified.
