@@ -2514,6 +2514,42 @@ Ranking:
   injected seams, so no unit test can ask the live host which units it runs or
   bounce the Manager it runs under; the restart itself is proven against the
   shim. route_ledger 58 SHELL / 80 RELAY of 138 (was 56/82).
+- M.1 Media docker trio (`media_docker.rs`; flag `MANAGER_MEDIA_OWNER=shell`,
+  routes `cfg(unix)`). `POST /api/media/radiance/start`,
+  `/api/media/paiton/start` and `/api/media/stop` — the two self-contained
+  docker engines. They are not services.json cards (no WATCHDOG row, no
+  `_watchdog_tick` interest), so unlike launcher start/stop this trio needs
+  only the shell-side flag; nothing in Flask keeps state about them.
+  * Validation ORDER is the answer: the start routes answer the docker-CLI
+    guard before they touch the body, while `media_stop` resolves the container
+    name first (400 `engine=radiance or paiton+slug required`) and only then
+    the guard. A fixture that prepends an empty stub dir to PATH tests nothing —
+    real docker is still on PATH; the no-docker case replaces PATH.
+  * `int(body.get('port') or MEDIA_*_PORT)` means 0/`""`/false/`[]` are "not
+    given", while `gpu` has no such fallback: `gpu=""` raises ValueError and
+    `gpu=[]` TypeError, and both ride the global handler's 500 envelope. The
+    split between those two exception names is CPython's (`int_kind`).
+  * Radiance's gpu cards never reach argv — they go into the generated
+    `radiance_media.yaml` (list truncated to two cards, `tp: 1`), so that file's
+    bytes are part of the contract and the test compares them.
+  * Paiton's MiniMax arm emits `--group-add <kfd gid> --group-add video
+    --user uid:gid -e HOME=/tmp`; the gid comes from the real
+    `stat -c %g /dev/kfd`, so `stat` stays out of the stub dir and both engines
+    read the same host.
+  * `PAITON_MEDIA[...]['cache'] = str(Path.home()/...)` is evaluated at IMPORT
+    time (app.py:16894), so pinning HOME afterwards moves only the shell. The
+    fixture rewrites that entry into the fixture home and says why: on the live
+    box both processes share one HOME, so this is harness bias, not a port gap.
+  Parity: `tests/test_shell_parity_phase_m1.py` (14) compares HTTP status, raw
+  JSON bytes, the docker argv each engine asked a PATH shim to log, and the
+  generated yaml bytes; `norm()` folds ONLY the per-engine stub path (argv[0])
+  and the per-engine repo root. Nothing real was started — no pull, no container.
+  Harness trap that cost a cycle: `cargo build --release -p manager-server`
+  does NOT relink `target/release/manager`, which is the binary the suite
+  spawns. Every M.1 route honestly relayed and the failures read like engine
+  bugs. Build `-p manager` after any manager-server edit.
+  Windows is not ported (uid/gid, `/dev/kfd`, docker CLI shapes), so all three
+  relay there. route_ledger 61 SHELL / 77 RELAY of 138 (was 58/80).
 - I.4 Installer job engine (cold; jobs thread). Blocks Flask death.
 - I.5 Peers serving (/api/peer/*), log-tail synthesis, and the remaining long
   tail. Flask removed when this closes.

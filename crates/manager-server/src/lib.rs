@@ -80,6 +80,7 @@ pub mod searxng;
 pub mod live_ctx;
 #[cfg(unix)]
 pub mod media_backends_gen;
+pub mod media_docker;
 pub mod launcher;
 #[cfg(unix)]
 pub mod loader_schemas_gen;
@@ -843,6 +844,24 @@ pub async fn run() {
         .route(
             "/api/comfyui/stop",
             axum::routing::post(comfyui::handle_stop).fallback(api_any),
+        );
+    // Phase M.1: the Docker media engines (Radiance + Paiton start, media
+    // stop). Relay untouched unless MANAGER_MEDIA_OWNER=shell; Windows never
+    // registers them (the engines cannot run there — that is what the guard
+    // text says on the Python side).
+    #[cfg(unix)]
+    let app = app
+        .route(
+            "/api/media/radiance/start",
+            axum::routing::post(media_docker::handle_radiance_start).fallback(api_any),
+        )
+        .route(
+            "/api/media/paiton/start",
+            axum::routing::post(media_docker::handle_paiton_start).fallback(api_any),
+        )
+        .route(
+            "/api/media/stop",
+            axum::routing::post(media_docker::handle_media_stop).fallback(api_any),
         );
     // Phase G (launcher stop): the card Stop engine. Start joined as G.7:
     // the shell answers the mechanical arms; cards with a `model` field and

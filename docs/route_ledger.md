@@ -8,7 +8,7 @@ the verbs that layer does not carry — so a route counts as SHELL when the shel
 registers its method, and as RELAY when it falls through to
 `/api/{*rest} -> any(api_any)`. Regenerate with `tools/gen_route_ledger.py`._
 
-**58 answered by the shell · 80 relayed to the Python backend · 138 non-GET routes**
+**61 answered by the shell · 77 relayed to the Python backend · 138 non-GET routes**
 
 | route | app.py handler | body | answers | why |
 |---|---|---|---|---|
@@ -102,9 +102,9 @@ registers its method, and as RELAY when it falls through to
 | `/api/media/backend/stop` POST | `media_backend_stop` | 26 ln | RELAY | not registered — the generic relay answers |
 | `/api/media/gallery/reveal` POST | `media_gallery_reveal` | 4 ln | SHELL | `handle_reveal` answers in the shell |
 | `/api/media/gallery/trash` POST | `media_gallery_trash` | 12 ln | SHELL | `handle_trash` answers in the shell |
-| `/api/media/paiton/start` POST | `paiton_media_start` | 35 ln | RELAY | not registered — the generic relay answers |
-| `/api/media/radiance/start` POST | `radiance_media_start` | 34 ln | RELAY | not registered — the generic relay answers |
-| `/api/media/stop` POST | `media_stop` | 19 ln | RELAY | not registered — the generic relay answers |
+| `/api/media/paiton/start` POST | `paiton_media_start` | 35 ln | SHELL | `media_docker::handle_paiton_start` answers in the shell |
+| `/api/media/radiance/start` POST | `radiance_media_start` | 34 ln | SHELL | `media_docker::handle_radiance_start` answers in the shell |
+| `/api/media/stop` POST | `media_stop` | 19 ln | SHELL | `media_docker::handle_media_stop` answers in the shell |
 | `/api/model-access/db` POST | `model_access_db` | 51 ln | RELAY | not registered — the generic relay answers |
 | `/api/model-access/friend` POST | `model_access_friend_mint` | 36 ln | RELAY | not registered — the generic relay answers |
 | `/api/model-access/friend/revoke` POST | `model_access_friend_revoke` | 10 ln | RELAY | not registered — the generic relay answers |
@@ -153,7 +153,7 @@ registers its method, and as RELAY when it falls through to
 
 ## What the relayed routes are
 
-- **12 process-control routes** (per-card `start`/`stop`, `stop_all`, ComfyUI,
+- **9 process-control routes** (per-card `start`/`stop`, `stop_all`, ComfyUI,
   media backends, endpoint restarts, benchmark runs). Today these need the backend's
   in-process state: `stop_service` (app.py:4438) writes the in-memory `WATCHDOG` table
   so a requested stop is not read as a crash, and reaches `_stop_harness` (the chat-
