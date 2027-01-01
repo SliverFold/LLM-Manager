@@ -2069,3 +2069,36 @@ edge shapes (missing/foreign/dir path, t=nan/inf/garbage/0); file full +
 byte-equal incl Cache-Control after the middleware fix; trash five bodies
 (normalized dest token); reveal non-gallery only (never opens a window).
 Unit: cache_gc aging via utimensat. 226/226 lib, Windows gate zero-warn.
+
+## G.7d: docker START surfaces pinned by parity (2026-12-31)
+
+The G.6 ledger left 'docker start surfaces' open: launcher.rs HAD the whole
+chain (own_stale_holder docker arm, clear_stale_container,
+containers_on_port, card_for_container, docker_proxy_holders,
+docker-branch port_holder_report, docker_claim_guard) but the g7start suite
+never INVOKED it — no fixture named a container. Now closed by three tests
+in tests/test_shell_parity_phase_g7start.py (g7d*):
+- g7d1 own container 'created' + port held by its listener -> inspect OK ->
+  docker rm -f -> port frees -> start ok; bytes equal, routes bell 1/1.
+- g7d2 port held by ANOTHER tracked card's container -> 409 byte-identical,
+  message names container/state/'card <key>'/advice; the container is left
+  untouched in BOTH engines.
+- g7d3 port held by an untracked leftover (deleted card) -> own-name inspect
+  fails, stray cleared via rm -f, start proceeds; bytes equal.
+Harness: PATH docker stub answering app.py's EXACT calls (ps -a --filter
+name=^/N$ --format {{.Status}} / inspect --format {{.State.Status}} /
+ps -a {{.Names}}|{{.State}}|{{.Ports}} / rm -f); the fake container's port
+holder is a REAL listener python process whose pid the stub kills on rm, so
+the 150 s wait-loop exits on the first check instead of racing a deadline.
+Fidelity detail the fixture tripped: start reads the port from
+default_params.port (top-level 'port' is NOT in the chain) — the ladder
+silently used 8000 until the fixture set default_params.
+Not wall-clock tested: the docker-proxy holder branch (both engines scan
+the live process table; the rig's docker-proxy cmdlines carry
+-use-listen-fd and NO -proxy-listen, so the shell's extra '-proxy-listen
+means a health-check proxy, skip' filter never fires here; python instead
+records an unused daemon_socket flag). Reviewed equivalent on this rig; a
+docker version that DOES emit -proxy-listen would diverge.
+Radiance old_claim VRAM wait + radiance settle + _llama_cpp_context_guard
+stay relay-gated (shell_can_start), as documented in G.7.
+Full parity 1174/1174 (1171 + 3), 226/226 lib.

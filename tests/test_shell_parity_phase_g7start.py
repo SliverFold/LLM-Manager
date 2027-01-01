@@ -11,16 +11,25 @@ Flag ON         -> cards with a `model` field (regen path) and loaders
 Safety: no real model is ever served — model-bearing and gated cards only
 relay; executing cards run stub bash scripts. The docker claim guard is
 neutralized on BOTH engines (oracle: _gpu_free_gb -> {}; shell: an empty
-MANAGER_DRM_DIR), so nothing depends on live VRAM at test time. No fixture
-names a container, so the docker start-clear branches stay uninvoked (the
-stop-side g7 file pins the docker stub pattern).
+MANAGER_DRM_DIR), so nothing depends on live VRAM at test time. The docker
+start-clear branches are pinned by the g7d* tests below: a PATH stub answers
+app.py's EXACT docker calls (ps -a --filter / inspect {{.State.Status}} /
+ps -a {{.Names}}|{{.State}}|{{.Ports}} / rm -f), and the 'container' holding
+the port is a real listener process the stub kills on rm, so the port really
+frees and the start really proceeds. The docker-proxy branch is NOT wall-
+clock tested: both engines scan the real process table for docker-proxy and
+the live docker-proxy cmdlines (-use-listen-fd, no -proxy-listen) were
+reviewed against both implementations instead.
 
 Run: .venv/bin/python -m pytest tests/test_shell_parity_phase_g7start.py
 """
 import json
+import os
 import re
 import socket
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 import requests
@@ -412,6 +421,266 @@ def test_port_in_use_409_holder_report(tmp_path):
             sh.stop()
 
 
+# ---- docker start-clear branches (g7d*) ---------------------------------
+# The stub answers ONLY app.py's exact start-path docker calls; a fake
+# 'container' publishing a port is a real listener process, and 'rm -f'
+# kills it so the port genuinely frees (no 150 s deadline races).
+DOCKER_STUB = r"""#!/bin/bash
+fmt=""
+filter=""
+prev=""
+for a in "$@"; do
+  case "$prev" in --format) fmt="$a";; --filter) filter="$a";; esac
+  prev="$a"
+done
+D="$G7_DOCKER_DIR"
+case "$1" in
+  ps)
+    if [ -n "$filter" ]; then
+      name=$(echo "$filter" | sed 's#^name=\^/\(.*\)\$$#\1#')
+      [ -f "$D/up_$name" ] && awk '{print $2}' "$D/up_$name"
+      exit 0
+    fi
+    for f in "$D"/up_*; do
+      [ -e "$f" ] || continue
+      awk '{print $1"|"$2"|"$3}' "$f"
+    done
+    exit 0;;
+  inspect)
+    nm="$2"
+    if [ -f "$D/up_$nm" ]; then
+      read -r _ st _ < "$D/up_$nm"
+      echo "$st"
+      exit 0
+    fi
+    echo "Error: No such object: $nm" >&2
+    exit 1;;
+  rm)
+    nm="$3"
+    if [ -f "$D/up_$nm" ] && [ -f "$D/pid_$nm" ]; then
+      kill -9 "$(cat "$D/pid_$nm")" 2>/dev/null || true
+    fi
+    rm -f "$D/up_$nm"
+    exit 0;;
+  *) exit 0;;
+esac
+"""
+
+
+def docker_env(mp, tmp_path):
+    """PATH stub + G7_DOCKER_DIR for BOTH engines (flask subprocess and the
+    shell process inherit os.environ; Shell copies it at construction)."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    stub = bin_dir / "docker"
+    stub.write_text(DOCKER_STUB)
+    stub.chmod(0o755)
+    dd = tmp_path / "docker-state"
+    dd.mkdir(exist_ok=True)
+    mp.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    mp.setenv("G7_DOCKER_DIR", str(dd))
+    return dd
+
+
+def ctr_up(dd, name, port):
+    (dd / f"up_{name}").write_text(f"{name} created 127.0.0.1:{port}->8080/tcp\n")
+
+
+def ctr_up_running(dd, name, port):
+    (dd / f"up_{name}").write_text(f"{name} running 127.0.0.1:{port}->8080/tcp\n")
+
+
+def start_card(tmp_path, key, port, extra=None):
+    """One container card; `extra` adds SIBLING cards (e.g. a foreign owner)."""
+    scripts = tmp_path / f"scripts-{key}"
+    scripts.mkdir(exist_ok=True)
+    ok = scripts / "start_ok.sh"
+    ok.write_text(START_OK)
+    ok.chmod(0o755)
+    card = {"name": key, "kind": "vllm", "container_name": key, "port": port,
+            "default_params": {"port": port},
+            "start_script": str(ok), "enabled": True}
+    cards = {key: card}
+    if extra:
+        cards.update(extra)
+    return cards
+
+
+def hold_port(port, pidfile):
+    """Real LISTEN holder for the fake container; writes its pid."""
+    p = subprocess.Popen(
+        [sys.executable, "-c",
+         f"import socket,time\n"
+         f"s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR,1)\n"
+         f"s.bind(('127.0.0.1',{port})); s.listen(1)\n"
+         f"open({str(pidfile)!r},'w').write(str(__import__('os').getpid()))\n"
+         f"time.sleep(120)"])
+    time.sleep(1.2)  # past the 1 s proc/port scan TTL on both engines
+    return p
+
+
+def test_docker_stale_container_start_parity(tmp_path):
+    """Own container 'created', its port still held by it: the start clears
+    it (inspect OK -> rm -f -> port frees) and succeeds identically."""
+    import app as appmod
+    from _pytest.monkeypatch import MonkeyPatch
+
+    tag = "g7d1"
+    home = tmp_path / "home"
+    home.mkdir()
+    mp = MonkeyPatch()
+    be = FakeBackend()
+    sh = None
+    listeners = []
+    try:
+        dd = docker_env(mp, tmp_path)
+        cards_o = start_card(tmp_path, f"{tag}ctr", free_port())
+        port = cards_o[f"{tag}ctr"]["port"]
+        cfg_o = make_cfg(tmp_path, "cfg-o", cards_o)
+        oracle_env(mp, appmod, cards_o, cfg_o, [])
+        ctr_up(dd, f"{tag}ctr", port)
+        ls = hold_port(port, dd / f"pid_{tag}ctr")
+        listeners.append(ls)
+        tc = appmod.app.test_client()
+        o = tc.post(f"/api/service/{tag}ctr/start", json={})
+        assert o.status_code == 200, o.get_data()
+        assert not (dd / f"up_{tag}ctr").exists()
+        ls.wait(timeout=5)  # the stub really killed the holder
+
+        cards_s = start_card(tmp_path, f"{tag}ctr", port)  # same port
+        cfg_s = make_cfg(tmp_path, "shell-cfg", cards_s)
+        sh = Shell(be.origin, str(home), launcher_owner=True, config_dir=cfg_s,
+                   extra_env={"MANAGER_DRM_DIR": str(tmp_path / "nodrm")})
+        ctr_up(dd, f"{tag}ctr", port)
+        ls2 = hold_port(port, dd / f"pid_{tag}ctr")
+        listeners.append(ls2)
+        s = requests.post(sh.origin + f"/api/service/{tag}ctr/start",
+                          json={}, timeout=30)
+        assert s.status_code == 200, s.content
+        assert norm(o.get_json()) == norm(s.json()), (o.get_json(), s.json())
+        assert not (dd / f"up_{tag}ctr").exists()
+        ls2.wait(timeout=5)
+        bells = [h for h in be.hits if h[1] == "/api/gateway/routes-changed"]
+        assert len(bells) == 1
+    finally:
+        mp.undo()
+        for p in listeners:
+            try:
+                p.kill()
+            except Exception:
+                pass
+        if sh:
+            sh.stop()
+
+
+def test_docker_foreign_tracked_container_409(tmp_path):
+    """Port held by ANOTHER card's running container: identical 409 naming
+    the container, its state, its owning card and the advice."""
+    import app as appmod
+    from _pytest.monkeypatch import MonkeyPatch
+
+    tag = "g7d2"
+    home = tmp_path / "home"
+    home.mkdir()
+    mp = MonkeyPatch()
+    be = FakeBackend()
+    sh = None
+    listeners = []
+    try:
+        dd = docker_env(mp, tmp_path)
+        foreign = f"{tag}foreign"
+        cards_o = start_card(tmp_path, f"{tag}card", free_port(),
+                             extra={foreign: {"name": "G7 Foreign Card",
+                                              "kind": "vllm",
+                                              "container_name": foreign,
+                                              "port": 8932, "enabled": False}})
+        port = cards_o[f"{tag}card"]["port"]
+        cfg_o = make_cfg(tmp_path, "cfg-o", cards_o)
+        oracle_env(mp, appmod, cards_o, cfg_o, [])
+        ctr_up_running(dd, foreign, port)
+        listeners.append(hold_port(port, dd / f"pid_{foreign}"))
+        tc = appmod.app.test_client()
+        o = tc.post(f"/api/service/{tag}card/start", json={})
+        assert o.status_code == 409, o.get_data()
+        assert (dd / f"up_{foreign}").exists(), "oracle cleared a tracked container"
+
+        cards_s = start_card(tmp_path, f"{tag}card", port,
+                             extra={foreign: {"name": "G7 Foreign Card",
+                                              "kind": "vllm",
+                                              "container_name": foreign,
+                                              "port": 8932, "enabled": False}})
+        cfg_s = make_cfg(tmp_path, "shell-cfg", cards_s)
+        sh = Shell(be.origin, str(home), launcher_owner=True, config_dir=cfg_s,
+                   extra_env={"MANAGER_DRM_DIR": str(tmp_path / "nodrm")})
+        s = requests.post(sh.origin + f"/api/service/{tag}card/start",
+                          json={}, timeout=30)
+        assert s.status_code == 409, s.content
+        assert o.get_data() == s.content, (o.get_data(), s.content)
+        msg = s.json()["message"]
+        assert f"container '{foreign}' [running, card {foreign}]" in msg, msg
+        assert f"docker rm -f {foreign}" in msg, msg
+        assert (dd / f"up_{foreign}").exists(), "shell cleared a tracked container"
+    finally:
+        mp.undo()
+        for p in listeners:
+            try:
+                p.kill()
+            except Exception:
+                pass
+        if sh:
+            sh.stop()
+
+
+def test_docker_untracked_leftover_cleared(tmp_path):
+    """Port held by a DELETED card's leftover container: inspect of our own
+    name fails, the stray is untracked -> rm -f clears it and the start
+    proceeds identically."""
+    import app as appmod
+    from _pytest.monkeypatch import MonkeyPatch
+
+    tag = "g7d3"
+    home = tmp_path / "home"
+    home.mkdir()
+    mp = MonkeyPatch()
+    be = FakeBackend()
+    sh = None
+    listeners = []
+    try:
+        dd = docker_env(mp, tmp_path)
+        stray = f"{tag}leftover"
+        cards_o = start_card(tmp_path, f"{tag}card", free_port())
+        port = cards_o[f"{tag}card"]["port"]
+        cfg_o = make_cfg(tmp_path, "cfg-o", cards_o)
+        oracle_env(mp, appmod, cards_o, cfg_o, [])
+        ctr_up(dd, stray, port)  # no card owns it
+        listeners.append(hold_port(port, dd / f"pid_{stray}"))
+        tc = appmod.app.test_client()
+        o = tc.post(f"/api/service/{tag}card/start", json={})
+        assert o.status_code == 200, o.get_data()
+        assert not (dd / f"up_{stray}").exists()
+
+        cards_s = start_card(tmp_path, f"{tag}card", port)
+        cfg_s = make_cfg(tmp_path, "shell-cfg", cards_s)
+        sh = Shell(be.origin, str(home), launcher_owner=True, config_dir=cfg_s,
+                   extra_env={"MANAGER_DRM_DIR": str(tmp_path / "nodrm")})
+        ctr_up(dd, stray, port)
+        listeners.append(hold_port(port, dd / f"pid_{stray}"))
+        s = requests.post(sh.origin + f"/api/service/{tag}card/start",
+                          json={}, timeout=30)
+        assert s.status_code == 200, s.content
+        assert norm(o.get_json()) == norm(s.json()), (o.get_json(), s.json())
+        assert not (dd / f"up_{stray}").exists()
+    finally:
+        mp.undo()
+        for p in listeners:
+            try:
+                p.kill()
+            except Exception:
+                pass
+        if sh:
+            sh.stop()
+
+
 if __name__ == "__main__":
     import tempfile
     for fn in (test_flag_off_relays_bytes_untouched,
@@ -419,7 +688,10 @@ if __name__ == "__main__":
                test_running_and_missing_shapes,
                test_script_success_failure_parity,
                test_save_as_default_rewrites_services_json,
-               test_port_in_use_409_holder_report):
+               test_port_in_use_409_holder_report,
+               test_docker_stale_container_start_parity,
+               test_docker_foreign_tracked_container_409,
+               test_docker_untracked_leftover_cleared):
         with tempfile.TemporaryDirectory() as d:
             fn(Path(d))
         print("OK", fn.__name__)
