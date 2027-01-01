@@ -2264,8 +2264,24 @@ Ranking:
   every "still relays" fixture must move with it or the suite reddens
   on a now-correct answer. Suite: i2d 2/2, full tests/ 1196 pass/108
   skip, Windows gate 0; live :3000 restarted on c79a57c3.)
-- I.2 Native service START remainder (strata build,
-  radiance/unsloth python-only side effects; stop landed in G, docker
+- I.2e Unsloth Studio start (build_unsloth + the capture chain): byte-exact
+  start/stop templates (pkill -TERM first, the /dev/tcp port-clearance loop
+  with the em-dash busy message, unquoted `cd ~/unsloth`, the
+  _UNSLOTH_START_API_KEY_MARKER=1 marker env, STUDIO_BIN-if-exists fork,
+  stop = TERM + sleep 2 + orphan llama-slot pkill). Two traps: a hand
+  -written template drifted from the real f-string — port templates by
+  reading loaders/<x>.py, never from memory; and unsloth.py freezes
+  STUDIO_HOME/STUDIO_BIN at IMPORT time (module-level expanduser), so the
+  oracle must pin those attrs under tmp HOME — a later `import app` doesn't
+  re-expand them. Relay-premise fixture moved unsloth -> strata. The new
+  hermes_profile.rs (tail_file marker scan, card update, profile
+  ensure/provision) is gated cfg(unix): regen.rs is #![cfg(unix)] and the
+  import otherwise breaks the Windows gate. tests/test_shell_parity_phase
+  _i2e.py 2/2 (plain full-offload + vllm inline-variant/clamp-9 cards;
+  skips when a live Studio would be pkill'd); lib unit tests tail_file
+  (it's LINE-based, python parity) and py_int_like.)
+- I.2 Native service START remainder (strata build, radiance python-only
+  side effects; stop landed in G, docker
   starts in G.7d). Most-used relay after this: the remaining loaders
   close it and Flask goes idle.
 - I.3 Updater apply/rollback (needs a cross-process restart design — the route
