@@ -21,9 +21,10 @@
 //!   huggingface', lmstudio/ollama roots, gguf_dirs/extra_model_dirs/
 //!   model_map_dirs) + discovered drive roots (minus drive_scan_exclude, when
 //!   scan_drive_mounts) + every service's expanded model_path, each realpath'd
-//!   iff it is a directory — the loader-detected dirs (scan_all_model_dirs)
-//!   land with the store scanners in I.1b, which is why the flag stays off on
-//!   the rig until then;
+//!   iff it is a directory — loader-detected dirs arrive via the I.1b
+//!   model_map scanners, so the family's store coverage is complete (the
+//!   `ollama list` CLI fallback and live-service /api/models entries are
+//!   non-disk and don't affect `known`).
 //! * checked counts files that PASS the gates, live through GET while
 //!   running; elapsed_s is Python round() (bankers) of the wall seconds;
 //! * the finished state is persisted to config_dir/model-scan.json exactly as
@@ -154,7 +155,7 @@ fn now_iso() -> String {
 }
 
 /// app.py `_model_expand`: '~' → home; normpath is a no-op on POSIX.
-fn expand(p: &str) -> String {
+pub(crate) fn expand(p: &str) -> String {
     let home = home_dir();
     if p == "~" {
         home
@@ -175,7 +176,7 @@ fn is_dir(p: &str) -> bool {
 
 /// load_platform_config() DEFAULTS for the keys this route reads; the file is
 /// merged OVER them. Read-only (rule 1: creation stays Python's).
-fn platform_cfg() -> Value {
+pub(crate) fn platform_cfg() -> Value {
     let mut cfg: HashMap<String, Value> = [
         ("hf_cache".to_string(), json!("~/.cache/huggingface")),
         ("gguf_dirs".to_string(), json!(["~/models/gguf"])),
@@ -208,7 +209,7 @@ fn strings_of(v: Option<&Value>) -> Vec<String> {
 /// app.py model_scan_drive_roots(cfg) — mount points as path strings (the
 /// device/dedup machinery lives in model_write::discovered_roots, already
 /// parity-tested against discovered_drive_roots).
-fn drive_root_paths(cfg: &Value) -> Vec<String> {
+pub(crate) fn drive_root_paths(cfg: &Value) -> Vec<String> {
     let scan = cfg.get("scan_drive_mounts").and_then(Value::as_bool).unwrap_or(true);
     if !scan {
         return Vec::new();
@@ -218,8 +219,8 @@ fn drive_root_paths(cfg: &Value) -> Vec<String> {
 }
 
 /// app.py `_model_scan_known_dirs()` — expanded sources, then realpath iff
-/// isdir. I.1a scope: cfg roots + drive roots + services model_path (the
-/// scan_all_model_dirs loader-detected dirs arrive with I.1b's store scanners).
+/// isdir. Sources: cfg roots + drive roots + scan_all_model_dirs dirnames
+/// (I.1b model_map) + services model_path.
 fn known_dirs() -> HashSet<String> {
     let cfg = platform_cfg();
     let mut out: BTreeSet<String> = BTreeSet::new();
@@ -233,6 +234,16 @@ fn known_dirs() -> HashSet<String> {
     }
     for d in drive_root_paths(&cfg) {
         out.insert(d);
+    }
+    // scan_all_model_dirs() contributions (I.1b model_map scanners): the
+    // dirname of every detected model path — HF snapshots, GGUF dirs,
+    // LM Studio files, ollama manifest dirs, service-free paiton caches.
+    for m in crate::model_map::scan_all_model_dirs(&cfg) {
+        if let Some(p) = m.get("path").and_then(Value::as_str) {
+            if !p.is_empty() {
+                out.insert(p.rsplit_once('/').map(|(parent, _)| parent.to_string()).unwrap_or_default());
+            }
+        }
     }
     // load_services_config() equivalent: config_read::services reads the same
     // config_dir/services.json; the scan runs with config-pinned content.

@@ -2130,9 +2130,20 @@ Ranking:
   Parity = line-for-line oracle + full-list byte equality over the box's real
   /data roots (one retry guard). Deliberate refinement: state is set in the POST
   route (app.py sets it inside the thread — a second POST there can race a
-  second walk; the shell can't). FLAG STILL OFF ON THE RIG until I.1b: while the
-  backend also runs its scan thread, double state, and paiton-plugin-only model
-  dirs (scan_all_model_dirs detections) would report as rogue.
+  second walk; the shell can't).
+  I.1b LANDED 2027-01-01 (model_map.rs: scan_all_model_dirs = HF hub cache
+  [symlink-following blob sizes, the stem[9:] off-by-one kept], gguf_dirs incl.
+  drive roots [sidecar rules], LM Studio recursive gguf, ollama manifest store
+  [Python int() semantics, ValueError skips the tag]; scan_model_map_dirs =
+  map-dir weights with multi-shard + per-layer grouping and generic-name
+  prefixes; 6 in-crate unit tests). known_dirs now takes every detected model's
+  dirname like _model_scan_known_dirs, so FLAG IS LIVE ON THE RIG
+  (modelmap-owner.conf drop-in): live A/B 2027-01-01 — backend scan 25 checked
+  / 25 rogue, shell scan identical list ORDERED; no backend stand-down flag
+  needed (its scan thread only starts via POST, which no longer reach it).
+  Remaining I.1c: GET /api/models/map (+ its _mm_match engine), map/system,
+  map/delete — until then /api/models/map still relays and _models_cached /
+  GET /api/models stays D.10 replay.
 - I.2 Native service START (vllm/llama.cpp/paiton harness build + shim wiring;
   stop landed in G, docker starts in G.7d). Most-used remaining relay.
 - I.3 Updater apply/rollback (needs a cross-process restart design — the route
