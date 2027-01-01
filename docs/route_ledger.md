@@ -8,7 +8,7 @@ the verbs that layer does not carry — so a route counts as SHELL when the shel
 registers its method, and as RELAY when it falls through to
 `/api/{*rest} -> any(api_any)`. Regenerate with `tools/gen_route_ledger.py`._
 
-**61 answered by the shell · 77 relayed to the Python backend · 138 non-GET routes**
+**62 answered by the shell · 76 relayed to the Python backend · 138 non-GET routes**
 
 | route | app.py handler | body | answers | why |
 |---|---|---|---|---|
@@ -138,7 +138,7 @@ registers its method, and as RELAY when it falls through to
 | `/api/service/<service_key>/stop-harness` POST | `stop_harness_from_shell` | 8 ln | RELAY | not registered — the generic relay answers |
 | `/api/service/<service_key>/strata-params` POST | `set_service_strata_params` | 96 ln | SHELL | `service_cfg::strata_params` answers in the shell |
 | `/api/service/<service_key>/vram` POST | `set_service_vram` | 29 ln | SHELL | `service_cfg::vram` answers in the shell |
-| `/api/services/<service_key>/chat-harness` POST | `set_chat_harness` | 15 ln | RELAY | not registered — the generic relay answers |
+| `/api/services/<service_key>/chat-harness` POST | `set_chat_harness` | 15 ln | SHELL | `service_cfg::chat_harness` answers in the shell (falls back to the backend only if the shell has no config tree of its own) |
 | `/api/services/generate` POST | `generate_service` | 87 ln | RELAY | not registered — the generic relay answers |
 | `/api/settings` POST | `update_settings` | 37 ln | SHELL | `settings_write::handle_update` answers in the shell |
 | `/api/stop_all` POST | `stop_all` | 10 ln | SHELL | `launcher::handle_stop_all` answers in the shell |
@@ -167,7 +167,7 @@ registers its method, and as RELAY when it falls through to
   registration — plus a job table the UI polls. Their read sides (last-logs, the
   Radiance model catalog, status snapshots) are already answered by the shell; what is
   left is the job engine itself (Phase I.4).
-- **25 small config/JSON writes**: the portable backlog — each one a validated
+- **24 small config/JSON writes**: the portable backlog — each one a validated
   body plus an atomic file rewrite, or a CLI subprocess whose sibling routes the shell
   already runs. `tools/write_route_triage.py` ranks them by what the handler's call
   closure touches; its `pure` column is a first filter, not a verdict —

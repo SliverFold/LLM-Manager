@@ -207,6 +207,7 @@ async fn shell_info() -> impl IntoResponse {
             "GET /api/chat-order",
             "POST /api/card-order + POST /api/chat-order (validated, written through app.py's atomic rule)",
             "POST /api/service/<key>/{config,settings,vram,gpus,max-model-len,kv-cache,cpu-offload,strata-params,reset-params,context,perf-preset} (services.json rewritten with app.py's merge rules; the gate runs before the disk; perf-preset validates against the loader's own perf_presets catalog; context also re-syncs the bound Hermes profile and swallows that failure the way app.py does, which makes it unix-only — Windows relays it)",
+            "POST /api/services/<key>/chat-harness (the Chat-button harness picker; same services.json edit, but it rings the backend's loopback stop-harness bell BEFORE the write because app.py's teardown branches on the harness the card HAD — 'hermes' means the key is removed, not set)",
             "GET /api/manager/version",
             "GET /api settings + POST /api/settings (five known dashboard keys merged into dashboard-settings.json with app.py coercion rules and its indent=2 dump; a file holding NaN/Infinity relays)",
             "POST /api/models/map/ignore + POST /api/models/scan-roots (model-ignore.json indent=2 and platform.json indent=4 written with app.py's merge/create rules; scan-roots validates paths against the same /proc/mounts drive discovery the backend scan uses)",
@@ -540,6 +541,14 @@ pub async fn run() {
         .route(
             "/api/service/{key}/perf-preset",
             axum::routing::post(service_cfg::perf_preset).fallback(api_any),
+        )
+        // M.2: the Chat-button harness picker. Same services.json edit as the
+        // family above, but app.py tears the OLD harness down before it saves
+        // and that teardown lives in the backend's process, so this route rings
+        // the launcher's loopback bell first (service_cfg::chat_harness).
+        .route(
+            "/api/services/{key}/chat-harness",
+            axum::routing::post(service_cfg::chat_harness).fallback(api_any),
         )
         .route(
             "/api/installer/last-logs",

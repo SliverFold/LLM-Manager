@@ -58,6 +58,13 @@ async fn stop_harness(client: &reqwest::Client, key: &str) {
     }
 }
 
+/// The bell on its own, for a route that tears a harness down without stopping
+/// the card (`/api/services/<key>/chat-harness`): the card stays up, only its
+/// harness processes are retired.
+pub(crate) async fn ring_stop_harness(key: &str) {
+    stop_harness(&http_client(), key).await;
+}
+
 /// app.py l.4610: the gateway table must forget the stopped card (a dead
 /// svc-<key> route trips the cloud fallback chain). The sync itself is
 /// app.py's debounced thread; this rings the bell.

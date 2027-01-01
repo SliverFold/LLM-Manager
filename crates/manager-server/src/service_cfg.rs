@@ -1169,6 +1169,136 @@ pub async fn perf_preset(
     .await
 }
 
+/// app.py l.5081 `CHAT_HARNESS_KINDS`. Membership is the contract; the
+/// tuple's order only shows up in an error message this route never prints.
+const CHAT_HARNESS_KINDS: [&str; 6] =
+    ["hermes", "opencode", "openclaw", "openhands", "localai", "litellm"];
+
+/// POST /api/services/<key>/chat-harness (app.py l.5599). The path is the odd
+/// one of the card family — `/api/services/...` plural — because the dashboard
+/// posts it as a service action rather than a card-config action; the ledger
+/// keeps both spellings.
+///
+/// The write itself is a plain services.json edit (the backend re-syncs its
+/// SERVICES from disk since G.3b). What makes this route not a `route_write`
+/// call is app.py's ordering: `_stop_harness(service_key)` runs BEFORE the
+/// save, and that teardown branches on the OLD `chat_harness` value — 'localai'
+/// deletes the card's proxy-model yaml and key file, 'openhands' pattern-kills
+/// the shared agent-canvas stack. Those processes were launched by the backend
+/// and their handles live there, so the shell rings the loopback bell the
+/// launcher Stop already uses (`/api/service/<key>/stop-harness`) and only then
+/// rewrites the file. Writing first would let the backend see the NEW kind when
+/// it tears down, so switching away from localai/openhands would leave the old
+/// harness's files or process stack behind — a behaviour difference, not
+/// formatting.
+pub async fn chat_harness(
+    State(proxy): State<proxy::Proxy>,
+    AxPath(key): AxPath<String>,
+    req: axum::extract::Request,
+) -> Response {
+    let Some(dir) = config_read::paths().config_dir.clone() else {
+        let peer = req
+            .extensions()
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .map(|ci| ci.0)
+            .unwrap_or_else(|| std::net::SocketAddr::from(([127, 0, 0, 1], 0)));
+        return proxy.forward(req, peer).await;
+    };
+    let path = dir.join("services.json");
+    wall::serve_local_write_choice_async(proxy, req, MAX_WRITE_BODY, move |body| async move {
+        let local = |r: Response| wall::WriteChoice::Local(r);
+        let not_found = || {
+            config_read::json_status(
+                StatusCode::NOT_FOUND,
+                json!({"success": false, "message": "Service not found"}),
+            )
+        };
+        // app.py checks `service_key not in SERVICES` before it looks at the
+        // body, so a missing card 404s even with an unparseable body, and the
+        // AttributeError a truthy non-dict body raises on `data.get('harness')`
+        // only happens once the card exists. One read for the checks;
+        // edit_card re-reads before writing (the family's rule: the shell never
+        // keeps a copy of SERVICES).
+        let seed = match std::fs::read_to_string(&path) {
+            // No services.json: app.py's SERVICES is empty at startup, so
+            // every card lookup 404s.
+            Err(_) => return local(not_found()),
+            Ok(t) => match serde_json::from_str::<Value>(&t) {
+                Ok(v) => v,
+                Err(e) => {
+                    return local(config_read::json_status(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        json!({"success": false, "message": format!("services.json: {e}")}),
+                    ))
+                }
+            },
+        };
+        let Some(card) = seed.get(&key) else {
+            return local(not_found());
+        };
+        // A card that is not a dict passes app.py's `in SERVICES` check and
+        // then dies on the mutation: `.pop(...)` is an AttributeError,
+        // `[...]= kind` a TypeError. The crash comes AFTER `_stop_harness`, so
+        // this is remembered and paid out below the bell, not here.
+        let card_broken = !card.is_object();
+        let data = posted(&body);
+        if !data.is_object() {
+            return local(crate::config_write::crash_envelope("AttributeError"));
+        }
+        // `data.get('harness') or 'hermes'`: absent, null and every falsy JSON
+        // value (0, "", false, [], {}) mean hermes. A truthy non-string keeps
+        // its Python repr for the 400 message ('Unknown harness: 5').
+        let kind = match data.get("harness") {
+            Some(v) if py_truth(v) => py_str_exact(v),
+            _ => "hermes".to_string(),
+        };
+        if !CHAT_HARNESS_KINDS.contains(&kind.as_str()) {
+            return local(config_read::json_status(
+                StatusCode::BAD_REQUEST,
+                json!({"success": false, "message": format!("Unknown harness: {kind}")}),
+            ));
+        }
+        // The bell is app.py's `_stop_harness(service_key)`, in app.py's place:
+        // before the file changes. It carries no payload because the backend
+        // decides what to tear down from its own (still old) view of the card,
+        // and its failure is only logged, exactly like the launcher Stop's.
+        crate::launcher::ring_stop_harness(&key).await;
+        let harness = kind;
+        if card_broken {
+            // Which exception the backend dies on is decided by app.py's
+            // teardown, not by this route's own mutation. `_stop_harness` opens
+            // with `(SERVICES.get(key) or _cloud_ep_for_key(key)).get(
+            // 'chat_harness')`, and `_cloud_ep_for_key` answers `{}` for
+            // anything that is not a 'cloud-…' key. So a TRUTHY broken card
+            // (5, "x", [1]) reaches `.get` on that value: AttributeError, before
+            // this route mutates anything. A FALSY broken card (0, "", [])
+            // folds to `{}` and survives the teardown, and then it is the
+            // mutation that dies: `pop(...)` is an AttributeError,
+            // `[key] = kind` a TypeError.
+            let exc = if !py_truth(card) && harness != "hermes" {
+                "TypeError"
+            } else {
+                "AttributeError"
+            };
+            return local(crate::config_write::crash_envelope(exc));
+        }
+        local(edit_card(&path, &key, &body, false, move |_data, card| {
+            if harness == "hermes" {
+                // `SERVICES[key].pop('chat_harness', None)` — hermes is what
+                // the file remembers by NOT having the key; writing
+                // "chat_harness": "hermes" would be a field app.py never writes.
+                card.card.remove("chat_harness");
+            } else {
+                card.card
+                    .insert("chat_harness".into(), json!(harness.clone()));
+            }
+            // No 'message' key: app.py returns only success + harness.
+            Ok((json!({"success": true, "harness": harness.clone()}), false))
+        }))
+    })
+    .await
+}
+
 /// The card as it now sits on disk. app.py hands the profile sync the
 /// in-memory dict it just saved; re-reading the file is the same data and
 /// keeps the shell's write-then-sync order honest.

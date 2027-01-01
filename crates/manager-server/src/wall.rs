@@ -606,6 +606,23 @@ pub async fn serve_local_write_choice(
     body_limit: usize,
     decide: impl FnOnce(axum::body::Bytes) -> WriteChoice,
 ) -> Response {
+    serve_local_write_choice_async(proxy, req, body_limit, |b| async move { decide(b) }).await
+}
+
+/// The same gate for a local answer that has to await on the way to the disk.
+/// `/api/services/<key>/chat-harness` rings the backend's loopback
+/// stop-harness bell BEFORE it rewrites services.json (app.py tears the old
+/// harness down first, and that teardown branches on the value still on disk),
+/// which a sync `decide` closure cannot do.
+pub async fn serve_local_write_choice_async<F>(
+    proxy: Proxy,
+    req: axum::extract::Request,
+    body_limit: usize,
+    decide: impl FnOnce(axum::body::Bytes) -> F,
+) -> Response
+where
+    F: std::future::Future<Output = WriteChoice>,
+{
     let peer = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
@@ -630,7 +647,7 @@ pub async fn serve_local_write_choice(
             .unwrap_or_else(|| (StatusCode::FORBIDDEN).into_response());
     }
     match axum::body::to_bytes(body, body_limit).await {
-        Ok(bytes) => match decide(bytes.clone()) {
+        Ok(bytes) => match decide(bytes.clone()).await {
             WriteChoice::Local(r) => r,
             WriteChoice::Relay => {
                 // The gate already allowed this caller; the backend runs its

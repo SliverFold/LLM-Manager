@@ -2550,6 +2550,47 @@ Ranking:
   bugs. Build `-p manager` after any manager-server edit.
   Windows is not ported (uid/gid, `/dev/kfd`, docker CLI shapes), so all three
   relay there. route_ledger 61 SHELL / 77 RELAY of 138 (was 58/80).
+- M.2 Chat harness picker (`service_cfg::chat_harness`).
+  `POST /api/services/<key>/chat-harness` — the PLURAL `services` in this path
+  is app.py's own inconsistency (every sibling tweak is `/api/service/...`), so
+  the ledger keeps both spellings rather than correcting one.
+  * Needed a new wall shape: `wall::serve_local_write_choice_async`. The sync
+    `decide` closure cannot host app.py's `_stop_harness(service_key)`, which
+    runs BEFORE the save and lives in the backend, so the local answer awaits
+    the loopback bell the launcher Stop already uses (`launcher::ring_stop_harness`)
+    and then writes. The ordering is load-bearing: `_stop_harness` branches on
+    the harness the card HAS — 'localai' deletes that card's proxy-model yaml and
+    key file under `MEDIA_BACKENDS['localai']['dir']`, 'openhands' pattern-kills
+    the shared agent-canvas stack. Writing first would have the backend tear down
+    the harness the user switched TO and leak the old one's files or processes.
+  * 'hermes' is `pop('chat_harness', None)`: the file records the default by NOT
+    carrying the key. `data.get('harness') or 'hermes'` makes every falsy JSON
+    value mean hermes, and a truthy non-string keeps Python's str() in the 400
+    ('Unknown harness: 5').
+  * A hand-edited non-dict card crashes where a reader would not guess.
+    `_stop_harness` opens with `(SERVICES.get(key) or _cloud_ep_for_key(key))
+    .get('chat_harness')`, and `_cloud_ep_for_key` answers `{}` for non-'cloud-'
+    keys: so a TRUTHY broken card dies on that `.get` with AttributeError
+    whatever the kind, while a FALSY one folds to `{}`, survives the teardown,
+    and then dies in the mutation — AttributeError for `pop`, TypeError for the
+    assignment. The bell has rung by then in both engines.
+  * app.py checks `service_key in SERVICES` before it looks at the body (an
+    unknown card 404s even with an unparseable body), and
+    `get_json(silent=True) or {}` means the body `nope` is a legitimate "back to
+    the default", not an error.
+  Parity: `tests/test_shell_parity_phase_m2.py` (29) — 25 request shapes
+  compared as status + raw response bytes + the resulting services.json bytes,
+  plus the bell ordering pinned from both sides: the oracle proves app.py's
+  teardown really deletes the LocalAI proxy model of the harness being LEFT, and
+  the shell's stub backend snapshots services.json AT the bell (so a shell that
+  wrote first records 'hermes' there and fails).
+  Two harness traps this file paid for, both worth remembering: a stub backend
+  that answers the shell's `GET /api/authorize` probe with a non-2xx makes the
+  shell deny its own write (`wall::probe` reads that as a gate refusal), and
+  pinning `appmod.CONFIG_FILE` to a str breaks app.py's save and disk-reload
+  (`'str' object has no attribute 'exists'`, then AttributeError) — pin Paths.
+  route_ledger 62 SHELL / 76 RELAY of 138 (was 61/77). Registered on every
+  platform (a file write plus an HTTP bell), so the Windows gate stays clean.
 - I.4 Installer job engine (cold; jobs thread). Blocks Flask death.
 - I.5 Peers serving (/api/peer/*), log-tail synthesis, and the remaining long
   tail. Flask removed when this closes.
