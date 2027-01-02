@@ -20,8 +20,15 @@ def test_stop_harness_hook_fires(monkeypatch):
 
 def test_routes_changed_hook_fires(monkeypatch):
     reasons = []
-    monkeypatch.setattr(app, '_litellm_routes_may_have_changed',
-                        lambda reason='': reasons.append(reason))
+
+    def fake_hook(reason=''):
+        # the route unpacks the verdict (`scheduled, reason = ...`, app.py:8947)
+        # because /api/gateway/name answers with bounce/bounce_reason — a stub
+        # that returns None 500s the hook instead of proving it fired
+        reasons.append(reason)
+        return True, reason
+
+    monkeypatch.setattr(app, '_litellm_routes_may_have_changed', fake_hook)
     c = app.app.test_client()
     r = c.post('/api/gateway/routes-changed',
                json={'reason': 'service stop: some_card'})
