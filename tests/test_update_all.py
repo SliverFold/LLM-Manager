@@ -372,23 +372,41 @@ def test_snapshot_never_leaks_the_cancel_flag_or_the_live_lists(ua):
     assert len(installer.UPDATE_ALL['results']) == 2, 'the copy is detached'
 
 
-def test_routes(app_client, monkeypatch):
+def test_routes(ua, app_client, monkeypatch):
     """GET carries the catalog, POST /scan detects without updating, and a
-    second sweep is refused rather than stacked on the first."""
+    second sweep is refused rather than stacked on the first.
+
+    The `ua` fixture is not optional: without it this test reads whatever
+    catalog the host happens to have on disk, which is exactly the difference
+    that made it pass locally and fail on CI (CI's checkout has no
+    config/update_all.json, so the GET scheduled its own re-scan and the call
+    sequence had an extra entry)."""
     calls = []
     monkeypatch.setattr(installer, 'update_all_scan',
                         lambda background=True: calls.append(('scan', background)) or (True, None))
     monkeypatch.setattr(installer, 'update_all_installed',
                         lambda: calls.append(('sweep',)) or (True, None))
 
+    # Cold catalog first: that is a fresh checkout, and the GET answers from it
+    # while scheduling a background re-scan. Pin that here, then stamp the
+    # catalog fresh so the rest of the test measures the routes rather than the
+    # staleness rule (test_a_stale_catalog_re_scans_itself_on_read owns that).
+    with installer.UPDATE_ALL_LOCK:
+        installer.UPDATE_ALL.update(tools=[], scanned_at=None)
     got = app_client.get('/api/installer/update-all')
     assert got.status_code == 200
     body = got.get_json()
     assert body['success'] and 'tools' in body and 'running' in body
     assert 'cancel' not in body
+    assert calls == [('scan', True)]
 
+    with installer.UPDATE_ALL_LOCK:
+        installer.UPDATE_ALL['scanned_at'] = datetime.now().isoformat()
+    calls.clear()
     assert app_client.post('/api/installer/update-all/scan').status_code == 200
     assert app_client.post('/api/installer/update-all').status_code == 200
+    assert calls == [('scan', True), ('sweep',)]
+    assert app_client.get('/api/installer/update-all').get_json()['success']
     assert calls == [('scan', True), ('sweep',)]
 
     monkeypatch.setattr(installer, 'update_all_installed',
