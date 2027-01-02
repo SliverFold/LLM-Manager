@@ -65,7 +65,15 @@ class FakeBackend:
             def _serve(self):
                 length = int(self.headers.get("Content-Length") or 0)
                 body = self.rfile.read(length) if length else b""
-                self.server.be.hits.append((self.command, self.path, body))
+                # GET /api/authorize is the wall's gate probe (J.1), not a bell:
+                # answering 2xx is what lets the write proceed, and recording it
+                # makes every hits-count assertion depend on whether the relay
+                # cache happened to be warm. See test_shell_parity_phase_m2.py's
+                # note on the same mistake in test_shell_parity_phase_d1.py.
+                if self.command == "GET" and self.path == "/api/authorize":
+                    body = b""
+                else:
+                    self.server.be.hits.append((self.command, self.path, body))
                 if self.path == "/api/service/relayed_card/stop":
                     raw = (json.dumps(
                         {"success": True, "relayed_by": "fake-backend"},

@@ -958,6 +958,266 @@ async fn paiton_endpoint(
     respond(code, payload)
 }
 
+// --------------------------------------------------------------------------
+// Q.9: the cards' Uninstall buttons — POST /api/installer/paiton/uninstall
+// (app.py l.19269 -> installer.uninstall_paiton l.981) and
+// POST /api/installer/radiance/uninstall (app.py l.19140 -> uninstall_radiance
+// l.4809). Both are synchronous teardowns: no JOBS entry, no live log tail.
+// Both write a one-shot `uninstall_<kind>_<ts>.log` — that name is what the
+// last-logs patterns in installer_logs.rs look for, so the card's "last run"
+// line moves — and both clear the installer status cache so the installed
+// badges drop without a reload (app.py's `_INSTALLER_STATUS_CACHE.clear()`).
+// They sit on MANAGER_MEDIA_OWNER because they act on the same docker CLI
+// surface as start/stop/restart above; the venv/checkout teardowns under
+// /api/installer/uninstall are jobs and live in installer_jobs.rs.
+// --------------------------------------------------------------------------
+
+/// installer._write_uninstall_log (l.969): `~/logs/uninstall_<kind>_<ts>.log`,
+/// written through, every error swallowed — the route answers with its own
+/// message either way. The bool is here so the tests can pin the side effect.
+fn write_uninstall_log(kind: &str, ts: i64, text: &str) -> bool {
+    write_uninstall_log_in(&crate::inst_probe::home(), kind, ts, text)
+}
+
+fn write_uninstall_log_in(home: &Path, kind: &str, ts: i64, text: &str) -> bool {
+    let dir = home.join("logs");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return false;
+    }
+    std::fs::write(dir.join(format!("uninstall_{kind}_{ts}.log")), text).is_ok()
+}
+
+/// `docker images <repo> -q` — every id of one family, tagged and digest-pinned
+/// copies both (the reason paiton's uninstall deletes by id).
+fn docker_image_ids(repo: &str) -> Vec<String> {
+    let (_, txt) = docker_run(&["docker", "images", repo, "-q"], 20);
+    txt.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect()
+}
+
+/// `docker volume ls --filter name=<f> --format {{.Name}}`
+fn docker_volume_names(filter: &str) -> Vec<String> {
+    let name_filter = format!("name={filter}");
+    let argv: Vec<&str> = vec!["docker", "volume", "ls", "--filter", &name_filter, "--format", "{{.Name}}"];
+    let (_, txt) = docker_run(&argv, 10);
+    txt.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect()
+}
+
+/// uninstall_radiance's image sweep matches on REPO, not on a tag, so digest
+/// copies of the stack's images go too: `stilldeadcode/` prefix AND 'radiance'
+/// anywhere in the repo. `docker images --format {{.Repository}} {{.ID}}` lines
+/// split on the FIRST space; a line that doesn't have two parts is skipped.
+fn radiance_image_target(line: &str) -> Option<&str> {
+    let (repo, img_id) = line.split_once(' ')?;
+    if repo.starts_with("stilldeadcode/") && repo.contains("radiance") {
+        Some(img_id)
+    } else {
+        None
+    }
+}
+
+/// uninstall_radiance's message: counts per class with zero classes skipped, in
+/// container/image/volume order; the empty case is still success. Model weights
+/// are user data and stay — the note says where (python's f-string uses an em
+/// dash, and the space before it is part of the note).
+fn radiance_uninstall_msg(containers: usize, images: usize, volumes: usize, weights_dir: Option<&Path>) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if containers > 0 {
+        parts.push(format!("{containers} container(s)"));
+    }
+    if images > 0 {
+        parts.push(format!("{images} image(s)"));
+    }
+    if volumes > 0 {
+        parts.push(format!("{volumes} volume(s)"));
+    }
+    let mut msg = if parts.is_empty() {
+        "nothing to remove".to_string()
+    } else {
+        format!("removed {}", parts.join(", "))
+    };
+    if let Some(w) = weights_dir {
+        msg += &format!(" — model weights kept in {} (delete manually to free the disk)", w.display());
+    }
+    msg
+}
+
+fn radiance_uninstall_sweep() -> (usize, usize, usize) {
+    // 'radiance', not 'radiance-': the real containers are radiance_<model>, and
+    // the old underscore-blind filter left a container pinning the image.
+    let containers = docker_names("radiance", true, false);
+    for name in &containers {
+        docker_run(&["docker", "rm", "-f", name], 30);
+    }
+    let mut images = 0usize;
+    let (_, txt) = docker_run(&["docker", "images", "--format", "{{.Repository}} {{.ID}}"], 20);
+    for line in txt.trim().lines() {
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(img_id) = radiance_image_target(line) {
+            let (rc, _) = docker_run(&["docker", "rmi", img_id], 180);
+            if rc == 0 {
+                images += 1;
+            }
+        }
+    }
+    let vols = docker_volume_names("radiance");
+    for vol in &vols {
+        // python counts the volume whether or not the rm succeeded.
+        docker_run(&["docker", "volume", "rm", vol], 60);
+    }
+    (containers.len(), images, vols.len())
+}
+
+pub async fn handle_radiance_uninstall(
+    State(proxy): State<proxy::Proxy>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    req: axum::extract::Request,
+) -> Response {
+    let headers = req.headers().clone();
+    if let Some(deny) = crate::wall::gate_shell_answer(&proxy, &headers, peer).await {
+        return deny;
+    }
+    if !activated() {
+        return relay_untouched(proxy, req).await;
+    }
+    drop(req); // app.py reads no body for this route
+    let (containers, images, volumes) =
+        tokio::task::spawn_blocking(radiance_uninstall_sweep).await.unwrap_or((0, 0, 0));
+    // Path.home() / 'radiance' — the weights root, not the models subdir.
+    let weights = crate::inst_probe::home().join("radiance");
+    let weights = weights.is_dir().then_some(weights.as_path());
+    let msg = radiance_uninstall_msg(containers, images, volumes, weights);
+    let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    write_uninstall_log("radiance", ts, &msg);
+    crate::inst_status::clear_status_cache();
+    respond(200, json!({"success": true, "message": msg}))
+}
+
+#[derive(Default)]
+struct PaitonTeardown {
+    removed: Vec<String>,
+    /// Set when the repo clone refused to go: the message becomes
+    /// 'removed <detail><hint>' with success=False, and — exactly like python's
+    /// `return` inside the except — the ~/.cache sweep never runs.
+    repo_failure: Option<String>,
+}
+
+/// installer.uninstall_paiton's sweep. Order is the message's order:
+/// containers, images (by id, counted only when `rmi` says yes), volumes, the
+/// repo clone, then the weight caches install_paiton.sh left in ~/.cache.
+fn paiton_uninstall_sweep(remove_repo: bool) -> PaitonTeardown {
+    let mut removed: Vec<String> = Vec::new();
+    // Bare 'paiton' filter, same trap as stop: launcher containers are
+    // paiton-<slug> and Add-Service containers are paiton_<slug>.
+    for name in docker_names("paiton", true, false) {
+        docker_run(&["docker", "rm", "-f", &name], 30);
+        removed.push(format!("container {name}"));
+    }
+    for img in docker_image_ids("ghcr.io/eliovp/paiton-vllm-plugin") {
+        let (rc, _) = docker_run(&["docker", "rmi", &img], 180);
+        if rc == 0 {
+            removed.push(format!("image {}", img.chars().take(12).collect::<String>()));
+        }
+    }
+    for vol in docker_volume_names("paiton") {
+        docker_run(&["docker", "volume", "rm", &vol], 60);
+        removed.push(format!("volume {vol}"));
+    }
+    if remove_repo {
+        let repo = crate::inst_probe::paiton_repo();
+        // The clone IS the install; the marker dir keeps a stray ~/paiton-vllm-plugin
+        // from being deleted because a user once made a folder with that name.
+        if repo.is_dir() && repo.join("paiton_vllm_plugin").is_dir() {
+            if let Err(e) = std::fs::remove_dir_all(&repo) {
+                let detail = if removed.is_empty() { "nothing".to_string() } else { removed.join(", ") };
+                // Containers run as root and leave root-owned files in the
+                // mounted cache dirs, so a plain rmtree hits EACCES partway:
+                // report what DID go and hand over the one command that
+                // finishes it instead of a bare errno.
+                let hint = if e.kind() == std::io::ErrorKind::PermissionDenied {
+                    format!(" — repo files are root-owned (Docker wrote them); finish with: sudo rm -rf '{}'", repo.display())
+                } else {
+                    format!(" — repo removal failed: {e}")
+                };
+                return PaitonTeardown { removed, repo_failure: Some(format!("removed {detail}{hint}")) };
+            }
+            removed.push(format!("repo {}", repo.display()));
+        }
+    }
+    let cache_root = crate::inst_probe::home().join(".cache");
+    if let Ok(rd) = std::fs::read_dir(&cache_root) {
+        for entry in rd.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with("paiton-") {
+                continue;
+            }
+            let p = entry.path();
+            if !p.is_dir() {
+                continue;
+            }
+            // No sudo hint here: these are the user's own venv/weight caches,
+            // and python swallows the error silently.
+            if std::fs::remove_dir_all(&p).is_ok() {
+                removed.push(format!("cache {}", p.display()));
+            }
+        }
+    }
+    PaitonTeardown { removed, repo_failure: None }
+}
+
+/// Pure half of the paiton route: 'docker not found' wins before any CLI call,
+/// a repo failure is a failure that keeps the partial list, and an empty sweep
+/// is a success ('nothing to remove'), not an error.
+fn paiton_uninstall_body(docker_present: bool, out: &PaitonTeardown) -> (u16, Value) {
+    if !docker_present {
+        return (200, json!({"success": false, "message": "docker not found"}));
+    }
+    if let Some(msg) = &out.repo_failure {
+        return (200, json!({"success": false, "message": msg.clone()}));
+    }
+    if out.removed.is_empty() {
+        return (200, json!({"success": true, "message": "nothing to remove"}));
+    }
+    (200, json!({"success": true, "message": format!("removed {}: {}", out.removed.len(), out.removed.join(", "))}))
+}
+
+pub async fn handle_paiton_uninstall(
+    State(proxy): State<proxy::Proxy>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    req: axum::extract::Request,
+) -> Response {
+    let headers = req.headers().clone();
+    if let Some(deny) = crate::wall::gate_shell_answer(&proxy, &headers, peer).await {
+        return deny;
+    }
+    if !activated() {
+        return relay_untouched(proxy, req).await;
+    }
+    let data = body_json(req).await;
+    // bool(body.get('remove_repo', True)): absent is True, any present value
+    // goes through PYTHON truthiness — 0 and null and '' are False, but the
+    // string "0" is True.
+    let remove_repo = match data.as_object().and_then(|m| m.get("remove_repo")) {
+        None => true,
+        Some(v) => crate::service_cfg::py_truth(v),
+    };
+    let (present, out) = tokio::task::spawn_blocking(move || {
+        let present = which("docker").is_some();
+        let out = if present { paiton_uninstall_sweep(remove_repo) } else { PaitonTeardown::default() };
+        (present, out)
+    })
+    .await
+    .unwrap_or((false, PaitonTeardown::default()));
+    let (code, payload) = paiton_uninstall_body(present, &out);
+    let msg = payload.get("message").and_then(Value::as_str).unwrap_or("").to_string();
+    let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    // python logs the attempt whatever the outcome — 'docker not found' included.
+    write_uninstall_log("paiton", ts, &msg);
+    crate::inst_status::clear_status_cache();
+    respond(code, payload)
+}
+
 fn media_stop_body(body: &Map<String, Value>) -> (u16, Value) {
     let engine = body_str(body, "engine");
     let slug = body_str(body, "slug");
@@ -1225,6 +1485,98 @@ mod tests {
         // a failed rev-parse on either side prints '?' rather than dropping out
         let unknown = paiton_update_msg("?", "9f8e7d6", std::path::Path::new("/r"));
         assert!(unknown.starts_with("Paiton repo updated ? \u{2192} 9f8e7d6."));
+    }
+
+    // ---- Q.9: the cards' Uninstall buttons ------------------------------
+
+    #[test]
+    fn radiance_uninstall_message_counts_classes_and_skips_zeros() {
+        assert_eq!(radiance_uninstall_msg(0, 0, 0, None), "nothing to remove");
+        assert_eq!(radiance_uninstall_msg(2, 0, 3, None), "removed 2 container(s), 3 volume(s)");
+        assert_eq!(radiance_uninstall_msg(1, 1, 1, None), "removed 1 container(s), 1 image(s), 1 volume(s)");
+        // The weights note rides on the EMPTY case too — no docker on the box
+        // still tells the user where ~/radiance is. U+2014, and the space before
+        // it belongs to the note.
+        assert_eq!(
+            radiance_uninstall_msg(0, 0, 0, Some(std::path::Path::new("/home/j/radiance"))),
+            "nothing to remove \u{2014} model weights kept in /home/j/radiance (delete manually to free the disk)"
+        );
+    }
+
+    #[test]
+    fn radiance_image_sweep_matches_repo_not_tag() {
+        // current and legacy repo names both go, by repo so digest copies go
+        assert_eq!(radiance_image_target("stilldeadcode/radiance a1b2c3d4"), Some("a1b2c3d4"));
+        assert_eq!(radiance_image_target("stilldeadcode/vllm-radiance 9f8e"), Some("9f8e"));
+        // the prefix is 'stilldeadcode/', not a substring of any namespace
+        assert_eq!(radiance_image_target("ghcr.io/stilldeadcode/radiance x"), None);
+        assert_eq!(radiance_image_target("stilldeadcode/other 1"), None);
+        assert_eq!(radiance_image_target("someone/radiance 1"), None);
+        // a line that doesn't split in two is skipped, like python's len check
+        assert_eq!(radiance_image_target("justonefield"), None);
+    }
+
+    #[test]
+    fn paiton_uninstall_body_reports_docker_absent_as_200_failure() {
+        let (code, v) = paiton_uninstall_body(false, &PaitonTeardown::default());
+        assert_eq!(code, 200);
+        assert_eq!(v, json!({"success": false, "message": "docker not found"}));
+    }
+
+    #[test]
+    fn paiton_uninstall_body_counts_in_sweep_order_and_empty_is_success() {
+        let out = PaitonTeardown {
+            removed: vec![
+                "container paiton-qwen38".into(),
+                "image 6e4f8a9b1c2d".into(),
+                "volume paiton-qwen38-cache".into(),
+            ],
+            repo_failure: None,
+        };
+        let (_, v) = paiton_uninstall_body(true, &out);
+        assert_eq!(v["success"], json!(true));
+        assert_eq!(
+            v["message"],
+            json!("removed 3: container paiton-qwen38, image 6e4f8a9b1c2d, volume paiton-qwen38-cache")
+        );
+        let (_, empty) = paiton_uninstall_body(true, &PaitonTeardown::default());
+        assert_eq!(empty, json!({"success": true, "message": "nothing to remove"}));
+    }
+
+    #[test]
+    fn paiton_repo_failure_keeps_the_partial_list_and_the_sudo_hint() {
+        // uninstall_paiton's EACCES branch: success=False, the removed items so
+        // far, then the one command that finishes the job. An empty list prints
+        // 'nothing', not ''.
+        let out = PaitonTeardown {
+            removed: vec![],
+            repo_failure: Some(
+                "removed nothing \u{2014} repo files are root-owned (Docker wrote them); \
+                 finish with: sudo rm -rf '/home/j/paiton-vllm-plugin'"
+                    .into(),
+            ),
+        };
+        let (_, v) = paiton_uninstall_body(true, &out);
+        assert_eq!(v["success"], json!(false));
+        assert_eq!(
+            v["message"],
+            json!("removed nothing \u{2014} repo files are root-owned (Docker wrote them); finish with: sudo rm -rf '/home/j/paiton-vllm-plugin'")
+        );
+    }
+
+    #[test]
+    fn uninstall_log_name_is_what_last_logs_looks_for() {
+        // installer._write_uninstall_log: ~/logs/uninstall_<kind>_<ts>.log, and
+        // installer_logs.rs's patterns must match that exact shape.
+        let home = std::env::temp_dir().join(format!("mdq9-{}-{}", std::process::id(), "log"));
+        let _ = std::fs::remove_dir_all(&home);
+        assert!(write_uninstall_log_in(&home, "paiton", 1735000000, "removed 1: container paiton-x"));
+        let f = home.join("logs/uninstall_paiton_1735000000.log");
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "removed 1: container paiton-x");
+        // the file survives an existing dir (create_dir_all is idempotent)
+        assert!(write_uninstall_log_in(&home, "radiance", 1735000001, "nothing to remove"));
+        assert!(home.join("logs/uninstall_radiance_1735000001.log").is_file());
+        let _ = std::fs::remove_dir_all(&home);
     }
 
 }

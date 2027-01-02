@@ -1002,6 +1002,19 @@ pub async fn run() {
         .route(
             "/api/installer/paiton/update",
             axum::routing::post(media_docker::handle_paiton_update).fallback(api_any),
+        )
+        // Q.9: the Paiton and Radiance cards' Uninstall buttons. Same flag as
+        // the routes above — these tear down the same containers/images/volumes
+        // those routes started, plus the Paiton repo clone and its ~/.cache
+        // weight caches. Synchronous (no installer JOBS entry), so they do NOT
+        // sit behind MANAGER_JOBS_OWNER like /api/installer/uninstall does.
+        .route(
+            "/api/installer/paiton/uninstall",
+            axum::routing::post(media_docker::handle_paiton_uninstall).fallback(api_any),
+        )
+        .route(
+            "/api/installer/radiance/uninstall",
+            axum::routing::post(media_docker::handle_radiance_uninstall).fallback(api_any),
         );
     // Phase N.1: the two model-access revokes. Relay untouched unless
     // MANAGER_MODEL_ACCESS_OWNER=shell. Registered on every platform, unlike

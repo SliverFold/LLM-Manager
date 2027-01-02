@@ -614,10 +614,10 @@ pub(crate) fn build_uninstall_cmd(kind: &str, params: &Value) -> Option<Vec<Stri
             script("uninstall_ollama.sh"),
             dir("dir", "~/ollama"),
         ]),
-        "searxng" => Some(s(script("uninstall_searxng.sh"))),
-        // installer.py 4946-4947: the searxng arm exists even though the route's
+        // installer.py 4947-4948: the searxng arm exists even though the route's
         // allow-list never names the kind (its 400 does not either) — porting the
-        // table means porting the arms the current route cannot reach.
+        // table means porting the arms the current route cannot reach. ONE arm:
+        // python has one, and a second match arm here is unreachable code.
         "searxng" => Some(s(script("uninstall_searxng.sh"))),
         _ => {
             // elif kind in MEDIA_BACKENDS: one script, the slug is $1

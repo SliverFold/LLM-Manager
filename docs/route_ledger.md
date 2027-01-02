@@ -8,7 +8,7 @@ the verbs that layer does not carry — so a route counts as SHELL when the shel
 registers its method, and as RELAY when it falls through to
 `/api/{*rest} -> any(api_any)`. Regenerate with `tools/gen_route_ledger.py`._
 
-**114 answered by the shell · 24 relayed to the Python backend · 138 non-GET routes**
+**116 answered by the shell · 22 relayed to the Python backend · 138 non-GET routes**
 
 | route | app.py handler | body | answers | why |
 |---|---|---|---|---|
@@ -75,12 +75,12 @@ registers its method, and as RELAY when it falls through to
 | `/api/installer/paiton-download` POST | `download_paiton` | 8 ln | SHELL | `installer_jobs::handle_paiton_download` answers in the shell |
 | `/api/installer/paiton/restart` POST | `restart_paiton_endpoint` | 3 ln | SHELL | `media_docker::handle_paiton_restart` answers in the shell |
 | `/api/installer/paiton/stop` POST | `stop_paiton_endpoint` | 3 ln | SHELL | `media_docker::handle_paiton_stop` answers in the shell |
-| `/api/installer/paiton/uninstall` POST | `uninstall_paiton_endpoint` | 7 ln | RELAY | not registered — the generic relay answers |
+| `/api/installer/paiton/uninstall` POST | `uninstall_paiton_endpoint` | 7 ln | SHELL | `media_docker::handle_paiton_uninstall` answers in the shell |
 | `/api/installer/paiton/update` POST | `update_paiton_endpoint` | 4 ln | SHELL | `media_docker::handle_paiton_update` answers in the shell |
 | `/api/installer/qwen` POST | `install_qwen_tools` | 7 ln | SHELL | `installer_jobs::handle_qwen` answers in the shell |
 | `/api/installer/radiance` POST | `install_radiance` | 8 ln | SHELL | `installer_jobs::handle_radiance_install` answers in the shell |
 | `/api/installer/radiance/download` POST | `download_radiance_model` | 6 ln | SHELL | `installer_jobs::handle_radiance_download` answers in the shell |
-| `/api/installer/radiance/uninstall` POST | `uninstall_radiance_endpoint` | 6 ln | RELAY | not registered — the generic relay answers |
+| `/api/installer/radiance/uninstall` POST | `uninstall_radiance_endpoint` | 6 ln | SHELL | `media_docker::handle_radiance_uninstall` answers in the shell |
 | `/api/installer/searxng` POST | `installer_searxng` | 6 ln | SHELL | `installer_jobs::handle_searxng` answers in the shell |
 | `/api/installer/searxng/engines` POST | `installer_searxng_engines_apply` | 9 ln | SHELL | `searxng::handle_engines_post` answers in the shell |
 | `/api/installer/searxng/toggle` POST | `installer_searxng_toggle` | 9 ln | SHELL | `searxng::handle_toggle` answers in the shell |
@@ -153,7 +153,7 @@ registers its method, and as RELAY when it falls through to
 
 ## What the relayed routes are
 
-- **5 process-control routes** (per-card `start`/`stop`, `stop_all`, ComfyUI,
+- **3 process-control routes** (per-card `start`/`stop`, `stop_all`, ComfyUI,
   media backends, endpoint restarts, benchmark runs). Today these need the backend's
   in-process state: `stop_service` (app.py:4438) writes the in-memory `WATCHDOG` table
   so a requested stop is not read as a crash, and reaches `_stop_harness` (the chat-

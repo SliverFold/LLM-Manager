@@ -242,6 +242,21 @@ async fn run_sweep(args: &[String; 7], key: &StatusKey) -> Value {
     }
 }
 
+/// app.py's `_INSTALLER_STATUS_CACHE.clear()` (19147, 19275): the two uninstall
+/// routes drop the whole map so the installed badges move without a reload.
+/// The persisted snapshot file is NOT touched — Python's dict clear doesn't
+/// reach it either, and the next request re-sweeps because the map is empty.
+/// (A shell-answered uninstall can't clear the *backend's* copy of this cache;
+/// see docs/parity-notes for the up-to-30 s window that leaves.)
+/// Callers live in media_docker.rs, which is `#![cfg(unix)]`, so on Windows this
+/// is unreached code — the usual allow, not a bug.
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) fn clear_status_cache() {
+    let mut c = cache().lock().unwrap();
+    c.map.clear();
+    c.refreshing.clear();
+}
+
 fn start_refresh(key: StatusKey, args: [String; 7]) {
     {
         let mut c = cache().lock().unwrap();
