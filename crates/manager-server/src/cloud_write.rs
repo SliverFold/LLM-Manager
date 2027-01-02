@@ -260,7 +260,7 @@ fn host_of(url: &str) -> String {
 }
 
 /// `_cloud_norm_base` (app.py:9056).
-fn cloud_norm_base(url: &str) -> String {
+pub(crate) fn cloud_norm_base(url: &str) -> String {
     let u = py_strip(url).trim_end_matches('/');
     if u.ends_with("/v1") {
         u.to_string()

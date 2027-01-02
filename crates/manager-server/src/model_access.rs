@@ -1039,7 +1039,7 @@ fn host_of(url: &str) -> String {
 }
 
 /// app.py:9066 `_cloud_provider_for`.
-fn cloud_provider_for(base_url: &str) -> &'static str {
+pub(crate) fn cloud_provider_for(base_url: &str) -> &'static str {
     let host = host_of(base_url);
     for (id, base) in CLOUD_PROVIDERS {
         if host == host_of(base) {
