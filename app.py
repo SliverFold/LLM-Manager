@@ -9522,10 +9522,14 @@ def _litellm_sync_routes(reason=''):
 def _litellm_routes_may_have_changed(reason=''):
     """The hook for a service Start / Stop / remove: never runs on the request
     path, and a burst of flips collapses into ONE sync (the debounce window is
-    also what lets a Stop->Start settle before the table is judged)."""
+    also what lets a Stop->Start settle before the table is judged).
+
+    Returns `(scheduled, reason)`: `scheduled` is False when a sync is already
+    pending and this flip folded into it. `/api/gateway/name` answers that as
+    `bounce`/`bounce_reason`, so it needs the verdict and not a bare None."""
     with _LITELLM_SYNC_LOCK:
         if _LITELLM_SYNC['pending']:
-            return
+            return False, reason
         _LITELLM_SYNC['pending'] = True
 
     def _run():
@@ -9554,6 +9558,7 @@ def _litellm_routes_may_have_changed(reason=''):
                       title='Model rail check failed')
 
     threading.Thread(target=_run, daemon=True, name='litellm-routes').start()
+    return True, reason
 
 
 # --- Gateway keepalive: the rail is other people's only path to a model -----

@@ -159,6 +159,43 @@ def test_rename_endpoint_is_additive_and_refuses_a_taken_name(tmp_path, monkeypa
     assert missing.status_code == 404
 
 
+def test_rename_reports_the_real_bounce_verdict(tmp_path, monkeypatch):
+    """The endpoint unpacks `_litellm_routes_may_have_changed`'s return value, so
+    a helper that falls off the end and answers None makes EVERY rename a
+    `TypeError: cannot unpack non-iterable NoneType object` — 500, with the name
+    already written to the card. The test above hides it behind a stubbed helper,
+    so this one keeps the production helper and stills only the sync BODY.
+    """
+    services = _stack(monkeypatch)
+    monkeypatch.setattr(appmod, 'CONFIG_FILE', tmp_path / 'services.json')
+    monkeypatch.setattr(appmod, '_litellm_sync_routes', lambda reason='': ('skip', 'test'))
+    monkeypatch.setattr(appmod, '_gateway_keepalive', lambda reason='': None)
+    monkeypatch.setattr(appmod, '_LITELLM_SYNC_DEBOUNCE_S', 0.0)
+    appmod._LITELLM_SYNC['pending'] = False
+    c = appmod.app.test_client()
+
+    j = c.post('/api/gateway/name', json={'card': 'k1', 'name': 'main'}).get_json()
+    assert j and j['success'] and j['name'] == 'main', j
+    assert j['bounce'] is True, j
+    assert j['bounce_reason'] == 'gateway name for k1', j
+    assert services['k1']['gateway_name'] == 'main'  # the write happened first
+
+
+def test_the_bell_collapses_a_burst_into_one_sync(monkeypatch):
+    """`(scheduled, reason)` is the caller's answer to 'will the table be
+    re-read?': the first flip schedules, a second inside the debounce window
+    folds into it instead of queueing a second sync."""
+    monkeypatch.setattr(appmod, '_litellm_sync_routes', lambda reason='': ('skip', 'test'))
+    monkeypatch.setattr(appmod, '_gateway_keepalive', lambda reason='': None)
+    monkeypatch.setattr(appmod, '_LITELLM_SYNC_DEBOUNCE_S', 60.0)
+    appmod._LITELLM_SYNC['pending'] = False
+    try:
+        assert appmod._litellm_routes_may_have_changed('first') == (True, 'first')
+        assert appmod._litellm_routes_may_have_changed('second') == (False, 'second')
+    finally:
+        appmod._LITELLM_SYNC['pending'] = False
+
+
 def _chat_models(monkeypatch, services=None, ports_up=(8000,), cloud=None):
     _stack(monkeypatch, services=services, ports_up=ports_up, cloud=cloud)
     import json
