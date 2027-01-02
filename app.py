@@ -8940,8 +8940,12 @@ def gateway_routes_changed_from_shell():
     if request.remote_addr not in ('127.0.0.1', '::1'):
         return jsonify({'success': False, 'message': 'loopback only'}), 403
     data = request.get_json(silent=True) or {}
-    _litellm_routes_may_have_changed(str(data.get('reason') or ''))
-    return jsonify({'success': True})
+    # The verdict is part of the answer now: the shell's /api/gateway/name (Q.7)
+    # replies with the same `bounce`/`bounce_reason` pair this process's own
+    # gateway_name_set returns, and `scheduled=False` is a real answer — this
+    # ring folded into a sync that is already debouncing.
+    scheduled, reason = _litellm_routes_may_have_changed(str(data.get('reason') or ''))
+    return jsonify({'success': True, 'scheduled': scheduled, 'reason': reason})
 
 
 @app.route('/api/alerts', methods=['POST'])

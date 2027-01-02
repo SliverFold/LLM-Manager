@@ -20,17 +20,33 @@ def test_stop_harness_hook_fires(monkeypatch):
 
 def test_routes_changed_hook_fires(monkeypatch):
     reasons = []
-    monkeypatch.setattr(app, '_litellm_routes_may_have_changed',
-                        lambda reason='': reasons.append(reason))
+
+    def hook(reason=''):
+        reasons.append(reason)
+        return True, reason
+
+    monkeypatch.setattr(app, '_litellm_routes_may_have_changed', hook)
     c = app.app.test_client()
     r = c.post('/api/gateway/routes-changed',
                json={'reason': 'service stop: some_card'})
-    assert r.status_code == 200 and r.get_json() == {'success': True}
+    # The verdict travels with the answer: /api/gateway/name's `bounce` comes
+    # from here when the shell owns the naming route.
+    assert r.status_code == 200
+    assert r.get_json() == {'success': True, 'scheduled': True,
+                            'reason': 'service stop: some_card'}
     assert reasons == ['service stop: some_card']
 
-    # absent body still rings (reason ''), like the debounced no-arg call
+    # absent body still rings (reason ''), like the debounced no-arg call, and a
+    # ring that folded into a pending sync is an answer rather than an error
+    def folded(reason=''):
+        reasons.append(reason)
+        return False, 'debounce window'
+
+    monkeypatch.setattr(app, '_litellm_routes_may_have_changed', folded)
     r = c.post('/api/gateway/routes-changed')
     assert r.status_code == 200
+    assert r.get_json() == {'success': True, 'scheduled': False,
+                            'reason': 'debounce window'}
     assert reasons == ['service stop: some_card', '']
 
 
