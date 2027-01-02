@@ -1048,12 +1048,43 @@ fn activated() -> bool {
     owner_is_shell() && cfg_dir().is_some()
 }
 
+/// When the flag is on, the five routes below answer from OUR store, which
+/// skips Flask's before_request. Under the Next arrangement every one of them
+/// was relayed and therefore gated, so the shell has to ask the same question
+/// before it reads or writes the peer list: a token-less LAN/tailnet caller
+/// must not read the peer snapshot, pair a new peer, add one, forget one, or
+/// drive a retry. (Backend down falls back to the locality rule — the owner's
+/// own machine keeps working.)
+fn peer_of(req: &axum::extract::Request) -> std::net::SocketAddr {
+    req.extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|ci| ci.0)
+        .unwrap_or_else(|| std::net::SocketAddr::from(([127, 0, 0, 1], 0)))
+}
+
+// Owned arguments, not a borrow of `req`: the request body is not Sync, so a
+// &Request held across the probe's await would make the handler's future
+// non-Send and axum would reject the handler outright.
+async fn wall_gate(
+    proxy: &proxy::Proxy,
+    peer: std::net::SocketAddr,
+    headers: axum::http::HeaderMap,
+) -> Option<Response> {
+    if let Some(deny) = crate::wall::front_deny(peer, &headers) {
+        return Some(deny);
+    }
+    crate::wall::gate_local_answer(proxy, &headers, peer).await
+}
+
 pub async fn handle_peers(
     State(proxy): State<proxy::Proxy>,
     req: axum::extract::Request,
 ) -> Response {
     if !activated() {
         return config_write::relay_untouched(proxy, req).await;
+    }
+    if let Some(deny) = wall_gate(&proxy, peer_of(&req), req.headers().clone()).await {
+        return deny;
     }
     ApiResponse(snapshot()).into_response()
 }
@@ -1064,6 +1095,9 @@ pub async fn handle_pair(
 ) -> Response {
     if !activated() {
         return config_write::relay_untouched(proxy.clone(), req).await;
+    }
+    if let Some(deny) = wall_gate(&proxy, peer_of(&req), req.headers().clone()).await {
+        return deny;
     }
     let data = wall_json(req).await;
     let url = data
@@ -1081,6 +1115,9 @@ pub async fn handle_add(
     if !activated() {
         return config_write::relay_untouched(proxy.clone(), req).await;
     }
+    if let Some(deny) = wall_gate(&proxy, peer_of(&req), req.headers().clone()).await {
+        return deny;
+    }
     let data = wall_json(req).await;
     let url = data
         .get("url")
@@ -1097,6 +1134,9 @@ pub async fn handle_forget(
 ) -> Response {
     if !activated() {
         return config_write::relay_untouched(proxy, req).await;
+    }
+    if let Some(deny) = wall_gate(&proxy, peer_of(&req), req.headers().clone()).await {
+        return deny;
     }
     let gone = if let (Ok(mut st), Some(_)) = (store().lock(), cfg_dir()) {
         if st.peers.remove(&pid).is_some() {
@@ -1118,6 +1158,9 @@ pub async fn handle_retry(
 ) -> Response {
     if !activated() {
         return config_write::relay_untouched(proxy, req).await;
+    }
+    if let Some(deny) = wall_gate(&proxy, peer_of(&req), req.headers().clone()).await {
+        return deny;
     }
     let rec = store()
         .lock()

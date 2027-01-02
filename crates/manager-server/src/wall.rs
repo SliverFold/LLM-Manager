@@ -531,13 +531,17 @@ pub fn gate_headers(headers: &HeaderMap, peer: SocketAddr) -> Vec<(&'static str,
         "origin",
         "sec-fetch-site",
         "sec-fetch-mode",
-        "x-forwarded-for",
         "cookie",
     ] {
         if let Some(v) = headers.get(name).and_then(|v| v.to_str().ok()) {
             out.push((name, v.to_string()));
         }
     }
+    // XFF is written, not echoed: the probe must reach the gate with the SAME
+    // locality the relayed request would have carried (the caller's chain plus
+    // our peer), or a route we answer locally would be MORE open than the same
+    // route relayed to Flask.
+    out.push(("x-forwarded-for", crate::proxy::xff_for(peer, headers)));
     out
 }
 
@@ -572,6 +576,27 @@ pub async fn probe(proxy: &Proxy, headers: &HeaderMap, peer: SocketAddr) -> Prob
             }
         }
         Err(_) => Probe::Down,
+    }
+}
+
+/// The token half of the wall for a route the shell answers from its OWN state
+/// (front_deny has already run). A route that used to reach the gate by being
+/// relayed must not become more open just because the shell can answer it
+/// faster: this asks the backend "may this caller act?" and hands back its 403
+/// untouched when it may not. Backend down => the locality rule
+/// (`deny_when_backend_down`): the owner's own machine may still see the
+/// answer, a remote caller may not.
+pub async fn gate_local_answer(
+    proxy: &Proxy,
+    headers: &HeaderMap,
+    peer: SocketAddr,
+) -> Option<Response> {
+    match probe(proxy, headers, peer).await {
+        Probe::Allowed => None,
+        Probe::Denied(status, bytes, ctype) => {
+            Some((status, [(header::CONTENT_TYPE, ctype)], bytes).into_response())
+        }
+        Probe::Down => deny_when_backend_down(peer, headers),
     }
 }
 
@@ -984,5 +1009,28 @@ mod tests {
         ] {
             assert!(names.contains(&want), "probe must carry {want}: {names:?}");
         }
+    }
+
+    #[test]
+    fn probe_locality_matches_what_a_relay_would_carry() {
+        // The probe must not see a MORE local caller than the relayed request
+        // would have: XFF is written (caller chain + our peer), not echoed.
+        let mut h = HeaderMap::new();
+        h.insert("x-forwarded-for", HeaderValue::from_static("8.8.8.8"));
+        let got = gate_headers(&h, peer("192.168.1.9:5"))
+            .into_iter()
+            .find(|(n, _)| *n == "x-forwarded-for")
+            .map(|(_, v)| v)
+            .expect("probe carries x-forwarded-for");
+        assert_eq!(got, "8.8.8.8, 192.168.1.9");
+
+        // No client XFF at all (curl from a LAN device) still names the peer, so
+        // the gate's socket+XFF branch cannot read that caller as local.
+        let bare = gate_headers(&HeaderMap::new(), peer("192.168.1.9:5"))
+            .into_iter()
+            .find(|(n, _)| *n == "x-forwarded-for")
+            .map(|(_, v)| v)
+            .expect("probe carries x-forwarded-for");
+        assert_eq!(bare, "192.168.1.9");
     }
 }

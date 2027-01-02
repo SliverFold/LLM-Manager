@@ -167,3 +167,48 @@ report); when it ended, charged swap fell from ~35 GiB to ~3 GiB and `pswpout` f
 whole boot is only 6.6 GB — i.e. the spike is the suite, not a service leak. Future full
 runs should take a capped transient scope (`systemd-run --user --scope -p MemoryMax=…
 -p MemorySwapMax=0`) or run in shards; the culprit test is not yet identified.
+
+## 8. Security defect found the day the shell took the front door (fixed 2027-01-01)
+
+**The password wall's locality rule was inert in production, on both halves of the
+stack.** `rust-live.sh verify` went red immediately after the flip: an unpaired caller
+on the LAN got `200 /api/services` from the shell where Next had answered `403`. Two
+independent causes, and the first was not the port's fault:
+
+1. **Python (`app.py`) — waitress ate the header.** 0.5.626 decided locality from the
+   socket and kept `X-Forwarded-For` for one direction only (a non-local entry may mark
+   a caller REMOTE, never local). waitress ≥ 2.1.2 (3.0.2 here) *deletes*
+   `X-Forwarded-For`/`-Proto` from the WSGI environ for any caller that is not a
+   configured `trusted_proxy`, and the app configures none. Dev and the gate's own
+   tests run on Flask's `app.run`, which keeps headers, so `tests/test_gate.py` had
+   been green for weeks while every installed Manager treated LAN and tailnet callers
+   as this machine's own browser — the "no network password set ⇒ localhost only"
+   fallback enforced nothing. Fixed: `serve(app, **_wsgi_serve_kwargs(...))` with
+   `clear_untrusted_proxy_headers=False` (option-gated, so an older waitress still
+   boots). Deliberately **not** `trusted_proxy=`: that rebuilds `request.remote_addr`
+   *from* the header and puts the writable header back in the position of socket truth.
+   Pinned by `tests/test_gate.py::test_waitress_does_not_earn_the_gate_its_eyes`, which
+   serves the real app through waitress instead of Flask's test client — the layer that
+   hid the bug.
+2. **Rust shell (`crates/manager-server`) — the relay never wrote the chain.** Next's
+   rewrite appended its own socket peer to XFF; the Rust relay forwarded the caller's
+   XFF and dropped its peer, so every call reached Flask as a bare loopback hop.
+   Fixed in `proxy.rs::xff_for` (WSGI + websocket legs), and `wall.rs::gate_headers`
+   now sends the same chain to `/api/authorize` so a route the shell answers **from its
+   own state** cannot be more open than the same route relayed. Locally answered routes
+   (`/api/services`, `/api/peers`, `/api/installer/status`, `/api/autostart`) now call
+   `wall::gate_local_answer` before touching disk or state; backend down falls back to
+   `deny_when_backend_down` (owner's machine may still see it, a remote caller may not).
+
+Measured after both fixes, no network password on this box: loopback `:3000`
+`/api/services` 200; LAN `:9000` refuses the connection (binds 127.0.0.1); LAN `:3000`
+403 on `/api/services`, `/api/peers`, `/api/installer/status`, `/api/autostart`, with
+`/api/auth/status` still 200 (the login screen reads it before anyone is paired);
+Tailscale Serve shape: loopback peer 200, tailnet peer unpaired 403. Pinned in Rust by
+`tests/test_shell_wall_xff.py` (10) plus `wall::tests` / `proxy::tests` (14).
+
+**Consequence for j:** with no network password configured, the dashboard is now
+genuinely localhost-only — a phone or tailnet browser must pair
+(Settings → Phone access writes `HOST=0.0.0.0` + an `mk-` token into
+`config/security.env`). That is 0.5.626's intended model; it had simply never been
+enforced before this fix.

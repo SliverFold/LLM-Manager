@@ -908,6 +908,14 @@ pub async fn handle_relay_or_local(
     if let Some(deny) = crate::wall::front_deny(peer, &headers) {
         return deny;
     }
+    // ... and the header walls are only half of it. Answering this poll from
+    // our own state skips Flask's before_request, so the token half has to be
+    // asked here: an unpaired LAN/tailnet caller must not read the service
+    // table (loaders, model paths, pids, watchdog state) that the Next
+    // arrangement kept behind the wall.
+    if let Some(deny) = crate::wall::gate_local_answer(&proxy, &headers, peer).await {
+        return deny;
+    }
     // F.2: when we own the crash supervisor, the payload must carry OUR
     // watchdog view, and the backend's answer cannot have it — so we lead.
     if crate::watchdog::owner_is_shell() && crate::live_ctx::machine_probeable() {

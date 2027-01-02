@@ -126,6 +126,26 @@ pub fn stamp_remote(peer: SocketAddr, headers: &HeaderMap) -> String {
     peer.ip().to_string()
 }
 
+/// The X-Forwarded-For the front door forwards: the caller's chain plus OUR
+/// socket peer. Next's standalone server appended this on every rewrite, and
+/// app.py reads XFF in exactly one direction — it can mark a caller REMOTE,
+/// never local — so this is how a LAN/tailnet caller stops looking like the
+/// loopback hop between us and Flask. Without it the gate's no-network-password
+/// branch (which decides from socket + XFF alone, before any stamp is read)
+/// served an unpaired LAN caller that Next answered 403. A forged client XFF
+/// cannot launder locality either: our peer is in the chain and is non-local.
+pub fn xff_for(peer: SocketAddr, headers: &HeaderMap) -> String {
+    let ip = peer.ip().to_string();
+    match headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.trim())
+    {
+        Some(prev) if !prev.is_empty() => format!("{prev}, {ip}"),
+        _ => ip,
+    }
+}
+
 /// host:port of the backend URL — the value the forwarded `Host` header must
 /// carry, replacing whatever the browser sent (Next rewrite parity).
 pub fn backend_authority(backend: &str) -> String {
@@ -212,6 +232,8 @@ impl Proxy {
                 || name == header::CONTENT_LENGTH
                 || name.as_str() == X_MANAGER_REMOTE
                 || name.as_str() == X_MANAGER_PROXY
+                // XFF is ours to write (the caller's chain, plus our peer).
+                || name.as_str() == "x-forwarded-for"
             {
                 continue;
             }
@@ -222,6 +244,7 @@ impl Proxy {
             .header(header::CONNECTION, "upgrade")
             .header(X_MANAGER_REMOTE, stamp)
             .header(X_MANAGER_PROXY, "1")
+            .header("x-forwarded-for", xff_for(peer, req.headers()))
             .header(header::HOST, self.authority.as_str());
 
         let resp = match builder.send().await {
@@ -362,6 +385,8 @@ impl Proxy {
                 // The stamped pair is ours to write; drop any client value.
                 || name.as_str() == X_MANAGER_REMOTE
                 || name.as_str() == X_MANAGER_PROXY
+                // So is the XFF chain: forward the caller's entries, append us.
+                || name.as_str() == "x-forwarded-for"
             {
                 continue;
             }
@@ -370,6 +395,7 @@ impl Proxy {
         builder = builder
             .header(X_MANAGER_REMOTE, stamp)
             .header(X_MANAGER_PROXY, "1")
+            .header("x-forwarded-for", xff_for(peer, &parts.headers))
             .header(header::HOST, self.authority.as_str());
         builder = builder.body(bytes);
 
@@ -457,6 +483,29 @@ mod tests {
     }
     fn addr(s: &str) -> SocketAddr {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn xff_chain_always_names_our_peer() {
+        // Next's rewrite appended the peer to X-Forwarded-For; app.py reads XFF
+        // in one direction only — it can mark a caller REMOTE. Skipping the
+        // append is a missing gate: live on 2027-01-01, the day the shell took
+        // the front door, an unpaired LAN caller got 200 on /api/services where
+        // Next had answered 403.
+        assert_eq!(xff_for(addr("192.168.1.9:5555"), &h(None)), "192.168.1.9");
+        // Tailscale Serve: its XFF stays first, our loopback hop goes after.
+        assert_eq!(
+            xff_for(addr("127.0.0.1:5555"), &h(Some("100.64.1.2"))),
+            "100.64.1.2, 127.0.0.1"
+        );
+        // A LAN caller forging a loopback entry cannot buy locality back.
+        let forged = xff_for(addr("192.168.1.9:5555"), &h(Some("127.0.0.1")));
+        assert_eq!(forged, "127.0.0.1, 192.168.1.9");
+        assert!(crate::wall::xff_says_remote(&h(Some(forged.as_str()))));
+        // The owner's own browser stays local (nothing but loopback in the chain).
+        let mine = xff_for(addr("127.0.0.1:5555"), &h(None));
+        assert_eq!(mine, "127.0.0.1");
+        assert!(!crate::wall::xff_says_remote(&h(Some(mine.as_str()))));
     }
 
     #[test]

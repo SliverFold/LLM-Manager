@@ -94,7 +94,7 @@ case "${1:-status}" in
       echo "no release binary — run: (cd $DIR && cargo build --release)"; exit 1
     fi
     if [ ! -f "$DIR/frontend/out/index.html" ]; then
-      echo "no static UI — run: (cd $DIR/frontend && STATIC_EXPORT=1 npx next build)"; exit 1
+      echo "no static UI — run: (cd $DIR/frontend && STATIC_EXPORT=1 bash build.sh)"; exit 1
     fi
     ensure_unit
     set_ledger_flag add
@@ -170,11 +170,22 @@ case "${1:-status}" in
       "$(curl -s -m 5 "http://127.0.0.1:$PORT/.shell/info" 2>/dev/null | sed -n 's/.*"answered_by_rust":\[\(.*\)\].*/\1/p' | tr -d '"' | tr ',' ' ')"
     code=$(curl -s -o /dev/null -w '%{http_code}' -m 8 "$pub/api/auth/status" 2>/dev/null)
     want "serve $pub/api/auth/status" 200 "$code"
-    # LAN socket, unpaired then paired
+    # LAN socket, unpaired then paired. What "paired" can buy depends on whether
+    # a network password EXISTS: /api/auth/status answers token_set, and with no
+    # password the gate refuses every non-local caller outright ("This Manager
+    # has no network password set, so it only serves localhost") — a token guess
+    # cannot open it, so the paired probe must expect 403 too.
+    tset=$(curl -s -m 5 "http://127.0.0.1:$PORT/api/auth/status" 2>/dev/null \
+      | sed -n 's/.*"token_set":\(true\|false\).*/\1/p')
+    paired_want=403
+    [ "$tset" = "true" ] && paired_want=200
+    [ "$tset" = "true" ] || echo "  note  no network password set: remote callers are refused by design"
     lan=$(ip -4 -o addr show scope global 2>/dev/null | awk '$2!~/^(tailscale|proton|wg|tun|docker|br)/{print $4}' | cut -d/ -f1 | head -1)
     if [ -n "$lan" ]; then
-      want "LAN :$PORT unpaired" 403 "$(curl -s -o /dev/null -w '%{http_code}' -m 8 "http://$lan:$PORT/api/services")"
-      want "LAN :$PORT +token" 200 "$(curl -s -o /dev/null -w '%{http_code}' -m 8 -H "X-Manager-Token: $tok" "http://$lan:$PORT/api/services")"
+      want "LAN :$PORT unpaired /api/services" 403 "$(curl -s -o /dev/null -w '%{http_code}' -m 8 "http://$lan:$PORT/api/services")"
+      want "LAN :$PORT unpaired /api/peers" 403 "$(curl -s -o /dev/null -w '%{http_code}' -m 8 "http://$lan:$PORT/api/peers")"
+      want "LAN :$PORT unpaired /api/installer/status" 403 "$(curl -s -o /dev/null -w '%{http_code}' -m 8 "http://$lan:$PORT/api/installer/status")"
+      want "LAN :$PORT +token /api/services" "$paired_want" "$(curl -s -o /dev/null -w '%{http_code}' -m 8 -H "X-Manager-Token: $tok" "http://$lan:$PORT/api/services")"
     fi
     # Serve-shaped calls: loopback peer (owner browser) and a tailnet peer
     if [ -z "$pub" ]; then echo "  FAIL  no Tailscale Serve entry proxies 127.0.0.1:$PORT"; fails=$((fails+1));
@@ -182,7 +193,7 @@ case "${1:-status}" in
     shape=(-H "Host: $pubhost" -H "Origin: $puborigin" -H "Sec-Fetch-Mode: navigate" -H "Sec-Fetch-Site: same-origin")
     want "serve shape, loopback peer" 200 "$(curl -s -o /dev/null -w '%{http_code}' -m 8 "${shape[@]}" "http://127.0.0.1:$PORT/api/services")"
     want "serve shape, tailnet peer unpaired" 403 "$(curl -s -o /dev/null -w '%{http_code}' -m 8 "${shape[@]}" -H "X-Forwarded-For: 100.64.9.9" "http://127.0.0.1:$PORT/api/services")"
-    want "serve shape, tailnet peer +token" 200 "$(curl -s -o /dev/null -w '%{http_code}' -m 8 "${shape[@]}" -H "X-Forwarded-For: 100.64.9.9" -H "X-Manager-Token: $tok" "http://127.0.0.1:$PORT/api/services")"
+    want "serve shape, tailnet peer +token" "$paired_want" "$(curl -s -o /dev/null -w '%{http_code}' -m 8 "${shape[@]}" -H "X-Forwarded-For: 100.64.9.9" -H "X-Manager-Token: $tok" "http://127.0.0.1:$PORT/api/services")"
     fi
     # static build and binary are not older than the running unit's expectations
     [ -f "$DIR/frontend/out/index.html" ] && printf '  ok    static build: %s\n' "$(date -r "$DIR/frontend/out/index.html" '+%F %T')"
