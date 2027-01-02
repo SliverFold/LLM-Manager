@@ -108,6 +108,20 @@ for handler in set(regs.values()):
     bodies.setdefault(handler, "")
 
 
+# RELAY because Flask owns the state behind them, and the SHELL is the caller:
+# these are the bells the shell rings in the backend when it answers a card Stop
+# (the chat-harness registry lives in app.py; so does the debounced gateway-route
+# resync). They are not unfinished porting — do not flip them.
+BY_DESIGN_RELAY = {
+    "/api/service/<service_key>/stop-harness":
+        "loopback-only by design — the shell calls it so app.py can stop the chat "
+        "harness processes it launched",
+    "/api/gateway/routes-changed":
+        "loopback-only by design — the shell calls it to debounce app.py's gateway "
+        "route-table resync",
+}
+
+
 def answers(path, methods):
     for meth in methods:
         h = regs.get((meth, canon(path)))
@@ -122,6 +136,12 @@ def answers(path, methods):
         caveat = " (falls back to the backend only if the shell has no config tree of its own)" \
             if re.search(r"\.(?:relay|forward(?:_or(?:_async)?)?)\s*\(", bodies[h]) else ""
         return "SHELL", f"`{h}` answers in the shell{caveat}"
+    # Two routes are RELAY on purpose, not pending work: they exist so the SHELL
+    # can ring a bell inside Flask (the chat-harness registry, the debounced
+    # gateway-route resync). Porting them would break the split, so the ledger
+    # says who calls them instead of implying they are unfinished.
+    if path in BY_DESIGN_RELAY:
+        return "RELAY", BY_DESIGN_RELAY[path]
     return "RELAY", "not registered — the generic relay answers"
 
 

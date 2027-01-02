@@ -35,7 +35,7 @@ registers its method, and as RELAY when it falls through to
 | `/api/diagnostics/bundle` POST | `diagnostics_bundle` | 117 ln | RELAY | not registered — the generic relay answers |
 | `/api/frontends/compaction` POST | `set_frontends_compaction` | 35 ln | SHELL | `hermes_write::handle_compaction` answers in the shell |
 | `/api/gateway/name` POST | `gateway_name_set` | 38 ln | RELAY | not registered — the generic relay answers |
-| `/api/gateway/routes-changed` POST | `gateway_routes_changed_from_shell` | 8 ln | RELAY | not registered — the generic relay answers |
+| `/api/gateway/routes-changed` POST | `gateway_routes_changed_from_shell` | 8 ln | RELAY | loopback-only by design — the shell calls it to debounce app.py's gateway route-table resync |
 | `/api/hermes/context` POST | `set_hermes_context` | 46 ln | SHELL | `hermes_cli_write::handle_context` answers in the shell |
 | `/api/hermes/desktop/launch` POST | `hermes_desktop_launch` | 5 ln | RELAY | not registered — the generic relay answers |
 | `/api/hermes/profiles/remove` POST | `hermes_profiles_remove` | 24 ln | SHELL | `hermes_cli_write::handle_profiles_remove` answers in the shell |
@@ -135,7 +135,7 @@ registers its method, and as RELAY when it falls through to
 | `/api/service/<service_key>/shim` POST | `set_service_shim` | 16 ln | RELAY | not registered — the generic relay answers |
 | `/api/service/<service_key>/start` POST | `start_service` | 325 ln | SHELL | `launcher::handle_start` answers in the shell |
 | `/api/service/<service_key>/stop` POST | `stop_service` | 121 ln | SHELL | `launcher::handle_stop` answers in the shell |
-| `/api/service/<service_key>/stop-harness` POST | `stop_harness_from_shell` | 8 ln | RELAY | not registered — the generic relay answers |
+| `/api/service/<service_key>/stop-harness` POST | `stop_harness_from_shell` | 8 ln | RELAY | loopback-only by design — the shell calls it so app.py can stop the chat harness processes it launched |
 | `/api/service/<service_key>/strata-params` POST | `set_service_strata_params` | 96 ln | SHELL | `service_cfg::strata_params` answers in the shell |
 | `/api/service/<service_key>/vram` POST | `set_service_vram` | 29 ln | SHELL | `service_cfg::vram` answers in the shell |
 | `/api/services/<service_key>/chat-harness` POST | `set_chat_harness` | 15 ln | SHELL | `service_cfg::chat_harness` answers in the shell (falls back to the backend only if the shell has no config tree of its own) |
