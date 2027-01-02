@@ -94,6 +94,7 @@ pub mod media_track;
 pub mod model_access;
 pub mod net_status;
 pub mod paiton_catalog_gen;
+pub mod litellm;
 pub mod peers;
 pub mod py_yaml;
 pub mod poller;

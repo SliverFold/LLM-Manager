@@ -18,14 +18,20 @@
 //! past the block it belongs to — which is why a 138-character `openai/<id>`
 //! with no spaces stays on one line.
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
+use std::rc::Rc;
 
 /// The tree the generator builds. Insertion order is the contract, so a map is
 /// a Vec of pairs and never a HashMap.
 #[derive(Debug, Clone)]
 pub enum Y {
     Map(Vec<(String, Y)>),
-    Seq(Vec<Y>),
+    /// Shared by reference count, exactly like a Python list: the same `Rc` under
+    /// two keys is PyYAML's signal to write `&id001` once and `*id001` after. The
+    /// LiteLLM `fallbacks` table does this on purpose, so cloning the list here
+    /// would change the file's bytes and bounce a live gateway.
+    Seq(Rc<Vec<Y>>),
     Str(String),
     Bool(bool),
     Int(i64),
@@ -39,7 +45,14 @@ impl Y {
         Y::Str(v.into())
     }
     pub fn names(v: &[String]) -> Y {
-        Y::Seq(v.iter().map(|n| Y::Str(n.clone())).collect())
+        Y::Seq(Rc::new(v.iter().map(|n| Y::Str(n.clone())).collect()))
+    }
+    pub fn seq(items: Vec<Y>) -> Y {
+        Y::Seq(Rc::new(items))
+    }
+    /// One shared list, referenced from several keys (PyYAML anchors it).
+    pub fn shared(items: Rc<Vec<Y>>) -> Y {
+        Y::Seq(items)
     }
 }
 
@@ -140,6 +153,30 @@ fn style_for(s: &str) -> Style {
 struct Emitter {
     out: String,
     col: usize,
+    /// How many times each shared list is reachable in the tree, and the anchor
+    /// it got the first time it was written.
+    seen_count: HashMap<usize, usize>,
+    anchor_of: HashMap<usize, String>,
+    next_anchor: usize,
+}
+
+/// PyYAML only anchors a node that is actually referenced more than once.
+fn count_shares(node: &Y, counts: &mut HashMap<usize, usize>) {
+    match node {
+        Y::Map(entries) => {
+            for (_, v) in entries {
+                count_shares(v, counts);
+            }
+        }
+        Y::Seq(rc) => {
+            let ptr = Rc::as_ptr(rc) as usize;
+            *counts.entry(ptr).or_insert(0) += 1;
+            for item in rc.iter() {
+                count_shares(item, counts);
+            }
+        }
+        _ => {}
+    }
 }
 
 impl Emitter {
@@ -162,7 +199,39 @@ impl Emitter {
                 let _ = write!(self.out, "{i}");
                 self.col += i.to_string().len();
             }
-            Y::Seq(items) => {
+            Y::Seq(rc) => {
+                let items = &**rc;
+                let ptr = Rc::as_ptr(rc) as usize;
+                if let Some(alias) = self.anchor_of.get(&ptr) {
+                    // Already written elsewhere in this document: a reference,
+                    // inline on this line, exactly as PyYAML's `*id001`. Unlike a
+                    // block child, a reference needs the space after `key:`.
+                    if self.out.ends_with(':') {
+                        self.out.push(' ');
+                        self.col += 1;
+                    }
+                    self.out.push_str(alias);
+                    self.col += alias.len();
+                    return;
+                }
+                let shared = !items.is_empty() && self.seen_count.get(&ptr).copied().unwrap_or(0) > 1;
+                if shared {
+                    let anchor = format!("&id{:03}", self.next_anchor);
+                    self.anchor_of.insert(ptr, format!("*id{:03}", self.next_anchor));
+                    self.next_anchor += 1;
+                    if self.out.ends_with(':') {
+                        self.out.push(' ');
+                        self.col += 1;
+                    }
+                    self.out.push_str(&anchor);
+                    self.col += anchor.len();
+                    // The anchor stays on the key's line; the sequence's own
+                    // break follows it. Breaking here too leaves a blank line
+                    // with trailing spaces, which PyYAML never writes.
+                    if first_inline {
+                        self.break_to(indent + BEST_INDENT);
+                    }
+                }
                 if items.is_empty() {
                     self.out.push_str("[]");
                     self.col += 2;
@@ -271,15 +340,23 @@ impl Emitter {
             Style::Double => {
                 self.out.push('"');
                 self.col += 1;
-                for c in s.chars() {
-                    if c == ' ' && self.col > BEST_WIDTH {
-                        // PyYAML escapes the break: a trailing `\` and then `\ `
-                        // on the continuation, so the space survives parsing.
+                let chars: Vec<char> = s.chars().collect();
+                for (i, &c) in chars.iter().enumerate() {
+                    // PyYAML may end the line just BEFORE one of these, but only
+                    // once the column has already passed the width: it keeps
+                    // writing past column 80 and takes the NEXT legal break, so
+                    // a folded line can sit ~87 columns out. Getting this wrong
+                    // by one escape changes config.yaml's bytes.
+                    if i > 0 && self.col > BEST_WIDTH && break_before(c) {
                         self.out.push('\\');
                         self.break_to(fold_indent);
-                        self.out.push_str("\\ ");
-                        self.col += 2;
-                        continue;
+                        if c == ' ' {
+                            // The space that carried the break is escaped so it
+                            // survives the round trip.
+                            self.out.push_str("\\ ");
+                            self.col += 2;
+                            continue;
+                        }
                     }
                     let piece = match c {
                         '"' => "\\\"".to_string(),
@@ -302,9 +379,24 @@ impl Emitter {
     }
 }
 
+/// PyYAML's length indicators: a folded double-quoted line may break just before
+/// one of these. Letters, digits and CJK are NOT in the set, which is why a long
+/// ASCII slug with no punctuation stays on one line no matter how wide it gets.
+fn break_before(c: char) -> bool {
+    let u = c as u32;
+    u == 0x20
+        || (0x22..=0x2F).contains(&u)
+        || (0x3A..=0x40).contains(&u)
+        || (0x5B..=0x5E).contains(&u)
+        || u == 0x60
+        || (0x7B..=0x7E).contains(&u)
+}
+
 /// `yaml.safe_dump(node, sort_keys=False)` for the tree above.
 pub fn safe_dump(node: &Y) -> String {
-    let mut e = Emitter { out: String::new(), col: 0 };
+    let mut counts = HashMap::new();
+    count_shares(node, &mut counts);
+    let mut e = Emitter { out: String::new(), col: 0, seen_count: counts, anchor_of: HashMap::new(), next_anchor: 1 };
     e.emit(node, 0, true);
     e.out.push('\n');
     e.out
@@ -318,7 +410,7 @@ mod tests {
         Y::map([
             (
                 "model_list",
-                Y::Seq(vec![Y::map([
+                Y::seq(vec![Y::map([
                     ("model_name", Y::s("svc-a")),
                     (
                         "litellm_params",
@@ -425,9 +517,34 @@ mod tests {
     }
 
     #[test]
-    fn nested_shapes_use_flow_style_only_when_empty() {
+    fn a_shared_list_is_anchored_once_and_referenced_after() {
+        // app.py builds LiteLLM's `fallbacks` from ONE cloud-name list, and
+        // PyYAML writes that as an anchor plus references. Cloning the list per
+        // key would render the same data as different bytes -- and the sync would
+        // bounce a running proxy for a change nobody made.
+        use std::rc::Rc;
+        let names = Rc::new(vec![Y::s("cloud-c-one"), Y::s("cloud-c-two")]);
         let y = Y::map([
-            ("model_list", Y::Seq(vec![])),
+            ("num_retries", Y::Int(1)),
+            (
+                "fallbacks",
+                Y::seq(vec![
+                    Y::map([("svc-big", Y::shared(names.clone()))]),
+                    Y::map([("qwen-a", Y::shared(names.clone()))]),
+                ]),
+            ),
+        ]);
+        assert_eq!(
+            safe_dump(&y),
+            "num_retries: 1\nfallbacks:\n- svc-big: &id001\n  - cloud-c-one\n  - cloud-c-two\n\
+             - qwen-a: *id001\n"
+        );
+    }
+
+    #[test]
+    fn nested_shapes_use_flow_style_only_when_empty() {
+        let y =            Y::map([
+            ("model_list", Y::seq(vec![])),
             ("fallbacks", Y::names(&["cloud-one".to_string(), "cloud-two".to_string()])),
             ("num_retries", Y::Int(1)),
             ("store", Y::Bool(false)),

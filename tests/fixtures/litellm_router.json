@@ -1,0 +1,795 @@
+[
+ {
+  "name": "nothing_running",
+  "services": {},
+  "cloud": {},
+  "served": {},
+  "listening": [],
+  "master_key": "sk-mgr-fixture0000",
+  "yaml": null,
+  "error": "Nothing to route: no service is running and no cloud endpoint is saved. Start a service (or add one in the Cloud card), then start the gateway.",
+  "summary": null
+ },
+ {
+  "name": "one_local",
+  "services": {
+   "strata": {
+    "loader": "",
+    "model_file": "",
+    "name": "Strata",
+    "model": "Qwen3.8 IQ3_S",
+    "port": 8000
+   }
+  },
+  "cloud": {},
+  "served": {
+   "8000": [
+    "qwen3.8-iq3.gguf"
+   ]
+  },
+  "listening": [
+   8000
+  ],
+  "master_key": "sk-mgr-fixture0000",
+  "yaml": "model_list:\n- model_name: svc-strata\n  litellm_params:\n    model: openai/qwen3.8-iq3.gguf\n    api_base: http://127.0.0.1:8000/v1\n    api_key: EMPTY\n- model_name: qwen3.8-iq3_s\n  litellm_params:\n    model: openai/qwen3.8-iq3.gguf\n    api_base: http://127.0.0.1:8000/v1\n    api_key: EMPTY\nlitellm_settings:\n  drop_params: true\ngeneral_settings:\n  master_key: sk-mgr-fixture0000\n  store_prompts_in_spend_logs: false\n  redact_tokens_in_spend_logs: true\n",
+  "error": null,
+  "summary": {
+   "local": [
+    "svc-strata",
+    "qwen3.8-iq3_s"
+   ],
+   "cloud": [],
+   "fallbacks": false,
+   "routes": [
+    {
+     "kind": "service",
+     "card": "strata",
+     "label": "Strata",
+     "model": "Qwen3.8 IQ3_S",
+     "served": "qwen3.8-iq3.gguf",
+     "port": 8000,
+     "loader": "",
+     "files": [],
+     "internal": true,
+     "name": "svc-strata"
+    },
+    {
+     "kind": "service",
+     "card": "strata",
+     "label": "Strata",
+     "model": "Qwen3.8 IQ3_S",
+     "served": "qwen3.8-iq3.gguf",
+     "port": 8000,
+     "loader": "",
+     "files": [],
+     "alias_of": "svc-strata",
+     "name": "qwen3.8-iq3_s"
+    }
+   ]
+  }
+ },
+ {
+  "name": "local_and_cloud",
+  "services": {
+   "big": {
+    "loader": "vllm",
+    "model_file": "",
+    "model": "Qwen A",
+    "port": 8000
+   },
+   "lmstudio": {
+    "loader": "",
+    "model_file": "",
+    "model": "Qwen B",
+    "port": 8080
+   }
+  },
+  "cloud": {
+   "c-one": {
+    "name": "Work OpenAI",
+    "base_url": "https://api.openai.com/v1",
+    "api_key": "sk-work",
+    "model": "gpt-x",
+    "added": 1767000000.5
+   }
+  },
+  "served": {
+   "8000": [
+    "qwen-a"
+   ],
+   "8080": []
+  },
+  "listening": [
+   8000,
+   8080
+  ],
+  "master_key": "sk-mgr-fixture0000",
+  "yaml": "model_list:\n- model_name: svc-big\n  litellm_params:\n    model: openai/qwen-a\n    api_base: http://127.0.0.1:8000/v1\n    api_key: EMPTY\n- model_name: qwen-a\n  litellm_params:\n    model: openai/qwen-a\n    api_base: http://127.0.0.1:8000/v1\n    api_key: EMPTY\n- model_name: svc-lmstudio\n  litellm_params:\n    model: openai/Qwen B\n    api_base: http://127.0.0.1:8080/v1\n    api_key: EMPTY\n- model_name: qwen-b\n  litellm_params:\n    model: openai/Qwen B\n    api_base: http://127.0.0.1:8080/v1\n    api_key: EMPTY\n- model_name: cloud-c-one\n  litellm_params:\n    model: openai/gpt-x\n    api_base: https://api.openai.com/v1\n    api_key: sk-work\nlitellm_settings:\n  drop_params: true\ngeneral_settings:\n  master_key: sk-mgr-fixture0000\n  store_prompts_in_spend_logs: false\n  redact_tokens_in_spend_logs: true\nrouter_settings:\n  num_retries: 1\n  fallbacks:\n  - svc-big: &id001\n    - cloud-c-one\n  - qwen-a: *id001\n  - svc-lmstudio: *id001\n  - qwen-b: *id001\n",
+  "error": null,
+  "summary": {
+   "local": [
+    "svc-big",
+    "qwen-a",
+    "svc-lmstudio",
+    "qwen-b"
+   ],
+   "cloud": [
+    "cloud-c-one"
+   ],
+   "fallbacks": true,
+   "routes": [
+    {
+     "kind": "service",
+     "card": "big",
+     "label": "Qwen A",
+     "model": "Qwen A",
+     "served": "qwen-a",
+     "port": 8000,
+     "loader": "vllm",
+     "files": [],
+     "internal": true,
+     "name": "svc-big"
+    },
+    {
+     "kind": "service",
+     "card": "big",
+     "label": "Qwen A",
+     "model": "Qwen A",
+     "served": "qwen-a",
+     "port": 8000,
+     "loader": "vllm",
+     "files": [],
+     "alias_of": "svc-big",
+     "name": "qwen-a"
+    },
+    {
+     "kind": "service",
+     "card": "lmstudio",
+     "label": "Qwen B",
+     "model": "Qwen B",
+     "served": "Qwen B",
+     "port": 8080,
+     "loader": "",
+     "files": [],
+     "internal": true,
+     "name": "svc-lmstudio"
+    },
+    {
+     "kind": "service",
+     "card": "lmstudio",
+     "label": "Qwen B",
+     "model": "Qwen B",
+     "served": "Qwen B",
+     "port": 8080,
+     "loader": "",
+     "files": [],
+     "alias_of": "svc-lmstudio",
+     "name": "qwen-b"
+    },
+    {
+     "kind": "cloud",
+     "endpoint": "c-one",
+     "label": "Work OpenAI",
+     "model": "gpt-x",
+     "name": "cloud-c-one"
+    }
+   ]
+  }
+ },
+ {
+  "name": "anthropic_cloud",
+  "services": {},
+  "cloud": {
+   "c-two": {
+    "name": "Claude",
+    "base_url": "https://api.anthropic.com/v1",
+    "api_key": "sk-ant",
+    "model": "claude-x"
+   }
+  },
+  "served": {},
+  "listening": [],
+  "master_key": "sk-mgr-fixture0000",
+  "yaml": "model_list:\n- model_name: cloud-c-two\n  litellm_params:\n    model: anthropic/claude-x\n    api_base: https://api.anthropic.com\n    api_key: sk-ant\nlitellm_settings:\n  drop_params: true\ngeneral_settings:\n  master_key: sk-mgr-fixture0000\n  store_prompts_in_spend_logs: false\n  redact_tokens_in_spend_logs: true\n",
+  "error": null,
+  "summary": {
+   "local": [],
+   "cloud": [
+    "cloud-c-two"
+   ],
+   "fallbacks": false,
+   "routes": [
+    {
+     "kind": "cloud",
+     "endpoint": "c-two",
+     "label": "Claude",
+     "model": "claude-x",
+     "name": "cloud-c-two"
+    }
+   ]
+  }
+ },
+ {
+  "name": "no_served_ids",
+  "services": {
+   "tiny": {
+    "loader": "",
+    "model_file": "",
+    "model": "Small Model IQ3",
+    "port": 8090
+   }
+  },
+  "cloud": {},
+  "served": {},
+  "listening": [
+   8090
+  ],
+  "master_key": "sk-mgr-fixture0000",
+  "yaml": "model_list:\n- model_name: svc-tiny\n  litellm_params:\n    model: openai/Small Model IQ3\n    api_base: http://127.0.0.1:8090/v1\n    api_key: EMPTY\n- model_name: small-model-iq3\n  litellm_params:\n    model: openai/Small Model IQ3\n    api_base: http://127.0.0.1:8090/v1\n    api_key: EMPTY\nlitellm_settings:\n  drop_params: true\ngeneral_settings:\n  master_key: sk-mgr-fixture0000\n  store_prompts_in_spend_logs: false\n  redact_tokens_in_spend_logs: true\n",
+  "error": null,
+  "summary": {
+   "local": [
+    "svc-tiny",
+    "small-model-iq3"
+   ],
+   "cloud": [],
+   "fallbacks": false,
+   "routes": [
+    {
+     "kind": "service",
+     "card": "tiny",
+     "label": "Small Model IQ3",
+     "model": "Small Model IQ3",
+     "served": "Small Model IQ3",
+     "port": 8090,
+     "loader": "",
+     "files": [],
+     "internal": true,
+     "name": "svc-tiny"
+    },
+    {
+     "kind": "service",
+     "card": "tiny",
+     "label": "Small Model IQ3",
+     "model": "Small Model IQ3",
+     "served": "Small Model IQ3",
+     "port": 8090,
+     "loader": "",
+     "files": [],
+     "alias_of": "svc-tiny",
+     "name": "small-model-iq3"
+    }
+   ]
+  }
+ },
+ {
+  "name": "alias_added",
+  "services": {
+   "strata": {
+    "loader": "",
+    "model_file": "",
+    "model": "Qwen3.8-Flash-Next IQ3_S",
+    "gateway_name": "Qwen3.8 Flash Next IQ3_S",
+    "port": 8000
+   }
+  },
+  "cloud": {},
+  "served": {
+   "8000": [
+    "served-id"
+   ]
+  },
+  "listening": [
+   8000
+  ],
+  "master_key": "sk-mgr-fixture0000",
+  "yaml": "model_list:\n- model_name: svc-strata\n  litellm_params:\n    model: openai/served-id\n    api_base: http://127.0.0.1:8000/v1\n    api_key: EMPTY\n- model_name: qwen3.8-flash-next-iq3_s\n  litellm_params:\n    model: openai/served-id\n    api_base: http://127.0.0.1:8000/v1\n    api_key: EMPTY\nlitellm_settings:\n  drop_params: true\ngeneral_settings:\n  master_key: sk-mgr-fixture0000\n  store_prompts_in_spend_logs: false\n  redact_tokens_in_spend_logs: true\n",
+  "error": null,
+  "summary": {
+   "local": [
+    "svc-strata",
+    "qwen3.8-flash-next-iq3_s"
+   ],
+   "cloud": [],
+   "fallbacks": false,
+   "routes": [
+    {
+     "kind": "service",
+     "card": "strata",
+     "label": "Qwen3.8-Flash-Next IQ3_S",
+     "model": "Qwen3.8-Flash-Next IQ3_S",
+     "served": "served-id",
+     "port": 8000,
+     "loader": "",
+     "files": [],
+     "internal": true,
+     "name": "svc-strata"
+    },
+    {
+     "kind": "service",
+     "card": "strata",
+     "label": "Qwen3.8-Flash-Next IQ3_S",
+     "model": "Qwen3.8-Flash-Next IQ3_S",
+     "served": "served-id",
+     "port": 8000,
+     "loader": "",
+     "files": [],
+     "alias_of": "svc-strata",
+     "name": "qwen3.8-flash-next-iq3_s"
+    }
+   ]
+  }
+ },
+ {
+  "name": "alias_collisions",
+  "services": {
+   "one": {
+    "loader": "",
+    "model_file": "",
+    "model": "M One",
+    "gateway_name": "svc-two",
+    "port": 8000
+   },
+   "two": {
+    "loader": "",
+    "model_file": "",
+    "model": "M Two",
+    "gateway_name": "same-name",
+    "port": 8080
+   },
+   "three": {
+    "loader": "",
+    "model_file": "",
+    "model": "M Three",
+    "gateway_name": "same-name",
+    "port": 8090
+   }
+  },
+  "cloud": {
+   "c-x": {
+    "name": "Cloud X",
+    "base_url": "https://api.openai.com/v1",
+    "api_key": "k",
+    "model": "svc-two"
+   }
+  },
+  "served": {
+   "8000": [],
+   "8080": [],
+   "8090": []
+  },
+  "listening": [
+   8000,
+   8080,
+   8090
+  ],
+  "master_key": "sk-mgr-fixture0000",
+  "yaml": "model_list:\n- model_name: svc-one\n  litellm_params:\n    model: openai/M One\n    api_base: http://127.0.0.1:8000/v1\n    api_key: EMPTY\n- model_name: svc-two\n  litellm_params:\n    model: openai/M One\n    api_base: http://127.0.0.1:8000/v1\n    api_key: EMPTY\n- model_name: svc-two\n  litellm_params:\n    model: openai/M Two\n    api_base: http://127.0.0.1:8080/v1\n    api_key: EMPTY\n- model_name: same-name\n  litellm_params:\n    model: openai/M Two\n    api_base: http://127.0.0.1:8080/v1\n    api_key: EMPTY\n- model_name: svc-three\n  litellm_params:\n    model: openai/M Three\n    api_base: http://127.0.0.1:8090/v1\n    api_key: EMPTY\n- model_name: cloud-c-x\n  litellm_params:\n    model: openai/svc-two\n    api_base: https://api.openai.com/v1\n    api_key: k\nlitellm_settings:\n  drop_params: true\ngeneral_settings:\n  master_key: sk-mgr-fixture0000\n  store_prompts_in_spend_logs: false\n  redact_tokens_in_spend_logs: true\nrouter_settings:\n  num_retries: 1\n  fallbacks:\n  - svc-one: &id001\n    - cloud-c-x\n  - svc-two: *id001\n  - svc-two: *id001\n  - same-name: *id001\n  - svc-three: *id001\n",
+  "error": null,
+  "summary": {
+   "local": [
+    "svc-one",
+    "svc-two",
+    "svc-two",
+    "same-name",
+    "svc-three"
+   ],
+   "cloud": [
+    "cloud-c-x"
+   ],
+   "fallbacks": true,
+   "routes": [
+    {
+     "kind": "service",
+     "card": "one",
+     "label": "M One",
+     "model": "M One",
+     "served": "M One",
+     "port": 8000,
+     "loader": "",
+     "files": [],
+     "internal": true,
+     "name": "svc-one"
+    },
+    {
+     "kind": "service",
+     "card": "two",
+     "label": "M Two",
+     "model": "M Two",
+     "served": "M Two",
+     "port": 8080,
+     "loader": "",
+     "files": [],
+     "internal": true,
+     "name": "svc-two"
+    },
+    {
+     "kind": "service",
+     "card": "two",
+     "label": "M Two",
+     "model": "M Two",
+     "served": "M Two",
+     "port": 8080,
+     "loader": "",
+     "files": [],
+     "internal": true,
+     "name": "svc-two"
+    },
+    {
+     "kind": "service",
+     "card": "two",
+     "label": "M Two",
+     "model": "M Two",
+     "served": "M Two",
+     "port": 8080,
+     "loader": "",
+     "files": [],
+     "alias_of": "svc-two",
+     "name": "same-name"
+    },
+    {
+     "kind": "service",
+     "card": "three",
+     "label": "M Three",
+     "model": "M Three",
+     "served": "M Three",
+     "port": 8090,
+     "loader": "",
+     "files": [],
+     "internal": true,
+     "name": "svc-three"
+    },
+    {
+     "kind": "cloud",
+     "endpoint": "c-x",
+     "label": "Cloud X",
+     "model": "svc-two",
+     "name": "cloud-c-x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "ports_absent",
+  "services": {
+   "noprt": {
+    "loader": "",
+    "model_file": "",
+    "model": "No Port"
+   },
+   "stopped": {
+    "loader": "",
+    "model_file": "",
+    "model": "Stopped Card",
+    "port": 8085
+   },
+   "up": {
+    "loader": "",
+    "model_file": "",
+    "model": "Up Card",
+    "port": 8086
+   }
+  },
+  "cloud": {},
+  "served": {
+   "8085": [
+    "ignored"
+   ],
+   "8086": [
+    "up-id"
+   ]
+  },
+  "listening": [
+   8086
+  ],
+  "master_key": "sk-mgr-fixture0000",
+  "yaml": "model_list:\n- model_name: svc-up\n  litellm_params:\n    model: openai/up-id\n    api_base: http://127.0.0.1:8086/v1\n    api_key: EMPTY\n- model_name: up-card\n  litellm_params:\n    model: openai/up-id\n    api_base: http://127.0.0.1:8086/v1\n    api_key: EMPTY\nlitellm_settings:\n  drop_params: true\ngeneral_settings:\n  master_key: sk-mgr-fixture0000\n  store_prompts_in_spend_logs: false\n  redact_tokens_in_spend_logs: true\n",
+  "error": null,
+  "summary": {
+   "local": [
+    "svc-up",
+    "up-card"
+   ],
+   "cloud": [],
+   "fallbacks": false,
+   "routes": [
+    {
+     "kind": "service",
+     "card": "up",
+     "label": "Up Card",
+     "model": "Up Card",
+     "served": "up-id",
+     "port": 8086,
+     "loader": "",
+     "files": [],
+     "internal": true,
+     "name": "svc-up"
+    },
+    {
+     "kind": "service",
+     "card": "up",
+     "label": "Up Card",
+     "model": "Up Card",
+     "served": "up-id",
+     "port": 8086,
+     "loader": "",
+     "files": [],
+     "alias_of": "svc-up",
+     "name": "up-card"
+    }
+   ]
+  }
+ },
+ {
+  "name": "nasty_scalars",
+  "services": {
+   "odd": {
+    "loader": "",
+    "model_file": "",
+    "name": "Odd: card",
+    "model": "a: b #c 模型 IQ3_S",
+    "api_key": "007",
+    "port": 8000
+   },
+   "blank": {
+    "loader": "",
+    "model_file": "",
+    "model": "ok",
+    "api_key": "",
+    "port": 8001
+   },
+   "hash": {
+    "loader": "",
+    "model_file": "",
+    "model": "#leading",
+    "port": 8002
+   }
+  },
+  "cloud": {
+   "c-n": {
+    "name": "",
+    "base_url": "https://x.example/v1",
+    "api_key": "",
+    "model": "007"
+   }
+  },
+  "served": {
+   "8000": [
+    "id: with colon"
+   ],
+   "8001": [],
+   "8002": []
+  },
+  "listening": [
+   8000,
+   8001,
+   8002
+  ],
+  "master_key": "sk-mgr-fixture0000",
+  "yaml": "model_list:\n- model_name: svc-odd\n  litellm_params:\n    model: 'openai/id: with colon'\n    api_base: http://127.0.0.1:8000/v1\n    api_key: '007'\n- model_name: \"a-b-c-\\u6A21\\u578B-iq3_s\"\n  litellm_params:\n    model: 'openai/id: with colon'\n    api_base: http://127.0.0.1:8000/v1\n    api_key: '007'\n- model_name: svc-blank\n  litellm_params:\n    model: openai/ok\n    api_base: http://127.0.0.1:8001/v1\n    api_key: EMPTY\n- model_name: ok\n  litellm_params:\n    model: openai/ok\n    api_base: http://127.0.0.1:8001/v1\n    api_key: EMPTY\n- model_name: svc-hash\n  litellm_params:\n    model: openai/#leading\n    api_base: http://127.0.0.1:8002/v1\n    api_key: EMPTY\n- model_name: leading\n  litellm_params:\n    model: openai/#leading\n    api_base: http://127.0.0.1:8002/v1\n    api_key: EMPTY\n- model_name: cloud-c-n\n  litellm_params:\n    model: openai/007\n    api_base: https://x.example/v1\n    api_key: EMPTY\nlitellm_settings:\n  drop_params: true\ngeneral_settings:\n  master_key: sk-mgr-fixture0000\n  store_prompts_in_spend_logs: false\n  redact_tokens_in_spend_logs: true\nrouter_settings:\n  num_retries: 1\n  fallbacks:\n  - svc-odd: &id001\n    - cloud-c-n\n  - \"a-b-c-\\u6A21\\u578B-iq3_s\": *id001\n  - svc-blank: *id001\n  - ok: *id001\n  - svc-hash: *id001\n  - leading: *id001\n",
+  "error": null,
+  "summary": {
+   "local": [
+    "svc-odd",
+    "a-b-c-模型-iq3_s",
+    "svc-blank",
+    "ok",
+    "svc-hash",
+    "leading"
+   ],
+   "cloud": [
+    "cloud-c-n"
+   ],
+   "fallbacks": true,
+   "routes": [
+    {
+     "kind": "service",
+     "card": "odd",
+     "label": "Odd: card",
+     "model": "a: b #c 模型 IQ3_S",
+     "served": "id: with colon",
+     "port": 8000,
+     "loader": "",
+     "files": [],
+     "internal": true,
+     "name": "svc-odd"
+    },
+    {
+     "kind": "service",
+     "card": "odd",
+     "label": "Odd: card",
+     "model": "a: b #c 模型 IQ3_S",
+     "served": "id: with colon",
+     "port": 8000,
+     "loader": "",
+     "files": [],
+     "alias_of": "svc-odd",
+     "name": "a-b-c-模型-iq3_s"
+    },
+    {
+     "kind": "service",
+     "card": "blank",
+     "label": "ok",
+     "model": "ok",
+     "served": "ok",
+     "port": 8001,
+     "loader": "",
+     "files": [],
+     "internal": true,
+     "name": "svc-blank"
+    },
+    {
+     "kind": "service",
+     "card": "blank",
+     "label": "ok",
+     "model": "ok",
+     "served": "ok",
+     "port": 8001,
+     "loader": "",
+     "files": [],
+     "alias_of": "svc-blank",
+     "name": "ok"
+    },
+    {
+     "kind": "service",
+     "card": "hash",
+     "label": "#leading",
+     "model": "#leading",
+     "served": "#leading",
+     "port": 8002,
+     "loader": "",
+     "files": [],
+     "internal": true,
+     "name": "svc-hash"
+    },
+    {
+     "kind": "service",
+     "card": "hash",
+     "label": "#leading",
+     "model": "#leading",
+     "served": "#leading",
+     "port": 8002,
+     "loader": "",
+     "files": [],
+     "alias_of": "svc-hash",
+     "name": "leading"
+    },
+    {
+     "kind": "cloud",
+     "endpoint": "c-n",
+     "label": "007",
+     "model": "007",
+     "name": "cloud-c-n"
+    }
+   ]
+  }
+ },
+ {
+  "name": "cloud_modelless",
+  "services": {},
+  "cloud": {
+   "c-blank": {
+    "name": "Blank",
+    "base_url": "",
+    "api_key": "k",
+    "model": ""
+   },
+   "c-ok": {
+    "name": "Ok",
+    "base_url": "http://127.0.0.1:9999/v1",
+    "api_key": "k2",
+    "model": "local-cloud"
+   }
+  },
+  "served": {},
+  "listening": [],
+  "master_key": "sk-mgr-fixture0000",
+  "yaml": "model_list:\n- model_name: cloud-c-ok\n  litellm_params:\n    model: openai/local-cloud\n    api_base: http://127.0.0.1:9999/v1\n    api_key: k2\nlitellm_settings:\n  drop_params: true\ngeneral_settings:\n  master_key: sk-mgr-fixture0000\n  store_prompts_in_spend_logs: false\n  redact_tokens_in_spend_logs: true\n",
+  "error": null,
+  "summary": {
+   "local": [],
+   "cloud": [
+    "cloud-c-ok"
+   ],
+   "fallbacks": false,
+   "routes": [
+    {
+     "kind": "cloud",
+     "endpoint": "c-ok",
+     "label": "Ok",
+     "model": "local-cloud",
+     "name": "cloud-c-ok"
+    }
+   ]
+  }
+ },
+ {
+  "name": "long_scalars",
+  "services": {
+   "long": {
+    "loader": "",
+    "model_file": "",
+    "model": "openai/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "port": 8000
+   },
+   "words": {
+    "loader": "",
+    "model_file": "",
+    "model": "模型 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 ",
+    "port": 8001
+   }
+  },
+  "cloud": {},
+  "served": {
+   "8000": [],
+   "8001": []
+  },
+  "listening": [
+   8000,
+   8001
+  ],
+  "master_key": "sk-mgr-fixture0000",
+  "yaml": "model_list:\n- model_name: svc-long\n  litellm_params:\n    model: openai/openai/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n    api_base: http://127.0.0.1:8000/v1\n    api_key: EMPTY\n- model_name: openai-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n  litellm_params:\n    model: openai/openai/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n    api_base: http://127.0.0.1:8000/v1\n    api_key: EMPTY\n- model_name: svc-words\n  litellm_params:\n    model: \"openai/\\u6A21\\u578B \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD\\\n      \\ \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD\\\n      \\ \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD\\\n      \\ \"\n    api_base: http://127.0.0.1:8001/v1\n    api_key: EMPTY\n- model_name: \"\\u6A21\\u578B-\\u8BCD-\\u8BCD-\\u8BCD-\\u8BCD-\\u8BCD-\\u8BCD-\\u8BCD-\\u8BCD\\\n    -\\u8BCD-\\u8BCD-\\u8BCD-\\u8BCD-\\u8BCD-\\u8BCD-\\u8BCD-\\u8BCD-\\u8BCD-\\u8BCD-\\u8BCD\\\n    -\\u8BCD-\\u8BCD-\\u8BCD-\\u8BCD\"\n  litellm_params:\n    model: \"openai/\\u6A21\\u578B \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD\\\n      \\ \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD\\\n      \\ \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD \\u8BCD\\\n      \\ \"\n    api_base: http://127.0.0.1:8001/v1\n    api_key: EMPTY\nlitellm_settings:\n  drop_params: true\ngeneral_settings:\n  master_key: sk-mgr-fixture0000\n  store_prompts_in_spend_logs: false\n  redact_tokens_in_spend_logs: true\n",
+  "error": null,
+  "summary": {
+   "local": [
+    "svc-long",
+    "openai-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "svc-words",
+    "模型-词-词-词-词-词-词-词-词-词-词-词-词-词-词-词-词-词-词-词-词-词-词-词"
+   ],
+   "cloud": [],
+   "fallbacks": false,
+   "routes": [
+    {
+     "kind": "service",
+     "card": "long",
+     "label": "openai/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "model": "openai/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "served": "openai/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "port": 8000,
+     "loader": "",
+     "files": [],
+     "internal": true,
+     "name": "svc-long"
+    },
+    {
+     "kind": "service",
+     "card": "long",
+     "label": "openai/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "model": "openai/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "served": "openai/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "port": 8000,
+     "loader": "",
+     "files": [],
+     "alias_of": "svc-long",
+     "name": "openai-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+     "kind": "service",
+     "card": "words",
+     "label": "模型 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 ",
+     "model": "模型 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 ",
+     "served": "模型 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 ",
+     "port": 8001,
+     "loader": "",
+     "files": [],
+     "internal": true,
+     "name": "svc-words"
+    },
+    {
+     "kind": "service",
+     "card": "words",
+     "label": "模型 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 ",
+     "model": "模型 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 ",
+     "served": "模型 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 词 ",
+     "port": 8001,
+     "loader": "",
+     "files": [],
+     "alias_of": "svc-words",
+     "name": "模型-词-词-词-词-词-词-词-词-词-词-词-词-词-词-词-词-词-词-词-词-词-词-词"
+    }
+   ]
+  }
+ }
+]
