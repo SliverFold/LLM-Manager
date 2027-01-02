@@ -2,6 +2,14 @@
 
 Notable changes to LLM-Manager. Newest first.
 
+# [0.5.637] - 2027-01-02
+
+**Update All started from zero every time, updated one tool at a time, and lost its answer if the browser was closed.**
+
+Nothing was known about what was installed until the button was pressed, so the card opened empty; installed tools were updated strictly **in series**, so a sweep cost the sum of every `uv pip install` / `git pull`; and closing the tab mid-sweep orphaned the result — the window had to stay open to learn anything at all.
+
+Fixed: one catalog (`config/update_all.json`) is the source of truth for all **32** entries — 19 CLIs plus 13 media backends — with installed, version, verdict and timestamp. It loads on boot, so the card renders full before anything has run, and every sweep or check writes into the same structure the card reads. Detection runs in a 6-thread pool with a **memoised version probe** (`config/cli_versions.json`): measured on this host, 2.2 s of probes sequential → **0.5 s** for the whole 32-row scan, **0.000 s** per status poll. A sweep now updates every installed tool **concurrently** (media backends stop first and restart once at the end), the worker holds no lock across subprocess calls so polling and cancel stay responsive, and the sweep is no longer tied to the browser: reopening the card shows updated / up to date / failed per row with version and timestamp, plus one toast naming the tools that finished. **Check installed** detects without touching anything; **Stop** waits for the tools already running instead of orphaning them; a failed probe keeps the last known state instead of reporting an installed tool as missing; a sweep whose catalog was cleared re-scans itself. The `GET /api/installer/update-all` payload carries that catalog in `tools` plus `finished_at` (the one-shot summary toast), and a new `POST /api/installer/update-all/scan` detects without updating; strings in all 10 locales; `config/update_all.json` is gitignored runtime state. 15 tests in `tests/test_update_all.py` (catalog survives a backend restart, a 6-tool sweep peaks at 3 concurrent, detect-only scan, stale catalog re-scans itself on read, cancelled sweep keeps partial results, finish toast fires once and is dropped when stale, failed probe keeps the tool installed).
+
 # [0.5.636] - 2026-12-31
 
 **The disk-sync from 0.5.635 went invisible on Windows: a rewrite landing in the same clock tick read as 'unchanged'.**

@@ -19005,10 +19005,23 @@ def update_tool():
 
 @app.route('/api/installer/update-all', methods=['POST'])
 def update_all_start():
-    """Start the sequential Update All sweep: every installed tool is updated
-    one at a time (same path as each card's Update button). Progress and the
-    per-tool summary come from GET /api/installer/update-all."""
+    """Start the Update All sweep: detect what is installed, then update every
+    installed tool at the same time (same path as each card's Update button;
+    tools that share a venv, the docker daemon or the dpkg lock keep one lane).
+    Progress and the per-tool summary come from GET /api/installer/update-all."""
     ok, err = installer.update_all_installed()
+    if err:
+        return jsonify({'success': False, 'message': err}), 409
+    return jsonify({'success': True})
+
+
+@app.route('/api/installer/update-all/scan', methods=['POST'])
+def update_all_scan_start():
+    """Detect what is installed WITHOUT updating anything, and remember it
+    (config/update_all.json). Runs in the background; the new catalog appears
+    on the next GET /api/installer/update-all. The card calls this when its
+    catalog is stale so the list is right without the user starting a sweep."""
+    ok, err = installer.update_all_scan(background=True)
     if err:
         return jsonify({'success': False, 'message': err}), 409
     return jsonify({'success': True})
@@ -19016,11 +19029,14 @@ def update_all_start():
 
 @app.route('/api/installer/update-all', methods=['GET'])
 def update_all_state():
-    """Live state of the Update All sweep: status (idle|running|done|cancelled),
-    current tool, and the results list [{kind, name, status, note}] with
-    status in updated|current|done|failed|skipped."""
-    with installer.UPDATE_ALL_LOCK:
-        return jsonify({'success': True, **installer.UPDATE_ALL})
+    """Live state of the Update All sweep plus the persisted catalog:
+    status (idle|running|done|cancelled), current tool, 'running' ([[kind,
+    name]] for the tools moving right now), results [{kind, name, status,
+    note}] with status in updated|current|done|failed|skipped, and tools —
+    every tool the manager knows about, installed or not, each with its version
+    and last verdict. A catalog older than an hour re-scans itself in the
+    background, so the list is on screen the moment the card opens."""
+    return jsonify({'success': True, **installer.update_all_state_snapshot()})
 
 
 @app.route('/api/installer/update-all/cancel', methods=['POST'])

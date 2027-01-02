@@ -16,8 +16,10 @@ import sys
 import threading
 import time
 import urllib.request
+import copy
 import json
 import yaml
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
 
@@ -3566,18 +3568,67 @@ def start_update_job(kind, params):
 
 
 # ---------------------------------------------------------------------------
-# Update All — one click updates every INSTALLED tool, one at a time, keeping
-# a per-tool summary (updated / up-to-date / done / failed / skipped) for the
-# header button. Each step reuses the exact per-card Update path: the
-# idempotent install scripts (start_update_job), Strata's release check +
-# image pull, Paiton's repo pull. Sequential on purpose: two pip/uv resolvers
-# racing in the same venv corrupt each other.
+# Update All — one click updates every INSTALLED tool, keeping a per-tool
+# outcome (updated / up-to-date / done / failed / skipped) for the header
+# button. Each step reuses the exact per-card Update path: the idempotent
+# install scripts (start_update_job), Strata's release check + image pull,
+# Paiton's repo pull.
+#
+# What used to make it feel slow and forgetful, and what replaces it:
+#   * SEQUENTIAL, with 19 detection probes (several of them a cold subprocess
+#     `--version`) also run one at a time in FRONT of the updates. Both halves
+#     are concurrent now. The venv hazard that made it sequential is handled by
+#     LANES instead of by a queue: tools that share an install location, the
+#     docker daemon or the dpkg lock keep one lane and can never overlap;
+#     everything else runs side by side.
+#   * it remembered nothing. The AppImage restarts the backend on every desktop
+#     launch, so the card opened blank until a sweep had run in that process.
+#     The catalog — every KNOWN tool, installed or not, with its last outcome —
+#     is persisted to config/update_all.json (same reason and same shape as
+#     cli_versions.json) and a GET re-scans in the background when it is stale,
+#     so the list is on screen before anything is clicked.
 # ---------------------------------------------------------------------------
 
-UPDATE_ALL_LOCK = threading.Lock()
+# Reentrant on purpose: the save/load/snapshot helpers each take this lock and
+# are also called from code that already holds it. A plain Lock would turn that
+# into a silent self-deadlock inside a request thread.
+UPDATE_ALL_LOCK = threading.RLock()
+
+# How many tools update at once. One GPU, one NVMe: past ~4 the resolvers are
+# just waiting on each other's I/O and the logs interleave for nothing.
+UPDATE_ALL_MAX_PARALLEL = max(
+    1, int(os.environ.get('LLM_MANAGER_UPDATE_ALL_JOBS') or 4))
+
+# Tools whose updates must never overlap, because they touch the same install
+# location or the same system lock — read off the install scripts: vllm and
+# Qwen Code both pip into ~/vllm-venv, and paiton/radiance/searxng/strata are
+# the docker installs, llamacpp the apt one. Anything not listed gets its own
+# lane (own directory, own installer).
+_UPDATE_ALL_LANES = {
+    'vllm': 'venv:vllm', 'qwen': 'venv:vllm',
+    'aider': 'venv:aider',
+    'openviking': 'venv:openviking',
+    'comfyui': 'venv:comfyui',
+    'llamafactory': 'venv:llamafactory',
+    'unsloth': 'venv:unsloth',
+    'intel': 'venv:eval',
+    'paiton': 'docker', 'strata': 'docker',
+    'searxng': 'docker', 'radiance': 'docker',
+    'llamacpp': 'apt',
+}
+
+# A catalog older than this makes a GET ask for a fresh scan in the background.
+# Detections are local subprocesses, not network calls, so an hour is cheap
+# enough to stay invisible and short enough that a tool installed by hand shows
+# up the same day.
+UPDATE_ALL_SCAN_TTL = 3600.0
+
+# 'running' is a LIST now (several tools move at once); 'current'/'current_name'
+# stay as the first of them so anything still reading the old shape works.
 UPDATE_ALL = {'status': 'idle', 'started_at': None, 'finished_at': None,
-              'current': None, 'current_name': None, 'cancel': False,
-              'results': []}
+              'current': None, 'current_name': None, 'running': [],
+              'cancel': False, 'results': [],
+              'tools': [], 'scanned_at': None, 'scanning': False}
 
 _UPDATE_ALL_NAMES = {
     'vllm': 'vLLM', 'paiton': 'Paiton', 'strata': 'Strata',
@@ -3591,27 +3642,137 @@ _UPDATE_ALL_NAMES = {
 
 
 def update_all_installed():
-    """Start the sequential Update All sweep. Returns (ok, error)."""
+    """Start the Update All sweep: detect what is installed, then update every
+    installed tool concurrently. Returns (ok, error) — error is 'already
+    running' rather than a second sweep on top of the first."""
     with UPDATE_ALL_LOCK:
         if UPDATE_ALL['status'] == 'running':
             return None, 'update-all is already running'
         UPDATE_ALL['status'] = 'running'
         UPDATE_ALL['results'] = []
+        UPDATE_ALL['running'] = []
         UPDATE_ALL['current'] = None
         UPDATE_ALL['current_name'] = None
         UPDATE_ALL['cancel'] = False
         UPDATE_ALL['started_at'] = datetime.now().isoformat()
         UPDATE_ALL['finished_at'] = None
+        _update_all_save_locked()
     threading.Thread(target=_update_all_worker, daemon=True).start()
     return True, None
 
 
-def _update_all_targets():
-    """[(kind, params, display_name)] for every installed, updatable tool.
-    vLLM stays on its detected wheel channel ('.dev' version = nightly) so
-    an update can never silently flip the install to the other channel."""
+def update_all_scan(background=True):
+    """Detect every known tool and persist the catalog WITHOUT updating
+    anything. Returns (ok, error). background=True answers immediately and the
+    card picks the result up on its next poll."""
+    with UPDATE_ALL_LOCK:
+        if UPDATE_ALL['scanning']:
+            return None, 'a scan is already running'
+        UPDATE_ALL['scanning'] = True
+    if background:
+        threading.Thread(target=_update_all_scan_worker, daemon=True).start()
+        return True, None
+    _update_all_scan_worker()
+    return True, None
+
+
+def update_all_state_snapshot():
+    """Everything the Update All card draws: the sweep state plus the catalog of
+    every tool the manager knows about — installed or not — with its last
+    outcome. A catalog older than UPDATE_ALL_SCAN_TTL re-scans itself in the
+    background, so the card shows the real list the moment it opens instead of
+    waiting for the user to start a sweep. The catalog survives backend
+    restarts (config/update_all.json), which is what makes the AppImage's
+    launch-time backend restart invisible. UPDATE_ALL_LOCK is taken here (it is
+    reentrant, so the save/load helpers may be called while holding it)."""
+    due = False
+    with UPDATE_ALL_LOCK:
+        if UPDATE_ALL['status'] != 'running' and not UPDATE_ALL['scanning']:
+            stamp = UPDATE_ALL['scanned_at']
+            try:
+                age = (datetime.now() - datetime.fromisoformat(stamp)).total_seconds() \
+                    if stamp else None
+            except (TypeError, ValueError):
+                age = None
+            due = age is None or age > UPDATE_ALL_SCAN_TTL
+        state = {k: copy.deepcopy(v) for k, v in UPDATE_ALL.items() if k != 'cancel'}
+    if due:
+        update_all_scan(background=True)
+    return state
+
+
+def _update_all_file():
+    """config/update_all.json, next to config/cli_versions.json. The AppImage
+    restarts the backend on every desktop launch, so this file is the only
+    thing that lets Update All remember what is installed between launches
+    (same reason, same shape as config/cli_versions.json)."""
+    return Path(__file__).resolve().parent / 'config' / 'update_all.json'
+
+
+def _update_all_save_locked():
+    """Persist the catalog and the last sweep. Caller holds UPDATE_ALL_LOCK:
+    the fields are written as one snapshot, and saving outside the lock could
+    commit a mix of two sweeps' states. Cache only — a failed write never
+    touches the updates themselves."""
+    try:
+        payload = {k: v for k, v in UPDATE_ALL.items() if k != 'cancel'}
+        payload['saved_at'] = datetime.now().isoformat()
+        _atomic_write(_update_all_file(),
+                      json.dumps(payload, indent=2, ensure_ascii=False))
+    except OSError:
+        pass
+
+
+def _update_all_load():
+    """Restore the catalog at import. A sweep cannot survive a restart — its
+    threads die with the process — so the sweep comes back idle while the tools
+    keep their last known state. 'running' in a file on disk always means the
+    process that wrote it died mid-sweep."""
+    try:
+        with open(_update_all_file(), 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            return
+        with UPDATE_ALL_LOCK:
+            tools = data.get('tools')
+            if isinstance(tools, list):
+                UPDATE_ALL['tools'] = [dict(t) for t in tools if isinstance(t, dict)]
+            UPDATE_ALL['scanned_at'] = data.get('scanned_at')
+            results = data.get('results')
+            if isinstance(results, list):
+                UPDATE_ALL['results'] = [dict(r) for r in results if isinstance(r, dict)]
+            if data.get('status') in ('done', 'cancelled'):
+                # Keep the last sweep's headline so a card reopened after a
+                # restart still says "3 updated of 12".
+                UPDATE_ALL['status'] = data['status']
+                UPDATE_ALL['finished_at'] = data.get('finished_at')
+    except (FileNotFoundError, json.JSONDecodeError, OSError, ValueError):
+        pass
+
+
+_UPDATE_ALL_LANE_LOCKS = {}
+
+
+def _update_all_lane(kind):
+    """(lane name, lock) an update must not share with another tool. Same
+    venv, same docker daemon, same dpkg lock => same lane; anything else gets
+    its own, so it can run beside the others."""
+    lane = _UPDATE_ALL_LANES.get(kind, 'kind:' + str(kind))
+    lock = _UPDATE_ALL_LANE_LOCKS.get(lane)
+    if lock is None:
+        lock = threading.Lock()
+        _UPDATE_ALL_LANE_LOCKS[lane] = lock
+    return lane, lock
+
+
+def _update_all_probes():
+    """(kind, probe) for every tool Update All knows how to update. These are
+    the same detectors the cards use, so the sweep and the cards can never
+    disagree about what is installed. vLLM's detected wheel channel travels
+    with the version ('.dev' = nightly) so an update can never silently flip
+    the install to the other channel."""
     venv = os.path.expanduser('~/vllm-venv')
-    probes = [
+    return [
         ('vllm', lambda: detect_vllm(venv)),
         ('paiton', detect_paiton_docker),
         ('strata', detect_strata),
@@ -3632,30 +3793,120 @@ def _update_all_targets():
         ('unsloth', detect_unsloth),
         ('llamafactory', detect_llamafactory),
     ]
-    targets = []
-    for kind, probe in probes:
-        try:
-            det = probe() or {}
-        except Exception:
-            continue
-        if not det.get('installed'):
-            continue
-        params = {}
-        if kind == 'vllm':
-            params['channel'] = 'nightly' if '.dev' in (det.get('version') or '') else 'stable'
-        targets.append((kind, params, _UPDATE_ALL_NAMES.get(kind, kind)))
+
+
+def _ua_probe(kind, probe):
+    """One detection, never raising. A probe that throws (a hung --version, a
+    directory that vanished mid-probe) costs that one row, not the catalog, and
+    returns None so the merge can tell 'detection failed' from 'not installed'
+    instead of quietly dropping an installed tool out of the sweep.
+    probe=None means a media backend: installed when its directory and its
+    install script — which doubles as its updater — are both present."""
+    try:
+        if probe is not None:
+            return probe() or {}
+        cfg = MEDIA_BACKENDS.get(kind) or {}
+        directory = os.path.expanduser(cfg.get('dir') or '')
+        return {'installed': bool(directory)
+                and Path(directory).exists()
+                and (SCRIPTS_DIR / f'install_{kind}.sh').exists()}
+    except Exception:
+        return None
+
+
+# A sweep verdict that stays on the card until the version under it changes.
+_UA_OUTCOMES = ('updated', 'current', 'done', 'failed', 'skipped')
+
+
+def _update_all_scan_worker():
+    """Detect everything, merge with the previous catalog so a known verdict is
+    not thrown away, persist it. The probes run CONCURRENTLY: they are
+    subprocesses (several of them a cold `--version`), and nineteen of them in
+    series was most of what made Update All feel slow before it had updated a
+    single thing."""
+    entries = [(kind, _UPDATE_ALL_NAMES.get(kind, kind), probe)
+               for kind, probe in _update_all_probes()]
     for slug, cfg in MEDIA_BACKENDS.items():
         if slug in ('paiton', 'strata'):
             continue
-        try:
-            if not Path(os.path.expanduser(cfg['dir'])).exists():
-                continue
-            if not (SCRIPTS_DIR / f'install_{slug}.sh').exists():
-                continue
-        except OSError:
+        entries.append((slug, cfg.get('name') or slug, None))
+    found = {}
+    try:
+        with ThreadPoolExecutor(max_workers=min(len(entries), 8),
+                                thread_name_prefix='ua-scan') as pool:
+            futures = {pool.submit(_ua_probe, kind, probe): kind
+                       for kind, _name, probe in entries}
+            for fut in as_completed(futures):
+                found[futures[fut]] = fut.result()
+    except Exception as e:
+        with UPDATE_ALL_LOCK:
+            _ua_record_locked('scan', 'Update All', 'failed', str(e)[:200])
+    finally:
+        with UPDATE_ALL_LOCK:
+            UPDATE_ALL['scanning'] = False
+            UPDATE_ALL['scanned_at'] = datetime.now().isoformat()
+            previous = {t.get('kind'): t for t in UPDATE_ALL['tools']}
+            tools = []
+            for kind, name, _probe in entries:
+                old = previous.get(kind, {})
+                det = found.get(kind)
+                if det is None:
+                    # Detection failed (a hung --version, a directory that
+                    # vanished mid-probe). Never turn an installed tool into
+                    # 'not installed' over that — keep the last known state so
+                    # the card stays honest and the next sweep does not skip it.
+                    entry = {'kind': kind, 'name': name,
+                             'installed': bool(old.get('installed')),
+                             'version': old.get('version') or '',
+                             'probe_failed': True}
+                else:
+                    version = det.get('version') or ''
+                    entry = {'kind': kind, 'name': name,
+                             'installed': bool(det.get('installed')),
+                             'version': version or old.get('version', '')}
+                if not entry['installed']:
+                    entry['status'] = 'not_installed'
+                    entry['ts'] = old.get('ts')
+                elif (old.get('status') in _UA_OUTCOMES
+                      and old.get('at_version') == (version or None)):
+                    # The last sweep's verdict still describes THIS install
+                    # (same version), so the card keeps showing it instead of
+                    # the user re-running a sweep to find out again.
+                    entry['status'] = old['status']
+                    entry['note'] = old.get('note', '')
+                    entry['ts'] = old.get('ts')
+                    entry['at_version'] = old.get('at_version')
+                else:
+                    entry['status'] = 'installed'
+                tools.append(entry)
+            UPDATE_ALL['tools'] = tools
+            _update_all_save_locked()
+
+
+def _ua_targets_locked():
+    """[(kind, params, display_name)] for every installed, updatable tool,
+    read from the catalog (caller holds UPDATE_ALL_LOCK)."""
+    targets = []
+    for entry in UPDATE_ALL['tools']:
+        if not entry.get('installed'):
             continue
-        targets.append((slug, {}, cfg.get('name') or slug))
+        kind = entry.get('kind')
+        params = {}
+        if kind == 'vllm':
+            params['channel'] = ('nightly' if '.dev' in (entry.get('version') or '')
+                                 else 'stable')
+        targets.append((kind, params, entry.get('name') or kind))
     return targets
+
+
+def _update_all_targets():
+    """Synchronous detect-and-list — kept for callers that want the list right
+    now; the sweep and the card use the persisted catalog instead."""
+    with UPDATE_ALL_LOCK:
+        UPDATE_ALL['scanning'] = True
+    _update_all_scan_worker()
+    with UPDATE_ALL_LOCK:
+        return _ua_targets_locked()
 
 
 def cancel_update_all():
@@ -3670,34 +3921,150 @@ def cancel_update_all():
 
 
 def _update_all_worker():
+    """Detect, then update the installed tools concurrently in a bounded pool.
+    Lane locks keep tools that share a venv / the docker daemon / the dpkg lock
+    from ever overlapping — that hazard is the ONLY reason this used to run one
+    at a time, and running one at a time is what made it take forever."""
     try:
-        targets = _update_all_targets()
+        with UPDATE_ALL_LOCK:
+            UPDATE_ALL['scanning'] = True
+        _update_all_scan_worker()
+        with UPDATE_ALL_LOCK:
+            targets = _ua_targets_locked()
     except Exception as e:
         targets = []
-        _ua_record('scan', 'Update All', 'failed', str(e)[:200])
+        with UPDATE_ALL_LOCK:
+            _ua_record_locked('scan', 'Update All', 'failed', str(e)[:200])
     cancelled = False
-    for kind, params, name in targets:
+    futures = []
+    pool = ThreadPoolExecutor(max_workers=UPDATE_ALL_MAX_PARALLEL,
+                              thread_name_prefix='update-all')
+    try:
+        for kind, params, name in _ua_interleaved(targets):
+            with UPDATE_ALL_LOCK:
+                if UPDATE_ALL['cancel']:
+                    cancelled = True
+                    # cancel_update_all's promise is that queued tools show up
+                    # as skipped, so name them instead of silently dropping the
+                    # rest of the list.
+                    _ua_record_locked(kind, name, 'skipped', 'cancelled before it started')
+                    continue
+                futures.append(pool.submit(_update_all_in_lane, kind, params, name))
+        for fut in as_completed(futures):
+            # _update_all_in_lane turns its own exceptions into a failed record;
+            # a bare raise here would end the sweep and hide the rest.
+            fut.result()
+    finally:
+        pool.shutdown(wait=True)
+    with UPDATE_ALL_LOCK:
+        # Derive from the cancel flag rather than only the submit-loop branch:
+        # a task that was already in flight and skipped itself at lane-entry
+        # (the common case — Stop pressed mid-sweep) has to leave the card on
+        # 'Stopped', not 'done' with a list of mysteriously skipped rows.
+        UPDATE_ALL['status'] = 'cancelled' if (cancelled or UPDATE_ALL['cancel']) else 'done'
+        UPDATE_ALL['running'] = []
+        UPDATE_ALL['current'] = None
+        UPDATE_ALL['current_name'] = None
+        UPDATE_ALL['finished_at'] = datetime.now().isoformat()
+        _update_all_save_locked()
+
+
+def _ua_interleaved(targets):
+    """Round-robin the queue across lanes. Submitted in catalog order, a lane
+    with several members (the docker installs) would occupy the whole pool with
+    tasks that can only wait on each other's lock, starving tools that could
+    have started immediately."""
+    by_lane = {}
+    for item in targets:
+        by_lane.setdefault(_update_all_lane(item[0])[0], []).append(item)
+    out = []
+    while by_lane:
+        for lane in list(by_lane):
+            queue = by_lane[lane]
+            out.append(queue.pop(0))
+            if not queue:
+                del by_lane[lane]
+    return out
+
+
+def _update_all_in_lane(kind, params, name):
+    """One tool's update, holding its lane lock so same-location tools never
+    run at once, and keeping the running list honest so the card can show
+    several tools in flight."""
+    _lane, lock = _update_all_lane(kind)
+    with lock:
         with UPDATE_ALL_LOCK:
             if UPDATE_ALL['cancel']:
-                cancelled = True
-                break
-            UPDATE_ALL['current'] = kind
-            UPDATE_ALL['current_name'] = name
+                _ua_record_locked(kind, name, 'skipped', 'cancelled before it started')
+                return
+            UPDATE_ALL['running'].append([kind, name])
+            _ua_sync_current_locked()
+            _ua_mark_locked(kind, 'running')
         try:
             _update_one_installed(kind, params, name)
         except Exception as e:
             _ua_record(kind, name, 'failed', str(e)[:200])
-    with UPDATE_ALL_LOCK:
-        UPDATE_ALL['status'] = 'cancelled' if cancelled else 'done'
-        UPDATE_ALL['current'] = None
-        UPDATE_ALL['current_name'] = None
-        UPDATE_ALL['finished_at'] = datetime.now().isoformat()
+        finally:
+            with UPDATE_ALL_LOCK:
+                UPDATE_ALL['running'] = [r for r in UPDATE_ALL['running']
+                                         if not (len(r) == 2 and r[0] == kind)]
+                _ua_sync_current_locked()
+
+
+def _ua_sync_current_locked():
+    """'current'/'current_name' stay the FIRST running tool so the old single-
+    tool shape of the API keeps working; 'running' carries the whole set."""
+    running = UPDATE_ALL['running']
+    UPDATE_ALL['current'] = running[0][0] if running else None
+    UPDATE_ALL['current_name'] = running[0][1] if running else None
 
 
 def _ua_record(kind, name, status, note=''):
     with UPDATE_ALL_LOCK:
-        UPDATE_ALL['results'].append({'kind': kind, 'name': name,
-                                      'status': status, 'note': note})
+        _ua_record_locked(kind, name, status, note)
+
+
+def _ua_record_locked(kind, name, status, note=''):
+    """Append to the sweep log and fold the verdict into the catalog, then
+    persist: a user who closes the dialog mid-sweep should still see where it
+    got to, and a sweep interrupted by a restart should not lose the tools that
+    already finished."""
+    UPDATE_ALL['results'].append({'kind': kind, 'name': name,
+                                  'status': status, 'note': note})
+    _ua_mark_locked(kind, status, note, name=name)
+
+
+def _ua_mark_locked(kind, status, note=None, version=None, name=None):
+    """Set one catalog row's status. A sweep verdict is remembered together
+    with the version it was true for, so the next scan can keep showing it — or
+    drop it the moment the version under it moves."""
+    for entry in UPDATE_ALL['tools']:
+        if entry.get('kind') != kind:
+            continue
+        entry['status'] = status
+        entry['ts'] = datetime.now().isoformat()
+        if note is not None:
+            entry['note'] = note
+        if status in _UA_OUTCOMES:
+            entry['at_version'] = version or entry.get('version') or None
+        _update_all_save_locked()
+        return
+    # A tool that was not in the catalog (installed mid-sweep, or a scan-less
+    # caller) still earns a row rather than a silently lost verdict.
+    UPDATE_ALL['tools'].append({'kind': kind,
+                                'name': name or _UPDATE_ALL_NAMES.get(kind, kind),
+                                'installed': True,
+                                'version': version or '', 'status': status,
+                                'note': note or '',
+                                'at_version': version or None,
+                                'ts': datetime.now().isoformat()})
+    _update_all_save_locked()
+
+
+# The catalog is restored at import so the Update All card has a list to show
+# the moment the window opens — before that, a fresh backend (which the AppImage
+# restarts on every launch) knew nothing until a sweep had run in that process.
+_update_all_load()
 
 
 def _wait_for_job(job_id, poll=2.0, timeout=5400.0):
@@ -3706,6 +4073,7 @@ def _wait_for_job(job_id, poll=2.0, timeout=5400.0):
     # cancel_update_all only stops BETWEEN tools. 90 min is far past any real
     # install (biggest observed: ollama's 1 GB ROCm pull in ~17 min).
     deadline = time.time() + timeout
+    started = time.time()
     while True:
         with JOBS_LOCK:
             st = JOBS.get(job_id, {}).get('status')
@@ -3716,7 +4084,11 @@ def _wait_for_job(job_id, poll=2.0, timeout=5400.0):
         if time.time() > deadline:
             cancel_job(job_id)
             return 'timeout'
-        time.sleep(poll)
+        # Fast for the first 20 seconds — an 'already current' update usually
+        # finishes in that window, and with several tools updating side by side
+        # the card's list only moves as fast as this loop notices. Then back
+        # off, so a 15-minute image pull is not a thousand wakeups.
+        time.sleep(0.5 if time.time() - started < 20 else poll)
 
 
 def _job_log_tail(job_id, limit=3000):
@@ -6571,22 +6943,31 @@ def _proxy_memo_load():
         pass
 
 
+_MEMO_SAVE_LOCK = threading.Lock()
+
+
 def _proxy_memo_save():
-    try:
-        f = _ver_memo_file()
-        f.parent.mkdir(parents=True, exist_ok=True)
-        raw = {}
+    # Read-modify-write of one shared file under a fixed .tmp name. The
+    # Update All scan runs its detectors concurrently, so two of them can
+    # memoize at the same instant: without this lock they lose each other's
+    # entries and can interleave a torn file (the loader survives that, but the
+    # memo — the thing that pays litellm's ~6s cold start — silently empties).
+    with _MEMO_SAVE_LOCK:
         try:
-            raw = json.loads(f.read_text(encoding='utf-8'))
-        except Exception:
+            f = _ver_memo_file()
+            f.parent.mkdir(parents=True, exist_ok=True)
             raw = {}
-        raw['versions'] = {k: {'mtime': v[0], 'version': v[1]} for k, v in _MEDIA_VER_MEMO.items()}
-        raw['proxy'] = dict(_LITELLM_PROXY_MEMO)
-        tmp = f.with_suffix('.tmp')
-        tmp.write_text(json.dumps(raw), encoding='utf-8')
-        os.replace(tmp, f)
-    except Exception:
-        pass
+            try:
+                raw = json.loads(f.read_text(encoding='utf-8'))
+            except Exception:
+                raw = {}
+            raw['versions'] = {k: {'mtime': v[0], 'version': v[1]} for k, v in _MEDIA_VER_MEMO.items()}
+            raw['proxy'] = dict(_LITELLM_PROXY_MEMO)
+            tmp = f.with_suffix('.tmp')
+            tmp.write_text(json.dumps(raw), encoding='utf-8')
+            os.replace(tmp, f)
+        except Exception:
+            pass
 
 
 _proxy_memo_load()
