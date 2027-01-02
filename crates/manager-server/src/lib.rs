@@ -30,6 +30,7 @@ pub mod auth_write;
 pub mod autostart;
 pub mod basalt;
 pub mod benchmarks;
+pub mod cloud_write;
 #[cfg(unix)]
 pub mod comfyui;
 pub mod config_read;
@@ -209,6 +210,7 @@ async fn shell_info() -> impl IntoResponse {
             "POST /api/card-order + POST /api/chat-order (validated, written through app.py's atomic rule)",
             "POST /api/service/<key>/{config,settings,vram,gpus,max-model-len,kv-cache,cpu-offload,strata-params,reset-params,context,perf-preset} (services.json rewritten with app.py's merge rules; the gate runs before the disk; perf-preset validates against the loader's own perf_presets catalog; context also re-syncs the bound Hermes profile and swallows that failure the way app.py does, which makes it unix-only — Windows relays it)",
             "POST /api/services/<key>/chat-harness (the Chat-button harness picker; same services.json edit, but it rings the backend's loopback stop-harness bell BEFORE the write because app.py's teardown branches on the harness the card HAD — 'hermes' means the key is removed, not set)",
+            "POST /api/cloud/{add,remove,set,chat} (O.1: the Cloud card's writes — config/cloud.json exactly as _cloud_save writes it (indent=2, ensure_ascii, one trailing newline, mode 0600, insertion order, id = 'c'+8 hex), the 12-endpoint ceiling on records that survive _cloud_load's filter, preset base_url/label fill and provider id store, the models/ prefix strip after the [:120] cut, character-not-byte truncation everywhere, the routes-changed bell after add/remove saves and the cloud-<eid> stop-harness bell BEFORE a set save, the bound Hermes chat profile deleted best-effort (30 s, every failure swallowed) on remove, and /chat as a 90 s server-side proxy with the last-32-messages / 16k-char trim, 1..=8192 max_tokens clamp and provider failures spelled the way urllib spells them; the GET list and the model probe stay relayed)",
             "GET /api/manager/version",
             "GET /api settings + POST /api/settings (five known dashboard keys merged into dashboard-settings.json with app.py coercion rules and its indent=2 dump; a file holding NaN/Infinity relays)",
             "POST /api/models/map/ignore + POST /api/models/scan-roots (model-ignore.json indent=2 and platform.json indent=4 written with app.py's merge/create rules; scan-roots validates paths against the same /proc/mounts drive discovery the backend scan uses)",
@@ -550,6 +552,26 @@ pub async fn run() {
         .route(
             "/api/services/{key}/chat-harness",
             axum::routing::post(service_cfg::chat_harness).fallback(api_any),
+        )
+        // O.1: the Cloud card's writes. An endpoint is one record in
+        // config/cloud.json plus a proxied HTTPS call, so the whole family is
+        // shell-side with no owner flag; the GET list and the probe stay
+        // relayed until the shell answers the read side too (cloud_write).
+        .route(
+            "/api/cloud/add",
+            axum::routing::post(cloud_write::handle_add).fallback(api_any),
+        )
+        .route(
+            "/api/cloud/remove",
+            axum::routing::post(cloud_write::handle_remove).fallback(api_any),
+        )
+        .route(
+            "/api/cloud/set",
+            axum::routing::post(cloud_write::handle_set).fallback(api_any),
+        )
+        .route(
+            "/api/cloud/chat",
+            axum::routing::post(cloud_write::handle_chat).fallback(api_any),
         )
         .route(
             "/api/installer/last-logs",

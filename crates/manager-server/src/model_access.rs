@@ -2295,6 +2295,28 @@ mod tests {
         assert_eq!(gateway_slug(Some(&json!("q".repeat(60)))), "q".repeat(48));
     }
 
+    /// The Cloud card's writer (O.1, cloud_write) and this gateway route table
+    /// each keep a provider table because app.py has exactly one
+    /// (`CLOUD_PROVIDERS`, app.py:8984). If the two drift, an endpoint added
+    /// through the card stores one preset's base_url while the gateway builds
+    /// its route from another's — a silent split, not a compile error.
+    #[test]
+    fn provider_table_matches_the_writers() {
+        assert_eq!(
+            CLOUD_PROVIDERS.len(),
+            crate::cloud_write::CLOUD_PROVIDERS.len()
+        );
+        for ((id, base), (wid, label, wbase, page)) in CLOUD_PROVIDERS
+            .iter()
+            .zip(crate::cloud_write::CLOUD_PROVIDERS.iter())
+        {
+            assert_eq!(id, wid, "provider id drift");
+            assert_eq!(base, wbase, "provider base_url drift for {id}");
+            assert!(!label.is_empty(), "preset {id} carries no label");
+            assert!(!page.is_empty(), "preset {id} carries no key_page");
+        }
+    }
+
     #[test]
     fn provider_lookup_compares_hosts_not_prefixes() {
         // `_cloud_provider_for` splits the host out of both sides and compares

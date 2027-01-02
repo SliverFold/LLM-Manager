@@ -181,7 +181,7 @@ pub(crate) fn py_truth(v: &Value) -> bool {
 /// though 'fp8' is accepted. Booleans render the way python's str() does
 /// ('True'/'False') — the perf-preset route stores the stringified id, so a
 /// bool element in the posted list has to come out with python's spelling.
-fn py_str_exact(v: &Value) -> String {
+pub(crate) fn py_str_exact(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
         Value::Bool(b) => (if *b { "True" } else { "False" }).to_string(),

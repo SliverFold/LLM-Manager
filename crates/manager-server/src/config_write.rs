@@ -237,6 +237,43 @@ pub(crate) fn write_json_atomic_style_io(
     indent: usize,
     ensure_ascii: bool,
 ) -> Result<(), std::io::Error> {
+    write_atomic_text_io(path, &py_dump_opts(payload, indent, ensure_ascii), private)
+}
+
+/// `Path.write_text(...)` then `os.chmod(path, 0o600)` — an IN-PLACE config
+/// write. app.py uses this shape for a few small stores (config/cloud.json),
+/// and the point of matching it is the failure modes, not the style: with this
+/// writer an unwritable FILE raises and an unwritable DIRECTORY does not, which
+/// is what the Python backend does, while the atomic writer above has the
+/// opposite behaviour. A crash mid-write can truncate the store here exactly as
+/// it can in app.py — the parity choice, not an oversight.
+pub(crate) fn write_json_in_place_nl_io(
+    path: &Path,
+    payload: &Value,
+    indent: usize,
+    ensure_ascii: bool,
+) -> Result<(), std::io::Error> {
+    // `CLOUD_FILE.parent.mkdir(parents=True, exist_ok=True)` — outside the
+    // route's try in app.py? No: inside, so a mkdir failure is the 500 message.
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, py_dump_opts(payload, indent, ensure_ascii) + "\n")?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // `_cloud_save` swallows a chmod failure: the bytes are already there.
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
+/// mkdir, temp write, fsync, optional 0600, rename, cleanup on failure.
+fn write_atomic_text_io(
+    path: &Path,
+    text: &str,
+    private: bool,
+) -> Result<(), std::io::Error> {
     let dir = path.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
     let name = path
@@ -250,7 +287,6 @@ pub(crate) fn write_json_atomic_style_io(
     let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = dir.join(format!("{name}.{}.{}.tmp", std::process::id(), seq));
 
-    let text = py_dump_opts(payload, indent, ensure_ascii);
     let done = (|| -> std::io::Result<()> {
         let mut f = std::fs::File::create(&tmp)?;
         f.write_all(text.as_bytes())?;
@@ -449,6 +485,48 @@ mod tests {
         ));
         let _ = std::fs::create_dir_all(&d);
         d
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn in_place_writer_fails_where_python_fails() {
+        // config/cloud.json is written in place by app.py, and the point of
+        // matching that shape (see write_json_in_place_nl_io) is that the
+        // store fails for the same reasons. These two cases are the split.
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("in-place").join(format!("t{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("cloud.json");
+
+        write_json_in_place_nl_io(&path, &json!({"é": "café"}), 2, true).unwrap();
+        // indent=2, ensure_ascii=True, write_text's trailing newline, and the
+        // 0600 that `_cloud_save` chmods after writing.
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "{\n  \"\\u00e9\": \"caf\\u00e9\"\n}\n"
+        );
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+
+        // A read-only FILE: `write_text` raises, and so does this. The atomic
+        // writer would shrug and rename a temp over it.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let err = write_json_in_place_nl_io(&path, &json!({}), 2, true).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+
+        // A read-only DIRECTORY: the file inside it is still writable, so both
+        // backends succeed. This is the case the atomic writer used to get
+        // wrong in the other direction.
+        let dir2 = scratch("in-place-dir").join(format!("d{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir2);
+        let file = dir2.join("cloud.json");
+        write_json_in_place_nl_io(&file, &json!({"a": 1}), 2, true).unwrap();
+        std::fs::set_permissions(&dir2, std::fs::Permissions::from_mode(0o555)).unwrap();
+        write_json_in_place_nl_io(&file, &json!({"a": 2}), 2, true).unwrap();
+        std::fs::set_permissions(&dir2, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{\n  \"a\": 2\n}\n");
     }
 
     #[test]

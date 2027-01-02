@@ -65,6 +65,21 @@ pub(crate) async fn ring_stop_harness(key: &str) {
     stop_harness(&http_client(), key).await;
 }
 
+/// The other half of app.py's gateway bell: the table sync is app.py's
+/// debounced `_litellm_routes_may_have_changed`, and the Cloud card's writes
+/// (O.1) ring it by POSTing /api/gateway/routes-changed (app.py:8908, which
+/// answers loopback-only and reads just `reason`). Same fire-and-forget shape
+/// as `stop_harness`: a bell that cannot be rung is logged, never fatal — the
+/// table rebuilds on its own timers.
+pub(crate) async fn ring_routes_changed(reason: &str) {
+    let client = http_client();
+    let url = format!("{}/api/gateway/routes-changed", backend_base());
+    let body = serde_json::json!({"reason": reason});
+    if let Err(e) = client.post(&url).json(&body).send().await {
+        eprintln!("launcher: gateway routes-changed bell could not reach the backend: {e}");
+    }
+}
+
 /// app.py l.4610: the gateway table must forget the stopped card (a dead
 /// svc-<key> route trips the cloud fallback chain). The sync itself is
 /// app.py's debounced thread; this rings the bell.

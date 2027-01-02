@@ -45,7 +45,7 @@ instead of one shared bucket, and one fewer `Restart=always` supervisor.
 
 * most reads (totals, processes, gpu, gallery, system_state, services, autostart, alerts,
   network, hermes cards, openviking, watchdog API, phone access, peers);
-* **49 of 138** non-GET routes answered in the shell — `docs/route_ledger.md`
+* **70 of 138** non-GET routes answered in the shell — `docs/route_ledger.md`
   (regenerate with `tools/gen_route_ledger.py`; the RELAY rows are the work queue);
 * I.1 Model Map scan; **I.2a–I.2g** service regen + start/stop local for llama.cpp, vLLM,
   Paiton, LM Studio, Unsloth, Strata, Radiance. PORTING.md: *"Most-used relay closed by I.2g:
@@ -54,6 +54,15 @@ instead of one shared bucket, and one fewer `Restart=always` supervisor.
   the detached self-restart primitive — the update path no longer needs Python at all.
 * ownership drop-ins already on the Rust unit: `comfyui-owner`, `gallery-owner`,
   `launcher-owner`, `modelmap-owner`, `openviking-owner`, `watchdog-owner`.
+* **J, M, N, O (2027-01-01/02)** — the write singletons that survived I.5 (auth tokens and
+  the wall, stop-all / purge / restart, harness start/stop, model-access grants, friend
+  links + `/api/fs` downloads, media/docker writes) and the whole `/api/cloud` card family
+  (`add` / `remove` / `set` / `chat`, `cloud_write.rs`) answer in the shell. Every block
+  carries its own Flask-oracle parity suite under `tests/`.
+* **O.1's write-shape rule**: `config/cloud.json` is rewritten IN PLACE
+  (`write_json_in_place_nl_io`), because app.py's `_cloud_save` truncates in place and the
+  writer shape decides which failures the store can produce — an atomic temp+rename makes an
+  unwritable *directory* fatal and an unwritable *file* harmless, the exact inverse.
 
 ## 3. Blockers to Flask death
 

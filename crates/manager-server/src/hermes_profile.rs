@@ -234,7 +234,7 @@ pub(crate) fn profile_dir(profile: &str) -> Result<PathBuf, String> {
 }
 
 /// _hermes_env(): the process env plus the Hermes user-bin dir on PATH.
-fn hermes_env() -> [(&'static str, String); 1] {
+pub(crate) fn hermes_env() -> [(&'static str, String); 1] {
     [hermes_cli_write::path_env(&hermes_cli_write::hermes_extra_path())]
 }
 

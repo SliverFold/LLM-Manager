@@ -8,7 +8,7 @@ the verbs that layer does not carry — so a route counts as SHELL when the shel
 registers its method, and as RELAY when it falls through to
 `/api/{*rest} -> any(api_any)`. Regenerate with `tools/gen_route_ledger.py`._
 
-**66 answered by the shell · 72 relayed to the Python backend · 138 non-GET routes**
+**70 answered by the shell · 68 relayed to the Python backend · 138 non-GET routes**
 
 | route | app.py handler | body | answers | why |
 |---|---|---|---|---|
@@ -26,10 +26,10 @@ registers its method, and as RELAY when it falls through to
 | `/api/benchmarks/run` POST | `benchmarks_run` | 80 ln | RELAY | not registered — the generic relay answers |
 | `/api/card-order` POST | `set_card_order` | 11 ln | SHELL | `config_write::handle_set_card_order` answers in the shell |
 | `/api/chat-order` POST | `set_chat_order` | 17 ln | SHELL | `config_write::handle_set_chat_order` answers in the shell (falls back to the backend only if the shell has no config tree of its own) |
-| `/api/cloud/add` POST | `cloud_add` | 34 ln | RELAY | not registered — the generic relay answers |
-| `/api/cloud/chat` POST | `cloud_chat` | 50 ln | RELAY | not registered — the generic relay answers |
-| `/api/cloud/remove` POST | `cloud_remove` | 28 ln | RELAY | not registered — the generic relay answers |
-| `/api/cloud/set` POST | `cloud_set` | 35 ln | RELAY | not registered — the generic relay answers |
+| `/api/cloud/add` POST | `cloud_add` | 34 ln | SHELL | `cloud_write::handle_add` answers in the shell |
+| `/api/cloud/chat` POST | `cloud_chat` | 50 ln | SHELL | `cloud_write::handle_chat` answers in the shell |
+| `/api/cloud/remove` POST | `cloud_remove` | 28 ln | SHELL | `cloud_write::handle_remove` answers in the shell |
+| `/api/cloud/set` POST | `cloud_set` | 35 ln | SHELL | `cloud_write::handle_set` answers in the shell |
 | `/api/comfyui/start` POST | `start_comfyui` | 150 ln | SHELL | `comfyui::handle_start` answers in the shell |
 | `/api/comfyui/stop` POST | `stop_comfyui` | 34 ln | SHELL | `comfyui::handle_stop` answers in the shell |
 | `/api/diagnostics/bundle` POST | `diagnostics_bundle` | 117 ln | RELAY | not registered — the generic relay answers |
@@ -167,7 +167,7 @@ registers its method, and as RELAY when it falls through to
   registration — plus a job table the UI polls. Their read sides (last-logs, the
   Radiance model catalog, status snapshots) are already answered by the shell; what is
   left is the job engine itself (Phase I.4).
-- **20 small config/JSON writes**: the portable backlog — each one a validated
+- **16 small config/JSON writes**: the portable backlog — each one a validated
   body plus an atomic file rewrite, or a CLI subprocess whose sibling routes the shell
   already runs. `tools/write_route_triage.py` ranks them by what the handler's call
   closure touches; its `pure` column is a first filter, not a verdict —
