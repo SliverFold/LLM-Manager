@@ -82,6 +82,9 @@ struct Job {
     proc_pid: Option<u32>,
     cancel_requested: bool,
     detail: Option<String>,
+    /// Model pull jobs carry the catalog display name (installer.py's job dict
+    /// has 'model'); install jobs never do, so the key stays absent for them.
+    model: Option<String>,
 }
 
 struct Registry {
@@ -112,6 +115,9 @@ fn job_json(id: &str, j: &Job) -> Value {
     m.insert("status".into(), Value::String(j.status.clone()));
     m.insert("log_file".into(), Value::String(j.log_file.clone()));
     m.insert("started_at".into(), Value::String(j.started_at.clone()));
+    if let Some(md) = &j.model {
+        m.insert("model".into(), Value::String(md.clone()));
+    }
     if let Some(p) = j.proc_pid {
         m.insert("proc_pid".into(), Value::from(p));
     }
@@ -674,6 +680,283 @@ fn start_job_with_cmd(kind: &str, cmd: Vec<String>) -> (String, PathBuf) {
         move || worker(id, lp, cmd)
     });
     (job_id, log_path)
+}
+
+// ---------------------------------------------------------------------------
+// model pull jobs — installer.py _start_model_job
+// ---------------------------------------------------------------------------
+
+use crate::model_catalog_gen::{LMSTUDIO_MODELS, VLLM_MODELS};
+
+/// What a pull needs out of a curated row. vLLM rows have no 'file' key, which
+/// is why its file argument is '' (python: entry.get('file', '')).
+struct ModelEntry {
+    name: &'static str,
+    repo: &'static str,
+    file: &'static str,
+}
+
+fn catalog_lookup(kind: &str, slug: &str) -> Option<ModelEntry> {
+    match kind {
+        "vllm" => VLLM_MODELS
+            .iter()
+            .find(|m| m.slug == slug)
+            .map(|m| ModelEntry { name: m.name, repo: m.repo, file: "" }),
+        // llama.cpp and Ollama reuse the curated GGUF catalog: llama.cpp
+        // downloads the same repo/file into its own scanned dir, Ollama pulls
+        // the repo natively with the quant tag from the file name.
+        "lmstudio" | "llamacpp" | "ollama" => LMSTUDIO_MODELS
+            .iter()
+            .find(|m| m.slug == slug)
+            .map(|m| ModelEntry { name: m.name, repo: m.repo, file: m.file }),
+        _ => None,
+    }
+}
+
+fn model_script(kind: &str) -> &'static str {
+    match kind {
+        "vllm" => "download_vllm_model.sh",
+        "ollama" => "download_ollama_model.sh",
+        // unsloth shares the GGUF downloader; its route still runs on Flask
+        // until the live Unsloth catalog is ported.
+        "llamacpp" | "unsloth" => "download_gguf_model.sh",
+        _ => "download_lmstudio_model.sh",
+    }
+}
+
+/// installer.gguf_quant_tag: the curated file name -> the quant tag Ollama
+/// wants ('llama-3.1-8b-q4_k_m.gguf' -> 'Q4_K_M'). Python is
+/// re.search(r'[-_]((?:iq|q)\d+[a-z0-9]*(?:_[a-z0-9]+)*)', file.lower()) and
+/// uppercases group 1, '' when nothing matches. The scan below is that regex by
+/// hand: leftmost separator that can start (iq|q)\d+ wins, then [a-z0-9]* and
+/// any number of _[a-z0-9]+ runs.
+fn gguf_quant_tag(file: &str) -> String {
+    let lower: Vec<char> = file.to_lowercase().chars().collect();
+    let alnum = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+    for i in 0..lower.len() {
+        if lower[i] != '-' && lower[i] != '_' {
+            continue;
+        }
+        let start = i + 1;
+        if start >= lower.len() {
+            continue;
+        }
+        let mut k = start;
+        if lower[k] == 'i' {
+            k += 1;
+            if k >= lower.len() || lower[k] != 'q' {
+                continue; // 'iq' alternative failed at this separator
+            }
+        }
+        if lower[k] != 'q' {
+            continue;
+        }
+        k += 1;
+        if k >= lower.len() || !lower[k].is_ascii_digit() {
+            continue; // (iq|q) matched but \d+ did not
+        }
+        while k < lower.len() && lower[k].is_ascii_digit() {
+            k += 1;
+        }
+        while k < lower.len() && alnum(lower[k]) {
+            k += 1;
+        }
+        loop {
+            if lower.get(k) != Some(&'_') {
+                break;
+            }
+            let mut m = k + 1;
+            if m >= lower.len() || !alnum(lower[m]) {
+                break; // _[a-z0-9]+ needs at least one
+            }
+            while m < lower.len() && alnum(lower[m]) {
+                m += 1;
+            }
+            k = m;
+        }
+        let out: String = lower[start..k].iter().collect();
+        return out.to_uppercase();
+    }
+    String::new()
+}
+
+/// installer._validate_gguf_dest: llama.cpp sends a download dir, and it has to
+/// be a root GGUF already scans (a file that lands where nothing looks for it is
+/// a lost download) and be writable. The scanned-root list is computed in shell
+/// terms, so a root the shell cannot see fails closed with python's message.
+fn validate_gguf_dest(dest: &str) -> Option<String> {
+    let cfg = crate::model_scan::platform_cfg();
+    let allowed: Vec<String> = crate::model_map::gguf_scan_roots(&cfg)
+        .iter()
+        .map(|r| crate::model_scan::real_path(r))
+        .collect();
+    let d = crate::model_scan::real_path(dest);
+    if !allowed.iter().any(|a| a == &d) {
+        return Some(format!(
+            "download destination must be a scanned model location ({})",
+            allowed.join(", ")
+        ));
+    }
+    let writable = match std::ffi::CString::new(d.as_str()) {
+        Ok(c) => unsafe { libc::access(c.as_ptr(), libc::W_OK | libc::X_OK) == 0 },
+        Err(_) => false,
+    };
+    if !std::path::Path::new(&d).is_dir() || !writable {
+        return Some(format!("download destination is not writable: {dest}"));
+    }
+    None
+}
+
+/// repr(model) in 'unknown model slug {model!r}'. Python raises AttributeError
+/// on a non-string body value (500); the shell reads it as '' and reaches this
+/// message instead, so it reprs what the body actually held.
+fn py_body_repr(v: Option<&Value>) -> String {
+    match v {
+        None | Some(Value::Null) => "None".to_string(),
+        Some(Value::Bool(b)) => (if *b { "True" } else { "False" }).to_string(),
+        Some(Value::Number(n)) => n.to_string(),
+        Some(Value::String(s)) => crate::hermes_cli_write::py_repr_str(s),
+        // A list/dict would have crashed python before this line; keep the
+        // message consistent with the '' the shell resolved the slug to.
+        Some(Value::Array(_)) | Some(Value::Object(_)) => "''".to_string(),
+    }
+}
+
+/// Ok((job_id, log_file)) / Err(message) — the message is the 409 body.
+fn start_model_job(kind: &'static str, data: &Value) -> Result<(String, String), String> {
+    let model_v = data.get("model");
+    let slug = match model_v {
+        Some(Value::String(s)) => s.trim().to_string(),
+        _ => String::new(),
+    };
+    let job_kind = format!("{kind}-model");
+    let clash = with_registry(|r| {
+        r.active.get(&job_kind).cloned().filter(|jid| {
+            r.jobs
+                .iter()
+                .any(|(id, j)| id == jid && j.status == "running")
+        })
+    });
+    if let Some(active) = clash {
+        return Err(format!("{kind} model download already running (job {active})"));
+    }
+    let entry = match catalog_lookup(kind, &slug) {
+        Some(e) => e,
+        None => return Err(format!("unknown model slug {}", py_body_repr(model_v))),
+    };
+    // dest is llama.cpp only: safe_path first (its own message), then the
+    // scanned-root bound. It reaches the script as a positional argument.
+    let mut extra: Vec<String> = Vec::new();
+    if kind == "llamacpp" {
+        let raw = match data.get("dest") {
+            Some(Value::String(s)) => s.trim().to_string(),
+            _ => String::new(),
+        };
+        if !raw.is_empty() {
+            let dest = match crate::comfyui::safe_path(&raw, "dest") {
+                Ok(d) => d,
+                Err(_) => {
+                    return Err(
+                        "invalid download destination (no spaces or shell metacharacters)".to_string(),
+                    )
+                }
+            };
+            if let Some(e) = validate_gguf_dest(&dest) {
+                return Err(e);
+            }
+            extra.push(dest);
+        }
+    }
+    let file_arg = if kind == "ollama" {
+        gguf_quant_tag(entry.file)
+    } else {
+        entry.file.to_string()
+    };
+    let mut cmd = vec![
+        "bash".to_string(),
+        script(model_script(kind)),
+        entry.repo.to_string(),
+        file_arg,
+        slug,
+    ];
+    cmd.extend(extra);
+    // ts comes from the wall clock, same as python's int(time.time()): two
+    // pulls of the same kind inside one second share a job id there too.
+    let (job_id, log_path, log_file) = with_registry(|r| {
+        let ts = now_wall().0;
+        let job_id = format!("{kind}-model-{ts}");
+        let log_path = log_dir().join(format!("{kind}_model_{ts}.log"));
+        let log_file = log_path.to_string_lossy().into_owned();
+        r.jobs.push((
+            job_id.clone(),
+            Job {
+                kind: job_kind.clone(),
+                status: "running".to_string(),
+                log_file: log_file.clone(),
+                started_at: iso_now(),
+                model: Some(entry.name.to_string()),
+                ..Default::default()
+            },
+        ));
+        r.active.insert(job_kind.clone(), job_id.clone());
+        (job_id, log_path, log_file)
+    });
+    let _ = std::fs::create_dir_all(log_dir());
+    std::thread::spawn({
+        let id = job_id.clone();
+        let lp = log_path.clone();
+        move || worker(id, lp, cmd)
+    });
+    Ok((job_id, log_file))
+}
+
+async fn model_route(
+    proxy: Proxy,
+    req: axum::extract::Request,
+    kind: &'static str,
+) -> Response {
+    wall::serve_local_write_choice_async(proxy, req, MAX_WRITE_BODY, move |b| async move {
+        if !activated() {
+            return wall::WriteChoice::Relay;
+        }
+        let data = body_value(&b);
+        match start_model_job(kind, &data) {
+            Ok((job_id, log_file)) => wall::WriteChoice::Local(ok_job(&job_id, &log_file)),
+            Err(m) => wall::WriteChoice::Local(err_status(409, &m)),
+        }
+    })
+    .await
+}
+
+/// POST /api/installer/vllm-model — {model: slug}; curated safetensors repo.
+pub async fn handle_vllm_model(
+    State(proxy): State<Proxy>,
+    req: axum::extract::Request,
+) -> Response {
+    model_route(proxy, req, "vllm").await
+}
+/// POST /api/installer/lmstudio-model — {model: slug}; curated GGUF file.
+pub async fn handle_lmstudio_model(
+    State(proxy): State<Proxy>,
+    req: axum::extract::Request,
+) -> Response {
+    model_route(proxy, req, "lmstudio").await
+}
+/// POST /api/installer/llamacpp-model — {model: slug, dest?}; the same GGUF
+/// files downloaded into a scanned GGUF root.
+pub async fn handle_llamacpp_model(
+    State(proxy): State<Proxy>,
+    req: axum::extract::Request,
+) -> Response {
+    model_route(proxy, req, "llamacpp").await
+}
+/// POST /api/installer/ollama-model — {model: slug}; 'ollama pull
+/// hf.co/<repo>:<QUANT>', the quant tag read out of the curated file name.
+pub async fn handle_ollama_model(
+    State(proxy): State<Proxy>,
+    req: axum::extract::Request,
+) -> Response {
+    model_route(proxy, req, "ollama").await
 }
 
 #[cfg(test)]
@@ -1304,6 +1587,109 @@ mod tests {
         assert!(!flask_json_body(&mine).contains("exit_code"));
         cancel_running_for_kind("paritylist");
         let _ = std::fs::remove_file(path);
+    }
+
+
+    /// The registry is process-global and tests share it, so a test reads back
+    /// its own entry by id rather than by position.
+    fn r_jobs_snapshot() -> Vec<(String, Job)> {
+        with_registry(|r| r.jobs.clone())
+    }
+
+
+    #[test]
+    fn gguf_quant_tag_matches_python() {
+        // installer.py: re.search(r'[-_]((?:iq|q)\d+[a-z0-9]*(?:_[a-z0-9]+)*)',
+        // file.lower()).group(1).upper(), '' when nothing matches.
+        assert_eq!(gguf_quant_tag("llama-3.1-8b-instruct-q4_k_m.gguf"), "Q4_K_M");
+        assert_eq!(gguf_quant_tag("qwen2.5-coder-7b-iq4_xs.gguf"), "IQ4_XS");
+        assert_eq!(gguf_quant_tag("gemma-2-2b-it-Q8_0.gguf"), "Q8_0");
+        assert_eq!(gguf_quant_tag("x-iq2_q5_k.gguf"), "IQ2_Q5_K");
+        assert_eq!(gguf_quant_tag("model-q4"), "Q4");
+        assert_eq!(gguf_quant_tag("no-quant-here.gguf"), ""); // 'q' without digits
+        assert_eq!(gguf_quant_tag("model-q_5.gguf"), ""); // '_' after q ends \d+
+        assert_eq!(gguf_quant_tag("underscore_only_.gguf"), "");
+    }
+
+    #[test]
+    fn model_pull_rejects_unknown_slug_like_python() {
+        // 'unknown model slug {model!r}' — python's repr of whatever was sent.
+        assert_eq!(
+            start_model_job("lmstudio", &serde_json::json!({"model": "not-in-the-catalog"})).unwrap_err(),
+            "unknown model slug 'not-in-the-catalog'"
+        );
+        assert_eq!(
+            start_model_job("ollama", &serde_json::json!({"other": 1})).unwrap_err(),
+            "unknown model slug None"
+        );
+        // python's f-string quotes the RAW body value; only the lookup trims.
+        assert_eq!(
+            start_model_job("lmstudio", &serde_json::json!({"model": "  nope  "})).unwrap_err(),
+            "unknown model slug '  nope  '"
+        );
+        // The curated tables are shared by kind: a vLLM-only slug is not in the
+        // GGUF catalog.
+        assert!(start_model_job("ollama", &serde_json::json!({"model": VLLM_MODELS[0].slug})).is_err());
+    }
+
+    #[test]
+    fn model_pull_refuses_a_second_download_of_the_same_kind() {
+        // The clash check runs before the slug lookup, so a live job answers
+        // even for a slug that does not exist.
+        with_registry(|r| {
+            r.jobs.push((
+                "vllm-model-1".into(),
+                Job {
+                    kind: "vllm-model".into(),
+                    status: "running".into(),
+                    log_file: "/dev/null".into(),
+                    started_at: "2027-01-01T00:00:00".into(),
+                    model: Some("Existing Pull".into()),
+                    ..Default::default()
+                },
+            ));
+            r.active.insert("vllm-model".into(), "vllm-model-1".into());
+        });
+        assert_eq!(
+            start_model_job("vllm", &serde_json::json!({"model": "not-in-the-catalog"})).unwrap_err(),
+            "vllm model download already running (job vllm-model-1)"
+        );
+        // A model job is listed with its display name, install jobs are not.
+        let listed = r_jobs_snapshot()
+            .into_iter()
+            .find(|(id, _)| id == "vllm-model-1")
+            .map(|(id, j)| job_json(&id, &j))
+            .expect("the inserted job is listed");
+        assert_eq!(listed["kind"], "vllm-model");
+        assert_eq!(listed["model"], "Existing Pull");
+        assert_eq!(
+            job_json("x", &Job {
+                kind: "install-ollama".into(),
+                status: "done".into(),
+                log_file: "/dev/null".into(),
+                started_at: "2027-01-01T00:00:00".into(),
+                ..Default::default()
+            })
+            .get("model"),
+            None
+        );
+    }
+
+    #[test]
+    fn llamacpp_pull_bounds_a_request_dest() {
+        let slug = LMSTUDIO_MODELS[0].slug;
+        // well-formed but not a root GGUF scans: the containment bound.
+        let e = start_model_job("llamacpp", &serde_json::json!({"model": slug, "dest": "/tmp/definitely-not-a-gguf-root"}))
+            .unwrap_err();
+        assert!(
+            e.starts_with("download destination must be a scanned model location ("),
+            "{e}"
+        );
+        // spaces/metacharacters are refused earlier, with python's own message.
+        assert_eq!(
+            start_model_job("llamacpp", &serde_json::json!({"model": slug, "dest": "~/models gguf"})).unwrap_err(),
+            "invalid download destination (no spaces or shell metacharacters)"
+        );
     }
 
     #[test]

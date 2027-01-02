@@ -79,16 +79,16 @@ writes `CONFIG_DIR/last_restart.log`, reports only what is *observable*, `tests/
 test_updater_restart_honesty.py`). Porting I.3 means porting that primitive, and the
 retirement itself uses the same primitive to turn Flask off.
 
-### 3.1 The 39 RELAY rows, sorted (measured 2027-01-02, after Q.1–Q.3)
+### 3.1 The 35 RELAY rows, sorted (measured 2027-01-02, after Q.1–Q.4)
 
-`route_ledger.md` reads 138 routes · **99 SHELL / 39 RELAY**. The 39 are not one
+`route_ledger.md` reads 138 routes · **103 SHELL / 35 RELAY**. The 35 are not one
 block to grind through; they fall into groups, and two of them are not work at
 all.
 
 | group | rows | what it actually needs |
 |---|---|---|
 | **relay by design** | 2 | `/api/service/<key>/stop-harness`, `/api/gateway/routes-changed` — both reach state that lives *inside* the Flask process (chat-harness handles, gateway route state). They go to zero the day `:9000` is Rust; porting them before the flip is impossible, not merely unfinished |
-| model pull jobs | 5 | `vllm/lmstudio/llamacpp/ollama/unsloth-model` — one shared `_start_model_job`. The cost is the curated tables (VLLM_MODELS 40 rows, LMSTUDIO_MODELS 58) as generated Rust + `gguf_quant_tag` + the `dest` guards; the job registry itself is already ported (`start_job_with_cmd`) |
+| model pull jobs | 1 | ~~`vllm/lmstudio/llamacpp/ollama`-model~~ are answered by the shell (Q.4: curated tables generated as `model_catalog_gen.rs`, `gguf_quant_tag`, the llama.cpp `dest` guards, shared jobs ledger). Only `unsloth-model` is left, and it waits on the live Unsloth catalog (`fetch_unsloth_gguf_files` + the token/force flags) rather than on the job shape |
 | download jobs | 5 | media/radiance/strata/comfyui/paiton downloads — same registry, per-kind script + catalog validation |
 | installs | 4 | radiance, strata, paiton, media/adopt — job families P.3 already proves the shape of |
 | uninstalls | 3 | `installer/uninstall`, `radiance/uninstall`, `paiton/uninstall` — the reverse half; every probe is destructive, so parity has to come from unit tests and fixture checkouts, not live calls |

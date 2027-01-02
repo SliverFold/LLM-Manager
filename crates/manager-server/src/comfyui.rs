@@ -181,7 +181,9 @@ async fn stop_body() -> Value {
 /// tc_security.safe_path (posix arm): `~?[A-Za-z0-9+@._/-]{1,300}` fullmatch,
 /// else UnsafeValue(f'invalid {field}: no spaces or shell metacharacters
 /// allowed'). Returns the expanded+absolute path string.
-fn safe_path(value: &str, field: &str) -> Result<String, String> {
+/// security.safe_path — the same allow-list the model pull jobs use for a
+/// request-supplied download dir. Shared rather than duplicated.
+pub(crate) fn safe_path(value: &str, field: &str) -> Result<String, String> {
     let chars: Vec<char> = value.chars().collect();
     let ok_len = !chars.is_empty() && chars.len() <= 300;
     let ok_body = chars

@@ -8,7 +8,7 @@ the verbs that layer does not carry — so a route counts as SHELL when the shel
 registers its method, and as RELAY when it falls through to
 `/api/{*rest} -> any(api_any)`. Regenerate with `tools/gen_route_ledger.py`._
 
-**99 answered by the shell · 39 relayed to the Python backend · 138 non-GET routes**
+**103 answered by the shell · 35 relayed to the Python backend · 138 non-GET routes**
 
 | route | app.py handler | body | answers | why |
 |---|---|---|---|---|
@@ -54,16 +54,16 @@ registers its method, and as RELAY when it falls through to
 | `/api/installer/hermes-desktop` POST | `install_hermes_desktop` | 5 ln | SHELL | `installer_jobs::handle_hermes_desktop` answers in the shell |
 | `/api/installer/intel` POST | `install_intel` | 7 ln | SHELL | `installer_jobs::handle_intel` answers in the shell |
 | `/api/installer/llamacpp` POST | `install_llamacpp` | 6 ln | SHELL | `installer_jobs::handle_llamacpp` answers in the shell |
-| `/api/installer/llamacpp-model` POST | `llamacpp_model` | 6 ln | RELAY | not registered — the generic relay answers |
+| `/api/installer/llamacpp-model` POST | `llamacpp_model` | 6 ln | SHELL | `installer_jobs::handle_llamacpp_model` answers in the shell |
 | `/api/installer/llamafactory` POST | `install_llamafactory` | 8 ln | SHELL | `installer_jobs::handle_llamafactory` answers in the shell |
 | `/api/installer/lmstudio` POST | `install_lmstudio` | 5 ln | SHELL | `installer_jobs::handle_lmstudio` answers in the shell |
-| `/api/installer/lmstudio-model` POST | `lmstudio_model` | 6 ln | RELAY | not registered — the generic relay answers |
+| `/api/installer/lmstudio-model` POST | `lmstudio_model` | 6 ln | SHELL | `installer_jobs::handle_lmstudio_model` answers in the shell |
 | `/api/installer/media/adopt` POST | `adopt_media_model` | 10 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/media/download` POST | `download_media_model` | 6 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/media/install` POST | `install_media_backend` | 9 ln | SHELL | `installer_jobs::handle_media_install` answers in the shell |
 | `/api/installer/model-delete` POST | `delete_model_files` | 17 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/ollama` POST | `install_ollama` | 6 ln | SHELL | `installer_jobs::handle_ollama` answers in the shell |
-| `/api/installer/ollama-model` POST | `ollama_model` | 6 ln | RELAY | not registered — the generic relay answers |
+| `/api/installer/ollama-model` POST | `ollama_model` | 6 ln | SHELL | `installer_jobs::handle_ollama_model` answers in the shell |
 | `/api/installer/openclaw` POST | `install_openclaw` | 5 ln | SHELL | `installer_jobs::handle_openclaw` answers in the shell |
 | `/api/installer/opencode` POST | `install_opencode` | 5 ln | SHELL | `installer_jobs::handle_opencode` answers in the shell |
 | `/api/installer/openhands` POST | `install_openhands` | 5 ln | SHELL | `installer_jobs::handle_openhands` answers in the shell |
@@ -95,7 +95,7 @@ registers its method, and as RELAY when it falls through to
 | `/api/installer/vcc` POST | `install_vcc` | 7 ln | SHELL | `installer_jobs::handle_vcc` answers in the shell |
 | `/api/installer/vcc/engine` POST | `set_vcc_engine_endpoint` | 6 ln | SHELL | `hermes_write::handle_vcc_engine` answers in the shell |
 | `/api/installer/vllm` POST | `install_vllm` | 6 ln | SHELL | `installer_jobs::handle_vllm` answers in the shell |
-| `/api/installer/vllm-model` POST | `vllm_model` | 6 ln | RELAY | not registered — the generic relay answers |
+| `/api/installer/vllm-model` POST | `vllm_model` | 6 ln | SHELL | `installer_jobs::handle_vllm_model` answers in the shell |
 | `/api/litellm/router` POST | `litellm_router_regenerate` | 31 ln | RELAY | not registered — the generic relay answers |
 | `/api/manager/restart` POST | `restart_manager` | 27 ln | SHELL | `updater_write::handle_restart_manager` answers in the shell |
 | `/api/media/backend/start` POST | `media_backend_start` | 85 ln | RELAY | not registered — the generic relay answers |
@@ -162,7 +162,7 @@ registers its method, and as RELAY when it falls through to
   `_watchdog_tick` (app.py:4034) restarts cards it sees die. Two supervisors would
   fight, so the rule was never "processes are impossible" — it was one supervisor per
   card. The watchdog is shell-owned (F.2) and card start/stop is on the list now.
-- **18 installer routes** (`/api/installer/**`): long subprocess jobs — docker
+- **14 installer routes** (`/api/installer/**`): long subprocess jobs — docker
   builds, venv creation, download threads with progress state, post-install model
   registration — plus a job table the UI polls. Their read sides (last-logs, the
   Radiance model catalog, status snapshots) are already answered by the shell, and so

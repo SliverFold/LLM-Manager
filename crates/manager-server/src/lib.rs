@@ -96,6 +96,7 @@ pub mod loader_schemas_gen;
 #[cfg(unix)]
 pub mod media_track;
 pub mod model_access;
+pub mod model_catalog_gen;
 pub mod net_status;
 pub mod paiton_catalog_gen;
 pub mod litellm;
@@ -844,6 +845,10 @@ pub async fn run() {
     .route("/api/installer/cancel", axum::routing::post(installer_jobs::handle_cancel).fallback(api_any))
     .route("/api/installer/update", axum::routing::post(installer_jobs::handle_update).fallback(api_any))
     .route("/api/installer/media/install", axum::routing::post(installer_jobs::handle_media_install).fallback(api_any))
+    .route("/api/installer/vllm-model", axum::routing::post(installer_jobs::handle_vllm_model).fallback(api_any))
+    .route("/api/installer/lmstudio-model", axum::routing::post(installer_jobs::handle_lmstudio_model).fallback(api_any))
+    .route("/api/installer/llamacpp-model", axum::routing::post(installer_jobs::handle_llamacpp_model).fallback(api_any))
+    .route("/api/installer/ollama-model", axum::routing::post(installer_jobs::handle_ollama_model).fallback(api_any))
     .route("/api/installer/vllm", axum::routing::post(installer_jobs::handle_vllm).fallback(api_any))
     .route("/api/installer/hermes", axum::routing::post(installer_jobs::handle_hermes).fallback(api_any))
     .route("/api/installer/hermes-desktop", axum::routing::post(installer_jobs::handle_hermes_desktop).fallback(api_any))
