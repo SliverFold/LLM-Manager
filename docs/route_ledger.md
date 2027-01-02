@@ -8,7 +8,7 @@ the verbs that layer does not carry — so a route counts as SHELL when the shel
 registers its method, and as RELAY when it falls through to
 `/api/{*rest} -> any(api_any)`. Regenerate with `tools/gen_route_ledger.py`._
 
-**120 answered by the shell · 19 relayed to the Python backend · 139 non-GET routes**
+**120 answered by the shell · 20 relayed to the Python backend · 140 non-GET routes**
 
 | route | app.py handler | body | answers | why |
 |---|---|---|---|---|
@@ -90,8 +90,9 @@ registers its method, and as RELAY when it falls through to
 | `/api/installer/unsloth` POST | `install_unsloth` | 8 ln | SHELL | `installer_jobs::handle_unsloth` answers in the shell |
 | `/api/installer/unsloth-model` POST | `unsloth_model` | 7 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/update` POST | `update_tool` | 17 ln | SHELL | `installer_jobs::handle_update` answers in the shell |
-| `/api/installer/update-all` POST | `update_all_start` | 7 ln | RELAY | not registered — the generic relay answers |
+| `/api/installer/update-all` POST | `update_all_start` | 8 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/update-all/cancel` POST | `update_all_cancel` | 5 ln | RELAY | not registered — the generic relay answers |
+| `/api/installer/update-all/scan` POST | `update_all_scan_start` | 8 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/vcc` POST | `install_vcc` | 7 ln | SHELL | `installer_jobs::handle_vcc` answers in the shell |
 | `/api/installer/vcc/engine` POST | `set_vcc_engine_endpoint` | 6 ln | SHELL | `hermes_write::handle_vcc_engine` answers in the shell |
 | `/api/installer/vllm` POST | `install_vllm` | 6 ln | SHELL | `installer_jobs::handle_vllm` answers in the shell |
@@ -163,7 +164,7 @@ registers its method, and as RELAY when it falls through to
   `_watchdog_tick` (app.py:4034) restarts cards it sees die. Two supervisors would
   fight, so the rule was never "processes are impossible" — it was one supervisor per
   card. The watchdog is shell-owned (F.2) and card start/stop is on the list now.
-- **5 installer routes** (`/api/installer/**`): long subprocess jobs — docker
+- **6 installer routes** (`/api/installer/**`): long subprocess jobs — docker
   builds, venv creation, download threads with progress state, post-install model
   registration — plus a job table the UI polls. Their read sides (last-logs, the
   Radiance model catalog, status snapshots) are already answered by the shell, and so
