@@ -30,7 +30,7 @@ use std::time::Duration;
 
 use axum::extract::{ConnectInfo, State};
 use axum::response::Response;
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
 use crate::config_read::json_status;
 use crate::config_write::relay_untouched;
@@ -742,6 +742,114 @@ pub async fn handle_media_stop(
     respond(code, payload)
 }
 
+// --------------------------------------------------------------------------
+// Q.1: the Paiton endpoint controls (app.py stop_paiton_endpoint l.17205,
+// restart_paiton_endpoint l.17210 -> installer.stop_paiton l.?, restart_paiton).
+// These are the card's Stop / Restart buttons for the Paiton release model,
+// separate from the media-card halves above: they sweep EVERY container whose
+// name contains 'paiton', which is deliberately broader than the media table.
+// The comment in installer.stop_paiton is the reason and a trap: launcher
+// containers are `paiton-qwen38` (dash) while Add-Service containers are
+// `paiton_<slug>` (underscore) — filtering on 'paiton-' silently misses the
+// second family, and a leftover container pins its image so an uninstall's
+// `rmi` fails without saying so. Same bare filter as detect_paiton.
+// --------------------------------------------------------------------------
+
+/// installer._run's contract: rc + combined stdout/stderr, 124 on timeout.
+fn docker_run(argv: &[&str], timeout_s: u64) -> (i32, String) {
+    crate::inst_probe::run_cmd(argv, timeout_s)
+}
+
+/// app.py/installer.py: `docker ps [--all] --filter name=<f> [--filter
+/// status=running] --format {{.Names}}`, blank lines dropped.
+fn docker_names(filter: &str, all: bool, running_only: bool) -> Vec<String> {
+    let mut argv: Vec<&str> = vec!["docker", "ps"];
+    if all {
+        argv.push("-a");
+    }
+    let name_filter = format!("name={filter}");
+    argv.push("--filter");
+    argv.push(&name_filter);
+    if running_only {
+        argv.push("--filter");
+        argv.push("status=running");
+    }
+    argv.push("--format");
+    argv.push("{{.Names}}");
+    let (_, txt) = docker_run(&argv, 10);
+    txt.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect()
+}
+
+/// installer.stop_paiton's message shape (the empty case is success, not an
+/// error: pressing Stop with nothing running is a no-op the user should not be
+/// scolded for).
+fn paiton_action_msg(verb: &str, names: &[String]) -> String {
+    if names.is_empty() {
+        return "no running paiton containers".into();
+    }
+    format!("{} {} container(s): {}", verb, names.len(), names.join(", "))
+}
+
+/// Pure half of stop/restart: 'docker not found' wins before the ps call, and
+/// an empty sweep is still success. Testable without a docker daemon.
+fn paiton_endpoint_body(verb: &str, docker_present: bool, names: &[String]) -> (u16, Value) {
+    if !docker_present {
+        return (200, json!({"success": false, "message": "docker not found"}));
+    }
+    (200, json!({"success": true, "message": paiton_action_msg(verb, names)}))
+}
+
+pub async fn handle_paiton_stop(
+    State(proxy): State<proxy::Proxy>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    req: axum::extract::Request,
+) -> Response {
+    paiton_endpoint(proxy, peer, req, "stop").await
+}
+
+pub async fn handle_paiton_restart(
+    State(proxy): State<proxy::Proxy>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    req: axum::extract::Request,
+) -> Response {
+    paiton_endpoint(proxy, peer, req, "restart").await
+}
+
+async fn paiton_endpoint(
+    proxy: proxy::Proxy,
+    peer: std::net::SocketAddr,
+    req: axum::extract::Request,
+    verb: &str,
+) -> Response {
+    // Registered locally, so Flask's before_request is out of the path: gate here.
+    let headers = req.headers().clone();
+    if let Some(deny) = crate::wall::gate_shell_answer(&proxy, &headers, peer).await {
+        return deny;
+    }
+    if !activated() {
+        return relay_untouched(proxy, req).await;
+    }
+    drop(req); // the body is ignored by both routes (app.py reads none)
+    let verb = verb.to_string();
+    let argv_verb = verb.clone();
+    let (present, names) = tokio::task::spawn_blocking(move || {
+        let present = which("docker").is_some();
+        let names = if present { docker_names("paiton", false, true) } else { vec![] };
+        if present {
+            for name in &names {
+                // installer.py ignores each rc: a container that refuses to
+                // stop is still counted, and the next status poll tells the truth.
+                docker_run(&["docker", argv_verb.as_str(), name.as_str()], if argv_verb == "stop" { 30 } else { 60 });
+            }
+        }
+        (present, names)
+    })
+    .await
+    .unwrap_or((false, vec![]));
+    let (code, payload) = paiton_endpoint_body(if verb == "stop" { "stopped" } else { "restarted" }, present, &names);
+    respond(code, payload)
+}
+
 fn media_stop_body(body: &Map<String, Value>) -> (u16, Value) {
     let engine = body_str(body, "engine");
     let slug = body_str(body, "slug");
@@ -960,6 +1068,33 @@ mod tests {
         let (code, payload) = radiance_start_body(&b);
         assert_eq!(code, 400);
         assert!(payload["message"].as_str().unwrap().ends_with("is not a media model in the Radiance catalog"));
+    }
+
+    #[test]
+    fn paiton_sweep_message_counts_both_naming_families() {
+        // Launcher containers are paiton-<model>, Add-Service containers are
+        // paiton_<slug>. The bare 'paiton' filter exists so BOTH show up; the
+        // message is what the card prints, so both must survive into it.
+        let names = vec!["paiton-qwen38".to_string(), "paiton_deepseek-r1".to_string()];
+        assert_eq!(
+            paiton_action_msg("stopped", &names),
+            "stopped 2 container(s): paiton-qwen38, paiton_deepseek-r1"
+        );
+        assert_eq!(paiton_action_msg("restarted", &[]), "no running paiton containers");
+    }
+
+    #[test]
+    fn paiton_endpoint_reports_missing_docker_as_a_200_failure() {
+        // installer.stop_paiton answers 200 {success: false} when docker is
+        // missing; the card renders success:false as a red toast. A 5xx here
+        // would look like a Manager crash to the user, so pin the shape.
+        let (code, payload) = paiton_endpoint_body("stopped", false, &[]);
+        assert_eq!(code, 200);
+        assert_eq!(payload["success"], false);
+        assert_eq!(payload["message"], "docker not found");
+        let (code, payload) = paiton_endpoint_body("stopped", true, &[]);
+        assert_eq!(code, 200);
+        assert_eq!(payload["success"], true);
     }
 
     #[test]
