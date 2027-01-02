@@ -3494,9 +3494,31 @@ def _job_kind(kind):
     return _path_safe(_sec.safe_token((kind or '').strip(), 'kind'))
 
 
+SHELL_OWNS_JOBS_MSG = 'install/update jobs are owned by the shell (MANAGER_JOBS_OWNER=shell)'
+
+
+def _shell_owns_jobs():
+    """Phase P.3: with MANAGER_JOBS_OWNER=shell the Rust shell runs the install/
+    update job engine (its own JOBS ledger, worker and script argv), so this
+    process must not start one behind its back -- two ledgers means nobody knows
+    what is actually running. The 25 routes are answered wall-side when the flag
+    is on, so reaching this function at all means something bypassed the wall.
+
+    Windows keeps its jobs here (the shell's job engine is POSIX-only), and the
+    OTHER job families -- model downloads, benchmark runs, update-all, radiance
+    pulls -- keep running here on every platform: the shell merges this ledger
+    into GET /api/installer/jobs and falls back to it when a cancel names a job
+    it never started.
+    """
+    return (not pc.IS_WINDOWS
+            and (os.environ.get('MANAGER_JOBS_OWNER') or '').strip().lower() == 'shell')
+
+
 def _start_install_like_job(kind, params, operation):
     """Start an install or update job. operation: 'install' | 'update'. Returns (job_id, error)."""
     kind = _job_kind(kind)
+    if _shell_owns_jobs():
+        return None, SHELL_OWNS_JOBS_MSG
     with JOBS_LOCK:
         active = _ACTIVE.get(kind)
         if active and JOBS.get(active, {}).get('status') == 'running':
