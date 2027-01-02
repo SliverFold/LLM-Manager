@@ -2680,7 +2680,18 @@ Ranking:
   the FRIEND mint (needs `_model_name_siblings` and the setup-script generator
   to land first — recorded in the module) and `/api/model-access/db` (docker
   postgres + a gateway bounce; the argv-pinning pattern from M.1 applies).
-- I.4 Installer job engine (cold; jobs thread). Blocks Flask death.
+- I.4 Installer job engine — the install/update half is LIVE (P.3, flag
+  `MANAGER_JOBS_OWNER=shell`, POSIX only): `installer_jobs.rs` holds installer.py's
+  JOBS ledger, worker thread, per-kind argv and cancel for the 21 card start routes
+  plus update/cancel/media-install and the raw job list;
+  `installer.py._shell_owns_jobs()` stands the Python half down under the same flag.
+  The flag hides nothing: GET /api/installer/jobs merges the backend's entries (in
+  Python's order) with the shell's — the shell's copy wins on a shared id — the
+  status route embeds that same merged array, and a cancel naming a job or kind the
+  shell never started relays, so Python's own families stay cancellable. Windows
+  relays the whole cluster (no PowerShell job table). What is left of I.4 is those
+  other families — model downloads, benchmark runs, update-all, radiance pulls —
+  and they still block Flask's death.
 - I.5 Peers serving (/api/peer/*), log-tail synthesis, and the remaining long
   tail. Flask removed when this closes.
 Forever-Python (subprocess/tooling, zero resident cost): bench runners (lm_eval,

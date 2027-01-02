@@ -96,7 +96,11 @@ retirement itself uses the same primitive to turn Flask off.
    unit/cgroup cap instead of living in Flask's cgroup (§1).
 3. **I.4 installer job engine.** Biggest single item. Gate: fixture-driven parity on the
    command queue + a *dry-run* install job answered by the shell (no network installs during
-   the port).
+   the port). **Done for the install/update half (P.3, `MANAGER_JOBS_OWNER=shell`)** — the gate
+   is met by `tests/test_shell_parity_phase_p3.py`, which runs the release shell over a temp
+   repo whose `scripts/generated/*.sh` are the harness's own (a sleep, a success, a missing
+   file). Remaining: the other job families (model downloads, benchmark runs, update-all,
+   radiance pulls), which the shell currently merges into the job list and relays cancels for.
 4. **I.5 peers serving + log tails + long tail.** Walk `route_ledger.md` RELAY rows to zero —
    the ledger line is the acceptance test.
 5. **Flip.** Rust binds :9000 (client URLs — Hermes profiles, phone pairing, strata cards,
