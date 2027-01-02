@@ -8,7 +8,7 @@ the verbs that layer does not carry — so a route counts as SHELL when the shel
 registers its method, and as RELAY when it falls through to
 `/api/{*rest} -> any(api_any)`. Regenerate with `tools/gen_route_ledger.py`._
 
-**117 answered by the shell · 21 relayed to the Python backend · 138 non-GET routes**
+**118 answered by the shell · 20 relayed to the Python backend · 138 non-GET routes**
 
 | route | app.py handler | body | answers | why |
 |---|---|---|---|---|
@@ -99,7 +99,7 @@ registers its method, and as RELAY when it falls through to
 | `/api/litellm/router` POST | `litellm_router_regenerate` | 31 ln | RELAY | not registered — the generic relay answers |
 | `/api/manager/restart` POST | `restart_manager` | 27 ln | SHELL | `updater_write::handle_restart_manager` answers in the shell |
 | `/api/media/backend/start` POST | `media_backend_start` | 85 ln | RELAY | not registered — the generic relay answers |
-| `/api/media/backend/stop` POST | `media_backend_stop` | 26 ln | RELAY | not registered — the generic relay answers |
+| `/api/media/backend/stop` POST | `media_backend_stop` | 26 ln | SHELL | `media_run::handle_media_backend_stop` answers in the shell |
 | `/api/media/gallery/reveal` POST | `media_gallery_reveal` | 4 ln | SHELL | `handle_reveal` answers in the shell |
 | `/api/media/gallery/trash` POST | `media_gallery_trash` | 12 ln | SHELL | `handle_trash` answers in the shell |
 | `/api/media/paiton/start` POST | `paiton_media_start` | 35 ln | SHELL | `media_docker::handle_paiton_start` answers in the shell |
@@ -153,7 +153,7 @@ registers its method, and as RELAY when it falls through to
 
 ## What the relayed routes are
 
-- **3 process-control routes** (per-card `start`/`stop`, `stop_all`, ComfyUI,
+- **2 process-control routes** (per-card `start`/`stop`, `stop_all`, ComfyUI,
   media backends, endpoint restarts, benchmark runs). Today these need the backend's
   in-process state: `stop_service` (app.py:4438) writes the in-memory `WATCHDOG` table
   so a requested stop is not read as a crash, and reaches `_stop_harness` (the chat-

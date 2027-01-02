@@ -43,6 +43,26 @@ pub const MEDIA_BACKEND_META: [(&str, &str, &str); 13] = [
     ("basalt", "llm", "Basalt"),
 ];
 
+/// (slug, web-UI port) — 0 when the entry has no port (None or
+/// absent: a desktop app or a scripts-only backend). /api/media/
+/// backend/start|stop read it for the port-in-use gate, the
+/// listen wait and the url field.
+pub const MEDIA_BACKEND_PORT: [(&str, i64); 13] = [
+    ("invokeai", 9090),
+    ("wangp", 7860),
+    ("fugue", 0),
+    ("localai", 8081),
+    ("litellm", 4000),
+    ("acestep", 7865),
+    ("diffrhythm", 0),
+    ("musicgpt", 8642),
+    ("sglang", 30000),
+    ("tensorrt", 8010),
+    ("koboldcpp", 5001),
+    ("llamafile", 8090),
+    ("basalt", 8085),
+];
+
 /// Process cmdline tells (installer.MEDIA_PROCESS_TELL).
 pub const MEDIA_PROCESS_TELL: [(&str, &[&str]); 12] = [
     ("invokeai", &["invokeai-web", "invokeai"]),

@@ -58,6 +58,15 @@ def main():
         lines.append('    (%s, %s, %s),' % (
             q(slug), q(meta.get('kind') or ''), q(meta.get('name') or '')))
     lines += ['];', '',
+              '/// (slug, web-UI port) — 0 when the entry has no port (None or',
+              '/// absent: a desktop app or a scripts-only backend). /api/media/',
+              '/// backend/start|stop read it for the port-in-use gate, the',
+              '/// listen wait and the url field.',
+              'pub const MEDIA_BACKEND_PORT: [(&str, i64); %d] = [' % len(backends)]
+    for slug, meta in backends.items():
+        port = meta.get('port')
+        lines.append('    (%s, %d),' % (q(slug), int(port) if port else 0))
+    lines += ['];', '',
               '/// Process cmdline tells (installer.MEDIA_PROCESS_TELL).',
               'pub const MEDIA_PROCESS_TELL: [(&str, &[&str]); %d] = [' % len(tell)]
     for slug, tells in tell.items():

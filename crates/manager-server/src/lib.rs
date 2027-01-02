@@ -83,6 +83,10 @@ pub mod live_ctx;
 #[cfg(unix)]
 pub mod media_backends_gen;
 pub mod media_docker;
+// Q.11: the media cards' Stop. Unix-only like the /proc tell scan it needs and
+// the cfg(unix) route group it is registered in; Windows keeps relaying.
+#[cfg(unix)]
+pub mod media_run;
 pub mod radiance;
 pub mod radiance_catalog;
 pub mod searxng;
@@ -259,6 +263,7 @@ async fn shell_info() -> impl IntoResponse {
             "GET /api/service/<key>/logs",
             "GET /api/comfyui/logs",
             "GET /api/media/backend/logs",
+            "POST /api/media/backend/stop (Q.11: under MANAGER_MEDIA_OWNER=shell the shell finds the backend's pids the way the status card does — a tell in argv[0], or the executable name plus adjacent argv elements, plus the arg-tell that keeps a hand-started Basalt invisible — SIGTERMs them, waits out the port, and names the pids in the message; unknown slug and 'not running' are 400s. The litellm slug relays even with the flag on: Stop sets the keepalive suppression flag and the rail still runs in Flask. Windows never registers it)",
             "GET /api/model-access/friends",
             "GET /api/service/<key>/config",
             "GET /api/installer/last-logs",
@@ -1022,6 +1027,14 @@ pub async fn run() {
         .route(
             "/api/installer/radiance/uninstall",
             axum::routing::post(media_docker::handle_radiance_uninstall).fallback(api_any),
+        )
+        // Q.11: the media-card Stop for the 13 web-UI backends. Same owner flag
+        // (MANAGER_MEDIA_OWNER=shell). The litellm slug relays EVEN with the
+        // flag on — the Stop sets the poller rail's suppression flag, and that
+        // rail still runs inside Flask (media_run.rs, MEDIA_STOP_RELAY_SLUG).
+        .route(
+            "/api/media/backend/stop",
+            axum::routing::post(media_run::handle_media_backend_stop).fallback(api_any),
         );
     // Phase N.1: the two model-access revokes. Relay untouched unless
     // MANAGER_MODEL_ACCESS_OWNER=shell. Registered on every platform, unlike
