@@ -524,6 +524,115 @@ pub(crate) fn build_install_cmd(kind: &str, params: &Value) -> Option<Vec<String
 }
 
 // ---------------------------------------------------------------------------
+// the uninstall command table (installer.py 4893-4953) — POSIX branch
+// ---------------------------------------------------------------------------
+
+/// `(params.get('profile') or '').strip()` — the per-profile uninstallers pass
+/// the Hermes profile as $1 and an absent one as the empty string.
+fn profile_param(params: &Value) -> String {
+    match params.get("profile") {
+        Some(Value::String(s)) => s.trim().to_string(),
+        Some(Value::Null) | None => String::new(),
+        Some(other) => py_text(other).trim().to_string(),
+    }
+}
+
+/// The uninstall argv table. Two differences from the install table are easy to
+/// copy wrong and are the reason this is its own function: intel runs
+/// `uninstall_intel.sh` while install runs `install_intel_venv.sh`, and the
+/// media backends share ONE `uninstall_media.sh <kind> <dir>` rather than a
+/// script per slug. None = `unknown kind: {kind}` (the route's allow-list is
+/// what answers 400 for a name that is not installable at all).
+pub(crate) fn build_uninstall_cmd(kind: &str, params: &Value) -> Option<Vec<String>> {
+    let s = |name: String| vec!["bash".to_string(), name];
+    let flag = |key: &str| if truthy(params, key) { "true".to_string() } else { "false".to_string() };
+    let dir = |key: &str, d: &str| crate::inst_probe::expanduser(&param_or(params, key, d));
+    match kind {
+        "vllm" => Some(vec![
+            "bash".into(),
+            script("uninstall_vllm.sh"),
+            dir("venv", "~/vllm-venv"),
+            flag("remove_venv"),
+        ]),
+        "hermes" => Some(s(script("uninstall_hermes.sh"))),
+        "comfyui" => Some(vec![
+            "bash".into(),
+            script("uninstall_comfyui.sh"),
+            dir("dir", "~/ComfyUI-plain"),
+            flag("remove_checkout"),
+        ]),
+        "lmstudio" => Some(s(script("uninstall_lmstudio.sh"))),
+        "guidellm" => Some(vec![
+            "bash".into(),
+            script("uninstall_guidellm.sh"),
+            dir("venv", "~/guidellm-venv"),
+        ]),
+        "intel" => Some(vec![
+            "bash".into(),
+            script("uninstall_intel.sh"),
+            dir("venv", "~/.eval-venv"),
+        ]),
+        "openviking" => Some(vec![
+            "bash".into(),
+            script("uninstall_openviking.sh"),
+            profile_param(params),
+            flag("remove_workspace"),
+        ]),
+        "vcc" => Some(vec!["bash".into(), script("uninstall_vcc.sh"), profile_param(params)]),
+        "unsloth" => Some(vec![
+            "bash".into(),
+            script("uninstall_unsloth.sh"),
+            dir("dir", "~/unsloth"),
+        ]),
+        "llamafactory" => Some(vec![
+            "bash".into(),
+            script("uninstall_llamafactory.sh"),
+            dir("dir", "~/llama-factory"),
+        ]),
+        "strata" => Some(s(script("uninstall_strata.sh"))),
+        "qwen" => Some(vec![
+            "bash".into(),
+            script("uninstall_qwen_tools.sh"),
+            dir("venv", "~/vllm-venv"),
+        ]),
+        "codex" => Some(s(script("uninstall_codex.sh"))),
+        "aider" => Some(vec![
+            "bash".into(),
+            script("uninstall_aider.sh"),
+            dir("venv", "~/aider-venv"),
+        ]),
+        "opencode" => Some(s(script("uninstall_opencode.sh"))),
+        "openclaw" => Some(s(script("uninstall_openclaw.sh"))),
+        "openhands" => Some(s(script("uninstall_openhands.sh"))),
+        "llamacpp" => Some(vec![
+            "bash".into(),
+            script("uninstall_llamacpp.sh"),
+            dir("dir", "~/llama.cpp"),
+        ]),
+        "ollama" => Some(vec![
+            "bash".into(),
+            script("uninstall_ollama.sh"),
+            dir("dir", "~/ollama"),
+        ]),
+        "searxng" => Some(s(script("uninstall_searxng.sh"))),
+        // installer.py 4946-4947: the searxng arm exists even though the route's
+        // allow-list never names the kind (its 400 does not either) — porting the
+        // table means porting the arms the current route cannot reach.
+        "searxng" => Some(s(script("uninstall_searxng.sh"))),
+        _ => {
+            // elif kind in MEDIA_BACKENDS: one script, the slug is $1
+            let d = media_dir(kind)?;
+            Some(vec![
+                "bash".into(),
+                script("uninstall_media.sh"),
+                kind.to_string(),
+                dir("dir", d),
+            ])
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // the worker (installer.py 3230-3276)
 // ---------------------------------------------------------------------------
 
@@ -637,10 +746,12 @@ fn write_all(file: &std::fs::File, bytes: &[u8]) -> std::io::Result<()> {
 // ---------------------------------------------------------------------------
 
 /// Err(message) = the 400/409 body the route turns into {'success': False}.
-fn start_install_like_job(
+fn start_job_from_table(
     kind_raw: &Value,
     params: &Value,
     operation: &str,
+    busy_word: &str,
+    build: fn(&str, &Value) -> Option<Vec<String>>,
 ) -> Result<(String, String), String> {
     let kind = job_kind(kind_raw)?;
     let (job_id, log_path, log_file) = with_registry(|r| {
@@ -650,7 +761,10 @@ fn start_install_like_job(
                 .iter()
                 .any(|(jid, j)| *jid == active && j.status == "running");
             if running {
-                return Err(format!("{kind} {operation} already running (job {active})"));
+                // install/update say '{kind} install already running'; the
+                // uninstall engine drops the word (installer.py 4861 vs 3503),
+                // so it is a parameter rather than the operation name.
+                return Err(format!("{kind} {busy_word} already running (job {active})"));
             }
         }
         let ts = now_wall().0;
@@ -673,7 +787,7 @@ fn start_install_like_job(
     })?;
     // LOG_DIR.mkdir(exist_ok=True) — the worker opens the file itself.
     let _ = std::fs::create_dir_all(log_dir());
-    let cmd = match build_install_cmd(&kind, params) {
+    let cmd = match build(&kind, params) {
         Some(c) => c,
         None => {
             // Roll the placeholder back: a job left 'running' here would block
@@ -691,6 +805,25 @@ fn start_install_like_job(
     let id_thread = job_id.clone();
     std::thread::spawn(move || worker(id_thread, log_path, cmd));
     Ok((job_id, log_file))
+}
+
+/// install/update share the engine and the clash wording ('vllm install already
+/// running'); uninstall shares the engine but not the wording, so it goes
+/// through start_uninstall_job.
+fn start_install_like_job(
+    kind_raw: &Value,
+    params: &Value,
+    operation: &str,
+) -> Result<(String, String), String> {
+    start_job_from_table(kind_raw, params, operation, operation, build_install_cmd)
+}
+
+/// installer.start_uninstall_job — same registry, same one-job-per-kind guard,
+/// same 'uninstall_<kind>_<ts>.log'; the differences are the id prefix
+/// ('uninstall-'), the clash wording ('{kind} job already running') and the
+/// command table.
+fn start_uninstall_job(kind_raw: &Value, params: &Value) -> Result<(String, String), String> {
+    start_job_from_table(kind_raw, params, "uninstall", "job", build_uninstall_cmd)
 }
 
 /// The test seam: start a registered job with an explicit argv, so the worker,
@@ -2042,6 +2175,43 @@ pub async fn handle_media_install(
     .await
 }
 
+/// POST /api/installer/uninstall — {kind, venv?, dir?, remove_venv?,
+/// remove_checkout?, remove_workspace?, profile?}. The allow-list is the
+/// route's own (app.py 19591) and its message is verbatim: it names eighteen
+/// kinds and stops at 'unsloth' even though llamafactory and the media slugs
+/// are accepted too, so the list and the string are deliberately not derived
+/// from one another.
+pub async fn handle_uninstall(State(proxy): State<Proxy>, req: axum::extract::Request) -> Response {
+    wall::serve_local_write_choice_async(proxy, req, MAX_WRITE_BODY, |b| async move {
+        if !activated() {
+            return wall::WriteChoice::Relay;
+        }
+        let data = body_value(&b);
+        let kind = data.get("kind");
+        let known = match kind {
+            Some(Value::String(s)) => [
+                "vllm", "hermes", "comfyui", "lmstudio", "openviking", "strata", "qwen", "codex",
+                "aider", "llamacpp", "ollama", "intel", "opencode", "openclaw", "openhands",
+                "guidellm", "vcc", "unsloth", "llamafactory",
+            ]
+            .contains(&s.as_str())
+                || media_dir(s).is_some(),
+            _ => false,
+        };
+        if !known {
+            return wall::WriteChoice::Local(err_status(400, "kind must be vllm, hermes, comfyui, lmstudio, openviking, strata, qwen, codex, aider, llamacpp, ollama, intel, opencode, openclaw, openhands, guidellm, vcc, or unsloth"));
+        }
+        // Same registry as install/update: an install in flight for this kind
+        // blocks the uninstall, and the clash reads '{kind} job already
+        // running (job …)'.
+        match start_uninstall_job(&kind.cloned().unwrap_or(Value::Null), &data) {
+            Ok((job_id, log_file)) => wall::WriteChoice::Local(ok_job(&job_id, &log_file)),
+            Err(m) => wall::WriteChoice::Local(err_status(400, &m)),
+        }
+    })
+    .await
+}
+
 /// POST /api/installer/cancel — {job} for one id, {kind} for that kind's
 /// running job(s) (sub-kinds included: 'llamacpp' also catches 'llamacpp-model').
 pub async fn handle_cancel(State(proxy): State<Proxy>, req: axum::extract::Request) -> Response {
@@ -2118,6 +2288,15 @@ fn _body_shape_is_json(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The registry is one process-global map, and cargo runs these tests on
+    /// parallel threads: a test that plants a 'running' job for 'paiton',
+    /// 'radiance', 'strata' or 'vllm-model' makes another test's real start
+    /// answer the clash 409 instead of starting (seen as
+    /// `paiton install already running (job paiton-1)`). Every test that plants
+    /// an _ACTIVE entry, and every test that starts a real job in one of those
+    /// key spaces, holds this for its body.
+    static ACTIVE_GUARD_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn params(j: &str) -> Value {
         serde_json::from_str(j).unwrap()
@@ -2264,6 +2443,7 @@ mod tests {
 
     #[test]
     fn the_install_cards_clash_before_they_look_at_the_body() {
+        let _serial = ACTIVE_GUARD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // _ACTIVE is checked inside the lock, before the params are read: a live
         // job answers even for a body that would otherwise be refused.
         for kind in ["paiton", "radiance", "strata"] {
@@ -2439,6 +2619,7 @@ mod tests {
 
     #[test]
     fn paiton_install_and_strata_tag_fail_where_python_hits_join() {
+        let _serial = ACTIVE_GUARD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // Registered first, then 'failed': the API still answers with a job id,
         // the log keeps only the header line, and the entry keeps the raw value.
         let (job_id, log_file) =
@@ -2675,6 +2856,147 @@ mod tests {
         }
     }
 
+    // --- Q.8: the uninstall table (installer.py 4893-4953) ------------------
+
+    #[test]
+    fn uninstall_argv_defaults_match_python() {
+        for kind in [
+            "hermes", "lmstudio", "strata", "codex", "opencode", "openclaw", "openhands", "searxng",
+        ] {
+            // 'searxng' reaches the table only through this test: the route
+            // allow-list stops it with a 400 first.
+            let c = build_uninstall_cmd(kind, &params("{}")).unwrap();
+            assert_eq!(
+                c,
+                vec!["bash".to_string(), scripts(&format!("uninstall_{kind}.sh"))],
+                "{kind}"
+            );
+        }
+        // comfyui is not in this list: its uninstall passes remove_checkout as a
+        // fourth argument (checked in uninstall_carries_the_removal_flags).
+        let dirs: [(&str, &str); 8] = [
+            ("guidellm", "~/guidellm-venv"),
+            ("intel", "~/.eval-venv"),
+            ("qwen", "~/vllm-venv"),
+            ("aider", "~/aider-venv"),
+            ("unsloth", "~/unsloth"),
+            ("llamafactory", "~/llama-factory"),
+            ("llamacpp", "~/llama.cpp"),
+            ("ollama", "~/ollama"),
+        ];
+        for (kind, default) in dirs {
+            let c = build_uninstall_cmd(kind, &params("{}")).unwrap();
+            // The qwen card's script keeps its '_tools' suffix on the way out,
+            // and intel's uninstall is uninstall_intel.sh while install runs
+            // install_intel_venv.sh — the two tables are NOT the same names.
+            let want = match kind {
+                "qwen" => "uninstall_qwen_tools.sh".to_string(),
+                other => format!("uninstall_{other}.sh"),
+            };
+            assert_eq!(c[0], "bash", "{kind}");
+            assert_eq!(c[1], scripts(&want), "{kind}");
+            assert_eq!(c[2], crate::inst_probe::expanduser(default), "{kind}");
+            assert_eq!(c.len(), 3, "{kind}");
+        }
+        let c = build_uninstall_cmd("ollama", &params(r#"{"dir":"~/my-ollama"}"#)).unwrap();
+        assert_eq!(c[2], crate::inst_probe::expanduser("~/my-ollama"));
+    }
+
+    #[test]
+    fn uninstall_carries_the_removal_flags_and_profiles() {
+        let c = build_uninstall_cmd("vllm", &params(r#"{"venv":"~/x-venv","remove_venv":true}"#)).unwrap();
+        assert_eq!(
+            c,
+            vec![
+                "bash".to_string(),
+                scripts("uninstall_vllm.sh"),
+                crate::inst_probe::expanduser("~/x-venv"),
+                "true".to_string()
+            ]
+        );
+        // python truthiness, not JSON truthiness: the STRING '0' is true, an
+        // empty string is not.
+        assert_eq!(build_uninstall_cmd("vllm", &params(r#"{"remove_venv":"0"}"#)).unwrap()[3], "true");
+        assert_eq!(build_uninstall_cmd("vllm", &params(r#"{"remove_venv":""}"#)).unwrap()[3], "false");
+        assert_eq!(build_uninstall_cmd("vllm", &params("{}")).unwrap()[3], "false");
+        let c = build_uninstall_cmd("comfyui", &params("{}")).unwrap();
+        assert_eq!(
+            c,
+            vec![
+                "bash".to_string(),
+                scripts("uninstall_comfyui.sh"),
+                crate::inst_probe::expanduser("~/ComfyUI-plain"),
+                "false".to_string()
+            ]
+        );
+        assert_eq!(
+            build_uninstall_cmd("comfyui", &params(r#"{"remove_checkout":1}"#)).unwrap()[3],
+            "true"
+        );
+        let c = build_uninstall_cmd(
+            "openviking",
+            &params(r#"{"profile":" strata ","remove_workspace":true}"#),
+        )
+        .unwrap();
+        assert_eq!(
+            c,
+            vec![
+                "bash".to_string(),
+                scripts("uninstall_openviking.sh"),
+                "strata".to_string(),
+                "true".to_string()
+            ]
+        );
+        let c = build_uninstall_cmd("openviking", &params("{}")).unwrap();
+        assert_eq!(c[2], "");
+        assert_eq!(c[3], "false");
+        let c = build_uninstall_cmd("vcc", &params(r#"{"profile":null}"#)).unwrap();
+        assert_eq!(c[2], "");
+        let c = build_uninstall_cmd("vcc", &params(r#"{"profile":"alpha"}"#)).unwrap();
+        assert_eq!(c[2], "alpha");
+    }
+
+    #[test]
+    fn uninstall_media_backends_share_one_script() {
+        // installer.py 4949: `uninstall_media.sh <kind> <dir>`, one script for
+        // every slug — copying the install table's install_<slug>.sh shape here
+        // would exec a file that does not exist.
+        for (slug, dir) in MEDIA_BACKENDS.iter() {
+            let c = build_uninstall_cmd(slug, &params("{}")).unwrap();
+            assert_eq!(
+                c,
+                vec![
+                    "bash".to_string(),
+                    scripts("uninstall_media.sh"),
+                    slug.to_string(),
+                    crate::inst_probe::expanduser(dir)
+                ],
+                "{slug}"
+            );
+        }
+        let c = build_uninstall_cmd("invokeai", &params(r#"{"dir":"~/elsewhere"}"#)).unwrap();
+        assert_eq!(c[3], crate::inst_probe::expanduser("~/elsewhere"));
+        assert!(build_uninstall_cmd("nope", &params("{}")).is_none());
+        // hermes-desktop installs through the CLI but has no uninstall entry.
+        assert!(build_uninstall_cmd("hermes-desktop", &params("{}")).is_none());
+    }
+
+    #[test]
+    fn uninstall_clash_wording_drops_the_operation_word() {
+        let (_id, path) = start_job_with_cmd("parityunsleep", vec!["sleep".into(), "20".into()]);
+        let again = start_uninstall_job(&Value::String("parityunsleep".into()), &params("{}"));
+        let m = again.unwrap_err();
+        // The registry is shared with install/update, so an install in flight
+        // blocks the uninstall — but python words it without the operation
+        // ('{kind} job already running', installer.py 4861 vs 3503).
+        assert!(
+            m.starts_with("parityunsleep job already running (job install-parityunsleep-"),
+            "{m}"
+        );
+        cancel_running_for_kind("parityunsleep");
+        let _ = std::fs::remove_file(path);
+    }
+
     #[test]
     fn hermes_desktop_needs_the_cli() {
         let c = build_install_cmd("hermes-desktop", &params("{}"));
@@ -2837,6 +3159,7 @@ mod tests {
 
     #[test]
     fn model_pull_refuses_a_second_download_of_the_same_kind() {
+        let _serial = ACTIVE_GUARD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // The clash check runs before the slug lookup, so a live job answers
         // even for a slug that does not exist.
         with_registry(|r| {

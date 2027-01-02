@@ -846,6 +846,11 @@ pub async fn run() {
     .route("/api/installer/jobs", get(installer_jobs::handle_jobs))
     .route("/api/installer/cancel", axum::routing::post(installer_jobs::handle_cancel).fallback(api_any))
     .route("/api/installer/update", axum::routing::post(installer_jobs::handle_update).fallback(api_any))
+    // Q.8: the uninstall job family — the same engine, the same
+    // MANAGER_JOBS_OWNER=shell switch, its own command table
+    // (build_uninstall_cmd: one uninstall_media.sh for the media slugs, and
+    // uninstall_intel.sh where install runs install_intel_venv.sh).
+    .route("/api/installer/uninstall", axum::routing::post(installer_jobs::handle_uninstall).fallback(api_any))
     .route("/api/installer/media/install", axum::routing::post(installer_jobs::handle_media_install).fallback(api_any))
     .route("/api/installer/vllm-model", axum::routing::post(installer_jobs::handle_vllm_model).fallback(api_any))
     .route("/api/installer/lmstudio-model", axum::routing::post(installer_jobs::handle_lmstudio_model).fallback(api_any))

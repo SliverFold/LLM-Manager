@@ -8,7 +8,7 @@ the verbs that layer does not carry — so a route counts as SHELL when the shel
 registers its method, and as RELAY when it falls through to
 `/api/{*rest} -> any(api_any)`. Regenerate with `tools/gen_route_ledger.py`._
 
-**113 answered by the shell · 25 relayed to the Python backend · 138 non-GET routes**
+**114 answered by the shell · 24 relayed to the Python backend · 138 non-GET routes**
 
 | route | app.py handler | body | answers | why |
 |---|---|---|---|---|
@@ -86,7 +86,7 @@ registers its method, and as RELAY when it falls through to
 | `/api/installer/searxng/toggle` POST | `installer_searxng_toggle` | 9 ln | SHELL | `searxng::handle_toggle` answers in the shell |
 | `/api/installer/strata` POST | `install_strata` | 9 ln | SHELL | `installer_jobs::handle_strata_install` answers in the shell |
 | `/api/installer/strata/download` POST | `download_strata_model` | 8 ln | SHELL | `installer_jobs::handle_strata_download` answers in the shell |
-| `/api/installer/uninstall` POST | `uninstall` | 14 ln | RELAY | not registered — the generic relay answers |
+| `/api/installer/uninstall` POST | `uninstall` | 14 ln | SHELL | `installer_jobs::handle_uninstall` answers in the shell |
 | `/api/installer/unsloth` POST | `install_unsloth` | 8 ln | SHELL | `installer_jobs::handle_unsloth` answers in the shell |
 | `/api/installer/unsloth-model` POST | `unsloth_model` | 7 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/update` POST | `update_tool` | 17 ln | SHELL | `installer_jobs::handle_update` answers in the shell |
@@ -162,7 +162,7 @@ registers its method, and as RELAY when it falls through to
   `_watchdog_tick` (app.py:4034) restarts cards it sees die. Two supervisors would
   fight, so the rule was never "processes are impossible" — it was one supervisor per
   card. The watchdog is shell-owned (F.2) and card start/stop is on the list now.
-- **6 installer routes** (`/api/installer/**`): long subprocess jobs — docker
+- **5 installer routes** (`/api/installer/**`): long subprocess jobs — docker
   builds, venv creation, download threads with progress state, post-install model
   registration — plus a job table the UI polls. Their read sides (last-logs, the
   Radiance model catalog, status snapshots) are already answered by the shell, and so
