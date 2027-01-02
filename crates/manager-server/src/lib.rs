@@ -281,6 +281,7 @@ async fn shell_info() -> impl IntoResponse {
             "GET /api/hermes/profiles",
             "GET /api/theme/hermes",
             "GET /api/hermes/desktop",
+            "POST /api/hermes/desktop/launch (Q.10: the Launch button — the user's own desktop-entry Exec line with field codes dropped, else `hermes desktop --skip-build`; DISPLAY/WAYLAND_DISPLAY/… filled in from `systemctl --user show-environment` (fill-only, 4 s ceiling); spawned in its own session with stdout+stderr appended to ~/logs/hermes-desktop-launch.log; a child that died at once is explained from that log's tail, 409 with the reason. The Windows MSIX branch relays)",
             "POST /api/frontends/compaction (hermes/vcc setters only — same `hermes config set/unset` subprocesses, frontends.py env pinning (pops HERMES_HOME for default); other targets relay whole)",
             "POST /api/hermes/profiles/vcc (installer.py semantics: VCC plugin copy between profile trees + `hermes config set context.engine`; platform.json vcc_auto_engine written as json.dump(indent=4) with no trailing newline)",
             "POST /api/hermes/profiles/remove + POST /api/hermes/context + POST /api/hermes/switch + POST /api/theme/hermes set (E.8: the `hermes` CLI subprocess family — guarded profile delete, model.context_length with read-back verify, model.base_url + systemctl gateway restart, per-profile display.skin; spawn/timeout failures reproduce Python's exception text byte for byte)",
@@ -809,6 +810,12 @@ pub async fn run() {
         .route(
             "/api/hermes/desktop",
             get(hermes_card::handle_desktop).fallback(api_any),
+        )
+        // Phase Q.10: the card's Launch button. No backend state involved —
+        // probe, spawn detached, and let the launch log explain a fast death.
+        .route(
+            "/api/hermes/desktop/launch",
+            post(hermes_write::handle_desktop_launch).fallback(api_any),
         )
         // Phase D.6 built this as the dead-backend answer; Phase E.6 promoted
         // it: the shell reads amdgpu sysfs itself on EVERY poll, because the

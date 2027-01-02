@@ -1030,6 +1030,42 @@ pub fn hermes_profiles() -> Option<Response> {
     }
 }
 
+/// The three `detect_hermes_desktop` fields the Launch button needs, without
+/// building a Response (`installer.launch_hermes_desktop` reads
+/// `d['hermes_bin']`, `d['built']`, `d['entry_exec']`). Deliberately separate
+/// from `hermes_desktop()` above: that function's job is the byte-exact card
+/// JSON, and re-deriving the same fields here keeps the probe from drifting if
+/// the card ever grows a field.
+#[cfg(not(windows))]
+pub(crate) struct DesktopProbe {
+    pub hermes_bin: Option<PathBuf>,
+    pub built: bool,
+    pub entry_exec: String,
+}
+
+#[cfg(not(windows))]
+pub(crate) fn probe_desktop() -> DesktopProbe {
+    // installer.py hardcodes ~/.hermes here, not hermes_root() — same as the
+    // card probe.
+    let pkg = home_dir()
+        .map(|h| h.join(".hermes/hermes-agent/apps/desktop/release/linux-unpacked/Hermes"));
+    let mut built = pkg
+        .as_ref()
+        .map(|p| p.is_file() && executable(p))
+        .unwrap_or(false);
+    let data_home = std::env::var_os("XDG_DATA_HOME")
+        .filter(|v| !v.as_os_str().is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home_dir().map(|h| h.join(".local/share")));
+    let bundles = data_home.map(|d| d.join("hermes/bundles"));
+    if let Some(b) = bundles {
+        if std::fs::read_dir(&b).map(|mut rd| rd.next().is_some()).unwrap_or(false) {
+            built = true;
+        }
+    }
+    DesktopProbe { hermes_bin: hermes_bin(), built, entry_exec: desktop_entry_exec() }
+}
+
 pub async fn handle_profiles(State(pr): State<proxy::Proxy>, req: Request) -> Response {
     wall::serve_local_gated(hermes_profiles(), pr, req).await
 }

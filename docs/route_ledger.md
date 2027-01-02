@@ -8,7 +8,7 @@ the verbs that layer does not carry — so a route counts as SHELL when the shel
 registers its method, and as RELAY when it falls through to
 `/api/{*rest} -> any(api_any)`. Regenerate with `tools/gen_route_ledger.py`._
 
-**116 answered by the shell · 22 relayed to the Python backend · 138 non-GET routes**
+**117 answered by the shell · 21 relayed to the Python backend · 138 non-GET routes**
 
 | route | app.py handler | body | answers | why |
 |---|---|---|---|---|
@@ -37,7 +37,7 @@ registers its method, and as RELAY when it falls through to
 | `/api/gateway/name` POST | `gateway_name_set` | 38 ln | SHELL | `gateway_routes::handle_gateway_name` answers in the shell |
 | `/api/gateway/routes-changed` POST | `gateway_routes_changed_from_shell` | 12 ln | RELAY | loopback-only by design — the shell calls it to debounce app.py's gateway route-table resync |
 | `/api/hermes/context` POST | `set_hermes_context` | 46 ln | SHELL | `hermes_cli_write::handle_context` answers in the shell |
-| `/api/hermes/desktop/launch` POST | `hermes_desktop_launch` | 5 ln | RELAY | not registered — the generic relay answers |
+| `/api/hermes/desktop/launch` POST | `hermes_desktop_launch` | 5 ln | SHELL | `hermes_write::handle_desktop_launch` answers in the shell |
 | `/api/hermes/profiles/remove` POST | `hermes_profiles_remove` | 24 ln | SHELL | `hermes_cli_write::handle_profiles_remove` answers in the shell |
 | `/api/hermes/profiles/vcc` POST | `hermes_profiles_vcc` | 40 ln | SHELL | `hermes_write::handle_profiles_vcc` answers in the shell |
 | `/api/hermes/switch` POST | `switch_hermes_port` | 66 ln | SHELL | `hermes_cli_write::handle_switch` answers in the shell |
@@ -170,7 +170,7 @@ registers its method, and as RELAY when it falls through to
   worker, argv and cancel live in `installer_jobs.rs`, and the shell merges the
   backend's remaining families — model downloads, benchmark runs, update-all — into
   the job list and relays their cancels). What is left relayed is those other families.
-- **14 small config/JSON writes**: the portable backlog — each one a validated
+- **13 small config/JSON writes**: the portable backlog — each one a validated
   body plus an atomic file rewrite, or a CLI subprocess whose sibling routes the shell
   already runs. `tools/write_route_triage.py` ranks them by what the handler's call
   closure touches; its `pure` column is a first filter, not a verdict —

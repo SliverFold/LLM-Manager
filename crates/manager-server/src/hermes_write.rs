@@ -880,3 +880,456 @@ mod tests {
     }
 
 }
+
+// ------------------------------------------------------------------
+// POST /api/hermes/desktop/launch — installer.launch_hermes_desktop
+// ------------------------------------------------------------------
+//
+// Q.10. The Launch button on the Hermes Desktop card. Nothing about it is
+// stateful: probe the install, pick the user's own desktop-entry line (or
+// `hermes desktop --skip-build`), fill in the session's display variables the
+// Manager process never inherited, spawn detached with the output going to
+// `~/logs/hermes-desktop-launch.log`, and explain the launch through that log
+// if the child died at once. The only reason it was still relayed is the
+// systemd round trip and the log tail — both ordinary file/process work.
+//
+// Deviations (the usual class: same answer, message text re-rendered):
+//
+// * A spawn failure carries Python's `[Errno N] strerror: 'prog'` shape,
+//   rebuilt from the OS errno; an io::Error with no raw errno (rare) prints
+//   its own Debug-ish text instead.
+// * The env merge returns only the KEYS IT ADDS — the shell's Command already
+//   inherits this process's environment, and Python's merged dict differs from
+//   it by exactly those keys (fill-only, and an inherited-but-empty value is
+//   treated as missing, as `not env.get(key)` does).
+// * `systemctl --user show-environment` gets the same 4 s ceiling Python's
+//   `timeout=4` gives it; a timeout, a missing binary, a non-zero exit or a
+//   systemd without a user manager all mean "inherit as before".
+// * The Windows branch of installer.py (MSIX + explorer.exe) stays relayed:
+//   the .exe is not deployed, exactly as for the desktop card itself.
+
+/// installer._SESSION_ENV_KEYS — the session keys a user unit can start without.
+#[cfg_attr(windows, allow(dead_code))]
+const SESSION_ENV_KEYS: &[&str] = &[
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "XAUTHORITY",
+    "XDG_SESSION_TYPE",
+    "XDG_CURRENT_DESKTOP",
+    "XDG_SEAT",
+    "XDG_VTNR",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "XDG_RUNTIME_DIR",
+    "XKB_DEFAULT_LAYOUT",
+    "XKB_DEFAULT_MODEL",
+    "XKB_DEFAULT_VARIANT",
+    "GDK_BACKEND",
+    "QT_QPA_PLATFORM",
+    "MOZ_ENABLE_WAYLAND",
+];
+
+/// installer._unquote_unit_value — `systemctl show-environment` double-quotes
+/// values containing '$' and backslash-escapes '$', '"' and '\' inside them.
+#[cfg_attr(windows, allow(dead_code))]
+fn unquote_unit_value(raw: &str) -> String {
+    let v = raw.trim();
+    if v.len() < 2 || !v.starts_with('"') || !v.ends_with('"') {
+        return v.to_string();
+    }
+    let inner = &v[1..v.len() - 1];
+    let mut out = String::new();
+    let mut it = inner.chars().peekable();
+    while let Some(c) = it.next() {
+        if c == '\\' {
+            match it.next() {
+                Some(n) => out.push(n),
+                None => out.push('\\'), // a trailing lone backslash survives
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The body of installer._session_environment, split out so the fill-only rule
+/// is testable without a systemd: `have(key)` is what this process already
+/// carries (non-empty), and only missing keys are added.
+#[cfg_attr(windows, allow(dead_code))]
+fn session_env_additions<F>(stdout: &str, have: F) -> Vec<(String, String)>
+where
+    F: Fn(&str) -> bool,
+{
+    let mut added = Vec::new();
+    for line in stdout.lines() {
+        let Some((k, v)) = line.split_once('=') else {
+            continue; // `if '=' not in line: continue`
+        };
+        let key = k.trim();
+        let val = unquote_unit_value(v);
+        if !SESSION_ENV_KEYS.contains(&key) || val.is_empty() || have(key) {
+            continue;
+        }
+        added.push((key.to_string(), val));
+    }
+    added
+}
+
+/// installer._session_environment (POSIX): this process's environment plus any
+/// session key it is missing, as the systemd user manager reports it.
+#[cfg(not(windows))]
+async fn session_environment() -> Vec<(String, String)> {
+    // The tokio `process` feature is not enabled in this crate, so the 4 s
+    // ceiling Python's `timeout=4` gives subprocess.run is done the same way
+    // the launch below does it: poll try_wait against a deadline, kill on
+    // overrun. systemctl's output is a few hundred bytes, well inside the pipe
+    // buffer, so reading after the child exits cannot deadlock.
+    let spawned = std::process::Command::new("systemctl")
+        .args(["--user", "show-environment"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    let Ok(mut child) = spawned else { return Vec::new() };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    let mut status = child.try_wait().ok().flatten();
+    while status.is_none() && std::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        status = child.try_wait().ok().flatten();
+    }
+    let Some(status) = status else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Vec::new(); // timeout=4 raising in Python inherits the env as-is
+    };
+    if !status.success() {
+        return Vec::new();
+    }
+    let mut buf = Vec::new();
+    match child.stdout.as_mut() {
+        Some(fh) => {
+            if std::io::Read::read_to_end(fh, &mut buf).is_err() {
+                return Vec::new();
+            }
+        }
+        None => return Vec::new(),
+    }
+    session_env_additions(&String::from_utf8_lossy(&buf), |k| {
+        std::env::var_os(k).map(|v| !v.is_empty()).unwrap_or(false)
+    })
+}
+
+/// re.fullmatch(r'%[a-zA-Z@fFuUdDnNickvm]', c) — a desktop-entry field code.
+/// The class' non-letter members are only '@' (fFuUdDnNickvm are all letters),
+/// so this is '%' + one ASCII letter or '@'.
+#[cfg_attr(windows, allow(dead_code))]
+fn is_field_code(c: &str) -> bool {
+    let bytes = c.as_bytes();
+    bytes.len() == 2
+        && bytes[0] == b'%'
+        && (bytes[1] == b'@' || bytes[1].is_ascii_alphabetic())
+}
+
+/// installer._desktop_death_reason(tail, code) — why a just-spawned desktop
+/// exited, or '' when nothing looks wrong. `'single-instance lock'` in the log
+/// means the existing window was focused, not a failure.
+#[cfg_attr(windows, allow(dead_code))]
+fn desktop_death_reason(tail: &str, code: Option<i32>) -> String {
+    if tail.contains("single-instance lock") {
+        return String::new();
+    }
+    for line in tail.lines().map(str::trim).filter(|l| !l.is_empty()).rev() {
+        let low = line.to_lowercase();
+        if low.contains("missing x server") || low.contains("$display") {
+            return "the Manager backend has no display in its environment — it \
+                    started before the desktop session exported one. Restart it \
+                    while logged in: systemctl --user restart vllm-manager-backend"
+                .into();
+        }
+        if low.contains("wayland") && (low.contains("display") || low.contains("connect")) {
+            return "the Manager backend has no Wayland display in its environment".into();
+        }
+        if low.contains("platform failed to initialize") {
+            return "Hermes Desktop could not open a display — the Manager backend \
+                    has none in its environment; restart it while logged in: \
+                    systemctl --user restart vllm-manager-backend"
+                .into();
+        }
+        if low.contains("no such file or directory") || low.contains("command not found") {
+            return format!("the desktop launch command failed: {line}");
+        }
+    }
+    // `if code:` — a 0 exit is not news; a signal death reads negative in Python.
+    if let Some(c) = code {
+        if c != 0 {
+            return format!("Hermes Desktop exited at once (code {c}); see the launch log");
+        }
+    }
+    String::new()
+}
+
+/// installer.LOG_DIR / 'hermes-desktop-launch.log', truncated past a quarter
+/// megabyte so a long-running app does not grow it forever. Returns
+/// (path, byte offset where this launch starts); (None, 0) means /dev/null —
+/// Python's `except OSError` branch for every step of this.
+#[cfg(not(windows))]
+fn prepare_launch_log() -> (Option<std::path::PathBuf>, u64) {
+    let Some(home) = crate::home_logs::home_dir() else {
+        return (None, 0);
+    };
+    let dir = home.join("logs");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return (None, 0);
+    }
+    let path = dir.join("hermes-desktop-launch.log");
+    let mut size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    if size > 262144 {
+        if std::fs::write(&path, b"").is_err() {
+            return (None, 0);
+        }
+        size = 0;
+    }
+    match std::fs::OpenOptions::new().append(true).create(true).open(&path) {
+        Ok(_) => (Some(path), size), // the handle is dropped; the child reopens it
+        Err(_) => (None, 0),
+    }
+}
+
+/// str(OSError) as subprocess renders it: `[Errno N] strerror: 'prog'`.
+#[cfg(not(windows))]
+fn py_oserror(e: &std::io::Error, prog: &str) -> String {
+    let code = e.raw_os_error().unwrap_or(0);
+    if code == 0 {
+        return e.to_string();
+    }
+    // Rust's Display already carries the same strerror text plus " (os error N)".
+    let text = e.to_string().replace(&format!(" (os error {code})"), "");
+    format!("[Errno {code}] {text}: '{prog}'")
+}
+
+/// installer.launch_hermes_desktop (POSIX branch). Ok(pid) on a launch Python
+/// would report as up; Err(message) is the 409 body.
+#[cfg(not(windows))]
+async fn launch_desktop() -> Result<u32, String> {
+    let probe = crate::hermes_card::probe_desktop();
+    let Some(bin) = probe.hermes_bin.as_ref() else {
+        return Err("Hermes CLI is not installed".into());
+    };
+    if !probe.built {
+        return Err("Hermes Desktop is not built yet — use Build first".into());
+    }
+    let cmd: Vec<String> = if !probe.entry_exec.is_empty() {
+        crate::openviking::shlex_posix(&probe.entry_exec)
+            .into_iter()
+            .filter(|c| !is_field_code(c))
+            .collect()
+    } else {
+        vec![bin.to_string_lossy().into_owned(), "desktop".into(), "--skip-build".into()]
+    };
+    if cmd.is_empty() {
+        return Err("desktop entry Exec is empty".into());
+    }
+    let extra_env = session_environment().await;
+    let (log_path, offset) = prepare_launch_log();
+
+    let mut cm = std::process::Command::new(&cmd[0]);
+    cm.args(&cmd[1..])
+        .stdin(std::process::Stdio::null())
+        .envs(extra_env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+    if let Some(p) = &log_path {
+        match std::fs::File::options().append(true).open(p) {
+            Ok(f) => match f.try_clone() {
+                // Python hands ONE descriptor to stdout and stderr; try_clone
+                // dups that same open file description.
+                Ok(f2) => {
+                    cm.stdout(std::process::Stdio::from(f));
+                    cm.stderr(std::process::Stdio::from(f2));
+                }
+                Err(_) => {
+                    cm.stdout(std::process::Stdio::null());
+                    cm.stderr(std::process::Stdio::null());
+                }
+            },
+            Err(_) => {
+                cm.stdout(std::process::Stdio::null());
+                cm.stderr(std::process::Stdio::null());
+            }
+        }
+    } else {
+        cm.stdout(std::process::Stdio::null());
+        cm.stderr(std::process::Stdio::null());
+    }
+    unsafe {
+        use std::os::unix::process::CommandExt;
+        cm.pre_exec(|| {
+            // pc.detached_kwargs(): start_new_session=True.
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut child = match cm.spawn() {
+        Ok(c) => c,
+        Err(e) => return Err(format!("launch failed: {}", py_oserror(&e, &cmd[0]))),
+    };
+    let pid = child.id();
+    // The wrapper exits on its own once Electron is up, so Python waits 1.5 s
+    // for a fast death and then reads what THIS launch appended to the log.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1500);
+    let mut status = child.try_wait().ok().flatten();
+    while status.is_none() && std::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        status = child.try_wait().ok().flatten();
+    }
+    let Some(status) = status else {
+        return Ok(pid);
+    };
+    let mut code = status.code();
+    if code.is_none() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            code = status.signal().map(|s| -s); // Python's returncode is negative
+        }
+    }
+    let mut tail = String::new();
+    if let Some(p) = &log_path {
+        if let Ok(mut fh) = std::fs::File::open(p) {
+            use std::io::{Read, Seek, SeekFrom};
+            if fh.seek(SeekFrom::Start(offset)).is_ok() {
+                let mut buf = Vec::new();
+                let _ = fh.by_ref().take(4000).read_to_end(&mut buf);
+                tail = String::from_utf8_lossy(&buf).into_owned();
+            }
+        }
+    }
+    let reason = desktop_death_reason(&tail, code);
+    if !reason.is_empty() {
+        return Err(reason);
+    }
+    Ok(pid)
+}
+
+pub async fn handle_desktop_launch(
+    State(proxy): State<proxy::Proxy>,
+    req: axum::extract::Request,
+) -> Response {
+    wall::serve_local_write_choice_async(proxy, req, MAX_WRITE_BODY, |_b| async move {
+        #[cfg(windows)]
+        {
+            // installer.py's Windows branch is MSIX/explorer-specific and the
+            // .exe is not deployed yet — hermes_card.rs relays that card too.
+            wall::WriteChoice::Relay
+        }
+        #[cfg(not(windows))]
+        {
+            match launch_desktop().await {
+                Ok(pid) => wall::WriteChoice::Local(config_read::json_response(
+                    json!({"success": true, "pid": pid}),
+                )),
+                Err(msg) => wall::WriteChoice::Local(config_read::json_status(
+                    StatusCode::CONFLICT,
+                    json!({"success": false, "message": msg}),
+                )),
+            }
+        }
+    })
+    .await
+}
+
+#[cfg(test)]
+mod desktop_tests {
+    use super::*;
+
+    #[test]
+    fn unquote_unit_value_matches_installer() {
+        assert_eq!(unquote_unit_value("  :0  "), ":0");
+        assert_eq!(unquote_unit_value("\"unix:/run/user/1000/bus\""), "unix:/run/user/1000/bus");
+        // systemctl escapes '$', '"' and '\' inside quotes; a lone backslash at
+        // the end of the value survives (python's loop leaves it).
+        assert_eq!(unquote_unit_value(r#""a \$ b""#), "a $ b");
+        assert_eq!(unquote_unit_value(r#""say \"hi\"""#), r#"say "hi""#);
+        assert_eq!(unquote_unit_value(r#""a \\ b""#), r"a \ b");
+        assert_eq!(unquote_unit_value(r#""trailing \""#), r"trailing \");
+        // Too short to be a quoted pair, or not quoted both ends: literal.
+        assert_eq!(unquote_unit_value("\""), "\"");
+        assert_eq!(unquote_unit_value("\"a"), "\"a");
+        assert_eq!(unquote_unit_value("a\""), "a\"");
+    }
+
+    #[test]
+    fn session_env_additions_is_fill_only_and_key_whitelisted() {
+        let have = |k: &str| k == "XDG_RUNTIME_DIR";
+        let out = session_env_additions(
+            "DISPLAY=:0\nWAYLAND_DISPLAY=wayland-0\nXDG_RUNTIME_DIR=/run/user/1000\n\
+             SOMETHING_ELSE=nope\nPATH=/bin\nMAVEN=noeq\n\nBROKEN_LINE\n\
+             XAUTHORITY=\"\\$HOME/.Xauthority\"",
+            have,
+        );
+        assert_eq!(
+            out,
+            vec![
+                ("DISPLAY".to_string(), ":0".to_string()),
+                ("WAYLAND_DISPLAY".to_string(), "wayland-0".to_string()),
+                ("XAUTHORITY".to_string(), "$HOME/.Xauthority".to_string()),
+            ]
+        );
+        // An empty value never gets set: python's `and val`.
+        assert!(session_env_additions("DISPLAY=", |_| false).is_empty());
+    }
+
+    #[test]
+    fn field_codes_are_dropped_from_the_entry_line() {
+        for c in ["%U", "%f", "%F", "%u", "%d", "%D", "%n", "%N", "%i", "%c", "%k", "%v", "%m", "@%", "%@"] {
+            let want = c == "%U" || c == "%f" || c == "%F" || c == "%u" || c == "%d" || c == "%D"
+                || c == "%n"
+                || c == "%N"
+                || c == "%i"
+                || c == "%c"
+                || c == "%k"
+                || c == "%v"
+                || c == "%m"
+                || c == "%@";
+            assert_eq!(is_field_code(c), want, "{c}");
+        }
+        for c in ["%", "%%", "%1", "% ", "Exec", "/usr/bin/hermes", "--skip-build"] {
+            assert!(!is_field_code(c), "{c}");
+        }
+    }
+
+    #[test]
+    fn death_reason_table_matches_installer() {
+        // Single-instance lock: the existing window was focused, not a failure.
+        assert_eq!(desktop_death_reason("waited for the single-instance lock\n", Some(0)), "");
+        assert_eq!(
+            desktop_death_reason("x11 error: Missing X Server\n", Some(1)),
+            "the Manager backend has no display in its environment — it started \
+             before the desktop session exported one. Restart it while logged in: \
+             systemctl --user restart vllm-manager-backend"
+        );
+        // '$display' (Electron's own wording) is the same answer.
+        assert!(desktop_death_reason("Cannot open $DISPLAY", Some(1)).starts_with("the Manager backend has no display"));
+        assert_eq!(
+            desktop_death_reason("failed to connect to wayland display", Some(1)),
+            "the Manager backend has no Wayland display in its environment"
+        );
+        assert!(desktop_death_reason("qt.qpa.plugin: platform failed to initialize", Some(1))
+            .starts_with("Hermes Desktop could not open a display"));
+        // The LAST line is examined first (python iterates reversed), so when
+        // two lines are both suspicious the later one decides.
+        assert!(
+            desktop_death_reason("sh: 1: /nope: command not found\nMissing X Server\n", Some(1))
+                .starts_with("the Manager backend has no display")
+        );
+        assert_eq!(
+            desktop_death_reason("Missing X Server\nsh: 1: /nope: command not found\n", Some(127)),
+            "the desktop launch command failed: sh: 1: /nope: command not found"
+        );
+        // Nothing suspicious: the exit code is the story; 0 is not.
+        assert_eq!(desktop_death_reason("all good\n", Some(0)), "");
+        assert_eq!(desktop_death_reason("all good\n", None), "");
+        assert_eq!(desktop_death_reason("all good\n", Some(1)), "Hermes Desktop exited at once (code 1); see the launch log");
+        assert_eq!(desktop_death_reason("", Some(-9)), "Hermes Desktop exited at once (code -9); see the launch log");
+        assert_eq!(desktop_death_reason("", None), "");
+    }
+}

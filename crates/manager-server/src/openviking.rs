@@ -191,7 +191,7 @@ fn ov_path_arg(p: &Path) -> String {
 /// quote; the unit ExecStart lines this parses are machine-written, and a
 /// hand edit that unbalances a quote produces a literal in the last word
 /// rather than a crash — noted, not chased.)
-fn shlex_posix(s: &str) -> Vec<String> {
+pub(crate) fn shlex_posix(s: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut cur = String::new();
     let mut has = false;
