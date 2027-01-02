@@ -196,6 +196,31 @@ def test_the_bell_collapses_a_burst_into_one_sync(monkeypatch):
         appmod._LITELLM_SYNC['pending'] = False
 
 
+def test_a_stale_sync_worker_cannot_release_a_newer_schedule(monkeypatch):
+    """The debounce worker clears only ITS OWN schedule.
+
+    A worker left over from an earlier flip can still be inside its debounce
+    when a newer schedule starts — an earlier test's teardown releasing
+    `pending`, or a real flip that raced one. If that worker is allowed to
+    clear `pending`, the newer schedule's next flip queues a SECOND sync inside
+    the window, which is exactly the burst the collapse exists to prevent, and
+    the test above turns into a timing coin flip between shards."""
+    import time
+    monkeypatch.setattr(appmod, '_litellm_sync_routes', lambda reason='': ('skip', 'test'))
+    monkeypatch.setattr(appmod, '_gateway_keepalive', lambda reason='': None)
+    appmod._LITELLM_SYNC['pending'] = False
+    try:
+        monkeypatch.setattr(appmod, '_LITELLM_SYNC_DEBOUNCE_S', 0.4)
+        assert appmod._litellm_routes_may_have_changed('stale') == (True, 'stale')
+        appmod._LITELLM_SYNC['pending'] = False     # what a teardown does
+        monkeypatch.setattr(appmod, '_LITELLM_SYNC_DEBOUNCE_S', 60.0)
+        assert appmod._litellm_routes_may_have_changed('fresh') == (True, 'fresh')
+        time.sleep(0.6)                             # the stale worker wakes here
+        assert appmod._litellm_routes_may_have_changed('folded') == (False, 'folded')
+    finally:
+        appmod._LITELLM_SYNC['pending'] = False
+
+
 def _chat_models(monkeypatch, services=None, ports_up=(8000,), cloud=None):
     _stack(monkeypatch, services=services, ports_up=ports_up, cloud=cloud)
     import json

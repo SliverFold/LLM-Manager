@@ -20,37 +20,34 @@ def test_stop_harness_hook_fires(monkeypatch):
 
 def test_routes_changed_hook_fires(monkeypatch):
     reasons = []
-    scheduled = [True]
 
-    def fake_hook(reason=''):
-        # the route unpacks the verdict (`scheduled, reason = ...`, app.py:8947)
-        # because /api/gateway/name answers with bounce/bounce_reason — a stub
-        # that returns None 500s the hook instead of proving it fired
+    def hook(reason=''):
         reasons.append(reason)
-        return scheduled[0], reason
+        return True, reason
 
-    monkeypatch.setattr(app, '_litellm_routes_may_have_changed', fake_hook)
+    monkeypatch.setattr(app, '_litellm_routes_may_have_changed', hook)
     c = app.app.test_client()
     r = c.post('/api/gateway/routes-changed',
                json={'reason': 'service stop: some_card'})
-    assert r.status_code == 200, r.get_data(as_text=True)
+    # The verdict travels with the answer: /api/gateway/name's `bounce` comes
+    # from here when the shell owns the naming route.
+    assert r.status_code == 200
     assert r.get_json() == {'success': True, 'scheduled': True,
-                            'reason': 'service stop: some_card'}, r.get_json()
+                            'reason': 'service stop: some_card'}
     assert reasons == ['service stop: some_card']
 
-    # absent body still rings (reason ''), like the debounced no-arg call
+    # absent body still rings (reason ''), like the debounced no-arg call, and a
+    # ring that folded into a pending sync is an answer rather than an error
+    def folded(reason=''):
+        reasons.append(reason)
+        return False, 'debounce window'
+
+    monkeypatch.setattr(app, '_litellm_routes_may_have_changed', folded)
     r = c.post('/api/gateway/routes-changed')
     assert r.status_code == 200
-    assert r.get_json() == {'success': True, 'scheduled': True, 'reason': ''}
-    assert reasons == ['service stop: some_card', '']
-
-    # a ring that folds into a sync already debouncing is a real answer: the
-    # shell reads scheduled=false and says "bounce": false
-    scheduled[0] = False
-    r = c.post('/api/gateway/routes-changed', json={'reason': 'second stop'})
-    assert r.status_code == 200
     assert r.get_json() == {'success': True, 'scheduled': False,
-                            'reason': 'second stop'}, r.get_json()
+                            'reason': 'debounce window'}
+    assert reasons == ['service stop: some_card', '']
 
 
 def test_hooks_are_loopback_only():

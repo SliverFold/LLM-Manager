@@ -338,8 +338,12 @@ def test_api_cancel_and_interrupted(api):
     assert c.post('/api/benchcenter/cancel', json={'run_id': rid}).get_json()['success']
     p = _wait(c, rid)
     assert p['status'] == 'cancelled'
-    # a run whose process vanished is reported as interrupted, not running forever
-    p2 = dict(p, run_id='ghost', status='running', pid=999999, pid_create_time=1.0)
+    # a run whose process vanished AND has gone quiet is reported as
+    # interrupted, not running forever. The quiet part matters: a runner that is
+    # still writing progress is alive whatever the pid check says, and a
+    # three-second-old row must not be reconciled away under a polling client.
+    p2 = dict(p, run_id='ghost', status='running', pid=999999, pid_create_time=1.0,
+              updated=time.time() - 120)
     rec = schema.new_run('benchmark', 'quick', {'id': 'x'}, {})
     rec['id'] = 'ghost'
     rec['status'] = 'running'
@@ -347,6 +351,34 @@ def test_api_cancel_and_interrupted(api):
     store.write_json_atomic(store.progress_path('ghost'), p2)
     assert c.get('/api/benchcenter/active').get_json()['runs'] == []
     assert store.load_run('ghost')['status'] == 'interrupted'
+
+
+def test_a_live_runner_is_never_reconciled_to_interrupted(api):
+    """A progress row that keeps being written means the runner is alive.
+
+    The windows shard once ended a healthy three-second-old run — empty log,
+    status 'running' — because _pid_alive decided its runner pid had vanished,
+    and the API test's next poll saw 'interrupted'. That reconciliation cannot
+    trust a single pid verdict on a row that is still reporting; it waits for
+    silence instead, and then the same 60 s grace the missing-pid path uses ends
+    a genuinely crashed run."""
+    c, services, calls, saves, st = api
+    rec = schema.new_run('benchmark', 'quick', {'id': 'x'}, {})
+    rec['id'] = 'live'
+    rec['status'] = 'running'
+    store.save_run(rec)
+    row = {'run_id': 'live', 'status': 'running', 'stage': 'running', 'done': 1, 'total': 8,
+           'counts': {'passed': 1, 'failed': 0, 'skipped': 0}, 'pid': 999999,
+           'pid_create_time': 1.0, 'started': time.time(), 'updated': time.time(),
+           'kind': 'quick', 'target': 'mock'}
+    store.write_json_atomic(store.progress_path('live'), row)
+    ids = [p['run_id'] for p in c.get('/api/benchcenter/active').get_json()['runs']]
+    assert 'live' in ids
+    assert store.load_run('live')['status'] == 'running'
+    # same row, now gone quiet: the grace expires and it is reconciled
+    store.write_json_atomic(store.progress_path('live'), dict(row, updated=time.time() - 120))
+    assert c.get('/api/benchcenter/active').get_json()['runs'] == []
+    assert store.load_run('live')['status'] == 'interrupted'
 
 
 def test_api_preview_and_apply_save_only(api):

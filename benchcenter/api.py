@@ -205,6 +205,15 @@ def active_runs():
                 out.append(p)
                 continue
         if not _pid_alive(p.get('pid'), p.get('pid_create_time')):
+            if time.time() - (p.get('updated') or 0) < 60:
+                # A liveness miss on a runner that is still writing progress is
+                # the check being wrong, not the run being over — the windows
+                # shards have reported pid death for a three-second-old run
+                # whose log had not been written yet. Trust the writes: a
+                # crashed runner goes quiet, and the same 60 s grace the
+                # missing-pid path above uses then ends it.
+                out.append(p)
+                continue
             p['status'] = 'interrupted'
             store.write_json_atomic(f, p)
             rec = store.load_run(p['run_id'])

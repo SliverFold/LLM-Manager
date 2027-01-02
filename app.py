@@ -9456,7 +9456,7 @@ def chat_models():
 
 _LITELLM_SYNC_LOCK = threading.Lock()
 _LITELLM_SYNC = {'hash': '', 'at': 0.0,
-                 'action': '', 'reason': '', 'pending': False}
+                 'action': '', 'reason': '', 'pending': False, 'gen': 0}
 # The route names from the last sync, for the card (model names only — never
 # the keys that sit next to them in the generated config).
 _LITELLM_SYNC_TABLE = {'local': [], 'cloud': []}
@@ -9562,11 +9562,18 @@ def _litellm_routes_may_have_changed(reason=''):
         if _LITELLM_SYNC['pending']:
             return False, reason
         _LITELLM_SYNC['pending'] = True
+        gen = _LITELLM_SYNC['gen'] = _LITELLM_SYNC['gen'] + 1
 
     def _run():
         time.sleep(_LITELLM_SYNC_DEBOUNCE_S)
         with _LITELLM_SYNC_LOCK:
-            _LITELLM_SYNC['pending'] = False
+            # Clear only OUR schedule. A worker from an earlier schedule can
+            # still be inside its debounce when a newer one starts (the earlier
+            # test reset pending, or a sync that raced a fresh flip); letting it
+            # clear pending would let that newer sync's next flip schedule a
+            # second sync inside the window, defeating the collapse.
+            if _LITELLM_SYNC['gen'] == gen:
+                _LITELLM_SYNC['pending'] = False
         try:
             action, info = _litellm_sync_routes(reason)
             if action == 'skip' and isinstance(info, str) and info:
@@ -14635,8 +14642,8 @@ def get_system_info():
         # would block every /api/system poll for a full second, which made the
         # dashboard's 1/2/3s refresh buttons feel like a fixed ~3s.
         cpu_percent = psutil.cpu_percent(interval=None)
-        memory = psutil.virtual_memory()
-        disk = psutil.disk_usage(pc.root_path())
+        memory = pc.system_memory()
+        disk, disks = pc.system_storage(_system_disks)
 
         # CPU name + live clock from /proc/cpuinfo
         cpu_name = ''
@@ -14730,9 +14737,8 @@ def get_system_info():
             'disk_percent': disk.percent,
             'disk_used_gb': disk.used / 1024 / 1024 / 1024,
             'disk_total_gb': disk.total / 1024 / 1024 / 1024,
-            # One entry per physical drive (mounted or not) — see
-            # _system_disks(); the fields above stay as the root-disk summary.
-            'disks': _system_disks(),
+            # The fields above summarize the startup disk.
+            'disks': disks,
             # What this machine is, not how busy it is: RAM, one entry per card
             # (vendor, product name, its memory), CPU, and the total RAM+VRAM
             # that can hold weights at once. Measured by
@@ -19005,10 +19011,23 @@ def update_tool():
 
 @app.route('/api/installer/update-all', methods=['POST'])
 def update_all_start():
-    """Start the sequential Update All sweep: every installed tool is updated
-    one at a time (same path as each card's Update button). Progress and the
-    per-tool summary come from GET /api/installer/update-all."""
+    """Start the Update All sweep: detect what is installed, then update every
+    installed tool at the same time (same path as each card's Update button;
+    tools that share a venv, the docker daemon or the dpkg lock keep one lane).
+    Progress and the per-tool summary come from GET /api/installer/update-all."""
     ok, err = installer.update_all_installed()
+    if err:
+        return jsonify({'success': False, 'message': err}), 409
+    return jsonify({'success': True})
+
+
+@app.route('/api/installer/update-all/scan', methods=['POST'])
+def update_all_scan_start():
+    """Detect what is installed WITHOUT updating anything, and remember it
+    (config/update_all.json). Runs in the background; the new catalog appears
+    on the next GET /api/installer/update-all. The card calls this when its
+    catalog is stale so the list is right without the user starting a sweep."""
+    ok, err = installer.update_all_scan(background=True)
     if err:
         return jsonify({'success': False, 'message': err}), 409
     return jsonify({'success': True})
@@ -19016,11 +19035,14 @@ def update_all_start():
 
 @app.route('/api/installer/update-all', methods=['GET'])
 def update_all_state():
-    """Live state of the Update All sweep: status (idle|running|done|cancelled),
-    current tool, and the results list [{kind, name, status, note}] with
-    status in updated|current|done|failed|skipped."""
-    with installer.UPDATE_ALL_LOCK:
-        return jsonify({'success': True, **installer.UPDATE_ALL})
+    """Live state of the Update All sweep plus the persisted catalog:
+    status (idle|running|done|cancelled), current tool, 'running' ([[kind,
+    name]] for the tools moving right now), results [{kind, name, status,
+    note}] with status in updated|current|done|failed|skipped, and tools —
+    every tool the manager knows about, installed or not, each with its version
+    and last verdict. A catalog older than an hour re-scans itself in the
+    background, so the list is on screen the moment the card opens."""
+    return jsonify({'success': True, **installer.update_all_state_snapshot()})
 
 
 @app.route('/api/installer/update-all/cancel', methods=['POST'])

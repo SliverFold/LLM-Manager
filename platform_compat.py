@@ -16,6 +16,7 @@ import time
 import psutil
 
 IS_WINDOWS = sys.platform == 'win32'
+IS_MAC = sys.platform == 'darwin'
 REPO_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # Signals that exist on BOTH shards, resolved once. Windows has no SIGKILL, and
@@ -224,6 +225,17 @@ def cpu_name():
                 return str(winreg.QueryValueEx(k, 'ProcessorNameString')[0]).strip()
         except OSError:
             return ''
+    if IS_MAC:
+        for key in ('machdep.cpu.brand_string', 'hw.model'):
+            try:
+                name = subprocess.check_output(
+                    ['/usr/sbin/sysctl', '-n', key],
+                    stderr=subprocess.DEVNULL, text=True, timeout=2).strip()
+            except (OSError, subprocess.SubprocessError, UnicodeError):
+                continue
+            if name:
+                return name
+        return ''
     try:
         with open('/proc/cpuinfo') as f:
             for line in f:
@@ -252,6 +264,54 @@ def root_path():
     if IS_WINDOWS:
         return os.environ.get('SystemDrive', 'C:') + '\\'
     return '/'
+
+
+def system_memory():
+    """Keep the dashboard's used bytes consistent with psutil's percentage."""
+    memory = psutil.virtual_memory()
+    if IS_MAC:
+        # Darwin's used counts active + wired, but percent uses total - available.
+        return memory._replace(used=memory.total - memory.available)
+    return memory
+
+
+def system_storage(list_drives):
+    """Return the disk summary and detail rows from the same startup sample on macOS."""
+    usage = psutil.disk_usage(root_path())
+    if not IS_MAC:
+        return usage, list_drives()
+    # The read-only system snapshot alone excludes user data. Don't sum
+    # individual APFS volumes either: they share the same free space.
+    used = usage.total - usage.free
+    percent = round(100 * used / usage.total, 1) if usage.total else 0.0
+    root = usage._replace(used=used, percent=percent)
+    return root, macos_disks(root)
+
+
+def macos_disks(root):
+    """Show the startup disk once and local volumes mounted under /Volumes."""
+    mounts = {'/': ('/', '')}
+    try:
+        for part in psutil.disk_partitions(all=False):
+            if not part.device.startswith('/dev/disk'):
+                continue
+            if part.mountpoint == '/' or part.mountpoint.startswith('/Volumes/'):
+                mounts[part.mountpoint] = (part.device, part.fstype)
+    except OSError:
+        pass
+
+    out = []
+    for path, (device, fstype) in mounts.items():
+        try:
+            usage = root if path == '/' else psutil.disk_usage(path)
+        except OSError:  # removable volume disappeared between polls
+            continue
+        total = round(usage.total / 1024 ** 3, 1)
+        out.append({'device': device, 'model': '', 'label': path,
+                    'mount': path, 'fstype': fstype, 'size_gb': total,
+                    'total_gb': total, 'used_gb': round(usage.used / 1024 ** 3, 1),
+                    'percent': round(usage.percent, 1)})
+    return out
 
 
 def windows_disks():

@@ -701,3 +701,63 @@ def test_wrapper_stamps_from_its_own_socket_not_the_clients_xff():
         'wrapper no longer gates XFF trust on a loopback socket'
     assert not re.search(r"'x-manager-remote'\]?\s*=\s*\n?\s*xff \|\|", src), \
         'wrapper fell back to client-supplied XFF again'
+
+
+def test_waitress_does_not_earn_the_gate_its_eyes(tok):
+    """The test client is not the server: installed Managers serve through
+    waitress, which by default DELETES X-Forwarded-For from untrusted callers —
+    and the gate reads that header to mark a caller remote, so with it deleted
+    a LAN/tailnet caller reached through the dashboard relay looked like this
+    machine and walked straight in. Dev runs on app.run keep the header, so
+    every client-side test stayed green while production was open.
+
+    Pinned through a real waitress server so the WSGI layer is actually in the
+    path: with a network password set, a relayed caller whose XFF names a
+    non-local address and who presents no token must be refused.
+    """
+    import socket
+    import threading
+    import time
+    import urllib.error
+    import urllib.request
+
+    from waitress import create_server
+
+    with socket.socket() as probe:
+        probe.bind(('127.0.0.1', 0))
+        port = probe.getsockname()[1]
+
+    srv = create_server(appmod.app, **appmod._wsgi_serve_kwargs('127.0.0.1', port))
+    thread = threading.Thread(target=srv.run, daemon=True)
+    thread.start()
+    try:
+        for _ in range(60):
+            try:
+                with socket.create_connection(('127.0.0.1', port), timeout=1):
+                    break
+            except OSError:
+                time.sleep(0.25)
+        else:
+            pytest.skip('waitress did not come up for the locality leg')
+
+        def code(headers):
+            req = urllib.request.Request(f'http://127.0.0.1:{port}/api/services',
+                                         headers=headers)
+            try:
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    return resp.status
+            except urllib.error.HTTPError as e:
+                return e.code
+
+        relay = {'X-Manager-Proxy': '1', 'X-Manager-Remote': '192.168.1.99'}
+        # A relayed LAN caller: the socket is the relay (loopback), so only the
+        # chain XFF names the real peer. Refused without the password.
+        assert code({**relay, 'X-Forwarded-For': '192.168.1.99'}) == 403
+        # Same caller, password presented: in.
+        assert code({**relay, 'X-Forwarded-For': '192.168.1.99',
+                     'X-Manager-Token': TOK}) == 200
+        # The owner's own browser through the relay: both stamps say loopback.
+        assert code({'X-Manager-Proxy': '1', 'X-Manager-Remote': '127.0.0.1',
+                     'X-Forwarded-For': '127.0.0.1'}) == 200
+    finally:
+        srv.close()
