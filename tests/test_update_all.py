@@ -261,6 +261,30 @@ def test_a_failed_probe_does_not_erase_an_installed_tool(ua, monkeypatch):
     assert installer._update_all_targets() == [('vllm', {'channel': 'stable'}, 'vLLM')]
 
 
+def test_a_failed_probe_keeps_the_verdict_that_was_true_for_it(ua, monkeypatch):
+    """The staleness check reads `version`, which used to be bound only when
+    detection SUCCEEDED. With a failed probe it read the PREVIOUS tool's
+    version, so the verdict stuck for the wrong reason — and when the first row
+    failed it was a NameError escaping the finally: the scan saved no tools, no
+    scanned_at, and the card kept whatever it had. A probe that simply could not
+    read the version must not invalidate a verdict that is still true."""
+    monkeypatch.setattr(installer, '_update_all_probes',
+                        _fake_probes(('vllm', True, '0.32.1')))
+    installer.update_all_scan(background=False)
+    with installer.UPDATE_ALL_LOCK:
+        installer._ua_mark_locked('vllm', 'current', '', version='0.32.1')
+
+    def boom():
+        raise RuntimeError('the probe timed out')
+
+    monkeypatch.setattr(installer, '_update_all_probes', lambda: [('vllm', boom)])
+    installer.update_all_scan(background=False)
+    row = installer.UPDATE_ALL['tools'][0]
+    assert row.get('probe_failed') is True
+    assert row['status'] == 'current', 'true for 0.32.1, and 0.32.1 is still there'
+    assert row['at_version'] == '0.32.1'
+
+
 def test_vllm_keeps_its_detected_wheel_channel_through_the_catalog(ua, monkeypatch):
     """An update must never silently flip a nightly install to stable (or the
     other way). The channel is derived from the detected version and travels
