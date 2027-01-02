@@ -8,7 +8,7 @@ the verbs that layer does not carry — so a route counts as SHELL when the shel
 registers its method, and as RELAY when it falls through to
 `/api/{*rest} -> any(api_any)`. Regenerate with `tools/gen_route_ledger.py`._
 
-**95 answered by the shell · 43 relayed to the Python backend · 138 non-GET routes**
+**97 answered by the shell · 41 relayed to the Python backend · 138 non-GET routes**
 
 | route | app.py handler | body | answers | why |
 |---|---|---|---|---|
@@ -73,8 +73,8 @@ registers its method, and as RELAY when it falls through to
 | `/api/installer/openviking/toggle` POST | `installer_openviking_toggle` | 10 ln | SHELL | `openviking::handle_toggle` answers in the shell |
 | `/api/installer/paiton` POST | `install_paiton` | 10 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/paiton-download` POST | `download_paiton` | 8 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/paiton/restart` POST | `restart_paiton_endpoint` | 3 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/paiton/stop` POST | `stop_paiton_endpoint` | 3 ln | RELAY | not registered — the generic relay answers |
+| `/api/installer/paiton/restart` POST | `restart_paiton_endpoint` | 3 ln | SHELL | `media_docker::handle_paiton_restart` answers in the shell |
+| `/api/installer/paiton/stop` POST | `stop_paiton_endpoint` | 3 ln | SHELL | `media_docker::handle_paiton_stop` answers in the shell |
 | `/api/installer/paiton/uninstall` POST | `uninstall_paiton_endpoint` | 7 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/paiton/update` POST | `update_paiton_endpoint` | 4 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/qwen` POST | `install_qwen_tools` | 7 ln | SHELL | `installer_jobs::handle_qwen` answers in the shell |
@@ -153,7 +153,7 @@ registers its method, and as RELAY when it falls through to
 
 ## What the relayed routes are
 
-- **9 process-control routes** (per-card `start`/`stop`, `stop_all`, ComfyUI,
+- **7 process-control routes** (per-card `start`/`stop`, `stop_all`, ComfyUI,
   media backends, endpoint restarts, benchmark runs). Today these need the backend's
   in-process state: `stop_service` (app.py:4438) writes the in-memory `WATCHDOG` table
   so a requested stop is not read as a crash, and reaches `_stop_harness` (the chat-

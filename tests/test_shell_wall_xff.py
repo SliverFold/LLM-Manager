@@ -65,6 +65,11 @@ INHERITED_OWNERSHIP = [
     "MANAGER_WATCHDOG_OWNER", "MANAGER_PEERS_OWNER", "MANAGER_JOBS_OWNER",
     "MANAGER_LEDGER_OWNER", "MANAGER_COMFYUI_OWNER", "MANAGER_GALLERY_OWNER",
     "MANAGER_LAUNCHER_OWNER", "MANAGER_MODELMAP_OWNER", "MANAGER_OPENVIKING_OWNER",
+    # The Paiton/Radiance media routes answer with docker commands the moment
+    # this is set, and this box serves traffic: never let it come from the dev
+    # environment. The one test that wants it sets it deliberately, with docker
+    # off PATH.
+    "MANAGER_MEDIA_OWNER",
 ]
 
 
@@ -168,6 +173,79 @@ def test_remote_caller_cannot_start_a_write(shell):
     assertion cannot be satisfied by a side effect."""
     r = requests.post(f"{shell}/api/media/stop", headers=REMOTE, json={}, timeout=10)
     assert r.status_code == 403, (r.status_code, r.text[:300])
+
+
+@pytest.fixture(scope="module")
+def shell_media_owner():
+    """The shell WITH the media owner flag on and docker off PATH.
+
+    The Paiton Stop/Restart routes cannot be probed on a running box: with the
+    flag off they relay and Flask runs the sweep, with it on the shell runs the
+    sweep. Hiding docker makes both paths safe, and the answer identifies which
+    one answered: the shell says 'docker not found', Flask would say 'no running
+    paiton containers' or 'stopped N container(s)' because docker is on its PATH.
+    """
+    if not os.access(BIN, os.X_OK):
+        pytest.skip(f"no release shell at {BIN} — cargo build --release -p manager first")
+    if not backend_up():
+        pytest.skip(f"the gate under test lives in the backend ({BACKEND})")
+    port = free_port()
+    env = dict(os.environ)
+    for key in INHERITED_OWNERSHIP:
+        env.pop(key, None)
+    env.update(
+        {
+            "SHELL_PORT": str(port),
+            "SHELL_HOST": "127.0.0.1",
+            "BACKEND_ORIGIN": BACKEND,
+            "STATIC_DIR": os.path.join(REPO, "frontend", "out"),
+            "MANAGER_REPO_DIR": BACKEND_REPO,
+            "LLM_MANAGER_CONFIG_DIR": CONFIG_DIR,
+            "LLM_MANAGER_DASHBOARD_PORT": "3000",
+            "MANAGER_MEDIA_OWNER": "shell",
+            "PATH": "/nonexistent",
+        }
+    )
+    log = open(os.devnull, "w")
+    proc = subprocess.Popen([BIN, "shell"], env=env, cwd=REPO, stdout=log, stderr=log)
+    base = f"http://127.0.0.1:{port}"
+    for _ in range(80):
+        try:
+            if requests.get(f"{base}/.shell/info", timeout=1).ok:
+                break
+        except requests.RequestException:
+            time.sleep(0.25)
+    else:
+        proc.terminate()
+        pytest.skip("shell did not come up")
+    yield base
+    proc.terminate()
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+
+PAITON_ENDPOINTS = ("/api/installer/paiton/stop", "/api/installer/paiton/restart")
+
+
+@pytest.mark.parametrize("route", PAITON_ENDPOINTS)
+def test_paiton_endpoint_write_refused_before_any_docker(shell_media_owner, route):
+    """Registered locally, so Flask's before_request is no longer in the path:
+    the handler has to gate itself, and a remote caller must never reach the
+    docker sweep."""
+    r = requests.post(f"{shell_media_owner}{route}", headers=REMOTE, json={}, timeout=10)
+    assert r.status_code == 403, (route, r.status_code, r.text[:300])
+
+
+@pytest.mark.parametrize("route", PAITON_ENDPOINTS)
+def test_paiton_endpoint_answered_locally_when_owner(shell_media_owner, route):
+    """Owner + media owner => the shell answers (here: 'docker not found').
+    A relay would carry Flask's wording, so this pins the flip itself."""
+    r = requests.post(f"{shell_media_owner}{route}", json={}, timeout=10)
+    assert r.status_code == 200, (route, r.status_code, r.text[:300])
+    body = r.json()
+    assert body == {"success": False, "message": "docker not found"}, (route, body)
 
 
 def test_exempt_route_stays_open(shell):

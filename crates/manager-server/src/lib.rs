@@ -957,6 +957,17 @@ pub async fn run() {
         .route(
             "/api/media/stop",
             axum::routing::post(media_docker::handle_media_stop).fallback(api_any),
+        )
+        // Q.1: the Paiton card's Stop / Restart buttons. Same owner flag as the
+        // media halves above (they touch the same containers), so registering
+        // them changes nothing until MANAGER_MEDIA_OWNER=shell is set.
+        .route(
+            "/api/installer/paiton/stop",
+            axum::routing::post(media_docker::handle_paiton_stop).fallback(api_any),
+        )
+        .route(
+            "/api/installer/paiton/restart",
+            axum::routing::post(media_docker::handle_paiton_restart).fallback(api_any),
         );
     // Phase N.1: the two model-access revokes. Relay untouched unless
     // MANAGER_MODEL_ACCESS_OWNER=shell. Registered on every platform, unlike
