@@ -95,6 +95,7 @@ pub mod model_access;
 pub mod net_status;
 pub mod paiton_catalog_gen;
 pub mod peers;
+pub mod py_yaml;
 pub mod poller;
 pub mod procs;
 mod regen;
