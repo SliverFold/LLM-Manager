@@ -28,7 +28,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use axum::extract::State;
+use axum::extract::{ConnectInfo, State};
 use axum::response::Response;
 use serde_json::{Map, Value};
 
@@ -552,8 +552,15 @@ fn respond(code: u16, payload: Value) -> Response {
 /// weights on disk, then the coercions that can raise.
 pub async fn handle_radiance_start(
     State(proxy): State<proxy::Proxy>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
     req: axum::extract::Request,
 ) -> Response {
+    // Answering this from the shell skips Flask's before_request, so the
+    // wall has to run here: relayed traffic used to pass it on the way in.
+    let headers = req.headers().clone();
+    if let Some(deny) = crate::wall::gate_shell_answer(&proxy, &headers, peer).await {
+        return deny;
+    }
     if !activated() {
         return relay_untouched(proxy, req).await;
     }
@@ -632,8 +639,15 @@ fn radiance_start_body(body: &Map<String, Value>) -> (u16, Value) {
 /// `paiton_media_start`.
 pub async fn handle_paiton_start(
     State(proxy): State<proxy::Proxy>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
     req: axum::extract::Request,
 ) -> Response {
+    // Answering this from the shell skips Flask's before_request, so the
+    // wall has to run here: relayed traffic used to pass it on the way in.
+    let headers = req.headers().clone();
+    if let Some(deny) = crate::wall::gate_shell_answer(&proxy, &headers, peer).await {
+        return deny;
+    }
     if !activated() {
         return relay_untouched(proxy, req).await;
     }
@@ -710,8 +724,15 @@ fn paiton_start_body(body: &Map<String, Value>) -> (u16, Value) {
 /// (the start routes do the opposite); a parity test pins the difference.
 pub async fn handle_media_stop(
     State(proxy): State<proxy::Proxy>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
     req: axum::extract::Request,
 ) -> Response {
+    // Answering this from the shell skips Flask's before_request, so the
+    // wall has to run here: relayed traffic used to pass it on the way in.
+    let headers = req.headers().clone();
+    if let Some(deny) = crate::wall::gate_shell_answer(&proxy, &headers, peer).await {
+        return deny;
+    }
     if !activated() {
         return relay_untouched(proxy, req).await;
     }

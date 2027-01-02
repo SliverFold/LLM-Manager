@@ -566,7 +566,7 @@ use crate::config_read;
 use crate::flask_json::ApiResponse;
 use crate::model_loaders;
 use crate::proxy::Proxy;
-use axum::extract::{Request, State};
+use axum::extract::{ConnectInfo, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
@@ -766,9 +766,19 @@ fn mm_match(
 
 const SCAN_SUFFIXES: [&str; 4] = [".gguf", ".safetensors", ".bin", ".rad"];
 
-pub async fn handle_map_get(State(proxy): State<Proxy>, req: Request) -> Response {
+pub async fn handle_map_get(
+    State(proxy): State<Proxy>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    req: Request,
+) -> Response {
     if config_read::paths().config_dir.is_none() {
         return crate::config_write::relay_untouched(proxy, req).await;
+    }
+    // The map is every model on every loader, with paths. It used to reach the
+    // caller through Flask's gate; the shell answering it runs the gate now.
+    let headers = req.headers().clone();
+    if let Some(deny) = crate::wall::gate_shell_answer(&proxy, &headers, peer).await {
+        return deny;
     }
     let all = model_loaders::models_cached(&proxy).await;
     let body = build_map(all);

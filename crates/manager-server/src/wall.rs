@@ -600,6 +600,23 @@ pub async fn gate_local_answer(
     }
 }
 
+/// One call for a handler that answers entirely from the shell's own state and
+/// has no relay fallback of its own: the header walls, then the backend's own
+/// gate. Every `/api/` path in app.py passes `_security_gate()` — a route the
+/// shell used to relay was therefore gated whether or not it cared about the
+/// caller, so a route the shell now answers must ask the same question or it
+/// became more open by being faster.
+pub async fn gate_shell_answer(
+    proxy: &Proxy,
+    headers: &HeaderMap,
+    peer: SocketAddr,
+) -> Option<Response> {
+    if let Some(deny) = front_deny(peer, headers) {
+        return Some(deny);
+    }
+    gate_local_answer(proxy, headers, peer).await
+}
+
 /// The backend is unreachable: decide alone, and only ever serve this
 /// machine. A caller XFF marks remote, or a local BROWSER while
 /// wall_local_browser is on, still gets the gate's wall text. This branch

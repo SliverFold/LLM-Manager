@@ -26,6 +26,7 @@ use crate::flask_json::ApiResponse;
 use crate::service_logs;
 use crate::services;
 use serde_json::{json, Map, Value};
+use axum::extract::{ConnectInfo, State};
 use axum::response::IntoResponse;
 use std::collections::{HashMap, VecDeque};
 use std::io::Read;
@@ -114,7 +115,19 @@ pub fn view(key: &str, svc: &Value) -> Option<Value> {
 }
 
 /// GET /api/watchdog (app.py 10020) — registered only while we own it.
-pub async fn handle_state() -> axum::response::Response {
+pub async fn handle_state(
+    State(proxy): State<crate::proxy::Proxy>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    req: axum::extract::Request,
+) -> axum::response::Response {
+    // The watchdog view is the whole service table: state, pids, log tails.
+    // Flask's before_request used to gate it on the way through the relay;
+    // answered from the shell's own state, the shell has to ask the same
+    // question or the table became readable to any LAN/tailnet caller.
+    let headers = req.headers().clone();
+    if let Some(deny) = crate::wall::gate_shell_answer(&proxy, &headers, peer).await {
+        return deny;
+    }
     let services = match config_read::services_or_fresh_default() {
         Some(s) => s,
         // Python always has a SERVICES table; if we cannot read one the

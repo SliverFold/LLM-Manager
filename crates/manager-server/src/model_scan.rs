@@ -48,6 +48,7 @@ use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use axum::extract::{ConnectInfo, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde_json::{json, Value};
@@ -413,7 +414,17 @@ fn status_body() -> Value {
 }
 
 /// app.py start_model_scan (POST /api/models/scan).
-pub(crate) async fn handle_start() -> Response {
+pub(crate) async fn handle_start(
+    State(proxy): State<crate::proxy::Proxy>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    req: axum::extract::Request,
+) -> Response {
+    // Starting a scan walks the filesystem and burns a core; an unpaired
+    // network caller does not get to ask for either.
+    let headers = req.headers().clone();
+    if let Some(deny) = crate::wall::gate_shell_answer(&proxy, &headers, peer).await {
+        return deny;
+    }
     {
         let mut st = state().lock().unwrap();
         if st.running {
@@ -468,6 +479,16 @@ pub(crate) async fn handle_start() -> Response {
 }
 
 /// app.py model_scan_status (GET /api/models/scan).
-pub(crate) async fn handle_status() -> Response {
+pub(crate) async fn handle_status(
+    State(proxy): State<crate::proxy::Proxy>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    req: axum::extract::Request,
+) -> Response {
+    // The scan body carries every model path on the machine. It reached the
+    // gate by being relayed; answered locally it has to run the gate itself.
+    let headers = req.headers().clone();
+    if let Some(deny) = crate::wall::gate_shell_answer(&proxy, &headers, peer).await {
+        return deny;
+    }
     (StatusCode::OK, ApiResponse(status_body())).into_response()
 }

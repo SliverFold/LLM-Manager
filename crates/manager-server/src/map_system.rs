@@ -30,7 +30,7 @@ use crate::proxy;
 use crate::service_cfg::py_truth;
 use crate::totals_ledger::py_round_n;
 use crate::wall;
-use axum::extract::State;
+use axum::extract::{ConnectInfo, State};
 use axum::response::IntoResponse;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
@@ -601,10 +601,16 @@ fn scan_system() -> Value {
 //  forced/cold — the exact shape of the MAP_SYSTEM_CACHE block.
 pub async fn handle_system_get(
     State(proxy): State<proxy::Proxy>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
     req: axum::extract::Request,
 ) -> axum::response::Response {
     if config_read::paths().config_dir.is_none() {
         return config_write::relay_untouched(proxy, req).await;
+    }
+    // Same table as /api/models/map: hardware, loaders, model paths.
+    let headers = req.headers().clone();
+    if let Some(deny) = wall::gate_shell_answer(&proxy, &headers, peer).await {
+        return deny;
     }
     // request.args.get("refresh") == "1": the FIRST refresh= pair decides.
     let force = req

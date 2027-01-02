@@ -56,6 +56,7 @@
 //!   serde_yaml as strings. Real settings.yml uses true/false.
 
 use axum::body::Bytes;
+use axum::extract::{ConnectInfo, State};
 use axum::response::Response;
 use serde_json::{json, Map, Value};
 use serde_yaml::Value as Yaml;
@@ -581,7 +582,18 @@ fn silent_json(body: &Bytes) -> Value {
     serde_json::from_slice(body).unwrap_or_else(|_| Value::Object(Map::new()))
 }
 
-pub async fn handle_toggle(body: Bytes) -> Response {
+pub async fn handle_toggle(
+    State(proxy): State<crate::proxy::Proxy>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
+    body: Bytes,
+) -> Response {
+    // The SearXNG engines settings and the service toggles are writes against
+    // this machine; relayed they passed Flask's gate, answered here the shell
+    // has to ask it itself.
+    if let Some(deny) = crate::wall::gate_shell_answer(&proxy, &headers, peer).await {
+        return deny;
+    }
     let body = silent_json(&body);
     let action = body
         .get("action")
@@ -605,7 +617,14 @@ pub async fn handle_toggle(body: Bytes) -> Response {
     json_status(axum::http::StatusCode::OK, Value::Object(resp))
 }
 
-pub async fn handle_engines_get() -> Response {
+pub async fn handle_engines_get(
+    State(proxy): State<crate::proxy::Proxy>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    if let Some(deny) = crate::wall::gate_shell_answer(&proxy, &headers, peer).await {
+        return deny;
+    }
     match engines() {
         Err(msg) => json_status(
             axum::http::StatusCode::BAD_REQUEST,
@@ -618,7 +637,15 @@ pub async fn handle_engines_get() -> Response {
     }
 }
 
-pub async fn handle_engines_post(body: Bytes) -> Response {
+pub async fn handle_engines_post(
+    State(proxy): State<crate::proxy::Proxy>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
+    body: Bytes,
+) -> Response {
+    if let Some(deny) = crate::wall::gate_shell_answer(&proxy, &headers, peer).await {
+        return deny;
+    }
     let body = silent_json(&body);
     match set_engines(body.get("updates")) {
         Err(msg) => json_status(

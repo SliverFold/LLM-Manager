@@ -58,7 +58,7 @@
 //!   broken install either way.
 
 use axum::body::Bytes;
-use axum::extract::Query;
+use axum::extract::{ConnectInfo, Query, State};
 use axum::response::Response;
 use regex::Regex;
 use serde_json::{json, Map, Value};
@@ -555,13 +555,30 @@ fn front_port(r: &Value) -> String {
 
 /// GET /api/tailscale/status — app.py l.7049. `refresh` follows Python's
 /// bool(str): any non-empty value forces a re-probe ('0' included).
-pub async fn handle_status(Query(q): Query<std::collections::BTreeMap<String, String>>) -> Response {
+pub async fn handle_status(
+    State(proxy): State<crate::proxy::Proxy>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
+    Query(q): Query<std::collections::BTreeMap<String, String>>,
+) -> Response {
+    // Tailnet identity and Serve state: relayed it passed Flask's gate.
+    if let Some(deny) = crate::wall::gate_shell_answer(&proxy, &headers, peer).await {
+        return deny;
+    }
     let force = q.get("refresh").map(|s| !s.is_empty()).unwrap_or(false);
     json_status(axum::http::StatusCode::OK, ts_state(force))
 }
 
 /// POST /api/tailscale/serve — app.py l.7055.
-pub async fn handle_serve_post(body: Bytes) -> Response {
+pub async fn handle_serve_post(
+    State(proxy): State<crate::proxy::Proxy>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
+    body: Bytes,
+) -> Response {
+    if let Some(deny) = crate::wall::gate_shell_answer(&proxy, &headers, peer).await {
+        return deny;
+    }
     let body: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
     let bad_400 = |msg: &str| {
         json_status(

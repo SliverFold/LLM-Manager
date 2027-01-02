@@ -27,7 +27,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use axum::extract::State;
+use axum::extract::{ConnectInfo, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use serde_json::{json, Map, Value};
@@ -703,10 +703,15 @@ fn detect_merged() -> Value {
 /// POST /api/installer/openviking/toggle — installer.openviking_toggle.
 pub async fn handle_toggle(
     State(proxy): State<proxy::Proxy>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
     req: axum::extract::Request,
 ) -> Response {
     if !activated() {
         return relay_untouched(proxy, req).await;
+    }
+    let headers = req.headers().clone();
+    if let Some(deny) = crate::wall::gate_shell_answer(&proxy, &headers, peer).await {
+        return deny;
     }
     let data = body_json(req).await;
     let action = data
@@ -768,10 +773,16 @@ fn toggle(action: &str) -> Result<(), String> {
 /// GET /api/installer/openviking/mode — the card's owner question.
 pub async fn handle_mode_get(
     State(proxy): State<proxy::Proxy>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
     req: axum::extract::Request,
 ) -> Response {
     if !activated() {
         return relay_untouched(proxy, req).await;
+    }
+    // Relayed, this path passed Flask's gate; answered here it must ask too.
+    let headers = req.headers().clone();
+    if let Some(deny) = crate::wall::gate_shell_answer(&proxy, &headers, peer).await {
+        return deny;
     }
     json_status(
         StatusCode::OK,
@@ -789,10 +800,15 @@ pub async fn handle_mode_get(
 /// direction. The losing side is stopped AND un-enabled first.
 pub async fn handle_mode_post(
     State(proxy): State<proxy::Proxy>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
     req: axum::extract::Request,
 ) -> Response {
     if !activated() {
         return relay_untouched(proxy.clone(), req).await;
+    }
+    let headers = req.headers().clone();
+    if let Some(deny) = crate::wall::gate_shell_answer(&proxy, &headers, peer).await {
+        return deny;
     }
     let data = body_json(req).await;
     let mode = data
@@ -901,10 +917,15 @@ fn set_mode(mode: &str) -> Result<Vec<String>, (String, Vec<String>)> {
 /// POST /api/installer/openviking/autostart — installer.openviking_autostart.
 pub async fn handle_autostart(
     State(proxy): State<proxy::Proxy>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
     req: axum::extract::Request,
 ) -> Response {
     if !activated() {
         return relay_untouched(proxy.clone(), req).await;
+    }
+    let headers = req.headers().clone();
+    if let Some(deny) = crate::wall::gate_shell_answer(&proxy, &headers, peer).await {
+        return deny;
     }
     let data = body_json(req).await;
     let enabled = data.get("enabled").map(py_truthy).unwrap_or(false);

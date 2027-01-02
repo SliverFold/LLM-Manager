@@ -212,3 +212,81 @@ genuinely localhost-only — a phone or tailnet browser must pair
 (Settings → Phone access writes `HOST=0.0.0.0` + an `mk-` token into
 `config/security.env`). That is 0.5.626's intended model; it had simply never been
 enforced before this fix.
+
+### 8.1 The same bug, everywhere (the day after, while finishing P.3)
+
+The wall fix was one bug, not one mistake: **every** route the shell answers from
+its own state has to *ask* the backend's gate, and most of them had been gated by
+accident — relayed traffic passed Flask's `before_request` on the way. A scan of
+registered handlers for any path to a `wall::serve_local*`/`gate*` call turned up
+**seven GET routes and four writes** answered open: `/api/watchdog` (the whole
+service table), `/api/models/map`, `/api/models/map/system`, `/api/models/scan`
+(model paths), `/api/tailscale/status` (tailnet identity),
+`/api/installer/searxng/engines`, `/api/installer/openviking/mode`, plus POSTs on
+openviking mode/toggle/autostart, searxng toggle/engines and tailscale serve.
+`/.shell/info` and `/.shell/probes/installer-status` — the shell's own
+diagnostics, the second of which spawns subprocesses — were reachable from the
+network as well; both are loopback-only now.
+
+Fix shape: one helper, `wall::gate_shell_answer(proxy, headers, peer)` — front
+walls, then the backend's own decision — so a route that used to be gated by
+being relayed cannot become open by being fast. `tests/test_shell_wall_xff.py`
+parametrizes **eleven** routes both ways (owner sees, remote refused): the
+beginning of a surface test instead of an endpoint anecdote.
+
+Rule for the phases still to come: flipping a route from relay to local is a
+**security change**, not just a performance one. Before any ledger SHELL row
+flips, grep its handler for the gate call.
+
+---
+
+## 9. What the flip actually changed (measured 2027-01-02)
+
+:3000 is the Rust shell (`systemd`: `llm-manager-rust` + `llm-manager-frontend`);
+:9000 is Flask, bound to loopback, kept as the data-source/owner process Flask
+still holds. Two independent bugs, both found by the same page, both now fixed:
+
+- **The wall** (§8/§8.1): the shell is the edge, so Next's
+  `x-forwarded-for: $remote_addr` is written by `proxy.rs::xff_for` and the gate
+  probe.
+- **The export vs the runtime** (`frontend/build.sh`): the AppImage export build
+  (`STATIC_EXPORT=1`) strips `frontend/app/api/[...path]/route.ts` because an
+  export has no server, and `autostart` is an AppImage-only feature — but that
+  file was the *implementation* of `/api/autostart` at runtime, so the shell's
+  Settings autostart card posted to nothing (405 from the static file server) on
+  every boot. Fixed forward: the shell serves `/api/autostart` itself (registered
+  unconditionally; `MANAGER_AUTOSTART_OWNER=shell`); the exclusion now names what
+  it protects (`frontend/app/api/README.md`). Lesson: an exclusion that hides a
+  route from one build shape has to say which component answers it in the other.
+
+Measured after both fixes: LAN `:3000` → `/api/autostart` 405 GET (parity with
+app.py) and `{enable:true}` → `{"success":true,...}`; loopback `/api/installer/status`
+200, `/api/phone-access` 200, `/` and `/login` 200 with hashed asset refs.
+
+---
+
+## 10. The sweep the first fix implied (same day)
+
+§8.1 named the rule but checked it by hand. `tools/audit_gate_coverage.py` now
+checks it mechanically: it parses every `.route(...)` registration in
+`crates/manager-server/src/lib.rs`, then follows each handler's call graph
+(through module-qualified and imported helpers, and through `return match` /
+`if let` arms that a line-based grep reads as the end of a function) and reports
+any route with **no path to a gate call**.
+
+That sweep found **14 more** open handlers: the OpenViking mode/search/session
+routes, SearXNG engines and serve status, Tailscale status and serve status,
+`/api/models/scan` POST, ComfyUI start/stop, media start/stop, service stop,
+`stop_all`, and alerts read/raise. Each now opens with
+`wall::gate_shell_answer`, and their signatures grew a `ConnectInfo` so the peer
+address survives to the stamp — a handler that takes `req: Request` without
+`ConnectInfo` has already thrown the peer away by the time the probe runs.
+
+The audit's one remaining hit is `ANY /api/{*rest}` — the relay catch-all, which
+is correct: on the relay path app.py's `before_request` runs on the far side.
+
+So the wall has two halves now, and the ledger has to keep both:
+**every route the shell answers locally needs a path to a gate call, and every
+route it relays must send the stamped chain forward.** That is the whole wall,
+restated for a shell that no longer sits behind one.
+

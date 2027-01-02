@@ -16,7 +16,7 @@
 use std::process::Stdio;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use axum::extract::{Path, State};
+use axum::extract::{ConnectInfo, Path, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use serde_json::{json, Value};
@@ -191,8 +191,15 @@ fn kill_matching(pattern: &str) {
 pub async fn handle_stop(
     State(proxy): State<proxy::Proxy>,
     Path(key): Path<String>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
     req: axum::extract::Request,
 ) -> Response {
+    // Answering this from the shell skips Flask's before_request, so the
+    // wall has to run here: relayed traffic used to pass it on the way in.
+    let headers = req.headers().clone();
+    if let Some(deny) = crate::wall::gate_shell_answer(&proxy, &headers, peer).await {
+        return deny;
+    }
     if !activated() {
         return relay_untouched(proxy, req).await;
     }
@@ -2616,8 +2623,15 @@ mod start_g7 {
 
     pub async fn handle_stop_all(
         State(proxy): State<proxy::Proxy>,
+        ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
         req: axum::extract::Request,
     ) -> Response {
+    // Answering this from the shell skips Flask's before_request, so the
+    // wall has to run here: relayed traffic used to pass it on the way in.
+    let headers = req.headers().clone();
+    if let Some(deny) = crate::wall::gate_shell_answer(&proxy, &headers, peer).await {
+        return deny;
+    }
         if !activated() {
             return relay_untouched(proxy, req).await;
         }

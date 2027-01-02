@@ -2697,3 +2697,59 @@ Ranking:
 Forever-Python (subprocess/tooling, zero resident cost): bench runners (lm_eval,
 GuideLLM), vLLM/llama.cpp binaries, hermes CLI, searxng, media backends. They
 are the toolchain, not the server.
+
+
+## Phase P.4 (2027-01-01/02) — the shell took :3000, and the wall had to come with it
+
+`rust-live.sh on` moved the front door: systemd `llm-manager-rust` (:3000, the
+shell + baked export) and `llm-manager-frontend` (:3001, static export); Flask
+now binds 127.0.0.1:9000 and is the data source plus the owner process it still
+is. Two defects came out of that first page load, both fixed and pinned:
+
+**The caller's address (security).** Since D.13 the shell applies
+`wall::front_deny` (Host allow-list, Origin on unsafe methods, rebinding) to
+locally answered routes, but the *token* half of app.py's gate was only reached
+by relayed traffic, and it decides locality from the socket peer **plus
+`X-Forwarded-For`** — which Next used to append on every hop. The Rust relay
+forwarded a client's XFF and never appended its own peer, so every caller looked
+like the loopback hop: an unpaired LAN/tailnet caller read `/api/services`,
+`/api/peers`, `/api/installer/status`, `/api/autostart` (and would have read the
+card writes). Fixed: `proxy.rs::xff_for` appends the peer on the WSGI and
+websocket legs exactly as `route.ts` did — including dropping a client-supplied
+XFF when the direct peer isn't loopback, and appending **our** socket peer to
+`/api/authorize` too (`wall::gate_headers`), because a probe without a stamp gets
+Flask's loopback rule and returns Allowed to any shell-answered route. Locally
+answered routes call `wall::gate_local_answer`; backend down falls back to
+`deny_when_backend_down`.
+
+**Then a scan, not a guess.** A route that stops being relayed has to start
+calling the gate. Auditing every registered handler for a path to a
+`wall::serve_local*`/`gate*` call turned up **eleven** the shell answered open —
+`/api/watchdog` (the whole service table), `/api/models/map` +
+`/api/models/map/system` + `/api/models/scan` (model paths), `/api/tailscale/status`
+(tailnet identity), `/api/installer/searxng/engines` and `/api/installer/openviking/mode`
+(plus their POST twins), and `/.shell/info` + `/.shell/probes/installer-status`
+(the shell's own diagnostics, one of which spawns subprocesses) — now behind
+`wall::gate_shell_answer` (front walls + the backend's own decision) with
+`/.shell/*` loopback-only. `tests/test_shell_wall_xff.py` parametrizes eleven
+routes in both directions (owner sees, remote refused) plus the exempt route
+(`/api/auth/status`) and the token-in-path download rail (`/api/fs/...` must NOT
+be gated by the shell). That file needs the **real** shell + backend: Flask's
+TestClient never binds a socket, so it can't reproduce either half of this.
+
+**Export vs runtime.** The AppImage export build (`STATIC_EXPORT=1`) strips
+`frontend/app/api/[...path]/route.ts` — correct for an export, fatal at runtime,
+because that file was the implementation of `/api/autostart` (AppImage-only
+feature) while the Rust shell was supposed to answer it. Settings' autostart card
+posted to a static file (405) on every boot. Fixed forward: the shell owns
+`/api/autostart` (registered unconditionally, `MANAGER_AUTOSTART_OWNER=shell`),
+and `frontend/build.sh`'s exclusion now names the shape it protects
+(`frontend/app/api/README.md`). Lesson: an exclusion that hides a route from one
+build shape has to say which component answers it in the other.
+
+Measured after the fixes (no network password on this box): loopback `/` 200,
+`/login` 200, `/api/autostart` 405 GET / 200 POST, `/api/services` 200; LAN
+`/api/services`, `/api/peers`, `/api/installer/status`, `/api/autostart`,
+`/api/watchdog`, `/api/models/map`, `/api/tailscale/status` all 403 with
+`/api/auth/status` still 200; tailnet (Serve) loopback peer 200, tailnet peer
+unpaired 403.

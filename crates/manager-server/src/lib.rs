@@ -196,6 +196,29 @@ impl Config {
     }
 }
 
+/// /.shell/* is the shell's own namespace — the backend has nothing there, so
+/// a caller that isn't this machine gets what python would have handed them:
+/// 404. The sweep in particular runs subprocesses for a remote stranger
+/// otherwise.
+async fn shell_info_gated(
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+) -> Response {
+    if !peer.ip().is_loopback() {
+        return axum::http::StatusCode::NOT_FOUND.into_response();
+    }
+    shell_info().await.into_response()
+}
+
+async fn shell_probes_gated(
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    Query(q): Query<std::collections::BTreeMap<String, String>>,
+) -> Response {
+    if !peer.ip().is_loopback() {
+        return axum::http::StatusCode::NOT_FOUND.into_response();
+    }
+    shell_probes_installer_status(Query(q)).await.into_response()
+}
+
 async fn shell_info() -> impl IntoResponse {
     Json(json!({
         "ok": true,
@@ -385,10 +408,10 @@ pub async fn run() {
         }));
 
     let app = Router::new()
-        .route("/.shell/info", get(shell_info))
+        .route("/.shell/info", get(shell_info_gated))
         .route(
             "/.shell/probes/installer-status",
-            get(shell_probes_installer_status),
+            get(shell_probes_gated),
         )
         .route(
             "/api/autostart",

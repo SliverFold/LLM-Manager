@@ -207,7 +207,14 @@ fn deny(status: StatusCode, message: &str) -> Response {
 /// `request.remote_addr` against 127.0.0.1/::1; behind the Node front the socket
 /// peer is always loopback, so the front's remote stamp has to be honoured too,
 /// which is exactly what `caller_is_local` adds.
-pub async fn handle_raise(State(proxy): State<proxy::Proxy>, req: Request) -> Response {
+pub async fn handle_raise(State(proxy): State<proxy::Proxy>,     ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+req: Request) -> Response {
+    // Answering this from the shell skips Flask's before_request, so the
+    // wall has to run here: relayed traffic used to pass it on the way in.
+    let headers = req.headers().clone();
+    if let Some(deny) = crate::wall::gate_shell_answer(&proxy, &headers, peer).await {
+        return deny;
+    }
     if !activated() {
         return config_write::relay_untouched(proxy, req).await;
     }
@@ -235,7 +242,14 @@ pub async fn handle_raise(State(proxy): State<proxy::Proxy>, req: Request) -> Re
 
 /// `GET /api/alerts` — the alert dialog's whole payload: the normalized config
 /// plus the age-pruned history. Only answers once the shell owns the store.
-pub async fn handle_get(State(proxy): State<proxy::Proxy>, req: Request) -> Response {
+pub async fn handle_get(State(proxy): State<proxy::Proxy>,     ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+req: Request) -> Response {
+    // Answering this from the shell skips Flask's before_request, so the
+    // wall has to run here: relayed traffic used to pass it on the way in.
+    let headers = req.headers().clone();
+    if let Some(deny) = crate::wall::gate_shell_answer(&proxy, &headers, peer).await {
+        return deny;
+    }
     let dir = config_read::paths().config_dir.clone();
     if !activated() {
         return config_write::relay_untouched(proxy, req).await;

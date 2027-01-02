@@ -110,7 +110,26 @@ def shell():
 
 
 @pytest.mark.parametrize(
-    "route", ["/api/services", "/api/installer/status", "/api/autostart", "/api/peers"]
+    "route",
+    [
+        "/api/services",
+        "/api/installer/status",
+        "/api/autostart",
+        "/api/peers",
+        # The second sweep (2027-01-02): the routes the shell answers from
+        # their own state with no gate call in the handler at all. Python's
+        # before_request covers every /api/ path, so relaying them was enough
+        # to gate them — answering them was not.
+        "/api/watchdog",
+        "/api/models/map",
+        "/api/models/map/system",
+        "/api/models/scan",
+        "/api/tailscale/status",
+        "/api/installer/searxng/engines",
+        "/api/installer/openviking/mode",
+        # third sweep, same day: a read the shell answers from its own state
+        "/api/alerts",
+    ],
 )
 def test_owner_machine_still_sees_everything(shell, route):
     """The fix must not lock the box out of its own dashboard."""
@@ -119,13 +138,36 @@ def test_owner_machine_still_sees_everything(shell, route):
 
 
 @pytest.mark.parametrize(
-    "route", ["/api/services", "/api/installer/status", "/api/autostart", "/api/peers"]
+    "route",
+    [
+        "/api/services",
+        "/api/installer/status",
+        "/api/autostart",
+        "/api/peers",
+        "/api/alerts",
+        "/api/watchdog",
+        "/api/models/map",
+        "/api/models/map/system",
+        "/api/models/scan",
+        "/api/tailscale/status",
+        "/api/installer/searxng/engines",
+        "/api/installer/openviking/mode",
+    ],
 )
 def test_remote_caller_is_refused(shell, route):
     """A caller the gate marks remote gets the backend's 403, whether the route
     was relayed or answered from the shell's own state."""
     r = requests.get(f"{shell}{route}", headers=REMOTE, timeout=10)
     assert r.status_code == 403, (route, r.status_code, r.text[:300])
+
+
+def test_remote_caller_cannot_start_a_write(shell):
+    """The writes the sweep found unguarded (plan §10): refused before any of
+    them touch a container or a service. The body is empty on purpose — if the
+    gate ever opened, the handler's own validation would stop it, so this
+    assertion cannot be satisfied by a side effect."""
+    r = requests.post(f"{shell}/api/media/stop", headers=REMOTE, json={}, timeout=10)
+    assert r.status_code == 403, (r.status_code, r.text[:300])
 
 
 def test_exempt_route_stays_open(shell):
