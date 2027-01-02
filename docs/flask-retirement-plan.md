@@ -79,6 +79,39 @@ writes `CONFIG_DIR/last_restart.log`, reports only what is *observable*, `tests/
 test_updater_restart_honesty.py`). Porting I.3 means porting that primitive, and the
 retirement itself uses the same primitive to turn Flask off.
 
+### 3.1 The 39 RELAY rows, sorted (measured 2027-01-02, after Q.1–Q.3)
+
+`route_ledger.md` reads 138 routes · **99 SHELL / 39 RELAY**. The 39 are not one
+block to grind through; they fall into groups, and two of them are not work at
+all.
+
+| group | rows | what it actually needs |
+|---|---|---|
+| **relay by design** | 2 | `/api/service/<key>/stop-harness`, `/api/gateway/routes-changed` — both reach state that lives *inside* the Flask process (chat-harness handles, gateway route state). They go to zero the day `:9000` is Rust; porting them before the flip is impossible, not merely unfinished |
+| model pull jobs | 5 | `vllm/lmstudio/llamacpp/ollama/unsloth-model` — one shared `_start_model_job`. The cost is the curated tables (VLLM_MODELS 40 rows, LMSTUDIO_MODELS 58) as generated Rust + `gguf_quant_tag` + the `dest` guards; the job registry itself is already ported (`start_job_with_cmd`) |
+| download jobs | 5 | media/radiance/strata/comfyui/paiton downloads — same registry, per-kind script + catalog validation |
+| installs | 4 | radiance, strata, paiton, media/adopt — job families P.3 already proves the shape of |
+| uninstalls | 3 | `installer/uninstall`, `radiance/uninstall`, `paiton/uninstall` — the reverse half; every probe is destructive, so parity has to come from unit tests and fixture checkouts, not live calls |
+| services | 3 | `<key>/shim`, `<key>/remove`, `services/generate` |
+| gateway + litellm | 3 | `gateway/restart`, `gateway/name`, `litellm/router` |
+| model-access | 2 | `model-tools/<tool>/connect`, `model-access/db` |
+| media backend | 2 | `media/backend/start` (85 ln), `media/backend/stop` |
+| update-all | 2 | `update-all`, `update-all/cancel` — a job family the shell currently merges and relays cancels for |
+| benchmarks | 2 | `benchmarks/run`, `basalt/bench` |
+| model delete | 1 | `installer/model-delete` — resolves slugs against `PAITON_MODEL_DIRS` + the catalogs, then deletes; the curated table is the safety bound |
+| updater/backup | 1 | `backup/restore` (91 ln) |
+| diagnostics | 1 | `diagnostics/bundle` (117 ln) |
+| hermes | 2 | `hermes/desktop/launch`, `hermes/webapp-access` (155 ln) |
+| vllm | 1 | `vllm/estimate-max-context` (601 ln) — the single largest handler left |
+
+Order that keeps risk flat: pull jobs and downloads (shared machinery, one
+catalog-porting job, testable against fixture script dirs), then the destructive
+halves (uninstall, model delete — unit-test parity only, never live on this box),
+then update-all/benchmarks (job families again), then services/gateway/
+model-access/media-backend, and leave `estimate-max-context`, `webapp-access`,
+`diagnostics/bundle`, `backup/restore` last: big, isolated, and none of them gate
+anything else.
+
 ## 4. Phase order
 
 1. **I.3 updater apply/rollback + the self-restart primitive. ✅ done 2027-01-01** —
