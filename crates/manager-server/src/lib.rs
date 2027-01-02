@@ -25,6 +25,7 @@ use serde_json::json;
 use tower::ServiceExt;
 use tower_http::services::ServeDir;
 
+pub mod alerts_bell;
 pub mod alerts_write;
 pub mod auth_write;
 pub mod autostart;
@@ -221,6 +222,7 @@ async fn shell_info() -> impl IntoResponse {
             "GET /api/models/map (I.1c: same flag — the shell composes the map locally: unified scan x loader list_models (detect gates: which()/docker tags/lms ls/ollama API/Strata fingerprint maps + host capacity), services.json entries, _models_cached TTL 15 s keyed on the relayed installer-job key, then app.py's _mm_match A-D cascade resolves store/service refs onto physical files and groups by nearest root)",
             "GET /api/models/map/system + POST /api/models/map/reveal (I.1c part 3: same flag — the map page's own footprint scan runs in the shell: du -sb with the deadline'd walk fallback, the docker images/ps/volumes trio with app.py's parsers, the HOME pyvenv.cfg walk with depth-4 stop and the prune set, Hermes profile session counts, OpenViking du with remembered sizes, 60 s TTL cache with stale-while-revalidate and the config/model-map-system.json indent=2 round trip; reveal = expanduser/realpath/exists + the gallery's finder cascade; unset flag = relay untouched; Windows = never registered)",
             "POST /api/alerts (alerts.json four-key save normalized like _alerts_cfg, indent=2+newline mode 0600; test/clear_history requests relay whole so the watchdog history has one owner)",
+            "POST /api/alerts/raise (the alert bell every internal writer rings: 60s per-tag cooldown, 30-entry newest-first history, exact-host Slack/Discord JSON payloads so a look-alike hook host gets plain text, loopback-only)",
             "GET /api/updater/mode",
             "GET /api/updater/check + GET /api/updater/rollback-info (git-shape comparison in MANAGER_REPO_DIR or the GitHub release feed, 6 h cache + ?force)",
             "POST /api/updater/apply + POST /api/updater/rollback (I.3: the write side answered in the shell — update_history.json recorded, stack-*-pre-update / -pre-rollback snapshot (config JSON + generated scripts + VERSION, manifest.json inside), git checkout -- VERSION + pull --ff-only (MANAGER_UPDATE_BRANCH, default main), VERSION patch bump + today's date, frontend/build.sh, then the detached systemctl --user restart (MANAGER_RESTART_UNITS overrides the unit list; at the flip it points at llm-manager-rust) with app.py's 3 s confirm loop and config/last_restart.log tail; Windows relays)",
@@ -427,7 +429,17 @@ pub async fn run() {
         )
         .route(
             "/api/alerts",
-            post(alerts_write::handle_set).fallback(api_any),
+            get(alerts_bell::handle_get)
+                .post(alerts_write::handle_set)
+                .fallback(api_any),
+        )
+        // The alert bell (app.py's raise_alert_from_shell). Every internal
+        // writer rings it, so once the backend is the shell this has to answer
+        // here; it keeps ONE cooldown clock and ONE history, exactly like
+        // _send_alert, and stays loopback-only.
+        .route(
+            "/api/alerts/raise",
+            post(alerts_bell::handle_raise).fallback(api_any),
         )
         .route(
             "/api/updater/mode",

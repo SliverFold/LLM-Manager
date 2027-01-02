@@ -50,8 +50,9 @@ use crate::wall;
 
 const MAX_WRITE_BODY: usize = 4 * 1024 * 1024;
 
-/// `POST /api/alerts`. GET/other methods on this path stay relayed through
-/// `fallback(api_any)` — the GET reads backend memory (watchdog state).
+/// `POST /api/alerts`. The GET on this path is the bell's read side
+/// (`alerts_bell::handle_get`); other methods stay relayed through
+/// `fallback(api_any)`.
 pub async fn handle_set(
     State(proxy): State<proxy::Proxy>,
     req: axum::extract::Request,
@@ -61,19 +62,26 @@ pub async fn handle_set(
         return config_write::relay_untouched(proxy, req).await;
     };
     let path = dir.join("alerts.json");
-    wall::serve_local_write_choice(proxy, req, MAX_WRITE_BODY, move |b| {
+    wall::serve_local_write_choice_async(proxy, req, MAX_WRITE_BODY, move |b| async move {
         let data: Value =
             serde_json::from_slice(&b).unwrap_or_else(|_| Value::Object(Map::new()));
         // get_json(silent=True) or {} first, then the flag peek — Python
         // evaluates `data.get('test')` truthiness AFTER writing the file,
         // but a relay performs that same write in the backend, so deciding
         // early writes the file exactly once either way.
-        let relays = data.get("test").map(py_truth).unwrap_or(false)
-            || data.get("clear_history").map(py_truth).unwrap_or(false);
+        //
+        // `test` and `clear_history` are the two branches that touch process
+        // memory: the alert history and the cooldown clock. While Flask owns
+        // that memory they have to relay whole; once MANAGER_ALERTS_OWNER=shell
+        // the shell answers them itself, which is what keeps the alert log ONE
+        // store instead of two half-histories (see alerts_bell).
+        let relays = !crate::alerts_bell::activated()
+            && (data.get("test").map(py_truth).unwrap_or(false)
+                || data.get("clear_history").map(py_truth).unwrap_or(false));
         if relays {
             wall::WriteChoice::Relay
         } else {
-            wall::WriteChoice::Local(set_alerts(&data, &path))
+            wall::WriteChoice::Local(set_alerts(&data, &path).await)
         }
     })
     .await
@@ -85,7 +93,7 @@ pub async fn handle_set(
 /// reads as {}, matching Python exactly), but a file that PARSES to a
 /// non-dict crashes `cfg.get` (AttributeError), and a truthy non-numeric
 /// disk_min_gb crashes float(): string → ValueError, container → TypeError.
-fn alerts_cfg(path: &Path) -> Result<Map<String, Value>, &'static str> {
+pub(crate) fn alerts_cfg(path: &Path) -> Result<Map<String, Value>, &'static str> {
     let file: Value = std::fs::read_to_string(path)
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
@@ -160,7 +168,7 @@ fn err(status: StatusCode, message: &str) -> Response {
 /// Membership on a string body is substring; on a list, element equality.
 const ALERT_KEYS: [&str; 4] = ["enabled", "webhook_url", "disk_min_gb", "log_errors"];
 
-fn set_alerts(data: &Value, path: &Path) -> Response {
+async fn set_alerts(data: &Value, path: &Path) -> Response {
     let mut cfg = match alerts_cfg(path) {
         Ok(c) => c,
         Err(ty) => return config_write::crash_envelope(ty),
@@ -218,11 +226,28 @@ fn set_alerts(data: &Value, path: &Path) -> Response {
     if let Err(e) = write_alerts_file(path, &text) {
         return err(StatusCode::INTERNAL_SERVER_ERROR, &e);
     }
+    // app.py's order exactly: file written, THEN the test alert, THEN the
+    // clear. A test alert that lands inside the 60 s cooldown reports
+    // test_sent=false rather than pretending the webhook fired.
+    let mut test_sent = false;
+    if data.get("test").map(py_truth).unwrap_or(false) {
+        test_sent = crate::alerts_bell::send_alert(
+            "test",
+            "Test alert",
+            "the alert path works — this is LLM-Manager.",
+        )
+        .await;
+    }
+    let mut cleared = false;
+    if data.get("clear_history").map(py_truth).unwrap_or(false) {
+        crate::alerts_bell::clear_all();
+        cleared = true;
+    }
     config_read::json_response(json!({
         "success": true,
         "config": cfg,
-        "test_sent": false,
-        "cleared": false,
+        "test_sent": test_sent,
+        "cleared": cleared,
     }))
 }
 
@@ -294,7 +319,7 @@ mod tests {
     async fn default_config_bytes_match_cpython() {
         let dir = tmp_tree("default");
         let path = dir.join("alerts.json");
-        let r = set_alerts(&data(b"{}"), &path);
+        let r = set_alerts(&data(b"{}"), &path).await;
         let status = r.status();
         let text = String::from_utf8_lossy(
             &axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap(),
@@ -317,8 +342,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn read_normalizes_like_alerts_cfg() {
+    #[tokio::test]
+    async fn read_normalizes_like_alerts_cfg() {
         let dir = tmp_tree("normalize");
         let path = dir.join("alerts.json");
         std::fs::write(
@@ -354,8 +379,8 @@ mod tests {
         assert_eq!(alerts_cfg(&path).unwrap()["disk_min_gb"], json!(10.0));
     }
 
-    #[test]
-    fn clamp_and_pass_follow_app_py() {
+    #[tokio::test]
+    async fn clamp_and_pass_follow_app_py() {
         let dir = tmp_tree("clamp");
         let path = dir.join("alerts.json");
         for (posted, want) in [
@@ -365,29 +390,29 @@ mod tests {
             (r#"{"disk_min_gb": true}"#, 1.0), // float(True) == 1.0
             (r#"{"disk_min_gb": "abc"}"#, 1.0), // except: keep old (prior 1.0)
         ] {
-            set_alerts(&data(posted.as_bytes()), &path);
+            set_alerts(&data(posted.as_bytes()), &path).await;
             let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
             assert_eq!(v["disk_min_gb"], json!(want), "{posted}");
         }
     }
 
-    #[test]
-    fn webhook_validation_matches_py() {
+    #[tokio::test]
+    async fn webhook_validation_matches_py() {
         let dir = tmp_tree("webhook");
         let path = dir.join("alerts.json");
-        let r = set_alerts(&data(br#"{"webhook_url": "discord://x"}"#), &path);
+        let r = set_alerts(&data(br#"{"webhook_url": "discord://x"}"#), &path).await;
         assert_eq!(r.status(), StatusCode::BAD_REQUEST);
         assert!(!path.exists()); // nothing written on the 400, as in app.py
         // empty webhook skips validation; upper-case HTTPS passes like Python
-        set_alerts(&data(br#"{"webhook_url": "HTTPS://hook"}"#), &path);
+        set_alerts(&data(br#"{"webhook_url": "HTTPS://hook"}"#), &path).await;
         assert!(path.exists());
-        set_alerts(&data(br#"{"webhook_url": ""}"#), &path);
+        set_alerts(&data(br#"{"webhook_url": ""}"#), &path).await;
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(v["webhook_url"], json!(""));
     }
 
-    #[test]
-    fn py_str_matches_python_str() {
+    #[tokio::test]
+    async fn py_str_matches_python_str() {
         assert_eq!(py_str(&json!("a")), "a");
         assert_eq!(py_str(&json!(null)), "None");
         assert_eq!(py_str(&json!(true)), "True");
