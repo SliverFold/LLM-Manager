@@ -9456,7 +9456,7 @@ def chat_models():
 
 _LITELLM_SYNC_LOCK = threading.Lock()
 _LITELLM_SYNC = {'hash': '', 'at': 0.0,
-                 'action': '', 'reason': '', 'pending': False}
+                 'action': '', 'reason': '', 'pending': False, 'gen': 0}
 # The route names from the last sync, for the card (model names only — never
 # the keys that sit next to them in the generated config).
 _LITELLM_SYNC_TABLE = {'local': [], 'cloud': []}
@@ -9562,11 +9562,18 @@ def _litellm_routes_may_have_changed(reason=''):
         if _LITELLM_SYNC['pending']:
             return False, reason
         _LITELLM_SYNC['pending'] = True
+        gen = _LITELLM_SYNC['gen'] = _LITELLM_SYNC['gen'] + 1
 
     def _run():
         time.sleep(_LITELLM_SYNC_DEBOUNCE_S)
         with _LITELLM_SYNC_LOCK:
-            _LITELLM_SYNC['pending'] = False
+            # Clear only OUR schedule. A worker from an earlier schedule can
+            # still be inside its debounce when a newer one starts (the earlier
+            # test reset pending, or a sync that raced a fresh flip); letting it
+            # clear pending would let that newer sync's next flip schedule a
+            # second sync inside the window, defeating the collapse.
+            if _LITELLM_SYNC['gen'] == gen:
+                _LITELLM_SYNC['pending'] = False
         try:
             action, info = _litellm_sync_routes(reason)
             if action == 'skip' and isinstance(info, str) and info:
