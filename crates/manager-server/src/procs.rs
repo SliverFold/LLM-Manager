@@ -383,8 +383,18 @@ mod tests {
             cpu_percent(sleeper.0.id()).expect("alive")
         };
         assert!(idle_first < 20.0, "a sleeper costs nothing: {idle_first}");
-        // The window between two calls on a busy loop is ~one core.
-        let second = cpu_percent(pid).expect("still alive");
+        // The window between two calls on a busy loop is ~one core. The box
+        // may be busy (an earlier full-suite run under a -j4 compile measured
+        // 56 on the first window), so take the best of up to three windows —
+        // each is still a fresh between-calls measure, which is the contract.
+        let mut second = cpu_percent(pid).expect("still alive");
+        for _ in 0..2 {
+            if second > 60.0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            second = cpu_percent(pid).expect("still alive");
+        }
         assert!(second > 60.0, "one second of window on a busy loop: {second}");
 
         // A dead pid is None, which is Python's NoSuchProcess -> 'stopped'.
