@@ -9,8 +9,8 @@ Landed in `crates/manager-server/src/installer_jobs.rs` behind
 | `media/download` | `download_media_model.py` (SYSTEM_PY) | `<slug> --files-json '<json.dumps triples>' --dest <models dir>`; a `gallery` entry instead runs `<slug> --gallery <name> --dest <backend dir>` |
 | `comfyui/download` | `download_comfyui_model.py` (SYSTEM_PY) | `--model <slug> --dest <checkout>/models/checkpoints` |
 | `paiton-download` | `install_paiton.sh` (bash) | `<model or 'qwen38'> <port or ''> --download-only` |
-| `radiance/download` | `download_radiance_model.sh` (bash) | `<model name>` |
-| `strata/download` | `download_strata_model.sh` (bash) | `<family> <model> <dest> <repo_file> <service_key>` |
+| `radiance/download` | `install_radiance.sh` (bash) | `--download <model name> <repo> <file>` — the install script's download mode, not a separate script |
+| `strata/download` | `strata_download_model.sh` (bash) | `<family> <model> <volume> <service_key>` |
 
 ## Why the tables are generated
 

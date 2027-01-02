@@ -2483,7 +2483,7 @@ fn strata_installed_tags() -> Vec<String> {
 /// strata.py `image_tag()`: newest pulled image for this computer's family,
 /// the IMAGE_VERSION pin as a floor; family unknown -> the newest pulled
 /// image for this vendor; nothing usable -> None.
-fn strata_image_tag() -> Option<String> {
+pub(crate) fn strata_image_tag() -> Option<String> {
     let fam = crate::inst_probe::strata_host_family();
     let tags = strata_installed_tags();
     if let Some(f) = fam.as_deref() {

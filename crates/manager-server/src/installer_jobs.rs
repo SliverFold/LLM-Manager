@@ -84,7 +84,10 @@ struct Job {
     detail: Option<String>,
     /// Model pull jobs carry the catalog display name (installer.py's job dict
     /// has 'model'); install jobs never do, so the key stays absent for them.
-    model: Option<String>,
+    /// It is the body value itself, not a string: python stores `params.get(...)
+    /// or default`, so a dict model sits in the entry as a dict all the way out
+    /// to GET /api/installer/jobs.
+    model: Option<Value>,
 }
 
 struct Registry {
@@ -106,6 +109,21 @@ fn with_registry<T>(f: impl FnOnce(&mut Registry) -> T) -> T {
     f(&mut guard)
 }
 
+/// `JOBS[job_id] = {...}` — python's ledger is a dict, so registering an id that
+/// already exists **replaces** that entry where it sits (GET /jobs keeps the
+/// original insertion order). This is not hypothetical: every id is
+/// `<stem>-<int(time.time())>`, so two requests in the same second share one id
+/// and one log file. Pushing a second entry instead leaves the first one behind,
+/// and every later update (`finish_failed`, the worker's status write) then
+/// finds and mutates the stale entry while the caller watches a job that never
+/// ends.
+fn put_job(r: &mut Registry, id: String, job: Job) {
+    match r.jobs.iter_mut().find(|(jid, _)| *jid == id) {
+        Some(slot) => slot.1 = job,
+        None => r.jobs.push((id, job)),
+    }
+}
+
 /// `dict(job, id=jid)` — the keys a job actually carries. flask_json sorts
 /// them, so the insertion order here is only about which keys exist.
 fn job_json(id: &str, j: &Job) -> Value {
@@ -116,7 +134,7 @@ fn job_json(id: &str, j: &Job) -> Value {
     m.insert("log_file".into(), Value::String(j.log_file.clone()));
     m.insert("started_at".into(), Value::String(j.started_at.clone()));
     if let Some(md) = &j.model {
-        m.insert("model".into(), Value::String(md.clone()));
+        m.insert("model".into(), md.clone());
     }
     if let Some(p) = j.proc_pid {
         m.insert("proc_pid".into(), Value::from(p));
@@ -338,7 +356,17 @@ fn log_dir() -> PathBuf {
 // ---------------------------------------------------------------------------
 
 fn scripts_dir() -> PathBuf {
-    regen::scripts_dir()
+    // installer.py's SCRIPTS_DIR = Path(__file__).parent / 'scripts' — the
+    // CHECKED-IN install_*.sh / run_*.sh / download_*.{sh,py}. It is NOT
+    // config/platform.json's generated_scripts_dir ('scripts/generated'), which
+    // holds the mgr_*_start/stop.sh service pairs regen.rs writes. The two
+    // directories differ, and for a job the difference is fatal: the shell would
+    // exec a path that does not exist and python would not.
+    let repo = crate::config_read::paths()
+        .repo_dir
+        .clone()
+        .unwrap_or_else(|| PathBuf::from("."));
+    repo.join("scripts")
 }
 
 fn script(name: &str) -> String {
@@ -629,7 +657,8 @@ fn start_install_like_job(
         let job_id = format!("{operation}-{kind}-{ts}");
         let log_path = log_dir().join(format!("{operation}_{kind}_{ts}.log"));
         let log_file = log_path.to_string_lossy().into_owned();
-        r.jobs.push((
+        put_job(
+            r,
             job_id.clone(),
             Job {
                 kind: kind.clone(),
@@ -638,7 +667,7 @@ fn start_install_like_job(
                 started_at: iso_now(),
                 ..Default::default()
             },
-        ));
+        );
         r.active.insert(kind.clone(), job_id.clone());
         Ok((job_id, log_path, log_file))
     })?;
@@ -678,7 +707,8 @@ fn start_job_with_cmd(kind: &str, cmd: Vec<String>) -> (String, PathBuf) {
     let log_path = log_dir().join(format!("install_{kind}_{ts}.log"));
     let log_file = log_path.to_string_lossy().into_owned();
     with_registry(|r| {
-        r.jobs.push((
+        put_job(
+            r,
             job_id.clone(),
             Job {
                 kind: kind.to_string(),
@@ -687,7 +717,7 @@ fn start_job_with_cmd(kind: &str, cmd: Vec<String>) -> (String, PathBuf) {
                 started_at: iso_now(),
                 ..Default::default()
             },
-        ));
+        );
         r.active.insert(kind.to_string(), job_id.clone());
     });
     let _ = std::fs::create_dir_all(log_dir());
@@ -904,17 +934,18 @@ fn start_model_job(kind: &'static str, data: &Value) -> Result<(String, String),
         let job_id = format!("{kind}-model-{ts}");
         let log_path = log_dir().join(format!("{kind}_model_{ts}.log"));
         let log_file = log_path.to_string_lossy().into_owned();
-        r.jobs.push((
+        put_job(
+            r,
             job_id.clone(),
             Job {
                 kind: job_kind.clone(),
                 status: "running".to_string(),
                 log_file: log_file.clone(),
                 started_at: iso_now(),
-                model: Some(entry.name.to_string()),
+                model: Some(Value::String(entry.name.to_string())),
                 ..Default::default()
             },
-        ));
+        );
         r.active.insert(job_kind.clone(), job_id.clone());
         (job_id, log_path, log_file)
     });
@@ -1146,24 +1177,9 @@ fn start_dl_job(
     cmd: Vec<String>,
     cwd: Option<PathBuf>,
 ) -> (String, String) {
-    let ts = now_wall().0;
-    let job_id = format!("{id_stem}-{ts}");
-    let log_path = log_dir().join(format!("{log_stem}_{ts}.log"));
-    let log_file = log_path.to_string_lossy().into_owned();
-    with_registry(|r| {
-        r.jobs.push((
-            job_id.clone(),
-            Job {
-                kind: kind.to_string(),
-                status: "running".to_string(),
-                log_file: log_file.clone(),
-                started_at: iso_now(),
-                model,
-                ..Default::default()
-            },
-        ));
-        r.active.insert(active_key.to_string(), job_id.clone());
-    });
+    let (job_id, log_file) =
+        register_dl_job(active_key, id_stem, log_stem, kind, model.map(Value::String));
+    let log_path = PathBuf::from(&log_file);
     let _ = std::fs::create_dir_all(log_dir());
     std::thread::spawn({
         let id = job_id.clone();
@@ -1180,14 +1196,15 @@ fn register_dl_job(
     id_stem: &str,
     log_stem: &str,
     kind: &str,
-    model: Option<String>,
+    model: Option<Value>,
 ) -> (String, String) {
     let ts = now_wall().0;
     let job_id = format!("{id_stem}-{ts}");
     let log_path = log_dir().join(format!("{log_stem}_{ts}.log"));
     let log_file = log_path.to_string_lossy().into_owned();
     with_registry(|r| {
-        r.jobs.push((
+        put_job(
+            r,
             job_id.clone(),
             Job {
                 kind: kind.to_string(),
@@ -1197,7 +1214,7 @@ fn register_dl_job(
                 model,
                 ..Default::default()
             },
-        ));
+        );
         r.active.insert(active_key.to_string(), job_id.clone());
     });
     (job_id, log_file)
@@ -1220,13 +1237,68 @@ fn py_type_name(v: &Value) -> &'static str {
     }
 }
 
-/// A non-string that reaches python's Popen raises TypeError inside the worker:
-/// the job IS registered first (so the API still answers with an id) and then
-/// flips to 'failed' with that message. Paiton is the one builder that passes
-/// the request value straight through.
-fn spawn_arg_type_job(active_key: &str, id_stem: &str, log_stem: &str, kind: &str, type_name: &str) -> (String, String) {
-    let (job_id, log_file) = register_dl_job(active_key, id_stem, log_stem, kind, None);
-    finish_failed(&job_id, &format!("expected str, bytes or os.PathLike object, not {type_name}"));
+/// One item of the argv as python assembles it: text, or the request value's
+/// type when the body handed over something that is not a string.
+#[derive(Debug)]
+enum Arg {
+    S(String),
+    Bad(&'static str),
+}
+
+fn arg_bad(v: &Value) -> Arg {
+    Arg::Bad(py_type_name(v))
+}
+
+/// python's `_job_worker` opens the job log, writes the header line, and only
+/// then does `'$ ' + ' '.join(cmd)` — so a non-string argument dies in **join**,
+/// before Popen is ever reached: `sequence item <i>: expected str instance,
+/// <type> found`, with <i> counted over the whole argv. That is why the builder
+/// keeps the bad value in place instead of bailing where it notices it.
+/// Ok = every item is text, and the worker will really run.
+fn arg_strings(cmd: &[Arg]) -> Result<Vec<String>, String> {
+    let mut out = Vec::with_capacity(cmd.len());
+    for (i, a) in cmd.iter().enumerate() {
+        match a {
+            Arg::S(s) => out.push(s.clone()),
+            Arg::Bad(t) => {
+                return Err(format!("sequence item {i}: expected str instance, {t} found"))
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The job python registered a moment before join raised: it is in the ledger
+/// (so the API still answered with an id), its log holds the header line and
+/// nothing else, and it never ran a command.
+fn spawn_arg_type_job(
+    active_key: &str,
+    id_stem: &str,
+    log_stem: &str,
+    kind: &str,
+    model: Option<&Value>,
+    cmd: &[Arg],
+) -> (String, String) {
+    let (job_id, log_file) = register_dl_job(
+        active_key,
+        id_stem,
+        log_stem,
+        kind,
+        model.cloned(),
+    );
+    let path = PathBuf::from(&log_file);
+    let _ = std::fs::create_dir_all(
+        path.parent().unwrap_or_else(|| std::path::Path::new(".")),
+    );
+    if let Ok(f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let header = format!(
+            "=== install started {} ===\n",
+            strftime("%Y-%m-%d %H:%M:%S", &tm_now())
+        );
+        let _ = write_all(&f, header.as_bytes());
+    }
+    let detail = arg_strings(cmd).unwrap_err();
+    finish_failed(&job_id, &detail);
     (job_id, log_file)
 }
 
@@ -1237,52 +1309,41 @@ fn start_paiton_download_job(data: &Value) -> Result<(String, String), (u16, Str
     if let Some(active) = running_job("paiton_download") {
         return Err((409, format!("paiton download already running (job {active})")));
     }
-    let v = data.get("model");
-    let model = if truthy(data, "model") { v } else { None };
-    match model {
-        Some(Value::String(s)) => {
-            let cmd = vec![
-                "bash".to_string(),
-                script("install_paiton.sh"),
-                s.clone(),
-                String::new(),
-                "--download-only".to_string(),
-            ];
-            Ok(start_dl_job(
-                "paiton_download",
-                "paiton-download",
-                "paiton_download",
-                "paiton_download",
-                Some(s.clone()),
-                cmd,
-                None,
-            ))
-        }
-        Some(x) => Ok(spawn_arg_type_job(
+    // `model = params.get('model') or 'qwen38'`: the value itself goes into both
+    // the job entry and the argv, so a dict downloads as a dict.
+    let model = data
+        .get("model")
+        .filter(|v| truthy_value(v))
+        .cloned()
+        .unwrap_or_else(|| Value::String("qwen38".to_string()));
+    let cmd = vec![
+        Arg::S("bash".to_string()),
+        Arg::S(script("install_paiton.sh")),
+        match &model {
+            Value::String(s) => Arg::S(s.clone()),
+            x => arg_bad(x),
+        },
+        Arg::S(String::new()),
+        Arg::S("--download-only".to_string()),
+    ];
+    match arg_strings(&cmd) {
+        Ok(argv) => Ok(start_dl_job(
             "paiton_download",
             "paiton-download",
             "paiton_download",
             "paiton_download",
-            py_type_name(x),
+            model.as_str().map(|s| s.to_string()),
+            argv,
+            None,
         )),
-        None => {
-            let cmd = vec![
-                "bash".to_string(),
-                script("install_paiton.sh"),
-                "qwen38".to_string(),
-                String::new(),
-                "--download-only".to_string(),
-            ];
-            Ok(start_dl_job(
-                "paiton_download",
-                "paiton-download",
-                "paiton_download",
-                "paiton_download",
-                Some("qwen38".to_string()),
-                cmd,
-                None,
-            ))
-        }
+        Err(_) => Ok(spawn_arg_type_job(
+            "paiton_download",
+            "paiton-download",
+            "paiton_download",
+            "paiton_download",
+            Some(&model),
+            &cmd,
+        )),
     }
 }
 
@@ -1518,6 +1579,138 @@ fn start_media_download_job(data: &Value) -> Result<(String, String), (u16, Stri
     ))
 }
 
+/// `str(x or '')` — the Paiton card's numeric-ish options: python stringifies
+/// whatever arrives, so a JSON number/list/dict reaches the script as its str(),
+/// never as a type error. str() of a container IS its repr in python, which is
+/// why the containers do not go through the JSON writer.
+fn str_or_empty(v: Option<&Value>) -> String {
+    match v {
+        Some(x) if truthy_value(x) => py_display(x),
+        _ => String::new(),
+    }
+}
+
+fn py_display(v: &Value) -> String {
+    match v {
+        Value::Array(_) | Value::Object(_) => crate::auth_write::py_repr(v),
+        other => py_text(other),
+    }
+}
+
+/// The Paiton install argv as python assembles it: `[bash, install_paiton.sh,
+/// model, port]` (+ `--kv-cache x`) (+ `--context y`). `model` and `kv_cache`
+/// are the request value itself, so a non-string stays in place as `Arg::Bad`
+/// and the job dies in the worker's `' '.join(cmd)`. `port` and `context` are
+/// stringified first (`str(x or '')`), so they can never raise.
+fn paiton_install_argv(
+    model: Arg,
+    port: String,
+    kv_cache: Option<&Value>,
+    context: String,
+) -> Vec<Arg> {
+    let mut cmd = vec![
+        Arg::S("bash".to_string()),
+        Arg::S(script("install_paiton.sh")),
+        model,
+        Arg::S(port),
+    ];
+    if let Some(kv) = kv_cache {
+        cmd.push(Arg::S("--kv-cache".to_string()));
+        cmd.push(match kv {
+            Value::String(k) => Arg::S(k.clone()),
+            x => arg_bad(x),
+        });
+    }
+    if !context.is_empty() {
+        cmd.push(Arg::S("--context".to_string()));
+        cmd.push(Arg::S(context));
+    }
+    cmd
+}
+
+/// POST /api/installer/paiton (installer.py 3801): pull the Paiton image,
+/// download weights, recreate the container.
+fn start_paiton_install_job(data: &Value) -> Result<(String, String), (u16, String)> {
+    if let Some(active) = running_job("paiton") {
+        return Err((409, format!("paiton install already running (job {active})")));
+    }
+    // `model = params.get('model') or 'qwen38'` — the effective value is what the
+    // job entry stores, so an absent model still says 'qwen38' in GET /jobs.
+    let raw = data.get("model").filter(|v| truthy_value(v));
+    let model = raw.cloned().unwrap_or_else(|| Value::String("qwen38".to_string()));
+    let model_arg = match &model {
+        Value::String(s) => Arg::S(s.clone()),
+        x => arg_bad(x),
+    };
+    let cmd = paiton_install_argv(
+        model_arg,
+        str_or_empty(data.get("port")),
+        if truthy(data, "kv_cache") { data.get("kv_cache") } else { None },
+        str_or_empty(data.get("context")),
+    );
+    match arg_strings(&cmd) {
+        Ok(argv) => Ok(start_dl_job(
+            "paiton",
+            "paiton",
+            "paiton",
+            "paiton",
+            model.as_str().map(|s| s.to_string()),
+            argv,
+            None,
+        )),
+        Err(_) => Ok(spawn_arg_type_job("paiton", "paiton", "paiton", "paiton", Some(&model), &cmd)),
+    }
+}
+
+/// POST /api/installer/radiance (installer.py 4780): pull the Radiance image.
+/// The body is ignored entirely — no type-error path exists.
+fn start_radiance_install_job(_data: &Value) -> Result<(String, String), (u16, String)> {
+    if let Some(active) = running_job("radiance") {
+        return Err((409, format!("radiance install already running (job {active})")));
+    }
+    Ok(start_dl_job(
+        "radiance",
+        "radiance",
+        "radiance",
+        "radiance",
+        None,
+        vec!["bash".to_string(), script("install_radiance.sh")],
+        None,
+    ))
+}
+
+/// POST /api/installer/strata (installer.py 3977): pull the image for this
+/// computer's card family. `tag` is passed to Popen raw (a non-string is a type
+/// error); when it is absent or falsy the loader's image_tag() picks the family
+/// and '' when even that has no answer.
+fn start_strata_install_job(data: &Value) -> Result<(String, String), (u16, String)> {
+    if let Some(active) = running_job("strata") {
+        return Err((409, format!("strata install already running (job {active})")));
+    }
+    let raw = data.get("tag").filter(|v| truthy_value(v));
+    let cmd = vec![
+        Arg::S("bash".to_string()),
+        Arg::S(script("install_strata.sh")),
+        match raw {
+            Some(Value::String(s)) => Arg::S(s.clone()),
+            Some(x) => arg_bad(x),
+            None => Arg::S(regen::strata_image_tag().unwrap_or_default()),
+        },
+    ];
+    match arg_strings(&cmd) {
+        Ok(argv) => Ok(start_dl_job(
+            "strata",
+            "strata",
+            "strata",
+            "strata",
+            None,
+            argv,
+            None,
+        )),
+        Err(_) => Ok(spawn_arg_type_job("strata", "strata", "strata", "strata", None, &cmd)),
+    }
+}
+
 async fn dl_route(
     proxy: Proxy,
     req: axum::extract::Request,
@@ -1572,6 +1765,27 @@ pub async fn handle_media_download(
     req: axum::extract::Request,
 ) -> Response {
     dl_route(proxy, req, start_media_download_job).await
+}
+/// POST /api/installer/paiton — {model?, port?, kv_cache?, context?}.
+pub async fn handle_paiton_install(
+    State(proxy): State<Proxy>,
+    req: axum::extract::Request,
+) -> Response {
+    dl_route(proxy, req, start_paiton_install_job).await
+}
+/// POST /api/installer/radiance — body ignored; pulls the image.
+pub async fn handle_radiance_install(
+    State(proxy): State<Proxy>,
+    req: axum::extract::Request,
+) -> Response {
+    dl_route(proxy, req, start_radiance_install_job).await
+}
+/// POST /api/installer/strata — {tag?}; the family comes from the card.
+pub async fn handle_strata_install(
+    State(proxy): State<Proxy>,
+    req: axum::extract::Request,
+) -> Response {
+    dl_route(proxy, req, start_strata_install_job).await
 }
 
 
@@ -2046,6 +2260,244 @@ mod tests {
                 .map(|(_, j)| (j.status.clone(), j.kind.clone()))
         });
         assert_eq!(seen, Some(("failed".to_string(), "paiton_download".to_string())));
+    }
+
+    #[test]
+    fn the_install_cards_clash_before_they_look_at_the_body() {
+        // _ACTIVE is checked inside the lock, before the params are read: a live
+        // job answers even for a body that would otherwise be refused.
+        for kind in ["paiton", "radiance", "strata"] {
+            with_registry(|r| {
+                r.jobs.push((
+                    format!("{kind}-1"),
+                    Job {
+                        kind: kind.into(),
+                        status: "running".into(),
+                        log_file: "/dev/null".into(),
+                        started_at: "2027-01-01T00:00:00".into(),
+                        ..Default::default()
+                    },
+                ));
+                r.active.insert(kind.into(), format!("{kind}-1"));
+            });
+        }
+        assert_eq!(
+            start_paiton_install_job(&params(r#"{"model": {"bad": 1}}"#)).unwrap_err(),
+            (409, "paiton install already running (job paiton-1)".to_string())
+        );
+        assert_eq!(
+            start_radiance_install_job(&params("{}")).unwrap_err(),
+            (409, "radiance install already running (job radiance-1)".to_string())
+        );
+        assert_eq!(
+            start_strata_install_job(&params(r#"{"tag": 5}"#)).unwrap_err(),
+            (409, "strata install already running (job strata-1)".to_string())
+        );
+        // The registry is process-global, so leave no 'running' job behind.
+        with_registry(|r| {
+            for kind in ["paiton", "radiance", "strata"] {
+                r.jobs.retain(|(id, _)| id != &format!("{kind}-1"));
+                r.active.remove(kind);
+            }
+        });
+    }
+
+    #[test]
+    fn put_job_replaces_a_colliding_id_in_place() {
+        // Every job id is `<stem>-<int(time.time())>`, so two requests in one
+        // second — a double click — register the SAME id and the same log file.
+        // python's JOBS is a dict: `JOBS[job_id] = {…}` replaces the entry where
+        // it sits, and every later update (finish_failed, the worker's status
+        // write) finds that one. The Rust ledger is a Vec, so registration goes
+        // through put_job instead of push: pushing leaves a stale entry under the
+        // id, and the next update mutates the entry nobody is watching.
+        let other = "strata-1".to_string();
+        let clash = "paiton-1".to_string();
+        with_registry(|r| {
+            r.jobs.push((
+                other.clone(),
+                Job {
+                    kind: "strata".to_string(),
+                    ..Default::default()
+                },
+            ));
+            put_job(
+                r,
+                clash.clone(),
+                Job {
+                    kind: "paiton".to_string(),
+                    status: "running".to_string(),
+                    model: Some(Value::Object(
+                        serde_json::from_str(r#"{"a": 1}"#).unwrap(),
+                    )),
+                    ..Default::default()
+                },
+            );
+            // The registry is process-global in unit tests, so measure the
+            // colliding entry against its neighbours instead of the whole table.
+            let before = r.jobs.iter().position(|(id, _)| id == &clash).unwrap();
+            put_job(
+                r,
+                clash.clone(),
+                Job {
+                    kind: "paiton".to_string(),
+                    status: "failed".to_string(),
+                    model: Some(Value::String("qwen38".to_string())),
+                    detail: Some("sequence item 5: expected str instance, list found".to_string()),
+                    ..Default::default()
+                },
+            );
+            assert_eq!(
+                r.jobs.iter().filter(|(id, _)| id == &clash).count(),
+                1,
+                "one entry per id"
+            );
+            assert_eq!(
+                r.jobs.iter().position(|(id, _)| id == &clash),
+                Some(before),
+                "the replacement keeps the id's dict position"
+            );
+            let job = &r.jobs.iter().find(|(id, _)| id == &clash).unwrap().1;
+            assert_eq!(job.status, "failed");
+            assert_eq!(job.model, Some(Value::String("qwen38".to_string())));
+            assert_eq!(
+                job.detail.as_deref(),
+                Some("sequence item 5: expected str instance, list found")
+            );
+        });
+    }
+
+    #[test]
+    fn paiton_install_argv_pins_the_card_options() {
+        let argv = |a: &[Arg]| arg_strings(a).unwrap();
+        let bare = argv(&paiton_install_argv(
+            Arg::S("qwen38".to_string()),
+            String::new(),
+            None,
+            String::new(),
+        ));
+        assert_eq!(&bare[0..2], &["bash".to_string(), script("install_paiton.sh")]);
+        assert_eq!(&bare[2..], &[("qwen38".to_string()), String::new()]);
+        // port/context go through str(x or ''), so a JSON number/bool arrives as
+        // text and never as a join error.
+        let full = argv(&paiton_install_argv(
+            Arg::S("qwen38".to_string()),
+            py_text(&serde_json::json!(8080)),
+            Some(&serde_json::json!("fp8")),
+            py_text(&serde_json::json!(true)),
+        ));
+        assert_eq!(
+            &full[2..],
+            [
+                "qwen38".to_string(),
+                "8080".to_string(),
+                "--kv-cache".to_string(),
+                "fp8".to_string(),
+                "--context".to_string(),
+                "True".to_string(),
+            ]
+        );
+        // An empty context string means the flag is absent, not empty-valued.
+        let no_ctx = paiton_install_argv(
+            Arg::S("qwen38".to_string()),
+            "8080".to_string(),
+            None,
+            String::new(),
+        );
+        assert!(!argv(&no_ctx).iter().any(|a| a == "--context"), "{no_ctx:?}");
+
+        // model/kv_cache are the body value itself, so a non-string keeps its
+        // argv position and python's `' '.join(cmd)` names that index.
+        let bad_kv = paiton_install_argv(
+            Arg::S("qwen38".to_string()),
+            String::new(),
+            Some(&serde_json::json!([1])),
+            String::new(),
+        );
+        assert_eq!(
+            arg_strings(&bad_kv).unwrap_err(),
+            "sequence item 5: expected str instance, list found"
+        );
+        let bad_model = paiton_install_argv(
+            arg_bad(&serde_json::json!({"a": 1})),
+            String::new(),
+            Some(&serde_json::json!([1])),
+            String::new(),
+        );
+        assert_eq!(
+            arg_strings(&bad_model).unwrap_err(),
+            "sequence item 2: expected str instance, dict found",
+            "join is left to right: the model wins"
+        );
+        // ... but port/context go through str(), and str() of a container is
+        // python's repr, not JSON: a dict arrives single-quoted with ', '.
+        assert_eq!(str_or_empty(Some(&serde_json::json!({"a": 1}))), "{'a': 1}");
+        assert_eq!(str_or_empty(Some(&serde_json::json!([1, "x"]))), "[1, 'x']");
+        assert_eq!(str_or_empty(Some(&serde_json::json!({}))), "", "empty is falsy");
+        assert_eq!(str_or_empty(Some(&serde_json::json!(false))), "");
+    }
+
+    #[test]
+    fn paiton_install_and_strata_tag_fail_where_python_hits_join() {
+        // Registered first, then 'failed': the API still answers with a job id,
+        // the log keeps only the header line, and the entry keeps the raw value.
+        let (job_id, log_file) =
+            start_paiton_install_job(&params(r#"{"model": {"a": 1}}"#)).unwrap();
+        let seen = with_registry(|r| {
+            r.jobs
+                .iter()
+                .find(|(id, _)| id == &job_id)
+                .map(|(_, j)| {
+                    (j.status.clone(), j.kind.clone(), j.model.clone(), j.detail.clone())
+                })
+        });
+        assert_eq!(
+            seen,
+            Some((
+                "failed".to_string(),
+                "paiton".to_string(),
+                Some(serde_json::json!({"a": 1})),
+                Some("sequence item 2: expected str instance, dict found".to_string()),
+            )),
+            "python stores params.get('model') in the entry, dict and all"
+        );
+        let text = std::fs::read_to_string(&log_file).unwrap_or_default();
+        assert!(text.starts_with("=== install started "), "{text:?}");
+        assert!(!text.contains("$ "), "join raised before the command line: {text:?}");
+
+        let (job_id, _) =
+            start_paiton_install_job(&params(r#"{"model": "qwen38", "kv_cache": [1]}"#)).unwrap();
+        let seen = with_registry(|r| {
+            r.jobs
+                .iter()
+                .find(|(id, _)| id == &job_id)
+                .map(|(_, j)| (j.status.clone(), j.detail.clone()))
+        });
+        assert_eq!(
+            seen,
+            Some((
+                "failed".to_string(),
+                Some("sequence item 5: expected str instance, list found".to_string())
+            ))
+        );
+
+        // strata's tag is raw too, and its entry has no model key at all.
+        let (job_id, _) = start_strata_install_job(&params(r#"{"tag": 5}"#)).unwrap();
+        let seen = with_registry(|r| {
+            r.jobs
+                .iter()
+                .find(|(id, _)| id == &job_id)
+                .map(|(_, j)| (j.status.clone(), j.kind.clone(), j.model.clone(), j.detail.clone()))
+        });
+        assert_eq!(
+            seen,
+            Some((
+                "failed".to_string(),
+                "strata".to_string(),
+                None,
+                Some("sequence item 2: expected str instance, int found".to_string())
+            ))
+        );
     }
 
     #[test]

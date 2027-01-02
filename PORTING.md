@@ -2845,3 +2845,85 @@ Gate: `tests/test_shell_parity_phase_q5.py` (relay byte-for-byte with the flag
 off; with it on: job kind, argv, log header, GET `model`, the strata service-key
 argv, checkout discovery, the gallery argv, the JSON argv blob compared against
 installer.py's live table, and every 409).
+
+## Phase Q.6 (2027-01-02) — the three install cards' own jobs
+
+| route | python | shell |
+|---|---|---|
+| `POST /api/installer/paiton` | `installer.start_paiton_job` | `installer_jobs::handle_paiton_install` |
+| `POST /api/installer/radiance` | `installer.start_radiance_job` | `installer_jobs::handle_radiance_install` |
+| `POST /api/installer/strata` | `installer.start_strata_job` | `installer_jobs::handle_strata_install` |
+
+Same `MANAGER_JOBS_OWNER=shell` switch as the rest of the job engine; all three
+answer 409 for every refusal. They are NOT `_build_install_cmd` kinds: each one
+owns an `_ACTIVE` slot, an id stem and a log stem (`paiton-<ts>` /
+`paiton_<ts>.log`, `radiance-…`, `strata-…`) and its own clash sentence
+"`<kind> install already running (job <id>)`" — the download siblings use the
+`*_download` slots, so an install never blocks a download (and the harness pins
+that).
+
+Pins:
+
+1. **`str()` versus the raw value.** Paiton's `port`/`context` go through
+   `str(x or '')`, so a JSON number/bool/dict/list reaches the script as text —
+   and `str()` of a container is python's **repr** (`{'a': 1}`, `[1, 'y']`), not
+   JSON, so the container branch goes through `auth_write::py_repr`. `model` and
+   `kv_cache` are the body value itself, and python dies **before** Popen:
+   `_job_worker` writes the log header, then builds `'$ ' + ' '.join(cmd)`, so a
+   non-string raises `sequence item <N>: expected str instance, <type> found`.
+   N is the item's index in the *whole* argv (`[bash, script, model, port]`, so
+   model=2, an added `--kv-cache x` puts kv_cache at 5), join is left-to-right
+   (a bad `model` hides a bad `kv_cache` behind it), the job has already
+   registered and lands in `failed` with that text, and its log keeps only the
+   header line — the `'$ …'` line is what raised. `os.path.basename(cmd[0])`,
+   which would have raised `expected str, bytes or os.PathLike object, not
+   <type>` first, sits inside the `with Popen(...)` block *after* Popen itself,
+   so it never runs. CPython 3.14 confirms the text and indices. Strata's `tag`
+   is raw too (index 2), and radiance has no body reads at all.
+2. **The job entry keeps the raw value.** `Job.model` is a JSON `Value`, not a
+   `String`: python stores `params.get('model')` in `JOBS[job_id]` whatever it
+   is, so `{"model": {"a": 1}}` comes back from `GET /api/installer/jobs` as
+   that object. Strata/radiance install entries have no `model` key at all.
+3. **Strata's tag is a host probe.** No `tag` → `loaders.strata.image_tag()`
+   (`regen::strata_image_tag()`), `''` when the family is unknown.
+4. **Radiance ignores the body** — no type-error path exists.
+
+### The bug this phase caught: installer scripts are not generated scripts
+
+`installer_jobs::scripts_dir()` resolved every `install_*.sh` / `run_*.sh` /
+`download_*.{sh,py}` through `regen::scripts_dir()`, i.e. config/platform.json's
+`generated_scripts_dir` = `<repo>/scripts/generated`. python resolves them
+against `SCRIPTS_DIR = Path(__file__).parent / 'scripts'` = `<repo>/scripts`;
+`scripts/generated/` holds only the `mgr_*_start/stop.sh` service pairs regen.rs
+writes. With the flag on, *every* P.3/P.4/Q.5 job would have exec'd a path that
+does not exist and failed instantly — invisible in the harness because its
+`Shell` fixture wrote its stubs into `scripts/generated/` too and the expectations
+were built from that same attribute. Both job fixtures
+(`test_shell_parity_phase_p3.py`, `test_shell_parity_phase_q4.py`'s shared
+`Shell`) now use `<repo>/scripts`, and `test_shell_parity_phase_q6.py` pins the
+script path directly: `"$ bash <repo>/scripts/install_radiance.sh"` and
+`"/scripts/generated/" not in line`.
+
+Gate: `tests/test_shell_parity_phase_q6.py` (relay byte-for-byte + body forwarded
+untouched with the flag off; with it on: script path, argv, job kind/id/log file,
+`model` present for paiton and absent for radiance/strata, the str()/repr
+stringification, the join TypeError family with its `detail` and log shape, every
+409 clash sentence, and the install/download slot independence). The same join
+correction was applied to Q.5's paiton-download mirror, pinned by
+`test_paiton_pull_with_a_non_string_model_fails_in_join`.
+
+### The second bug: same-second job ids need dict replacement, not push
+
+Job ids are `<stem>-<int(time.time())>`, so a double click registers the **same**
+id — and the same log file — twice. python's `JOBS` is a dict, so
+`JOBS[job_id] = {…}` replaces the entry where it sits. The Rust ledger is a
+`Vec`, and all four registration sites *pushed*: a collision left two entries
+under one id, `find(id)` returned the first, so `finish_failed` and the worker's
+status write mutated an entry nobody was watching while the caller's job stayed
+`running` forever (probe: three POSTs in one second, two `paiton-<same ts>`, one
+job never leaving `running`). Registration now goes through
+`installer_jobs::put_job`, which replaces by id and keeps the original position,
+like dict insertion order. Unit pin:
+`tests::put_job_replaces_a_colliding_id_in_place` — the registry is
+process-global under `cfg(test)`, so the test measures the colliding entry
+against its neighbours, not the whole table.

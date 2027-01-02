@@ -7,9 +7,10 @@ reached through the 22 card start routes, /api/installer/update,
 whole cluster relays (proved below, byte-identical, because a job must have
 exactly ONE ledger — the status route's 'jobs' key follows the same flag).
 
-The install scripts are generated into <repo>/scripts/generated/, and this
-harness owns the temp repo dir, so the "scripts" here are the harness's own —
-a sleep, a success, a missing file. Nothing real is installed, and the engine
+The install scripts live in <repo>/scripts/ (installer.py's SCRIPTS_DIR — the
+generated service pairs go in scripts/generated/, a different directory), and
+this harness owns the temp repo dir, so the "scripts" here are the harness's own
+— a sleep, a success, a missing file. Nothing real is installed, and the engine
 is still exercised end to end: argv, log header, pid, cancel signal, exit-code
 shapes (0 / 127 / -15), the clash guard, and the messages the UI reads.
 
@@ -118,7 +119,7 @@ class Shell:
         self.root = tmp / tag
         self.cfg = self.root / "config"
         self.home = self.root / "home"
-        self.scripts = self.root / "scripts" / "generated"
+        self.scripts = self.root / "scripts"
         for d in (self.cfg, self.home, self.scripts):
             d.mkdir(parents=True)
         (self.root / "VERSION").write_text("0.5.999\n")

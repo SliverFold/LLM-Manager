@@ -298,7 +298,7 @@ fn py_str_or_empty(v: &Value) -> String {
 
 /// Python's `repr()` for the container shapes, enough that the resulting text
 /// matches: single-quoted strings, `True`/`False`/`None`, ", " separators.
-fn py_repr(v: &Value) -> String {
+pub(crate) fn py_repr(v: &Value) -> String {
     match v {
         Value::Null => "None".into(),
         Value::Bool(b) => (if *b { "True" } else { "False" }).into(),

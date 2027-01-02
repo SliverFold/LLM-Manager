@@ -214,6 +214,23 @@ def test_paiton_has_no_catalog_check_like_python(live):
         f"{live.scripts / 'install_paiton.sh'}|nope  --download-only"]
 
 
+def test_paiton_pull_with_a_non_string_model_fails_in_join(live):
+    """python registers the job, then `' '.join(cmd)` raises — Popen never runs.
+
+    The entry keeps the raw body value (the dict sits in GET /jobs exactly as it
+    sits in python's JOBS dict) and the log holds only the header line, because
+    the '$ ' line is what raised.
+    """
+    r = live.post("/api/installer/paiton-download", {"model": {"a": 1}})
+    assert r.status_code == 200, r.text
+    job = live.wait_for(r.json()["job"], {"failed"})
+    assert job["model"] == {"a": 1}
+    assert job["detail"] == "sequence item 2: expected str instance, dict found", job
+    text = Path(job["log_file"]).read_text()
+    assert text.startswith("=== install started "), text
+    assert "$ " not in text, text
+
+
 def test_a_second_paiton_pull_is_refused_while_one_runs(live):
     first = live.post("/api/installer/paiton-download", {}).json()["job"]
     r = live.post("/api/installer/paiton-download", {})

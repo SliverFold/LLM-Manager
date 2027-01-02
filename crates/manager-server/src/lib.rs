@@ -854,6 +854,12 @@ pub async fn run() {
     .route("/api/installer/strata/download", axum::routing::post(installer_jobs::handle_strata_download).fallback(api_any))
     .route("/api/installer/comfyui/download", axum::routing::post(installer_jobs::handle_comfy_download).fallback(api_any))
     .route("/api/installer/media/download", axum::routing::post(installer_jobs::handle_media_download).fallback(api_any))
+    // Q.6: the three install cards that start their own job family (not
+    // _build_install_cmd): Paiton's install, Radiance's image pull, Strata's
+    // family-tag pull. Same MANAGER_JOBS_OWNER=shell switch as every other job.
+    .route("/api/installer/paiton", axum::routing::post(installer_jobs::handle_paiton_install).fallback(api_any))
+    .route("/api/installer/radiance", axum::routing::post(installer_jobs::handle_radiance_install).fallback(api_any))
+    .route("/api/installer/strata", axum::routing::post(installer_jobs::handle_strata_install).fallback(api_any))
     .route("/api/installer/vllm", axum::routing::post(installer_jobs::handle_vllm).fallback(api_any))
     .route("/api/installer/hermes", axum::routing::post(installer_jobs::handle_hermes).fallback(api_any))
     .route("/api/installer/hermes-desktop", axum::routing::post(installer_jobs::handle_hermes_desktop).fallback(api_any))

@@ -100,7 +100,7 @@ class Shell:
         self.root = tmp / tag
         self.cfg = self.root / "config"
         self.home = self.root / "home"
-        self.scripts = self.root / "scripts" / "generated"
+        self.scripts = self.root / "scripts"
         for d in (self.cfg, self.home, self.scripts):
             d.mkdir(parents=True)
         (self.root / "VERSION").write_text("0.5.999\n")
