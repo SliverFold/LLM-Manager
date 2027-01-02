@@ -245,6 +245,33 @@ def _xff_says_remote(request_obj):
                for a in (request_obj.headers.get('X-Forwarded-For') or '').split(','))
 
 
+def _wsgi_serve_kwargs(host, port):
+    """How the backend must be served so the gate can still see who called.
+
+    waitress (>= 2.1.2) DELETES X-Forwarded-For / -Proto from the WSGI environ
+    unless it runs behind a configured trusted_proxy — and this app configures
+    none. The gate reads XFF for exactly one thing: to mark a caller REMOTE
+    (Tailscale Serve stamps the real tailnet peer there; the dashboard relay
+    appends the peer it actually accepted). With the header gone, every LAN and
+    tailnet caller looks like this machine's own browser — the 0.5.626 locality
+    rule was exercised green in dev (Flask's app.run keeps headers) and inert in
+    every installed Manager. Keeping the header is safe: XFF only ever REFUSES,
+    never admits, so a forged one can mark an honest local caller remote but can
+    never make a remote caller look local.
+
+    Do NOT swap this for trusted_proxy=: that rewrites request.remote_addr FROM
+    the header and hands the writable header the position of socket truth.
+    """
+    kwargs = dict(host=host, port=port, threads=16)
+    try:
+        from waitress.adjustments import Adjustments
+        if hasattr(Adjustments, 'clear_untrusted_proxy_headers'):
+            kwargs['clear_untrusted_proxy_headers'] = False
+    except ImportError:
+        pass
+    return kwargs
+
+
 def _origin_ok(origin):
     """Browser Origin must be a local dashboard. A loopback name on ANY port
     is allowed (dev :3000, AppImage :3100, ...): the rebinding wall is the
@@ -19859,8 +19886,23 @@ if __name__ == '__main__':
     # drops connections under the dashboard's concurrent polling — the known
     # "connection failed" flicker while a model loads. waitress is a plain
     # dependency; dev mode (no waitress installed) still gets app.run.
+    #
+    # clear_untrusted_proxy_headers=False, and it is load-bearing. waitress
+    # (>= 2.1.2) DELETES X-Forwarded-For / -Proto from the WSGI environ for any
+    # caller that isn't a configured trusted_proxy, and nothing here is one.
+    # The security gate reads XFF for exactly one thing — to mark a caller
+    # REMOTE (Tailscale Serve stamps the real tailnet peer there, and the
+    # dashboard relay appends the peer it actually accepted) — so silently
+    # dropping the header made every LAN and tailnet caller look like this
+    # machine's own browser: the 0.5.626 rule was real, exercised in dev on
+    # app.run (which keeps headers), and inert in every installed Manager.
+    # Keeping the header is safe because XFF is only ever used to REFUSE, never
+    # to admit: a forged XFF can mark an honest caller remote, never a remote
+    # caller local. Do NOT replace this with trusted_proxy — that rewrites
+    # request.remote_addr from the header and puts the writable header back in
+    # the position of socket truth.
     try:
         from waitress import serve
-        serve(app, host=host, port=port, threads=16)
+        serve(app, **_wsgi_serve_kwargs(host, port))
     except ImportError:
         app.run(host=host, port=port, debug=False)
