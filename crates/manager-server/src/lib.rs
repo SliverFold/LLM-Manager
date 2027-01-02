@@ -768,6 +768,13 @@ pub async fn run() {
             "/api/hermes/profiles/vcc",
             post(hermes_write::handle_profiles_vcc).fallback(api_any),
         )
+        // Q.2: the same engine switch for ONE profile (the card's dropdown),
+        // where the route above sweeps every profile. One `hermes config set`
+        // subprocess, no in-process state, so the shell answers it.
+        .route(
+            "/api/installer/vcc/engine",
+            post(hermes_write::handle_vcc_engine).fallback(api_any),
+        )
         // Phase E.7: the compaction card's save. The shell ports the two
         // setters the card sends (hermes, vcc); a payload naming any other
         // target relays WHOLE so one writer owns the request.

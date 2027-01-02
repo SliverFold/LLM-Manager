@@ -467,6 +467,85 @@ pub async fn handle_profiles_vcc(
     .await
 }
 
+// ---------------------------------------------------------------------------
+// Q.2: POST /api/installer/vcc/engine — the card's per-profile engine switch.
+// app.py set_vcc_engine_endpoint -> installer.set_vcc_engine: the whitelist is
+// checked BEFORE the profile resolves, so a typo gets the 'unknown engine' text
+// and never touches a profile. The profile id is optional; '' means the sticky
+// default at the home root. Everything after the whitelist is the existing
+// set_vcc_engine above (same CLI, same HERMES_HOME pinning, same error texts).
+// ---------------------------------------------------------------------------
+
+pub async fn handle_vcc_engine(
+    State(proxy): State<proxy::Proxy>,
+    req: axum::extract::Request,
+) -> Response {
+    wall::serve_local_write_choice(proxy, req, MAX_WRITE_BODY, |b| {
+        wall::WriteChoice::Local(vcc_engine(&b))
+    })
+    .await
+}
+
+/// installer.set_vcc_engine's whitelist failure, spelled exactly: the value is
+/// Python-repr'd, so a missing key reads 'None' and a string keeps its quotes.
+fn vcc_engine_reject_message(v: Option<&Value>) -> String {
+    format!(
+        "unknown engine: {} (vcc | compressor)",
+        py_engine_repr(v)
+    )
+}
+
+/// Python's `{engine!r}` for the values a JSON body can carry here.
+fn py_engine_repr(v: Option<&Value>) -> String {
+    match v {
+        None => "None".into(),
+        Some(Value::String(s)) => crate::hermes_cli_write::py_repr_str(s),
+        Some(Value::Null) => "None".into(),
+        Some(Value::Bool(true)) => "True".into(),
+        Some(Value::Bool(false)) => "False".into(),
+        Some(Value::Number(n)) => n.to_string(),
+        Some(other) => crate::hermes_cli_write::py_repr_str(&other.to_string()),
+    }
+}
+
+/// Deviation from Flask, on purpose: app.py lets _hermes_profile_home RAISE on
+/// a profile id that fails the token class, which reaches the user as a bare
+/// 500. The shell answers 400 with the same words instead — the caller gave a
+/// bad id, and a 500 hides that. Everything else is byte-for-byte.
+fn vcc_engine(body: &[u8]) -> Response {
+    let data: Value =
+        serde_json::from_slice(body).unwrap_or_else(|_| Value::Object(Map::new()));
+    let engine_val = data.get("engine");
+    let engine = match engine_val.and_then(Value::as_str) {
+        Some(e @ ("vcc" | "compressor")) => e.to_string(),
+        _ => {
+            return config_read::json_status(
+                StatusCode::BAD_REQUEST,
+                json!({"success": false, "message": vcc_engine_reject_message(engine_val)}),
+            )
+        }
+    };
+    // body.get('profile') or '' — a null/empty/absent profile means default.
+    let profile = data.get("profile").and_then(Value::as_str).unwrap_or("");
+    let root = match hermes_card::hermes_root() {
+        Some(r) => r,
+        None => {
+            return config_read::json_status(
+                StatusCode::BAD_REQUEST,
+                json!({"success": false, "message": "no Hermes home"}),
+            )
+        }
+    };
+    let (ok, err) = set_vcc_engine(&engine, &root, profile);
+    if !ok {
+        return config_read::json_status(
+            StatusCode::BAD_REQUEST,
+            json!({"success": false, "message": err}),
+        );
+    }
+    config_read::json_response(json!({"success": true, "engine": engine}))
+}
+
 fn profiles_vcc(body: &[u8]) -> Response {
     let data: Value =
         serde_json::from_slice(body).unwrap_or_else(|_| Value::Object(Map::new()));
@@ -778,4 +857,26 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&base);
     }
+    #[test]
+    fn vcc_engine_whitelist_message_repros_python() {
+        // app.py: f'unknown engine: {engine!r} (vcc | compressor)' — the value
+        // goes through Python repr, so these three differ and a sloppy
+        // format!("{:?}") would get two of them wrong.
+        let missing: Option<Value> = None;
+        assert_eq!(
+            vcc_engine_reject_message(missing.as_ref()),
+            "unknown engine: None (vcc | compressor)"
+        );
+        let quoted = json!("vcc ");
+        assert_eq!(
+            vcc_engine_reject_message(Some(&quoted)),
+            "unknown engine: 'vcc ' (vcc | compressor)"
+        );
+        let number = json!(5);
+        assert_eq!(
+            vcc_engine_reject_message(Some(&number)),
+            "unknown engine: 5 (vcc | compressor)"
+        );
+    }
+
 }

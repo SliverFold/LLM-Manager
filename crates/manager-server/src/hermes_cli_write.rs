@@ -181,7 +181,7 @@ pub(crate) fn token_ok(s: &str) -> bool {
 /// Python's `repr(str)` as used by `'Unknown skin: %r' % name`: single
 /// quotes, backslash escapes; a value containing `'` but no `"` flips to
 /// double quotes exactly like CPython.
-fn py_repr_str(s: &str) -> String {
+pub(crate) fn py_repr_str(s: &str) -> String {
     if s.contains('\'') && !s.contains('"') {
         let mut alt = String::new();
         for c in s.chars() {

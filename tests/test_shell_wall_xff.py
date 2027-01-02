@@ -248,6 +248,28 @@ def test_paiton_endpoint_answered_locally_when_owner(shell_media_owner, route):
     assert body == {"success": False, "message": "docker not found"}, (route, body)
 
 
+def test_vcc_engine_write_is_gated(shell):
+    """A route whose gate is the older serve_local_write_choice helper still has
+    to refuse a remote caller before the hermes CLI subprocess. The engine value
+    is deliberately invalid: even if the wall ever opened, no profile config is
+    written and nothing on this box changes."""
+    r = requests.post(
+        f"{shell}/api/installer/vcc/engine", headers=REMOTE, json={"engine": "nope"}, timeout=10
+    )
+    assert r.status_code == 403, (r.status_code, r.text[:300])
+
+
+def test_vcc_engine_owner_answer_matches_python_byte_for_byte(shell):
+    """The shell answers this one from its own CLI port: Flask's reject text,
+    including the Python repr of the bad value."""
+    r = requests.post(f"{shell}/api/installer/vcc/engine", json={"engine": "nope"}, timeout=10)
+    assert r.status_code == 400, (r.status_code, r.text[:300])
+    assert r.json() == {
+        "success": False,
+        "message": "unknown engine: 'nope' (vcc | compressor)",
+    }, r.text[:300]
+
+
 def test_exempt_route_stays_open(shell):
     """The login screen reads /api/auth/status before anyone has a password, so
     app.py exempts it; the shell must not gate it into an unusable first run."""
