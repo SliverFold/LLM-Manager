@@ -8,7 +8,7 @@ the verbs that layer does not carry — so a route counts as SHELL when the shel
 registers its method, and as RELAY when it falls through to
 `/api/{*rest} -> any(api_any)`. Regenerate with `tools/gen_route_ledger.py`._
 
-**65 answered by the shell · 73 relayed to the Python backend · 138 non-GET routes**
+**66 answered by the shell · 72 relayed to the Python backend · 138 non-GET routes**
 
 | route | app.py handler | body | answers | why |
 |---|---|---|---|---|
@@ -106,7 +106,7 @@ registers its method, and as RELAY when it falls through to
 | `/api/media/radiance/start` POST | `radiance_media_start` | 34 ln | SHELL | `media_docker::handle_radiance_start` answers in the shell |
 | `/api/media/stop` POST | `media_stop` | 19 ln | SHELL | `media_docker::handle_media_stop` answers in the shell |
 | `/api/model-access/db` POST | `model_access_db` | 51 ln | RELAY | not registered — the generic relay answers |
-| `/api/model-access/friend` POST | `model_access_friend_mint` | 36 ln | RELAY | not registered — the generic relay answers |
+| `/api/model-access/friend` POST | `model_access_friend_mint` | 36 ln | SHELL | `model_access::handle_friend_mint` answers in the shell |
 | `/api/model-access/friend/revoke` POST | `model_access_friend_revoke` | 10 ln | SHELL | `model_access::handle_friend_revoke` answers in the shell |
 | `/api/model-access/key` POST | `model_access_key_mint` | 46 ln | SHELL | `model_access::handle_key_mint` answers in the shell |
 | `/api/model-access/key/delete` POST | `model_access_key_delete` | 10 ln | SHELL | `model_access::handle_key_delete` answers in the shell |
@@ -167,7 +167,7 @@ registers its method, and as RELAY when it falls through to
   registration — plus a job table the UI polls. Their read sides (last-logs, the
   Radiance model catalog, status snapshots) are already answered by the shell; what is
   left is the job engine itself (Phase I.4).
-- **21 small config/JSON writes**: the portable backlog — each one a validated
+- **20 small config/JSON writes**: the portable backlog — each one a validated
   body plus an atomic file rewrite, or a CLI subprocess whose sibling routes the shell
   already runs. `tools/write_route_triage.py` ranks them by what the handler's call
   closure touches; its `pure` column is a first filter, not a verdict —

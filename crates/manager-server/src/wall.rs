@@ -117,7 +117,9 @@ fn split_origin(origin: &str) -> Option<(String, String, Option<u16>)> {
         Some((h, p)) => (h, Some(p.parse::<u16>().ok()?)),
         None => (rest, None),
     };
-    let host = host.trim_matches(|c| c == '[' || c == ']').to_ascii_lowercase();
+    let host = host
+        .trim_matches(|c| c == '[' || c == ']')
+        .to_ascii_lowercase();
     Some((scheme.to_ascii_lowercase(), host, port))
 }
 
@@ -126,7 +128,8 @@ fn split_origin(origin: &str) -> Option<(String, String, Option<u16>)> {
 /// shell goes straight to getifaddrs).
 fn local_addrs() -> Vec<String> {
     static CACHE: OnceLock<Mutex<(Instant, Vec<String>)>> = OnceLock::new();
-    let cell = CACHE.get_or_init(|| Mutex::new((Instant::now() - Duration::from_secs(600), Vec::new())));
+    let cell =
+        CACHE.get_or_init(|| Mutex::new((Instant::now() - Duration::from_secs(600), Vec::new())));
     let mut g = cell.lock().unwrap();
     if g.0.elapsed() > Duration::from_secs(300) || g.1.is_empty() {
         let ips = iface_v4();
@@ -196,7 +199,8 @@ fn iface_v4() -> Vec<String> {
 /// cached 60 s exactly like app.py's _ts_state. '' when tailscale is absent.
 fn ts_host() -> String {
     static CACHE: OnceLock<Mutex<(Instant, String)>> = OnceLock::new();
-    let cell = CACHE.get_or_init(|| Mutex::new((Instant::now() - Duration::from_secs(120), String::new())));
+    let cell = CACHE
+        .get_or_init(|| Mutex::new((Instant::now() - Duration::from_secs(120), String::new())));
     let mut g = cell.lock().unwrap();
     if g.0.elapsed() > Duration::from_secs(60) {
         g.0 = Instant::now();
@@ -206,7 +210,11 @@ fn ts_host() -> String {
 }
 
 fn tailscale_host() -> String {
-    let out = match std::process::Command::new("tailscale").arg("status").arg("--json").output() {
+    let out = match std::process::Command::new("tailscale")
+        .arg("status")
+        .arg("--json")
+        .output()
+    {
         Ok(o) if o.status.success() => o.stdout,
         _ => return String::new(),
     };
@@ -294,7 +302,9 @@ pub fn host_ok_local(host: &str) -> bool {
         Some((h, p)) if p.parse::<u16>().is_ok() => (h, p),
         _ => (host, ""),
     };
-    let name = name.trim_matches(|c| c == '[' || c == ']').to_ascii_lowercase();
+    let name = name
+        .trim_matches(|c| c == '[' || c == ']')
+        .to_ascii_lowercase();
     if name.is_empty() {
         return true; // no Host hostname: urlsplit('//' + host).hostname is None
     }
@@ -329,7 +339,9 @@ fn ts_serve_host_ok(host: &str, peer: SocketAddr) -> bool {
         Some((h, p)) if p.parse::<u16>().is_ok() => (h, p),
         _ => (host, ""),
     };
-    let name = name.trim_matches(|c| c == '[' || c == ']').to_ascii_lowercase();
+    let name = name
+        .trim_matches(|c| c == '[' || c == ']')
+        .to_ascii_lowercase();
     name == ts.to_ascii_lowercase()
 }
 
@@ -401,8 +413,15 @@ pub(crate) fn security_env_value(key: &str) -> String {
 /// restart), file second (hand-edited security.env in run modes that never
 /// load it). '' means off.
 pub fn wall_local_browser() -> bool {
-    let v = std::env::var("MANAGER_WALL_LOCAL_BROWSER").unwrap_or_default().trim().to_ascii_lowercase();
-    let v = if !v.is_empty() { v } else { security_env_value("MANAGER_WALL_LOCAL_BROWSER").to_ascii_lowercase() };
+    let v = std::env::var("MANAGER_WALL_LOCAL_BROWSER")
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    let v = if !v.is_empty() {
+        v
+    } else {
+        security_env_value("MANAGER_WALL_LOCAL_BROWSER").to_ascii_lowercase()
+    };
     v == "1" || v == "true" || v == "yes" || v == "on"
 }
 
@@ -427,7 +446,11 @@ pub fn auth_json_path() -> Option<std::path::PathBuf> {
 }
 
 pub fn net_key_active() -> bool {
-    if !std::env::var("MANAGER_TOKEN").unwrap_or_default().trim().is_empty() {
+    if !std::env::var("MANAGER_TOKEN")
+        .unwrap_or_default()
+        .trim()
+        .is_empty()
+    {
         return true;
     }
     if !security_env_value("MANAGER_TOKEN").is_empty() {
@@ -438,7 +461,11 @@ pub fn net_key_active() -> bool {
     if let Some(auth) = auth_json_path() {
         if let Ok(txt) = std::fs::read_to_string(auth) {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
-                if v.get("token_hash").and_then(|h| h.as_str()).map(|h| !h.is_empty()).unwrap_or(false) {
+                if v.get("token_hash")
+                    .and_then(|h| h.as_str())
+                    .map(|h| !h.is_empty())
+                    .unwrap_or(false)
+                {
                     return true;
                 }
             }
@@ -467,7 +494,9 @@ pub fn front_deny(peer: SocketAddr, headers: &HeaderMap) -> Option<Response> {
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
     if !origin_ok(origin) {
-        return Some(flask_forbidden_json("blocked: browser Origin is not the Manager dashboard"));
+        return Some(flask_forbidden_json(
+            "blocked: browser Origin is not the Manager dashboard",
+        ));
     }
     if caller_is_local(peer, headers) {
         let host = headers
@@ -492,7 +521,10 @@ pub fn front_deny(peer: SocketAddr, headers: &HeaderMap) -> Option<Response> {
 pub fn gate_headers(headers: &HeaderMap, peer: SocketAddr) -> Vec<(&'static str, String)> {
     let mut out = vec![
         ("x-manager-proxy", "1".to_string()),
-        ("x-manager-remote", crate::proxy::stamp_remote(peer, headers)),
+        (
+            "x-manager-remote",
+            crate::proxy::stamp_remote(peer, headers),
+        ),
     ];
     for name in [
         "x-manager-token",
@@ -520,7 +552,10 @@ pub enum Probe {
 
 pub async fn probe(proxy: &Proxy, headers: &HeaderMap, peer: SocketAddr) -> Probe {
     let hs = gate_headers(headers, peer);
-    match proxy.relay("/api/authorize", reqwest::Method::GET, hs, None).await {
+    match proxy
+        .relay("/api/authorize", reqwest::Method::GET, hs, None)
+        .await
+    {
         Ok((status, bytes, ctype)) => {
             if status.is_success() {
                 Probe::Allowed
@@ -559,10 +594,7 @@ pub fn deny_when_backend_down(peer: SocketAddr, headers: &HeaderMap) -> Option<R
     // Local caller: the gate's local-browser pass applies unless
     // wall_local_browser is on (then a browser without a verified token is
     // stopped; a script still passes — 'local scripts/CLIs keep working').
-    if net_key_active()
-        && wall_local_browser()
-        && headers.contains_key("sec-fetch-mode")
-    {
+    if net_key_active() && wall_local_browser() && headers.contains_key("sec-fetch-mode") {
         return Some(flask_forbidden_json(net_pw_message()));
     }
     None
@@ -583,10 +615,7 @@ pub async fn serve_local_write(
     body_limit: usize,
     write: impl FnOnce(axum::body::Bytes) -> Response,
 ) -> Response {
-    serve_local_write_choice(proxy, req, body_limit, |b| {
-        WriteChoice::Local(write(b))
-    })
-    .await
+    serve_local_write_choice(proxy, req, body_limit, |b| WriteChoice::Local(write(b))).await
 }
 
 /// Either answer from the shell's own state or hand the SAME request to the
@@ -607,6 +636,50 @@ pub async fn serve_local_write_choice(
     decide: impl FnOnce(axum::body::Bytes) -> WriteChoice,
 ) -> Response {
     serve_local_write_choice_async(proxy, req, body_limit, |b| async move { decide(b) }).await
+}
+
+/// The read-side twin of `serve_local_write_choice_async`, for a GET whose
+/// local answer has to await (engine probes) and may write something on the way
+/// (`/api/model-access/friend/script` hands an older friend row a `dl` token,
+/// app.py:7950). `decide` returns `None` for "this answer needs the backend",
+/// and the untouched request is forwarded. The gate runs before `decide`, so a
+/// caller the wall refuses never touches the store.
+pub async fn serve_local_read_choice_async<F>(
+    proxy: Proxy,
+    req: axum::extract::Request,
+    decide: impl FnOnce() -> F,
+) -> Response
+where
+    F: std::future::Future<Output = Option<Response>>,
+{
+    let peer = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ci| ci.0)
+        .unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], 0)));
+    let (parts, body) = req.into_parts();
+    let headers = parts.headers.clone();
+    if let Some(deny) = front_deny(peer, &headers) {
+        return deny;
+    }
+    let allowed = match probe(&proxy, &headers, peer).await {
+        Probe::Allowed => true,
+        Probe::Denied(status, bytes, ctype) => {
+            return (status, [(header::CONTENT_TYPE, ctype)], bytes).into_response()
+        }
+        Probe::Down => deny_when_backend_down(peer, &headers).is_none(),
+    };
+    if !allowed {
+        return deny_when_backend_down(peer, &headers)
+            .unwrap_or_else(|| (StatusCode::FORBIDDEN).into_response());
+    }
+    match decide().await {
+        Some(r) => r,
+        None => {
+            let req = axum::http::Request::from_parts(parts, body);
+            proxy.forward(req, peer).await
+        }
+    }
 }
 
 /// The same gate for a local answer that has to await on the way to the disk.
@@ -669,7 +742,11 @@ where
     }
 }
 
-pub async fn serve_local_gated(local: Option<Response>, proxy: Proxy, req: axum::extract::Request) -> Response {
+pub async fn serve_local_gated(
+    local: Option<Response>,
+    proxy: Proxy,
+    req: axum::extract::Request,
+) -> Response {
     let peer = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
@@ -684,12 +761,9 @@ pub async fn serve_local_gated(local: Option<Response>, proxy: Proxy, req: axum:
             Some(r) => r,
             None => proxy.forward(forwardable(req), peer).await,
         },
-        Probe::Denied(status, bytes, ctype) => (
-            status,
-            [(header::CONTENT_TYPE, ctype)],
-            bytes,
-        )
-            .into_response(),
+        Probe::Denied(status, bytes, ctype) => {
+            (status, [(header::CONTENT_TYPE, ctype)], bytes).into_response()
+        }
         Probe::Down => {
             if let Some(deny) = deny_when_backend_down(peer, &headers) {
                 return deny;
@@ -745,7 +819,10 @@ mod tests {
         h.insert("x-forwarded-for", HeaderValue::from_static("100.64.5.6"));
         assert!(xff_says_remote(&h));
         // forged first hop with a local prefix: EVERY entry is checked
-        h.insert("x-forwarded-for", HeaderValue::from_static("127.0.0.1, 192.168.1.9"));
+        h.insert(
+            "x-forwarded-for",
+            HeaderValue::from_static("127.0.0.1, 192.168.1.9"),
+        );
         assert!(xff_says_remote(&h));
     }
 
@@ -789,7 +866,10 @@ mod tests {
         if ts.is_empty() {
             // No tailnet on this machine (CI): the arm must stay inert, and the
             // Serve name must not be special-cased into a pass.
-            assert!(!ts_serve_host_ok("some-box.ts.net:9443", peer("127.0.0.1:5555")));
+            assert!(!ts_serve_host_ok(
+                "some-box.ts.net:9443",
+                peer("127.0.0.1:5555")
+            ));
             return;
         }
         // The owner's browser on this box, arriving through Serve's loopback hop.
@@ -799,8 +879,14 @@ mod tests {
         ));
         assert!(ts_serve_host_ok(&ts, peer("127.0.0.1:5555")));
         // Another tailnet machine's name, or any other domain, is still rebinding.
-        assert!(!ts_serve_host_ok("other-box.ts.net:9443", peer("127.0.0.1:5555")));
-        assert!(!ts_serve_host_ok("evil.example:9443", peer("127.0.0.1:5555")));
+        assert!(!ts_serve_host_ok(
+            "other-box.ts.net:9443",
+            peer("127.0.0.1:5555")
+        ));
+        assert!(!ts_serve_host_ok(
+            "evil.example:9443",
+            peer("127.0.0.1:5555")
+        ));
         // Only the Serve hop's own loopback socket qualifies; a LAN socket with
         // the same Host header does not.
         assert!(!ts_serve_host_ok(
@@ -813,7 +899,10 @@ mod tests {
             header::HOST,
             HeaderValue::from_str(&format!("{}:9443", ts)).unwrap(),
         );
-        h.insert(header::ORIGIN, HeaderValue::from_str(&format!("https://{ts}")).unwrap());
+        h.insert(
+            header::ORIGIN,
+            HeaderValue::from_str(&format!("https://{ts}")).unwrap(),
+        );
         h.insert("sec-fetch-mode", HeaderValue::from_static("navigate"));
         h.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
         assert!(
@@ -848,7 +937,10 @@ mod tests {
         assert!(front_deny(peer("127.0.0.1:5555"), &h).is_none());
         assert!(!caller_is_local(peer("127.0.0.1:5555"), &h));
         assert!(caller_is_local(peer("127.0.0.1:5555"), &HeaderMap::new()));
-        assert!(!caller_is_local(peer("192.168.1.9:5555"), &HeaderMap::new()));
+        assert!(!caller_is_local(
+            peer("192.168.1.9:5555"),
+            &HeaderMap::new()
+        ));
     }
 
     #[test]

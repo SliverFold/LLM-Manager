@@ -26,18 +26,18 @@ use tower::ServiceExt;
 use tower_http::services::ServeDir;
 
 pub mod alerts_write;
-pub mod autostart;
 pub mod auth_write;
+pub mod autostart;
 pub mod basalt;
 pub mod benchmarks;
 #[cfg(unix)]
 pub mod comfyui;
 pub mod config_read;
 pub mod config_write;
-mod gpu_state;
 pub mod flask_json;
 #[cfg(unix)]
 pub mod gallery;
+mod gpu_state;
 pub mod hermes_card;
 pub mod hermes_cli_write;
 #[cfg(unix)] // regen + POSIX side effects only; the python backend owns this on Windows
@@ -72,50 +72,51 @@ pub mod model_write;
 // Phase D.18: the Radiance card's model list (/api/installer/radiance/models) —
 // a generated copy of installer.RADIANCE_MODELS plus one exists() per model, so
 // the selector fills in without a backend.
-pub mod radiance;
-pub mod radiance_catalog;
-pub mod searxng;
 /// The engine context probe (`app.py:live_context`) — D.7 groundwork, not yet
 /// wired into a route; see the module docs.
 pub mod live_ctx;
 #[cfg(unix)]
 pub mod media_backends_gen;
 pub mod media_docker;
+pub mod radiance;
+pub mod radiance_catalog;
+pub mod searxng;
 // Phase N.1: the model-access revokes (the LiteLLM admin-API client lives
 // here; the mints and the gateway's own lifecycle do not).
-pub mod model_access;
+pub mod friend_scripts;
 pub mod launcher;
+pub mod loader_perf_gen;
 #[cfg(unix)]
 pub mod loader_schemas_gen;
-pub mod loader_perf_gen;
-pub mod paiton_catalog_gen;
-mod regen;
 #[cfg(unix)]
 pub mod media_track;
+pub mod model_access;
 pub mod net_status;
-pub mod procs;
-pub mod poller;
+pub mod paiton_catalog_gen;
 pub mod peers;
+pub mod poller;
+pub mod procs;
+mod regen;
 // Phase G.4: the OpenViking cluster under MANAGER_OPENVIKING_OWNER=shell.
 // POSIX-only module: on Windows the routes are never registered and the
 // generic relay answers, like the ledger/peers routes pre-flag.
 #[cfg(unix)]
 pub mod openviking;
 pub mod proxy;
+pub mod service_cfg;
+pub mod service_logs;
 pub mod services;
+pub mod settings_write;
+pub mod sha256;
+pub mod stack_backup;
 pub mod stale;
 pub mod system_state;
 pub mod tailscale;
-pub mod service_cfg;
-pub mod settings_write;
-pub mod sha256;
-pub mod service_logs;
-pub mod stack_backup;
-pub mod watchdog;
 pub mod totals_ledger;
 pub mod updater;
 pub mod updater_write;
 pub mod wall;
+pub mod watchdog;
 
 /// Shared serialization for unit tests that mutate PROCESS env (HOME,
 /// MANAGER_REPO_DIR, APPIMAGE, owner flags...). env is process-global, so
@@ -141,10 +142,7 @@ pub mod test_env {
     impl EnvRestore {
         pub fn new(keys: &'static [&'static str]) -> Self {
             Self {
-                saved: keys
-                    .iter()
-                    .map(|k| (*k, std::env::var_os(k)))
-                    .collect(),
+                saved: keys.iter().map(|k| (*k, std::env::var_os(k))).collect(),
             }
         }
     }
@@ -240,7 +238,7 @@ async fn shell_info() -> impl IntoResponse {
             "GET /api/media/gallery + /thumb + /file + /preview + /codec-test.mp4 + POST /trash + /reveal (F.2b: under MANAGER_GALLERY_OWNER=shell the shell scans the same roots (comfy three + every non-llm-kind backend x six probed subdirs + platform.json custom dirs), keeps the same single global 60 s scan cache that the route filters and sorts after, writes thumbs/previews into the repo's media-thumbs|media-previews caches with the same sha1 keys, serves file/preview Range'd, moves to the real XDG trash with trashinfo, and picks the reveal finder with the same DISPLAY/wayland cascade; unset flag = relay untouched, Windows = never registered)",
             "GET /api/auth/status (gate-exempt like app.py: header walls only)",
             "POST /api/auth/{set-token,clear-token} (auth.json rewritten as app.py's _auth_set dumps it: flat separators, call-order keys, 0600, only sha256(token) on disk; 8\u{2013}128 printable characters, 409 while MANAGER_TOKEN owns the password)",
-            "POST /api/auth/wall-local (config/security.env rewritten in _read/_write_security_env's order, comments and bare lines dropped like Python drops them; refused with a 409 until a password exists)", 
+            "POST /api/auth/wall-local (config/security.env rewritten in _read/_write_security_env's order, comments and bare lines dropped like Python drops them; refused with a 409 until a password exists)",
             "GET /api/phone-access",
             "GET /api/network-info",
             "GET /api/gpu (amdgpu sysfs + rocm-smi card names, hourly cache — E.5 answered always, not just when the backend is down)",
@@ -379,7 +377,10 @@ pub async fn run() {
 
     let app = Router::new()
         .route("/.shell/info", get(shell_info))
-        .route("/.shell/probes/installer-status", get(shell_probes_installer_status))
+        .route(
+            "/.shell/probes/installer-status",
+            get(shell_probes_installer_status),
+        )
         .route(
             "/api/autostart",
             get(autostart::handle_get).post(autostart::handle_post),
@@ -465,10 +466,7 @@ pub async fn run() {
             "/api/basalt/bench/results",
             get(basalt::handle_bench_results),
         )
-        .route(
-            "/api/basalt/bench/apply",
-            post(basalt::handle_bench_apply),
-        )
+        .route("/api/basalt/bench/apply", post(basalt::handle_bench_apply))
         .route("/api/basalt/opencode", post(basalt::handle_opencode_post))
         // Phase D.4: the log tails. Same rule as above — GET only; any other
         // method on the same path relays, so there is still exactly one writer.
@@ -571,10 +569,7 @@ pub async fn run() {
             "/api/installer/searxng/toggle",
             axum::routing::post(searxng::handle_toggle).fallback(api_any),
         )
-        .route(
-            "/api/benchmarks/results",
-            get(benchmarks::handle_results),
-        )
+        .route("/api/benchmarks/results", get(benchmarks::handle_results))
         // Phase D.19: the scorecard. Same archive directory and the same
         // Benchmark Center JSON store the backend reads; the only thing the
         // shell cannot know is bench_reference.json, which is why the route
@@ -748,24 +743,15 @@ pub async fn run() {
         // dashboard asks every 2 s and the backend spent ~5 ms of CPU per poll
         // producing the same numbers. It still relays where sysfs has no answers
         // (no amdgpu files, or a non-Linux box), and the gate runs either way.
-        .route(
-            "/api/gpu",
-            get(gpu_state::handle_sysfs_or_relay),
-        )
+        .route("/api/gpu", get(gpu_state::handle_sysfs_or_relay))
         // Phase D.8: the dashboard poll. Relay while the backend is up; answer
         // it ourselves from services.json + our own probes only when nothing is
         // listening on the backend port at all.
-        .route(
-            "/api/services",
-            get(services::handle_relay_or_local),
-        )
+        .route("/api/services", get(services::handle_relay_or_local))
         // Phase D.9 built this as the dead-backend answer; Phase E.6 promoted
         // it for the same reason as /api/gpu — the stat bar polls it, and
         // /proc + /sys already hold the numbers.
-        .route(
-            "/api/system",
-            get(system_state::handle_local_or_relay),
-        )
+        .route("/api/system", get(system_state::handle_local_or_relay))
         // Phase D.10: routes whose payload only Python can produce. Relayed
         // byte-for-byte while the backend answers; when nothing is listening on
         // its port, the shell replays the last answer that backend really gave
@@ -901,6 +887,36 @@ pub async fn run() {
         app.route(
             "/api/model-access/key",
             axum::routing::post(model_access::handle_key_mint).fallback(api_any),
+        )
+    } else {
+        app
+    };
+    // Phase N.2b: the friend mint and the two ways its script is handed out —
+    // the panel's GET (which also mints a download token for old rows) and the
+    // typed one-liner under /api/fs. All three need `_litellm_router_config`
+    // (live cards + engine /v1/models probes), which is why they waited for it;
+    // `model_access::router_knowable()` still relays when the config tree is
+    // unknown to this shell.
+    let app = if model_access::owner_flag() {
+        app.route(
+            "/api/model-access/friend",
+            axum::routing::post(model_access::handle_friend_mint).fallback(api_any),
+        )
+        .route(
+            "/api/model-access/friend/script",
+            get(model_access::handle_friend_script).fallback(api_any),
+        )
+    } else {
+        app
+    };
+    // `/api/fs/<slug>/<token>.<ext>` is the bearer-URL route: app.py:334 returns
+    // from the gate BEFORE the Manager token check, because the friend fetching
+    // it has no token by design — the unguessable path token is the credential.
+    // So the handler runs only the front door (cross-site + rebinding) itself.
+    let app = if model_access::owner_flag() {
+        app.route(
+            "/api/fs/{slug}/{spec}",
+            get(model_access::handle_fs_fetch).fallback(api_any),
         )
     } else {
         app

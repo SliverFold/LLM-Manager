@@ -183,7 +183,16 @@ def gw():
     try:
         yield srv
     finally:
+        # `gw_down` re-bound this object to a NEW listening socket and never
+        # closed it, so closing `srv`'s original socket is not enough: the port
+        # stayed occupied and the next module's fixture saw a busy :4000 and
+        # yielded None (live mode) instead of a stub. shutdown() stops whichever
+        # serve_forever loop is running now; server_close() frees that socket.
         srv.shutdown()
+        try:
+            srv.server_close()
+        except OSError:
+            pass
         t.join(timeout=5)
         srv.server_close()
 
@@ -497,7 +506,11 @@ def test_key_delete_with_gateway_down(tmp_path, monkeypatch, gw_down):
     assert r["shell"]["status"] == r["oracle"]["status"]
     assert r["shell"]["body"] == r["oracle"]["body"], (r["shell"]["body"],
                                                        r["oracle"]["body"])
-    assert "\u2014".encode() in r["shell"]["body"]
+    # The em dash is there, but JSON-escaped: app.py's jsonify and the crate's
+    # responder both write \u2014 — which is what the byte comparison above
+    # already pins. A raw em dash in either body would break THAT.
+    assert b"\\u2014" in r["shell"]["body"], r["shell"]["body"]
+    assert "\u2014".encode() not in r["shell"]["body"], "escaped, not raw"
 
 
 def test_key_delete_mints_a_master_key_like_app_py(tmp_path, monkeypatch, gw):
@@ -629,6 +642,10 @@ def test_revoke_without_a_gateway(tmp_path, monkeypatch, gw_down):
     assert json.loads(r["friends_shell"]) == [ROW_B, ROW_C]
 
 
+@pytest.mark.skipif(os.geteuid() == 0,
+                    reason="a user-namespace sandbox runs as uid 0: CAP_DAC_OVERRIDE "
+                           "keeps a 0555 store writable, so the denial app.py "
+                           "raises cannot happen (run this file unsandboxed)")
 def test_revoke_on_an_unwritable_store(tmp_path, monkeypatch, gw):
     """Both engines must answer the write failure the same way. app.py
     truncates the file before failing where the shell renames over it, so the
