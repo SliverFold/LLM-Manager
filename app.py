@@ -13105,6 +13105,23 @@ def set_service_shim(service_key):
     return jsonify({'success': True, 'on': on})
 
 
+@app.route('/api/shim/ensure-from-shell', methods=['POST'])
+def ensure_shim_from_shell():
+    """Q.13: the Rust shell answers the throughput card's shim toggle now, but
+    the shim PROCESS stays here — _ensure_shim reaps the listener by PORT,
+    writes config/shim_config.json, debounces spawns by 6 s and honours
+    LLM_MANAGER_NO_SHIM / LLM_MANAGER_RUST_SHIM=external, all of which decide
+    about another process's ports. So the shell writes the card flag and rings
+    this bell. Loopback only, same rule as /api/alerts/raise."""
+    if request.remote_addr not in ('127.0.0.1', '::1'):
+        return jsonify({'success': False, 'message': 'loopback only'}), 403
+    try:
+        _ensure_shim()
+    except Exception:
+        pass
+    return jsonify({'success': True})
+
+
 @app.route('/api/service/<service_key>/metrics')
 def get_service_metrics(service_key):
     """Unified live stats for any service — dispatches on the service's loader.

@@ -595,6 +595,15 @@ pub async fn run() {
             "/api/service/{key}/perf-preset",
             axum::routing::post(service_cfg::perf_preset).fallback(api_any),
         )
+        // Q.13: the throughput card's shim toggle. The write is one more
+        // services.json edit, but the shim PROCESS is app.py's (it reaps the
+        // listener by port and honours NO_SHIM / RUST_SHIM=external), so the
+        // shell saves and then rings /api/shim/ensure-from-shell — AFTER the
+        // save, because the bell's whole job is to re-read what was just written.
+        .route(
+            "/api/service/{key}/shim",
+            axum::routing::post(service_cfg::shim_toggle).fallback(api_any),
+        )
         // M.2: the Chat-button harness picker. Same services.json edit as the
         // family above, but app.py tears the OLD harness down before it saves
         // and that teardown lives in the backend's process, so this route rings

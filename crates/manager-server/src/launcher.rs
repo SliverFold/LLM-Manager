@@ -65,6 +65,20 @@ pub(crate) async fn ring_stop_harness(key: &str) {
     stop_harness(&http_client(), key).await;
 }
 
+/// Q.13: the throughput card's shim-toggle bell (app.py's
+/// `ensure_shim_from_shell`). `_ensure_shim` is the only shim supervisor: it
+/// reaps the listener by PORT, writes config/shim_config.json, debounces
+/// spawns by 6 s and stands down entirely under LLM_MANAGER_NO_SHIM or
+/// LLM_MANAGER_RUST_SHIM=external — every one of those decides about another
+/// process's ports, so the shell writes the card flag and rings instead.
+/// A failure is only logged: app.py also re-ensures on every metrics route.
+pub(crate) async fn ring_shim_ensure() {
+    let url = format!("{}/api/shim/ensure-from-shell", backend_base());
+    if let Err(e) = http_client().post(&url).body("{}").send().await {
+        eprintln!("launcher: shim ensure bell could not reach the backend: {e}");
+    }
+}
+
 /// The other half of app.py's gateway bell: the table sync is app.py's
 /// debounced `_litellm_routes_may_have_changed`, and the Cloud card's writes
 /// (O.1) ring it by POSTing /api/gateway/routes-changed (app.py:8908, which

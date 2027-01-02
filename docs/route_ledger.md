@@ -8,7 +8,7 @@ the verbs that layer does not carry — so a route counts as SHELL when the shel
 registers its method, and as RELAY when it falls through to
 `/api/{*rest} -> any(api_any)`. Regenerate with `tools/gen_route_ledger.py`._
 
-**119 answered by the shell · 19 relayed to the Python backend · 138 non-GET routes**
+**120 answered by the shell · 19 relayed to the Python backend · 139 non-GET routes**
 
 | route | app.py handler | body | answers | why |
 |---|---|---|---|---|
@@ -132,7 +132,7 @@ registers its method, and as RELAY when it falls through to
 | `/api/service/<service_key>/remove` POST | `remove_service` | 67 ln | RELAY | not registered — the generic relay answers |
 | `/api/service/<service_key>/reset-params` POST | `reset_service_params` | 14 ln | SHELL | `service_cfg::reset_params` answers in the shell |
 | `/api/service/<service_key>/settings` POST | `set_service_settings` | 10 ln | SHELL | `service_cfg::settings` answers in the shell |
-| `/api/service/<service_key>/shim` POST | `set_service_shim` | 16 ln | RELAY | not registered — the generic relay answers |
+| `/api/service/<service_key>/shim` POST | `set_service_shim` | 16 ln | SHELL | `service_cfg::shim_toggle` answers in the shell (falls back to the backend only if the shell has no config tree of its own) |
 | `/api/service/<service_key>/start` POST | `start_service` | 325 ln | SHELL | `launcher::handle_start` answers in the shell |
 | `/api/service/<service_key>/stop` POST | `stop_service` | 121 ln | SHELL | `launcher::handle_stop` answers in the shell |
 | `/api/service/<service_key>/stop-harness` POST | `stop_harness_from_shell` | 8 ln | RELAY | loopback-only by design — the shell calls it so app.py can stop the chat harness processes it launched |
@@ -141,6 +141,7 @@ registers its method, and as RELAY when it falls through to
 | `/api/services/<service_key>/chat-harness` POST | `set_chat_harness` | 15 ln | SHELL | `service_cfg::chat_harness` answers in the shell (falls back to the backend only if the shell has no config tree of its own) |
 | `/api/services/generate` POST | `generate_service` | 87 ln | RELAY | not registered — the generic relay answers |
 | `/api/settings` POST | `update_settings` | 37 ln | SHELL | `settings_write::handle_update` answers in the shell |
+| `/api/shim/ensure-from-shell` POST | `ensure_shim_from_shell` | 13 ln | RELAY | not registered — the generic relay answers |
 | `/api/stop_all` POST | `stop_all` | 10 ln | SHELL | `launcher::handle_stop_all` answers in the shell |
 | `/api/tailscale/serve` POST | `tailscale_serve_post` | 72 ln | SHELL | `tailscale::handle_serve_post` answers in the shell |
 | `/api/theme/hermes` POST | `theme_hermes_set` | 28 ln | SHELL | `hermes_cli_write::handle_theme_set` answers in the shell |

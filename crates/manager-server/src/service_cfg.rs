@@ -1174,6 +1174,94 @@ pub async fn perf_preset(
 const CHAT_HARNESS_KINDS: [&str; 6] =
     ["hermes", "opencode", "openclaw", "openhands", "localai", "litellm"];
 
+/// POST /api/service/<key>/shim (app.py:13089). The throughput card's
+/// enrol/withdraw toggle: `metrics_shim` set on the card, services.json saved,
+/// then the shim restarted so its listeners match the cards that want one
+/// (cards sharing an engine port share one listener, which is why the restart
+/// is app.py's decision and not this one's).
+///
+/// Written against the same primitives as `edit_card` rather than through it,
+/// because two details of this route differ from the rest of the family:
+///   * app.py's 404 message here is `unknown service`, not the `Service not
+///     found` the other card routes answer.
+///   * a card that is not a dict passes `service_key in SERVICES` and then
+///     crashes on `SERVICES[key]['metrics_shim'] = on` — a TypeError the global
+///     errorhandler answers as the 500 envelope, with nothing written and no
+///     bell. `edit_card` would call that card a 404.
+///
+/// The restart is a bell, not a command (see launcher::ring_shim_ensure), and
+/// it rings AFTER the save, which is app.py's order: the shim re-reads the
+/// targets file, so it has to see the flag the shell just wrote.
+pub async fn shim_toggle(
+    State(proxy): State<proxy::Proxy>,
+    AxPath(key): AxPath<String>,
+    req: axum::extract::Request,
+) -> Response {
+    let Some(dir) = config_read::paths().config_dir.clone() else {
+        let peer = req
+            .extensions()
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .map(|ci| ci.0)
+            .unwrap_or_else(|| std::net::SocketAddr::from(([127, 0, 0, 1], 0)));
+        return proxy.forward(req, peer).await;
+    };
+    let path = dir.join("services.json");
+    wall::serve_local_write_choice_async(proxy, req, MAX_WRITE_BODY, move |body| async move {
+        let local = |r: Response| wall::WriteChoice::Local(r);
+        let unknown = || {
+            config_read::json_status(
+                StatusCode::NOT_FOUND,
+                json!({"success": false, "message": "unknown service"}),
+            )
+        };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            // No services.json: app.py's SERVICES is empty at startup, so the
+            // card lookup misses — reading a missing file is not a 500.
+            return local(unknown());
+        };
+        let mut services: Value = match serde_json::from_str(&text) {
+            Ok(v) => v,
+            Err(e) => {
+                return local(config_read::json_status(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"success": false, "message": format!("services.json: {e}")}),
+                ))
+            }
+        };
+        // app.py checks `service_key not in SERVICES` BEFORE it reads the body.
+        let Some(top) = services.as_object_mut() else {
+            return local(unknown());
+        };
+        let Some(card) = top.get_mut(key.as_str()) else {
+            return local(unknown());
+        };
+        // `data = request.get_json(silent=True) or {}`: garbage is {}, a falsy
+        // body is {}, and only a truthy non-dict reaches `.get` and crashes.
+        let data = posted(&body);
+        if !data.is_object() {
+            return local(crate::config_write::crash_envelope("AttributeError"));
+        }
+        let Some(card) = card.as_object_mut() else {
+            return local(crate::config_write::crash_envelope("TypeError"));
+        };
+        // `bool(data.get('on'))`: absent, null and every falsy JSON value are
+        // False; a non-empty string — including "false" — is True.
+        let on = data.get("on").map(py_truth).unwrap_or(false);
+        card.insert("metrics_shim".into(), json!(on));
+        if let Err(msg) = write_json_atomic(&path, &services, true) {
+            return local(config_read::json_status(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"success": false, "message": msg}),
+            ));
+        }
+        crate::launcher::ring_shim_ensure().await;
+        local(config_read::json_response(
+            json!({"success": true, "on": on}),
+        ))
+    })
+    .await
+}
+
 /// POST /api/services/<key>/chat-harness (app.py l.5599). The path is the odd
 /// one of the card family — `/api/services/...` plural — because the dashboard
 /// posts it as a service action rather than a card-config action; the ledger
