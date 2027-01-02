@@ -975,6 +975,10 @@ pub async fn run() {
         .route(
             "/api/installer/paiton/restart",
             axum::routing::post(media_docker::handle_paiton_restart).fallback(api_any),
+        )
+        .route(
+            "/api/installer/paiton/update",
+            axum::routing::post(media_docker::handle_paiton_update).fallback(api_any),
         );
     // Phase N.1: the two model-access revokes. Relay untouched unless
     // MANAGER_MODEL_ACCESS_OWNER=shell. Registered on every platform, unlike

@@ -237,6 +237,99 @@ fn run_split(argv: &[String], timeout: Duration) -> Result<(i32, String, String)
     }
 }
 
+// ---------------------------------------------------------------------------
+// Q.3: POST /api/installer/paiton/update — installer.update_paiton_repo.
+// Four git calls in the plugin checkout: read the old commit, tag
+// pre-update-backup, discard local edits, pull --ff-only, read the new commit.
+// Nothing in the manager process is involved, so the shell can answer it.
+// ---------------------------------------------------------------------------
+
+/// installer._git_in: `git <args>` inside the repo, stdout+stderr joined and
+/// stripped, ok = exit 0. A missing git comes back as python's FileNotFoundError
+/// text and a timeout as python's TimeoutExpired text, because
+/// update_paiton_repo drops whatever string it gets straight into the card.
+///
+/// python passes cwd=repo; `git -C <repo>` resolves the same repo for these
+/// four commands.
+fn git_in(repo: &Path, args: &[&str], timeout: Duration) -> (bool, String) {
+    if which("git").is_none() {
+        return (false, crate::hermes_cli_write::py_spawn_err("git"));
+    }
+    let mut argv: Vec<String> = vec![
+        "git".into(),
+        "-C".into(),
+        repo.display().to_string(),
+    ];
+    argv.extend(args.iter().map(|a| a.to_string()));
+    match run_split(&argv, timeout) {
+        Ok((code, out, err)) => (code == 0, format!("{out}{err}").trim().to_string()),
+        Err(e) => (false, e),
+    }
+}
+
+/// The success line, spelled exactly: U+2192 between short hashes, and the
+/// rollback hint carries the repo path (flask_json ascii-escapes the arrow, so
+/// the wire shows \u2192).
+fn paiton_update_msg(old: &str, commit: &str, repo: &Path) -> String {
+    format!(
+        "Paiton repo updated {} \u{2192} {}. If it misbehaves: git -C {} reset --hard pre-update-backup",
+        old,
+        commit,
+        repo.display()
+    )
+}
+
+async fn paiton_update() -> Response {
+    // Four git calls, the slow one allowed 120 s: never on the async runtime.
+    let (code, payload) = tokio::task::spawn_blocking(paiton_update_body)
+        .await
+        .unwrap_or_else(|_| (200, json!({"success": false, "message": "update failed"})));
+    respond(code, payload)
+}
+
+/// installer.update_paiton_repo, including its order: read the old hash, tag
+/// the backup, discard local edits, pull, read the new hash. Pure apart from
+/// the git calls, which git_in makes testable to mock.
+fn paiton_update_body() -> (u16, Value) {
+    let repo = crate::inst_probe::paiton_repo();
+    if !repo.join(".git").exists() {
+        return (
+            200,
+            json!({"success": false, "message": format!("Paiton repo not found at {}", repo.display())}),
+        );
+    }
+    let (ok, old) = git_in(&repo, &["rev-parse", "--short", "HEAD"], Duration::from_secs(30));
+    let old_s = if ok { old } else { "?".to_string() };
+    // Tag first so a bad upstream release is one command away from being undone.
+    git_in(&repo, &["tag", "-f", "pre-update-backup", "HEAD"], Duration::from_secs(30));
+    // Discard local edits so the pull cannot conflict.
+    git_in(&repo, &["checkout", "--", "."], Duration::from_secs(30));
+    let (ok, out) = git_in(
+        &repo,
+        &["pull", "--ff-only", "--quiet", "origin", "main"],
+        Duration::from_secs(120),
+    );
+    if !ok {
+        return (
+            200,
+            json!({
+                "success": false,
+                // python slices [:300] over code points, not bytes
+                "message": format!(
+                    "git pull failed (fast-forward only): {}",
+                    out.chars().take(300).collect::<String>()
+                ),
+            }),
+        );
+    }
+    let (ok, commit) = git_in(&repo, &["rev-parse", "--short", "HEAD"], Duration::from_secs(30));
+    let commit = if ok { commit } else { "?".to_string() };
+    (
+        200,
+        json!({"success": true, "message": paiton_update_msg(&old_s, &commit, &repo)}),
+    )
+}
+
 /// `_docker_container_state` — (running, present). Both a failed spawn and a
 /// non-zero exit mean "no containers", not an error.
 pub fn docker_container_state(name: &str) -> (bool, bool) {
@@ -807,6 +900,21 @@ pub async fn handle_paiton_stop(
     paiton_endpoint(proxy, peer, req, "stop").await
 }
 
+pub async fn handle_paiton_update(
+    State(proxy): State<proxy::Proxy>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    req: axum::extract::Request,
+) -> Response {
+    if let Some(deny) = crate::wall::gate_shell_answer(&proxy, req.headers(), peer).await {
+        return deny;
+    }
+    if !activated() {
+        return relay_untouched(proxy, req).await;
+    }
+    drop(req); // app.py reads no body for this route
+    paiton_update().await
+}
+
 pub async fn handle_paiton_restart(
     State(proxy): State<proxy::Proxy>,
     ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
@@ -1104,4 +1212,19 @@ mod tests {
             assert_eq!(docker_container_state("manager-media-radiance"), (false, false));
         }
     }
+    #[test]
+    fn paiton_update_message_keeps_the_arrow_and_rollback_hint() {
+        // update_paiton_repo's success line: U+2192 (flask_json escapes it on the
+        // wire), the two short hashes, and the reset hint carrying the repo path.
+        let msg = paiton_update_msg("1a2b3c4", "9f8e7d6", std::path::Path::new("/home/j/paiton-vllm-plugin"));
+        assert_eq!(
+            msg,
+            "Paiton repo updated 1a2b3c4 \u{2192} 9f8e7d6. If it misbehaves: \
+             git -C /home/j/paiton-vllm-plugin reset --hard pre-update-backup"
+        );
+        // a failed rev-parse on either side prints '?' rather than dropping out
+        let unknown = paiton_update_msg("?", "9f8e7d6", std::path::Path::new("/r"));
+        assert!(unknown.starts_with("Paiton repo updated ? \u{2192} 9f8e7d6."));
+    }
+
 }

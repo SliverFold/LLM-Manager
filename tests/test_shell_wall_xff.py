@@ -227,13 +227,18 @@ def shell_media_owner():
 
 
 PAITON_ENDPOINTS = ("/api/installer/paiton/stop", "/api/installer/paiton/restart")
+# update joins the refusal list but not the local-answer list: its local half
+# would run a real 'git pull --ff-only' against the plugin repo this box serves
+# inference from, so that half is pinned by unit tests instead.
+PAITON_WRITE_ENDPOINTS = PAITON_ENDPOINTS + ("/api/installer/paiton/update",)
 
 
-@pytest.mark.parametrize("route", PAITON_ENDPOINTS)
+@pytest.mark.parametrize("route", PAITON_WRITE_ENDPOINTS)
 def test_paiton_endpoint_write_refused_before_any_docker(shell_media_owner, route):
     """Registered locally, so Flask's before_request is no longer in the path:
     the handler has to gate itself, and a remote caller must never reach the
-    docker sweep."""
+    docker sweep or the git pull. PATH is off in this fixture, so even a gate
+    regression answers at home instead of relaying to Flask."""
     r = requests.post(f"{shell_media_owner}{route}", headers=REMOTE, json={}, timeout=10)
     assert r.status_code == 403, (route, r.status_code, r.text[:300])
 
