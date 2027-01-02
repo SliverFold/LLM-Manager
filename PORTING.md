@@ -2799,3 +2799,49 @@ started` header, the job lists `kind: vllm-model` with its name, and a second
 pull is refused by job id. Plus 5 unit tests in `installer_jobs.rs`
 (`gguf_quant_tag` regex equivalence, slug repr, clash, dest bound) and the
 generator's `--check` drift gate. Ledger: 138 routes · **103 SHELL / 35 RELAY**.
+
+
+## Phase Q.5 (2027-01-02) — the five download jobs answered in the shell
+
+`/api/installer/{media,comfyui,paiton,radiance,strata}/download` (POST) now
+answer in the shell, on the same `MANAGER_JOBS_OWNER=shell` switch. These are the
+media cards' model downloads — a different family from Q.4's model pulls
+(`<kind>_download` vs `<kind>-model`), and they read installer.py's own tables
+rather than `model_catalog.py`.
+
+The tables came over as generated code, not transcription:
+`tools/gen_model_catalog.py` now also emits `MEDIA_BACKENDS`, `MEDIA_MODELS` (18
+groups / 65 entries, with `gallery` and `managed` kept because the jobs branch on
+them), `RADIANCE_MODELS` (25), `STRATA_MODELS` (26) and the ComfyUI catalog into
+`crates/manager-server/src/model_catalog_gen.rs`. `--check` is the drift gate;
+the hand-ported radiance table was deleted in favour of it.
+
+The pins that matter:
+
+1. **The argv is the contract.** The two `download_*.py` scripts run under the
+   SYSTEM_PY absolute path (`/usr/bin/python3.14`) — env PATH does not apply —
+   and `download_media_model.py` takes the file list as ONE argument,
+   `json.dumps([(path, filename, subdir)], ensure_ascii=True)`: tight brackets but
+   `": "`/`, ` inside, lowercase `\u00xx`, astral display names as a UTF-16
+   surrogate pair. The harness compares that string.
+2. **Catalog tables decide the shape.** A media entry with `gallery` goes
+   `--gallery <name> --dest <backend dir>` and needs the LocalAI binary; an entry
+   with `managed: false` refuses with its display name; the ComfyUI checkout is
+   resolved by an existing `main.py` (shared first) *before* the `dir` param is
+   validated.
+3. **Strata reads its own config.** `strata/config.yaml`'s `data_dir` wins over
+   `~/.strata`, and `config/services.json` decides whether an existing service has
+   to be stopped — a falsy entry still means "no service", so the service key
+   passed to the script is empty. `make_service_key` is `loader + '_' + slug`,
+   truncated to 40 code points **of the whole key**.
+4. **Paiton's default is the startup guard.** No `model` → `vllm`, and three kinds
+   share `~/models/vllm`, which is why the log says "shared vllm models dir".
+   A non-string `model` reaches python's `Popen` and dies with TypeError *after*
+   the job is registered — the mirror registers, then fails with the same message.
+5. **Messages keep python's quirks**: `repr()` for strata (`null` → `''`),
+   `str(None)` for radiance's null body value, `'media'` for an empty slug.
+
+Gate: `tests/test_shell_parity_phase_q5.py` (relay byte-for-byte with the flag
+off; with it on: job kind, argv, log header, GET `model`, the strata service-key
+argv, checkout discovery, the gallery argv, the JSON argv blob compared against
+installer.py's live table, and every 409).

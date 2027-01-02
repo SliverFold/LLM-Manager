@@ -8,7 +8,7 @@ the verbs that layer does not carry — so a route counts as SHELL when the shel
 registers its method, and as RELAY when it falls through to
 `/api/{*rest} -> any(api_any)`. Regenerate with `tools/gen_route_ledger.py`._
 
-**103 answered by the shell · 35 relayed to the Python backend · 138 non-GET routes**
+**108 answered by the shell · 30 relayed to the Python backend · 138 non-GET routes**
 
 | route | app.py handler | body | answers | why |
 |---|---|---|---|---|
@@ -46,7 +46,7 @@ registers its method, and as RELAY when it falls through to
 | `/api/installer/cancel` POST | `installer_cancel` | 21 ln | SHELL | `installer_jobs::handle_cancel` answers in the shell |
 | `/api/installer/codex` POST | `install_codex_cli` | 6 ln | SHELL | `installer_jobs::handle_codex` answers in the shell |
 | `/api/installer/comfyui` POST | `install_comfyui` | 6 ln | SHELL | `installer_jobs::handle_comfyui` answers in the shell |
-| `/api/installer/comfyui/download` POST | `download_comfyui_model` | 7 ln | RELAY | not registered — the generic relay answers |
+| `/api/installer/comfyui/download` POST | `download_comfyui_model` | 7 ln | SHELL | `installer_jobs::handle_comfy_download` answers in the shell |
 | `/api/installer/docker` POST | `installer_docker` | 10 ln | SHELL | `installer_jobs::handle_docker` answers in the shell |
 | `/api/installer/gateway/restart` POST | `restart_hermes_gateway` | 22 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/guidellm` POST | `install_guidellm` | 6 ln | SHELL | `installer_jobs::handle_guidellm` answers in the shell |
@@ -59,7 +59,7 @@ registers its method, and as RELAY when it falls through to
 | `/api/installer/lmstudio` POST | `install_lmstudio` | 5 ln | SHELL | `installer_jobs::handle_lmstudio` answers in the shell |
 | `/api/installer/lmstudio-model` POST | `lmstudio_model` | 6 ln | SHELL | `installer_jobs::handle_lmstudio_model` answers in the shell |
 | `/api/installer/media/adopt` POST | `adopt_media_model` | 10 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/media/download` POST | `download_media_model` | 6 ln | RELAY | not registered — the generic relay answers |
+| `/api/installer/media/download` POST | `download_media_model` | 6 ln | SHELL | `installer_jobs::handle_media_download` answers in the shell |
 | `/api/installer/media/install` POST | `install_media_backend` | 9 ln | SHELL | `installer_jobs::handle_media_install` answers in the shell |
 | `/api/installer/model-delete` POST | `delete_model_files` | 17 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/ollama` POST | `install_ollama` | 6 ln | SHELL | `installer_jobs::handle_ollama` answers in the shell |
@@ -72,20 +72,20 @@ registers its method, and as RELAY when it falls through to
 | `/api/installer/openviking/mode` POST | `installer_openviking_mode` | 18 ln | SHELL | `openviking::handle_mode_post` answers in the shell |
 | `/api/installer/openviking/toggle` POST | `installer_openviking_toggle` | 10 ln | SHELL | `openviking::handle_toggle` answers in the shell |
 | `/api/installer/paiton` POST | `install_paiton` | 10 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/paiton-download` POST | `download_paiton` | 8 ln | RELAY | not registered — the generic relay answers |
+| `/api/installer/paiton-download` POST | `download_paiton` | 8 ln | SHELL | `installer_jobs::handle_paiton_download` answers in the shell |
 | `/api/installer/paiton/restart` POST | `restart_paiton_endpoint` | 3 ln | SHELL | `media_docker::handle_paiton_restart` answers in the shell |
 | `/api/installer/paiton/stop` POST | `stop_paiton_endpoint` | 3 ln | SHELL | `media_docker::handle_paiton_stop` answers in the shell |
 | `/api/installer/paiton/uninstall` POST | `uninstall_paiton_endpoint` | 7 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/paiton/update` POST | `update_paiton_endpoint` | 4 ln | SHELL | `media_docker::handle_paiton_update` answers in the shell |
 | `/api/installer/qwen` POST | `install_qwen_tools` | 7 ln | SHELL | `installer_jobs::handle_qwen` answers in the shell |
 | `/api/installer/radiance` POST | `install_radiance` | 8 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/radiance/download` POST | `download_radiance_model` | 6 ln | RELAY | not registered — the generic relay answers |
+| `/api/installer/radiance/download` POST | `download_radiance_model` | 6 ln | SHELL | `installer_jobs::handle_radiance_download` answers in the shell |
 | `/api/installer/radiance/uninstall` POST | `uninstall_radiance_endpoint` | 6 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/searxng` POST | `installer_searxng` | 6 ln | SHELL | `installer_jobs::handle_searxng` answers in the shell |
 | `/api/installer/searxng/engines` POST | `installer_searxng_engines_apply` | 9 ln | SHELL | `searxng::handle_engines_post` answers in the shell |
 | `/api/installer/searxng/toggle` POST | `installer_searxng_toggle` | 9 ln | SHELL | `searxng::handle_toggle` answers in the shell |
 | `/api/installer/strata` POST | `install_strata` | 9 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/strata/download` POST | `download_strata_model` | 8 ln | RELAY | not registered — the generic relay answers |
+| `/api/installer/strata/download` POST | `download_strata_model` | 8 ln | SHELL | `installer_jobs::handle_strata_download` answers in the shell |
 | `/api/installer/uninstall` POST | `uninstall` | 14 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/unsloth` POST | `install_unsloth` | 8 ln | SHELL | `installer_jobs::handle_unsloth` answers in the shell |
 | `/api/installer/unsloth-model` POST | `unsloth_model` | 7 ln | RELAY | not registered — the generic relay answers |
@@ -162,7 +162,7 @@ registers its method, and as RELAY when it falls through to
   `_watchdog_tick` (app.py:4034) restarts cards it sees die. Two supervisors would
   fight, so the rule was never "processes are impossible" — it was one supervisor per
   card. The watchdog is shell-owned (F.2) and card start/stop is on the list now.
-- **14 installer routes** (`/api/installer/**`): long subprocess jobs — docker
+- **9 installer routes** (`/api/installer/**`): long subprocess jobs — docker
   builds, venv creation, download threads with progress state, post-install model
   registration — plus a job table the UI polls. Their read sides (last-logs, the
   Radiance model catalog, status snapshots) are already answered by the shell, and so

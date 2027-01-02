@@ -298,16 +298,21 @@ fn param_or<'a>(params: &'a Value, key: &str, default: &str) -> String {
     }
 }
 
-/// `params.get(key)` truthiness — '', 0, null, absent and [] are all false.
-fn truthy(params: &Value, key: &str) -> bool {
-    match params.get(key) {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(b)) => *b,
-        Some(Value::String(s)) => !s.is_empty(),
-        Some(Value::Number(n)) => n.as_f64().map(|f| f != 0.0).unwrap_or(true),
-        Some(Value::Array(a)) => !a.is_empty(),
-        Some(Value::Object(o)) => !o.is_empty(),
+/// python truthiness — '', 0, null, absent, [] and {} are all false.
+fn truthy_value(v: &Value) -> bool {
+    match v {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::String(s) => !s.is_empty(),
+        Value::Number(n) => n.as_f64().map(|f| f != 0.0).unwrap_or(true),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(o) => !o.is_empty(),
     }
+}
+
+/// `params.get(key)` truthiness.
+fn truthy(params: &Value, key: &str) -> bool {
+    params.get(key).map(truthy_value).unwrap_or(false)
 }
 
 /// `str(value)` for the params appended to a command line.
@@ -495,6 +500,15 @@ pub(crate) fn build_install_cmd(kind: &str, params: &Value) -> Option<Vec<String
 // ---------------------------------------------------------------------------
 
 fn worker(job_id: String, log_file: PathBuf, cmd: Vec<String>) {
+    worker_cwd(job_id, log_file, cmd, None)
+}
+
+/// `_job_worker(job_id, log_file, cmd, job_cwd)` — job_cwd is python's
+/// cwd= on Popen. A missing cwd makes Popen raise FileNotFoundError before
+/// the child starts (its message reaches the job's failure text); Rust's
+/// spawn reports the same errno in its own words, and the job ends 'failed'
+/// either way.
+fn worker_cwd(job_id: String, log_file: PathBuf, cmd: Vec<String>, cwd: Option<PathBuf>) {
     let lf = match std::fs::OpenOptions::new().create(true).append(true).open(&log_file) {
         Ok(f) => f,
         Err(e) => return finish_failed(&job_id, &e.to_string()),
@@ -509,6 +523,9 @@ fn worker(job_id: String, log_file: PathBuf, cmd: Vec<String>) {
     }
     let mut c = std::process::Command::new(&cmd[0]);
     c.args(&cmd[1..]);
+    if let Some(d) = cwd {
+        c.current_dir(d);
+    }
     // pc.detached_kwargs() == start_new_session=True: a session of its own, so
     // the pid IS the group cancel_job signals and the job outlives the request
     // (and the terminal that started the Manager).
@@ -959,6 +976,605 @@ pub async fn handle_ollama_model(
     model_route(proxy, req, "ollama").await
 }
 
+// ---------------------------------------------------------------------------
+// download jobs — installer.py start_{paiton,radiance,strata,comfy,media}_download_job
+// ---------------------------------------------------------------------------
+//
+// The five Download buttons (Paiton, Radiance, Strata, ComfyUI, media backends)
+// start like installs do — catalog lookup, one running job per card, a script
+// that does the fetching — but each resolves something different around the
+// lookup (a ComfyUI checkout, a LocalAI binary, a Strata data volume), so they
+// keep their own function instead of a shared template. The commands name
+// /usr/bin/python3.14 and POSIX paths; this module is cfg(unix), so a Windows
+// shell relays the routes whole.
+
+use crate::model_catalog_gen::{CatFile, COMFY_MODELS, MEDIA_MODELS, RADIANCE_MODELS, STRATA_MODELS};
+
+/// `sys.executable if pc.IS_WINDOWS else '/usr/bin/python3.14'`: the download
+/// scripts run under the SYSTEM interpreter, where huggingface_hub is installed
+/// — not the Manager's venv. (On Windows python's own executable would be used;
+/// the shell never runs these routes there.)
+const SYSTEM_PY: &str = "/usr/bin/python3.14";
+
+fn py_json_str(s: &str) -> String {
+    // json.dumps(..., ensure_ascii=True): control chars and everything above
+    // U+007F are \u-escaped, astral code points as a surrogate pair.
+    let mut out = String::from("\"");
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c if (c as u32) < 0x80 => out.push(c),
+            c if (c as u32) <= 0xFFFF => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => {
+                let cp = c as u32 - 0x10000;
+                out.push_str(&format!("\\u{:04x}\\u{:04x}", 0xD800 + (cp >> 10), 0xDC00 + (cp & 0x3FF)));
+            }
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// `json.dumps(cfg['files'])` — a list of [repo, pattern, dest] lists, default
+/// separators (', ' between items). The script only json.loads it, but the
+/// parity harness diffs the recorded argv bytes, and an entry that downloads the
+/// wrong file is a silently wrong download.
+fn py_json_files(files: &[CatFile]) -> String {
+    let mut out = String::from("[");
+    for (i, (a, b, c)) in files.iter().enumerate() {
+        if i > 0 {
+            out.push_str(", ");
+        }
+        out.push('[');
+        for (j, part) in [a, b, c].iter().enumerate() {
+            if j > 0 {
+                out.push_str(", ");
+            }
+            out.push_str(&py_json_str(part));
+        }
+        out.push(']');
+    }
+    out.push(']');
+    out
+}
+
+/// loaders.base.make_service_key: `re.sub(r'[^a-z0-9]+', '_', (model or
+/// loader).lower()).strip('_')`, then `f"{loader}_{slug}"[:40] or loader`.
+/// The slice is a code-point slice (python), and a run of separators becomes one
+/// underscore — 'Qwen4 35B!!' -> 'qwen4_35b'.
+fn make_service_key(loader: &str, model: &str) -> String {
+    let src: &str = if model.is_empty() { loader } else { model };
+    let mut slug = String::new();
+    let mut pending = false;
+    for ch in src.to_lowercase().chars() {
+        if ch.is_ascii_alphanumeric() {
+            if pending && !slug.is_empty() {
+                slug.push('_');
+            }
+            pending = false;
+            slug.push(ch);
+        } else {
+            pending = true;
+        }
+    }
+    // .strip('_') on the slug: a name that starts or ends with punctuation.
+    let slug = slug.trim_matches('_').to_string();
+    let joined: String = format!("{loader}_{slug}").chars().take(40).collect();
+    if joined.is_empty() {
+        loader.to_string()
+    } else {
+        joined
+    }
+}
+
+/// installer.media_models_dir(slug) — the subdir each backend keeps models in.
+fn media_models_sub(slug: &str) -> &'static str {
+    match slug {
+        "invokeai" | "sglang" | "tensorrt" | "koboldcpp" | "llamafile" | "basalt" => "models",
+        "wangp" => "ckpt",
+        "acestep" | "diffrhythm" => "checkpoints",
+        _ => "",
+    }
+}
+
+fn media_models_dir(slug: &str) -> Option<PathBuf> {
+    let dir = crate::inst_probe::expanduser(media_dir(slug)?);
+    let sub = media_models_sub(slug);
+    Some(if sub.is_empty() { PathBuf::from(dir) } else { PathBuf::from(dir).join(sub) })
+}
+
+/// installer.localai_binary() — one name rule for the LocalAI CLI (the Windows
+/// installer drops local-ai.exe; this module is unix-only, so 'local-ai').
+fn localai_binary() -> PathBuf {
+    let dir = crate::inst_probe::expanduser(media_dir("localai").unwrap_or("~/localai"));
+    PathBuf::from(dir).join("local-ai")
+}
+
+/// installer._comfy_models_dir(params): the card's dir (bounded like the
+/// ComfyUI route: safe_path + home containment) then the four checkouts we know
+/// about, first one holding main.py wins; its models/ is created on the way out.
+fn comfy_models_dir(params: &Value) -> Result<PathBuf, String> {
+    let home = crate::home_logs::home_dir().unwrap_or_else(|| PathBuf::from("~"));
+    let mut cands: Vec<PathBuf> = Vec::new();
+    let raw = params.get("dir").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    if !raw.is_empty() {
+        let p = match crate::comfyui::safe_path(&raw, "dir") {
+            Ok(p) => p,
+            Err(_) => return Err("invalid ComfyUI dir (no spaces or shell metacharacters)".to_string()),
+        };
+        if !crate::inst_probe::under_root(&p, &home) {
+            return Err("invalid ComfyUI dir (must be inside the home directory)".to_string());
+        }
+        cands.push(PathBuf::from(p));
+    }
+    for c in ["~/ComfyUI-Shared", "~/ComfyUI-plain", "~/ComfyUI", "~/comfyui"] {
+        cands.push(PathBuf::from(crate::inst_probe::expanduser(c)));
+    }
+    for c in cands {
+        if c.join("main.py").exists() {
+            let md = c.join("models");
+            let _ = std::fs::create_dir_all(&md);
+            return Ok(md);
+        }
+    }
+    Err("No ComfyUI checkout found (looked at the card dir, ~/ComfyUI-Shared, ~/ComfyUI-plain, ~/ComfyUI)".to_string())
+}
+
+/// python's `_ACTIVE.get(key)` still 'running' in JOBS.
+fn running_job(active_key: &str) -> Option<String> {
+    with_registry(|r| {
+        r.active.get(active_key).cloned().filter(|jid| {
+            r.jobs.iter().any(|(id, j)| id == jid && j.status == "running")
+        })
+    })
+}
+
+/// The registry half of every download job. python builds id/log/kind per
+/// builder, so they arrive as stems: id = `{id_stem}-{ts}`, log =
+/// `{log_stem}_{ts}.log`.
+fn start_dl_job(
+    active_key: &str,
+    id_stem: &str,
+    log_stem: &str,
+    kind: &str,
+    model: Option<String>,
+    cmd: Vec<String>,
+    cwd: Option<PathBuf>,
+) -> (String, String) {
+    let ts = now_wall().0;
+    let job_id = format!("{id_stem}-{ts}");
+    let log_path = log_dir().join(format!("{log_stem}_{ts}.log"));
+    let log_file = log_path.to_string_lossy().into_owned();
+    with_registry(|r| {
+        r.jobs.push((
+            job_id.clone(),
+            Job {
+                kind: kind.to_string(),
+                status: "running".to_string(),
+                log_file: log_file.clone(),
+                started_at: iso_now(),
+                model,
+                ..Default::default()
+            },
+        ));
+        r.active.insert(active_key.to_string(), job_id.clone());
+    });
+    let _ = std::fs::create_dir_all(log_dir());
+    std::thread::spawn({
+        let id = job_id.clone();
+        let lp = log_path.clone();
+        move || worker_cwd(id, lp, cmd, cwd)
+    });
+    (job_id, log_file)
+}
+
+/// The same registration without the spawn — for a job python registers and then
+/// kills itself (Popen TypeError).
+fn register_dl_job(
+    active_key: &str,
+    id_stem: &str,
+    log_stem: &str,
+    kind: &str,
+    model: Option<String>,
+) -> (String, String) {
+    let ts = now_wall().0;
+    let job_id = format!("{id_stem}-{ts}");
+    let log_path = log_dir().join(format!("{log_stem}_{ts}.log"));
+    let log_file = log_path.to_string_lossy().into_owned();
+    with_registry(|r| {
+        r.jobs.push((
+            job_id.clone(),
+            Job {
+                kind: kind.to_string(),
+                status: "running".to_string(),
+                log_file: log_file.clone(),
+                started_at: iso_now(),
+                model,
+                ..Default::default()
+            },
+        ));
+        r.active.insert(active_key.to_string(), job_id.clone());
+    });
+    (job_id, log_file)
+}
+
+fn py_type_name(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "NoneType",
+        Value::Bool(_) => "bool",
+        Value::String(_) => "str",
+        Value::Number(n) => {
+            if n.is_i64() || n.is_u64() {
+                "int"
+            } else {
+                "float"
+            }
+        }
+        Value::Array(_) => "list",
+        Value::Object(_) => "dict",
+    }
+}
+
+/// A non-string that reaches python's Popen raises TypeError inside the worker:
+/// the job IS registered first (so the API still answers with an id) and then
+/// flips to 'failed' with that message. Paiton is the one builder that passes
+/// the request value straight through.
+fn spawn_arg_type_job(active_key: &str, id_stem: &str, log_stem: &str, kind: &str, type_name: &str) -> (String, String) {
+    let (job_id, log_file) = register_dl_job(active_key, id_stem, log_stem, kind, None);
+    finish_failed(&job_id, &format!("expected str, bytes or os.PathLike object, not {type_name}"));
+    (job_id, log_file)
+}
+
+/// installer.start_paiton_download_job: model defaults to 'qwen38', no catalog
+/// (the script resolves it), one job per card.
+fn start_paiton_download_job(data: &Value) -> Result<(String, String), (u16, String)> {
+    // guard first — python checks _ACTIVE before it looks at anything else
+    if let Some(active) = running_job("paiton_download") {
+        return Err((409, format!("paiton download already running (job {active})")));
+    }
+    let v = data.get("model");
+    let model = if truthy(data, "model") { v } else { None };
+    match model {
+        Some(Value::String(s)) => {
+            let cmd = vec![
+                "bash".to_string(),
+                script("install_paiton.sh"),
+                s.clone(),
+                String::new(),
+                "--download-only".to_string(),
+            ];
+            Ok(start_dl_job(
+                "paiton_download",
+                "paiton-download",
+                "paiton_download",
+                "paiton_download",
+                Some(s.clone()),
+                cmd,
+                None,
+            ))
+        }
+        Some(x) => Ok(spawn_arg_type_job(
+            "paiton_download",
+            "paiton-download",
+            "paiton_download",
+            "paiton_download",
+            py_type_name(x),
+        )),
+        None => {
+            let cmd = vec![
+                "bash".to_string(),
+                script("install_paiton.sh"),
+                "qwen38".to_string(),
+                String::new(),
+                "--download-only".to_string(),
+            ];
+            Ok(start_dl_job(
+                "paiton_download",
+                "paiton-download",
+                "paiton_download",
+                "paiton_download",
+                Some("qwen38".to_string()),
+                cmd,
+                None,
+            ))
+        }
+    }
+}
+
+/// installer.start_radiance_download_job — `params.get('model', '')` (an
+/// explicit null stays None, which simply misses the catalog).
+fn start_radiance_download_job(data: &Value) -> Result<(String, String), (u16, String)> {
+    let raw = data.get("model");
+    let name = match raw {
+        Some(Value::String(s)) => s.clone(),
+        _ => String::new(),
+    };
+    let entry = match RADIANCE_MODELS.iter().find(|(n, _)| *n == name) {
+        Some((_, e)) => e,
+        None => {
+            let shown = match raw {
+                Some(v) => py_text(v),
+                None => String::new(),
+            };
+            return Err((409, format!("Unknown model: {shown}")));
+        }
+    };
+    if let Some(active) = running_job("radiance_download") {
+        return Err((409, format!("radiance download already running (job {active})")));
+    }
+    let cmd = vec![
+        "bash".to_string(),
+        script("install_radiance.sh"),
+        "--download".to_string(),
+        name,
+        entry.repo.to_string(),
+        entry.file.to_string(),
+    ];
+    Ok(start_dl_job(
+        "radiance_download",
+        "radiance_dl",
+        "radiance_dl",
+        "radiance_download",
+        None,
+        cmd,
+        None,
+    ))
+}
+
+/// installer.start_strata_download_job — download into the volume the service
+/// for this model would use. If that service exists, the script stops it for the
+/// download and brings it back; the shell only passes its key.
+fn start_strata_download_job(data: &Value) -> Result<(String, String), (u16, String)> {
+    let raw = data.get("model");
+    // python: `(params or {}).get('model') or ''` — a truthy non-string simply
+    // misses the catalog and reprs into the message the way python printed it.
+    let model = match raw {
+        Some(v) if truthy(data, "model") && v.is_string() => v.as_str().unwrap().to_string(),
+        Some(v) if truthy(data, "model") => {
+            return Err((409, format!("Unknown Strata model: {}", py_body_repr(Some(v)))))
+        }
+        _ => String::new(),
+    };
+    let entry = match STRATA_MODELS.iter().find(|(n, _)| *n == model) {
+        Some((_, e)) => e,
+        None => {
+            // python applies `or ''` first, so a falsy body value reprs as ''.
+            let shown = py_body_repr(Some(&Value::String(model.clone())));
+            return Err((409, format!("Unknown Strata model: {shown}")));
+        }
+    };
+    let key = make_service_key("strata", &model);
+    let volume = format!("strata-data-{key}");
+    // services.json from the shared config tree; python falls back to the repo's
+    // config dir, which is MANAGER_REPO_DIR for the shell, and treats any read
+    // error as {}.
+    let svc = crate::config_read::services().or_else(|| {
+        let repo = std::env::var("MANAGER_REPO_DIR").ok().filter(|s| !s.trim().is_empty())?;
+        let text = std::fs::read_to_string(PathBuf::from(repo).join("config").join("services.json")).ok()?;
+        serde_json::from_str::<Value>(&text).ok()
+    });
+    // python: `key if _svc_cfg.get(key) else ''` — an entry that exists but is
+    // falsy still means "no service to stop".
+    let service_key = match svc.as_ref().and_then(|v| v.get(&key)) {
+        Some(entry) if truthy_value(entry) => key.clone(),
+        _ => String::new(),
+    };
+    if let Some(active) = running_job("strata_download") {
+        return Err((409, format!("strata download already running (job {active})")));
+    }
+    let cmd = vec![
+        "bash".to_string(),
+        script("strata_download_model.sh"),
+        entry.family.to_string(),
+        entry.model.to_string(),
+        volume,
+        service_key,
+    ];
+    Ok(start_dl_job(
+        "strata_download",
+        "strata-download",
+        "strata_download",
+        "strata_download",
+        Some(model),
+        cmd,
+        None,
+    ))
+}
+
+/// installer.start_comfy_download_job
+fn start_comfy_download_job(data: &Value) -> Result<(String, String), (u16, String)> {
+    let raw = data.get("model");
+    let name = match raw {
+        Some(Value::String(s)) if !s.is_empty() => s.clone(),
+        _ => String::new(),
+    };
+    let entry = match COMFY_MODELS.iter().find(|(n, _)| *n == name) {
+        Some((_, e)) => e,
+        None => {
+            // `params.get('model') or ''` then the f-string: a truthy non-string
+            // shows as str(value), a falsy one as ''.
+            let shown = if truthy(data, "model") { py_text(raw.unwrap()) } else { String::new() };
+            return Err((409, format!("Unknown ComfyUI model: {shown}")));
+        }
+    };
+    let models_dir = match comfy_models_dir(data) {
+        Ok(d) => d,
+        Err(m) => return Err((409, m)),
+    };
+    if let Some(active) = running_job("comfyui_download") {
+        return Err((409, format!("ComfyUI download already running (job {active})")));
+    }
+    let cmd = vec![
+        SYSTEM_PY.to_string(),
+        script("download_comfyui_model.py"),
+        models_dir.to_string_lossy().into_owned(),
+        py_json_files(entry.files),
+    ];
+    Ok(start_dl_job(
+        "comfyui_download",
+        "comfyui_dl",
+        "comfyui_dl",
+        "comfyui_download",
+        None,
+        cmd,
+        None,
+    ))
+}
+
+/// installer.start_media_download_job — the media backend cards share one
+/// route; the slug is in the body. A 'gallery' entry is installed by LocalAI's
+/// own CLI (which resolves backends/ and models/ relative to cwd, hence the
+/// mkdirs and the job cwd); everything else goes through the dir-aware
+/// download script.
+fn start_media_download_job(data: &Value) -> Result<(String, String), (u16, String)> {
+    let slug_raw = data.get("slug");
+    let slug = match slug_raw {
+        Some(Value::String(s)) if !s.is_empty() => s.clone(),
+        _ => String::new(),
+    };
+    let model_raw = data.get("model");
+    let model = match model_raw {
+        Some(Value::String(s)) if !s.is_empty() => s.clone(),
+        _ => String::new(),
+    };
+    let entry = MEDIA_MODELS
+        .iter()
+        .find(|g| g.slug == slug)
+        .and_then(|g| g.models.iter().find(|(m, _)| *m == model))
+        .map(|(_, e)| e);
+    let entry = match entry {
+        Some(e) => e,
+        None => {
+            let slug_shown = if truthy(data, "slug") {
+                py_text(slug_raw.unwrap())
+            } else {
+                "media".to_string()
+            };
+            let model_shown = if truthy(data, "model") { py_text(model_raw.unwrap()) } else { String::new() };
+            return Err((409, format!("Unknown {slug_shown} model: {model_shown}")));
+        }
+    };
+    if entry.managed == Some(false) {
+        return Err((
+            409,
+            format!("{} is downloaded by the app itself on first run — nothing to fetch here.", entry.name),
+        ));
+    }
+    let active_key = format!("media_dl_{slug}");
+    let (cmd, cwd): (Vec<String>, Option<PathBuf>) = match entry.gallery {
+        Some(gallery) => {
+            let binary = localai_binary();
+            if !binary.exists() {
+                return Err((409, "LocalAI is not installed yet — install it first.".to_string()));
+            }
+            if let Some(bdir) = binary.parent() {
+                let _ = std::fs::create_dir_all(bdir.join("backends"));
+                let _ = std::fs::create_dir_all(bdir.join("models"));
+            }
+            let job_cwd = media_dir(&slug).map(|d| PathBuf::from(crate::inst_probe::expanduser(d)));
+            (
+                vec![binary.to_string_lossy().into_owned(), "models".to_string(), "install".to_string(), gallery.to_string()],
+                job_cwd,
+            )
+        }
+        None => {
+            let md = match media_models_dir(&slug) {
+                Some(d) => d,
+                None => return Err((409, format!("Unknown {slug} model: {model}"))),
+            };
+            // python's os.makedirs runs in the request: a failure raises there
+            // (Flask's HTML 500), so the shell refuses rather than starting a
+            // job whose destination cannot be created.
+            if let Err(e) = std::fs::create_dir_all(&md) {
+                return Err((500, format!("could not create {}: {e}", md.display())));
+            }
+            (
+                vec![
+                    SYSTEM_PY.to_string(),
+                    script("download_media_model.py"),
+                    md.to_string_lossy().into_owned(),
+                    py_json_files(entry.files),
+                ],
+                None,
+            )
+        }
+    };
+    if let Some(active) = running_job(&active_key) {
+        return Err((409, format!("{slug} download already running (job {active})")));
+    }
+    Ok(start_dl_job(
+        &active_key,
+        &format!("media_dl-{slug}"),
+        &format!("media_dl_{slug}"),
+        &format!("media_dl_{slug}"),
+        None,
+        cmd,
+        cwd,
+    ))
+}
+
+async fn dl_route(
+    proxy: Proxy,
+    req: axum::extract::Request,
+    start: fn(&Value) -> Result<(String, String), (u16, String)>,
+) -> Response {
+    wall::serve_local_write_choice_async(proxy, req, MAX_WRITE_BODY, move |b| async move {
+        if !activated() {
+            return wall::WriteChoice::Relay;
+        }
+        let data = body_value(&b);
+        match start(&data) {
+            Ok((job_id, log_file)) => wall::WriteChoice::Local(ok_job(&job_id, &log_file)),
+            Err((status, m)) => wall::WriteChoice::Local(err_status(status, &m)),
+        }
+    })
+    .await
+}
+
+/// POST /api/installer/paiton-download — {model?}: Paiton's own download.
+pub async fn handle_paiton_download(
+    State(proxy): State<Proxy>,
+    req: axum::extract::Request,
+) -> Response {
+    dl_route(proxy, req, start_paiton_download_job).await
+}
+/// POST /api/installer/radiance/download — {model: display name}.
+pub async fn handle_radiance_download(
+    State(proxy): State<Proxy>,
+    req: axum::extract::Request,
+) -> Response {
+    dl_route(proxy, req, start_radiance_download_job).await
+}
+/// POST /api/installer/strata/download — {model: display name}; pulls into the
+/// service's data volume.
+pub async fn handle_strata_download(
+    State(proxy): State<Proxy>,
+    req: axum::extract::Request,
+) -> Response {
+    dl_route(proxy, req, start_strata_download_job).await
+}
+/// POST /api/installer/comfyui/download — {model: slug, dir?: checkout}.
+pub async fn handle_comfy_download(
+    State(proxy): State<Proxy>,
+    req: axum::extract::Request,
+) -> Response {
+    dl_route(proxy, req, start_comfy_download_job).await
+}
+/// POST /api/installer/media/download — {slug, model}; gallery entries run
+/// LocalAI's own installer.
+pub async fn handle_media_download(
+    State(proxy): State<Proxy>,
+    req: axum::extract::Request,
+) -> Response {
+    dl_route(proxy, req, start_media_download_job).await
+}
+
+
 #[cfg(test)]
 thread_local! {
     /// Two jobs started in the same second would collide (the real path gets
@@ -1295,6 +1911,141 @@ mod tests {
 
     fn scripts(name: &str) -> String {
         scripts_dir().join(name).to_string_lossy().into_owned()
+    }
+
+    // ---- download jobs (Q.5) ------------------------------------------------
+
+    #[test]
+    fn make_service_key_matches_the_python_slug_rule() {
+        assert_eq!(
+            make_service_key("strata", "Qwen4 35B-A3B Compact (Strata)"),
+            "strata_qwen4_35b_a3b_compact_strata"
+        );
+        assert_eq!(make_service_key("strata", "  !!Hy4-Flash SQ-64!!  "), "strata_hy4_flash_sq_64");
+        // python: `(model or loader_key)` — an empty name falls back to the loader
+        assert_eq!(make_service_key("strata", ""), "strata_strata");
+        // [:40] slices the WHOLE key (code points), not the slug
+        let long = make_service_key("strata", &"a".repeat(80));
+        assert_eq!(long.chars().count(), 40);
+        assert_eq!(long, format!("strata_{}", "a".repeat(33)));
+    }
+
+    #[test]
+    fn py_json_files_is_json_dumps_of_the_file_triples() {
+        let one: &[CatFile] = &[("a/b", "x y.bin", "sub/x y.bin")];
+        assert_eq!(py_json_files(one), "[[\"a/b\", \"x y.bin\", \"sub/x y.bin\"]]");
+        let two: &[CatFile] = &[("a", "b", "c"), ("d", "e", "f")];
+        assert_eq!(py_json_files(two), "[[\"a\", \"b\", \"c\"], [\"d\", \"e\", \"f\"]]");
+        assert_eq!(py_json_files(&[]), "[]");
+        // ensure_ascii=True, lowercase hex, astral points as a surrogate pair
+        let uni: &[CatFile] = &[("\u{e9}", "\u{1F600}", "q\"x\\")];
+        assert_eq!(py_json_files(uni), "[[\"\\u00e9\", \"\\ud83d\\ude00\", \"q\\\"x\\\\\"]]");
+    }
+
+    #[test]
+    fn media_models_dir_follows_each_backend_layout() {
+        for (slug, sub) in [
+            ("invokeai", "models"),
+            ("wangp", "ckpt"),
+            ("acestep", "checkpoints"),
+            ("basalt", "models"),
+            ("localai", ""),
+            ("musicgpt", ""),
+        ] {
+            let base = PathBuf::from(crate::inst_probe::expanduser(media_dir(slug).unwrap()));
+            let want = if sub.is_empty() { base.clone() } else { base.join(sub) };
+            assert_eq!(media_models_dir(slug).unwrap(), want, "{slug}");
+        }
+    }
+
+    #[test]
+    fn the_catalog_tables_carry_what_the_jobs_read() {
+        let localai = MEDIA_MODELS.iter().find(|g| g.slug == "localai").expect("localai group");
+        let gallery = localai
+            .models
+            .iter()
+            .find(|(m, _)| *m == "kokoro")
+            .map(|(_, g)| g)
+            .expect("kokoro");
+        assert_eq!(gallery.gallery, Some("kokoro"));
+        assert!(gallery.files.is_empty(), "gallery rows are installed by LocalAI itself");
+        let rad = RADIANCE_MODELS.iter().find(|(n, _)| *n == "Breeze TTS 2 BF16").expect("breeze");
+        assert!(!rad.1.repo.is_empty() && !rad.1.file.is_empty());
+        let st = STRATA_MODELS.iter().find(|(n, _)| *n == "Hy4-Flash SQ-64").expect("hy4");
+        assert_eq!((st.1.family, st.1.model), ("hy4-flash", "SQ-64"));
+    }
+
+    #[test]
+    fn unknown_names_refuse_with_python_messages() {
+        let (st, msg) = start_radiance_download_job(&params(r#"{"model":"nope"}"#)).unwrap_err();
+        assert_eq!((st, msg.as_str()), (409, "Unknown model: nope"));
+        let (_, msg) = start_radiance_download_job(&params(r#"{"model":null}"#)).unwrap_err();
+        assert_eq!(msg, "Unknown model: None");
+        let (_, msg) = start_radiance_download_job(&params("{}")).unwrap_err();
+        assert_eq!(msg, "Unknown model: ");
+        let (_, msg) = start_strata_download_job(&params(r#"{"model":"nope"}"#)).unwrap_err();
+        assert_eq!(msg, "Unknown Strata model: 'nope'");
+        let (_, msg) = start_strata_download_job(&params(r#"{"model":5}"#)).unwrap_err();
+        assert_eq!(msg, "Unknown Strata model: 5");
+        let (_, msg) = start_strata_download_job(&params(r#"{"model":null}"#)).unwrap_err();
+        assert_eq!(msg, "Unknown Strata model: ''", "`or ''` applies before the message");
+        let (_, msg) = start_comfy_download_job(&params(r#"{"model":"nope"}"#)).unwrap_err();
+        assert_eq!(msg, "Unknown ComfyUI model: nope");
+        let (_, msg) = start_media_download_job(&params(r#"{"model":"x"}"#)).unwrap_err();
+        assert_eq!(msg, "Unknown media model: x", "an empty slug prints 'media'");
+        let (_, msg) = start_media_download_job(&params(r#"{"slug":"localai","model":"x"}"#)).unwrap_err();
+        assert_eq!(msg, "Unknown localai model: x");
+    }
+
+    #[test]
+    fn unmanaged_media_entries_refuse_by_name() {
+        let (st, msg) =
+            start_media_download_job(&params(r#"{"slug":"musicgpt","model":"musicgen-small"}"#))
+                .unwrap_err();
+        assert_eq!(st, 409);
+        assert!(
+            msg.ends_with(" is downloaded by the app itself on first run \u{2014} nothing to fetch here."),
+            "{msg}"
+        );
+        assert!(!msg.starts_with("Unknown"), "the entry exists: {msg}");
+    }
+
+    #[test]
+    fn the_comfy_dir_param_is_bounded_before_anything_runs() {
+        let (st, msg) =
+            start_comfy_download_job(&params(r#"{"model":"z-image-turbo","dir":"/tmp/a b"}"#)).unwrap_err();
+        assert_eq!(
+            (st, msg.as_str()),
+            (409, "invalid ComfyUI dir (no spaces or shell metacharacters)")
+        );
+        let (_, msg) =
+            start_comfy_download_job(&params(r#"{"model":"z-image-turbo","dir":"/etc"}"#)).unwrap_err();
+        assert_eq!(msg, "invalid ComfyUI dir (must be inside the home directory)");
+    }
+
+    #[test]
+    fn a_gallery_entry_without_the_localai_binary_starts_nothing() {
+        if localai_binary().exists() {
+            return; // a box that has LocalAI installed takes the real branch
+        }
+        let (st, msg) =
+            start_media_download_job(&params(r#"{"slug":"localai","model":"kokoro"}"#)).unwrap_err();
+        assert_eq!((st, msg.as_str()), (409, "LocalAI is not installed yet \u{2014} install it first."));
+    }
+
+    #[test]
+    fn paiton_registers_then_fails_where_python_would_hit_popen() {
+        // python puts the body value straight into Popen: a dict dies there with
+        // TypeError, but only AFTER the job is registered, so the API still
+        // answers with a job id and the job flips to 'failed'.
+        let (job_id, _log) = start_paiton_download_job(&params(r#"{"model": {"a": 1}}"#)).unwrap();
+        let seen = with_registry(|r| {
+            r.jobs
+                .iter()
+                .find(|(id, _)| id == &job_id)
+                .map(|(_, j)| (j.status.clone(), j.kind.clone()))
+        });
+        assert_eq!(seen, Some(("failed".to_string(), "paiton_download".to_string())));
     }
 
     #[test]

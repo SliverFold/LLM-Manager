@@ -89,7 +89,7 @@ all.
 |---|---|---|
 | **relay by design** | 2 | `/api/service/<key>/stop-harness`, `/api/gateway/routes-changed` — both reach state that lives *inside* the Flask process (chat-harness handles, gateway route state). They go to zero the day `:9000` is Rust; porting them before the flip is impossible, not merely unfinished |
 | model pull jobs | 1 | ~~`vllm/lmstudio/llamacpp/ollama`-model~~ are answered by the shell (Q.4: curated tables generated as `model_catalog_gen.rs`, `gguf_quant_tag`, the llama.cpp `dest` guards, shared jobs ledger). Only `unsloth-model` is left, and it waits on the live Unsloth catalog (`fetch_unsloth_gguf_files` + the token/force flags) rather than on the job shape |
-| download jobs | 5 | media/radiance/strata/comfyui/paiton downloads — same registry, per-kind script + catalog validation |
+| download jobs | 5 | ~~media/radiance/strata/comfyui/paiton downloads~~ are answered by the shell (Q.5: the generator extended to the media/comfy/radiance/strata tables, `py_json_files` reproduces `json.dumps` argv, checkout resolution + per-kind scripts). Nothing left in this group |
 | installs | 4 | radiance, strata, paiton, media/adopt — job families P.3 already proves the shape of |
 | uninstalls | 3 | `installer/uninstall`, `radiance/uninstall`, `paiton/uninstall` — the reverse half; every probe is destructive, so parity has to come from unit tests and fixture checkouts, not live calls |
 | services | 3 | `<key>/shim`, `<key>/remove`, `services/generate` |
