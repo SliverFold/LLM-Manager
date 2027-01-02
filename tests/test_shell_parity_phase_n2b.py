@@ -233,6 +233,14 @@ class Oracle:
         # The 60 s tailscale cache is process-global; every test ships its own
         # stub, so it has to start empty.
         monkeypatch.setattr(appmod, "_ts_cache", {"data": None, "t": 0})
+        # app.py freezes DASHBOARD_PORT at import (app.py:67), so whichever
+        # module imports app first decides it for the whole session. The parity
+        # files pin the env before importing, but only the first one of them
+        # counts: a run that starts with another file leaves THIS oracle on :3000,
+        # where no serve route matches, and its answer loses dl_urls and the
+        # script header's host label while the shell (which reads its own env)
+        # keeps both. Pin the constant, not just the env.
+        monkeypatch.setattr(appmod, "DASHBOARD_PORT", 3100)
         # The router table's inputs are import-time constants in app.py.
         self.cloud_file = tmp / "cloud.json"
         self.cloud_file.write_text(json.dumps(CLOUD), encoding="utf-8")

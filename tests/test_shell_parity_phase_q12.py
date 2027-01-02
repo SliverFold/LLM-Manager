@@ -119,6 +119,24 @@ def app_module():
     return pytest.importorskip("app")
 
 
+@pytest.fixture(autouse=True)
+def _py_launch_records_stay_in_this_file(monkeypatch):
+    """app.py:17631 writes every Python-side launch into
+    installer.LAUNCHED_MEDIA_PIDS, a module dict that outlives this file in a
+    whole-suite run. A portless slug left there with a live pid answers
+    installer._media_backend_running -> True, so test_windows_port_probe's
+    "exactly one media backend is running" counted this file's leftover
+    `sleep 300` as a second backend. Swap in a per-test dict and reap what lands
+    in it (the child is the test process's own, so nobody else waits on it)."""
+    appmod = app_module()
+    launched = {}
+    monkeypatch.setattr(appmod.installer, "LAUNCHED_MEDIA_PIDS", launched)
+    yield
+    for pid in list(launched.values()):
+        _kill_by_pid(pid)
+    launched.clear()
+
+
 def settle_port(port):
     """`installer._port_listening` answers from a shared listener snapshot that
     lives 3 s (app.py:5130 ttl), and app.py's own pollers ask about every
@@ -483,19 +501,11 @@ def test_a_launch_that_execve_refuses_is_a_500_with_pythons_errno_text(tmp_path,
 def _alive(pid):
     """A launched backend is a child of the shell (or of this test process) and
     neither waits on it eagerly, so a stopped one sits in the process table as a
-    zombie -- kill(pid, 0) still answers for a zombie. State Z means stopped."""
-    try:
-        stat = Path(f"/proc/{pid}/stat").read_text()
-    except OSError:
-        return False
-    state = stat.rsplit(")", 1)[1].split()[0]
-    if state == "Z":
-        return False
-    try:
-        os.kill(pid, 0)
-        return True
-    except OSError:
-        return False
+    zombie. pc.pid_alive() is the legal probe: it answers False for a zombie
+    (psutil.pid_exists and not _zombie) and never goes through os.kill, which on
+    Windows is TerminateProcess — the probe would kill what it asked about."""
+    import platform_compat as pc
+    return pc.pid_alive(pid)
 
 
 def _cmdline(pid):

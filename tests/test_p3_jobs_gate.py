@@ -22,6 +22,9 @@ import installer  # noqa: E402
 def test_flag_on_gates_posix(monkeypatch):
     if installer.pc.IS_WINDOWS:
         return
+    # installer.JOBS is a module-level ledger and other suites leave finished
+    # entries in it; the point here is that THIS call touches nothing.
+    monkeypatch.setattr(installer, "JOBS", {})
     monkeypatch.setenv("MANAGER_JOBS_OWNER", "shell")
     assert installer._shell_owns_jobs() is True
     for operation in ("install", "update"):
