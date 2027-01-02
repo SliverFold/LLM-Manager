@@ -264,6 +264,7 @@ async fn shell_info() -> impl IntoResponse {
             "GET /api/comfyui/logs",
             "GET /api/media/backend/logs",
             "POST /api/media/backend/stop (Q.11: under MANAGER_MEDIA_OWNER=shell the shell finds the backend's pids the way the status card does — a tell in argv[0], or the executable name plus adjacent argv elements, plus the arg-tell that keeps a hand-started Basalt invisible — SIGTERMs them, waits out the port, and names the pids in the message; unknown slug and 'not running' are 400s. The litellm slug relays even with the flag on: Stop sets the keepalive suppression flag and the rail still runs in Flask. Windows never registers it)",
+            "POST /api/media/backend/start (Q.12: under MANAGER_MEDIA_OWNER=shell the shell builds the launch line the card has always used — per-slug argv, the catalog model resolved by the same download rules, the venv/PYTHONPATH guards, ~/logs/<slug>.log, detached with setsid — then records LAUNCHED_MEDIA_PIDS/MEDIA_RUN_SINCE so Stop and the output totals see the run. Not installed, no model, port in use and DiffRhythm are 400s with the python messages; a failed exec is the 500. The litellm slug relays even with the flag on: its Start writes the router file and re-arms the keepalive rail, both inside Flask. Windows never registers it)",
             "GET /api/model-access/friends",
             "GET /api/service/<key>/config",
             "GET /api/installer/last-logs",
@@ -1035,6 +1036,14 @@ pub async fn run() {
         .route(
             "/api/media/backend/stop",
             axum::routing::post(media_run::handle_media_backend_stop).fallback(api_any),
+        )
+        // Q.12: the other half of that card. Same owner flag. The litellm slug
+        // relays EVEN with the flag on: its Start regenerates the router file and
+        // re-arms the poller rail, both of which live inside Flask
+        // (media_run.rs, MEDIA_START_RELAY_SLUG).
+        .route(
+            "/api/media/backend/start",
+            axum::routing::post(media_run::handle_media_backend_start).fallback(api_any),
         );
     // Phase N.1: the two model-access revokes. Relay untouched unless
     // MANAGER_MODEL_ACCESS_OWNER=shell. Registered on every platform, unlike

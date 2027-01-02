@@ -1246,7 +1246,7 @@ fn media_models_sub(slug: &str) -> &'static str {
     }
 }
 
-fn media_models_dir(slug: &str) -> Option<PathBuf> {
+pub(crate) fn media_models_dir(slug: &str) -> Option<PathBuf> {
     let dir = crate::inst_probe::expanduser(media_dir(slug)?);
     let sub = media_models_sub(slug);
     Some(if sub.is_empty() { PathBuf::from(dir) } else { PathBuf::from(dir).join(sub) })

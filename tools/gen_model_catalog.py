@@ -39,7 +39,8 @@ LMSTUDIO_KEYS = ["slug", "name", "repo", "file", "size", "vram", "family"]
 # 'exact': several of their fields are per-row optional, and the ones the shell
 # never reads (family/kind/size/note/tp/bits/…) still must not appear silently —
 # a new field means the generator has to decide whether the shell needs it.
-MEDIA_KEYS = {"name", "family", "kind", "size", "note", "files", "managed", "gallery"}
+MEDIA_KEYS = {"name", "family", "kind", "size", "note", "files", "managed",
+              "gallery", "launch"}
 COMFY_KEYS = {"name", "family", "kind", "size", "note", "files", "alt_installed"}
 RADIANCE_KEYS = {"repo", "file", "size", "tp", "kind", "family", "kv_cache"}
 STRATA_KEYS = {"family", "model", "size", "bits", "repo", "nvidia"}
@@ -143,6 +144,9 @@ def emit_download_catalogs():
         "    // a `gallery` id means LocalAI's own gallery installer runs instead of the",
         "    // download script.",
         "    pub gallery: Option<&'static str>,",
+        "    // the artifact Start launches for a catalog entry; absent means",
+        "    // `files[-1].dest` (media_model_launch_path, installer.py:6213).",
+        "    pub launch: Option<&'static str>,",
         "}",
         "",
         "#[allow(dead_code)] // consumed by the download handlers in installer_jobs.rs",
@@ -166,14 +170,18 @@ def emit_download_catalogs():
             gallery = e.get("gallery")
             if gallery is not None and not isinstance(gallery, str):
                 raise SystemExit(f"MEDIA_MODELS[{slug}][{model}]: gallery must be str or absent")
+            launch = e.get("launch")
+            if launch is not None and not isinstance(launch, str):
+                raise SystemExit(f"MEDIA_MODELS[{slug}][{model}]: launch must be str or absent")
             entries.append(
-                '        (%s, MediaEntry { name: %s, files: %s, managed: %s, gallery: %s }),'
+                '        (%s, MediaEntry { name: %s, files: %s, managed: %s, gallery: %s, '                'launch: %s }),'
                 % (
                     rs(model),
                     rs(e["name"]),
                     files_lit(f"MEDIA_MODELS[{slug}][{model}]", e),
                     "None" if managed is None else f"Some({str(bool(managed)).lower()})",
                     "None" if gallery is None else f"Some({rs(gallery)})",
+                    "None" if launch is None else f"Some({rs(launch)})",
                 )
             )
         rows.append(

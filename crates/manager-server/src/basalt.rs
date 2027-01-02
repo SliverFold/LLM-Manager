@@ -261,7 +261,7 @@ fn store(dir: &Path) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-fn load_options(dir: &Path, pack: &str) -> Value {
+pub(crate) fn load_options(dir: &Path, pack: &str) -> Value {
     let raw = store(dir).get(pack).cloned().unwrap_or(Value::Object(Map::new()));
     match clean_options(&raw) {
         Ok(m) => Value::Object(m),

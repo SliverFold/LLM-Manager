@@ -63,6 +63,26 @@ pub const MEDIA_BACKEND_PORT: [(&str, i64); 13] = [
     ("basalt", 8085),
 ];
 
+/// (slug, bool) — the explicit `llm: True` key, NOT the kind: a
+/// card whose kind is "llm" without the key (LocalAI) takes its
+/// models from its own gallery installer, so Start does not demand
+/// a catalog model for it. Start reads this before launching.
+pub const MEDIA_BACKEND_LLM: [(&str, bool); 13] = [
+    ("invokeai", false),
+    ("wangp", false),
+    ("fugue", false),
+    ("localai", false),
+    ("litellm", false),
+    ("acestep", false),
+    ("diffrhythm", false),
+    ("musicgpt", false),
+    ("sglang", true),
+    ("tensorrt", true),
+    ("koboldcpp", true),
+    ("llamafile", true),
+    ("basalt", true),
+];
+
 /// Process cmdline tells (installer.MEDIA_PROCESS_TELL).
 pub const MEDIA_PROCESS_TELL: [(&str, &[&str]); 12] = [
     ("invokeai", &["invokeai-web", "invokeai"]),

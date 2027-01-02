@@ -67,6 +67,14 @@ def main():
         port = meta.get('port')
         lines.append('    (%s, %d),' % (q(slug), int(port) if port else 0))
     lines += ['];', '',
+              '/// (slug, bool) — the explicit `llm: True` key, NOT the kind: a',
+              '/// card whose kind is "llm" without the key (LocalAI) takes its',
+              '/// models from its own gallery installer, so Start does not demand',
+              '/// a catalog model for it. Start reads this before launching.',
+              'pub const MEDIA_BACKEND_LLM: [(&str, bool); %d] = [' % len(backends)]
+    for slug, meta in backends.items():
+        lines.append('    (%s, %s),' % (q(slug), 'true' if meta.get('llm') else 'false'))
+    lines += ['];', '',
               '/// Process cmdline tells (installer.MEDIA_PROCESS_TELL).',
               'pub const MEDIA_PROCESS_TELL: [(&str, &[&str]); %d] = [' % len(tell)]
     for slug, tells in tell.items():

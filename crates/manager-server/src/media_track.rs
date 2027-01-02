@@ -10,10 +10,12 @@
 //! std, so the backend keeps owning the ledger there — the same
 //! machine_probeable gate the D.6/D.8/D.9 machine routes use.
 //!
-//! MEDIA_RUN_SINCE and LAUNCHED_MEDIA_PIDS are empty here by construction:
-//! the shell never starts a backend (writers relay), so a process baseline is
-//! always the live process' own start time — exactly what the Python fallback
-//! does on a manager that launched nothing itself.
+//! MEDIA_RUN_SINCE and LAUNCHED_MEDIA_PIDS have a shell owner since Q.12:
+//! media_run's Start records the pair for the slug it launched, and reads them
+//! back here (`launched_pid`, `run_since_base`). Before that — and still on
+//! Windows, where the shell never owns a media backend — the maps are empty, so
+//! a baseline is the live process' own start time, exactly what the Python
+//! fallback does on a manager that launched nothing itself.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -30,6 +32,29 @@ use crate::procs;
 
 fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
+}
+
+/// The launched-pid / run-stamp pair, now that the shell owns Start
+/// (media_run.rs). Windows has no shell-side media owner, so it stays "the
+/// manager launched nothing", which is what the python fallback does there too.
+#[cfg(unix)]
+fn launched_pid(slug: &str) -> Option<u32> {
+    crate::media_run::launched_media_pid(slug)
+}
+
+#[cfg(not(unix))]
+fn launched_pid(_slug: &str) -> Option<u32> {
+    None
+}
+
+#[cfg(unix)]
+fn run_since_base(slug: &str) -> Option<f64> {
+    crate::media_run::media_run_base(slug)
+}
+
+#[cfg(not(unix))]
+fn run_since_base(_slug: &str) -> Option<f64> {
+    None
 }
 
 /// os.path.expanduser for the generated table entries ("~/x" only, plus "").
@@ -137,6 +162,13 @@ fn tell_matches(argv: &[String], slug: &str) -> bool {
 
 /// _proc_started(): epoch seconds of the matching process' start, or None.
 fn proc_started(slug: &str) -> Option<f64> {
+    // LAUNCHED_MEDIA_PIDS first, as python does: the pid this process started
+    // wins over a tell match, because the card may have started a second
+    // instance while an unrelated process still matches the tell. A dead entry
+    // is dropped (pid_exists), then the tell scan takes over.
+    if let Some(pid) = launched_pid(slug) {
+        return procs::proc_stat(pid).map(|s| s.start_epoch);
+    }
     // `not MEDIA_PROCESS_TELL.get(slug)` -> no baseline for this slug.
     match MEDIA_PROCESS_TELL.iter().find(|(s, _)| *s == slug) {
         Some((_, t)) if !t.is_empty() => {}
@@ -464,7 +496,10 @@ fn media_output_stats(slug: &str, det_dir: &Path) -> Map<String, Value> {
             }
         }
     }
-    let base = proc_started(slug);
+    // MEDIA_RUN_SINCE.get(slug) first — the stamp Start records — and only then
+    // the process' own start time. Without the stamp a restart of the SAME pid
+    // name would keep counting into the previous run's totals.
+    let base = run_since_base(slug).or_else(|| proc_started(slug));
     let mut out = [0i64; 3];
     if let Some(base) = base {
         let mut roots: Vec<PathBuf> = Vec::new();
