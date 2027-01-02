@@ -146,6 +146,14 @@ fn cpu_name_mhz(proc_root: &Path) -> (String, f64) {
 static CPU_PREV: Mutex<Option<(u64, u64)>> = Mutex::new(None);
 
 fn cpu_percent(proc_root: &Path) -> f64 {
+    cpu_percent_from(&CPU_PREV, proc_root)
+}
+
+/// The previous sample is a parameter rather than only the process-global one,
+/// because cargo runs tests on parallel threads and the machine-status snapshot
+/// (line ~843) also takes a sample: a test reading the global can have its
+/// previous sample replaced between its two calls.
+fn cpu_percent_from(prev: &Mutex<Option<(u64, u64)>>, proc_root: &Path) -> f64 {
     let Some(text) = read_to_string(&proc_root.join("stat")) else {
         return 0.0;
     };
@@ -162,8 +170,8 @@ fn cpu_percent(proc_root: &Path) -> f64 {
     // psutil's total excludes guest/guest_nice (they are already inside user).
     let total: u64 = fields.iter().take(8).sum();
     let idle = fields.get(3).copied().unwrap_or(0) + fields.get(4).copied().unwrap_or(0);
-    let prev = CPU_PREV.lock().unwrap().replace((total, idle));
-    let Some((p_total, p_idle)) = prev else {
+    let was = prev.lock().unwrap().replace((total, idle));
+    let Some((p_total, p_idle)) = was else {
         return 0.0;
     };
     let d_total = total.saturating_sub(p_total);
@@ -929,13 +937,15 @@ mod tests {
     fn cpu_percent_first_call_is_zero_then_a_delta() {
         let dir = std::env::temp_dir().join(format!("mgr-sys-cpu-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        *CPU_PREV.lock().unwrap() = None;
+        // The machine snapshot test samples the global at the same time, so this
+        // test keeps its own sample chain instead of clearing the shared one.
+        let prev = Mutex::new(None);
         // user nice system idle iowait irq softirq steal
         w(&dir, "stat", "cpu  100 0 100 800 0 0 0 0\nbtime 1700000000\n");
-        assert_eq!(cpu_percent(&dir), 0.0, "first call has no previous sample");
+        assert_eq!(cpu_percent_from(&prev, &dir), 0.0, "first call has no previous sample");
         w(&dir, "stat", "cpu  150 0 150 900 0 0 0 0\nbtime 1700000000\n");
         // +200 jiffies of which +100 were idle => 50.0% busy.
-        assert_eq!(cpu_percent(&dir), 50.0);
+        assert_eq!(cpu_percent_from(&prev, &dir), 50.0);
         std::fs::remove_dir_all(&dir).ok();
     }
 

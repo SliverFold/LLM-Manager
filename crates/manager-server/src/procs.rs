@@ -344,8 +344,20 @@ mod tests {
     fn lowest_pid_wins_and_our_own_pid_never_does() {
         let a = spawn("t2a", &["sleep", "32"]);
         let b = spawn("t2b", &["sleep", "32"]);
-        std::thread::sleep(std::time::Duration::from_millis(150));
-        let hit = find_pid(r"^sleep 32$").expect("both sleeps match");
+        // `proc_snapshot` answers from a 1 s cache (SNAP_TTL, python's
+        // _PROC_SNAP_TTL), and a test running on another thread can have filled
+        // it moments before these two children existed — a fixed 150 ms sleep
+        // then reads a snapshot that does not contain them. Poll instead: the
+        // cache turns over inside the window, so a real failure is a timeout.
+        let mut hit = find_pid(r"^sleep 32$");
+        for _ in 0..40 {
+            if hit.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            hit = find_pid(r"^sleep 32$");
+        }
+        let hit = hit.expect("both sleeps match");
         assert!(
             hit == a.0.id() || hit == b.0.id(),
             "matched one of ours, not some unrelated process"

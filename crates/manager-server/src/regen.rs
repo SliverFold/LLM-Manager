@@ -83,16 +83,10 @@ fn which_extra(name: &str) -> Option<PathBuf> {
 // ('default' and empties filtered); scalar => one arm.
 // ---------------------------------------------------------------------------
 
-pub(crate) fn truthy_json(v: &Value) -> bool {
-    match v {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().map(|f| f != 0.0).unwrap_or(true),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(a) => !a.is_empty(),
-        Value::Object(o) => !o.is_empty(),
-    }
-}
+/// Truthiness now lives in `model_access` (cross-platform, next to the other
+/// python-coercion helpers) because the naming route needs it and this module is
+/// POSIX-only; the re-export keeps `regen::truthy_json` readable here.
+pub(crate) use crate::model_access::truthy_json;
 
 fn normalize_pid(x: &Value) -> Option<String> {
     let s = py_str(x);

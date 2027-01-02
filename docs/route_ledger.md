@@ -8,7 +8,7 @@ the verbs that layer does not carry — so a route counts as SHELL when the shel
 registers its method, and as RELAY when it falls through to
 `/api/{*rest} -> any(api_any)`. Regenerate with `tools/gen_route_ledger.py`._
 
-**111 answered by the shell · 27 relayed to the Python backend · 138 non-GET routes**
+**113 answered by the shell · 25 relayed to the Python backend · 138 non-GET routes**
 
 | route | app.py handler | body | answers | why |
 |---|---|---|---|---|
@@ -34,8 +34,8 @@ registers its method, and as RELAY when it falls through to
 | `/api/comfyui/stop` POST | `stop_comfyui` | 34 ln | SHELL | `comfyui::handle_stop` answers in the shell |
 | `/api/diagnostics/bundle` POST | `diagnostics_bundle` | 117 ln | RELAY | not registered — the generic relay answers |
 | `/api/frontends/compaction` POST | `set_frontends_compaction` | 35 ln | SHELL | `hermes_write::handle_compaction` answers in the shell |
-| `/api/gateway/name` POST | `gateway_name_set` | 38 ln | RELAY | not registered — the generic relay answers |
-| `/api/gateway/routes-changed` POST | `gateway_routes_changed_from_shell` | 8 ln | RELAY | loopback-only by design — the shell calls it to debounce app.py's gateway route-table resync |
+| `/api/gateway/name` POST | `gateway_name_set` | 38 ln | SHELL | `gateway_routes::handle_gateway_name` answers in the shell |
+| `/api/gateway/routes-changed` POST | `gateway_routes_changed_from_shell` | 12 ln | RELAY | loopback-only by design — the shell calls it to debounce app.py's gateway route-table resync |
 | `/api/hermes/context` POST | `set_hermes_context` | 46 ln | SHELL | `hermes_cli_write::handle_context` answers in the shell |
 | `/api/hermes/desktop/launch` POST | `hermes_desktop_launch` | 5 ln | RELAY | not registered — the generic relay answers |
 | `/api/hermes/profiles/remove` POST | `hermes_profiles_remove` | 24 ln | SHELL | `hermes_cli_write::handle_profiles_remove` answers in the shell |
@@ -48,7 +48,7 @@ registers its method, and as RELAY when it falls through to
 | `/api/installer/comfyui` POST | `install_comfyui` | 6 ln | SHELL | `installer_jobs::handle_comfyui` answers in the shell |
 | `/api/installer/comfyui/download` POST | `download_comfyui_model` | 7 ln | SHELL | `installer_jobs::handle_comfy_download` answers in the shell |
 | `/api/installer/docker` POST | `installer_docker` | 10 ln | SHELL | `installer_jobs::handle_docker` answers in the shell |
-| `/api/installer/gateway/restart` POST | `restart_hermes_gateway` | 22 ln | RELAY | not registered — the generic relay answers |
+| `/api/installer/gateway/restart` POST | `restart_hermes_gateway` | 22 ln | SHELL | `gateway_routes::handle_gateway_restart` answers in the shell |
 | `/api/installer/guidellm` POST | `install_guidellm` | 6 ln | SHELL | `installer_jobs::handle_guidellm` answers in the shell |
 | `/api/installer/hermes` POST | `install_hermes` | 5 ln | SHELL | `installer_jobs::handle_hermes` answers in the shell |
 | `/api/installer/hermes-desktop` POST | `install_hermes_desktop` | 5 ln | SHELL | `installer_jobs::handle_hermes_desktop` answers in the shell |
@@ -153,7 +153,7 @@ registers its method, and as RELAY when it falls through to
 
 ## What the relayed routes are
 
-- **6 process-control routes** (per-card `start`/`stop`, `stop_all`, ComfyUI,
+- **5 process-control routes** (per-card `start`/`stop`, `stop_all`, ComfyUI,
   media backends, endpoint restarts, benchmark runs). Today these need the backend's
   in-process state: `stop_service` (app.py:4438) writes the in-memory `WATCHDOG` table
   so a requested stop is not read as a crash, and reaches `_stop_harness` (the chat-
@@ -170,7 +170,7 @@ registers its method, and as RELAY when it falls through to
   worker, argv and cancel live in `installer_jobs.rs`, and the shell merges the
   backend's remaining families — model downloads, benchmark runs, update-all — into
   the job list and relays their cancels). What is left relayed is those other families.
-- **15 small config/JSON writes**: the portable backlog — each one a validated
+- **14 small config/JSON writes**: the portable backlog — each one a validated
   body plus an atomic file rewrite, or a CLI subprocess whose sibling routes the shell
   already runs. `tools/write_route_triage.py` ranks them by what the handler's call
   closure touches; its `pure` column is a first filter, not a verdict —

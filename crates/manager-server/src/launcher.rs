@@ -80,6 +80,31 @@ pub(crate) async fn ring_routes_changed(reason: &str) {
     }
 }
 
+/// The same bell, but keeping app.py's VERDICT. The naming route (Q.7) answers
+/// with `bounce`/`bounce_reason`, and python's own copy of that route takes them
+/// from `_litellm_routes_may_have_changed`, which returns False when this ring
+/// folded into a sync that is already debouncing — an answer, not a failure. A
+/// backend that predates the `scheduled` field, or that could not be reached,
+/// scheduled nothing; that is logged rather than guessed at.
+pub(crate) async fn routes_changed_verdict(reason: &str) -> bool {
+    let client = http_client();
+    let url = format!("{}/api/gateway/routes-changed", backend_base());
+    let body = serde_json::json!({"reason": reason});
+    match client.post(&url).json(&body).send().await {
+        Err(e) => {
+            eprintln!("launcher: gateway routes-changed bell could not reach the backend: {e}");
+            false
+        }
+        Ok(r) => match r.json::<serde_json::Value>().await {
+            Ok(v) => v.get("scheduled").and_then(|s| s.as_bool()).unwrap_or(false),
+            Err(e) => {
+                eprintln!("launcher: gateway routes-changed bell answered unreadably: {e}");
+                false
+            }
+        },
+    }
+}
+
 /// app.py l.4610: the gateway table must forget the stopped card (a dead
 /// svc-<key> route trips the cloud fallback chain). The sync itself is
 /// app.py's debounced thread; this rings the bell.

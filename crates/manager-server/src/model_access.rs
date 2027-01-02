@@ -109,14 +109,32 @@ fn py_strip(s: &str) -> &str {
     s.trim_matches(is_ws)
 }
 
+/// Python truthiness of a JSON value — the `x or y` test every route here leans
+/// on. It lives with the other python-coercion helpers rather than in `regen`,
+/// because `regen` is POSIX-only (its generated tables are) and the naming route
+/// (Q.7) needs this on every platform; `regen` re-exports it so its own call
+/// sites keep reading `regen::truthy_json`.
+pub(crate) fn truthy_json(v: &Value) -> bool {
+    match v {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64().map(|f| f != 0.0).unwrap_or(true),
+        Value::String(s) => !s.is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(o) => !o.is_empty(),
+    }
+}
+
 /// Python's `repr()` on a JSON value, reached by `str(...)` when the gateway's
 /// `detail` is a container — FastAPI answers 422 with `detail` as a LIST OF
-/// DICTS, so this is not hypothetical. Rules that matter: `True/False/None`,
-/// `1.0` for a whole float, single-quoted strings (double quotes only when the
-/// string itself contains a `'` and no `"`), `, ` between items, `: ` between
-/// key and value. Python writes a float like `1e+30` in exponent form where
-/// Rust's `{}` would not; a LiteLLM admin response has never carried one.
-fn py_repr(v: &Value) -> String {
+/// DICTS, so this is not hypothetical. The naming route reaches it the same way
+/// (Q.7: `str(body.get('card') or '')` on a posted container). Rules that
+/// matter: `True/False/None`, `1.0` for a whole float, single-quoted strings
+/// (double quotes only when the string itself contains a `'` and no `"`), `, `
+/// between items, `: ` between key and value. Python writes a float like
+/// `1e+30` in exponent form where Rust's `{}` would not; a LiteLLM admin
+/// response has never carried one.
+pub(crate) fn py_repr(v: &Value) -> String {
     match v {
         Value::Null => "None".into(),
         Value::Bool(b) => (if *b { "True" } else { "False" }).into(),
@@ -1573,6 +1591,27 @@ async fn router_config() -> Option<RouterCfg> {
         _cloud: cloud_entries,
         meta: Value::Object(meta),
     })
+}
+
+/// `_litellm_taken_names`'s live half: every name the RUNNING table already
+/// speaks (each card's `svc-<key>`, its readable alias, and every `cloud-<eid>`).
+/// `None` is app.py's `except Exception` around `_litellm_router_config` — the
+/// caller then builds its taken-name set from the saved cards alone.
+pub(crate) async fn router_route_names() -> Option<Vec<String>> {
+    let cfg = router_config().await?;
+    Some(
+        cfg._local
+            .iter()
+            .chain(cfg._cloud.iter())
+            .filter_map(|e| e.get("model_name").and_then(Value::as_str).map(str::to_string))
+            .collect(),
+    )
+}
+
+/// `for eid in _cloud_load()`: the saved cloud endpoint ids, in file order.
+/// `None` is app.py's `except (OSError, ValueError): return {}` — no ids.
+pub(crate) fn cloud_ids() -> Option<Vec<String>> {
+    Some(cloud_load()?.as_object()?.keys().cloned().collect())
 }
 
 /// app.py:7746 `_model_name_siblings` — every name a chosen card answers to,

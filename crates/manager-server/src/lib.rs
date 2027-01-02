@@ -89,6 +89,8 @@ pub mod searxng;
 // Phase N.1: the model-access revokes (the LiteLLM admin-API client lives
 // here; the mints and the gateway's own lifecycle do not).
 pub mod friend_scripts;
+// Phase Q.7: naming a card and restarting the gateway (MANAGER_MODEL_ACCESS_OWNER).
+pub mod gateway_routes;
 pub mod launcher;
 pub mod loader_perf_gen;
 #[cfg(unix)]
@@ -1040,6 +1042,25 @@ pub async fn run() {
         .route(
             "/api/model-access/friend/script",
             get(model_access::handle_friend_script).fallback(api_any),
+        )
+    } else {
+        app
+    };
+    // Phase Q.7: the gateway's last two model-access routes — the readable name
+    // a card is published under, and the gateway restart. Same owner flag as the
+    // keys, friends and mints: whoever speaks for the route table also names the
+    // cards that build it. The table SYNC stays app.py's (this rings its
+    // debounced bell and keeps the verdict, which is what `bounce` answers); see
+    // `gateway_routes.rs` for the two crash shapes a hand-edited services.json
+    // reaches, and for why a non-JSON request body relays instead of answering.
+    let app = if gateway_routes::activated() {
+        app.route(
+            "/api/gateway/name",
+            axum::routing::post(gateway_routes::handle_gateway_name).fallback(api_any),
+        )
+        .route(
+            "/api/installer/gateway/restart",
+            axum::routing::post(gateway_routes::handle_gateway_restart).fallback(api_any),
         )
     } else {
         app
