@@ -404,9 +404,233 @@ pub fn write_router(dir: &Path, t: &Table, key: &str) -> Result<Value, String> {
     Ok(summary)
 }
 
+// --------------------------------------------------------------------------
+// Syncing the table onto a live proxy: app.py's `_litellm_sync_routes`
+// --------------------------------------------------------------------------
+
+/// What the last sync decided (app.py's `_LITELLM_SYNC`). Kept per litellm
+/// directory rather than one global: production has exactly one, and keying it
+/// keeps two test cases from watching each other's state.
+#[derive(Clone)]
+pub struct SyncRec {
+    pub hash: String,
+    pub at: f64,
+    pub action: String,
+    pub reason: String,
+    pub local: Vec<String>,
+    pub cloud: Vec<String>,
+}
+
+fn sync_state() -> &'static std::sync::Mutex<std::collections::HashMap<String, SyncRec>> {
+    static S: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, SyncRec>>,
+    > = std::sync::OnceLock::new();
+    S.get_or_init(Default::default)
+}
+
+pub fn last_sync(dir: &Path) -> Option<SyncRec> {
+    sync_state().lock().unwrap().get(&dir.display().to_string()).cloned()
+}
+
+fn names_of(summary: &Value, key: &str) -> Vec<String> {
+    summary
+        .get(key)
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+        .unwrap_or_default()
+}
+
+fn now_epoch() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+}
+
+/// Apply the live cast to the gateway: write `config.yaml`, and bounce the proxy
+/// ONLY when the rendered text actually changed. Returns `(action, info)` with
+/// action in `skip | unchanged | written | restarted` and `info` the summary
+/// object or, for `skip`, the message app.py would have logged.
+///
+/// `running` is whether the proxy's port is answering (`_port_listening`), and
+/// `bounce` owns the process work -- SIGTERM the pids, wait for the port to
+/// drop, escalate, re-launch, confirm (app.py's `_litellm_bounce`). Keeping it a
+/// parameter is what lets the whole decision be tested without a live gateway.
+///
+/// app.py also calls `_gateway_profile_routes_refresh` after a successful
+/// bounce; the caller does that here, because regenerating Hermes chat profiles
+/// is a different subsystem's write.
+pub fn sync_routes(
+    dir: &Path,
+    t: &Table,
+    key: &str,
+    reason: &str,
+    running: bool,
+    bounce: &dyn Fn() -> (bool, String),
+) -> (String, Value) {
+    let (text, summary) = match router_yaml(t, key) {
+        Ok(v) => v,
+        Err(e) => return ("skip".to_string(), json!(e)),
+    };
+    let h = crate::sha256::sha256_hex(text.as_bytes());
+    let disk = dir.join("config.yaml");
+    let mut seen = sync_state().lock().unwrap().get(&dir.display().to_string()).map(|r| r.hash.clone());
+    if seen.as_deref() != Some(h.as_str()) {
+        // A Manager restart forgets what it last synced, but the file on disk IS
+        // what the running proxy loaded. Adopting it here is what stops a backend
+        // restart from bouncing a gateway that is already routing the right table.
+        if std::fs::read_to_string(&disk).ok().as_deref() == Some(text.as_str()) {
+            seen = Some(h.clone());
+        }
+    }
+    let rec_key = dir.display().to_string();
+    if seen.as_deref() == Some(h.as_str()) {
+        let mut st = sync_state().lock().unwrap();
+        st.insert(rec_key, SyncRec {
+            hash: h,
+            at: now_epoch(),
+            action: "unchanged".to_string(),
+            reason: reason.to_string(),
+            local: names_of(&summary, "local"),
+            cloud: names_of(&summary, "cloud"),
+        });
+        return ("unchanged".to_string(), summary);
+    }
+    let (s, werr) = match write_router(dir, t, key) {
+        Ok(v) => (v, String::new()),
+        Err(e) => return ("skip".to_string(), json!(e)),
+    };
+    let _ = werr;
+    sync_state().lock().unwrap().insert(rec_key.clone(), SyncRec {
+        hash: h,
+        at: now_epoch(),
+        action: "written".to_string(),
+        reason: reason.to_string(),
+        local: names_of(&s, "local"),
+        cloud: names_of(&s, "cloud"),
+    });
+    if !running {
+        // Nothing to bounce: the gateway's next Start loads the new file.
+        return ("written".to_string(), s);
+    }
+    let (ok, msg) = bounce();
+    {
+        let mut st = sync_state().lock().unwrap();
+        if let Some(r) = st.get_mut(&rec_key) {
+            r.action = if ok { "restarted".to_string() } else { "stale".to_string() };
+        }
+    }
+    if !ok {
+        // The table IS on disk, but the live proxy is still routing the old one.
+        // app.py logs "Gateway routes are stale" and returns the reason.
+        return ("skip".to_string(), json!(msg));
+    }
+    ("restarted".to_string(), s)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    fn tmp_case(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("llm-litellm-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn cast() -> Table {
+        let services = json!({"big": {"port": 8000, "model": "qwen-a"}});
+        let cloud = json!({"c-one": {"name": "Work", "model": "gpt-x",
+                                     "base_url": "https://api.openai.com/v1", "api_key": "sk-work"}});
+        let live = Resolved { listening: vec![8000], served: Map::new() };
+        router_config(&services, &cloud, &live)
+    }
+
+    #[test]
+    fn a_file_that_already_matches_the_table_does_not_bounce_the_proxy() {
+        // The restart-forgets-its-state case: the file on disk IS what the live
+        // proxy loaded, so adopting it must not kick a working gateway.
+        let d = tmp_case("adopt");
+        let t = cast();
+        let (text, _) = router_yaml(&t, "sk-mgr-test").unwrap();
+        std::fs::write(d.join("config.yaml"), &text).unwrap();
+        let bounces = std::cell::Cell::new(0);
+        let (action, _) = sync_routes(&d, &t, "sk-mgr-test", "boot", true, &|| {
+            bounces.set(bounces.get() + 1);
+            (true, String::new())
+        });
+        assert_eq!(action, "unchanged");
+        assert_eq!(bounces.get(), 0, "an unchanged table never restarts a live gateway");
+        assert_eq!(last_sync(&d).unwrap().reason, "boot");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_stopped_gateway_is_written_to_but_never_bounced() {
+        let d = tmp_case("stopped");
+        let t = cast();
+        let bounces = std::cell::Cell::new(0);
+        let (action, summary) = sync_routes(&d, &t, "sk-mgr-test", "stop hook", false, &|| {
+            bounces.set(bounces.get() + 1);
+            (true, String::new())
+        });
+        assert_eq!(action, "written");
+        assert_eq!(bounces.get(), 0);
+        let on_disk = std::fs::read_to_string(d.join("config.yaml")).unwrap();
+        assert!(on_disk.starts_with("model_list:\n"));
+        assert_eq!(summary["local"].as_array().unwrap().len(), 2); // svc-big + alias
+        assert_eq!(summary["cloud"].as_array().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_new_table_writes_and_restarts_the_running_proxy_once() {
+        let d = tmp_case("bounce");
+        let t = cast();
+        let bounces = std::cell::Cell::new(0);
+        let (action, _) = sync_routes(&d, &t, "sk-mgr-test", "manual refresh", true, &|| {
+            bounces.set(bounces.get() + 1);
+            (true, "started".to_string())
+        });
+        assert_eq!((action.as_str(), bounces.get()), ("restarted", 1));
+        assert_eq!(last_sync(&d).unwrap().action, "restarted");
+        // The same cast again changes nothing, so the proxy is left alone.
+        let (action2, _) = sync_routes(&d, &t, "sk-mgr-test", "manual refresh", true, &|| {
+            bounces.set(bounces.get() + 1);
+            (true, String::new())
+        });
+        assert_eq!((action2.as_str(), bounces.get()), ("unchanged", 1));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_gateway_that_ignores_the_kill_is_reported_stale_not_restarted() {
+        // The file is already on disk, so the only honest answer is that the live
+        // proxy is still routing the OLD table.
+        let d = tmp_case("stale");
+        let t = cast();
+        let (action, info) = sync_routes(&d, &t, "sk-mgr-test", "start hook", true, &|| {
+            (false, "the gateway ignored SIGTERM and the escalation kill".to_string())
+        });
+        assert_eq!(action, "skip");
+        assert!(info.as_str().unwrap().contains("escalation kill"));
+        assert_eq!(last_sync(&d).unwrap().action, "stale");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_empty_cast_skips_instead_of_writing_an_empty_file() {
+        let d = tmp_case("empty");
+        let live = Resolved { listening: vec![], served: Map::new() };
+        let t = router_config(&json!({}), &json!({}), &live);
+        let (action, info) = sync_routes(&d, &t, "sk-mgr-test", "x", false, &|| (true, String::new()));
+        assert_eq!(action, "skip");
+        assert!(info.as_str().unwrap().contains("Nothing to route"));
+        assert!(!d.join("config.yaml").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     fn fixture() -> Vec<Value> {
         // Generated by tools/gen_litellm_fixture.py in the Python repo: the REAL
