@@ -47,11 +47,14 @@ pub mod hermes_profile;
 pub mod hermes_write;
 pub mod home_logs;
 pub mod installer_logs;
+#[cfg(unix)]
+pub mod installer_jobs;
 // Phase G.3a: the installer-status sweep (helpers + detect_system); see the
 // module docs. installer_status.rs builds on it for the route itself.
 pub mod inst_probe;
 // Phase G.3b: GET /api/installer/status — sweep answered locally, jobs key
-// fetched from the backend (the job engine stays relayed by design).
+// fetched from the backend, or read in-process once P.3's
+// MANAGER_JOBS_OWNER=shell engine owns the ledger.
 pub mod inst_status;
 // Phase D.17: the model picker’s directory listing (/api/models/browse) —
 // read what is on disk and answer now, so the picker works mid-restart.
@@ -237,7 +240,7 @@ async fn shell_info() -> impl IntoResponse {
             "GET /api/benchmarks/scores (archives + benchcenter JSON store + bench_reference.json)",
             "GET /api/models/browse",
             "GET /api/installer/radiance/models",
-            "GET /api/installer/status (G.3b: the 31-probe sweep answered by the shell + the 'jobs' key fetched per call from the backend's GET /api/installer/jobs — the job engine stays relayed by design; Windows relays whole)",
+            "GET /api/installer/status (G.3b: the 31-probe sweep answered by the shell + the 'jobs' key fetched per call from the backend's GET /api/installer/jobs — the job engine relays until MANAGER_JOBS_OWNER=shell; Windows relays whole)",
             "GET+POST /api/installer/searxng/engines + POST /api/installer/searxng/toggle (G.1: settings.yml read/rewrite through serde_yaml's order-preserving round-trip — same file, same semantics as PyYAML safe_load/safe_dump(sort_keys=False); the docker-CLI side of the toggle relays whole)",
             "POST /api/installer/openviking/toggle + GET+POST /api/installer/openviking/mode + POST /api/installer/openviking/autostart + the 25 s-settle/15 s supervise loop (G.4: under MANAGER_OPENVIKING_OWNER=shell the shell also runs the manager-mode children — unit ExecStart parsed, process_group(0) so kill_group owns the tree, pid-file adoption across restarts, five-restarts-per-half-hour cap, SIGTERM child-stop — while app.py stands its supervise/atexit hands off under the same flag; unset flag = relay untouched, Windows = never registered)",
             "POST /api/comfyui/start + /api/comfyui/stop (G.5: under MANAGER_COMFYUI_OWNER=shell the shell launches detached into its own group with the exact gpu/safe_path/venv-containment gates and kills the whole tree like psutil does; the matcher is media_track's, shared with the status side; unset flag = relay untouched, Windows = never registered)",
@@ -797,6 +800,41 @@ pub async fn run() {
         // stale::handle_relay_or_stale while the ledger flag is off and the
         // shell's own ledger when the flag says so.
         .route("/api/loaders", get(stale::handle_relay_or_stale));
+    // Phase P.3: the install/update job engine (installer_jobs.rs) — the 22 card
+    // start routes, /api/installer/update, /api/installer/cancel, the media-backend
+    // install job, and the raw job list the status route embeds. Gated on
+    // MANAGER_JOBS_OWNER=shell: with the flag off every one of them relays whole,
+    // so Python's JOBS stays the single ledger; with it on the shell runs the jobs
+    // AND answers the list, because a job started here is invisible to a Python
+    // GET /api/installer/jobs and half a ledger is worse than a relayed one.
+    // Windows never registers them (the PowerShell job table is not ported).
+    #[cfg(unix)]
+    let app = app
+    .route("/api/installer/jobs", get(installer_jobs::handle_jobs))
+    .route("/api/installer/cancel", axum::routing::post(installer_jobs::handle_cancel).fallback(api_any))
+    .route("/api/installer/update", axum::routing::post(installer_jobs::handle_update).fallback(api_any))
+    .route("/api/installer/media/install", axum::routing::post(installer_jobs::handle_media_install).fallback(api_any))
+    .route("/api/installer/vllm", axum::routing::post(installer_jobs::handle_vllm).fallback(api_any))
+    .route("/api/installer/hermes", axum::routing::post(installer_jobs::handle_hermes).fallback(api_any))
+    .route("/api/installer/hermes-desktop", axum::routing::post(installer_jobs::handle_hermes_desktop).fallback(api_any))
+    .route("/api/installer/comfyui", axum::routing::post(installer_jobs::handle_comfyui).fallback(api_any))
+    .route("/api/installer/unsloth", axum::routing::post(installer_jobs::handle_unsloth).fallback(api_any))
+    .route("/api/installer/llamafactory", axum::routing::post(installer_jobs::handle_llamafactory).fallback(api_any))
+    .route("/api/installer/lmstudio", axum::routing::post(installer_jobs::handle_lmstudio).fallback(api_any))
+    .route("/api/installer/guidellm", axum::routing::post(installer_jobs::handle_guidellm).fallback(api_any))
+    .route("/api/installer/intel", axum::routing::post(installer_jobs::handle_intel).fallback(api_any))
+    .route("/api/installer/openviking", axum::routing::post(installer_jobs::handle_openviking).fallback(api_any))
+    .route("/api/installer/searxng", axum::routing::post(installer_jobs::handle_searxng).fallback(api_any))
+    .route("/api/installer/docker", axum::routing::post(installer_jobs::handle_docker).fallback(api_any))
+    .route("/api/installer/qwen", axum::routing::post(installer_jobs::handle_qwen).fallback(api_any))
+    .route("/api/installer/codex", axum::routing::post(installer_jobs::handle_codex).fallback(api_any))
+    .route("/api/installer/aider", axum::routing::post(installer_jobs::handle_aider).fallback(api_any))
+    .route("/api/installer/opencode", axum::routing::post(installer_jobs::handle_opencode).fallback(api_any))
+    .route("/api/installer/openclaw", axum::routing::post(installer_jobs::handle_openclaw).fallback(api_any))
+    .route("/api/installer/openhands", axum::routing::post(installer_jobs::handle_openhands).fallback(api_any))
+    .route("/api/installer/vcc", axum::routing::post(installer_jobs::handle_vcc).fallback(api_any))
+    .route("/api/installer/llamacpp", axum::routing::post(installer_jobs::handle_llamacpp).fallback(api_any))
+    .route("/api/installer/ollama", axum::routing::post(installer_jobs::handle_ollama).fallback(api_any));
     // Phase G.4: the OpenViking cluster. Handlers relay untouched unless
     // MANAGER_OPENVIKING_OWNER=shell, so registering these is behavior-neutral
     // while the flag is off; on Windows the routes do not exist at all and

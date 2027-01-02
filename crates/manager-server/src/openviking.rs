@@ -165,7 +165,7 @@ fn kill_group(pgid: u32, grace: f64) -> bool {
     true
 }
 
-fn kill_tree(pid: u32) -> bool {
+pub(crate) fn kill_tree(pid: u32) -> bool {
     if !group_alive(pid) {
         return false;
     }

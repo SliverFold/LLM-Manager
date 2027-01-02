@@ -1,6 +1,7 @@
 //! Phase G.3b — GET /api/installer/status answered by the shell.
 //!
-//! Mirrors app.py `get_installer_status` (17741) with the jobs key FETCHED
+//! Mirrors app.py `get_installer_status` (17741) with the jobs key FETCHED (or
+//! read in-process once MANAGER_JOBS_OWNER=shell — see fetch_jobs)
 //! instead of owned: the probe sweep is G.3a's `inst_probe` (the shell can
 //! observe the host as well as the backend can), but install jobs are
 //! threads of the backend process — process control, the standing relay line.
@@ -268,6 +269,15 @@ fn start_refresh(key: StatusKey, args: [String; 7]) {
 }
 
 pub(crate) async fn fetch_jobs(proxy: &Proxy) -> Vec<Value> {
+    // Phase P.3: once MANAGER_JOBS_OWNER=shell the jobs ARE this process, and
+    // reading them from the relay would hand the cards Python's (empty) ledger
+    // next to jobs the shell is actually running.
+    #[cfg(unix)]
+    if crate::installer_jobs::activated() {
+        // Merged, not just local: Python keeps its own job families (model
+        // downloads, benchmarks, update-all) and the cards read ONE list here.
+        return crate::installer_jobs::merged_jobs(proxy).await;
+    }
     match proxy.relay("/api/installer/jobs", Method::GET, vec![], None).await {
         Ok((StatusCode::OK, bytes, _)) => {
             match serde_json::from_slice::<Value>(&bytes) {

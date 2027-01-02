@@ -8,7 +8,7 @@ the verbs that layer does not carry — so a route counts as SHELL when the shel
 registers its method, and as RELAY when it falls through to
 `/api/{*rest} -> any(api_any)`. Regenerate with `tools/gen_route_ledger.py`._
 
-**71 answered by the shell · 67 relayed to the Python backend · 138 non-GET routes**
+**95 answered by the shell · 43 relayed to the Python backend · 138 non-GET routes**
 
 | route | app.py handler | body | answers | why |
 |---|---|---|---|---|
@@ -42,32 +42,32 @@ registers its method, and as RELAY when it falls through to
 | `/api/hermes/profiles/vcc` POST | `hermes_profiles_vcc` | 40 ln | SHELL | `hermes_write::handle_profiles_vcc` answers in the shell |
 | `/api/hermes/switch` POST | `switch_hermes_port` | 66 ln | SHELL | `hermes_cli_write::handle_switch` answers in the shell |
 | `/api/hermes/webapp-access` POST | `set_webapp_access` | 155 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/aider` POST | `install_aider_cli` | 6 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/cancel` POST | `installer_cancel` | 21 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/codex` POST | `install_codex_cli` | 6 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/comfyui` POST | `install_comfyui` | 6 ln | RELAY | not registered — the generic relay answers |
+| `/api/installer/aider` POST | `install_aider_cli` | 6 ln | SHELL | `installer_jobs::handle_aider` answers in the shell |
+| `/api/installer/cancel` POST | `installer_cancel` | 21 ln | SHELL | `installer_jobs::handle_cancel` answers in the shell |
+| `/api/installer/codex` POST | `install_codex_cli` | 6 ln | SHELL | `installer_jobs::handle_codex` answers in the shell |
+| `/api/installer/comfyui` POST | `install_comfyui` | 6 ln | SHELL | `installer_jobs::handle_comfyui` answers in the shell |
 | `/api/installer/comfyui/download` POST | `download_comfyui_model` | 7 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/docker` POST | `installer_docker` | 10 ln | RELAY | not registered — the generic relay answers |
+| `/api/installer/docker` POST | `installer_docker` | 10 ln | SHELL | `installer_jobs::handle_docker` answers in the shell |
 | `/api/installer/gateway/restart` POST | `restart_hermes_gateway` | 22 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/guidellm` POST | `install_guidellm` | 6 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/hermes` POST | `install_hermes` | 5 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/hermes-desktop` POST | `install_hermes_desktop` | 5 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/intel` POST | `install_intel` | 7 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/llamacpp` POST | `install_llamacpp` | 6 ln | RELAY | not registered — the generic relay answers |
+| `/api/installer/guidellm` POST | `install_guidellm` | 6 ln | SHELL | `installer_jobs::handle_guidellm` answers in the shell |
+| `/api/installer/hermes` POST | `install_hermes` | 5 ln | SHELL | `installer_jobs::handle_hermes` answers in the shell |
+| `/api/installer/hermes-desktop` POST | `install_hermes_desktop` | 5 ln | SHELL | `installer_jobs::handle_hermes_desktop` answers in the shell |
+| `/api/installer/intel` POST | `install_intel` | 7 ln | SHELL | `installer_jobs::handle_intel` answers in the shell |
+| `/api/installer/llamacpp` POST | `install_llamacpp` | 6 ln | SHELL | `installer_jobs::handle_llamacpp` answers in the shell |
 | `/api/installer/llamacpp-model` POST | `llamacpp_model` | 6 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/llamafactory` POST | `install_llamafactory` | 8 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/lmstudio` POST | `install_lmstudio` | 5 ln | RELAY | not registered — the generic relay answers |
+| `/api/installer/llamafactory` POST | `install_llamafactory` | 8 ln | SHELL | `installer_jobs::handle_llamafactory` answers in the shell |
+| `/api/installer/lmstudio` POST | `install_lmstudio` | 5 ln | SHELL | `installer_jobs::handle_lmstudio` answers in the shell |
 | `/api/installer/lmstudio-model` POST | `lmstudio_model` | 6 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/media/adopt` POST | `adopt_media_model` | 10 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/media/download` POST | `download_media_model` | 6 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/media/install` POST | `install_media_backend` | 9 ln | RELAY | not registered — the generic relay answers |
+| `/api/installer/media/install` POST | `install_media_backend` | 9 ln | SHELL | `installer_jobs::handle_media_install` answers in the shell |
 | `/api/installer/model-delete` POST | `delete_model_files` | 17 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/ollama` POST | `install_ollama` | 6 ln | RELAY | not registered — the generic relay answers |
+| `/api/installer/ollama` POST | `install_ollama` | 6 ln | SHELL | `installer_jobs::handle_ollama` answers in the shell |
 | `/api/installer/ollama-model` POST | `ollama_model` | 6 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/openclaw` POST | `install_openclaw` | 5 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/opencode` POST | `install_opencode` | 5 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/openhands` POST | `install_openhands` | 5 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/openviking` POST | `install_openviking` | 7 ln | RELAY | not registered — the generic relay answers |
+| `/api/installer/openclaw` POST | `install_openclaw` | 5 ln | SHELL | `installer_jobs::handle_openclaw` answers in the shell |
+| `/api/installer/opencode` POST | `install_opencode` | 5 ln | SHELL | `installer_jobs::handle_opencode` answers in the shell |
+| `/api/installer/openhands` POST | `install_openhands` | 5 ln | SHELL | `installer_jobs::handle_openhands` answers in the shell |
+| `/api/installer/openviking` POST | `install_openviking` | 7 ln | SHELL | `installer_jobs::handle_openviking` answers in the shell |
 | `/api/installer/openviking/autostart` POST | `installer_openviking_autostart` | 9 ln | SHELL | `openviking::handle_autostart` answers in the shell |
 | `/api/installer/openviking/mode` POST | `installer_openviking_mode` | 18 ln | SHELL | `openviking::handle_mode_post` answers in the shell |
 | `/api/installer/openviking/toggle` POST | `installer_openviking_toggle` | 10 ln | SHELL | `openviking::handle_toggle` answers in the shell |
@@ -77,24 +77,24 @@ registers its method, and as RELAY when it falls through to
 | `/api/installer/paiton/stop` POST | `stop_paiton_endpoint` | 3 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/paiton/uninstall` POST | `uninstall_paiton_endpoint` | 7 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/paiton/update` POST | `update_paiton_endpoint` | 4 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/qwen` POST | `install_qwen_tools` | 7 ln | RELAY | not registered — the generic relay answers |
+| `/api/installer/qwen` POST | `install_qwen_tools` | 7 ln | SHELL | `installer_jobs::handle_qwen` answers in the shell |
 | `/api/installer/radiance` POST | `install_radiance` | 8 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/radiance/download` POST | `download_radiance_model` | 6 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/radiance/uninstall` POST | `uninstall_radiance_endpoint` | 6 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/searxng` POST | `installer_searxng` | 6 ln | RELAY | not registered — the generic relay answers |
+| `/api/installer/searxng` POST | `installer_searxng` | 6 ln | SHELL | `installer_jobs::handle_searxng` answers in the shell |
 | `/api/installer/searxng/engines` POST | `installer_searxng_engines_apply` | 9 ln | SHELL | `searxng::handle_engines_post` answers in the shell |
 | `/api/installer/searxng/toggle` POST | `installer_searxng_toggle` | 9 ln | SHELL | `searxng::handle_toggle` answers in the shell |
 | `/api/installer/strata` POST | `install_strata` | 9 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/strata/download` POST | `download_strata_model` | 8 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/uninstall` POST | `uninstall` | 14 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/unsloth` POST | `install_unsloth` | 8 ln | RELAY | not registered — the generic relay answers |
+| `/api/installer/unsloth` POST | `install_unsloth` | 8 ln | SHELL | `installer_jobs::handle_unsloth` answers in the shell |
 | `/api/installer/unsloth-model` POST | `unsloth_model` | 7 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/update` POST | `update_tool` | 17 ln | RELAY | not registered — the generic relay answers |
+| `/api/installer/update` POST | `update_tool` | 17 ln | SHELL | `installer_jobs::handle_update` answers in the shell |
 | `/api/installer/update-all` POST | `update_all_start` | 7 ln | RELAY | not registered — the generic relay answers |
 | `/api/installer/update-all/cancel` POST | `update_all_cancel` | 5 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/vcc` POST | `install_vcc` | 7 ln | RELAY | not registered — the generic relay answers |
+| `/api/installer/vcc` POST | `install_vcc` | 7 ln | SHELL | `installer_jobs::handle_vcc` answers in the shell |
 | `/api/installer/vcc/engine` POST | `set_vcc_engine_endpoint` | 6 ln | RELAY | not registered — the generic relay answers |
-| `/api/installer/vllm` POST | `install_vllm` | 6 ln | RELAY | not registered — the generic relay answers |
+| `/api/installer/vllm` POST | `install_vllm` | 6 ln | SHELL | `installer_jobs::handle_vllm` answers in the shell |
 | `/api/installer/vllm-model` POST | `vllm_model` | 6 ln | RELAY | not registered — the generic relay answers |
 | `/api/litellm/router` POST | `litellm_router_regenerate` | 31 ln | RELAY | not registered — the generic relay answers |
 | `/api/manager/restart` POST | `restart_manager` | 27 ln | SHELL | `updater_write::handle_restart_manager` answers in the shell |
@@ -162,7 +162,7 @@ registers its method, and as RELAY when it falls through to
   `_watchdog_tick` (app.py:4034) restarts cards it sees die. Two supervisors would
   fight, so the rule was never "processes are impossible" — it was one supervisor per
   card. The watchdog is shell-owned (F.2) and card start/stop is on the list now.
-- **43 installer routes** (`/api/installer/**`): long subprocess jobs — docker
+- **19 installer routes** (`/api/installer/**`): long subprocess jobs — docker
   builds, venv creation, download threads with progress state, post-install model
   registration — plus a job table the UI polls. Their read sides (last-logs, the
   Radiance model catalog, status snapshots) are already answered by the shell; what is
