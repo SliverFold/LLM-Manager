@@ -129,6 +129,14 @@ pub mod tailscale;
 pub mod totals_ledger;
 pub mod updater;
 pub mod updater_write;
+// Phase Q.14: the Update All cluster (catalog, scan, sweep) under
+// MANAGER_UPDATE_ALL_OWNER=shell. Tables come from installer.py. cfg(unix)
+// like installer_jobs: the sweep runs POSIX installers, file modes and POSIX
+// signals, so a Windows shell keeps relaying the five routes whole.
+#[cfg(unix)]
+pub mod update_all;
+#[cfg(unix)]
+pub mod update_all_gen;
 pub mod wall;
 pub mod watchdog;
 

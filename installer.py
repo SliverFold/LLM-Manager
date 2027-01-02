@@ -3855,9 +3855,15 @@ def _update_all_scan_worker():
                     # vanished mid-probe). Never turn an installed tool into
                     # 'not installed' over that — keep the last known state so
                     # the card stays honest and the next sweep does not skip it.
+                    # `version` is bound HERE on purpose: the staleness check
+                    # below reads it, and when it was only bound in the
+                    # detection-success branch a failed probe compared against
+                    # the PREVIOUS tool's version — or raised NameError when the
+                    # first row failed, killing the whole scan in its finally.
+                    version = old.get('version') or ''
                     entry = {'kind': kind, 'name': name,
                              'installed': bool(old.get('installed')),
-                             'version': old.get('version') or '',
+                             'version': version,
                              'probe_failed': True}
                 else:
                     version = det.get('version') or ''

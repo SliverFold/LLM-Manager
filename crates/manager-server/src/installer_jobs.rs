@@ -246,7 +246,7 @@ fn strftime(fmt: &str, tm: &libc::tm) -> String {
 
 /// `datetime.now().isoformat()` — the fraction appears only when there IS a
 /// microsecond, and then it is exactly six digits.
-fn iso_now() -> String {
+pub(crate) fn iso_now() -> String {
     let tm = tm_now();
     let micros = now_wall().1;
     let base = strftime("%Y-%m-%dT%H:%M:%S", &tm);
