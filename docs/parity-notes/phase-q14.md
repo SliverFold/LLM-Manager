@@ -1,11 +1,16 @@
 # Phase Q.14 — Update All under MANAGER_UPDATE_ALL_OWNER
 
-Five routes: `GET/POST /api/update-all`, `GET /api/update-all/status`,
-`POST /api/update-all/scan`, `GET /api/update-all/jobs`,
-`POST /api/update-all/jobs/<job_id>/log`. Python side: `installer.py`
-(`update_all_status/trigger/scan` + `_update_all_sweep` + `_run_tool_update`) and
-`app.py`'s five thin route wrappers (all `@require_local` → REMOTE 403 gate stays
-in the shell).
+Four routes, app.py:19012-19048 (all `@require_local` → the REMOTE 403 gate stays
+in the shell): `POST /api/installer/update-all` (`update_all_start`),
+`POST /api/installer/update-all/scan` (`update_all_scan_start`),
+`GET /api/installer/update-all` (`update_all_status` — the snapshot; there is no
+`/status` sub-path), `POST /api/installer/update-all/cancel`
+(`update_all_cancel`). The write-route ledger tracks the three POSTs (line
+93-95, RELAY); the GET is a read and lives outside that ledger. Flipping Q.14
+moves 3 rows: 120 SHELL / 20 RELAY → 123 / 17. Job records and log tails are read
+from the snapshot, not separate routes. Logic lives in `installer.py`
+(`update_all_status/trigger/scan/cancel` + `_update_all_sweep` +
+`_run_tool_update`); app.py only wraps it.
 
 ## Q.14a — shared core (this commit)
 
