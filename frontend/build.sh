@@ -20,6 +20,20 @@ if [ ! -d node_modules ] && [ -f package-lock.json ]; then
   npm ci || npm install || { echo "FAILED: npm could not install frontend dependencies"; exit 1; }
 fi
 
+# STATIC_EXPORT=1: an export has nowhere to put a Next-native API route. Next
+# fails the build outright ("export const dynamic = force-static ... not
+# configured on route /api/autostart"), and force-static would be a lie — that
+# route reads and writes files. Route handlers belong to the server, and in this
+# build shape the server IS the Rust shell (crates/manager-server/src/autostart.rs
+# answers GET+POST /api/autostart with the same JSON the Next route did). So take
+# the API routes out of the app tree for the export and put them back afterwards,
+# trap-covered so a failed build cannot leave them stashed.
+if [ "${STATIC_EXPORT:-0}" = 1 ] && [ -d app/api ]; then
+  mv app/api .app_api_stashed
+  trap 'if [ -d .app_api_stashed ]; then mv .app_api_stashed app/api; fi' EXIT
+  echo "==> export build: app/api set aside (the Rust shell answers those routes)"
+fi
+
 echo "==> next build"
 npx next build
 
